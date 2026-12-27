@@ -20,7 +20,7 @@ import { attachmentFileSource, environmentFileSource, withAttachmentLocation, ty
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { acquireOrWhenReady, pinnedGeneration, withPinnedGenerationFs, type IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ToolAccesses } from '#/tool/toolContract';
-import { resolvePathAccessPath, type WorkspaceConfig } from '#/tool/path-access';
+import type { WorkspaceConfig } from '#/tool/path-access';
 import {
   MEDIA_SNIFF_BYTES,
   detectFileType,
@@ -32,7 +32,9 @@ import {
   type ImageCropRegion,
 } from '#/agent/media/image-compress';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { literalRulePattern, matchesGlobRuleSubject, matchesPathRuleSubject } from '#/tool/rule-match';
+import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
+import { resolveRuledPath } from '#/agent/tools/ruledPath';
+import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import {
   MAX_MEDIA_BYTES,
@@ -134,6 +136,7 @@ export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, Re
     private readonly workspace: WorkspaceConfig,
     private readonly attachmentStore: ISessionMediaStore,
     telemetry?: ITelemetryService,
+    private readonly permissionRules?: Pick<IAgentPermissionRulesService, 'rules'>,
   ) {
     this.description = buildDescription();
     this.telemetry = telemetry;
@@ -157,7 +160,7 @@ export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, Re
           description: `Reading media: ${args.path}`,
           display: { kind: 'file_io', operation: 'read', path: source.localPath ?? args.path },
           approvalRule: literalRulePattern(this.name, args.path),
-          matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
+          matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.path, decision),
           mediaKind: 'attachment',
           source,
         },
@@ -171,27 +174,14 @@ export class ReadMediaFileTool implements NativeAgentTool<ReadMediaFileInput, Re
         workDir: this.workspace.workspaceDir,
         additionalDirs: this.workspace.additionalDirs,
       });
-      const env = view.host;
-      const workspace = { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
-      const path = resolvePathAccessPath(args.path, {
-        env,
-        shellPathBridge: view.shellPathBridge,
-        workspace,
-        operation: 'read',
-      });
+      const { path, permission } = await resolveRuledPath(this.name, args.path, 'read', inspected, view, this.permissionRules);
       return {
         type: 'execute',
         prepared: {
           accesses: ToolAccesses.readFile(path),
           description: `Reading media: ${args.path}`,
           display: { kind: 'file_io', operation: 'read', path },
-          approvalRule: literalRulePattern(this.name, path),
-          matchesRule: (ruleArgs) =>
-            matchesPathRuleSubject(ruleArgs, path, {
-              cwd: this.workspace.workspaceDir,
-              pathClass: env.pathClass,
-              homeDir: env.homeDir,
-            }),
+          ...permission,
           mediaKind: 'file',
           path,
           expectedGeneration,

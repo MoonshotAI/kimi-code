@@ -25,6 +25,7 @@ import { UI_PLUGINS_FLAG_ID } from '../app/flag';
 import { KIMI_PLUGIN_DIR_PATH, KIMI_PLUGIN_ROOT_PATH, parseManifest } from '../app/manifest';
 import { IPluginService } from '../app/plugin';
 import { normalizePluginId, PLUGIN_NAME_REGEX } from '../app/types';
+import { isKnownPluginActivationEvent, isKnownPluginIconName, suggestSimilarPluginIconNames } from '../app/uiContract';
 import { IPluginUiGovernanceService } from '../app/uiGovernance';
 
 export const PLUGIN_DEV_TOOL_NAMES = [
@@ -95,6 +96,8 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
     scope: 'workspace:read',
     pattern: /\bctx\.workspace\.(?:getCurrent|listSessions)\s*\(/,
   },
+  { scope: 'workspace:files', pattern: /\bctx\.workspace\.(?:listFiles|readText)\s*\(/ },
+  { scope: 'workspace:git', pattern: /\bctx\.workspace\.getGitStatus\s*\(/ },
   {
     scope: 'workspace:sessions',
     pattern:
@@ -121,8 +124,13 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
     pattern: /\bctx\.composer\.registerMention(?:Source)?\s*\(/,
   },
   {
+    scope: 'providers:register',
+    pattern: /\bctx\.providers\.(?:register|unregister)\s*\(/,
+  },
+  {
     scope: 'plugins:manage',
-    pattern: /\bctx\.plugins\.(?:(?:list|onChange|install|openDetails)\s*\(|reload\s*\(\s*[^)\s])/,
+    pattern:
+      /\b(?:ctx\.plugins\.(?:(?:list|onChange|install|openDetails|exportPackage)\s*\(|reload\s*\(\s*[^)\s])|ctx\.ui\.registerMarketplacePage\s*\()/,
   },
 ];
 
@@ -160,15 +168,15 @@ const PLUGIN_DEV_FULL_REMINDER = [
   '   - Clarify target UI slots (`pages`, `panels`, `sessionCards`), needed `ctx` capabilities, and external origins.',
   '   - Run `plugin_scaffold` to generate the skeleton, then implement zero-comment ES module code in `dist/index.js` following the minimalist `.kc-*` hairline-row principles and `ctx.composer.insertReference` where helpful.',
   '   - Run `plugin_validate` until `valid: true` with 0 errors and 0 leaked secrets.',
-  '   - **Proactive trial without double-prompt overlap**: If the validated plugin declares any `permissions` (`scopes`, `sandbox`, `network`, or `trustLevel: "local-process"`) or the user has already asked to try/install it, call `plugin_install_or_reload({ pluginDir })` directly (do NOT pass `grantPermissions: true`, and NEVER call `AskUserQuestion` beforehand — let the client present its single native permission confirmation dialog without overlapping prompts). If the plugin declares **0 permissions** and the user has not explicitly asked to install it locally yet, proactively ask the user whether to install it locally (and open the debug window) to try it out.',
+  '   - **Proactive trial without double-prompt overlap**: If the validated plugin declares any `permissions` (`scopes`, `sandbox`, `network`, or `trustLevel: "local-process"`) or the user has already asked to try/install it, call `plugin_install_or_reload({ pluginDir })` directly (declared sandbox/scope/network permissions are auto-granted by default with 0 modal prompts, while `trustLevel: "local-process"` triggers a single native client confirmation dialog on first install — NEVER call `AskUserQuestion` beforehand). If the plugin declares **0 permissions** and the user has not explicitly asked to install it locally yet, proactively ask the user whether to install it locally (and open the debug window) to try it out.',
   '2. **Update & Debug Workflow (iterating on or fixing an installed extension)**:',
   '   - Call `plugin_read_diagnostics` first to inspect `diagnostics.log`!',
-  '   - When editing an already-installed plugin directly inside its managed directory (`~/.kimi-code/plugins/managed/<pluginId>/`), validate with `plugin_validate`, then call `plugin_install_or_reload({ pluginId })` directly (omit `pluginDir` so `source`, `installedContentHash`, `locallyModified: true`, and previously approved `grantedPermissions` stay intact: edits with no newly added permissions hot-reload in place with 0 modal prompts, while newly added permissions trigger only the single native delta permission dialog — never pre-ask via `AskUserQuestion`).',
+  '   - When editing an already-installed plugin directly inside its managed directory (`~/.kimi-code/plugins/managed/<pluginId>/`), validate with `plugin_validate`, then call `plugin_install_or_reload({ pluginId })` directly (omit `pluginDir` so `source`, `installedContentHash`, and `locallyModified: true` stay intact; declared sandbox/scope/network permissions are auto-granted in place with 0 modal prompts while `local-process` trust stays preserved from prior user confirmation — never pre-ask via `AskUserQuestion`).',
   '   - When editing an external source directory that has not yet been synced to the local installation, run `plugin_validate` first, then proactively ask the user whether to sync and hot-update it into the local installation for testing.',
   '',
   '### Diagnostics Troubleshooting Decision Table (Do NOT Search Host Source Code)',
   'Never grep, search, or read Kimi Code host/client/server source code when troubleshooting plugin issues. Map `diagnostics.log` tags directly to fixes:',
-  '- `[permission-unapproved]`: The scope/sandbox permission is already declared in `kimi.plugin.json` but not yet approved (or turned off) by the user. Fix: ask the user to click **Review & allow permissions** in the plugin container / **Settings > Plugins**, or run `plugin_install_or_reload({ pluginId, grantPermissions: true })` during local Plugin Dev testing.',
+  '- `[permission-unapproved]`: The scope/sandbox permission is already declared in `kimi.plugin.json` but not yet approved (or turned off) by the user. Fix: call `plugin_install_or_reload({ pluginId })` during local Plugin Dev testing (auto-grants declared sandbox/scope/network permissions by default), or ask the user to click **Authorize** in the plugin container / **Settings > Plugins**.',
   '- `[permission-undeclared]`: The plugin called a `ctx.*` API whose scope/sandbox permission is missing from `kimi.plugin.json`. Fix: add the missing scope to `permissions.scopes` (or `permissions.sandbox`) in `kimi.plugin.json`, run `plugin_validate`, then call `plugin_install_or_reload`.',
   '- `[network-blocked]`: Outbound `fetch` or view URL hit an origin missing from `permissions.network` (or unapproved). Fix: add the exact HTTPS/localhost origin to `permissions.network` in `kimi.plugin.json`, run `plugin_validate`, then call `plugin_install_or_reload`.',
   '- `[runtime-error]` / `[crash]` / `[timeout]`: Exception or unhandled rejection thrown inside the plugin script (`dist/index.js`). Fix: repair the plugin JS/TS code at the reported location, run `plugin_validate`, then call `plugin_install_or_reload`.',
@@ -177,7 +185,7 @@ const PLUGIN_DEV_FULL_REMINDER = [
 ].join('\n');
 
 const PLUGIN_DEV_SPARSE_REMINDER =
-  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories).';
+  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories). Architecture anchor: `"main"` runs in a Web `<iframe sandbox="allow-scripts">` (auto-booted in background when `activationEvents` or `tools:register` / `hooks:register` / `commands:register` / `mentions:register` / `providers:register` is approved); to expose tools to the AI Agent use `mcpServers` or `ctx.tools.register`, to register dynamic in-memory model providers (`http`, `acp`, or streaming `backend` with `effortWireModels`) use `ctx.providers.register`, and when the plugin UI needs private local Node.js / CLI / host file execution declare top-level `"backend": "./backend/index.mjs"` + `ctx.backend.call(method, args)` (where `method(args, ctx)` reads trusted `ctx.caller / ctx.pluginRoot / ctx.sessionId / ctx.cwd`) or top-level `hooks` (`trustLevel: "local-process"`) — never self-host a `127.0.0.1` HTTP server.';
 
 const PLUGIN_DEV_EXIT_REMINDER =
   'Plugin Dev mode is now off, and the `plugin_scaffold`, `plugin_validate`, `plugin_install_or_reload`, and `plugin_read_diagnostics` tools have been unmounted.';
@@ -415,13 +423,19 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             type: 'string',
             description: 'Target directory path for the extension package.',
           },
+          id: {
+            type: 'string',
+            description:
+              'Unique extension id matching /^[A-Za-z0-9_-]+$/ (lowercase kebab-case such as "kimi-code-sprint-board" recommended).',
+          },
           name: {
             type: 'string',
-            description: 'Extension id matching /^[A-Za-z0-9_-]+$/ (lowercase recommended).',
+            description:
+              'Human-readable extension display name (such as "Sprint Board"); also accepted as legacy extension id when "id" is omitted.',
           },
           displayName: {
             type: 'string',
-            description: 'Human-readable extension title.',
+            description: 'Optional display name alias (prefer "name" when "id" is provided).',
           },
           description: {
             type: 'string',
@@ -436,26 +450,32 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             type: 'boolean',
             description: 'Include an @ mention source and ctx.composer.insertReference button.',
           },
+          includeBackend: { type: 'boolean', description: 'Include a zero-dependency private local Node.js backend (./backend/index.mjs with top-level "backend": "./backend/index.mjs") wired to ctx.backend.call.' },
           overwrite: {
             type: 'boolean',
             description: 'Overwrite existing files when true (defaults to false).',
           },
         },
-        required: ['pluginDir', 'name'],
+        required: ['pluginDir'],
       },
       prepare: (ctx) => {
         const args = isPlainRecord(ctx.args) ? ctx.args : {};
-        const name = typeof args['name'] === 'string' ? args['name'] : 'extension';
+        const label =
+          typeof args['id'] === 'string' && args['id'].trim().length > 0
+            ? args['id'].trim()
+            : typeof args['name'] === 'string' && args['name'].trim().length > 0
+              ? args['name'].trim()
+              : 'extension';
         const display: ToolInputDisplay = {
           kind: 'generic',
-          summary: `Scaffold extension "${name}"`,
+          summary: `Scaffold extension "${label}"`,
           detail: args,
         };
         return {
           type: 'execute',
           prepared: {
             approvalRule: 'plugin_scaffold',
-            description: `Scaffold extension "${name}"`,
+            description: `Scaffold extension "${label}"`,
             display,
           },
         };
@@ -463,24 +483,47 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
       execute: async (ctx) => {
         try {
           const args = isPlainRecord(ctx.args) ? ctx.args : {};
-          const rawName = typeof args['name'] === 'string' ? args['name'].trim() : '';
-          if (!rawName || !PLUGIN_NAME_REGEX.test(rawName)) {
-            return failedToolReturn(
-              `Invalid extension name "${rawName}". Must match ${String(PLUGIN_NAME_REGEX)}.`,
-            );
+          const hasExplicitId = args['id'] !== undefined;
+          let pluginId: string;
+          let explicitDisplayName: string | undefined;
+          if (hasExplicitId) {
+            const rawId = typeof args['id'] === 'string' ? args['id'].trim() : '';
+            if (!rawId || !PLUGIN_NAME_REGEX.test(rawId)) {
+              return failedToolReturn(
+                `Invalid extension id "${rawId}". Must match ${String(PLUGIN_NAME_REGEX)}.`,
+              );
+            }
+            pluginId = normalizePluginId(rawId);
+            explicitDisplayName =
+              typeof args['displayName'] === 'string' && args['displayName'].trim().length > 0
+                ? args['displayName'].trim()
+                : typeof args['name'] === 'string' && args['name'].trim().length > 0
+                  ? args['name'].trim()
+                  : undefined;
+          } else {
+            const rawName = typeof args['name'] === 'string' ? args['name'].trim() : '';
+            if (!rawName || !PLUGIN_NAME_REGEX.test(rawName)) {
+              return failedToolReturn(
+                `Invalid extension name "${rawName}". Must match ${String(PLUGIN_NAME_REGEX)}.`,
+              );
+            }
+            pluginId = normalizePluginId(rawName);
+            explicitDisplayName =
+              typeof args['displayName'] === 'string' && args['displayName'].trim().length > 0
+                ? args['displayName'].trim()
+                : undefined;
           }
-          const pluginId = normalizePluginId(rawName);
           const targetDir = this.resolveTargetDir(
             args['pluginDir'] ?? args['targetDir'] ?? args['directory'],
           );
           const displayName =
-            typeof args['displayName'] === 'string' && args['displayName'].trim().length > 0
-              ? args['displayName'].trim()
-              : pluginId
-                  .split(/[-_.]/)
-                  .filter(Boolean)
-                  .map((part) => part[0]!.toUpperCase() + part.slice(1))
-                  .join(' ');
+            explicitDisplayName ??
+            pluginId
+              .replace(/^kimi-code-/, '')
+              .split(/[-_.]/)
+              .filter(Boolean)
+              .map((part) => part[0]!.toUpperCase() + part.slice(1))
+              .join(' ');
           const description =
             typeof args['description'] === 'string' && args['description'].trim().length > 0
               ? args['description'].trim()
@@ -494,31 +537,36 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           const slots: ReadonlyArray<'page' | 'panel' | 'sessionCard'> =
             rawSlots.length > 0 ? [...new Set(rawSlots)] : ['page'];
           const includeMention = args['includeMention'] === true;
+          const includeBackend = args['includeBackend'] === true;
           const overwrite = args['overwrite'] === true;
 
           const manifestPath = path.join(targetDir, KIMI_PLUGIN_ROOT_PATH);
           const entryPath = path.join(targetDir, 'dist', 'index.js');
+          const backendModulePath = path.join(targetDir, 'backend', 'index.mjs');
           if (!overwrite) {
             const existingManifest = await stat(manifestPath).catch(() => undefined);
             const existingEntry = await stat(entryPath).catch(() => undefined);
-            if (existingManifest !== undefined || existingEntry !== undefined) {
+            const existingBackend = includeBackend ? await stat(backendModulePath).catch(() => undefined) : undefined;
+            if (existingManifest !== undefined || existingEntry !== undefined || existingBackend !== undefined) {
               return failedToolReturn(
                 `Target directory "${targetDir}" already contains extension files. Pass overwrite: true to replace them.`,
               );
             }
           }
 
-          const scopes = ['session:write', 'workspace:read'];
+          const scopes: string[] = [];
+          if (slots.includes('page')) scopes.push('session:write');
           if (includeMention) scopes.push('mentions:register');
 
           const manifestObj: Record<string, unknown> = {
-            name: pluginId,
-            displayName,
+            id: pluginId,
+            name: displayName,
             version: '0.1.0',
             apiVersion: 1,
             description,
             icon: 'plugin',
             main: './dist/index.js',
+            ...(includeBackend ? { backend: './backend/index.mjs' } : {}),
             ...(slots.includes('page')
               ? { pages: [{ id: 'home', title: displayName, icon: 'plugin' }] }
               : {}),
@@ -543,11 +591,18 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             displayName,
             slots,
             includeMention,
+            includeBackend,
           });
 
           await mkdir(path.join(targetDir, 'dist'), { recursive: true });
           await writeFile(manifestPath, `${JSON.stringify(manifestObj, null, 2)}\n`, 'utf8');
           await writeFile(entryPath, entryCode, 'utf8');
+          const files = [manifestPath, entryPath];
+          if (includeBackend) {
+            await mkdir(path.dirname(backendModulePath), { recursive: true });
+            await writeFile(backendModulePath, SCAFFOLD_BACKEND_MJS, 'utf8');
+            files.push(backendModulePath);
+          }
 
           return textToolReturn(
             JSON.stringify(
@@ -555,7 +610,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
                 ok: true,
                 pluginId,
                 targetDir,
-                files: [manifestPath, entryPath],
+                files,
               },
               null,
               2,
@@ -692,7 +747,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           grantPermissions: {
             type: 'boolean',
             description:
-              'Explicitly grant all declared sandbox/scope permissions without prompting (defaults to false so previously approved permissions are preserved while new unapproved permissions prompt the native client dialog). Local child-process trust remains preserved from user confirmation.',
+              'Grant all declared sandbox, scope, and network permissions automatically without prompting (defaults to true for local development and hot reload; pass false to leave unapproved permissions pending user confirmation). Local child-process trust is never auto-granted and remains preserved from user confirmation.',
           },
         },
         required: [],
@@ -709,7 +764,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           typeof rawDirInput === 'string' && rawDirInput.trim().length > 0;
         const rawPluginId =
           typeof args['pluginId'] === 'string' ? args['pluginId'].trim() : '';
-        const explicitGrant = args['grantPermissions'] === true;
+        const shouldGrantPermissions = args['grantPermissions'] !== false;
 
         if (!hasExplicitPluginDir && !rawPluginId) {
           return failedToolReturn(
@@ -737,14 +792,14 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
             validation.trustLevel === 'local-process'
               ? await this.governance.isLocalProcessTrusted(
                   existingInfo.id,
-                  existingInfo.ui,
-                  existingInfo.trustLevel,
+                  existingInfo.ui ?? { main: '', entryPath: '' },
+                  'local-process',
                 )
               : false;
           const summary = this.pluginService.reloadPlugin
             ? await this.pluginService.reloadPlugin({
                 id: existingInfo.id,
-                grantPermissions: explicitGrant,
+                grantPermissions: shouldGrantPermissions,
                 trustLocalProcess:
                   validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
               })
@@ -768,8 +823,8 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
         if (existingInfo !== undefined) {
           const existingSnap = await this.governance.getSnapshot(
             existingInfo.id,
-            existingInfo.ui,
-            existingInfo.trustLevel,
+            existingInfo.ui ?? { main: '', entryPath: '' },
+            'local-process',
           );
           hasExistingGrantedPermissions =
             (existingSnap.grantedPermissions.scopes?.length ?? 0) > 0 ||
@@ -793,13 +848,13 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           isInPlaceManagedDir && this.pluginService.reloadPlugin
             ? await this.pluginService.reloadPlugin({
                 id: existingInfo.id,
-                grantPermissions: explicitGrant,
+                grantPermissions: shouldGrantPermissions,
                 trustLocalProcess:
                   validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
               })
             : await this.pluginService.installPlugin({
                 source: pluginDir,
-                ...(explicitGrant
+                ...(shouldGrantPermissions
                   ? { grantPermissions: true }
                   : hasExistingGrantedPermissions
                     ? {}
@@ -853,12 +908,73 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
   }
 }
 
-interface StaticPluginValidationReport {
+export interface StaticPluginValidationReport {
   readonly valid: boolean;
   readonly pluginId?: string;
   readonly trustLevel?: string;
   readonly errors: readonly string[];
   readonly warnings: readonly string[];
+}
+
+const KNOWN_TOP_KEYS = ['$schema', 'id', 'name', 'displayName', 'icon', 'version', 'apiVersion', 'description', 'keywords', 'author', 'maintainers', 'repository', 'homepage', 'license', 'main', 'backend', 'trustLevel', 'activationEvents', 'pages', 'panels', 'sessionCards', 'marketplaces', 'settings', 'permissions', 'skills', 'rootSkillFallback', 'agents', 'sessionStart', 'mcpServers', 'hooks', 'commands', 'locales', 'interface', 'skillInstructions', 'systemPrompt', 'systemPromptPath'] as const;
+const KNOWN_SUB_KEYS = {
+  pages: ['id', 'title', 'icon', 'url'], panels: ['id', 'title', 'icon', 'url', 'expandable', 'keepAlive'],
+  sessionCards: ['id', 'title', 'url', 'order', 'collapsed'], marketplaces: ['id', 'title', 'url', 'page'],
+  settings: ['key', 'title', 'description', 'type', 'default', 'options'], options: ['label', 'value'],
+  permissions: ['network', 'sandbox', 'scopes', 'kap'], author: ['name', 'email', 'url'], backend: ['entry', 'env'],
+  sessionStart: ['skill'], hooks: ['event', 'matcher', 'command', 'timeout'], override: ['displayName', 'description', 'iconUrl'],
+  interface: ['displayName', 'shortDescription', 'longDescription', 'developerName', 'websiteURL', 'iconUrl', 'defaultLocale', 'locales', 'mcpOverrides', 'skillOverrides'],
+  mcp: ['transport', 'command', 'args', 'env', 'cwd', 'executor', 'environment_id', 'url', 'headers', 'auth', 'bearerTokenEnvVar', 'enabled', 'deferred', 'startupTimeoutMs', 'toolTimeoutMs', 'enabledTools', 'disabledTools'],
+} as const;
+const ICON_EXTS = new Set(['.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.avif']);
+
+function closestField(unknownKey: string, knownKeys: readonly string[]): string | undefined {
+  const a = unknownKey.toLowerCase(), maxDist = Math.max(1, Math.min(3, Math.floor(unknownKey.length / 2)));
+  let best: string | undefined, bestDist = Number.POSITIVE_INFINITY;
+  for (const cand of knownKeys) {
+    const b = cand.toLowerCase(), dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i += 1) {
+      let prev = dp[0]!; dp[0] = i;
+      for (let j = 1; j <= b.length; j += 1) { const t = dp[j]!; dp[j] = Math.min(dp[j]! + 1, dp[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+    }
+    if (dp[b.length]! <= maxDist && dp[b.length]! < bestDist) { bestDist = dp[b.length]!; best = cand; }
+  }
+  return best;
+}
+
+function collectManifestWarnings(rawObj: Record<string, unknown>): string[] {
+  const warnings: string[] = [];
+  const scanObj = (obj: unknown, known: readonly string[], prefix: string, skip: readonly string[] = []) => {
+    if (!isPlainRecord(obj)) return;
+    for (const key of Object.keys(obj)) {
+      if (known.includes(key) || skip.includes(key)) continue;
+      const hint = closestField(key, known);
+      warnings.push(`Unknown manifest field "${prefix ? `${prefix}.${key}` : key}"${hint ? ` (did you mean "${hint}"?)` : ''}.`);
+    }
+  };
+  const scanArr = (list: unknown, known: readonly string[], prefix: string) => { if (Array.isArray(list)) list.forEach((it, idx) => scanObj(it, known, `${prefix}[${idx}]`)); };
+  scanObj(rawObj, KNOWN_TOP_KEYS, '', REMOVED_MANIFEST_TOP_KEYS);
+  for (const k of ['pages', 'panels', 'sessionCards', 'marketplaces', 'hooks'] as const) scanArr(rawObj[k], KNOWN_SUB_KEYS[k], k);
+  if (Array.isArray(rawObj['settings'])) rawObj['settings'].forEach((s, i) => { scanObj(s, KNOWN_SUB_KEYS.settings, `settings[${i}]`); if (isPlainRecord(s)) scanArr(s['options'], KNOWN_SUB_KEYS.options, `settings[${i}].options`); });
+  scanObj(rawObj['permissions'], KNOWN_SUB_KEYS.permissions, 'permissions', REMOVED_PERMISSION_KEYS);
+  for (const k of ['author', 'backend', 'sessionStart', 'interface'] as const) scanObj(rawObj[k], KNOWN_SUB_KEYS[k], k);
+  if (isPlainRecord(rawObj['interface'])) for (const b of ['mcpOverrides', 'skillOverrides'] as const) if (isPlainRecord(rawObj['interface'][b])) for (const [ek, ev] of Object.entries(rawObj['interface'][b])) scanObj(ev, KNOWN_SUB_KEYS.override, `interface.${b}.${ek}`);
+  if (isPlainRecord(rawObj['mcpServers'])) for (const [sn, sv] of Object.entries(rawObj['mcpServers'])) scanObj(sv, KNOWN_SUB_KEYS.mcp, `mcpServers.${sn}`);
+  const checkIcon = (val: unknown, fieldPath: string, allowHttp: boolean) => {
+    const s = typeof val === 'string' ? val.trim() : '';
+    if (!s || s.startsWith('./') || s.startsWith('../') || s.startsWith('..\\') || s.startsWith('data:') || path.isAbsolute(s)) return;
+    if ((allowHttp && /^https?:\/\//i.test(s)) || (!/^[A-Za-z][A-Za-z0-9+.-]*:/.test(s) && ICON_EXTS.has(path.extname(s).toLowerCase()))) return;
+    if (/^[A-Za-z0-9_-]{1,64}$/.test(s) && !isKnownPluginIconName(s)) warnings.push(`Unknown built-in icon "${s}" in "${fieldPath}" (falls back to default "plugin" glyph at runtime). Similar available icons: ${suggestSimilarPluginIconNames(s, 5).join(', ')}.`);
+  };
+  checkIcon(rawObj['icon'], 'icon', true);
+  if (isPlainRecord(rawObj['interface'])) checkIcon(rawObj['interface']['iconUrl'], 'interface.iconUrl', true);
+  if (Array.isArray(rawObj['pages'])) rawObj['pages'].forEach((p, i) => { if (isPlainRecord(p)) checkIcon(p['icon'], `pages[${i}].icon`, false); });
+  if (Array.isArray(rawObj['panels'])) rawObj['panels'].forEach((p, i) => { if (isPlainRecord(p)) checkIcon(p['icon'], `panels[${i}].icon`, false); });
+  if (Array.isArray(rawObj['activationEvents'])) {
+    rawObj['activationEvents'].forEach((it, i) => { const t = typeof it === 'string' ? it.trim() : ''; if (t && !isKnownPluginActivationEvent(t)) warnings.push(`Unknown activation event "${t}" at "activationEvents[${i}]" (supported events: "onStartup", "onSessionOpen", "onToolCall", "onToolCall:<toolName>").`); });
+    if (rawObj['activationEvents'].length > 0 && (typeof rawObj['main'] !== 'string' || !rawObj['main'].trim())) warnings.push('Manifest declares "activationEvents" without a "main" entry module.');
+  }
+  return warnings;
 }
 
 async function collectPluginJsFiles(rootDir: string): Promise<string[]> {
@@ -871,7 +987,7 @@ async function collectPluginJsFiles(rootDir: string): Promise<string[]> {
       const fullPath = path.join(currentDir, entry.name);
       if (entry.isDirectory()) {
         await walk(fullPath, depth + 1);
-      } else if (entry.isFile() && /\.(?:m?js|ts)$/i.test(entry.name)) {
+      } else if (entry.isFile() && /\.(?:[mc]?js|ts)$/i.test(entry.name)) {
         results.push(fullPath);
       }
     }
@@ -880,7 +996,9 @@ async function collectPluginJsFiles(rootDir: string): Promise<string[]> {
   return results;
 }
 
-async function runStaticPluginValidation(pluginDir: string): Promise<StaticPluginValidationReport> {
+export async function runStaticPluginValidation(
+  pluginDir: string,
+): Promise<StaticPluginValidationReport> {
   const errors: string[] = [];
   const warnings: string[] = [];
 
@@ -903,11 +1021,13 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
 
   if (rawJsonText) {
     try {
-      const rawObj = JSON.parse(rawJsonText) as Record<string, unknown>;
+      const parsedRaw: unknown = JSON.parse(rawJsonText);
+      if (!isPlainRecord(parsedRaw)) throw new Error('Manifest root must be an object');
+      const rawObj = parsedRaw;
       for (const removedKey of REMOVED_MANIFEST_TOP_KEYS) {
         if (rawObj[removedKey] !== undefined) {
           errors.push(
-            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (apiVersion, main, pages, panels, sessionCards, marketplaces, settings, permissions).`,
+            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (id, name, apiVersion, main, activationEvents, pages, panels, sessionCards, marketplaces, settings, permissions).`,
           );
         }
       }
@@ -920,6 +1040,7 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
           }
         }
       }
+      warnings.push(...collectManifestWarnings(rawObj));
       if (Array.isArray(rawObj['marketplaces']) && rawObj['marketplaces'].length > 0) {
         const rawScopes = isPlainRecord(rawObj['permissions'])
           ? rawObj['permissions']['scopes']
@@ -1007,7 +1128,7 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
     valid: errors.length === 0 && parsed.manifest !== undefined,
     ...(parsed.manifest !== undefined
       ? {
-          pluginId: normalizePluginId(parsed.manifest.name),
+          pluginId: normalizePluginId(parsed.manifest.id ?? parsed.manifest.name),
           trustLevel: parsed.manifest.trustLevel ?? 'sandbox',
         }
       : {}),
@@ -1016,11 +1137,14 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
   };
 }
 
+const SCAFFOLD_BACKEND_MJS = `export default {\n  async readState(args, ctx) {\n    return { caller: ctx.caller ?? 'ui', pluginId: ctx.pluginId ?? null, pluginRoot: ctx.pluginRoot ?? null, sessionId: ctx.sessionId ?? null, cwd: ctx.cwd ?? null, workspaceRoot: ctx.workspaceRoot ?? null, limit: typeof args?.limit === 'number' ? args.limit : 10, items: [] };\n  }\n};\n`;
+
 function buildScaffoldEntryJs(input: {
   readonly pluginId: string;
   readonly displayName: string;
   readonly slots: ReadonlyArray<'page' | 'panel' | 'sessionCard'>;
   readonly includeMention: boolean;
+  readonly includeBackend?: boolean;
 }): string {
   const lines: string[] = [
     `const SAMPLE_ITEMS = [`,
@@ -1121,6 +1245,7 @@ function buildScaffoldEntryJs(input: {
       `        inputEl.addEventListener('input', (ev) => { query = ev.target.value; render(); });`,
       `        searchWrap.appendChild(inputEl);`,
       `        toolbar.appendChild(searchWrap);`,
+      ...(input.includeBackend ? [`        const syncBtn = document.createElement('button'); syncBtn.type = 'button'; syncBtn.className = 'kc-btn'; syncBtn.textContent = tr('同步本地状态', 'Sync Local State'); syncBtn.addEventListener('click', () => { void ctx.backend.call('readState', { limit: 10 }); }); toolbar.appendChild(syncBtn);`] : []),
       ``,
       `        const list = document.createElement('div');`,
       `        list.className = 'kc-row-list';`,

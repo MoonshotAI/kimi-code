@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { AppProvider } from '../../core/api';
 import { providerModelRows } from '../../core/lib';
-import { useKimiWebClient } from '../../client/client';
+import { configStore, warningsStore, authStore } from '../../client/stores';
+import { useModelProvider } from '../../client/composables';
 import { Badge, Button, Icon, IconButton } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 
@@ -17,18 +19,21 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const client = useKimiWebClient();
+const { refreshOAuthProviderModels } = useModelProvider();
+const { managedProviderStatus, managedUserInfo } = storeToRefs(authStore());
+const { config } = storeToRefs(configStore());
+const { pushWarning } = warningsStore();
 
-const signedIn = computed(() => client.managedProviderStatus.value === 'authenticated');
+const signedIn = computed(() => managedProviderStatus.value === 'authenticated');
 const accountName = computed(() => {
-  const info = client.managedUserInfo.value;
+  const info = managedUserInfo.value;
   return info?.nickname || info?.email || '';
 });
 
 const models = computed(() =>
   props.provider === undefined
     ? []
-    : providerModelRows(props.provider, client.config.value?.models),
+    : providerModelRows(props.provider, config.value?.models),
 );
 
 const refreshing = ref(false);
@@ -36,11 +41,11 @@ async function refreshModels(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
   try {
-    const result = await client.refreshOAuthProviderModels();
+    const result = await refreshOAuthProviderModels();
     if (result.ok) {
-      client.notify({ severity: 'success', title: t('providers.refreshModelsDone') });
+      pushWarning({ severity: 'success', title: t('providers.refreshModelsDone') });
     } else {
-      client.notify({ severity: 'error', title: t('providers.refreshModelsFailed') });
+      pushWarning({ severity: 'error', title: t('providers.refreshModelsFailed') });
     }
   } finally {
     refreshing.value = false;

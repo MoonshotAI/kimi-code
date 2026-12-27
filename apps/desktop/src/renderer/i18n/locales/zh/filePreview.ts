@@ -8,6 +8,7 @@ export default {
   openInSystemBrowser: '在系统浏览器打开',
   openInPanelBrowser: '在侧边面板浏览器打开',
   openFailed: '无法打开文件',
+  remoteOpenFailed: '打开失败，请确认本机已安装对应编辑器及 Remote-SSH 扩展',
   reveal: '显示',
   download: '下载',
   close: '关闭',

@@ -30,6 +30,7 @@ interface HandleWire {
 
 export interface SessionRestoreOptions {
   readonly additionalDirs?: readonly string[];
+  readonly additionalDirsMode?: 'add' | 'replace';
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
 }
 
@@ -73,6 +74,7 @@ export interface SessionFacade {
     title?: string;
     metadata?: Record<string, unknown>;
     turnIndex?: number;
+    additionalDirs?: readonly string[];
   }): Promise<SessionMeta>;
   createChild(input?: { title?: string; metadata?: Record<string, unknown> }): Promise<SessionMeta>;
   predictNextPrompt(input: {
@@ -96,7 +98,12 @@ export function createSessionFacade(call: ScopedCaller, sessionId: string): Sess
     call(scope, 'sessionMetadata', 'read', []) as Promise<SessionMeta>;
   const spawn = async (
     method: 'fork' | 'createChild',
-    input: { title?: string; metadata?: Record<string, unknown>; turnIndex?: number } = {},
+    input: {
+      title?: string;
+      metadata?: Record<string, unknown>;
+      turnIndex?: number;
+      additionalDirs?: readonly string[];
+    } = {},
   ): Promise<SessionMeta> => {
     return call({}, 'sessionManager', method, [
       {
@@ -104,6 +111,7 @@ export function createSessionFacade(call: ScopedCaller, sessionId: string): Sess
         title: input.title,
         metadata: input.metadata,
         turnIndex: input.turnIndex,
+        additionalDirs: input.additionalDirs,
       },
     ]) as Promise<SessionMeta>;
   };

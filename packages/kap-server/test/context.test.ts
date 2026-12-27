@@ -427,6 +427,39 @@ describe('context routes on restored sessions and dynamic tools', () => {
     expect(toolTexts).toEqual(['ok', 'missing file']);
   });
 
+  it('shows what a tool was asked to do, even when the model wrote broken arguments', async () => {
+    const sid = await createSession();
+    const main = await seedMainAgent(sid);
+    const calls = [
+      ['Bash', '{"command":"ls"}', { command: 'ls' }],
+      ['Read', '{"path":"READ', '{"path":"READ'],
+      ['TodoList', null, null],
+    ] as const;
+    main.accessor.get(IAgentLoopService).replaceHistory(
+      calls.flatMap(([name, args], index): ContextMessage[] => [
+        { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: `call_${index}`, name, arguments: args }] },
+        { role: 'tool', toolCallId: `call_${index}`, content: [{ type: 'text', text: 'done' }] },
+      ]),
+      'fork',
+    );
+    await main.accessor.get(IEventDispatcher).flush();
+
+    const shown = await Promise.all(calls.map(async (_call, index) =>
+      (await getJson<ContextItemDetail>(`/api/v1/sessions/${sid}/context/items/message-${index * 2}-call-0`)).parts));
+    expect(shown).toEqual(calls.map(([name, _args, data]) => [{ kind: 'function', name, data }]));
+  });
+
+  it('answers with a not-found code for a session or agent that does not exist', async () => {
+    const sid = await createSession();
+    await seedMainAgent(sid);
+    for (const path of ['context/summary', 'context/items', 'context/items/system']) {
+      const session = await getEnvelope<null>(`/api/v1/sessions/session_missing/${path}`);
+      expect(session, path).toMatchObject({ code: ErrorCode.SESSION_NOT_FOUND, msg: 'Session not found: session_missing', data: null });
+      const agent = await getEnvelope<null>(`/api/v1/sessions/${sid}/${path}?agent_id=agent-9`);
+      expect(agent, path).toMatchObject({ code: ErrorCode.SESSION_NOT_FOUND, msg: 'Agent not found: agent-9', data: null });
+    }
+  });
+
   it('groups user-role messages by where they came from, in context order', async () => {
     const sid = await createSession();
     const main = await seedMainAgent(sid);

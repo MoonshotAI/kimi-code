@@ -3,11 +3,11 @@ import {
   loadRuntimeConfigSafe,
   type ManagedAccountProfile,
 } from '@moonshot-ai/kimi-code-sdk';
+import { OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-account';
 import {
   KIMI_REGION_PROFILES,
-  OAuthAccessDeniedError,
   type KimiRegion,
-} from '@moonshot-ai/kimi-code-account';
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import {
   flushTelemetry,
   initializeTelemetry,
@@ -74,7 +74,7 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
     resolveRegion: () => ({ region: telemetryRegion, source: telemetryRegionSource }),
     endpoint: () => KIMI_REGION_PROFILES[telemetryRegion].telemetryEndpoint,
     getAccessToken: async () => (await harness.auth.getCachedAccessToken()) ?? null,
-    getIdentity: () => harness.auth.getTelemetryIdentity(),
+    getIdentity: () => harness.auth.resolveIdentity(),
   });
   const controller = new AbortController();
   process.once('SIGINT', () => {

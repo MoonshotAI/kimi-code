@@ -439,6 +439,7 @@ describe('SecondaryModelSettings', () => {
     const shortcutTa = modelRow('Kimi K2').querySelector<HTMLTextAreaElement>('textarea')!;
     shortcutTa.value = '快捷键保存描述';
     shortcutTa.dispatchEvent(new Event('input', { bubbles: true }));
+    shortcutTa.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }));
     shortcutTa.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
     await nextTick();
     expect(document.activeElement).toBe(modelRow('Kimi K2').querySelector('.sm-second'));
@@ -609,6 +610,9 @@ describe('SecondaryModelSettings', () => {
     const escRuleTa = host.querySelector<HTMLTextAreaElement>('textarea.sm-rule-ta')!;
     escRuleTa.value = '按 Esc 放弃的规则';
     escRuleTa.dispatchEvent(new Event('input', { bubbles: true }));
+    escRuleTa.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }));
+    await nextTick();
+    expect(host.querySelector<HTMLTextAreaElement>('textarea.sm-rule-ta')?.value).toBe('按 Esc 放弃的规则');
     escRuleTa.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await nextTick();
     expect(host.querySelector('textarea.sm-rule-ta')).toBeNull();

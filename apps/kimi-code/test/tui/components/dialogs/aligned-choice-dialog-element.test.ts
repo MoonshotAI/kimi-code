@@ -161,7 +161,6 @@ describe('aligned choice dialogs on the new host', () => {
       expect(copies).toEqual([
         [
           'This session has been idle for 1h 5m and is ~178k tokens.',
-          '↑↓ navigate · Enter select · Esc cancel',
           '',
           'Cache expired — the next message re-sends the entire history at full price.',
           'Compact and continue\tone-time compact cost · cheapest way to keep this topic',

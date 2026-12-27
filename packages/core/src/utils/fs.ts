@@ -1,8 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, fsyncSync, openSync } from 'node:fs';
 import * as nodeFs from 'node:fs';
 import { open, rename, unlink } from 'node:fs/promises';
-import { dirname } from 'pathe';
 
 import { onAbort } from '#/utils/abort';
 
@@ -13,16 +11,6 @@ export async function syncDir(dirPath: string): Promise<void> {
     await dirFh.sync();
   } finally {
     await dirFh.close();
-  }
-}
-
-export function syncDirSync(dirPath: string): void {
-  if (process.platform === 'win32') return;
-  const fd = openSync(dirPath, 'r');
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
   }
 }
 
@@ -62,33 +50,6 @@ export async function forceReplaceFile(source: string, target: string): Promise<
 function isTransientWindowsReplaceError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException).code;
   return process.platform === 'win32' && code !== undefined && WINDOWS_REPLACE_RETRY_CODES.has(code);
-}
-
-export async function writeFileAtomicDurable(
-  filePath: string,
-  content: string | Uint8Array,
-): Promise<void> {
-  const tmpPath = filePath + '.tmp';
-  let renamed = false;
-  try {
-    const fh = await open(tmpPath, 'w');
-    try {
-      await fh.writeFile(content);
-      await fh.sync();
-    } finally {
-      await fh.close();
-    }
-    await forceReplaceFile(tmpPath, filePath);
-    renamed = true;
-    await syncDir(dirname(filePath));
-  } finally {
-    if (!renamed) {
-      try {
-        await unlink(tmpPath);
-      } catch {
-      }
-    }
-  }
 }
 
 function syncFd(fd: number): Promise<void> {

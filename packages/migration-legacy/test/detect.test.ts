@@ -118,4 +118,35 @@ describe('detectMigration', () => {
     ]);
   });
 
+  it('names a session store it cannot read and still offers the other one', async () => {
+    const good = '/workspace/good';
+    const blocked = join(src, 'sessions', oldMd5BucketName('/workspace/blocked'));
+    const session = join(src, 'sessions', oldMd5BucketName(good), 'one');
+    await mkdir(session, { recursive: true });
+    await writeFile(join(session, 'context.jsonl'), '{"role":"user","content":"hi"}\n');
+    await writeFile(blocked, 'not a directory');
+    await writeFile(
+      join(src, 'kimi.json'),
+      JSON.stringify({ work_dirs: [{ path: good }, { path: '/workspace/blocked' }] }),
+    );
+
+    const plan = await detectMigration({ sourcePath: src });
+
+    expect(plan.workdirs.map((workdir) => workdir.workdirPath)).toEqual([good]);
+    expect(plan.totalSessions).toBe(1);
+    expect(plan.sessionScanFailures).toEqual([
+      { sourcePath: blocked, reason: expect.stringMatching(/bucket could not be read: E/) },
+    ]);
+  });
+
+  it('says so when the whole sessions folder cannot be read', async () => {
+    await writeFile(join(src, 'sessions'), 'not a directory');
+
+    const plan = await detectMigration({ sourcePath: src });
+
+    expect(plan.totalSessions).toBe(0);
+    expect(plan.sessionScanFailures).toEqual([
+      { sourcePath: join(src, 'sessions'), reason: expect.stringMatching(/sessions directory could not be read: E/) },
+    ]);
+  });
 });

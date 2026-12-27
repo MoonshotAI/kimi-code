@@ -1,7 +1,8 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
-import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import { allowMissing } from '#/_base/utils/allowMissing';
+import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { ContextClear } from '#/agent/contextMemory/contextEvents';
 import { PermissionRecordApprovalResult } from '#/agent/permissionRules/permissionRulesOps';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
@@ -42,8 +43,8 @@ export interface AutoReviewAncestry {
 
 const autoReviewAncestryRecordedSchema = z.object({
   agentId: z.string(),
-  authorization: z.custom<readonly ReviewText[]>(),
-  callDecisions: z.custom<ReviewCallDecisions>(),
+  authorization: allowMissing(z.custom<readonly ReviewText[]>()),
+  callDecisions: allowMissing(z.custom<ReviewCallDecisions>()),
 });
 
 export class AutoReviewAncestryRecorded extends AgentEvent2<z.infer<typeof autoReviewAncestryRecordedSchema>> {

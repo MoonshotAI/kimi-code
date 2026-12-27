@@ -10,10 +10,10 @@ import {
   BUSINESS_WORKSPACE_DISABLED_MESSAGE,
   BusinessMembershipRevokedError,
   OAuthWorkspaceSwitchError,
-  clearManagedKimiCodeConfig,
   resolveKimiCodeOAuthKey,
   resolveKimiCodeRuntimeAuth,
 } from '@moonshot-ai/kimi-code-account';
+import { clearManagedKimiCodeConfig } from '#/features/providerCatalog/config/managedModels';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
@@ -38,8 +38,8 @@ import { ConfigRegistry } from '#/app/config/configService';
 import { IEventService } from '#/app/event/event';
 import type { Event2 } from '#/app/event/event2';
 import { ILogService } from '#/_base/log/log';
-import { IRegionService } from '#/app/region/region';
-import { RegionService } from '#/app/region/regionService';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
+import { RegionService } from '#/features/serviceRegion/service';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { type ModelRecord } from '#/features/providerCatalog/catalog/model/model';
@@ -100,6 +100,7 @@ interface FakeToolkit {
   readonly tokenProvider: ReturnType<typeof vi.fn>;
   readonly getManagedUsage: ReturnType<typeof vi.fn>;
   readonly getManagedUserInfo: ReturnType<typeof vi.fn>;
+  readonly listWorkspaces: ReturnType<typeof vi.fn>;
   readonly listQuotaResetCards: ReturnType<typeof vi.fn>;
   readonly getQuotaResetCardEligibility: ReturnType<typeof vi.fn>;
   readonly useQuotaResetCard: ReturnType<typeof vi.fn>;
@@ -201,6 +202,7 @@ describe('OAuthService', () => {
       tokenProvider: vi.fn().mockReturnValue({ getAccessToken: async () => 'access-token' }),
       getManagedUsage: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
       getManagedUserInfo: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
+      listWorkspaces: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
       listQuotaResetCards: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
       getQuotaResetCardEligibility: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
       useQuotaResetCard: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
@@ -1476,7 +1478,7 @@ describe('OAuthService', () => {
     toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
     toolkit.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: 'biz_1' });
     const svc = createService();
-    await svc.getTelemetryIdentity?.(OAUTH_PROVIDER);
+    await svc.resolveIdentity?.(OAUTH_PROVIDER);
     setIdentity.mockClear();
 
     const steps: string[] = [];
@@ -1570,6 +1572,353 @@ describe('OAuthService', () => {
       duration_ms: expect.any(Number),
       error_type: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
     });
+  });
+
+  describe('account data for workspace and quota pickers', () => {
+    const runtimeAuth = { oauthRef: EXAMPLE_COM_SCOPED_REF, baseUrl: 'https://api.example.com' };
+    const card = { id: 'card_1', cardName: 'Weekly reset', status: 'available', expiredAt: '2026-08-01T00:00:00Z' };
+    const usedCard = { ...card, id: 'card_0', status: 'used', usedAt: '2026-07-01T00:00:00Z' };
+    const cardWire = {
+      id: 'card_1',
+      card_name: 'Weekly reset',
+      status: 'available',
+      expired_at: '2026-08-01T00:00:00Z',
+    };
+    const usedCardWire = { ...cardWire, id: 'card_0', status: 'used', used_at: '2026-07-01T00:00:00Z' };
+
+    it('lists personal and business workspaces, with the nickname only where the account has one', async () => {
+      const personal = {
+        kind: 'personal',
+        key: 'personal',
+        name: 'Personal workspace',
+        current: true,
+        disabled: false,
+        switchable: false,
+        roles: ['owner'],
+      } as const;
+      const business = {
+        kind: 'business',
+        key: 'biz_1',
+        businessId: 'biz_1',
+        name: 'Acme',
+        status: 'NORMAL',
+        current: false,
+        disabled: false,
+        switchable: true,
+        nickname: 'Ada',
+        roles: ['member', 'admin'],
+      } as const;
+      toolkit.listWorkspaces.mockResolvedValue({
+        kind: 'ok',
+        workspaces: [
+          personal,
+          business,
+          { ...business, key: 'biz_2', businessId: 'biz_2', nickname: undefined, disabled: true, switchable: false },
+        ],
+      });
+
+      const { businessId: _, ...businessWire } = business;
+      await expect(createService().listManagedWorkspaces()).resolves.toStrictEqual({
+        kind: 'ok',
+        workspaces: [
+          personal,
+          { ...businessWire, business_id: 'biz_1' },
+          {
+            kind: 'business',
+            key: 'biz_2',
+            business_id: 'biz_2',
+            name: 'Acme',
+            status: 'NORMAL',
+            current: false,
+            disabled: true,
+            switchable: false,
+            roles: ['member', 'admin'],
+          },
+        ],
+      });
+      expect(toolkit.listWorkspaces).toHaveBeenCalledExactlyOnceWith(OAUTH_PROVIDER, runtimeAuth);
+    });
+
+    it('lists quota reset cards page by page in the language of the user', async () => {
+      const svc = createService();
+      toolkit.listQuotaResetCards
+        .mockResolvedValueOnce({ kind: 'ok', page: { availableCards: [card], historyCards: [usedCard], nextPageToken: 'p2' } })
+        .mockResolvedValueOnce({ kind: 'ok', page: { availableCards: [], historyCards: [usedCard] } });
+
+      await expect(svc.listQuotaResetCards({ language: 'zh-CN', pageSize: 1 })).resolves.toStrictEqual({
+        kind: 'ok',
+        available_cards: [cardWire],
+        history_cards: [usedCardWire],
+        next_page_token: 'p2',
+      });
+      await expect(svc.listQuotaResetCards({ pageToken: 'p2' })).resolves.toStrictEqual({
+        kind: 'ok',
+        available_cards: [],
+        history_cards: [usedCardWire],
+      });
+      expect(toolkit.listQuotaResetCards.mock.calls).toEqual([
+        [OAUTH_PROVIDER, { ...runtimeAuth, language: 'zh-CN', pageSize: 1, pageToken: undefined }],
+        [OAUTH_PROVIDER, { ...runtimeAuth, language: undefined, pageSize: undefined, pageToken: 'p2' }],
+      ]);
+    });
+
+    it('checks and uses the chosen quota reset card', async () => {
+      const svc = createService();
+      toolkit.getQuotaResetCardEligibility.mockResolvedValue({
+        kind: 'ok',
+        eligibility: { usable: false, reason: 'no_quota_used', isLegacyPlan: true, resetCode5h: true, resetCode7d: false },
+      });
+      toolkit.useQuotaResetCard.mockResolvedValue({ kind: 'ok', result: { card: usedCard, quotaRefreshed: true } });
+
+      await expect(svc.getQuotaResetCardEligibility('card_1', { language: 'en-US' })).resolves.toStrictEqual({
+        kind: 'ok',
+        usable: false,
+        reason: 'no_quota_used',
+        is_legacy_plan: true,
+        reset_code_5h: true,
+        reset_code_7d: false,
+      });
+      expect(toolkit.useQuotaResetCard).not.toHaveBeenCalled();
+      await expect(svc.useQuotaResetCard('card_0', { language: 'en-US' })).resolves.toStrictEqual({
+        kind: 'ok',
+        card: usedCardWire,
+        quota_refreshed: true,
+      });
+      const options = { ...runtimeAuth, language: 'en-US' };
+      expect(toolkit.getQuotaResetCardEligibility).toHaveBeenCalledExactlyOnceWith('card_1', OAUTH_PROVIDER, options);
+      expect(toolkit.useQuotaResetCard).toHaveBeenCalledExactlyOnceWith('card_0', OAUTH_PROVIDER, options);
+    });
+
+    it.each([
+      { action: 'workspaces', call: (svc: IOAuthService) => svc.listManagedWorkspaces(), source: 'listWorkspaces' },
+      { action: 'cards', call: (svc: IOAuthService) => svc.listQuotaResetCards(), source: 'listQuotaResetCards' },
+      {
+        action: 'eligibility',
+        call: (svc: IOAuthService) => svc.getQuotaResetCardEligibility('card_1'),
+        source: 'getQuotaResetCardEligibility',
+      },
+      { action: 'use', call: (svc: IOAuthService) => svc.useQuotaResetCard('card_1'), source: 'useQuotaResetCard' },
+    ] as const)('passes on why the account refused $action', async ({ call, source }) => {
+      const svc = createService();
+      toolkit[source]
+        .mockResolvedValueOnce({ kind: 'error', message: 'Too many requests', status: 429, errorCode: 'rate_limited' })
+        .mockResolvedValueOnce({ kind: 'error', message: 'fetch failed' });
+
+      await expect(call(svc)).resolves.toStrictEqual({
+        kind: 'error',
+        message: 'Too many requests',
+        status: 429,
+        error_code: 'rate_limited',
+      });
+      await expect(call(svc)).resolves.toStrictEqual({ kind: 'error', message: 'fetch failed' });
+    });
+  });
+
+  it('answers a workspace switch with 401 when the account was signed out meanwhile', async () => {
+    toolkit.getCachedAccessToken.mockResolvedValue(undefined);
+    const telemetry = ix.get(ITelemetryService);
+    const svc = createService();
+    const identityChanged = vi.fn();
+    svc.onDidChangeIdentity(identityChanged);
+
+    await expect(svc.switchManagedWorkspace({ kind: 'business', business_id: 'biz_1' })).resolves.toEqual({
+      kind: 'error',
+      status: 401,
+      message: 'Not logged in to Kimi Code.',
+    });
+
+    expect(telemetry.setIdentity).toHaveBeenCalledExactlyOnceWith(null);
+    expect(telemetry.track2).toHaveBeenCalledExactlyOnceWith(
+      'oauth_workspace_switch_finished',
+      expect.objectContaining({ outcome: 'error', error_type: 'not_logged_in', business_id: 'biz_1' }),
+    );
+    expect(identityChanged).not.toHaveBeenCalled();
+    expect(providerSet).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+
+  it('switches the workspace and reports both an account warning and a settings file it could not write', async () => {
+    toolkit.getCachedAccessToken.mockResolvedValue('switched-token');
+    toolkit.switchWorkspace.mockResolvedValue({
+      providerName: OAUTH_PROVIDER,
+      ok: true,
+      target: { kind: 'personal' },
+      warning: 'The new session could not be saved to the keychain.',
+    });
+    providerSet.mockRejectedValue(new Error('config.toml is read-only'));
+    const svc = createService();
+    const identityChanged = vi.fn();
+    svc.onDidChangeIdentity(identityChanged);
+
+    await expect(svc.switchManagedWorkspace({ kind: 'personal' })).resolves.toEqual({
+      kind: 'ok',
+      provider: OAUTH_PROVIDER,
+      target: { kind: 'personal' },
+      warning:
+        'The new session could not be saved to the keychain. Failed to refresh model catalog: config.toml is read-only',
+    });
+    expect(identityChanged).toHaveBeenCalledExactlyOnceWith({ provider: OAUTH_PROVIDER, kind: 'authenticated' });
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: 'event.model_catalog.changed',
+        payload: { changed: [], unchanged: [OAUTH_PROVIDER], failed: [] },
+      }),
+    ]);
+  });
+
+  it('returns a partial account identity at once and completes it in the background unless asked to wait', async () => {
+    const partial = { userId: 'user_1' };
+    const complete = { userId: 'user_1', workspaceType: 'business', businessId: 'biz_1' };
+    toolkit.getCachedIdentity.mockResolvedValue(partial);
+    let finish = (_identity: unknown): void => {};
+    toolkit.ensureIdentity.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const setIdentity = ix.get(ITelemetryService).setIdentity as unknown as Mock;
+    const svc = createService();
+
+    await expect(svc.resolveIdentity()).resolves.toBe(partial);
+    expect(setIdentity).not.toHaveBeenCalled();
+    finish(complete);
+    await vi.waitFor(() => expect(setIdentity).toHaveBeenCalledExactlyOnceWith(complete));
+
+    toolkit.ensureIdentity.mockResolvedValueOnce(complete);
+    await expect(svc.resolveIdentity(OAUTH_PROVIDER, true)).resolves.toBe(complete);
+    toolkit.ensureIdentity.mockRejectedValueOnce(new Error('offline'));
+    await expect(svc.resolveIdentity(OAUTH_PROVIDER, true)).resolves.toBe(partial);
+    expect(setIdentity).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the model aliases a user wrote for the managed provider when the catalog is refreshed', async () => {
+    serveAccount({ managedModels: managedModels.slice(1) });
+    const mine: ModelRecord = { ...managedK25Alias, displayName: 'My long context', maxContextSize: 100_000 };
+    models = { 'kimi-code/kimi-k2': managedK2Alias, mine, other: { provider: NON_OAUTH_PROVIDER, model: 'gpt-4.1', maxContextSize: 1 } };
+    defaultModel = 'mine';
+    thinking = { enabled: false };
+    const svc = createService();
+
+    await expect(svc.refreshOAuthProviderModels()).resolves.toMatchObject({
+      changed: [{ provider_id: OAUTH_PROVIDER, added: 2, removed: 1 }],
+      failed: [],
+    });
+
+    expect(Object.keys(models).toSorted()).toEqual(['kimi-code/kimi-k2.5', 'kimi-code/kimi-k3', 'mine', 'other']);
+    expect(models['mine']).toEqual(mine);
+    expect(defaultModel).toBe('mine');
+    expect(thinking).toMatchObject({ enabled: false });
+  });
+
+  it('moves to the first available model when the default model left the catalog', async () => {
+    serveAccount({ managedModels: managedModels.slice(1) });
+    models = { 'kimi-code/kimi-k2': managedK2Alias };
+    defaultModel = 'kimi-code/kimi-k2';
+
+    await createService().refreshOAuthProviderModels();
+
+    expect(defaultModel).toBe('kimi-code/kimi-k2.5');
+    expect(Object.keys(models).toSorted()).toEqual(['kimi-code/kimi-k2.5', 'kimi-code/kimi-k3']);
+  });
+
+  it('reports a config file it cannot read and refreshes again once the file is repaired', async () => {
+    const reload = ix.get(IConfigService).reload as unknown as Mock;
+    reload.mockRejectedValueOnce(new Error('config.toml: invalid value'));
+    stubManagedModelsFetch();
+    const track2 = ix.get(ITelemetryService).track2 as unknown as Mock;
+    const svc = createService();
+
+    await expect(svc.refreshOAuthProviderModels()).rejects.toThrow('config.toml: invalid value');
+    expect(track2).toHaveBeenCalledExactlyOnceWith('oauth_models_refresh_finished', {
+      changed_count: 0,
+      unchanged_count: 0,
+      failed_count: 1,
+    });
+    expect(configReplace).not.toHaveBeenCalled();
+
+    await expect(svc.refreshOAuthProviderModels()).resolves.toMatchObject({
+      changed: [{ provider_id: OAUTH_PROVIDER }],
+    });
+    expect(Object.keys(models)).toEqual(['kimi-code/kimi-k2']);
+  });
+
+  it.each([
+    {
+      label: 'the account offers no models right now',
+      arrange: () => {
+        serveAccount({ managedModels: [] });
+        return () => Promise.resolve();
+      },
+    },
+    {
+      label: 'the user signs out meanwhile',
+      arrange: () => {
+        const { gate } = stubGatedManagedModelsFetch([k2]);
+        return async () => {
+          await gate.reached();
+          providers = { [NON_OAUTH_PROVIDER]: providers[NON_OAUTH_PROVIDER]! };
+          gate.release();
+        };
+      },
+    },
+  ])('leaves the configured models alone when $label', async ({ arrange }) => {
+    const during = arrange();
+    models = { 'kimi-code/kimi-k2': managedK2Alias };
+    defaultModel = 'kimi-code/kimi-k2';
+    const pending = createService().refreshOAuthProviderModels();
+    await during();
+
+    await expect(pending).resolves.toEqual({ changed: [], unchanged: [], failed: [] });
+    expect(configReplace).not.toHaveBeenCalled();
+    expect(models).toEqual({ 'kimi-code/kimi-k2': managedK2Alias });
+  });
+
+  it('reports a provider without a sign-in as a failed refresh', async () => {
+    toolkit.tokenProvider.mockReturnValue(undefined);
+
+    await expect(createService().refreshOAuthProviderModels()).resolves.toEqual({
+      changed: [],
+      unchanged: [],
+      failed: [{ provider: OAUTH_PROVIDER, reason: 'OAuth token provider is not configured.' }],
+    });
+  });
+
+  it('has nothing to cancel without a pending login, and forgets a finished login after five minutes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return new Promise(() => {});
+    });
+    const svc = createService();
+
+    await expect(svc.cancelLogin()).resolves.toEqual({ cancelled: false, status: 'cancelled' });
+    await svc.startLogin();
+    await expect(svc.cancelLogin()).resolves.toEqual({ cancelled: true, status: 'cancelled' });
+    await expect(svc.cancelLogin()).resolves.toEqual({ cancelled: false, status: 'cancelled' });
+
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000 - 1);
+    expect(svc.getFlow()?.status).toBe('cancelled');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(svc.getFlow()).toBeUndefined();
+  });
+
+  it('signs in a self-named provider with its own credential slot and no region address', async () => {
+    const ownRef = { storage: 'file', key: 'oauth/team' } as const;
+    providers = { team: { type: 'kimi', baseUrl: 'https://team.example.com', oauth: ownRef } };
+    toolkit.login.mockResolvedValue({ providerName: 'team', ok: true });
+
+    await expect(createService().startLogin('team')).resolves.toMatchObject({ provider: 'team', status: 'authenticated' });
+
+    expect(toolkit.login).toHaveBeenCalledExactlyOnceWith(
+      'team',
+      expect.objectContaining({ oauthRef: ownRef, baseUrl: undefined, oauthHost: undefined }),
+    );
+    expect(providers['team']).toEqual({ type: 'kimi', baseUrl: 'https://team.example.com', apiKey: '', oauth: ownRef });
+  });
+
+  it('does not report an unreadable credential store as signed out', async () => {
+    toolkit.getCachedAccessToken.mockRejectedValue(new Error('credentials file is not readable'));
+
+    await expect(createService().status(OAUTH_PROVIDER)).rejects.toThrow('credentials file is not readable');
   });
 });
 
@@ -2243,6 +2592,42 @@ describe('AuthSummaryService', () => {
       storage: 'file',
       key: 'oauth/kimi-code',
     });
+  });
+
+  it('ensureReady follows the environment variable a provider reads its key from', async () => {
+    providers['env-key'] = { type: 'openai', baseUrl: 'https://llm.example.com', apiKeyEnv: 'TEAM_LLM_KEY' };
+    models['env'] = { provider: 'env-key', model: 'gpt-4.1', maxContextSize: 128000 };
+    vi.stubEnv('TEAM_LLM_KEY', '  ');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const track2 = ix.get(ITelemetryService).track2 as unknown as Mock;
+
+    await expect(createSummary().ensureReady('env')).rejects.toMatchObject({
+      name: 'AuthCredentialEnvMissingError',
+      code: 'config.invalid',
+      message: expect.stringMatching(/env-key.*TEAM_LLM_KEY/s),
+      details: { provider_id: 'env-key' },
+    });
+    expect(track2).toHaveBeenCalledExactlyOnceWith('auth_ensure_ready_failed', {
+      reason: 'token_missing',
+      has_model_override: true,
+    });
+
+    vi.stubEnv('TEAM_LLM_KEY', 'sk-team');
+    await expect(createSummary().ensureReady('env')).resolves.toBeUndefined();
+    expect(track2).toHaveBeenCalledTimes(1);
+  });
+
+  it('ensureReady names the provider that has no credential at all', async () => {
+    providers['bare'] = { type: 'openai', baseUrl: 'https://llm.example.com' };
+    models['bare'] = { provider: 'bare', model: 'gpt-4.1', maxContextSize: 128000 };
+
+    await expect(createSummary().ensureReady('bare')).rejects.toMatchObject({
+      code: 'auth.token_missing',
+      details: { provider_id: 'bare' },
+    });
+    expect(getCachedAccessToken).not.toHaveBeenCalled();
   });
 });
 

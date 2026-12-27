@@ -1,4 +1,4 @@
-import { bash, held, say, taskStop, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { bash, call, held, say, taskStop, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
@@ -14,7 +14,7 @@ function taskId(request: ModelRequest, callId: string): string {
   return id;
 }
 
-scenario('rejects a request to stop one monitor, then approves it and receives the other monitor’s completion', {}, async ({ product, model, workspace }) => {
+scenario('rejects a request to stop one monitor, then approves it, receives the other monitor’s completion, and after a restart lists how both ended', {}, async ({ product, model, workspace }) => {
   const gate = `node -e "const fs = require('node:fs'); const watcher = fs.watch('.', check); function check() { if (fs.existsSync('release.txt')) watcher.close(); } check();"`;
   const north = 'Watch the north route';
   const south = 'Watch the south route';
@@ -70,4 +70,16 @@ scenario('rejects a request to stop one monitor, then approves it and receives t
   expect(model.requests('main'), '三轮对话和完成通知没有多发请求').toHaveLength(8);
   await workspace.expectFile('south.txt', 'arrived\n');
   await workspace.expectMissing('north.txt');
+
+  await product.restart();
+  model.script(call('TaskList', { active_only: false }, { id: 'listed' }), say('North was stopped and south finished.'));
+  await product.send('How did the two monitors end?');
+  await product.waitIdle();
+  await product.expectReply('North was stopped and south finished.');
+  const rows = receipt(model.requests('main').at(-1)!, 'listed').split('\n---\n').map((row) => row.split('\n'));
+  expect(rows, '重启后模型仍能列出两个已结束的任务').toHaveLength(2);
+  expect(rows.find((row) => row.includes(`task_id: ${northId}`)), '停掉的任务还是停掉的，并带着当时的原因').toEqual(
+    expect.arrayContaining(['status: killed', 'stop_reason: Route retired']),
+  );
+  expect(rows.find((row) => row.includes(`task_id: ${southId}`)), '跑完的任务还是跑完的').toContain('status: completed');
 });

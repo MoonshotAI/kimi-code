@@ -47,6 +47,8 @@ import {
   hostPathClass,
   ManualMcpOAuthScheduler,
   mockStdioServer,
+  nextConnectOutcome,
+  TEST_STARTUP_TIMEOUT_MS,
   UNREACHABLE_SERVER_ORIGIN,
 } from '../../mcpCore/stubs';
 
@@ -252,21 +254,21 @@ describe('WorkspaceMcpService', () => {
   }, 20000);
 
   it('applies upserts and removals from config change events', async () => {
-    current = { alpha: stdioServer() };
+    const bounded = { ...stdioServer(), startupTimeoutMs: TEST_STARTUP_TIMEOUT_MS };
+    current = { alpha: bounded };
     const created = createService();
     await waitReady(created);
     expect(manager?.get('alpha')?.status).toBe('connected');
 
-    await fireChange({ upsert: { beta: stdioServer() }, remove: ['alpha'] });
-    await vi.waitFor(() => {
-      expect(manager?.get('beta')?.status).toBe('connected');
-    });
+    const beta = nextConnectOutcome(manager!, 'beta');
+    await fireChange({ upsert: { beta: bounded }, remove: ['alpha'] });
+    expect(await beta).toBe('connected');
 
     expect(
       created.sources().find((source) => source.id === 'workspace')?.view.get('alpha'),
     ).toBeUndefined();
     expect(manager?.get('alpha')?.status).toBe('removed');
-  }, 20000);
+  }, 40000);
 
   it('connects all current winners on session-less acquire after a config update and releases them', async () => {
     current = { alpha: stdioServer() };

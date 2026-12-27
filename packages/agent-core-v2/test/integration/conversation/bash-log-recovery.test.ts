@@ -3,7 +3,7 @@ import { PassThrough, Readable } from 'node:stream';
 
 import { DEFAULT_TASK_STOP_GRACE_MS } from '@moonshot-ai/core/task/control';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { bash, read, say } from '@moonshot-ai/testkit/model';
+import { bash, read, say, taskOutput } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
@@ -125,6 +125,51 @@ test.for(['success', 'failure', 'stopped', 'abandoned'] as const)(
   },
 );
 
+test('reads the entire released foreground log by task id after reopening the session', async ({ model, testHome }) => {
+  const log = 'first line\n' + '日志\n'.repeat(DEFAULT_TOOL_RESULT_MAX_CHARS / 2) + 'diagnostic at the end\n';
+  const agent = await runBuild({ model, testHome }, 'success', log);
+  try {
+    const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
+    const taskId = /[/\\]tasks[/\\](bash-[a-z0-9]+)[/\\]output\.log/.exec(result)?.[1];
+    if (!taskId) throw new Error('Missing task log path');
+    const resumed = await agent.resumeFromWire();
+    try {
+      expect(await resumed.rpc.getTaskOutput({ taskId })).toBe(log);
+      expect(await resumed.rpc.getTaskOutput({ taskId, tail: 22 })).toBe('diagnostic at the end\n');
+    } finally {
+      await resumed.dispose();
+    }
+  } finally {
+    await agent.dispose();
+  }
+});
+
+test('the first TaskOutput keeps a build failure just before the new window without claiming it was seen', async ({ model, testHome }) => {
+  const omitted = 'build starting\n';
+  const context = 'checkout.ts:73: total mismatch\n' + 'step passed\n'.repeat(19);
+  const tail = 'diagnostic at the end\n'.padStart(32 * 1024, '.');
+  const log = omitted + context + tail;
+  const agent = await runBuild({ model, testHome }, 'stopped', log, 'background');
+  try {
+    const [task] = await agent.rpc.getTasks({ activeOnly: false });
+    model.script(taskOutput(task!.taskId), say('Found the failure.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Check the build.' }] });
+    await agent.untilTurnEnd();
+
+    const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
+    expect(result).toContain(context.trimEnd());
+    expect(result).not.toContain(omitted.trimEnd());
+    expect(result).not.toContain('[old_output]');
+    expect(result).not.toContain('already seen');
+    expect(result).toContain(`[note: ${omitted.length} bytes omitted`);
+    expect(result).toContain(`[earlier_context] (bytes ${omitted.length}..${omitted.length + context.length})`);
+    expect(result).toContain(`[new_output] (bytes ${log.length - tail.length}..${log.length}, new since last check)\n${tail.trimEnd()}`);
+    expect(await agent.rpc.getTaskOutput({ taskId: task!.taskId })).toBe(log);
+  } finally {
+    await agent.dispose();
+  }
+});
+
 test.for(['stopped', 'abandoned'] as const)(
   'a background completion distinguishes a final log from a snapshot after %s',
   async (status, { model, testHome }) => {
@@ -150,7 +195,7 @@ test('a failed task log write falls back to a readable copy instead of publishin
     await agent.untilTurnEnd();
     const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
     const path = /^output_path: (.+)$/m.exec(result)?.[1];
-    expect(path).toMatch(/[/\\]tool-results[/\\]/);
+    expect(path).toMatch(/[/\\]tasks[/\\]bash-result-[^/\\]+[/\\]output\.log$/);
     expect(await readFile(path!, 'utf8')).toBe(log);
   } finally {
     await agent.dispose();

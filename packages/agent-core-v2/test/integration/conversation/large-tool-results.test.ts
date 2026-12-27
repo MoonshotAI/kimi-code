@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpReply } from '@moonshot-ai/testkit/fixtures';
 import { batch, call, say, type ReplyStep, type StepFactory, type ViewMessage } from '@moonshot-ai/testkit/model';
 import { Jimp } from 'jimp';
-import { dirname, join, normalize } from 'pathe';
+import { basename, dirname, join, normalize } from 'pathe';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { HostFileSystem, IAgentEnvironmentService, IConfigService } from '#/index';
@@ -134,7 +134,7 @@ const rows = (count: number): string => Array.from({ length: count }, (_, index)
 const attachments = (text: string, label = 'Original attachment saved at'): string[] =>
   [...text.matchAll(new RegExp(`${label}: ("[^\\n]+")`, 'g'))].map(([, path]) => JSON.parse(path!) as string);
 const FAILED = '<system>ERROR: Tool execution failed.</system>\n';
-const RESULTS = 'sessions/test-workspace/test-session/agents/main/tool-results';
+const TASKS = 'sessions/test-workspace/test-session/agents/main/tasks';
 
 it('a result that is too long for the conversation is saved, and the model gets its two ends and the path', async () => {
   await open();
@@ -142,13 +142,14 @@ it('a result that is too long for the conversation is saved, and the model gets 
   await ask([call('Export', {}, { id: 'Export_0', invalid: true }), say('Done.')], { output: full });
   const path = savedPath(textOf('Export_0'));
   expect(textOf('Export_0')).toBe(replacedBy('Export', 'Export_0', full, path));
-  expect(dirname(normalize(path))).toBe(join(home, RESULTS));
+  expect(dirname(dirname(normalize(path)))).toBe(join(home, TASKS));
+  expect(basename(dirname(path))).toMatch(/^export-result-/);
   expect(await readFile(path, 'utf8')).toBe(full);
 
   // The same call again gets a file of its own.
   await ask([call('Export', {}, { id: 'Export_1', invalid: true }), say('Done.')], { output: full, isError: true });
   expect(textOf('Export_1')).toBe(FAILED + replacedBy('Export', 'Export_1', full, savedPath(textOf('Export_1'))));
-  expect(await readdir(join(home, RESULTS))).toHaveLength(2);
+  expect((await readdir(join(home, TASKS))).filter((name) => name.startsWith('export-result-'))).toHaveLength(2);
 
   const limit = 'x'.repeat(50_000);
   await ask([call('Export', {}, { id: 'limit', invalid: true }), say('Done.')], { output: limit });
@@ -177,8 +178,8 @@ it('a result that is too long for the conversation is saved, and the model gets 
 
 it('the model still gets the two ends of a long result when it cannot be saved', async () => {
   await open();
-  await mkdir(join(home, RESULTS, '..'), { recursive: true });
-  await writeFile(join(home, RESULTS), 'not a directory');
+  await mkdir(join(home, TASKS, '..'), { recursive: true });
+  await writeFile(join(home, TASKS), 'not a directory');
   const full = rows(700);
   await ask([call('Export', {}, { id: 'notes', invalid: true }), say('Done.')], { output: full });
   expect(textOf('notes')).toBe([

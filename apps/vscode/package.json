@@ -3,7 +3,7 @@
   "publisher": "moonshot-ai",
   "displayName": "Kimi Code",
   "description": "Official Kimi Code plugin for VS Code",
-  "version": "0.11.3",
+  "version": "0.11.4",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -289,6 +289,7 @@
   "dependencies": {
     "@base-ui/react": "^1.0.0",
     "@fontsource-variable/inter": "5.2.8",
+    "@moonshot-ai/agent-core-v2": "workspace:^",
     "@moonshot-ai/kimi-code-account": "workspace:^",
     "@moonshot-ai/kimi-code-sdk": "workspace:^",
     "@moonshot-ai/kimi-telemetry": "workspace:^",

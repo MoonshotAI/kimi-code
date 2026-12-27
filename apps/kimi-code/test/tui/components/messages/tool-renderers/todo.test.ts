@@ -7,6 +7,8 @@ import {
   type TodoItem,
 } from '#/tui/components/messages/tool-renderers/todo';
 
+import { openMessage } from '../message-surfaces';
+
 function strip(text: string): string {
   return text.replaceAll(/\u001B\[[0-9;]*m/g, '');
 }
@@ -59,6 +61,21 @@ describe('TodoList card', () => {
 
     card.setExpanded(true);
     expect(cardLines(card).slice(1)).toEqual(['  ✓ d1', '  ● ip', '  ○ p1', '  ○ p2', '  ○ p3']);
+  });
+
+  it('shows the same rows on the fullscreen screen, folded and opened', () => {
+    const card = todoCard([
+      todo('d1', 'done'),
+      todo('p1', 'pending'),
+      todo('ip', 'in_progress'),
+      todo('p2', 'pending'),
+      todo('p3', 'pending'),
+    ]);
+    const lines = openMessage(card, 'fullscreen');
+    expect(lines().slice(1)).toEqual(['  ✓ d1', '  ● ip', '  … +3 more (3 pending) · ctrl+o to expand']);
+
+    card.setExpanded(true);
+    expect(lines().slice(1)).toEqual(['  ✓ d1', '  ○ p1', '  ● ip', '  ○ p2', '  ○ p3']);
   });
 
   it('shows the list a read-only call reports under a Read headline', () => {

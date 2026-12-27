@@ -8,7 +8,7 @@ const props = withDefaults(defineProps<{
   disabled?: boolean;
   separator?: boolean;
   size?: 'md' | 'lg';
-  role?: 'menuitem' | 'menuitemradio' | 'button' | 'option';
+  role?: 'menuitem' | 'menuitemradio' | 'menuitemcheckbox' | 'button' | 'option';
   hasPopup?: 'menu' | 'dialog';
   expanded?: boolean;
   selected?: boolean;
@@ -30,7 +30,7 @@ const buttonAttrs = computed(() => ({
   'aria-haspopup': props.hasPopup,
   'aria-expanded': props.expanded,
   'aria-selected': props.role === 'option' ? props.selected : undefined,
-  'aria-checked': props.role === 'menuitemradio' ? props.selected : undefined,
+  'aria-checked': props.role === 'menuitemradio' || props.role === 'menuitemcheckbox' ? props.selected : undefined,
 }));
 </script>
 

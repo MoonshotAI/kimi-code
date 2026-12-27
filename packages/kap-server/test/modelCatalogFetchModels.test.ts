@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { IConfigService } from '@moonshot-ai/agent-core-v2';
 import { FETCH_MODELS_MAX_BODY_BYTES } from '@moonshot-ai/kimi-code-product/provider-models';
 import { startHttpFixture, type HttpEndpoint } from '@moonshot-ai/testkit/fixtures';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
 import { authHeaders } from './helpers/auth';
@@ -244,6 +244,71 @@ describe('POST /api/v1/providers:fetch_models', () => {
       detail:
         'Provider "missing" declares api_key_env = "KIMI_TEST_FETCH_MODELS_MISSING" in config.toml, but the environment variable is not set or is empty.',
     });
+  });
+
+  it('refuses a saved provider that names two credentials instead of picking one', async () => {
+    vi.stubEnv('KIMI_TEST_FETCH_MODELS_KEY', 'sk-from-env');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    await boot('[providers.both]\ntype = "openai"\napi_key = "sk-inline"\napi_key_env = "KIMI_TEST_FETCH_MODELS_KEY"\n');
+    const requests: Array<string | undefined> = [];
+    const url = await upstream((req, res) => {
+      requests.push(req.headers.authorization);
+      json(res, 200, { data: [{ id: 'm' }] });
+    });
+
+    const refused = await postModels({ type: 'openai', base_url: url, provider_id: 'both' });
+    expect(refused.body.code).toBe(40001);
+    expect(refused.body.msg).toMatch(/both.*apiKey.*apiKeyEnv/);
+    expect(refused.body.msg).not.toContain('sk-');
+    expect(requests).toEqual([]);
+
+    const chosen = await postModels({ type: 'openai', base_url: url, provider_id: 'both', api_key: 'sk-typed' });
+    expect(chosen.body.data).toEqual({ ok: true, models: [{ id: 'm' }] });
+    expect(requests).toEqual(['Bearer sk-typed']);
+  });
+
+  it.each([
+    ['without a target', undefined, { kind: 'http', status: 302, detail: 'Redirect response is missing a Location header' }, 1],
+    ['in a loop', '/v1/models', { kind: 'http', status: 302, detail: 'Too many redirects (more than 3)' }, 4],
+    ['to a local file', 'file:///etc/passwd', { kind: 'network', detail: 'Upstream redirected to an invalid or non-http(s) URL' }, 1],
+  ])('explains a provider that redirects %s', async (_case, location, problem, requests) => {
+    await boot();
+    let seen = 0;
+    const url = await upstream((_req, res) => {
+      seen += 1;
+      res.writeHead(302, location === undefined ? {} : { location });
+      res.end();
+    });
+
+    const { body } = await postModels({ type: 'openai', base_url: `${url}/v1` });
+
+    expect(body.data).toEqual({ ok: false, ...problem });
+    expect(seen).toBe(requests);
+  });
+
+  it('refuses a model list whose announced size is over the limit without reading it', async () => {
+    await boot();
+    const url = await upstream((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(FETCH_MODELS_MAX_BODY_BYTES + 1) });
+      res.write('{"data":[');
+    });
+
+    const { body } = await postModels({ type: 'openai', base_url: url });
+
+    expect(body.data).toEqual({
+      ok: false,
+      kind: 'too_large',
+      status: 200,
+      detail: `Model list response exceeded the ${FETCH_MODELS_MAX_BODY_BYTES} byte limit`,
+    });
+  });
+
+  it('says that Vertex AI has no model list to fetch', async () => {
+    await boot();
+    const { body } = await postModels({ type: 'vertexai', base_url: 'https://vertex.example.test' });
+    expect(body.data).toEqual({ ok: false, kind: 'not_found', detail: 'Vertex AI does not support fetching model lists' });
   });
 
   it('rejects unknown and OAuth-managed provider_id references', async () => {

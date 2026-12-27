@@ -1,5 +1,7 @@
 import { isApplePlatform } from './shortcutKeys';
 
+export const TRANSCRIPT_SEARCH_DEBOUNCE_MS = 120;
+
 export interface FindKeyEventLike {
   key: string;
   code?: string;
@@ -114,13 +116,75 @@ export interface SegmentMatch {
   endOffset: number;
 }
 
+export interface CompiledSearchQuery {
+  readonly raw: string;
+  readonly pattern: string;
+}
+
+export function compileSearchQuery(query: string): CompiledSearchQuery | null {
+  if (query.length === 0) return null;
+  const pattern = needlePattern(foldCaseWithMap(query).folded);
+  if (pattern === null) return null;
+  return { raw: query, pattern };
+}
+
+export interface CompiledSearchSegments {
+  readonly haystack: string;
+  readonly hasExpandedFold: boolean;
+  readonly segments: readonly SegmentText[];
+}
+
+const BLOCK_SEP = '\u0000';
+
+export function compileSearchSegments(segments: readonly SegmentText[]): CompiledSearchSegments {
+  let haystack = '';
+  let hasExpandedFold = false;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    if (i > 0 && seg.gapBefore) haystack += BLOCK_SEP;
+    let folded = '';
+    for (const cp of seg.text) {
+      const lowered = cp.toLowerCase();
+      const foldedCp = CASEFOLD_SUPPLEMENT.get(lowered) ?? lowered;
+      if (foldedCp.length > 1 && foldedCp.length !== cp.length) hasExpandedFold = true;
+      folded += foldedCp;
+    }
+    haystack += folded;
+  }
+  return { haystack, hasExpandedFold, segments };
+}
+
+export function countCompiledMatches(
+  compiled: CompiledSearchSegments,
+  query: CompiledSearchQuery | null,
+  limit: number = MAX_MATCHES,
+): { count: number; truncated: boolean } {
+  if (query === null || compiled.haystack.length === 0 || limit <= 0) {
+    return { count: 0, truncated: false };
+  }
+  if (compiled.hasExpandedFold) {
+    let count = 0;
+    for (const _ of matchSegmentsLazy(compiled.segments, query.raw)) {
+      if (count >= limit) return { count, truncated: true };
+      count += 1;
+    }
+    return { count, truncated: false };
+  }
+  const needleRe = new RegExp(query.pattern, 'g');
+  let count = 0;
+  while (needleRe.exec(compiled.haystack) !== null) {
+    if (count >= limit) return { count, truncated: true };
+    count += 1;
+  }
+  return { count, truncated: false };
+}
+
 export function* matchSegmentsLazy(
-  segments: SegmentText[],
+  segments: readonly SegmentText[],
   query: string,
 ): Generator<SegmentMatch, void, void> {
   if (query.length === 0 || segments.length === 0) return;
   const folds = segments.map((segment) => foldCaseWithMap(segment.text));
-  const BLOCK_SEP = '\u0000';
   let haystack = '';
   const segFoldStart: number[] = [];
   for (let i = 0; i < segments.length; i++) {
@@ -195,7 +259,8 @@ export function needlePattern(foldedQuery: string): string | null {
   return parts.length === 0 ? null : parts.join('');
 }
 
-const SKIP_SUBTREE_SELECTOR = 'script, style, noscript, template, [inert], .top-sentinel';
+const SKIP_SUBTREE_SELECTOR =
+  'script, style, noscript, template, [inert], .top-sentinel, .history-navigation, [data-markstream-host-hidden="true"]';
 
 const BLOCK_TAGS = new Set([
   'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DIV', 'DL', 'DT',
@@ -217,7 +282,11 @@ function isBlockLevel(el: Element, cache: WeakMap<Element, boolean>): boolean {
   return block;
 }
 
-function blockAncestor(node: Node, root: Element, cache: WeakMap<Element, boolean>): Element {
+function blockAncestor(
+  node: Node,
+  root: Element | ShadowRoot,
+  cache: WeakMap<Element, boolean>,
+): Element | ShadowRoot {
   let el = node.parentElement;
   while (el !== null && el !== root && !isBlockLevel(el, cache)) {
     el = el.parentElement;
@@ -230,58 +299,83 @@ export const MAX_MATCHES = 1000;
 export function collectMatchRanges(
   root: Element,
   query: string,
+  limit: number = MAX_MATCHES,
 ): { ranges: Range[]; truncated: boolean } {
-  if (query.length === 0) return { ranges: [], truncated: false };
+  if (query.length === 0 || limit <= 0 || root.matches(SKIP_SUBTREE_SELECTOR)) {
+    return { ranges: [], truncated: false };
+  }
   const doc = root.ownerDocument;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      if (node.nodeType === Node.ELEMENT_NODE) {
-        if ((node as Element).matches(SKIP_SUBTREE_SELECTOR)) return NodeFilter.FILTER_REJECT;
-        if ((node as Element).matches('br, hr, wbr') && !(node as Element).closest(SKIP_SUBTREE_SELECTOR)) {
-          return NodeFilter.FILTER_ACCEPT;
-        }
-        return NodeFilter.FILTER_SKIP;
-      }
-      return NodeFilter.FILTER_ACCEPT;
-    },
-  });
   const blockCache = new WeakMap<Element, boolean>();
   const wsModeCache = new WeakMap<Element, WhitespaceMode>();
   const segments: {
     text: string;
     gapBefore: boolean;
     node: Node;
-    block: Element;
+    block: Element | ShadowRoot;
     wsMap: number[];
   }[] = [];
   let pendingGap = false;
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      pendingGap = true;
-      continue;
-    }
+
+  function pushTextNode(node: Node, boundary: Element | ShadowRoot): void {
     const raw = node.nodeValue ?? '';
-    if (raw.length === 0) continue;
+    if (raw.length === 0) return;
     const parent = node.parentElement;
-    if (parent === null) continue;
+    if (parent === null) return;
     let mode = wsModeCache.get(parent);
     if (mode === undefined) {
       mode = whitespaceModeOf(getComputedStyle(parent).whiteSpace);
       wsModeCache.set(parent, mode);
     }
     let { text, map: wsMap } = collapseWhitespaceWithMap(raw, mode);
-    if (text.length === 0) continue;
-    const block = blockAncestor(node, root, blockCache);
+    if (text.length === 0) return;
+    const block = blockAncestor(node, boundary, blockCache);
     const prev = segments.at(-1);
     const gapBefore = pendingGap || prev === undefined || prev.block !== block;
     if (!gapBefore && prev!.text.endsWith(' ') && text.startsWith(' ')) {
       text = text.slice(1);
       wsMap = wsMap.slice(1);
-      if (text.length === 0) continue;
+      if (text.length === 0) return;
     }
     segments.push({ text, gapBefore, node, block, wsMap });
     pendingGap = false;
   }
+
+  function visitElement(el: Element, boundary: Element | ShadowRoot): void {
+    if (el.matches(SKIP_SUBTREE_SELECTOR)) return;
+    if (el.shadowRoot !== null) {
+      pendingGap = true;
+      walk(el.shadowRoot, el.shadowRoot);
+      pendingGap = true;
+      return;
+    }
+    if (el.matches('br, hr, wbr')) {
+      pendingGap = true;
+      return;
+    }
+    if (el.tagName === 'SLOT' && typeof (el as HTMLSlotElement).assignedNodes === 'function') {
+      for (const assigned of (el as HTMLSlotElement).assignedNodes({ flatten: true })) {
+        if (assigned.nodeType === Node.TEXT_NODE) {
+          pushTextNode(assigned, boundary);
+        } else if (assigned.nodeType === Node.ELEMENT_NODE) {
+          visitElement(assigned as Element, boundary);
+        }
+      }
+      return;
+    }
+    walk(el, boundary);
+  }
+
+  function walk(container: Element | ShadowRoot, boundary: Element | ShadowRoot): void {
+    for (let child = container.firstChild; child !== null; child = child.nextSibling) {
+      if (child.nodeType === Node.ELEMENT_NODE) {
+        visitElement(child as Element, boundary);
+      } else if (child.nodeType === Node.TEXT_NODE) {
+        pushTextNode(child, boundary);
+      }
+    }
+  }
+
+  walk(root, root);
   const ranges: Range[] = [];
   for (const match of matchSegmentsLazy(segments, query)) {
     const startSeg = segments[match.startSeg]!;
@@ -290,7 +384,7 @@ export function collectMatchRanges(
     range.setStart(startSeg.node, startSeg.wsMap[match.startOffset]!);
     range.setEnd(endSeg.node, endSeg.wsMap[match.endOffset - 1]! + 1);
     if (range.getClientRects().length === 0) continue;
-    if (ranges.length >= MAX_MATCHES) return { ranges, truncated: true };
+    if (ranges.length >= limit) return { ranges, truncated: true };
     ranges.push(range);
   }
   return { ranges, truncated: false };

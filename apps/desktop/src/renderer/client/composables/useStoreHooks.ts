@@ -1,6 +1,5 @@
 import { notifySessionDeleted, notifySessionDestroyed } from '../client/sessionLifecycle';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
-import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { setAuthHooks } from '../stores/auth';
 import { setConfigHooks } from '../stores/config';
 import { setHostsHooks } from '../stores/hosts';
@@ -11,24 +10,21 @@ import { warningsStore } from '../stores/warnings';
 import { useModelProvider } from './useModelProvider';
 import { useSessionAdmin } from './useSessionAdmin';
 import { useSessionCleanup } from './useSessionCleanup';
-import { useSessionProfile } from './useSessionProfile';
-import { useSessionNavigation, useSessionRoute } from './useSessionSelection';
+import { useSessionRoute } from './useSessionSelection';
 import { useWarningActions } from './useWarningActions';
 import { useWorkspaceBoot } from './useWorkspaceBoot';
 import { useWorkspaceLifecycle } from './useWorkspaceLifecycle';
 import { useWorkspaceSkillsRefresh } from './useWorkspaceSkillsRefresh';
 
 function installStoreHooks(): () => void {
-  const { persistSessionProfile } = useSessionProfile();
   const { pushOperationFailure } = useWarningActions();
   const { load } = useWorkspaceBoot();
-  const { removeHostWorkspaces, handleUnavailableHosts } = useWorkspaceLifecycle(useSessionNavigation());
+  const { removeHostWorkspaces, handleUnavailableHosts } = useWorkspaceLifecycle();
   const { forgetWorkspaceSkillRoots } = useWorkspaceSkillsRefresh();
   const { invalidateSkillsForWorkspace, invalidateSkillsForSession } = useModelProvider();
   const { forgetSession } = useSessionCleanup();
   const { leaveSession } = useSessionRoute();
   const { dropSession } = useSessionAdmin();
-  const resetWorkspaceHooks = configureWorkspaceHooks(persistSessionProfile);
   setConfigHooks({
     pushOperationFailure,
     pushConfigWarnings: warningsStore().pushConfigWarnings,
@@ -75,7 +71,6 @@ function installStoreHooks(): () => void {
     notify: warningsStore().pushWarning,
   });
   return () => {
-    resetWorkspaceHooks();
     setConfigHooks(null);
     setUiPreferencesHooks(null);
     setAuthHooks(null);

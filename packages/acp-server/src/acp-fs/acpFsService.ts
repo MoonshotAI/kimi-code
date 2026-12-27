@@ -1,4 +1,4 @@
-import { dirname } from 'node:path';
+import { dirname, isAbsolute, relative, sep } from 'node:path';
 
 import { RequestError } from '@agentclientprotocol/sdk';
 import {
@@ -47,7 +47,7 @@ export class AcpHostFileSystem implements IHostFileSystem {
   ) {}
 
   async readText(path: string, options?: ReadTextOptions): Promise<string> {
-    if (!this.connection.fsReadTextFile) {
+    if (!this.connection.fsReadTextFile || this.isSessionFile(path)) {
       return this.inner.readText(path, options);
     }
     try {
@@ -57,15 +57,21 @@ export class AcpHostFileSystem implements IHostFileSystem {
       return content;
     } catch (error) {
       if (!(error instanceof RequestError) || error.code !== -32002) throw error;
-      throw new HostFsError(OsFsErrors.codes.OS_FS_NOT_FOUND, error.message, {
-        details: { path, op: 'read' },
-        cause: error,
+      return this.inner.readText(path, options).catch((diskError: unknown) => {
+        throw isHostFsNotFound(diskError)
+          ? new HostFsError(OsFsErrors.codes.OS_FS_NOT_FOUND, error.message, { details: { path, op: 'read' }, cause: error })
+          : diskError;
       });
     }
   }
 
+  private isSessionFile(path: string): boolean {
+    const inside = relative(this.ctx.sessionDir, path);
+    return inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
+  }
+
   async writeText(path: string, data: string): Promise<void> {
-    if (!this.connection.fsWriteTextFile) {
+    if (!this.connection.fsWriteTextFile || this.isSessionFile(path)) {
       return this.inner.writeText(path, data);
     }
     try {

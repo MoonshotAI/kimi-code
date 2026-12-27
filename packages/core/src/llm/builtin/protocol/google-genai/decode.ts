@@ -26,6 +26,10 @@ function extractChunkFinishReason(response: Record<string, unknown>): unknown {
   return first?.['finishReason'] ?? first?.['finish_reason'];
 }
 
+export function hasFinishReason(response: unknown): boolean {
+  return normalizeFinishReason(extractChunkFinishReason(response as Record<string, unknown>)) !== NO_FINISH;
+}
+
 function normalizeFinishReason(raw: unknown): FinishInfo {
   if (raw === null || raw === undefined) {
     return NO_FINISH;

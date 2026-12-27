@@ -474,6 +474,14 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     }
   });
 
+  it('refuses to create a provider with both an API key and an environment variable for it', async () => {
+    await boot();
+    const { body } = await postJson('/api/v1/providers', { ...CREATE_BODY, api_key_env: 'KIMI_TEST_OPENAI_KEY' });
+    expect(body.code).toBe(40001);
+    expect(body.msg).toMatch(/apiKey.*apiKeyEnv/);
+    expect(await readConfigToml()).toEqual({});
+  });
+
   it('deletes a provider and its model aliases, keeping unrelated defaults', async () => {
     await boot(KEEP_DEFAULT_TOML);
     const { status, text } = await deleteJson<unknown>('/api/v1/providers/openai');
@@ -761,6 +769,26 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
       });
       const sibling = await getJson<{ api_key?: string }>('/api/v1/providers/corp-claude');
       expect(sibling.body.data.api_key).toBe('sk-new');
+    });
+
+    it('points the provider default at the alias its model already has and keeps the stored key', async () => {
+      await boot(REGISTRY_TOML.replace('[models."corp-openai/gpt"]', '[models.fast]'));
+      const { body } = await putJson<unknown>('/api/v1/providers/corp-openai', { ...REGISTRY_REPLACE_BODY, default_model: 'gpt' });
+      expect(body.code).toBe(0);
+      const onDisk = await readConfigToml();
+      expect(onDisk).toMatchObject({ providers: { 'corp-openai': { default_model: 'fast', api_key: 'sk-old' } } });
+      expect(Object.keys(onDisk['models'] as object)).toEqual(['fast']);
+    });
+
+    it('refuses to edit a provider whose registry is no longer configured', async () => {
+      await boot(REGISTRY_TOML.replace('[provider_registries.corp]', '[provider_registries.other]'));
+      const before = await readConfigToml();
+      const { body } = await putJson<unknown>('/api/v1/providers/corp-openai', { ...REGISTRY_REPLACE_BODY, api_key: 'sk-new' });
+      expect(body).toMatchObject({
+        code: 40001,
+        msg: 'provider corp-openai references provider registry "corp", which is not configured',
+      });
+      expect(await readConfigToml()).toEqual(before);
     });
 
     it('switches the registry to api_key_env when only api_key_env is sent', async () => {

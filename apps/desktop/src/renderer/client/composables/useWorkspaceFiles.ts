@@ -2,6 +2,7 @@ import { watch } from 'vue';
 import {
   FS_DIRECTORY_NOT_FOUND_CODE,
   isDaemonApiError,
+  isGitMissingError,
   isFileTooLargeError,
   type AppSession,
   type FsEntry,
@@ -10,7 +11,7 @@ import {
   type SuggestFilesOptions,
 } from '../../core/api';
 import type { FileItem } from '../../core/client';
-import { createImageObjectUrl, expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, releaseImageObjectUrl, workspaceRootKey } from '../../core/lib';
+import { createImageObjectUrl, expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, isHomePathInput, logWarn, pathRelativeTo, releaseImageObjectUrl, workspaceRootKey } from '../../core/lib';
 import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';
@@ -27,6 +28,7 @@ const IMAGE_BLOB_CACHE_MAX_ENTRIES = 8;
 const IMAGE_BLOB_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 
 const imageBlobCache = new Map<string, { url: string; bytes: number }>();
+const imageBlobInFlight = new Map<string, Promise<string | null>>();
 let imageBlobCacheBytes = 0;
 
 function isImageTooLargeError(err: unknown): boolean {
@@ -40,26 +42,35 @@ async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<
     imageBlobCache.set(key, cached);
     return cached.url;
   }
+  const pending = imageBlobInFlight.get(key);
+  if (pending !== undefined) return pending;
   if (typeof URL.createObjectURL !== 'function') return null;
-  try {
-    const blob = await load();
-    if (blob.size > IMAGE_STREAM_MAX_BYTES) return null;
-    const existing = imageBlobCache.get(key);
-    if (existing) return existing.url;
-    const url = createImageObjectUrl(blob);
-    imageBlobCache.set(key, { url, bytes: blob.size });
-    imageBlobCacheBytes += blob.size;
-    while (imageBlobCache.size > IMAGE_BLOB_CACHE_MAX_ENTRIES || (imageBlobCacheBytes > IMAGE_BLOB_CACHE_MAX_BYTES && imageBlobCache.size > 1)) {
-      const oldest = imageBlobCache.entries().next().value;
-      if (oldest === undefined) break;
-      imageBlobCache.delete(oldest[0]);
-      imageBlobCacheBytes -= oldest[1].bytes;
-      releaseImageObjectUrl(oldest[1].url);
+  const task = (async (): Promise<string | null> => {
+    try {
+      const blob = await load();
+      if (blob.size > IMAGE_STREAM_MAX_BYTES) return null;
+      const existing = imageBlobCache.get(key);
+      if (existing) return existing.url;
+      const url = createImageObjectUrl(blob);
+      imageBlobCache.set(key, { url, bytes: blob.size });
+      imageBlobCacheBytes += blob.size;
+      while (imageBlobCache.size > IMAGE_BLOB_CACHE_MAX_ENTRIES || (imageBlobCacheBytes > IMAGE_BLOB_CACHE_MAX_BYTES && imageBlobCache.size > 1)) {
+        const oldest = imageBlobCache.entries().next().value;
+        if (oldest === undefined) break;
+        imageBlobCache.delete(oldest[0]);
+        imageBlobCacheBytes -= oldest[1].bytes;
+        releaseImageObjectUrl(oldest[1].url);
+      }
+      return url;
+    } catch {
+      return null;
     }
-    return url;
-  } catch {
-    return null;
-  }
+  })();
+  imageBlobInFlight.set(key, task);
+  void task.finally(() => {
+    if (imageBlobInFlight.get(key) === task) imageBlobInFlight.delete(key);
+  });
+  return task;
 }
 
 type SuggestRequest = [input: { query: string; limit: number }, options: SuggestFilesOptions];
@@ -162,6 +173,7 @@ export function useWorkspaceFiles() {
         samePullRequest(s.pullRequest, pr) ? s : { ...s, pullRequest: pr },
       );
     } catch (error) {
+      if (isCurrent()) store.setGitStatusProblem(requestKey, isGitMissingError(error) ? 'unavailable' : 'failed');
       if (!isDaemonApiError(error) || error.code !== FS_DIRECTORY_NOT_FOUND_CODE || !isCurrent()) return;
       if (checkout?.setup.status !== 'ready' || !checkout.path) return;
       const fresh = await getClientApi().getSession(sessionId, options).catch(() => undefined);
@@ -340,7 +352,7 @@ export function useWorkspaceFiles() {
     const deviceApi = getDeviceApi(hostId);
     let path = /^file:/i.test(candidate) ? fileUrlPath(candidate) : candidate;
     if (path === null) return null;
-    if (path === '~' || path.startsWith('~/')) {
+    if (isHomePathInput(path)) {
       const { home } = await deviceApi.getFsHome();
       if (!home) return null;
       path = expandWorkspacePathTilde(path, home);

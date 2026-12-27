@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { inAppTooltipOpen } from '../../../../src/renderer/core/composables/tooltipStack';
 import { startMentionTooltip, type LinkCardMount } from '../../../../src/renderer/editor/transcript/mentionTooltip';
 import { buildLinkPill, linkAttrsFromElement } from '../../../../src/renderer/editor/features/link/pill';
 import { LINK_SITE_KINDS, type LinkAttrs } from '../../../../src/renderer/editor/features/link/url';
@@ -263,5 +264,26 @@ describe('URL-only media previews', () => {
     const preview = document.querySelector<HTMLElement>(`${selector}.mention-tip-media-el`);
     expect(preview?.getAttribute('src')).toBe(url);
     expect(document.querySelector('.mention-tip-media-hint')?.textContent).not.toBe('unavailable');
+  });
+
+  it('registers browser-reference pill preview tooltips in inAppTooltipOpen and releases on dismissal', async () => {
+    vi.useFakeTimers();
+    expect(inAppTooltipOpen.value).toBe(false);
+
+    const pill = document.createElement('span');
+    pill.className = 'mention-pill browser-reference-pill';
+    pill.dataset.browserRefLabel = 'Image: Google';
+    pill.textContent = 'Image: Google';
+    document.body.append(pill);
+
+    move(pill, 24, 24);
+    await vi.runOnlyPendingTimersAsync();
+
+    expect(document.querySelector('.mention-tip.positioned')).not.toBeNull();
+    expect(inAppTooltipOpen.value).toBe(true);
+
+    document.body.dispatchEvent(new MoveEvent('pointerdown', { bubbles: true, clientX: 400, clientY: 400 }));
+    expect(document.querySelector('.mention-tip.positioned')).toBeNull();
+    expect(inAppTooltipOpen.value).toBe(false);
   });
 });

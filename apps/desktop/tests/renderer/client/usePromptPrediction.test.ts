@@ -4,7 +4,7 @@ import type { ConversationTurnHeader } from '../../../src/renderer/core/conversa
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { usePromptPrediction } from '../../../src/renderer/client/composables/usePromptPrediction';
 import { configStore } from '../../../src/renderer/client/stores/config';
-import { modeStore } from '../../../src/renderer/client/stores/mode';
+import { useSessionModes } from '../../../src/renderer/client/composables/useSessionModes';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 
@@ -38,7 +38,7 @@ afterEach(() => {
   stopObserving = undefined;
   const { handlePredictionTurnsRemoved } = usePromptPrediction();
   handlePredictionTurnsRemoved(SID, ['t0']);
-  modeStore().setPlanMode(false);
+  useSessionModes().setPlanMode(false);
   configStore().experimentalFlags = {};
   sessionsStore().setActiveSessionId(undefined);
   resetClientApi();
@@ -61,7 +61,7 @@ describe('usePromptPrediction', () => {
     expect(predictNextPrompt).toHaveBeenCalledWith(SID, { predictionId: expect.any(String), expectedTurnId: 0 });
     expect(promptPredictionHasTurn.value).toBe(true);
 
-    modeStore().setPlanMode(true);
+    useSessionModes().setPlanMode(true);
     expect(promptPrediction.value).toBeNull();
   });
 });

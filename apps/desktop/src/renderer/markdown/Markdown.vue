@@ -13,7 +13,7 @@ import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstr
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '../core/composables';
 import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '../core/contracts';
-import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath } from '../core/lib';
+import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput, retainImageObjectUrl } from '../core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '../editor/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '../editor/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
@@ -22,11 +22,14 @@ import Frontmatter from './Frontmatter.vue';
 import { configureMarkdownIt } from './lib/inlineMath';
 import { markdownRenderPlan } from './lib/markdownPerformance';
 import { splitDiffFences } from './lib/codeFences';
+import { imagePlacements, type ImagePlacement } from './lib/imagePlacement';
 import { imageSources, rewriteImageSources } from './lib/imageSources';
+import { codeHighlightPool } from './lib/codeHighlightWorker';
 import { MARKDOWN_CODE_THEME, MARKDOWN_CODE_THEME_DARK } from './lib/codeTheme';
 import { isMarkdownCodeHeader, markdownFenceSources } from './lib/codePreview';
 import { listMarkerWidth } from './lib/listMarkerWidth';
 import { HistoryImageCacheKey } from './lib/historyImages';
+import { acquireLocalImage, displayImageUrl, isDirectImage, materializeLocalImage } from './lib/localImageUrls';
 import { createMarkdownImageSizes, MarkdownImageSizesKey, pendingImageIndex, pendingImageSrc, type ImageSize } from './lib/imageSizes';
 import { copyCodeBlockFallback, copyTextToClipboard } from './lib/clipboard';
 import { markdownTableSources } from './lib/tableSource';
@@ -36,11 +39,11 @@ import { ensureCodeTooltip, hideCodeTooltipIfAnchorGone, hideCodeTooltipIfAnchor
 import { ensureLinkTooltip, syncLinkTooltipWithAnchor, hideLinkTooltipIfAnchorWithin } from './lib/linkTooltip';
 import {
   destroyTableWideToggles,
-  ensureTableWideToggle,
-  positionTableActions,
+  ensureTableWideToggles,
   pruneTableWideToggles,
   readTableUserSize,
   restoreTableUserSize,
+  scheduleTableActionsPosition,
   TABLE_TOGGLE_EVENT,
   tableWidthTransitionMs,
   toggleTableWide,
@@ -149,6 +152,9 @@ function saveWindowState(): void {
   restoredScroll = new WeakSet();
 }
 
+let scannedFileLinkText = new WeakMap<Text, string>();
+let processedPunctuation = new WeakMap<HTMLElement, string>();
+
 watch(() => props.text, () => {
   pendingPreviews.clear();
   previewedCode.clear();
@@ -157,37 +163,51 @@ watch(() => props.text, () => {
   savedTableSizes = [];
   savedDetails = [];
   savedScroll = [];
+  scannedFileLinkText = new WeakMap();
+  processedPunctuation = new WeakMap();
 });
 
 function restoreWindowState(): void {
   const root = mdRef.value;
   if (!root || !historyState) return;
-  historyNodes<HTMLElement>(root, '.code-block-container').forEach((el, index) => {
-    const saved = savedCode[index];
-    if (!saved || restoredElements.has(el)) return;
-    el.classList.toggle('md-code-wrap', saved.wrap);
-    el.classList.toggle('md-code-nums', saved.nums);
-    ensureCodeBlockToggles(el, codeBlockToggleLabels());
-    restoredElements.add(el);
-  });
-  historyNodes<HTMLElement>(root, '.table-node-wrapper').forEach((el, index) => {
-    if (savedTables[index] === undefined || restoredElements.has(el)) return;
-    if (savedTables[index] !== el.classList.contains('md-table-wide')) toggleTableWide(el, tableWideLabels());
-    restoreTableUserSize(el, savedTableSizes[index]);
-    restoredElements.add(el);
-  });
-  historyNodes<HTMLDetailsElement>(root, 'details').forEach((el, index) => {
-    if (savedDetails[index] === undefined || restoredElements.has(el)) return;
-    el.open = savedDetails[index]!;
-    restoredElements.add(el);
-  });
-  scrollSurfaces().forEach((el, index) => {
-    const saved = savedScroll[index];
-    if (!saved || !el || restoredScroll.has(el)) return;
-    el.scrollTop = saved.top;
-    el.scrollLeft = saved.left;
-    if (Math.abs(el.scrollTop - saved.top) < 1 && Math.abs(el.scrollLeft - saved.left) < 1) restoredScroll.add(el);
-  });
+  if (savedCode.length > 0 && (isMobileDevice || savedCode.some((c) => c.wrap || c.nums))) {
+    historyNodes<HTMLElement>(root, '.code-block-container').forEach((el, index) => {
+      const saved = savedCode[index];
+      if (!saved || restoredElements.has(el)) return;
+      el.classList.toggle('md-code-wrap', saved.wrap);
+      el.classList.toggle('md-code-nums', saved.nums);
+      ensureCodeBlockToggles(el, codeBlockToggleLabels());
+      restoredElements.add(el);
+    });
+  }
+  if (savedTables.some(Boolean)) {
+    historyNodes<HTMLElement>(root, '.table-node-wrapper').forEach((el, index) => {
+      if (savedTables[index] === undefined || restoredElements.has(el)) return;
+      if (savedTables[index] !== el.classList.contains('md-table-wide')) toggleTableWide(el, tableWideLabels());
+      restoreTableUserSize(el, savedTableSizes[index]);
+      restoredElements.add(el);
+    });
+  }
+  if (savedDetails.length > 0) {
+    historyNodes<HTMLDetailsElement>(root, 'details').forEach((el, index) => {
+      if (savedDetails[index] === undefined || restoredElements.has(el)) return;
+      el.open = savedDetails[index]!;
+      restoredElements.add(el);
+    });
+  }
+  if (savedScroll.some((s) => s.top !== 0 || s.left !== 0)) {
+    scrollSurfaces().forEach((el, index) => {
+      const saved = savedScroll[index];
+      if (!saved || !el || restoredScroll.has(el)) return;
+      if (saved.top === 0 && saved.left === 0) {
+        restoredScroll.add(el);
+        return;
+      }
+      el.scrollTop = saved.top;
+      el.scrollLeft = saved.left;
+      if (Math.abs(el.scrollTop - saved.top) < 1 && Math.abs(el.scrollLeft - saved.left) < 1) restoredScroll.add(el);
+    });
+  }
 }
 
 const final = computed(() => !props.streaming);
@@ -203,24 +223,160 @@ const isDark = useIsDark();
 
 const allowBatchRender = computed(() => !props.streaming && !historyState);
 
-const resolvedImages = reactive(new Map<string, string>(imageKey ? imageCache?.get(imageKey, props.text) : undefined));
+let disposed = false;
+let imageResolutionEpoch = 0;
+
+const ownedImages = new Map<string, () => void>();
+const resolvedImages = reactive(new Map<string, string>());
+const cachedImages = imageKey ? imageCache?.get(imageKey, props.text) : undefined;
+if (cachedImages) {
+  for (const [src, url] of cachedImages) {
+    if (url.startsWith('blob:')) {
+      const release = retainImageObjectUrl(url);
+      if (!release) continue;
+      ownedImages.set(src, release);
+    }
+    resolvedImages.set(src, url);
+  }
+}
 const pendingImages = new Set<string>();
 const staleImages = new Set<string>();
+const retriedBlobImages = new Set<string>();
+const unconvertibleImages = new Set<string>();
+const cacheGeneration = imageCache?.generation?.();
+let syncedCacheText: string | undefined = cachedImages ? props.text : undefined;
 
 const images = computed(() => imageSources(markdownBody.value));
+const placements = computed(() => imagePlacements(markdownBody.value, images.value));
 
-function isDirectImage(url: string): boolean {
-  return url.startsWith('blob:') || /^data:image\/(?:png|gif|jpe?g|webp|avif|bmp);base64,/i.test(url);
+function releaseOwnedImage(src: string): void {
+  const release = ownedImages.get(src);
+  if (!release) return;
+  ownedImages.delete(src);
+  release();
 }
 
-provide(MarkdownImageUrlsKey, (token) => {
+function setResolvedImage(src: string, url: string, release?: () => void): void {
+  const previous = ownedImages.get(src);
+  if (release) ownedImages.set(src, release);
+  else ownedImages.delete(src);
+  resolvedImages.set(src, url);
+  previous?.();
+}
+
+function cacheGenerationCurrent(): boolean {
+  return cacheGeneration === undefined || imageCache?.generation?.() === cacheGeneration;
+}
+
+function syncHistoryImageCache(): void {
+  if (!imageKey || !imageCache || !cacheGenerationCurrent()) return;
+  if (resolvedImages.size > 0) {
+    imageCache.set(imageKey, props.text, resolvedImages);
+    syncedCacheText = props.text;
+  } else {
+    imageCache.delete?.(imageKey);
+    syncedCacheText = undefined;
+  }
+}
+
+function isActiveImage(src: string): boolean {
+  for (const [index, entry] of images.value.entries()) {
+    if (entry.src === src && placements.value[index] !== 'code' && isLocalImageSrc(src)) return true;
+  }
+  return false;
+}
+
+function hasTextPlacement(src: string): boolean {
+  for (const [index, entry] of images.value.entries()) {
+    if (entry.src === src && placements.value[index] === 'text') return true;
+  }
+  return false;
+}
+
+function pruneUnusedImages(): void {
+  const active = new Set<string>();
+  for (const [index, { src }] of images.value.entries()) {
+    if (src && placements.value[index] !== 'code' && isLocalImageSrc(src)) active.add(src);
+  }
+  let removed = false;
+  for (const src of resolvedImages.keys()) {
+    if (active.has(src)) continue;
+    resolvedImages.delete(src);
+    staleImages.delete(src);
+    retriedBlobImages.delete(src);
+    unconvertibleImages.delete(src);
+    releaseOwnedImage(src);
+    removed = true;
+  }
+  if (removed) syncHistoryImageCache();
+}
+
+function recoverBrokenImage(src: string, failedUrl: string): void {
+  if (disposed || retriedBlobImages.has(src)) return;
+  if (resolvedImages.get(src) !== failedUrl) return;
+  retriedBlobImages.add(src);
+  resolvedImages.delete(src);
+  releaseOwnedImage(src);
+  syncHistoryImageCache();
+  queueImageResolution();
+}
+
+function directImage(token: string): { url: string; path?: string; convert?: boolean; onError?: () => void } | undefined {
   const index = pendingImageIndex(token);
   if (index === null) return;
   const original = images.value[index]?.src;
   if (!original || !isLocalImageSrc(original)) return;
   const url = resolvedImages.get(original);
-  if (url && isDirectImage(url)) return { url, path: localImagePath(original) };
-});
+  if (url && isDirectImage(url)) {
+    return {
+      url,
+      path: localImagePath(original),
+      convert: !unconvertibleImages.has(original),
+      onError: url.startsWith('blob:') ? () => recoverBrokenImage(original, url) : undefined,
+    };
+  }
+}
+
+provide(MarkdownImageUrlsKey, directImage);
+
+const htmlImages = new Map<HTMLImageElement, { token: string; source: string; url: string; release?: () => void }>();
+
+function processHtmlImages(): void {
+  if (!mdRef.value) return;
+  for (const img of mdRef.value.querySelectorAll('img')) {
+    if (img.closest('.image-node-container')) continue;
+    const src = img.getAttribute('src') ?? '';
+    const shown = htmlImages.get(img);
+    const token = shown?.url === src ? shown.token : src;
+    const resolved = directImage(token);
+    const source = resolved?.url;
+    if (shown && shown.url === src && shown.source === source) continue;
+    if (source !== undefined) {
+      const display = acquireLocalImage(source, { convert: resolved?.convert });
+      let release = display.release;
+      if (display.url.startsWith('blob:') && resolved?.onError) {
+        const handleError = () => resolved.onError?.();
+        img.addEventListener('error', handleError, { once: true });
+        const prevRelease = release;
+        release = () => {
+          img.removeEventListener('error', handleError);
+          prevRelease?.();
+        };
+      }
+      htmlImages.set(img, { token, source, url: display.url, release });
+      img.setAttribute('src', display.url);
+    } else if (shown !== undefined) {
+      htmlImages.delete(img);
+      if (token !== src) img.setAttribute('src', token);
+    }
+    shown?.release?.();
+  }
+  for (const [img, { release }] of htmlImages) {
+    if (mdRef.value.contains(img)) continue;
+    release?.();
+    htmlImages.delete(img);
+  }
+}
 
 function isLocalImageSrc(src: string): boolean {
   return !/^(https?:|data:|blob:)/i.test(src);
@@ -238,23 +394,35 @@ function queueImageResolution(): void {
   const resolveImage = resolveImageFn.value;
   if (!resolveImage) return;
   const epoch = imageResolutionEpoch;
-  for (const { src } of images.value) {
-    if (!src || !isLocalImageSrc(src)) continue;
+  for (const [index, { src }] of images.value.entries()) {
+    if (!src || placements.value[index] === 'code' || !isLocalImageSrc(src)) continue;
     if (resolvedImages.has(src) && !staleImages.has(src)) continue;
     if (pendingImages.has(src)) continue;
     pendingImages.add(src);
     resolveImage(src)
       .then((url) => {
-        if (epoch !== imageResolutionEpoch) return;
+        if (disposed || epoch !== imageResolutionEpoch || !isActiveImage(src)) return;
         const resolved = url !== src ? url : '';
         staleImages.delete(src);
-        resolvedImages.set(src, resolved);
-        if (resolved && imageKey) imageCache?.set(imageKey, props.text, resolvedImages);
+        if (!resolved) {
+          setResolvedImage(src, '');
+          syncHistoryImageCache();
+          return;
+        }
+        const textPlaced = hasTextPlacement(src);
+        const materialized = textPlaced
+          ? materializeLocalImage(resolved)
+          : { url: resolved, release: retainImageObjectUrl(resolved) };
+        if (textPlaced && materialized.url === resolved && !resolved.startsWith('blob:')) unconvertibleImages.add(src);
+        else unconvertibleImages.delete(src);
+        setResolvedImage(src, materialized.url, materialized.release);
+        syncHistoryImageCache();
       })
       .catch(() => {
-        if (epoch !== imageResolutionEpoch) return;
+        if (disposed || epoch !== imageResolutionEpoch || !isActiveImage(src)) return;
         staleImages.delete(src);
-        resolvedImages.set(src, '');
+        setResolvedImage(src, '');
+        syncHistoryImageCache();
       })
       .finally(() => {
         if (epoch === imageResolutionEpoch) pendingImages.delete(src);
@@ -262,24 +430,23 @@ function queueImageResolution(): void {
   }
 }
 
-let imageResolutionEpoch = 0;
-
 watch(resolveImageFn, () => {
   imageResolutionEpoch += 1;
+  retriedBlobImages.clear();
+  unconvertibleImages.clear();
   for (const src of resolvedImages.keys()) staleImages.add(src);
   pendingImages.clear();
   queueImageResolution();
-})
+});
 
-function rewriteImageSrcs(text: string): string {
+function rewriteImageSrcs(text: string, shown: readonly ImagePlacement[]): string {
   const resolveImage = resolveImageFn.value;
   if (!resolveImage) return text;
   const sub = (src: string, index: number): string | null => {
-    if (!isLocalImageSrc(src)) return null;
+    if (!shown.includes(placements.value[index]!) || !isLocalImageSrc(src)) return null;
     const resolved = resolvedImages.get(src);
     if (resolved === undefined) return pendingImageSrc(index);
-    // Raw HTML bypasses the custom Markdown image node and needs its real URL.
-    if (!images.value[index]?.html && isDirectImage(resolved)) return pendingImageSrc(index);
+    if (isDirectImage(resolved)) return pendingImageSrc(index);
     return resolved || null;
   };
   return rewriteImageSources(text, images.value, sub);
@@ -287,7 +454,10 @@ function rewriteImageSrcs(text: string): string {
 
 watch(
   markdownBody,
-  () => queueImageResolution(),
+  () => {
+    pruneUnusedImages();
+    queueImageResolution();
+  },
   { immediate: true },
 );
 
@@ -302,7 +472,7 @@ function imageSourceOf(src: string): { key: string; pending: boolean } {
     return { key, pending: !resolvedImages.has(key) };
   }
   for (const [original, resolved] of resolvedImages) {
-    if (resolved === src) return { key: original, pending: false };
+    if (resolved === src || displayImageUrl(resolved) === src) return { key: original, pending: false };
   }
   return { key: src, pending: false };
 }
@@ -314,7 +484,7 @@ function localImagePath(src: string): string | undefined {
   const filePath = fileUrlPath(src);
   if (filePath !== null) return filePath;
   const path = decodeImageSrc(src);
-  if (path === '~' || path.startsWith('~/')) return undefined;
+  if (isHomePathInput(path)) return undefined;
   return isAbsoluteLocalPath(path) || !/^[a-z][a-z\d+.-]*:/i.test(path) ? path : undefined;
 }
 
@@ -362,32 +532,50 @@ function refreshFileLinkResolutions(): void {
   }
 }
 
+function isExcludedFileLinkAncestor(el: Element): boolean {
+  const tag = el.localName;
+  if (tag === 'a' || tag === 'pre' || tag === 'svg') return true;
+  return el.classList.contains('md-file-link') || el.classList.contains('md-frontmatter');
+}
+
 function processFileLinks(): void {
   if (!mdRef.value || !props.openFile || props.streaming) return;
-  const walker = document.createTreeWalker(mdRef.value, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(
+    mdRef.value,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          return isExcludedFileLinkAncestor(node as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+        }
+        const text = node as Text;
+        if (scannedFileLinkText.get(text) === text.data) return NodeFilter.FILTER_SKIP;
+        return text.data.trim().length > 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
+    },
+  );
   const textNodes: Text[] = [];
   let node = walker.nextNode();
   while (node) {
-    const text = node as Text;
-    const parent = text.parentElement;
-    if (
-      parent &&
-      !parent.closest('a, pre, .md-file-link, .md-frontmatter, svg') &&
-      text.data.trim().length > 0
-    ) {
-      textNodes.push(text);
-    }
+    textNodes.push(node as Text);
     node = walker.nextNode();
   }
 
+  const aliases = filePathAliases.value;
   for (const text of textNodes) {
-    const matches = findFilePathLinks(text.data, { aliases: filePathAliases.value });
-    if (matches.length === 0 || !text.parentNode) continue;
+    const data = text.data;
+    const matches = findFilePathLinks(data, { aliases });
+    if (matches.length === 0 || !text.parentNode) {
+      scannedFileLinkText.set(text, data);
+      continue;
+    }
     const frag = document.createDocumentFragment();
     let cursor = 0;
     for (const match of matches) {
       if (match.start > cursor) {
-        frag.append(document.createTextNode(text.data.slice(cursor, match.start)));
+        const plain = document.createTextNode(data.slice(cursor, match.start));
+        scannedFileLinkText.set(plain, plain.data);
+        frag.append(plain);
       }
       const resolved = resolveCandidate(match.path);
       const link = document.createElement('span');
@@ -421,8 +609,10 @@ function processFileLinks(): void {
       frag.append(link);
       cursor = match.end;
     }
-    if (cursor < text.data.length) {
-      frag.append(document.createTextNode(text.data.slice(cursor)));
+    if (cursor < data.length) {
+      const plain = document.createTextNode(data.slice(cursor));
+      scannedFileLinkText.set(plain, plain.data);
+      frag.append(plain);
     }
     text.parentNode.replaceChild(frag, text);
   }
@@ -598,10 +788,9 @@ function resolveTableCopy(wrapper: HTMLElement): string | null {
 function processTableWideToggles(): void {
   if (!mdRef.value || props.streaming) return;
   pruneTableWideToggles(mdRef.value);
-  const labels = tableWideLabels();
-  for (const wrapper of mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper')) {
-    ensureTableWideToggle(wrapper, labels, wrapper.closest('.markdown-code-preview') ? undefined : resolveTableCopy);
-  }
+  const wrappers = mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper');
+  if (wrappers.length === 0) return;
+  ensureTableWideToggles(wrappers, tableWideLabels(), (wrapper) => (wrapper.closest('.markdown-code-preview') ? undefined : resolveTableCopy));
 }
 
 function processTableSelections(): void {
@@ -662,8 +851,8 @@ interface CodePreview {
   plan: ReturnType<typeof markdownRenderPlan>;
 }
 const codePreviews = shallowRef<CodePreview[]>([]);
-const displayBody = computed(() => rewriteImageSrcs(markdownBody.value));
-const previewSources = computed(() => props.streaming ? [] : markdownFenceSources(displayBody.value));
+const displayBody = computed(() => rewriteImageSrcs(markdownBody.value, ['text']));
+const previewSources = computed(() => props.streaming ? [] : markdownFenceSources(rewriteImageSrcs(markdownBody.value, ['text', 'preview'])));
 const previewedCode = reactive(new Set<number>());
 let nextPreviewId = 0;
 
@@ -708,10 +897,18 @@ function setCodePreview(entry: CodePreview, value: string): void {
   entry.container.classList.toggle('markdown-preview-active', value === 'preview');
 }
 
+const PUNCTUATION_RUN_RE = /^[ \t]*[、。，；：！？（）「」『』【】《》〈〉〔〕［］｛｝]+[ \t]*$/u;
+
 function processInlinePunctuation(): void {
   for (const node of mdRef.value?.querySelectorAll<HTMLElement>('.text-node') ?? []) {
+    const content = node.textContent ?? '';
+    if (processedPunctuation.get(node) === content) continue;
+    processedPunctuation.set(node, content);
     if (node.closest('pre, code, svg, .md-frontmatter')) continue;
-    node.classList.toggle('md-punctuation-run', /^[ \t]*[、。，；：！？（）「」『』【】《》〈〉〔〕［］｛｝]+[ \t]*$/u.test(node.textContent ?? ''));
+    const isRun = PUNCTUATION_RUN_RE.test(content);
+    if (node.classList.contains('md-punctuation-run') !== isRun) {
+      node.classList.toggle('md-punctuation-run', isRun);
+    }
   }
 }
 
@@ -726,12 +923,11 @@ function processOrderedListMarkers(): void {
 
 function positionAllTableActions(): void {
   if (!mdRef.value || props.streaming) return;
-  for (const wrapper of mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper')) {
-    positionTableActions(wrapper);
-  }
+  const wrappers = mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper');
+  if (wrappers.length === 0) return;
+  scheduleTableActionsPosition(wrappers, { refreshAncestors: true });
 }
 
-let disposed = false;
 let fileLinkProcessingPending = false;
 
 function scheduleFileLinkProcessing(): void {
@@ -747,6 +943,7 @@ function scheduleFileLinkProcessing(): void {
       processInlinePunctuation();
       processOrderedListMarkers();
     }
+    processHtmlImages();
     processFileLinks();
     processMarkdownLinks();
     processTableWideToggles();
@@ -755,11 +952,14 @@ function scheduleFileLinkProcessing(): void {
     processCodeBlockToggles();
     codeScrollbars?.sync();
     restoreWindowState();
+    observer?.takeRecords();
   });
 }
 
 watch(() => props.text, scheduleFileLinkProcessing);
 watch(() => props.streaming, scheduleFileLinkProcessing);
+watch(resolvedImages, scheduleFileLinkProcessing);
+watch(previewSources, scheduleFileLinkProcessing);
 watch(() => props.resolveFilePath, refreshFileLinkResolutions);
 watch(
   () => [
@@ -789,6 +989,7 @@ let codeScrollbars: ReturnType<typeof createCodeScrollbars> | null = null;
 let observer: MutationObserver | null = null;
 let tableWideResizeObserver: ResizeObserver | null = null;
 onMounted(() => {
+  processHtmlImages();
   ensureCodeTooltip();
   ensureLinkTooltip({
     openExternalLabel: () => t('conversation.openLinkExternally'),
@@ -820,12 +1021,17 @@ onBeforeUnmount(() => {
     saveWindowState();
     historyState.set(historyKey, { text: props.text, code: savedCode, tables: savedTables, tableSizes: savedTableSizes, details: savedDetails, scroll: savedScroll, wraps: [...wrappedDiffs], numbers: [...numberedDiffs], previews: [...new Set([...pendingPreviews, ...codePreviews.value.filter(entry => previewedCode.has(entry.sourceIndex)).map(entry => entry.sourceIndex)])] });
   }
+  if (resolvedImages.size > 0 && syncedCacheText !== props.text) syncHistoryImageCache();
+  for (const release of ownedImages.values()) release();
+  ownedImages.clear();
   codeScrollbars?.destroy();
   codeScrollbars = null;
   if (mdRef.value) {
     destroyTableWideToggles(mdRef.value);
     destroyTableSelections(mdRef.value);
   }
+  for (const { release } of htmlImages.values()) release?.();
+  htmlImages.clear();
   observer?.disconnect();
   tableWideResizeObserver?.disconnect();
   mdRef.value?.removeEventListener('click', onLocalFileLinkClick);
@@ -846,6 +1052,7 @@ const codeBlockOptions = {
   fontFamily: 'var(--markdown-code-font-family)',
   unsafeCSS: CODE_BLOCK_UNSAFE_CSS,
   overflow: 'scroll' as const,
+  workerManager: props.streaming ? undefined : codeHighlightPool(renderPlan.value.codeChars),
 };
 
 const codeBlockProps = {

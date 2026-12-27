@@ -59,7 +59,6 @@ function options(onSelect: (choice: UndoChoice) => void = vi.fn()): UndoSelector
 async function expectSameAsLines(steps: readonly Step[] = []): Promise<readonly string[]> {
   await expectDrawnByElements(new UndoSelectorComponent(options()), [
     'Select messages to undo',
-    '↑↓ navigate · Enter select · Esc cancel',
     'Message 4',
     'Message 8',
   ]);
@@ -114,7 +113,7 @@ describe('UndoSelectorComponent on the new host', () => {
     ]);
   });
 
-  it('copies its title, hint and message choices without the pointer or the indentation, and drags the scrollbar', async () => {
+  it('copies its title and message choices without the keys, the pointer or the indentation, and drags the scrollbar', async () => {
     const onSelect = vi.fn();
     const screen = await showOnDomHost(new UndoSelectorComponent(options(onSelect)));
     try {
@@ -138,7 +137,7 @@ describe('UndoSelectorComponent on the new host', () => {
       screen.vt.sendInput(`\u001B[<0;${String(choiceEnd)};${String(lastChoice + 1)}m`);
       for (let frame = 0; frame < 20 && copies.length < 2; frame++) await screen.vt.waitForRender();
       expect(copies).toEqual([
-        'Select messages to undo\n↑↓ navigate · Enter select · Esc cancel',
+        'Select messages to undo',
         'Message 4\nMessage 5\nMessage 6\nMessage 7\nMessage 8',
       ]);
       expect(onSelect).not.toHaveBeenCalled();

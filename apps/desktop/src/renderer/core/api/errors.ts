@@ -153,6 +153,11 @@ export const FS_ALREADY_EXISTS_CODE = 40919;
 
 export const FS_GIT_UNAVAILABLE_CODE = 40908;
 
+export function isGitMissingError(error: unknown): boolean {
+  if (!isDaemonApiError(error) || error.code !== FS_GIT_UNAVAILABLE_CODE) return false;
+  return (error.details as { reason?: unknown } | null | undefined)?.reason !== 'git_failed';
+}
+
 export const FS_DIRECTORY_NOT_FOUND_CODE = 40422;
 
 export const WORKTREE_NOT_FOUND_CODE = 40423;

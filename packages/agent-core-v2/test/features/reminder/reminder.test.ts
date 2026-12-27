@@ -44,7 +44,7 @@ describe('AgentReminderService', () => {
   let loop: StubLoop;
 
   beforeEach(async () => {
-    ctx = createTestAgent();
+    ctx = createTestAgent({ enableSpContextReminders: true }, );
     await ctx.open();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService) as StubLoop;
@@ -454,7 +454,7 @@ describe('AgentReminderService', () => {
   });
 
   it('installs effects only after restore and only once', async () => {
-    const local = await openTestAgent();
+    const local = await openTestAgent({ enableSpContextReminders: true }, );
     const localLoop = local.get(IAgentLoopService) as StubLoop;
     const localReminder = local.get(IAgentReminderService);
     let calls = 0;

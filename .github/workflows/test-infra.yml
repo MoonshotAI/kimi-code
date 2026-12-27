@@ -38,7 +38,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Check CI failure classification with an actual Vitest failure and rerun
         if: runner.os == 'Linux' && fromJSON(inputs.selection).drivers
-        run: node --test scripts/test-infra/ci-failures.test.mjs
+        run: node --test scripts/test-infra/ci-failures.test.mjs scripts/test-infra/pr-failures.test.mjs
       - name: Verify Playwright evidence through the nightly summary without posting
         if: fromJSON(inputs.selection).drivers
         run: node --test scripts/test-infra/playwright-evidence.test.mjs

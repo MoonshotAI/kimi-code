@@ -17,6 +17,7 @@ import type {
   AppMcpParseResult,
   AppMcpServerLocator,
   AppModel,
+  AppPluginBackendInfo,
   AppPluginCapabilities,
   AppCustomPluginMarketplace,
   AppPluginMarketplaceEntry,
@@ -46,6 +47,10 @@ import type {
   AppWorktreeSetupRequest,
   ApprovalResponse,
   DeleteSessionResult,
+  GitCommitSummary,
+  GitFileChange,
+  GitRefSummary,
+  GitRevisionChanges,
   GitStatusBatchResult,
   GitStatusEntry,
   PromptSubmission,
@@ -77,6 +82,7 @@ import type {
   WireMcpEntryContent,
   WireMcpParseResult,
   WireMcpServerLocator,
+  WirePluginBackendInfo,
   WirePluginCapabilities,
   WirePluginInfo,
   WireCustomPluginMarketplace,
@@ -174,6 +180,16 @@ export function toAppSession(wire: WireSession): AppSession {
     ...(wire.worktree === undefined ? {} : { worktree: toAppSessionWorktree(wire.worktree) }),
     clientKind: wire.client_kind,
     visibility: wire.visibility,
+    ...(wire.session_access === undefined
+      ? {}
+      : {
+          sessionAccess: {
+            writable: wire.session_access.writable,
+            ...(wire.session_access.holder === undefined
+              ? {}
+              : { holder: toAppLockHolder(wire.session_access.holder) }),
+          },
+        }),
   };
 }
 
@@ -351,7 +367,61 @@ export function toGitStatusEntry(wire: WireGitStatusResult): GitStatusEntry {
   if (wire.stats_error !== undefined) entry.statsError = wire.stats_error;
   if (wire.pull_request_status !== undefined) entry.pullRequestStatus = wire.pull_request_status;
   if (wire.pull_request_error !== undefined) entry.pullRequestError = wire.pull_request_error;
+  if (wire.files !== undefined) entry.files = wire.files.map(toGitFileChange);
+  if (wire.operation !== undefined) entry.operation = wire.operation;
+  if (wire.commits !== undefined) entry.commits = wire.commits.map(toGitCommitSummary);
+  if (wire.refs !== undefined) entry.refs = wire.refs.map(toGitRefSummary);
+  if (wire.default_branch !== undefined) entry.defaultBranch = wire.default_branch;
+  if (wire.revision !== undefined) entry.revision = toGitRevisionChanges(wire.revision);
   return entry;
+}
+
+function toGitFileChange(wire: NonNullable<WireGitStatusResult['files']>[number]): GitFileChange {
+  return {
+    path: wire.path,
+    indexStatus: wire.index_status,
+    worktreeStatus: wire.worktree_status,
+    ...(wire.renamed_from !== undefined ? { renamedFrom: wire.renamed_from } : {}),
+    ...(wire.staged_stats !== undefined ? { stagedStats: wire.staged_stats } : {}),
+    ...(wire.unstaged_stats !== undefined ? { unstagedStats: wire.unstaged_stats } : {}),
+    ...(wire.uncommitted_stats !== undefined ? { uncommittedStats: wire.uncommitted_stats } : {}),
+  };
+}
+
+function toGitCommitSummary(wire: NonNullable<WireGitStatusResult['commits']>[number]): GitCommitSummary {
+  return {
+    sha: wire.sha,
+    shortSha: wire.short_sha,
+    parents: wire.parents,
+    author: wire.author,
+    email: wire.email,
+    date: wire.date,
+    subject: wire.subject,
+    body: wire.body,
+    local: wire.local,
+  };
+}
+
+function toGitRefSummary(wire: NonNullable<WireGitStatusResult['refs']>[number]): GitRefSummary {
+  return {
+    name: wire.name,
+    fullName: wire.full_name,
+    kind: wire.kind,
+    sha: wire.sha,
+    ...(wire.upstream !== undefined ? { upstream: wire.upstream } : {}),
+    ...(wire.is_head !== undefined ? { isHead: wire.is_head } : {}),
+  };
+}
+
+function toGitRevisionChanges(wire: NonNullable<WireGitStatusResult['revision']>): GitRevisionChanges {
+  return {
+    files: wire.files.map(toGitFileChange),
+    additions: wire.additions,
+    deletions: wire.deletions,
+    ...(wire.commit !== undefined ? { commit: toGitCommitSummary(wire.commit) } : {}),
+    ...(wire.merge_base !== undefined ? { mergeBase: wire.merge_base } : {}),
+    ...(wire.base !== undefined ? { base: wire.base } : {}),
+  };
 }
 
 export function toGitStatusBatchResult(wire: WireGitStatusBatchResult): GitStatusBatchResult {
@@ -515,6 +585,7 @@ export function toAppQueuedInput(wire: WireQueuedInput): AppQueuedInput {
     ...(wire.skills === undefined ? {} : { skills: wire.skills }),
     ...(wire.client_metadata === undefined ? {} : { clientMetadata: wire.client_metadata }),
     createdAt: wire.created_at,
+    ...(wire.steer === undefined ? {} : { steer: wire.steer }),
   };
 }
 
@@ -848,6 +919,9 @@ export function toAppPluginUiManifest(
     ...(wire.entry_path !== undefined ? { entryPath: wire.entry_path } : {}),
     ...(wire.display_name !== undefined ? { displayName: wire.display_name } : {}),
     ...(wire.icon !== undefined ? { icon: wire.icon } : {}),
+    ...(wire.activation_events !== undefined
+      ? { activationEvents: [...wire.activation_events] }
+      : {}),
     ...(wire.pages !== undefined
       ? {
           pages: wire.pages.map((p) => ({
@@ -882,7 +956,14 @@ export function toAppPluginUiManifest(
         }
       : {}),
     ...(wire.marketplaces !== undefined
-      ? { marketplaces: wire.marketplaces.map((m) => ({ id: m.id, title: m.title, url: m.url })) }
+      ? {
+          marketplaces: wire.marketplaces.map((m) => ({
+            id: m.id,
+            title: m.title,
+            url: m.url,
+            ...(m.page !== undefined ? { page: m.page } : {}),
+          })),
+        }
       : {}),
     ...(wire.permissions !== undefined
       ? { permissions: toAppPluginUiPermissions(wire.permissions) }
@@ -958,6 +1039,7 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     enabledMcpServerCount: wire.enabled_mcp_server_count,
     hookCount: wire.hook_count,
     commandCount: wire.command_count,
+    ...(wire.has_backend === true ? { hasBackend: true } : {}),
     hasErrors: wire.has_errors,
     diagnostics: wire.diagnostics,
     managed: wire.managed,
@@ -985,6 +1067,9 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     ...(ui !== undefined ? { ui } : {}),
     ...(wire.ui_governance !== undefined
       ? { uiGovernance: toAppPluginUiGovernance(wire.ui_governance) }
+      : {}),
+    ...(wire.interface_locales !== undefined
+      ? { interfaceLocales: wire.interface_locales }
       : {}),
   };
 }
@@ -1015,6 +1100,14 @@ function toAppPluginMcpServerInfo(wire: WirePluginMcpServerInfo): AppPluginMcpSe
   };
 }
 
+function toAppPluginBackendInfo(wire: WirePluginBackendInfo): AppPluginBackendInfo {
+  return {
+    entry: wire.entry,
+    enabled: wire.enabled,
+    ...(wire.env_keys !== undefined ? { envKeys: wire.env_keys } : {}),
+  };
+}
+
 export function toAppPluginCapabilities(
   wire: WirePluginCapabilities | WirePluginInfo,
 ): AppPluginCapabilities {
@@ -1032,12 +1125,14 @@ export function toAppPluginCapabilities(
           ...(wire.target.description !== undefined ? { description: wire.target.description } : {}),
           ...(wire.target.icon !== undefined ? { icon: wire.target.icon } : {}),
           hookCount: wire.target.hook_count,
+          ...(wire.target.has_backend === true ? { hasBackend: true } : {}),
         }
       : undefined;
   return {
     ...(target !== undefined ? { target } : {}),
     skills: wire.skills.map(toAppPluginSkillInfo),
     mcpServers: wire.mcp_servers.map(toAppPluginMcpServerInfo),
+    ...(wire.backend !== undefined ? { backend: toAppPluginBackendInfo(wire.backend) } : {}),
     ...(wire.static_agents !== undefined
       ? {
           staticAgents: wire.static_agents.map((a) => ({
@@ -1130,6 +1225,7 @@ export function toAppCustomPluginMarketplace(
       version: entry.version,
       iconUrl: entry.icon_url,
       homepage: entry.homepage,
+      shareUrl: entry.share_url,
       sha256sum: entry.sha256sum,
       installSource: entry.install_source,
     })),
@@ -1247,8 +1343,13 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       };
 
     case 'invalidated':
-      if (w.kind === 'plugins') return { type: 'pluginsChanged' };
+      if ((wire as { readonly kind?: unknown }).kind === 'plugins') {
+        return { type: 'pluginsChanged' };
+      }
       return { type: 'modelCatalogChanged', changed: [], unchanged: [], failed: [] };
+
+    case 'event.plugin.changed':
+      return { type: 'pluginsChanged' };
 
     case 'event.capability.changed':
       return {
@@ -1271,6 +1372,21 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       return { type: 'uiPreferencesChanged', revision: event.revision, changed: event.changed as Record<string, unknown> };
     }
 
+    case 'event.session.access_changed': {
+      const w = wire as unknown as {
+        session_id: string;
+        writable: boolean;
+        reason?: 'takeover' | 'released' | 'acquired';
+        holder?: Parameters<typeof toAppLockHolder>[0];
+      };
+      return {
+        type: 'sessionAccessChanged',
+        sessionId: w.session_id,
+        writable: w.writable,
+        ...(w.reason === undefined ? {} : { reason: w.reason }),
+        ...(w.holder === undefined ? {} : { holder: toAppLockHolder(w.holder) }),
+      };
+    }
     default:
       return { type: 'unknown', raw: wire };
   }
@@ -1409,5 +1525,25 @@ function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
 }
 
 export function wireEventSessionId(wire: WireEvent): string {
+  if (wire.type === 'event.session.access_changed' && 'session_id' in wire) {
+    const sid = (wire as { session_id?: unknown }).session_id;
+    if (typeof sid === 'string') return sid;
+  }
   return 'session' in wire ? (wire.session as WireSession).id : '__global__';
+}
+
+function toAppLockHolder(wire: {
+  pid: number;
+  hostname: string;
+  client_identity: string;
+  client_display_name?: string;
+  started_at: number;
+}) {
+  return {
+    pid: wire.pid,
+    hostname: wire.hostname,
+    clientIdentity: wire.client_identity,
+    ...(wire.client_display_name === undefined ? {} : { clientDisplayName: wire.client_display_name }),
+    startedAt: wire.started_at,
+  };
 }

@@ -326,6 +326,17 @@ describe('McpManagementService', () => {
       expect((await oauth.tokenState('alpha', url)).hasTokens).toBe(false);
     });
 
+    it('keeps the sign-in when a server is edited without changing its address', async () => {
+      const url = 'https://mcp.example.test/mcp';
+      await management.addServer({ name: 'alpha', transport: 'http', url });
+      await seedTokens('alpha', url, { access_token: 'token' });
+
+      await management.updateServer({ name: 'alpha', transport: 'http', url, enabled: false });
+
+      await expect(store.get('alpha')).resolves.toMatchObject({ url, enabled: false });
+      expect((await oauth.tokenState('alpha', url)).hasTokens).toBe(true);
+    });
+
     it('retains a removed global server OAuth identity while another configuration uses it', async () => {
       const url = 'https://mcp.example.test/mcp';
       await management.addServer({ name: 'alpha', transport: 'http', url });
@@ -726,6 +737,18 @@ describe('McpManagementService', () => {
       ).resolves.toEqual({ status: 'connected', toolCount: 4 });
     }, 20000);
 
+    it('probeServer reports a server that wants a sign-in and one that does not answer', async () => {
+      const gated = await startGatedServer();
+
+      await expect(
+        management.probeServer({ name: 'gated', transport: 'http', url: gated.url }),
+      ).resolves.toMatchObject({ status: 'needs-auth' });
+      await expect(
+        management.probeServer({ name: 'down', transport: 'http', url: 'http://127.0.0.1:1/mcp' }),
+      ).resolves.toEqual({ status: 'failed', error: expect.stringMatching(/\S/) });
+      await expect(store.list()).resolves.toEqual([]);
+    });
+
     it('probeServer stops a hanging probe and its process when the signal aborts', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-management-abort-'));
       tempDirs.push(dir);
@@ -980,6 +1003,23 @@ describe('McpManagementService', () => {
         { name: 'detected', authStatus: 'oauth-required' },
       ]);
     }, 20000);
+
+    it('falls back to the stored sign-in when a server cannot be reached to verify it', async () => {
+      const url = 'http://127.0.0.1:1/mcp';
+      for (const name of ['signed-in', 'signed-out']) {
+        await management.addServer({ name, transport: 'http', url, auth: 'oauth' });
+      }
+      await seedTokens('signed-in', url, { access_token: 'token', expires_in: 3600 });
+
+      await expect(management.listAuthStatuses({ verify: true })).resolves.toEqual([
+        { name: 'signed-in', authStatus: 'oauth-authorized' },
+        { name: 'signed-out', authStatus: 'oauth-required' },
+      ]);
+      await expect(management.inspectServers()).resolves.toEqual([
+        expect.objectContaining({ runtimeName: 'signed-in', authStatus: 'unavailable', error: expect.stringMatching(/\S/) }),
+        expect.objectContaining({ runtimeName: 'signed-out', authStatus: 'unavailable', error: expect.stringMatching(/\S/) }),
+      ]);
+    });
 
     it('verify settles a stored-but-rejected grant as oauth-expired through a real probe', async () => {
       const gated = await startGatedServer();

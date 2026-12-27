@@ -1,0 +1,1821 @@
+[
+  {
+    "turn_id": "t_1cfbe6355fe8",
+    "ordinal": 0,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 0,
+    "started_at": "2026-12-23T09:05:12.155Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.178Z",
+        "ended_at": "2026-12-23T09:05:12.226Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 15043,
+          "output": 27,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 2,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.229Z",
+        "ended_at": "2026-12-23T09:05:12.240Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 15215,
+          "output": 9,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "prompt_23d4d890-89b0-414b-8d90-0f6c613a0fb0",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.155Z",
+        "prompt_ids": [
+          "prompt_23d4d890-89b0-414b-8d90-0f6c613a0fb0"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Run a background smoke task and wait for it.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_0_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.220Z",
+        "name": "Bash",
+        "input": {
+          "command": "sleep 30",
+          "run_in_background": true,
+          "disable_timeout": true,
+          "description": "long task to stop"
+        },
+        "display": {
+          "kind": "command",
+          "command": "sleep 30",
+          "cwd": "{{WORKSPACE}}",
+          "description": "long task to stop",
+          "language": "bash"
+        },
+        "started_at": "2026-12-23T09:05:12.220Z",
+        "task_id": "bash-o567ajwb",
+        "outcome": "completed",
+        "output": "task_id: bash-o567ajwb\npid: 26609\ndescription: long task to stop\nstatus: running\nautomatic_notification: true\nnext_step: The completion arrives automatically in a later turn — do NOT wait, poll, or call TaskOutput on it; continue with your current work.\nnext_step: Use TaskStop only if the task must be cancelled.\nhuman_shell_hint: The task is visible in the background-task panel.",
+        "ended_at": "2026-12-23T09:05:12.225Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 15043,
+            "output": 27,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 21,
+            "stream_ms": 1,
+            "request_build_ms": 1,
+            "server_first_token_ms": 20,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 1
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_1_0",
+        "step_index": 2,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.235Z",
+        "name": "TaskStop",
+        "input": {
+          "task_id": "bash-o567ajwb"
+        },
+        "started_at": "2026-12-23T09:05:12.235Z",
+        "outcome": "completed",
+        "output": "Wall time: 0.018 seconds\ntask_id: bash-o567ajwb\nstatus: killed\nreason: Stopped by TaskStop",
+        "ended_at": "2026-12-23T09:05:12.238Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 15215,
+            "output": 9,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 3,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 3,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 30258,
+      "output": 36,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-23T09:05:12.241Z",
+    "duration_ms": 85,
+    "continuation": "turn"
+  },
+  {
+    "turn_id": "t_706ccf308970",
+    "ordinal": 1,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 1,
+    "started_at": "2026-12-23T09:05:12.244Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.247Z",
+        "ended_at": "2026-12-23T09:05:12.265Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 15513,
+          "output": 35,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 2,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.267Z",
+        "ended_at": "2026-12-23T09:05:12.275Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 15694,
+          "output": 12,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "notification",
+        "item_id": "task:bash-o567ajwb:killed",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.244Z",
+        "notification_id": "task:bash-o567ajwb:killed",
+        "title": "Background process killed",
+        "body": "Wall time: 0.018 seconds\nlong task to stop was stopped. Reason: Stopped by TaskStop",
+        "severity": "warning",
+        "notification_type": "task.killed",
+        "source": {
+          "kind": "background_task",
+          "id": "bash-o567ajwb"
+        },
+        "task_id": "bash-o567ajwb",
+        "output": {
+          "file": "{{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-o567ajwb/output.log",
+          "bytes": 0
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_2_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.254Z",
+        "name": "Bash",
+        "input": {
+          "command": "printf \"legacy-task-payload-4242\\n\"",
+          "run_in_background": true,
+          "disable_timeout": true,
+          "description": "release smoke task"
+        },
+        "display": {
+          "kind": "command",
+          "command": "printf \"legacy-task-payload-4242\\n\"",
+          "cwd": "{{WORKSPACE}}",
+          "description": "release smoke task",
+          "language": "bash"
+        },
+        "started_at": "2026-12-23T09:05:12.254Z",
+        "task_id": "bash-gwfdxrn4",
+        "outcome": "completed",
+        "output": "task_id: bash-gwfdxrn4\npid: 26615\ndescription: release smoke task\nstatus: running\nautomatic_notification: true\nnext_step: The completion arrives automatically in a later turn — do NOT wait, poll, or call TaskOutput on it; continue with your current work.\nnext_step: Use TaskStop only if the task must be cancelled.\nhuman_shell_hint: The task is visible in the background-task panel.",
+        "ended_at": "2026-12-23T09:05:12.264Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 15513,
+            "output": 35,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 3,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_3_0",
+        "step_index": 2,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.272Z",
+        "name": "WaitFor",
+        "input": {
+          "timeout": 30,
+          "task_id": "bash-gwfdxrn4"
+        },
+        "started_at": "2026-12-23T09:05:12.272Z",
+        "outcome": "completed",
+        "output": "wait_status: completed\ntask_id: bash-gwfdxrn4\nwaited_ms: 2\ntimeout_ms: 30000\n\n[finished]\nWall time: 0.019 seconds\ntask_id: bash-gwfdxrn4\ndescription: release smoke task\nstatus: completed\ndetached: true\nkind: process\ncommand: printf \"legacy-task-payload-4242\\n\"\npid: 26615\nexit_code: 0\nparent_tool_call_id: call_2_0",
+        "ended_at": "2026-12-23T09:05:12.274Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 15694,
+            "output": 12,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 31207,
+      "output": 47,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-23T09:05:12.275Z",
+    "duration_ms": 30,
+    "continuation": "turn"
+  },
+  {
+    "turn_id": "t_cbb4a45aab98",
+    "ordinal": 2,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 2,
+    "started_at": "2026-12-23T09:05:12.275Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.278Z",
+        "ended_at": "2026-12-23T09:05:12.284Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 16050,
+          "output": 10,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 2,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.286Z",
+        "ended_at": "2026-12-23T09:05:12.292Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 16326,
+          "output": 3,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 3,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.294Z",
+        "ended_at": "2026-12-23T09:05:12.298Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 16387,
+          "output": 8,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "notification",
+        "item_id": "task:bash-gwfdxrn4:completed",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.275Z",
+        "notification_id": "task:bash-gwfdxrn4:completed",
+        "title": "Background process completed",
+        "body": "Wall time: 0.019 seconds\nrelease smoke task completed.",
+        "severity": "info",
+        "notification_type": "task.completed",
+        "source": {
+          "kind": "background_task",
+          "id": "bash-gwfdxrn4"
+        },
+        "task_id": "bash-gwfdxrn4",
+        "output": {
+          "file": "{{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-gwfdxrn4/output.log",
+          "bytes": 25
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_4_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.283Z",
+        "name": "TaskOutput",
+        "input": {
+          "task_id": "bash-gwfdxrn4"
+        },
+        "started_at": "2026-12-23T09:05:12.283Z",
+        "outcome": "completed",
+        "output": "Wall time: 0.019 seconds\nretrieval_status: success\ntask_id: bash-gwfdxrn4\ndescription: release smoke task\nstatus: completed\ndetached: true\nkind: process\ncommand: printf \"legacy-task-payload-4242\\n\"\npid: 26615\nexit_code: 0\nparent_tool_call_id: call_2_0\noutput_path: {{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-gwfdxrn4/output.log\noutput_size_bytes: 25\noutput_preview_bytes: 25\noutput_truncated: false\nfull_output_available: true\nfull_output_tool: Read\nfull_output_hint: The preview above is the complete output. Use the Read tool with the output_path if you need to re-read the full log later (parameters: path, line_offset, n_lines; read about 300 lines per page).\n\n[output]\nlegacy-task-payload-4242\n",
+        "ended_at": "2026-12-23T09:05:12.284Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 16050,
+            "output": 10,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_5_0",
+        "step_index": 2,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.291Z",
+        "name": "TaskList",
+        "input": {},
+        "started_at": "2026-12-23T09:05:12.291Z",
+        "outcome": "completed",
+        "output": "active_background_tasks: 0\nNo background tasks found.",
+        "ended_at": "2026-12-23T09:05:12.291Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 16326,
+            "output": 3,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "2785f978-f8ab-47aa-88c5-0e4ce2ff5287:0",
+        "step_index": 3,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.297Z",
+        "text": "The background task finished.",
+        "debug": {
+          "finish_reason": "end_turn",
+          "usage": {
+            "input_other": 16387,
+            "output": 8,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 48763,
+      "output": 21,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-23T09:05:12.298Z",
+    "duration_ms": 22,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_2d89ddaa7485",
+    "ordinal": 3,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 3,
+    "started_at": "2026-12-23T09:05:12.334Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.337Z",
+        "ended_at": "2026-12-23T09:05:12.363Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 16421,
+          "output": 14,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 2,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.366Z",
+        "ended_at": "2026-12-23T09:05:12.371Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 16492,
+          "output": 10,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "prompt_66f4bc04-9342-4413-8562-7b613aeecef2",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.334Z",
+        "prompt_ids": [
+          "prompt_66f4bc04-9342-4413-8562-7b613aeecef2"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Run a command that needs manual approval.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_7_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.345Z",
+        "name": "Bash",
+        "input": {
+          "command": "echo approved-in-manual",
+          "timeout": 30
+        },
+        "display": {
+          "kind": "command",
+          "command": "echo approved-in-manual",
+          "cwd": "{{WORKSPACE}}",
+          "language": "bash"
+        },
+        "started_at": "2026-12-23T09:05:12.345Z",
+        "outcome": "completed",
+        "output": "approved-in-manual\n",
+        "ended_at": "2026-12-23T09:05:12.363Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 16421,
+            "output": 14,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 5,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 5,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "21ea7835-ba43-4dc1-a574-a88db3fc9c14:0",
+        "step_index": 2,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.370Z",
+        "text": "The manually approved command finished.",
+        "debug": {
+          "finish_reason": "end_turn",
+          "usage": {
+            "input_other": 16492,
+            "output": 10,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 3,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 3,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 32913,
+      "output": 24,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-23T09:05:12.371Z",
+    "duration_ms": 37,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_29eed2a0b1c2",
+    "ordinal": 4,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 4,
+    "started_at": "2026-12-23T09:05:12.392Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.395Z",
+        "ended_at": "2026-12-23T09:05:12.418Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 16531,
+          "output": 16,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 2,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.420Z",
+        "ended_at": "2026-12-23T09:05:12.429Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 16623,
+          "output": 6,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 3,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.430Z",
+        "ended_at": "2026-12-23T09:05:12.448Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 16682,
+          "output": 20,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 4,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.450Z",
+        "ended_at": "2026-12-23T09:05:12.482Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 16782,
+          "output": 6,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 5,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.484Z",
+        "ended_at": "2026-12-23T09:05:12.497Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 16842,
+          "output": 6,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 6,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.499Z",
+        "ended_at": "2026-12-23T09:05:12.505Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 16903,
+          "output": 28,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 7,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.507Z",
+        "ended_at": "2026-12-23T09:05:12.514Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 17057,
+          "output": 8,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 8,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.516Z",
+        "ended_at": "2026-12-23T09:05:12.534Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 17216,
+          "output": 19,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 9,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.536Z",
+        "ended_at": "2026-12-23T09:05:12.551Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 17319,
+          "output": 12,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 10,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.553Z",
+        "ended_at": "2026-12-23T09:05:12.557Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 17388,
+          "output": 8,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "prompt_313f6f83-c0ee-45d6-9792-5a8f8e87654e",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.392Z",
+        "prompt_ids": [
+          "prompt_313f6f83-c0ee-45d6-9792-5a8f8e87654e"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Update notes, track todos and load the project skill.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_9_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.401Z",
+        "name": "Write",
+        "input": {
+          "path": "notes.txt",
+          "content": "alpha line\nbeta line\n"
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "write",
+          "path": "{{WORKSPACE}}/notes.txt",
+          "content": "alpha line\nbeta line\n"
+        },
+        "started_at": "2026-12-23T09:05:12.401Z",
+        "interaction_id": "approval_612efadf-c5b3-45a4-8f92-1006fd5763f0",
+        "outcome": "completed",
+        "output": "Wrote 21 bytes to notes.txt",
+        "note": "<system>The change is applied; there is no need to Read the file back to check it.</system>",
+        "ended_at": "2026-12-23T09:05:12.418Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 16531,
+            "output": 16,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_10_0",
+        "step_index": 2,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.426Z",
+        "name": "Read",
+        "input": {
+          "path": "notes.txt"
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "read",
+          "path": "{{WORKSPACE}}/notes.txt"
+        },
+        "started_at": "2026-12-23T09:05:12.426Z",
+        "outcome": "completed",
+        "output": "1\talpha line\n2\tbeta line",
+        "ended_at": "2026-12-23T09:05:12.428Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 16623,
+            "output": 6,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_11_0",
+        "step_index": 3,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.436Z",
+        "name": "Edit",
+        "input": {
+          "path": "notes.txt",
+          "old_string": "alpha line",
+          "new_string": "edited alpha"
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "edit",
+          "path": "{{WORKSPACE}}/notes.txt",
+          "before": "alpha line",
+          "after": "edited alpha"
+        },
+        "started_at": "2026-12-23T09:05:12.436Z",
+        "interaction_id": "approval_ade30622-71a4-4abe-8ce5-6bf8c6f76991",
+        "outcome": "completed",
+        "output": "Replaced 1 occurrence in notes.txt",
+        "note": "<system>The change is applied; there is no need to Read the file back to check it.</system>",
+        "ended_at": "2026-12-23T09:05:12.448Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 16682,
+            "output": 20,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_12_0",
+        "step_index": 4,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.457Z",
+        "name": "Grep",
+        "input": {
+          "pattern": "beta"
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "grep",
+          "path": "{{WORKSPACE}}"
+        },
+        "started_at": "2026-12-23T09:05:12.457Z",
+        "outcome": "completed",
+        "output": "notes.txt",
+        "ended_at": "2026-12-23T09:05:12.481Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 16782,
+            "output": 6,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_13_0",
+        "step_index": 5,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.490Z",
+        "name": "Glob",
+        "input": {
+          "pattern": "*.txt"
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "glob",
+          "path": "{{WORKSPACE}}",
+          "detail": "pattern: *.txt"
+        },
+        "started_at": "2026-12-23T09:05:12.490Z",
+        "outcome": "completed",
+        "output": "notes.txt",
+        "ended_at": "2026-12-23T09:05:12.497Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 16842,
+            "output": 6,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_14_0",
+        "step_index": 6,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.504Z",
+        "name": "TodoList",
+        "input": {
+          "todos": [
+            {
+              "title": "Update notes",
+              "status": "done"
+            },
+            {
+              "title": "Verify workspace",
+              "status": "in_progress"
+            }
+          ]
+        },
+        "display": {
+          "kind": "todo_list",
+          "items": [
+            {
+              "title": "Update notes",
+              "status": "done"
+            },
+            {
+              "title": "Verify workspace",
+              "status": "in_progress"
+            }
+          ]
+        },
+        "started_at": "2026-12-23T09:05:12.504Z",
+        "outcome": "completed",
+        "output": "Todo list updated.\nCurrent todo list:\n  [done] Update notes\n  [in_progress] Verify workspace\n\n\"Verify workspace\" is the last open item. Once it is finished, mark it done before you write your final message; if it stays blocked or unfinished, keep it in_progress and say what remains in your reply.",
+        "ended_at": "2026-12-23T09:05:12.505Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 16903,
+            "output": 28,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_15_0",
+        "step_index": 7,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.513Z",
+        "name": "Skill",
+        "input": {
+          "skill": "compat-skill"
+        },
+        "display": {
+          "kind": "skill_call",
+          "skill_name": "compat-skill"
+        },
+        "started_at": "2026-12-23T09:05:12.513Z",
+        "outcome": "completed",
+        "output": "Skill \"compat-skill\" loaded inline. Follow its instructions.",
+        "ended_at": "2026-12-23T09:05:12.513Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 17057,
+            "output": 8,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 3,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_16_0",
+        "step_index": 8,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.521Z",
+        "name": "CronCreate",
+        "input": {
+          "cron": "0 9 * * *",
+          "prompt": "compat cron check",
+          "recurring": true
+        },
+        "display": {
+          "kind": "generic",
+          "summary": "Scheduling cron 0 9 * * *",
+          "detail": {
+            "cron": "0 9 * * *",
+            "prompt": "compat cron check",
+            "recurring": true
+          }
+        },
+        "started_at": "2026-12-23T09:05:12.521Z",
+        "interaction_id": "approval_51be926d-4c9e-4845-b830-3e79df78db1d",
+        "outcome": "completed",
+        "output": "id: 01MAH2BFTNGNDNTTFE58TS2AXT\ncron: 0 9 * * *\nhumanSchedule: at 09:00 every day\nrecurring: true\nnextFireAt: 2026-12-24T09:00:18.440+00:00",
+        "ended_at": "2026-12-23T09:05:12.533Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 17216,
+            "output": 19,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_17_0",
+        "step_index": 9,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.540Z",
+        "name": "CronDelete",
+        "input": {
+          "id": "01MAH2BFTNGNDNTTFE58TS2AXT"
+        },
+        "display": {
+          "kind": "generic",
+          "summary": "Deleting cron 01MAH2BFTNGNDNTTFE58TS2AXT",
+          "detail": {
+            "id": "01MAH2BFTNGNDNTTFE58TS2AXT"
+          }
+        },
+        "started_at": "2026-12-23T09:05:12.540Z",
+        "interaction_id": "approval_90a5248d-7dff-47d7-9e4c-6e5bd3d8c3de",
+        "outcome": "completed",
+        "output": "Deleted cron job 01MAH2BFTNGNDNTTFE58TS2AXT.",
+        "ended_at": "2026-12-23T09:05:12.551Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 17319,
+            "output": 12,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "70b8b50c-b7c6-4d85-b951-4c3c9365073c:0",
+        "step_index": 10,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.557Z",
+        "text": "Notes, todos and skill updated.",
+        "debug": {
+          "finish_reason": "end_turn",
+          "usage": {
+            "input_other": 17388,
+            "output": 8,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 169343,
+      "output": 129,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-23T09:05:12.557Z",
+    "duration_ms": 165,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_15f73897491d",
+    "ordinal": 5,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 5,
+    "started_at": "2026-12-23T09:05:12.592Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.595Z",
+        "ended_at": "2026-12-23T09:05:12.605Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 18238,
+          "output": 76,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 2,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.608Z",
+        "ended_at": "2026-12-23T09:05:12.641Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 18446,
+          "output": 4,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 3,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.643Z",
+        "ended_at": "2026-12-23T09:05:12.647Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 18667,
+          "output": 7,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "prompt_e71dcd09-1117-4cfe-9903-2deaa06ff280",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.592Z",
+        "prompt_ids": [
+          "prompt_e71dcd09-1117-4cfe-9903-2deaa06ff280"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Draft a short plan and exit plan mode.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_19_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.600Z",
+        "name": "Write",
+        "input": {
+          "path": "{{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/plans/longshot-donna-troy-red-star.md",
+          "content": "Inspect notes.txt and report the findings."
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "write",
+          "path": "{{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/plans/longshot-donna-troy-red-star.md",
+          "content": "Inspect notes.txt and report the findings."
+        },
+        "started_at": "2026-12-23T09:05:12.600Z",
+        "outcome": "completed",
+        "output": "Wrote 42 bytes to {{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/plans/longshot-donna-troy-red-star.md",
+        "note": "<system>The change is applied; there is no need to Read the file back to check it.</system>",
+        "ended_at": "2026-12-23T09:05:12.605Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 18238,
+            "output": 76,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_20_0",
+        "step_index": 2,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.630Z",
+        "name": "ExitPlanMode",
+        "input": {},
+        "display": {
+          "kind": "plan_review",
+          "plan": "Inspect notes.txt and report the findings.",
+          "path": "{{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/plans/longshot-donna-troy-red-star.md",
+          "options": [],
+          "review": {
+            "state": "approved"
+          }
+        },
+        "started_at": "2026-12-23T09:05:12.630Z",
+        "interaction_id": "approval_949507c1-d253-47ef-bf3c-1ef2f063510c",
+        "outcome": "completed",
+        "output": "Exited plan mode. Plan mode deactivated. All tools are now available.\nPlan saved to: {{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/plans/longshot-donna-troy-red-star.md\n\n## Approved Plan:\nInspect notes.txt and report the findings.",
+        "ended_at": "2026-12-23T09:05:12.640Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 18446,
+            "output": 4,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "1ab3837b-e4dc-4817-92c6-3e4a96e62755:0",
+        "step_index": 3,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.647Z",
+        "text": "The plan review finished.",
+        "debug": {
+          "finish_reason": "end_turn",
+          "usage": {
+            "input_other": 18667,
+            "output": 7,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 55351,
+      "output": 87,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-23T09:05:12.647Z",
+    "duration_ms": 55,
+    "continuation": "none"
+  },
+  {
+    "turn_id": "t_f459c7adae2f",
+    "ordinal": 6,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 6,
+    "started_at": "2026-12-23T09:05:12.687Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.690Z",
+        "ended_at": "2026-12-23T09:05:12.729Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 18700,
+          "output": 14,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 2,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.731Z",
+        "ended_at": "2026-12-23T09:05:12.755Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 18958,
+          "output": 15,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 3,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.759Z",
+        "ended_at": "2026-12-23T09:05:12.773Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 19032,
+          "output": 11,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 4,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.777Z",
+        "ended_at": "2026-12-23T09:05:12.833Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 19287,
+          "output": 18,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 5,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.835Z",
+        "ended_at": "2026-12-23T09:05:12.852Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 19444,
+          "output": 33,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 6,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.854Z",
+        "ended_at": "2026-12-23T09:05:12.860Z",
+        "finish_reason": "tool_use",
+        "usage": {
+          "input_other": 19539,
+          "output": 3,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      },
+      {
+        "index": 7,
+        "outcome": "completed",
+        "started_at": "2026-12-23T09:05:12.862Z",
+        "ended_at": "2026-12-23T09:05:12.867Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 19592,
+          "output": 10,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "prompt_c2ec11be-ace2-473c-8e41-95e86b4d130c",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.687Z",
+        "prompt_ids": [
+          "prompt_c2ec11be-ace2-473c-8e41-95e86b4d130c"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Read the media file and check the workspace.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_22_0",
+        "step_index": 1,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.696Z",
+        "name": "ReadMediaFile",
+        "input": {
+          "path": "pixel.png",
+          "full_resolution": true
+        },
+        "display": {
+          "kind": "file_io",
+          "operation": "read",
+          "path": "{{WORKSPACE}}/pixel.png"
+        },
+        "started_at": "2026-12-23T09:05:12.696Z",
+        "outcome": "completed",
+        "output": "<image path=\"{{WORKSPACE}}/pixel.png\"></image>",
+        "note": "<system>Read image file. Mime type: image/png. Size: 70 bytes. Original dimensions: 1x1 pixels. Shown at native resolution; no downscaling applied. If you need to output coordinates, output relative coordinates first and compute absolute coordinates using the original image size. If you generate or edit images or videos via commands or scripts, read the result back immediately before continuing.</system>",
+        "media": [
+          {
+            "kind": "image",
+            "file_id": "f_51dc7807850db7f9256be43df5477d5474866ed4b943a06cd69135f6bb0ee9a3"
+          }
+        ],
+        "ended_at": "2026-12-23T09:05:12.728Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 18700,
+            "output": 14,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 3,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_23_0",
+        "step_index": 2,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.741Z",
+        "name": "Bash",
+        "input": {
+          "command": "ls",
+          "timeout": 45,
+          "disable_timeout": false
+        },
+        "display": {
+          "kind": "command",
+          "command": "ls",
+          "cwd": "{{WORKSPACE}}",
+          "language": "bash"
+        },
+        "started_at": "2026-12-23T09:05:12.741Z",
+        "outcome": "completed",
+        "output": "notes.txt\npixel.png\n",
+        "ended_at": "2026-12-23T09:05:12.754Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 18958,
+            "output": 15,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 3,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_24_0",
+        "step_index": 3,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.765Z",
+        "name": "FetchURL",
+        "input": {
+          "url": "http://127.0.0.1:62426/doc"
+        },
+        "display": {
+          "kind": "url_fetch",
+          "url": "http://127.0.0.1:62426/doc"
+        },
+        "started_at": "2026-12-23T09:05:12.765Z",
+        "outcome": "completed",
+        "output": "The returned content is the main text extracted from the page. If you use it in your answer, cite this page as a markdown link, e.g. [title](url).\n\nCompat Fixture PageLocal loopback document body.",
+        "ended_at": "2026-12-23T09:05:12.773Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 19032,
+            "output": 11,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_25_0",
+        "step_index": 4,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.783Z",
+        "name": "Agent",
+        "input": {
+          "prompt": "Summarise notes.txt.",
+          "description": "Summarise notes"
+        },
+        "display": {
+          "kind": "agent_call",
+          "agent_name": "coder",
+          "prompt": "Summarise notes.txt."
+        },
+        "started_at": "2026-12-23T09:05:12.783Z",
+        "agent_refs": [
+          {
+            "agent_id": "agent-0",
+            "role": "child",
+            "task_id": "agent-93dv3og5"
+          }
+        ],
+        "outcome": "completed",
+        "output": "agent_id: agent-0\nactual_subagent_type: coder\nstatus: completed\nstop_reason: completed\n\n[summary]\nSubagent summary of notes.\n\nresume_hint: Continue with Agent(resume=\"agent-0\", prompt=\"...\"). Use agent_id only; do not set subagent_type. The subagent retains its prior context; redo any unfinished tool call if its result was lost.",
+        "ended_at": "2026-12-23T09:05:12.833Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 19287,
+            "output": 18,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_27_0",
+        "step_index": 5,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.842Z",
+        "name": "AskUserQuestion",
+        "input": {
+          "questions": [
+            {
+              "question": "Which colour label?",
+              "header": "label",
+              "options": [
+                {
+                  "label": "Blue"
+                },
+                {
+                  "label": "Green"
+                }
+              ]
+            }
+          ]
+        },
+        "started_at": "2026-12-23T09:05:12.842Z",
+        "interaction_id": "question_b3434376-09c4-42a2-bf35-f906f60a9178",
+        "outcome": "completed",
+        "output": "{\"answers\":{\"Which colour label?\":\"Blue\"}}",
+        "ended_at": "2026-12-23T09:05:12.851Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 19444,
+            "output": 33,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "tool_call",
+        "item_id": "call_28_0",
+        "step_index": 6,
+        "status": "ended",
+        "created_at": "2026-12-23T09:05:12.860Z",
+        "name": "GetGoal",
+        "input": {},
+        "started_at": "2026-12-23T09:05:12.860Z",
+        "outcome": "completed",
+        "output": "{\n  \"goal\": null\n}",
+        "ended_at": "2026-12-23T09:05:12.860Z",
+        "debug": {
+          "finish_reason": "tool_use",
+          "usage": {
+            "input_other": 19539,
+            "output": 3,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 3,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "6d3ece4e-a404-4803-bbb8-00687a14e9b9:0",
+        "step_index": 7,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-23T09:05:12.866Z",
+        "text": "The media and workspace checks are done.",
+        "debug": {
+          "finish_reason": "end_turn",
+          "usage": {
+            "input_other": 19592,
+            "output": 10,
+            "input_cache_read": 0,
+            "input_cache_creation": 0
+          },
+          "timing": {
+            "first_token_ms": 2,
+            "stream_ms": 0,
+            "request_build_ms": 0,
+            "server_first_token_ms": 2,
+            "server_decode_ms": 0,
+            "client_consume_ms": 0,
+            "client_blocked_ms": 0
+          },
+          "provider": "openai",
+          "model": "testkit-model"
+        }
+      }
+    ],
+    "usage": {
+      "input_other": 134552,
+      "output": 104,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-23T09:05:12.867Z",
+    "duration_ms": 180,
+    "continuation": "none"
+  }
+]

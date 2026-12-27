@@ -19,7 +19,7 @@ import {
 } from '#/app/modelSystemPrompt/modelSystemPrompt';
 import { ModelSystemPromptService } from '#/app/modelSystemPrompt/modelSystemPromptService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService, type OAuthIdentityChange } from '#/features/auth/auth';
+import { IOAuthService, IOAuthToolkit, type OAuthIdentityChange } from '#/features/auth/auth';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
@@ -137,6 +137,7 @@ describe('ModelSystemPromptService', () => {
           getRegion: () => 'global',
           resolveTokenProvider: () => ({ getAccessToken: async () => 'tok' }),
         });
+        reg.definePartialInstance(IOAuthToolkit, {});
         reg.definePartialInstance(IProviderCatalogService, {
           ready: Promise.resolve(),
           getProviderConfig: (name: string) =>

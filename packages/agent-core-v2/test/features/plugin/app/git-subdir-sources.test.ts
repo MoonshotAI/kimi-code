@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { startHttpFixture, type HttpEndpoint } from '@moonshot-ai/testkit/fixtures';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startHttpFixture, zipArchive, type HttpEndpoint } from '@moonshot-ai/testkit/fixtures';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { PluginManager } from '#/features/plugin/app/manager';
 
@@ -557,5 +557,180 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     await expect(manager.install(badZipUrl)).rejects.toThrow(
       /returned an HTML page \(possibly a login page or repository web page\) instead of a \.zip archive/,
     );
+  });
+});
+
+describe('Git plugin sources a user types by hand', () => {
+  let sandbox: string;
+  let homeDir: string;
+  let boardSha: string;
+  let manager: PluginManager;
+
+  beforeAll(async () => {
+    sandbox = await mkdtemp(path.join(tmpdir(), 'plugin-git-typed-'));
+    const repoDir = path.join(sandbox, 'team', 'plugins');
+    await mkdir(repoDir, { recursive: true });
+    runGitSync(['init', '-b', 'main'], repoDir);
+    runGitSync(['config', 'core.symlinks', 'true'], repoDir);
+    for (const id of ['alpha', 'linked']) {
+      await writePluginFiles(path.join(repoDir, 'packages', id), { id, version: '1.0.0', skillName: 'shared-skill' });
+    }
+    await symlink('skills', path.join(repoDir, 'packages', 'linked', 'prompts'));
+    runGitSync(['add', '.'], repoDir);
+    runGitSync(['commit', '-m', 'feat: add plugins'], repoDir);
+    runGitSync(['tag', 'v1.0.0'], repoDir);
+    runGitSync(['checkout', '-b', 'dangling'], repoDir);
+    await symlink('missing', path.join(repoDir, 'packages', 'alpha', 'prompts'));
+    runGitSync(['add', '.'], repoDir);
+    runGitSync(['commit', '-m', 'feat: link prompts'], repoDir);
+    runGitSync(['checkout', '-b', 'feat/board', 'main'], repoDir);
+    await writePluginFiles(path.join(repoDir, 'packages', 'alpha'), {
+      id: 'alpha',
+      version: '1.1.0-beta.1',
+      skillName: 'board-skill',
+    });
+    runGitSync(['commit', '-a', '-m', 'feat: board'], repoDir);
+    boardSha = runGitSync(['rev-parse', 'HEAD'], repoDir);
+    runGitSync(['checkout', 'main'], repoDir);
+    await mkdir(path.join(sandbox, 'team', 'empty'));
+    runGitSync(['init', '-b', 'main'], path.join(sandbox, 'team', 'empty'));
+  });
+
+  afterAll(async () => {
+    await rm(sandbox, { recursive: true, force: true });
+  });
+
+  beforeEach(async () => {
+    const team = path.join(sandbox, 'team');
+    const rewrites = [
+      ['core.symlinks', 'true'],
+      [`url.${team}/plugins.insteadOf`, 'http://git.example.com/team/plugins.git'],
+      [`url.${team}/plugins.insteadOf`, 'https://github.com/team/plugins.git'],
+      [`url.${team}/plugins.insteadOf`, 'git@git.example.com:team/plugins.git'],
+      [`url.${team}/empty.insteadOf`, 'http://git.example.com/team/empty.git'],
+    ] as const;
+    vi.stubEnv('GIT_CONFIG_COUNT', String(rewrites.length));
+    for (const [index, [key, value]] of rewrites.entries()) {
+      vi.stubEnv(`GIT_CONFIG_KEY_${index}`, key);
+      vi.stubEnv(`GIT_CONFIG_VALUE_${index}`, value);
+    }
+    homeDir = await mkdtemp(path.join(sandbox, 'home-'));
+    manager = new PluginManager({ kimiHomeDir: homeDir });
+    await manager.load();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    {
+      label: 'a branch or tag that does not exist',
+      source: 'http://git.example.com/team/plugins.git#release:packages/alpha',
+      message: 'Git ref "release" was not found in http://git.example.com/team/plugins.git',
+    },
+    {
+      label: 'a folder that does not exist',
+      source: 'http://git.example.com/team/plugins.git#main:packages/missing',
+      message: 'Plugin subdirectory "packages/missing" does not exist in source',
+    },
+    {
+      label: 'a file instead of a folder',
+      source: 'http://git.example.com/team/plugins.git#main:packages/alpha/kimi.plugin.json',
+      message: 'Plugin subdirectory "packages/alpha/kimi.plugin.json" is not a directory',
+    },
+    {
+      label: 'a plugin with a link that leads nowhere',
+      source: 'http://git.example.com/team/plugins.git#dangling:packages/alpha',
+      message: 'Plugin symlink "prompts" escapes source root',
+    },
+    {
+      label: 'a repository without commits',
+      source: 'http://git.example.com/team/empty.git',
+      message: 'Could not resolve default HEAD commit from Git repository http://git.example.com/team/empty.git',
+    },
+    {
+      label: 'a GitHub tag that holds several plugins',
+      source: 'https://github.com/team/plugins.git#v1.0.0',
+      message:
+        'Cannot install plugin from https://github.com/team/plugins.git#v1.0.0: No kimi.plugin.json at repository root, but found 2 plugins in subdirectories (packages/alpha, packages/linked). Install a specific plugin subdirectory, e.g. https://github.com/team/plugins/tree/v1.0.0/packages/alpha',
+    },
+    {
+      label: 'an SSH repository that holds several plugins',
+      source: 'git@git.example.com:team/plugins.git',
+      message:
+        'Cannot install plugin from git@git.example.com:team/plugins.git: No kimi.plugin.json at repository root, but found 2 plugins in subdirectories (packages/alpha, packages/linked). Install a specific plugin subdirectory, e.g. git@git.example.com:team/plugins.git#main:packages/alpha',
+    },
+  ])('explains why $label cannot be installed and keeps nothing of it', async ({ source, message }) => {
+    await expect(manager.install(source)).rejects.toThrow(expect.objectContaining({ message }));
+
+    expect(manager.list()).toEqual([]);
+    await expect(stat(path.join(homeDir, 'plugins'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('installs the commit named after # and stays on it', async () => {
+    const pinned = await manager.install(
+      `http://git.example.com/team/plugins.git#${boardSha.slice(0, 10)}:packages/alpha`,
+    );
+
+    expect(pinned.manifest?.version).toBe('1.1.0-beta.1');
+    expect(pinned.git).toEqual({
+      repoUrl: 'http://git.example.com/team/plugins.git',
+      ref: { kind: 'sha', value: boardSha },
+      subpath: 'packages/alpha',
+      installedSha: boardSha,
+    });
+    await expect(manager.update('alpha')).resolves.toBe(pinned);
+  });
+
+  it('keeps the installed plugin when the branch it follows no longer exists', async () => {
+    const repoDir = path.join(sandbox, 'team', 'plugins');
+    runGitSync(['branch', 'feat/short-lived', 'main'], repoDir);
+    await manager.install('http://git.example.com/team/plugins.git#feat/short-lived:packages/alpha');
+    runGitSync(['branch', '-D', 'feat/short-lived'], repoDir);
+
+    await expect(manager.update('alpha')).rejects.toThrow(
+      'Could not resolve branch "feat/short-lived" in Git repository http://git.example.com/team/plugins.git',
+    );
+    expect(manager.get('alpha')?.manifest?.version).toBe('1.0.0');
+  });
+
+  it('accepts a plugin whose links stay inside its own folder', async () => {
+    const linked = await manager.install('http://git.example.com/team/plugins.git#main:packages/linked');
+
+    expect(linked).toMatchObject({ id: 'linked', state: 'ok', diagnostics: [], skillCount: 1 });
+  });
+
+  it('downloads the plugin when an address that looks like a repository serves an archive', async () => {
+    const zip = zipArchive({ 'kimi.plugin.json': JSON.stringify({ name: 'packaged', version: '1.0.0' }) });
+    const download = await startHttpFixture((req, res) => {
+      if (req.url === '/downloads/packaged') {
+        res.writeHead(200, { 'content-type': 'application/zip' });
+        res.end(zip);
+      } else if (req.url?.startsWith('/pages/') === true) {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end('<!DOCTYPE html>\n<html>\n<body>Plugin page</body>\n</html>\n');
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    onTestFinished(() => download.close());
+
+    const installed = await manager.install(`${download.origin}/downloads/packaged`);
+    expect(installed).toMatchObject({
+      id: 'packaged',
+      source: 'zip-url',
+      originalSource: `${download.origin}/downloads/packaged`,
+      git: undefined,
+    });
+
+    await expect(manager.install(`${download.origin}/pages/packaged`)).rejects.toThrow(
+      /returned an HTML page \(possibly a login page or repository web page\) instead of a \.zip archive/,
+    );
+    await expect(manager.install(`${download.origin}/missing/packaged`)).rejects.toThrow(
+      /^Git command failed .*ls-remote.*\/missing\/packaged/,
+    );
+    expect(manager.list().map((record) => record.id)).toEqual(['packaged']);
   });
 });

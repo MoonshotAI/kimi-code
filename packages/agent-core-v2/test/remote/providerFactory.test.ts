@@ -259,6 +259,137 @@ describe('RemoteEnvironmentProviderFactory', () => {
   });
 });
 
+describe('using a declared environment', () => {
+  const operations: ReadonlyArray<readonly [string, readonly unknown[]]> = [
+    ['readText', ['/a', { errors: 'ignore' }]],
+    ['writeText', ['/a', 'text']],
+    ['appendText', ['/a', 'more']],
+    ['readBytes', ['/a', 5, 2]],
+    ['readFileHead', ['/a', 16]],
+    ['writeBytes', ['/a', new Uint8Array([1, 2])]],
+    ['createExclusive', ['/a', new Uint8Array([3])]],
+    ['stat', ['/a']],
+    ['lstat', ['/a']],
+    ['readdir', ['/a']],
+    ['walk', ['/a', { ignore: ['x'] }, () => {}]],
+    ['mkdir', ['/a', { recursive: true }]],
+    ['remove', ['/a']],
+    ['rename', ['/a', '/b']],
+    ['realpath', ['/a']],
+  ];
+
+  function run(target: object, name: string, args: readonly unknown[]): Promise<unknown> {
+    return (target as Record<string, (...input: readonly unknown[]) => Promise<unknown>>)[name]!(...args);
+  }
+
+  async function lines(source: AsyncIterable<string>): Promise<string[]> {
+    const collected: string[] = [];
+    for await (const line of source) collected.push(line);
+    return collected;
+  }
+
+  it('sends files and commands to the connected machine and refuses them whenever it is not connected', async () => {
+    const received: unknown[] = [];
+    const session = connectedSession();
+    Object.assign(session.fs, Object.fromEntries(operations.map(([name]) => [name, async (...args: unknown[]) => {
+      received.push([name, args]);
+      return `${name} result`;
+    }])));
+    Object.assign(session.fs, {
+      readLines: async function* (...args: unknown[]) {
+        received.push(['readLines', args]);
+        yield* ['one\n', 'two'];
+      },
+    });
+    Object.assign(session.process, {
+      spawn: async (...args: unknown[]) => {
+        received.push(['spawn', args]);
+        return 'spawned';
+      },
+    });
+    const registry = new EnvironmentRegistry();
+    const factory = new RemoteEnvironmentProviderFactory(factoryOptions({ connect: async () => session }));
+    const attachment = await factory.attach(fakeHost(baseServices(registry), registry));
+    const environment = registry.current('dev-box')!;
+    const everyFailure = async (): Promise<unknown[]> => {
+      const attempts = [
+        ...operations.map(([name, args]) => run(environment.fs!, name, args)),
+        lines(environment.fs!.readLines('/a')),
+        environment.process!.spawn('ls'),
+      ];
+      return (await Promise.allSettled(attempts)).map((outcome) =>
+        outcome.status === 'rejected' ? [(outcome.reason as EnvironmentError).code, (outcome.reason as Error).message] : outcome.value);
+    };
+
+    const refusedBefore = await everyFailure();
+    expect(new Set(refusedBefore.map(String))).toEqual(new Set(['environment.unavailable,environment dev-box is pending']));
+    expect(received).toEqual([]);
+
+    await environment.connect!();
+    for (const [name, args] of operations) {
+      await expect(run(environment.fs!, name, args)).resolves.toBe(`${name} result`);
+    }
+    await expect(lines(environment.fs!.readLines('/a', { errors: 'strict' }))).resolves.toEqual(['one\n', 'two']);
+    await expect(environment.process!.spawn('ls', ['-l'], { cwd: '/a' })).resolves.toBe('spawned');
+    expect(received).toEqual([
+      ...operations,
+      ['readLines', ['/a', { errors: 'strict' }]],
+      ['spawn', ['ls', ['-l'], { cwd: '/a' }]],
+    ]);
+
+    received.length = 0;
+    session.close({ reason: 'cable pulled' });
+    const refusedAfter = await everyFailure();
+    expect(new Set(refusedAfter.map(String))).toEqual(new Set(['environment.unavailable,environment dev-box is disconnected']));
+    expect(environment.connectError).toBe('cable pulled');
+    expect(received).toEqual([]);
+
+    await attachment.dispose();
+    await registry.dispose();
+  });
+});
+
+describe('declarations that cannot be registered', () => {
+  function occupied(environmentId: string): Environment {
+    return new FakeEnvironment({ environmentId, generation: 'other-owner' });
+  }
+
+  it('keeps the usable environments, reports the conflicting one and registers it once the name is free', async () => {
+    const registry = new EnvironmentRegistry();
+    const owner = registry.register(occupied('taken'));
+    const entries = {
+      taken: { type: 'ssh', host: 'taken', defaultCwd: '/home/me' },
+      free: { type: 'ssh', host: 'free', defaultCwd: '/home/me' },
+    };
+    const config = watchableConfigService(entries);
+    const services = baseServices(registry, { config: config.service });
+    const factory = new RemoteEnvironmentProviderFactory(factoryOptions({ connect: async () => connectedSession() }));
+    const attachment = await factory.attach(fakeHost(services, registry));
+
+    expect(registry.current('free')?.status).toBe('pending');
+    expect(registry.current('taken')?.identity.generation).toBe('other-owner');
+    expect(services.declarations.registrationError('free')).toBeUndefined();
+    expect(services.declarations.registrationError('taken')).toMatchObject({
+      message: 'environment "taken" could not be registered: environment taken already exists',
+    });
+
+    config.setSection({ ...entries, extra: { type: 'ssh', host: 'extra', defaultCwd: '/home/me' } });
+    await vi.waitFor(() => {
+      expect(registry.current('extra')?.status).toBe('pending');
+    });
+    expect(registry.current('taken')?.identity.generation).toBe('other-owner');
+    expect(services.declarations.registrationError('taken')).toBeDefined();
+
+    await owner.remove();
+    await services.declarations.declarations();
+    expect(registry.current('taken')?.status).toBe('pending');
+    expect(services.declarations.registrationError('taken')).toBeUndefined();
+
+    await attachment.dispose();
+    await registry.dispose();
+  });
+});
+
 describe('declaration watch', () => {
   it('updates a changed declaration in place and connects with the new entry', async () => {
     const registry = new EnvironmentRegistry();
@@ -403,6 +534,61 @@ describe('SSH password fallback', () => {
     });
     await target.connect!();
     expect(connect.mock.calls[3]![0].sshAuth).toBeUndefined();
+
+    await attachment.dispose();
+    await registry.dispose();
+  });
+
+  it('forgets a rejected password and asks again on the next connect', async () => {
+    const registry = new EnvironmentRegistry();
+    const passwords: Array<string | undefined> = [];
+    const connect = vi.fn(async (options: RemoteSessionOptions) => {
+      passwords.push(options.sshAuth?.password);
+      if (options.sshAuth?.password === 'right') return connectedSession();
+      throw new HandshakeError('Permission denied (publickey,password)', { kind: 'authentication' });
+    });
+    const answers = ['wrong', 'right'];
+    const prompt = vi.fn(async () => answers.shift());
+    const factory = new RemoteEnvironmentProviderFactory({
+      connect,
+      sshPassword: { prompt, askpassCommand: ['/bin/kimi'] },
+    });
+    const attachment = await factory.attach(fakeHost(baseServices(registry), registry));
+    const target = registry.current('dev-box')!;
+
+    await expect(target.connect!()).rejects.toThrow('Permission denied (publickey,password)');
+    expect(target.status).toBe('disconnected');
+    expect(target.connectError).toBe('Permission denied (publickey,password)');
+    await target.connect!();
+    expect(target.status).toBe('ready');
+    expect(target.connectError).toBeUndefined();
+    expect(passwords).toEqual([undefined, 'wrong', undefined, 'right']);
+    expect(prompt).toHaveBeenCalledTimes(2);
+
+    await attachment.dispose();
+    await registry.dispose();
+  });
+
+  it('remembers a password the machine accepted even when the executor then fails to start', async () => {
+    const registry = new EnvironmentRegistry();
+    const passwords: Array<string | undefined> = [];
+    const connect = vi.fn(async (options: RemoteSessionOptions) => {
+      passwords.push(options.sshAuth?.password);
+      if (options.sshAuth === undefined) throw new HandshakeError('Permission denied (publickey,password)', { kind: 'authentication' });
+      if (passwords.length === 2) throw new HandshakeError('executor crashed', { kind: 'executor-exit', exitCode: 1 });
+      return connectedSession();
+    });
+    const prompt = vi.fn(async () => 'secret');
+    const factory = new RemoteEnvironmentProviderFactory({
+      connect,
+      sshPassword: { prompt, askpassCommand: ['/bin/kimi'] },
+    });
+    const attachment = await factory.attach(fakeHost(baseServices(registry), registry));
+
+    await expect(registry.current('dev-box')!.connect!()).rejects.toThrow('executor crashed');
+    await registry.current('dev-box')!.connect!();
+    expect(passwords).toEqual([undefined, 'secret', 'secret']);
+    expect(prompt).toHaveBeenCalledTimes(1);
 
     await attachment.dispose();
     await registry.dispose();

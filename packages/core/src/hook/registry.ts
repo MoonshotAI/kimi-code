@@ -34,6 +34,7 @@ export type NonBlockingHooks<H extends { [P in keyof H]: HookFunction }> = {
 export interface HookRegistrationOptions {
   readonly id?: string;
   readonly onFailure?: HookFailurePolicy;
+  readonly order?: number;
 }
 
 export interface BlockingHookRegistration<
@@ -87,6 +88,7 @@ export interface HookItem<F extends HookFunction = HookFunction> {
   readonly hook: F;
   readonly onFailure: HookFailurePolicy;
   readonly mode: HookMode;
+  readonly order: number;
   readonly implementer?: boolean;
   paused: boolean;
 }
@@ -303,6 +305,7 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
       readonly hook: HookFunction;
       readonly id?: string;
       readonly onFailure?: HookFailurePolicy;
+      readonly order?: number;
       readonly blocking?: boolean;
     },
     implementer: boolean,
@@ -321,6 +324,7 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
       hook: registration.hook,
       onFailure: mode === 'nonblocking' ? 'pause' : registration.onFailure ?? 'pause',
       mode,
+      order: registration.order ?? 0,
       implementer,
       paused: false,
     };
@@ -361,7 +365,9 @@ export function createHookRegistry<H extends { [P in keyof H]: HookFunction }>(
   const hook = {} as H;
   for (const point of Object.keys(chains)) {
     const execute = (...args: unknown[]): HookChainExecution<unknown> => {
-      const items = [...groups.values()].flatMap((group) => group.filter((item) => item.point === point && !item.paused));
+      const items = [...groups.values()]
+        .flatMap((group) => group.filter((item) => item.point === point && !item.paused))
+        .toSorted((left, right) => left.order - right.order);
       const frame: HookExecutionFrame = { failures: [] };
       const control = createControl(frame);
       for (const item of items) {

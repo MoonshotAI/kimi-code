@@ -28,6 +28,15 @@ export function isCompleteIdentity(identity: KimiTokenIdentity): boolean {
   return identity.userId === undefined || identity.businessId !== undefined;
 }
 
+export type KimiWorkspaceKind = 'personal' | 'business' | 'unknown';
+
+export function workspaceKindOf(
+  identity: KimiTokenIdentity | null | undefined,
+): KimiWorkspaceKind {
+  if (identity?.businessId === undefined) return 'unknown';
+  return identity.businessId.length > 0 ? 'business' : 'personal';
+}
+
 export function cacheBusinessId(homeDir: string, userId: string, businessId: string): void {
   const businessIds = readBusinessIds(homeDir);
   if (businessIds[userId] === businessId) return;

@@ -28,9 +28,9 @@
 
 **`Edit`** 接受 `path`、`old_string`（要替换的精确文本）和 `new_string`（替换后的文本）。默认只替换唯一一处匹配，若文件中存在多处相同内容会报错并提示使用 `replace_all: true`。`old_string` 与 `new_string` 不能相同。目标文件必须在本会话中先用 `Read` 读过；若文件自读取后在磁盘上发生变化，编辑会被拒绝。
 
-**`Grep`** 调用 ripgrep 搜索文件内容，支持正则表达式（`pattern`）、搜索路径（`path`）、文件类型过滤（`type`，如 `ts`、`py`）、glob 过滤（`glob`）和输出模式（`output_mode`：`files_with_matches` / `content` / `count_matches`，默认 `files_with_matches`）。`content` 模式支持上下文行（`-A`、`-B`、`-C`）、忽略大小写（`-i`）、行号（`-n`，默认 true）、跨行匹配（`multiline`）。所有模式支持 `offset` + `head_limit` 分页，`head_limit` 默认 250、传 0 表示不限；`files_with_matches` 按修改时间从新到旧排列，其余模式按文件路径排列，因此文件没有变化时可以连续翻页。`.env`、私钥等敏感文件会被自动过滤；`include_ignored=true` 可搜索被 `.gitignore` 忽略的文件，但敏感文件仍保持过滤。
+**`Grep`** 调用 ripgrep 搜索文件内容，支持正则表达式（`pattern`）、搜索路径（`path`）、文件类型过滤（`type`，如 `ts`、`py`）、glob 过滤（`glob`）和输出模式（`output_mode`：`files_with_matches` / `content` / `count_matches`，默认 `files_with_matches`）。`content` 模式支持上下文行（`-A`、`-B`、`-C`）、忽略大小写（`-i`）、行号（`-n`，默认 true）、跨行匹配（`multiline`）。所有模式支持 `offset` + `head_limit` 分页，`head_limit` 默认 250、传 0 表示不限；`files_with_matches` 按修改时间从新到旧排列，其余模式按文件路径排列，因此文件没有变化时可以连续翻页。`glob` 的写法与下文的 `Glob` 一致：`*.ts` 匹配任意深度，`src/**/*.ts` 这类带斜杠的模式相对于 `path`，以 `!` 开头表示排除。`.env`、私钥等敏感文件会被自动过滤；`include_ignored=true` 可搜索被 `.gitignore` 忽略的文件，但敏感文件仍保持过滤。
 
-**`Glob`** 按 glob 模式（`pattern`）在指定目录（`path`，默认工作目录）中匹配文件，结果按修改时间倒序排列，默认返回 100 条。默认尊重 `.gitignore`、`.ignore` 和 `.rgignore`；设置 `include_ignored=true` 可包含构建产物等被忽略的文件，但敏感文件仍会被过滤。支持 `*.{ts,tsx}` 这类花括号模式，也允许宽泛通配符模式。
+**`Glob`** 按 glob 模式（`pattern`）在指定目录（`path`，默认工作目录）中匹配文件，结果按修改时间倒序排列，默认返回 100 条。默认尊重 `.gitignore`、`.ignore` 和 `.rgignore`，结果会说明有多少个匹配的文件被排除。如果 `path` 或模式开头直接写出了被忽略的目录，如 `node_modules/react/**`，则会搜索该目录；设置 `include_ignored=true` 可在所有位置包含被忽略的文件，但敏感文件和 `.git` 等版本控制目录仍会被过滤。支持 `*.{ts,tsx}` 这类花括号模式，也允许宽泛通配符模式。
 
 使用 `offset`（默认 0）和 `head_limit`（默认 100）对匹配路径分页；有更多结果时，工具会给出下一页的 offset。设置 `head_limit: 0` 可取消条数限制，但字符上限仍然有效：达到上限时，页面会在完整路径处结束，并给出下一页的 offset。较大的页面会保存到文件，Agent 可用 `Read` 读取。每次调用都会重新搜索当前文件系统，因此文件变化可能导致跨页结果移动。超时、目录无法读取或输出采集上限仍可能造成搜索不完整；结果会提示这些情况，增加 offset 无法恢复尚未收集的路径。
 
@@ -49,9 +49,8 @@
 - `timeout`：超时时间（毫秒）；前台默认 60 秒、最长 5 分钟
 - `run_in_background`：是否以后台任务运行；后台任务默认无超时（传入 `timeout` 秒数可设置后台限时，最长 24 小时）
 - `description`：后台任务描述，`run_in_background=true` 时必填
-- `disable_timeout`：兼容保留参数；后台任务默认已无超时，设 `true` 仅用于覆盖配置的 `bash_task_timeout_s` 超时限制
 
-前台模式会阻塞当前轮次，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后默认不会被终止，而是转为后台任务继续运行（后台默认无超时）；如需恢复超时即终止的行为，将 `[background]` 的 [`bash_auto_background_on_timeout`](../configuration/config-files.md#background) 设为 `false`。如需给后台任务设置默认超时，可通过 [`bash_task_timeout_s`](../configuration/config-files.md#background) 配置秒数（缺省或 `0` = 无超时）。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或命中显式配置的后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。在 macOS 和 Linux 上，命令用 `&` 或 `nohup` 留下的进程可以在会话期间继续运行，关闭、归档或删除会话以及退出 Kimi Code 时会以同样的方式结束；把 [`keep_alive_on_exit`](../configuration/config-files.md#background) 设为 `true` 可保留它们。Windows 平台默认使用 Git Bash。
+前台模式会阻塞当前轮次，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后会转为后台任务继续运行而非终止（后台默认无超时）。如需给后台任务设置默认超时，可通过 [`bash_task_timeout_s`](../configuration/config-files.md#background) 配置秒数（缺省或 `0` = 无超时）。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或命中显式配置的后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。在 macOS 和 Linux 上，命令用 `&` 或 `nohup` 留下的进程可以在会话期间继续运行，关闭、归档或删除会话以及退出 Kimi Code 时会以同样的方式结束；把 [`keep_alive_on_exit`](../configuration/config-files.md#background) 设为 `true` 可保留它们。Windows 平台默认使用 Git Bash。
 
 ## 网络类
 
@@ -72,7 +71,7 @@
 | --- | --- | --- |
 | `ExitPlanMode` | 自动放行（需用户确认计划） | 退出 Plan 模式并提交计划 |
 
-Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Tab` 或 `/plan`），Agent 没有进入它的工具。打开后 `Write` 与 `Edit` 只允许写入当前的计划文件，`TaskStop` 被完全拦截。其余工具（包括 `Bash`）仍按当前权限规则处理。
+Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Tab` 或 `/plan`），Agent 没有进入它的工具。打开后主 Agent 的 `Write` 与 `Edit` 只允许写入当前的计划文件（子 Agent 不受此限制），`TaskStop`、`CronCreate` 和 `CronDelete` 被完全拦截。其余工具（包括 `Bash` 和 MCP 工具）仍按当前权限规则处理，各权限模式下的表现见 [Plan 模式](../guides/interaction.md#plan-模式)。
 
 **`ExitPlanMode`** 读取当前计划文件内容，在任何权限模式下都将计划呈现给用户审批，之后退出 Plan 模式。可选参数 `options` 允许 Agent 提供 1–3 个备选方案（每项含 `label` 与 `description`，`label` 最长 80 字符），供用户在审批时选择；`label` 不能重复，也不能使用 `Approve`、`Reject`、`Reject and Exit`、`Revise` 等保留词。
 
@@ -135,7 +134,9 @@ Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] time
 
 swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按工具名 `AgentSwarm` 匹配，不支持 `AgentSwarm(swarm)` 这类参数模式。
 
-默认情况下，本工具会逐步提升并发且不设上限：立即启动 5 个 subagent，之后每 700 毫秒再启动 1 个。将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 AgentSwarm 调用会立即失败。
+`AgentSwarm` 先启动 1 个 subagent，让后续请求可以复用已缓存的提示词前缀。它首次收到模型流式输出时立即启动第 2 个；若提前失败则立即启动后续 subagent；若 10 秒内未收到输出也未结束，则在第 10 秒启动第 2 个。之后每 700 毫秒再启动 1 个。即使在预热期间遇到供应商限流，`AgentSwarm` 也会切换到重试调度。
+
+将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 `AgentSwarm` 调用会立即失败。
 
 **`AskUserQuestion`** 以结构化多选题的形式向用户提问，适用于需要消歧或选择方案的场景。`questions` 参数接受 1–4 道题，每道题需提供 `question`（以 `?` 结尾）、`options`（2–4 个选项，每项含 `label` 和 `description`）以及可选的 `header`（最多 12 字符）和 `multi_select`（默认 false）。系统自动附加 "其他" 选项。在 Kimi Code for VS Code 中，包含多道题的提问支持 Back 导航，并在题目之间切换时保留已选择或自定义的答案。`background` 为 true 时启动后台问题任务并立即返回任务 ID；问题在本轮结束后仍保持待答，用户作答后答案会以通知形式直接送回 Agent。宿主未实现交互式提问能力时返回失败提示，Agent 应改为在文本回复中直接提问。
 
@@ -163,7 +164,13 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 
 **`TaskList`** 返回后台任务列表，包含 `task_id`、状态、描述、可读的 `Wall time`（已耗时）、ISO 格式的 `started_at`（结束后含 `ended_at`）以及 `output_size_bytes`。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100；超出时会附总数提示）。
 
-**`TaskOutput`** 立即读取后台任务的增量输出，或把当前轮次挂起，直到后台任务结束、超时或收到 steer 消息。参数：`task_id`（`timeout` 为 `0` 时必填）和 `timeout`（可选，单位秒，0–1500，硬上限 25 分钟，默认 0）。传入 `task_id` 且省略 `timeout`（或传 `0`）时立即返回非阻塞快照（`output_status: snapshot`）。每次带 `task_id` 的调用（快照、完成、超时或中断）都会返回 `[old_output]`（最多 20 行已读上下文）与 `[new_output]`（自上次 `TaskOutput` 以来新增的字节，最多 32 KB）；完整日志保存在 `output_path`，可用 `Read` 分页读取。不传 `task_id` 且 `timeout` 为正数时，调用时刻运行中的任意一个后台任务结束即返回；当前没有运行中的后台任务时立即返回。超时不是错误——结果会带上 `task_id` 的最新增量输出并列出仍在运行的任务，Agent 可以再次等待，也可以先处理其他工作。
+**`TaskOutput`** 立即读取后台任务的输出，或等待任务结束、超时或收到 steer 消息。`timeout` 以秒为单位，范围为 0–1500（最多 25 分钟）。省略 `timeout` 或传 `0` 时必须指定 `task_id`。任务仍在运行时会立即返回快照（`output_status: snapshot`）。
+
+指定 `task_id` 后，首次预览在 `[new_output]` 中显示日志末尾最多 32 KiB 的内容，还可能在 `[earlier_context]` 中附上紧邻这段内容的前几行。后续读取在 `[new_output]` 中显示新增内容的末尾最多 32 KiB，并可能在 `[old_output]` 中重复显示已读的内容。两种上下文各自最多 20 行、4 KiB。
+
+超时不会报错，结果会列出仍在运行的任务。等待超时或被打断时，仍会返回指定任务的最新输出。要查看省略的内容，请用 `Read` 分页读取 `output_path` 指向的完整日志。再次调用 `TaskOutput` 不会补发省略的内容。
+
+不传 `task_id` 且 `timeout` 为正数时，调用时正在运行的任意一个任务结束就会返回。如果当前没有运行中的任务，调用会立即返回。
 
 **`TaskStop`** 接受 `task_id` 和可选的 `reason`（默认 `Stopped by TaskStop`），返回任务状态。对已结束的任务也能安全调用。停止后台子代理后，用同一个 `task_id` 调用 `TaskOutput`，可查看子代理已经写出的文字。此时的文字会标注为未完成。如果用户要求继续这项工作，把 `Agent` 启动时返回的 `agent_id` 传给 `Agent` 的 `resume` 参数。
 

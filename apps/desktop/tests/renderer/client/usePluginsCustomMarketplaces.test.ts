@@ -58,6 +58,7 @@ const acmeInternal: AppCustomPluginMarketplace = {
       displayName: 'Acme Notes',
       shortDescription: 'Team notes',
       version: '1.2.0',
+      shareUrl: 'https://plugins.example.com/?install=acme-notes',
       installSource: 'https://catalog.example.com/packages/acme-notes-1.2.0.zip',
     },
     {
@@ -162,6 +163,48 @@ describe('usePlugins custom marketplaces', () => {
     expect(plugins.customMarketplaceGroups.value).toEqual([]);
   });
 
+  it('exposes shareLink only from a valid custom marketplace shareUrl', async () => {
+    apiMock.listPluginMarketplace.mockResolvedValue([
+      { id: 'demo-board', tier: 'official', displayName: 'Demo Board', source: 'demo-board.zip' },
+    ]);
+    apiMock.listCustomPluginMarketplaces.mockResolvedValue([
+      {
+        ...acmeInternal,
+        entries: [
+          ...acmeInternal.entries,
+          {
+            id: 'acme-bad-share',
+            displayName: 'Acme Bad Share',
+            shareUrl: 'kimi-code://plugin-install?id=acme-bad-share',
+            installSource: 'https://catalog.example.com/packages/acme-bad-share-1.0.0.zip',
+          },
+        ],
+      },
+    ]);
+    apiMock.listPluginsState.mockResolvedValue({
+      plugins: [
+        installed('acme-notes', '1.0.0'),
+        installed('acme-board', '2.0.0'),
+        { ...installed('local-kit', '0.1.0'), source: 'local-path', originalSource: '/Users/dev/local-kit' },
+      ],
+      uiPluginsEnabled: true,
+    });
+    const plugins = usePlugins({ locale: 'en' });
+    await plugins.refresh(true);
+
+    const customRows = new Map(plugins.customMarketplaceRows.value.map((row) => [row.id, row]));
+    expect(customRows.get('acme-notes')?.shareLink).toBe('https://plugins.example.com/?install=acme-notes');
+    expect(customRows.get('acme-board')?.shareLink).toBeUndefined();
+    expect(customRows.get('acme-lint')?.shareLink).toBeUndefined();
+    expect(customRows.get('acme-bad-share')?.shareLink).toBeUndefined();
+
+    const rows = new Map(plugins.rows.value.map((row) => [row.id, row]));
+    expect(rows.get('demo-board')?.shareLink).toBeUndefined();
+    expect(rows.get('acme-notes')?.shareLink).toBe('https://plugins.example.com/?install=acme-notes');
+    expect(rows.get('acme-board')?.shareLink).toBeUndefined();
+    expect(rows.get('local-kit')?.shareLink).toBeUndefined();
+  });
+
   it('settles custom marketplaces and installed plugins without waiting for a stalled public catalog', async () => {
     const slowCatalog = Promise.withResolvers<never[]>();
     apiMock.listPluginMarketplace.mockReturnValueOnce(slowCatalog.promise);
@@ -263,5 +306,133 @@ describe('usePlugins custom marketplaces', () => {
     expect(search.activeMarketplaceSearch.value).toBe('sprint');
     search.clearSearch();
     expect(search.activeMarketplaceSearch.value).toBe('');
+  });
+
+  it('backfills custom marketplace iconUrl onto installed rows, installed search suggestions, and mixed-case entry IDs', async () => {
+    apiMock.listCustomPluginMarketplaces.mockResolvedValueOnce([
+      {
+        ...acmeInternal,
+        entries: [
+          {
+            id: 'acme-notes',
+            displayName: 'Acme Notes',
+            shortDescription: 'Team notes',
+            version: '1.2.0',
+            iconUrl: 'https://catalog.example.com/icons/acme-notes.png',
+            installSource: 'https://catalog.example.com/packages/acme-notes-1.2.0.zip',
+          },
+          {
+            id: 'Acme-Board',
+            displayName: 'Acme Board',
+            version: '2.0.0',
+            iconUrl: 'https://catalog.example.com/icons/acme-board.svg',
+            installSource: 'https://catalog.example.com/packages/acme-board-2.0.0.zip',
+          },
+          {
+            id: 'acme-local-icon',
+            displayName: 'Acme Local Icon',
+            version: '1.0.0',
+            installSource: 'https://catalog.example.com/packages/acme-local-icon-1.0.0.zip',
+          },
+        ],
+      },
+    ]);
+    apiMock.listPluginsState.mockResolvedValueOnce({
+      plugins: [
+        installed('acme-notes', '1.0.0'),
+        installed('acme-board', '2.0.0'),
+        {
+          ...installed('acme-local-icon', '1.0.0'),
+          icon: 'data:image/svg+xml;base64,PHN2Zy8+',
+        },
+      ],
+      uiPluginsEnabled: true,
+    });
+
+    const plugins = usePlugins({ locale: 'en' });
+    await plugins.refresh(true);
+
+    const installedById = new Map(plugins.installedRows.value.map((row) => [row.id, row]));
+    expect(installedById.get('acme-notes')?.iconUrl).toBe(
+      'https://catalog.example.com/icons/acme-notes.png',
+    );
+    expect(installedById.get('acme-board')?.iconUrl).toBe(
+      'https://catalog.example.com/icons/acme-board.svg',
+    );
+    expect(installedById.get('acme-local-icon')?.iconUrl).toBe(
+      'data:image/svg+xml;base64,PHN2Zy8+',
+    );
+    expect(
+      plugins.installedGroups.value.custom.map((row) => [row.id, row.iconUrl]),
+    ).toEqual([
+      ['acme-board', 'https://catalog.example.com/icons/acme-board.svg'],
+      ['acme-local-icon', 'data:image/svg+xml;base64,PHN2Zy8+'],
+      ['acme-notes', 'https://catalog.example.com/icons/acme-notes.png'],
+    ]);
+
+    const customById = new Map(plugins.customMarketplaceRows.value.map((row) => [row.id, row]));
+    expect(customById.get('Acme-Board')?.installedPlugin?.id).toBe('acme-board');
+
+    const topTab = ref<PluginSourceView>('installed');
+    const installedTab = ref<InstalledKindTab>('plugins');
+    const search = createApp(() => null).runWithContext(() =>
+      usePluginsSearch({
+        topTab,
+        installedTab,
+        marketplaceRows: plugins.marketplaceRows,
+        customMarketplaceGroups: plugins.customMarketplaceGroups,
+        installedRows: plugins.installedRows,
+        skillEntries: ref([]),
+        mcpEntries: ref([]),
+        onOpenSkill: () => {},
+        onEditMcp: () => {},
+        onOpenPlugin: () => {},
+        onOpenPluginById: () => {},
+      }),
+    );
+
+    search.activeDraft.value = 'notes';
+    expect(search.searchSuggestions.value).toMatchObject([
+      {
+        key: 'acme-notes',
+        iconUrl: 'https://catalog.example.com/icons/acme-notes.png',
+      },
+    ]);
+  });
+
+  it('loads custom marketplaces on first-screen installed-only refresh and still fetches catalogs on subsequent refresh()', async () => {
+    apiMock.listCustomPluginMarketplaces.mockResolvedValue([
+      {
+        ...acmeInternal,
+        entries: [
+          {
+            id: 'acme-notes',
+            displayName: 'Acme Notes',
+            version: '1.0.0',
+            iconUrl: 'https://catalog.example.com/icons/acme-notes.png',
+            installSource: 'https://catalog.example.com/packages/acme-notes-1.0.0.zip',
+          },
+        ],
+      },
+    ]);
+    apiMock.listPluginsState.mockResolvedValue({
+      plugins: [installed('acme-notes', '1.0.0')],
+      uiPluginsEnabled: true,
+    });
+
+    const plugins = usePlugins({ locale: 'zh-CN' });
+    await plugins.refreshInstalledOnly('zh-CN');
+    await vi.waitFor(() => {
+      expect(plugins.state.customMarketplacesLoaded).toBe(true);
+    });
+    expect(apiMock.listCustomPluginMarketplaces).toHaveBeenCalledWith('zh-CN');
+    expect(plugins.installedRows.value[0]?.iconUrl).toBe(
+      'https://catalog.example.com/icons/acme-notes.png',
+    );
+    expect(plugins.state.catalogLoaded).toBe(false);
+
+    await plugins.refresh();
+    expect(apiMock.listPluginMarketplace).toHaveBeenCalledTimes(1);
+    expect(plugins.state.catalogLoaded).toBe(true);
   });
 });

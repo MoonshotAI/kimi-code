@@ -13,7 +13,7 @@ export function documentTheme(palette: ColorPalette): DocumentTheme {
     const tokens = Object.keys(palette) as ColorToken[];
     theme = new DocumentTheme({
       ...Object.fromEntries(tokens.map((token) => [token, parseColor(palette[token])])),
-      onPrimary: parseColor(contrastingTextColor(palette.primary)),
+      primaryForeground: parseColor(contrastingTextColor(palette.primary)),
     });
     documentThemes.set(palette, theme);
   }

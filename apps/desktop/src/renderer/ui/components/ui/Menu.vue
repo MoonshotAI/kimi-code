@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { registerMenuSurface } from '../../composables/menuStack';
+import { registerTooltipSurface } from '../../composables/tooltipStack';
 
 const props = withDefaults(
   defineProps<{ role?: 'menu' | 'dialog' | 'listbox'; register?: boolean }>(),
@@ -12,7 +13,8 @@ defineExpose({ el });
 
 let releaseSurface: (() => void) | undefined;
 onMounted(() => {
-  if (props.register && el.value) releaseSurface = registerMenuSurface(el.value);
+  if (!el.value) return;
+  releaseSurface = props.register ? registerMenuSurface(el.value) : registerTooltipSurface();
 });
 onBeforeUnmount(() => releaseSurface?.());
 </script>

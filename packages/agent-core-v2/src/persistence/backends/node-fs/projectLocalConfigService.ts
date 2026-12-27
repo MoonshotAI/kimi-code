@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, normalize, resolve } from 'pathe';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { z } from 'zod';
+import { withoutByteOrderMark } from '#/_base/text/encoding';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   IProjectLocalConfigService,
@@ -139,7 +140,7 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
   ): Promise<{ raw: Record<string, unknown>; parsed: ProjectLocalToml } | undefined> {
     let text: string;
     try {
-      text = await this.fs.readText(configPath);
+      text = withoutByteOrderMark(await this.fs.readText(configPath));
     } catch (error: unknown) {
       if (isPathMissing(error)) return undefined;
       throw toStorageIoError(error, { path: configPath, op: 'read' });

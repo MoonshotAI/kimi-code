@@ -259,6 +259,43 @@ describe('ModelSelectorComponent', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
+  it('says when no model matches the search, selects nothing, and lists every model again after Esc', () => {
+    const onSelect = vi.fn();
+    const onCancel = vi.fn();
+    const component = new ModelSelectorComponent({
+      models: { k2: model('Kimi K2'), k3: model('Kimi K3') },
+      currentValue: 'k2',
+      currentThinkingEffort: 'off',
+      searchable: true,
+      onSelect,
+      onCancel,
+    });
+    for (const key of 'zzz') component.handleInput(key);
+    expect(text(component)).toContain('No matches');
+    expect(text(component)).not.toContain('Kimi K2');
+    component.handleInput('\r');
+    expect(onSelect).not.toHaveBeenCalled();
+
+    component.handleInput(ESC);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(text(component)).toContain('Kimi K2');
+    expect(text(component)).toContain('Kimi K3');
+  });
+
+  it('starts at the first effort when the default effort of a model is not one it supports', () => {
+    const onSelect = vi.fn();
+    const component = new ModelSelectorComponent({
+      models: { k2: model('Kimi K2'), deep: effortModel('Deep', ['low', 'high'], 'max') },
+      currentValue: 'k2',
+      selectedValue: 'deep',
+      currentThinkingEffort: 'off',
+      onSelect,
+      onCancel: vi.fn(),
+    });
+    component.handleInput('\r');
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'deep', thinking: 'low' });
+  });
+
   it('shows a "more" indicator when the list overflows a page', () => {
     const models: Record<string, ModelAlias> = {};
     for (let i = 0; i < 12; i++) models[`m${String(i)}`] = model(`Model ${String(i)}`);

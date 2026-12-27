@@ -35,11 +35,52 @@ export function withRcQuery(path: string, search: string): string {
   const params = new URLSearchParams(search);
   const rc = params.get('rc');
   const from = params.get('from');
-  if (rc === null && from === null) return path;
+  const returnOrigin = readReturnOrigin({ search });
+  if (rc === null && from === null && returnOrigin === undefined) return path;
   const out = new URLSearchParams();
   if (rc !== null) out.set('rc', rc);
   if (from !== null) out.set('from', from);
+  if (returnOrigin !== undefined) out.set('return_origin', returnOrigin);
   return `${path}?${out.toString()}`;
+}
+
+export function officialRcRelayOrigin(region: string | null | undefined): string {
+  return region === 'global' ? 'https://code-rc.kimi.ai' : 'https://code-rc.kimi.com';
+}
+
+function normalizeHttpOrigin(raw: string): string | undefined {
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readReturnOrigin(loc: Pick<Location, 'search'>): string | undefined {
+  const raw = new URLSearchParams(loc.search).get('return_origin');
+  return raw === null ? undefined : normalizeHttpOrigin(raw);
+}
+
+export function buildOfficialRcDeviceUrl(
+  deviceId: string,
+  relayOrigin: string,
+  returnOrigin?: string,
+): string {
+  const url = new URL(deviceUrl(deviceId), relayOrigin);
+  url.searchParams.set('rc', '1');
+  const safeReturn = returnOrigin === undefined ? undefined : normalizeHttpOrigin(returnOrigin);
+  if (safeReturn !== undefined) url.searchParams.set('return_origin', safeReturn);
+  return url.toString();
+}
+
+export function deviceSwitchUrl(
+  deviceId: string,
+  loc: Pick<Location, 'origin' | 'search'>,
+  relayOrigin: string,
+): string {
+  if (isRcLocation(loc)) return withRcQuery(deviceUrl(deviceId), loc.search);
+  return buildOfficialRcDeviceUrl(deviceId, relayOrigin, loc.origin);
 }
 
 export function readRcDeviceId(loc: Pick<Location, 'pathname'>): string | undefined {

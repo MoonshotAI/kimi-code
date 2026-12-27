@@ -125,7 +125,7 @@ describe('SwarmStartPermissionPromptComponent on the new host', () => {
   });
 
   it('draws its head and foot as elements, as the docked lines did while the choice moves', async () => {
-    await expectDrawnByElements(new SwarmStartPermissionPromptComponent(dockedOptions()), [TITLE, HINT], WIDE);
+    await expectDrawnByElements(new SwarmStartPermissionPromptComponent(dockedOptions()), [TITLE], WIDE);
     const picked = await expectSameBothWays<SwarmStartPermissionChoice>(
       (record, linesOnly) =>
         linesOnly ? new LineSwarmPrompt(dockedOptions(record)) : new SwarmStartPermissionPromptComponent(dockedOptions(record)),
@@ -153,11 +153,11 @@ describe('SwarmStartPermissionPromptComponent on the new host', () => {
     }
   });
 
-  it('copies its title, options, description and hint without the pointer or the indentation', async () => {
+  it('copies its title, options and description without the keys, the pointer or the indentation', async () => {
     const screen = await showOnDomHost(new SwarmStartPermissionPromptComponent(dockedOptions()), WIDE);
     try {
       await drag(screen, textStart(screen, TITLE), textEnd(screen, TITLE));
-      await drag(screen, textEnd(screen, 'Esc cancel'), [0, rowIndex(screen, 'Switch to Never Ask and start') - 1]);
+      await drag(screen, textEnd(screen, 'wait for your review.'), [0, rowIndex(screen, 'Switch to Never Ask and start') - 1]);
       expect(copies).toEqual([
         TITLE,
         [
@@ -167,8 +167,6 @@ describe('SwarmStartPermissionPromptComponent on the new host', () => {
           '',
           'Best for swarm tasks. Tools are approved automatically and questions are',
           'skipped; only plans in Plan mode wait for your review.',
-          '',
-          HINT,
         ].join('\n'),
       ]);
     } finally {

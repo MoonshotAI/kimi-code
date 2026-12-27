@@ -80,6 +80,7 @@ onBeforeUnmount(() => {
     :initial-focus="initialFocus === 'cancel' && !hideCancel ? '.confirm-dialog__cancel' : '.confirm-dialog__confirm'"
     :close-on-esc="!loading"
     :close-on-overlay="!loading"
+    :hide-close="loading"
     @update:open="emit('update:open', $event)"
     @close="cancel('dismiss')"
   >

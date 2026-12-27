@@ -6,6 +6,7 @@ import type {
   FeedbackSubmitResult,
 } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
+import type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
 import type { SwarmModeTrigger } from '@moonshot-ai/agent-core-v2/features/swarm/agent/swarm';
 
 import type { AgentContextData } from '#/context';
@@ -93,6 +94,7 @@ import type {
   SuggestFilesStreamEvent,
   SuggestFilesStreamInput,
   Unsubscribe,
+  SessionAttachmentContent,
   UploadFileOptions,
   WorkspaceTrustInfo,
   WorkspaceTrustInfoOptions,
@@ -329,6 +331,10 @@ export abstract class SDKRpcClientBase {
     throw new Error('Session attachments are unavailable on this engine.');
   }
 
+  async readAttachment(_input: { sessionId: string; fileId: string }): Promise<SessionAttachmentContent | undefined> {
+    throw new Error('Session attachments are unavailable on this engine.');
+  }
+
   abstract listGlobalMcpServers(options?: {
     readonly cwd?: string;
   }): Promise<readonly McpManagedServerInfo[]>;
@@ -483,7 +489,9 @@ export abstract class SDKRpcClientBase {
 
   abstract undoHistory(input: SessionIdRpcInput & { count: number }): Promise<void>;
 
-  abstract takeOverSessionLock(input: SessionIdRpcInput): Promise<void>;
+  abstract takeOverSessionLock(
+    input: SessionIdRpcInput & { mode?: SessionTakeoverMode },
+  ): Promise<SessionTakeoverResult>;
 
   abstract getContext(input: SessionIdRpcInput): Promise<AgentContextData>;
 

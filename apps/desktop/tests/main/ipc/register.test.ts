@@ -39,6 +39,9 @@ const mocks = vi.hoisted(() => ({
   openInApp: vi.fn<
     (appId: string, path: string) => Promise<{ ok: boolean; error?: string }>
   >(async () => ({ ok: true })),
+  openRemoteInApp: vi.fn<
+    (input: { appId: string; host: string; path: string; line?: number; isDirectory?: boolean }) => Promise<{ ok: boolean; error?: string }>
+  >(async () => ({ ok: true })),
   setGlobalShortcut: vi.fn(() => true),
   showMainWindow: vi.fn(),
   markRendererUiMounted: vi.fn(),
@@ -134,6 +137,11 @@ const mocks = vi.hoisted(() => ({
   browserOverlayHidden: vi.fn(),
   browserOverlayActivate: vi.fn(),
   browserOverlayDismiss: vi.fn(),
+  toastSender: {},
+  browserToastSync: vi.fn(),
+  browserToastReady: vi.fn(),
+  browserToastMeasured: vi.fn(),
+  browserToastEvent: vi.fn(),
   shouldBlockQuit: vi.fn(async () => false),
   shouldBlockRelaunch: vi.fn(async () => false),
   resolveQuitConfirmResponse: vi.fn(),
@@ -284,10 +292,19 @@ vi.mock('../../../src/main/browser/browser-overlay', () => ({
   dismissBrowserOverlay: mocks.browserOverlayDismiss,
   isBrowserOverlaySender: vi.fn((sender: unknown) => sender === mocks.overlaySender),
 }));
+vi.mock('../../../src/main/browser/browser-toast', () => ({
+  syncBrowserToast: mocks.browserToastSync,
+  markBrowserToastReady: mocks.browserToastReady,
+  showBrowserToastMeasured: mocks.browserToastMeasured,
+  forwardBrowserToastEvent: mocks.browserToastEvent,
+  isBrowserToastSender: vi.fn((sender: unknown) => sender === mocks.toastSender),
+}));
 vi.mock('../../../src/main/server/connect', () => ({ readServerToken: vi.fn() }));
 vi.mock('../../../src/main/system/open-in', () => ({
   listAvailableOpenInApps: mocks.listAvailableOpenInApps,
   openInApp: mocks.openInApp,
+  openRemoteInApp: mocks.openRemoteInApp,
+  pathOrAliasExists: () => false,
 }));
 vi.mock('../../../src/main/release/updater', () => ({
   getUpdateAutoDownload: vi.fn(() => false),
@@ -396,6 +413,7 @@ const prPreviewMocks = vi.hoisted(() => ({
     update: null,
   })),
   startPrPreview: vi.fn(async () => ({ status: 'cancelled' as const })),
+  openPrPreviewWindow: vi.fn(async () => ({ status: 'cancelled' as const })),
   cancelPrPreviewDownload: vi.fn(),
   exitPrPreview: vi.fn(async () => ({ status: 'relaunching' as const })),
   dismissPrPreviewRollbackNotice: vi.fn(),
@@ -493,6 +511,56 @@ describe('open-in catalog file path', () => {
       [{ filePath: undefined }],
       [{ filePath: undefined }],
     ]);
+  });
+});
+
+describe('open-in remote IPC', () => {
+  const validPayload = { appId: 'vscode', host: 'dev@sample-remote-box', path: '/srv/notes.md', line: 3 };
+
+  function useMainSender(): object {
+    const mainWebContents = { id: 'main-renderer' };
+    mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: mainWebContents });
+    return { sender: mainWebContents };
+  }
+
+  it('rejects unknown senders and malformed payloads without calling openRemoteInApp', async () => {
+    mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: { id: 'main-renderer' } });
+    await expect(handler(IPC.openInRemote)({ sender: {} }, validPayload)).rejects.toThrow('unknown sender');
+
+    const event = useMainSender();
+    const invalid: unknown[] = [
+      null,
+      { ...validPayload, appId: 42 },
+      { ...validPayload, host: undefined },
+      { ...validPayload, path: '' },
+      { ...validPayload, line: 0 },
+      { ...validPayload, isDirectory: 'yes' },
+    ];
+    for (const payload of invalid) {
+      await expect(handler(IPC.openInRemote)(event, payload)).resolves.toEqual({
+        ok: false,
+        error: expect.any(String),
+      });
+    }
+    expect(mocks.openRemoteInApp).not.toHaveBeenCalled();
+    expect(mocks.trackDesktopEvent).not.toHaveBeenCalled();
+  });
+
+  it('passes validated target fields to openRemoteInApp and tracks success only', async () => {
+    const event = useMainSender();
+    await expect(
+      handler(IPC.openInRemote)(event, { ...validPayload, isDirectory: true, extra: 'drop-me' }),
+    ).resolves.toEqual({ ok: true });
+    expect(mocks.openRemoteInApp).toHaveBeenCalledExactlyOnceWith({ ...validPayload, isDirectory: true });
+    expect(mocks.trackDesktopEvent).toHaveBeenCalledExactlyOnceWith('native_ipc_used', { channel: 'open-in' });
+
+    mocks.trackDesktopEvent.mockClear();
+    mocks.openRemoteInApp.mockResolvedValueOnce({ ok: false, error: 'launch failed' });
+    await expect(handler(IPC.openInRemote)(event, validPayload)).resolves.toEqual({
+      ok: false,
+      error: 'launch failed',
+    });
+    expect(mocks.trackDesktopEvent).not.toHaveBeenCalled();
   });
 });
 
@@ -1508,6 +1576,13 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
     expect(prPreviewMocks.checkPrPreviewUpdate).toHaveBeenCalledOnce();
     expect(await handler(IPC.prPreviewStart)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
     expect(prPreviewMocks.startPrPreview).not.toHaveBeenCalled();
+
+    expect(await handler(IPC.prPreviewOpenWindow)({ sender: {} }, '5970')).toEqual({ status: 'unavailable' });
+    expect(prPreviewMocks.openPrPreviewWindow).not.toHaveBeenCalled();
+    expect(await handler(IPC.prPreviewOpenWindow)({ sender: mainWebContents }, 999)).toMatchObject({ status: 'error', code: 'invalid-pr' });
+    await handler(IPC.prPreviewOpenWindow)({ sender: mainWebContents }, '5970');
+    expect(prPreviewMocks.openPrPreviewWindow).toHaveBeenCalledOnce();
+    expect(mocks.shouldBlockRelaunch).not.toHaveBeenCalled();
 
     expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, 999)).toMatchObject({ status: 'error', code: 'invalid-pr' });
     await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970');

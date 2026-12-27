@@ -38,7 +38,7 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 ### npm 安装
 
-需要 Node.js 22.19.0 或更高版本：
+npm 包要求 Node.js 24.15.0 或更高版本。在 Windows 上，建议使用 Node.js 24.x 最新的长期支持版（至少 24.16.0），以避开 24.15.0 的崩溃问题。安装前可以先查看当前版本。
 
 ```sh
 node --version
@@ -56,7 +56,7 @@ pnpm add -g @moonshot-ai/kimi-code
 
 :::
 
-如果你以前装过 Python 版，先运行 `kimi --version`。如果仍显示旧版、提示已停止维护或找不到命令，请[修复 npm 命令](#检查-npm-安装的命令)。
+在 macOS 或 Linux 上，如果 npm 安装成功，但 `kimi --version` 仍显示旧版、提示已停止维护，或出现 `command not found`、`No such file or directory`，请先[检查 npm 安装的命令](#检查-npm-安装的命令)，无需重新安装。
 
 ## 第一次启动
 
@@ -156,6 +156,8 @@ Kimi Code CLI 的本地数据默认保存在 `~/.kimi-code/` 下，包含配置�
 kimi --version
 ```
 
+如果原生安装脚本提示已备份旧版，请在重新安装或切回旧版本前，把需要保留的备份复制到其他目录。再次运行安装脚本可能覆盖它，旧版本的 CLI 也可能在启动时删除它。
+
 **升级**：运行 `kimi upgrade`，CLI 会检查最新版本并展示更新选项。选择 `Install update now` 后根据当前安装来源执行升级。你也可以直接用 npm 升级。
 
 如果你曾将 npm 安装的 `bin/kimi` 换成自己的文件或链接，请先备份。直接用 npm 升级可能替换它。
@@ -172,7 +174,7 @@ npm uninstall -g @moonshot-ai/kimi-code
 
 ### 检查 npm 安装的命令
 
-npm 可能跳过了迁移脚本，或者终端仍记着旧版路径。无需重新安装。
+npm 可能跳过了 Python 启动器的迁移脚本。即使迁移成功，Bash 也可能还记着旧路径。
 
 在 macOS 或 Linux 的 Bash、Zsh 中，复制下面两行一起运行。命令从 npm 包直接启动[路径检查](../reference/kimi-command.md#kimi-doctor)。只有一个标准的用户级 Python 启动器挡在新版前面且备份名空闲时，才会将它保留为 `kimi-legacy`。成功后会显示新版版本号。
 
@@ -181,7 +183,9 @@ hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor pat
   "$(command -v kimi)" "$(command -v kimi-legacy)" && hash -r && kimi --version
 ```
 
-遇到冲突时，用 `type -a kimi kimi-legacy` 查看别名、函数和文件路径。如果当前在 Python 虚拟环境中，先退出再试。需要立即使用新版或安装的版本还没有 `doctor path` 时，可直接运行 `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"`。
+遇到冲突时，用 `type -a kimi kimi-legacy` 查看别名、函数和文件路径。如果当前在 Python 虚拟环境中，先退出再试。
+
+如果终端先找到原生版（例如 `~/.kimi-code/bin/kimi`），检查命令会保留它。要立即启动 npm 版，可直接运行 `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"`。没有 `doctor path` 的旧版也适用。
 
 ## 下一步
 

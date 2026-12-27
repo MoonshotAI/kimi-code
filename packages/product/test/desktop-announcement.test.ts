@@ -113,6 +113,18 @@ describe('desktop_announcement', () => {
     expect(item?.id).toBe('complete');
   });
 
+  it.each(['https:example.com/popup.png', 'https:/example.com/popup.png'])('keeps the address %s, which browsers open', async (url) => {
+    const item = await select([
+      popup({
+        media: { type: 'image', url },
+        buttons: [{ role: 'primary', action: 'link', text: { en: 'Open' }, link: url }],
+      }),
+    ]);
+
+    expect(item?.content.media.url).toBe(url);
+    expect(item?.content.buttons[0]?.link).toBe(url);
+  });
+
   it('keeps a popup with one language and an unknown button action', async () => {
     const item = await select([
       popup({
@@ -123,6 +135,22 @@ describe('desktop_announcement', () => {
 
     expect(item?.content.title).toEqual({ en: 'Only English' });
     expect(item?.content.buttons).toEqual([{ role: 'primary', action: 'open_settings', text: { zh: '去设置' } }]);
+  });
+
+  it('keeps the in-app address of an internal_page button and only web addresses on a link button', async () => {
+    const item = await select([
+      popup({
+        buttons: [
+          { role: 'primary', action: 'internal_page', text: { zh: '去设置' }, link: 'settings/account' },
+          { role: 'plain', action: 'link', text: { zh: '打开' }, link: 'settings/account' },
+        ],
+      }),
+    ]);
+
+    expect(item?.content.buttons).toEqual([
+      { role: 'primary', action: 'internal_page', text: { zh: '去设置' }, link: 'settings/account' },
+      { role: 'plain', action: 'link', text: { zh: '打开' } },
+    ]);
   });
 
   it('filters by desktop version and system', async () => {

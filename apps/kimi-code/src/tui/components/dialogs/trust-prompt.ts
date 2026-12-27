@@ -10,6 +10,7 @@ import { Box, ScrollView, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom'
 import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import { focusOnUnfocusedMouse, handleSelectableListMouse } from '#/tui/utils/mouse-hit-test';
 import { pageView, type PageView } from '#/tui/utils/paging';
@@ -17,16 +18,18 @@ import { pageView, type PageView } from '#/tui/utils/paging';
 import {
   blankRow,
   choiceLine,
+  type ChoiceLine,
   ElementDialog,
   indented,
+  multiLine,
+  ONE_ROW,
   PointerPressTracker,
   ruledFrame,
   showChoice,
-  showText,
   singleLine,
   wrappedText,
-  type ChoiceLine,
 } from './dialog-elements';
+import { HintRow, hintRows, inlineHint, KeyHints } from './key-hints';
 
 export type TrustPromptChoice = 'trust' | 'distrust';
 
@@ -36,23 +39,37 @@ export interface TrustPromptOptions {
   readonly onSelect: (choice: TrustPromptChoice) => void;
 }
 
-const OPTIONS: readonly { value: TrustPromptChoice; label: string }[] = [
-  { value: 'trust', label: 'Trust and continue' },
-  { value: 'distrust', label: 'Exit' },
+const OPTIONS: readonly { value: TrustPromptChoice; label: LocalizedText }[] = [
+  { value: 'trust', label: { en: 'Trust and continue', zh: '信任并继续' } },
+  { value: 'distrust', label: { en: 'Exit', zh: '退出' } },
 ];
 
-const TITLE = 'Trust this project?';
-const HINT = '↑↓ navigate · Enter select · Esc exit';
-const ENLARGE = 'Enlarge terminal to review sources. Esc exit.';
-const FOOTER_NOTES = [
-  'Trust is remembered for this project, including future project config changes.',
-  'Tool approvals follow your permission settings.',
-] as const;
+const TITLE: LocalizedText = { en: 'Trust this project?', zh: '信任这个工作区？' };
+const HINT: LocalizedText = {
+  en: '↑↓ navigate · Enter select · Esc exit',
+  zh: '↑↓ 移动 · Enter 确认 · Esc 退出',
+};
+const ENLARGE_NOTICE: LocalizedText = {
+  en: 'Enlarge terminal to review sources.',
+  zh: '终端太小，放大后才能查看配置来源。',
+};
+const ENLARGE_KEY: LocalizedText = { en: ' Esc exit.', zh: 'Esc 退出。' };
+const FOOTER_NOTES: readonly LocalizedText[] = [
+  {
+    en: 'Trust is remembered for this project, including future project config changes.',
+    zh: '信任会一直有效，以后这个工作区的配置变更也不再询问。',
+  },
+  {
+    en: 'Tool approvals follow your permission settings.',
+    zh: '工具调用是否需要审批，仍由你的权限设置决定。',
+  },
+];
 const HEADER_ROWS = 4;
 
 type DisclosureRow = { readonly text: string; readonly indent: number; readonly tone: ColorToken } | undefined;
 
 interface Paging {
+  readonly headerRows: number;
   readonly canConfirm: boolean;
   readonly bodyRows: number;
   readonly pageSize: number;
@@ -64,11 +81,11 @@ interface PromptElements {
   readonly title: Box;
   readonly enlarge: Box;
   readonly full: Box;
+  readonly hint: Box;
   readonly body: ScrollView;
   readonly content: Box;
   readonly spacer: Box;
-  readonly pageRow: Box;
-  readonly pageNote: TextBlock;
+  readonly pageNote: HintRow;
   readonly options: readonly ChoiceLine[];
 }
 
@@ -86,7 +103,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     super();
   }
 
-  consumeLayoutChange(): boolean {
+  override consumeLayoutChange(): boolean {
     const elements = this.elements;
     if (elements?.root.isConnected !== true) return false;
     const previous = this.laidOut;
@@ -152,8 +169,8 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const availableRows = this.availableRows();
     const header = [
       rule,
-      currentTheme.boldFg('primary', ` ${TITLE}`),
-      currentTheme.fg('textMuted', ` ${HINT}`),
+      currentTheme.boldFg('primary', ` ${t(TITLE)}`),
+      currentTheme.fg('textMuted', ` ${t(HINT)}`),
       '',
     ];
     const body = this.bodyLines(width);
@@ -163,8 +180,8 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
       const selected = i === this.selectedIndex;
       const pointer = selected ? SELECT_POINTER : ' ';
       const label = selected
-        ? currentTheme.boldFg('primary', option.label)
-        : currentTheme.fg('text', option.label);
+        ? currentTheme.boldFg('primary', t(option.label))
+        : currentTheme.fg('text', t(option.label));
       optionRows.push(footer.length);
       footer.push(currentTheme.fg(selected ? 'primary' : 'textDim', `  ${pointer} `) + label);
     }
@@ -172,7 +189,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const paging = this.pagingFor(body.length, footer.length);
     this.canConfirm = paging.canConfirm;
     if (!this.canConfirm) {
-      return [header[1]!, ` ${ENLARGE}`]
+      return [header[1]!, ` ${t(ENLARGE_NOTICE)}${t(ENLARGE_KEY)}`]
         .slice(0, availableRows)
         .map((line) => truncateToWidth(line, width));
     }
@@ -182,7 +199,15 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const lines = [...header, ...body.slice(page.start, page.end)];
     while (lines.length < header.length + this.disclosurePageSize) lines.push('');
     if (page.pageCount > 1)
-      lines.push(currentTheme.fg('textMuted', ` ←→ page · ${page.page + 1} / ${page.pageCount}`));
+      lines.push(
+        currentTheme.fg(
+          'textMuted',
+          t({
+            en: ` ←→ page · ${page.page + 1} / ${page.pageCount}`,
+            zh: ` ←→ 翻页 · ${page.page + 1} / ${page.pageCount}`,
+          }),
+        ),
+      );
     this.optionRows = optionRows.map((row) => lines.length + row);
     lines.push(...footer);
     return lines.map((line) => truncateToWidth(line, width));
@@ -192,12 +217,13 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     return Math.max(0, Math.floor(this.opts.getAvailableRows?.() ?? Infinity));
   }
 
-  private pagingFor(bodyRows: number, footerRows: number): Paging {
+  private pagingFor(bodyRows: number, footerRows: number, headerRows = HEADER_ROWS): Paging {
     const availableRows = this.availableRows();
-    const needsPaging = HEADER_ROWS + bodyRows + footerRows > availableRows;
-    const pageSize = needsPaging ? availableRows - HEADER_ROWS - footerRows - 1 : bodyRows;
+    const needsPaging = headerRows + bodyRows + footerRows > availableRows;
+    const pageSize = needsPaging ? availableRows - headerRows - footerRows - 1 : bodyRows;
     return {
-      canConfirm: HEADER_ROWS + footerRows + 2 <= availableRows,
+      headerRows,
+      canConfirm: headerRows + footerRows + 2 <= availableRows,
       bodyRows,
       pageSize,
       page: pageView(bodyRows, this.disclosureIndex, pageSize),
@@ -207,7 +233,10 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   private shownPaging(): Paging | undefined {
     if (this.elements?.root.isConnected !== true || this.laidOut === undefined) return undefined;
     const { width, bodyRows } = this.laidOut;
-    return this.pagingFor(bodyRows, this.footerNoteLines(width).length + 1 + OPTIONS.length + 1);
+    const footerRows = this.footerNoteLines(width).length + 1 + OPTIONS.length + 1;
+    const freeRows = this.availableRows() - HEADER_ROWS - footerRows - 2;
+    const moreHintRows = Math.max(0, Math.min(freeRows, hintRows(t(HINT), width - 1) - 1));
+    return this.pagingFor(bodyRows, footerRows, HEADER_ROWS + moreHintRows);
   }
 
   private confirmable(): boolean {
@@ -223,7 +252,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   }
 
   private footerNoteLines(width: number): string[] {
-    return FOOTER_NOTES.flatMap((note) => wrap(note, 1, width, 'textMuted'));
+    return FOOTER_NOTES.flatMap((note) => wrap(t(note), 1, width, 'textMuted'));
   }
 
   private disclosure(): DisclosureRow[] {
@@ -239,14 +268,20 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
       const origins = [...new Set(gatedMcpServers.map((server) => server.origin))];
       rows.push(
         {
-          text: `Start ${gatedMcpServers.length} MCP ${
-            gatedMcpServers.length === 1 ? 'server' : 'servers'
-          } automatically`,
+          text: t({
+            en: `Start ${gatedMcpServers.length} MCP ${
+              gatedMcpServers.length === 1 ? 'server' : 'servers'
+            } automatically`,
+            zh: `自动启动 ${gatedMcpServers.length} 个 MCP 服务器`,
+          }),
           indent: 1,
           tone: 'warning',
         },
         {
-          text: `Config: ${origins.map((path) => relativize(this.opts.info.projectRoot, path)).join(', ')}`,
+          text: t({
+            en: `Config: ${origins.map((path) => relativize(this.opts.info.projectRoot, path)).join(', ')}`,
+            zh: `配置：${origins.map((path) => relativize(this.opts.info.projectRoot, path)).join(', ')}`,
+          }),
           indent: 3,
           tone: 'textMuted',
         },
@@ -255,17 +290,21 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     }
     if (gatedAdditionalDirs.length > 0) {
       rows.push({
-        text: `Access ${gatedAdditionalDirs.length} ${
-          gatedAdditionalDirs.length === 1 ? 'folder' : 'folders'
-        } outside this project`,
+        text: t({
+          en: `Access ${gatedAdditionalDirs.length} ${
+            gatedAdditionalDirs.length === 1 ? 'folder' : 'folders'
+          } outside this project`,
+          zh: `访问工作区外的 ${gatedAdditionalDirs.length} 个文件夹`,
+        }),
         indent: 1,
         tone: 'warning',
       });
       if (additionalDirSources.length > 0) {
+        const sources = additionalDirSources
+          .map((path) => relativize(this.opts.info.projectRoot, path))
+          .join(', ');
         rows.push({
-          text: `Config: ${additionalDirSources
-            .map((path) => relativize(this.opts.info.projectRoot, path))
-            .join(', ')}`,
+          text: t({ en: `Config: ${sources}`, zh: `配置：${sources}` }),
           indent: 3,
           tone: 'textMuted',
         });
@@ -275,15 +314,21 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     if (instructionSources.paths.length > 0) {
       const hasInstructions =
         instructionSources.agentsMdPaths.length > 0 || instructionSources.skills.length > 0;
-      const subject = hasInstructions
+      const text = hasInstructions
         ? instructionSources.agentProfiles.length > 0
-          ? 'instructions and agent profiles'
-          : 'instructions'
-        : 'agent profiles';
+          ? t({
+              en: 'Load project instructions and agent profiles',
+              zh: '加载项目指令和自定义智能体',
+            })
+          : t({ en: 'Load project instructions', zh: '加载项目指令' })
+        : t({ en: 'Load project agent profiles', zh: '加载项目的自定义智能体' });
       rows.push(
-        { text: `Load project ${subject}`, indent: 1, tone: 'text' },
+        { text, indent: 1, tone: 'text' },
         {
-          text: `Check: ${instructionSources.paths.map((path) => relativize(this.opts.info.projectRoot, path)).join(' · ')}`,
+          text: t({
+            en: `Check: ${instructionSources.paths.map((path) => relativize(this.opts.info.projectRoot, path)).join(' · ')}`,
+            zh: `请先查看：${instructionSources.paths.map((path) => relativize(this.opts.info.projectRoot, path)).join(' · ')}`,
+          }),
           indent: 3,
           tone: 'textMuted',
         },
@@ -293,7 +338,14 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     for (const warning of warnings) rows.push({ text: warning, indent: 1, tone: 'warning' });
     if (rows.length === 0) {
       rows.push(
-        { text: 'No project integrations or instructions to activate.', indent: 1, tone: 'textMuted' },
+        {
+          text: t({
+            en: 'No project integrations or instructions to activate.',
+            zh: '没有需要启用的项目集成或指令。',
+          }),
+          indent: 1,
+          tone: 'textMuted',
+        },
         undefined,
       );
     }
@@ -309,30 +361,33 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     );
     const spacer = new Box();
     const body = new ScrollView();
-    body.style.scrollbarWidth = 'none';
+    body.style.overflowY = 'hidden';
     body.append(content, spacer);
-    const pageNote = singleLine('', { color: themeColor('textMuted') });
-    const options = OPTIONS.map(({ label }) => choiceLine(label));
+    const pageNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
+    const options = OPTIONS.map(({ label }) => choiceLine(t(label)));
+    for (const { line } of options) line.style.userSelect = 'none';
+    const title = indented(1, singleLine(t(TITLE), { color: themeColor('primary'), bold: true }));
+    title.style.userSelect = 'none';
     const full = new Box();
-    const pageRow = indented(1, pageNote);
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 }, t(HINT)).element;
     full.append(
-      indented(1, singleLine(HINT, { color: themeColor('textMuted') })),
+      hint,
       blankRow(),
       body,
-      pageRow,
-      ...FOOTER_NOTES.flatMap((note) => wrappedText(1, note, 'textMuted')),
+      pageNote.element,
+      ...FOOTER_NOTES.flatMap((note) => wrappedText(1, t(note), 'textMuted')),
       blankRow(),
       ...options.map(({ line }) => line),
     );
     const elements: PromptElements = {
       root: ruledFrame(),
-      title: indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true })),
-      enlarge: indented(1, singleLine(ENLARGE)),
+      title,
+      enlarge: enlargeNotice(),
       full,
+      hint,
       body,
       content,
       spacer,
-      pageRow,
       pageNote,
       options,
     };
@@ -367,14 +422,20 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     elements.full.hidden = !canConfirm;
     const paged = paging !== undefined && paging.page.pageCount > 1;
     if (paging !== undefined && canConfirm) {
+      elements.hint.style.height = paging.headerRows - HEADER_ROWS + 1;
       this.disclosureIndex = paging.page.start;
       this.disclosurePageSize = paging.pageSize;
     }
-    elements.pageRow.hidden = !paged;
+    elements.pageNote.element.hidden = !paged;
     elements.body.style.height = paged ? paging.pageSize : undefined;
     elements.spacer.style.height = paged ? paging.pageSize * paging.page.pageCount - paging.bodyRows : 0;
     elements.body.scrollTop = paged ? paging.page.start : 0;
-    showText(elements.pageNote, paged ? `←→ page · ${paging.page.page + 1} / ${paging.page.pageCount}` : '');
+    elements.pageNote.text = paged
+      ? t({
+          en: `←→ page · ${paging.page.page + 1} / ${paging.page.pageCount}`,
+          zh: `←→ 翻页 · ${paging.page.page + 1} / ${paging.page.pageCount}`,
+        })
+      : '';
     elements.options.forEach(({ pointer, label }, index) => {
       showChoice(pointer, label, index === this.selectedIndex);
     });
@@ -410,4 +471,10 @@ function sanitizeForDisplay(value: string): string {
     result += char;
   }
   return result;
+}
+
+function enlargeNotice(): Box {
+  const line = multiLine(t(ENLARGE_NOTICE));
+  line.append(inlineHint(t(ENLARGE_KEY)));
+  return indented(1, line);
 }

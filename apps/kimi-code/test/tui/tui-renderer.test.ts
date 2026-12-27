@@ -6,6 +6,7 @@ import {
   type AnimationClock,
   type Component,
   type Focusable,
+  type OverlayHandle,
   type TerminalColorScheme,
 } from '@moonshot-ai/pi-tui';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -690,6 +691,44 @@ describe('TuiRendererSession', () => {
     expect(session.ui.hasOverlay()).toBe(false);
     expect(hudHandle.getBounds()).toBeUndefined();
     expect(vt.getViewport().join('\n')).not.toContain('EPHEMERAL_HUD');
+  });
+
+  it('shows a nonCapturing overlay shown before the next renderer starts only once, so hiding it takes it off the screen', async () => {
+    const vt = new VirtualTerminal(60, 12);
+    const session = new TuiRendererSession({
+      terminal: vt,
+      initialMode: 'fullscreen',
+      copyOnSelect: true,
+    });
+    onTestFinished(() => {
+      session.ui.stop();
+    });
+    session.ui.addChild(new Text('BASE_VIEW', 0, 0));
+    session.ui.start();
+
+    let hudHandle: OverlayHandle | undefined;
+    expect(
+      session.switchMode('regular', {
+        copyOnSelect: true,
+        onBeforeStart: () => {
+          session.ui.addChild(new Text('BASE_VIEW', 0, 0));
+          hudHandle = session.ui.showOverlay(new Text('SWITCH_HUD', 0, 0), {
+            nonCapturing: true,
+            anchor: 'top-right',
+            width: 16,
+          });
+        },
+      }),
+    ).toEqual({ status: 'switched', from: 'fullscreen', to: 'regular' });
+    session.ui.renderNow();
+    await vt.flush();
+    expect(vt.getViewport().join('\n')).toContain('SWITCH_HUD');
+
+    hudHandle?.hide();
+    expect(session.ui.hasOverlay()).toBe(false);
+    session.ui.renderNow();
+    await vt.flush();
+    expect(vt.getViewport().join('\n')).not.toContain('SWITCH_HUD');
   });
 
   it('preserves focus on a focused nonCapturing overlay across switchMode and restores preFocus on unfocus', async () => {

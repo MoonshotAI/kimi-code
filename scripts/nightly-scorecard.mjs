@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
+import { directSends, firstSendMarkdown } from './nightly-first-send.mjs';
 import { interactionProblems, interactionSummary } from './interaction-evidence.mjs';
 import { featureCoverage, featureCoverageMarkdown } from './e2e-feature-coverage.mjs';
 import { crossNight, EARLIER_NIGHTS, nightIndex, resultPart } from './nightly-history.mjs';
@@ -237,6 +238,14 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
   const record = { ...original, execution };
   const nights = [record, ...history.slice(0, EARLIER_NIGHTS)];
   const problems = [...readProblems, ...(execution?.problems ?? []), ...(map?.problems ?? []).map(problem => `功能地图：${problem}`)];
+  const codeCoverage = metricDocuments.find(doc =>
+    doc.source === 'e2e-code-coverage' && doc.commit === original.run.sha && doc.platform === 'linux');
+  const missing = codeCoverage?.metrics.find(item => item.name === 'e2e.code_coverage.jobs_missing')?.value;
+  const partial = codeCoverage?.metrics.find(item => item.name === 'e2e.code_coverage.jobs_partial')?.value;
+  if (missing > 0) {
+    const recovered = partial > 0 ? `，其中 ${partial} 个已恢复部分批次` : '';
+    problems.push(`E2E 代码覆盖率不完整，${missing} 个作业缺少完整结果${recovered}。请勿用本次数据比较覆盖率变化。`);
+  }
   problems.push(...interactionProblems(record, metricDocuments));
   if (mismatch) problems.push('功能地图与运行的提交不一致，未计算旅程覆盖');
   const runCatalog = catalog?.commit === record.run.sha ? catalog : undefined;
@@ -312,6 +321,7 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
       control: coverageFailures ? controlSummary(metricDocuments, record.run.sha, coverageFailures) : undefined,
     }),
     ...(execution && { execution }),
+    directSends: directSends(record),
     ...(record.interruptedShards?.length && { interruptedShards: record.interruptedShards }),
     ...(repeatExecution && { repeatExecution }),
     ...(unregistered.length && { missingServices: unregistered }),
@@ -372,6 +382,7 @@ export function scorecardMarkdown(card) {
       ...card.missingServices.map(([pair, count, files = []]) => `| ${pair} | ${count} | ${files.join('、') || '未定位'} |`), '',
     ] : []),
     ...interactionSummary(card.metrics, card.problems),
+    ...firstSendMarkdown(card.metrics, card.directSends),
     `前几晚：${card.nights.map(night => `${night.createdAt.slice(0, 10)} ${NIGHT_STATES[String(night.green)]}`).join('，')}`,
     '',
     '| 指标 | 维度 | 值 |',

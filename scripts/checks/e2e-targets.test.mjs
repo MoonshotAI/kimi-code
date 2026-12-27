@@ -114,7 +114,7 @@ await test('preview cannot set gate outputs and reports unavailable checkouts as
   assert.equal(checkout.with['fetch-depth'], 2);
   assert.equal(checkout.with['persist-credentials'], false);
   assert.ok(checkout['continue-on-error'] && report['continue-on-error']);
-  for (const output of Object.values(gate.outputs)) assert.match(output, /steps\.decide\.outputs\./);
+  for (const output of Object.values(gate.outputs)) assert.match(output, /steps\.(?:decide|scope)\.outputs\./);
   const dir = mkdtempSync(join(tmpdir(), 'preview-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const summary = join(dir, 'summary');

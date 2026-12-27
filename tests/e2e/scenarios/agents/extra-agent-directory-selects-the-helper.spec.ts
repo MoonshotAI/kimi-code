@@ -6,6 +6,10 @@ const profile = 'team roles/river-guide.md';
 const shared = '---\nname: river-guide\ndescription: Locate the team pier.\ntools: [Read]\n---\nUse the river chart for each request.\n';
 const personal = '---\nname: river-guide\ndescription: Check personal maps.\ntools: [Glob]\n---\nUse the personal atlas for each request.\n';
 
+function helperChoices(request: ModelRequest | undefined) {
+  return request?.remindersSinceReply.find((reminder) => reminder.includes('Available agent types')) ?? '';
+}
+
 function pier(request: ModelRequest) {
   return /Pier (\d+) is open\./.exec(request.texts('tool').at(-1) ?? '')?.[1];
 }
@@ -37,7 +41,7 @@ scenario(
     const child = model.requests('subagent');
     expect(main, '主模型只派出一次助手并取得一次结果').toHaveLength(2);
     expect(child, '子 agent 只读一次文件并返回').toHaveLength(2);
-    const choices = main[0]?.view.tools.find((tool) => tool.name === 'Agent')?.description;
+    const choices = helperChoices(main[0]);
     expect(choices, '主模型看到额外目录中的助手和用途').toContain('river-guide: Locate the team pier.');
     expect(choices, '同名个人助手没有冒充该选项').not.toContain('Check personal maps.');
     expect(child[0]?.view.system, '实际启动的子 agent 采用团队指令').toContain('Use the river chart for each request.');
@@ -60,7 +64,7 @@ scenario(
     const helpers = model.requests('subagent');
     expect(current, '重启后续聊一次，新会话派出同名助手一次').toHaveLength(5);
     expect(helpers, '新会话只有一次新的助手请求').toHaveLength(3);
-    const listing = current[3]?.view.tools.find((tool) => tool.name === 'Agent')?.description;
+    const listing = helperChoices(current[3]);
     expect(listing, '移除额外目录后主模型看到个人助手').toContain('river-guide: Check personal maps.');
     expect(listing, '清单中移除团队版').not.toContain('Locate the team pier.');
     expect(helpers[2]?.view.system, '新助手使用个人指令').toContain('Use the personal atlas for each request.');

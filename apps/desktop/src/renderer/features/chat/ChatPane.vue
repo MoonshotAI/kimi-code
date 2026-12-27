@@ -4,7 +4,8 @@ import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../comp
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
 import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '../../client/lib';
-import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '../../core/client/types';
 import type { ModelContextSnapshot } from '../../core/conversation';
@@ -28,8 +29,7 @@ import TurnFilesSummary from './TurnFilesSummary.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
-import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, SelectionContextMenuKey, SessionRatingKey } from '../../client/contracts';
-import { useKimiWebClient } from '../../client/client';
+import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, ModelDisplayKey, NotifyUserEnabledKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '../../client/contracts';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
 import type { TurnFileChange } from '../../core/client/types';
@@ -43,6 +43,8 @@ import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
 import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
+import { createTurnSearchIndexCache, turnSearchCacheKey, type TurnSearchContext } from './turnSearchText';
+import type { CompiledSearchSegments } from '../../core/lib';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import TurnFailedCard from './TurnFailedCard.vue';
@@ -50,11 +52,12 @@ import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry }
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
-import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding } from '../../client/composables';
+import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
+import { configStore, warningsStore } from '../../client/stores';
 import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '../../editor/model';
 import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '../../editor/features/attachment';
 import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '../../editor/features/mention';
@@ -93,8 +96,12 @@ const pastedTextMeta = (lineCount: number): string => t('composer.pastedTextLine
 
 const isMobile = useIsMobile();
 const queueSteerLabel = computed(() => t(isMobile.value ? 'composer.queueSteerMobile' : 'composer.queueSteer'));
-
-const client = useKimiWebClient();
+const { activeSessionId } = useActiveSession();
+const { cancelScheduledCompaction, unqueue } = usePromptPipeline();
+const { skills } = useActiveSkills();
+const { resolveImageUrl } = useWorkspaceFiles();
+const { experimentalFlags } = storeToRefs(configStore());
+const { pushWarning } = warningsStore();
 const { detachTask } = useTaskActions();
 const browserReferenceHost = useComposerBrowserReferenceHost();
 
@@ -143,6 +150,7 @@ const props = withDefaults(
     inspector?: boolean;
     windowHistory?: boolean;
     renderAllHistory?: boolean;
+    pinnedRowKey?: string | null;
     historyState?: Map<string, unknown>;
     queued?: QueuedPromptView[];
     pendingCompaction?: { promptId: string; instruction?: string } | null;
@@ -172,6 +180,7 @@ const props = withDefaults(
     inspector: false,
     windowHistory: false,
     renderAllHistory: false,
+    pinnedRowKey: null,
     queued: () => [],
     pendingCompaction: null,
     interruptedTurnId: null,
@@ -582,11 +591,14 @@ const workingLabel = computed(() => {
   return t(hasOutput ? 'conversation.working' : 'conversation.requesting');
 });
 
-provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
-provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
-provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
+const browserContextsMap = computed(() => browserToolContexts(props.turns));
+provide(BrowserToolContextKey, browserContextsMap);
+const cronContextsMap = computed(() => cronToolContexts(props.turns));
+provide(CronToolContextKey, cronContextsMap);
+const latestNotifyId = computed(() => latestNotifyToolCallId(props.turns));
+provide(LatestNotifyToolCallIdKey, latestNotifyId);
 const notifyUserEnabled = computed(
-  () => client.experimentalFlags.value['notify_user'] === true,
+  () => experimentalFlags.value['notify_user'] === true,
 );
 provide(NotifyUserEnabledKey, notifyUserEnabled);
 
@@ -747,7 +759,7 @@ function onTableSelectionQuote(markdown: string): void {
 const draggedId = ref<string | null>(null);
 const dragOver = ref<{ index: number; position: 'before' | 'after' } | null>(null);
 
-const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([client.activeSessionId.value, props.cwd, props.turns[0]?.sessionId]));
+const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([activeSessionId.value, props.cwd, props.turns[0]?.sessionId]));
 const turnSnapshotCache = new WeakMap<ChatTurn, ComposerDocumentSnapshot | null>();
 const queueSnapshotCache = new WeakMap<QueuedPromptView, ComposerDocumentSnapshot | null>();
 
@@ -822,7 +834,7 @@ function turnResolvers(turn: ChatTurn): TurnResolvers {
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = (src: string): Promise<string> => {
     const resolved = fn(src);
-    return resolved !== null && !resolved.assumed ? client.resolveImageUrl(resolved.path) : client.resolveImageUrl(src);
+    return resolved !== null && !resolved.assumed ? resolveImageUrl(resolved.path) : resolveImageUrl(src);
   };
   const entry = { key, fn, imageFn };
   turnResolverCache.set(id, entry);
@@ -847,14 +859,14 @@ async function openTurnBrowserReference(turn: ChatTurn, id: string, anchor?: HTM
   const snapshot = turnSnapshot(turn);
   const reference = snapshot?.browserReferences?.find((entry) => entry.id === id);
   const capture = snapshot?.browserCaptures?.find((entry) => entry.id === reference?.captureId);
-  if (reference === undefined || capture === undefined) { client.notify({ severity: 'warning', title: t('browserReference.missing') }); return; }
+  if (reference === undefined || capture === undefined) { pushWarning({ severity: 'warning', title: t('browserReference.missing') }); return; }
   const thumbnail = snapshot?.attachments.find((entry) => entry.attId === capture.screenshot?.attachmentId)?.thumbnailUrl;
   if (browserReferenceHost === null) {
     await browserDetails.open({ reference, capture, thumbnail, readOnly: true });
     return;
   }
   const response = await browserReferenceHost.edit(reference, capture, thumbnail, true, undefined, browserReferenceAnchor(anchor));
-  if (response?.locate && !(await browserReferenceHost.locate(capture))) client.notify({ severity: 'warning', title: t('browserReference.stale') });
+  if (response?.locate && !(await browserReferenceHost.locate(capture))) pushWarning({ severity: 'warning', title: t('browserReference.stale') });
 }
 
 function queueMediaAttachments(item: QueuedPromptView): TurnAttachment[] {
@@ -955,7 +967,7 @@ const undoableTurnIds = computed(() => {
 });
 
 function defaultSkillPath(name: string): string | undefined {
-  return client.skills.value.find((skill) => skill.name.toLowerCase() === name.toLowerCase())?.path;
+  return skills.value.find((skill) => skill.name.toLowerCase() === name.toLowerCase())?.path;
 }
 
 function canEditTurn(turn: ChatTurn): boolean {
@@ -1167,7 +1179,12 @@ function assistantRunFinalTurn(index: number): ChatTurn | undefined {
 }
 
 function assistantRunHasOutput(index: number): boolean {
-  return assistantRunEndingAt(index).some(turnHasOutput);
+  for (let i = index; i >= 0; i -= 1) {
+    const turn = props.turns[i];
+    if (!turn || turn.role !== 'assistant') break;
+    if (turnHasOutput(turn)) return true;
+  }
+  return false;
 }
 
 function finalSummaryText(): string {
@@ -1198,7 +1215,12 @@ function copyFinalSummary(onCopied?: (ok: boolean) => void): void {
   });
 }
 
-if (props.windowHistory) provide(HistoryImageCacheKey, createHistoryImageCache());
+const historyImageCache = props.windowHistory ? createHistoryImageCache() : undefined;
+if (historyImageCache) {
+  provide(HistoryImageCacheKey, historyImageCache);
+  watch(() => props.sessionId, () => historyImageCache.clear?.());
+  onBeforeUnmount(() => historyImageCache.dispose?.());
+}
 const historyState = props.historyState ?? new Map<string, unknown>();
 const transcriptHost = inject(TranscriptScrollKey, null);
 const transcriptList = props.windowHistory && transcriptHost !== null;
@@ -1228,7 +1250,7 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
   ? {
       is: TranscriptList,
       key: `v2:${props.sessionId ?? 'empty'}`,
-      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory },
+      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory, pinnedKey: props.pinnedRowKey },
     }
   : {
       is: BlockList,
@@ -1239,7 +1261,73 @@ const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; r
 async function revealTurn(id: string): Promise<HTMLElement | null> {
   return await historyRef.value?.reveal(id) ?? null;
 }
-defineExpose({ copyConversation, copyFinalSummary, revealTurn });
+function releaseTurn(): void {
+  historyRef.value?.release();
+}
+const resolveSwarmMembers = inject(ResolveSwarmMembersKey, undefined);
+const resolveAgentTaskId = inject(ResolveAgentTaskIdKey, undefined);
+const resolveAgentModel = inject(ResolveAgentModelKey, undefined);
+const resolveAgentTaskState = inject(ResolveAgentTaskStateKey, undefined);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
+const compiledTurnSearch = createTurnSearchIndexCache();
+function historyRowState(turnId: string): Map<string, unknown> | undefined {
+  const scopeStates = historyState.get(`transcript:${props.sessionId ?? 'empty'}`) as
+    | Map<string, Map<string, unknown>>
+    | undefined;
+  return scopeStates?.get(turnId);
+}
+function buildTurnSearchContext(): TurnSearchContext {
+  return {
+    t: (key, params) => (params === undefined ? t(key) : t(key, params)),
+    locale: locale.value,
+    cwd: props.cwd,
+    inspector: props.inspector,
+    turnFolding: turnFolding.value,
+    activityRunFolding: activityRunFolding.value,
+    notifyUserEnabled: notifyUserEnabled.value,
+    showDebugContext: showDebugContext.value,
+    contextPrelude: !props.hasMoreMessages ? contextPrelude.value : null,
+    streamingTurnId: streamingTurnId.value,
+    latestNotifyToolCallId: latestNotifyId.value,
+    isMobile: isMobile.value,
+    turnFilesInteractive: props.turnFilesInteractive,
+    mediaLabels: mediaLabels.value,
+    pastedTextMeta,
+    userTextContent,
+    turnSnapshot,
+    editRefillAttachments,
+    fileAttachments,
+    rowState: historyRowState,
+    turnFileChanges: (turnId) => turnFileChangesById.value.get(turnId),
+    browserContexts: browserContextsMap.value,
+    cronContexts: cronContextsMap.value,
+    assistantRun: stableAssistantRun,
+    isAssistantRunEnd,
+    assistantRunHasOutput,
+    assistantRunFinalText,
+    forkEntryAvailable,
+    interruptedTurnId: props.interruptedTurnId,
+    isNextTurnSteered: (ti) => props.turns[ti + 1]?.steered === true,
+    steerReceiptText,
+    turnTimeLabel,
+    clampableUserTurns,
+    expandedUserTurns,
+    resolveSwarmMembers,
+    resolveAgentTaskId,
+    resolveAgentModel,
+    resolveAgentTaskState,
+    modelDisplay,
+    subagentEffort,
+  };
+}
+function searchTurnIndex(turn: ChatTurn, index: number): CompiledSearchSegments {
+  return compiledTurnSearch(turn, index, buildTurnSearchContext());
+}
+function searchTurnSignature(turn: ChatTurn, index: number): string | null {
+  return turnSearchCacheKey(turn, index, buildTurnSearchContext());
+}
+defineExpose({ copyConversation, copyFinalSummary, revealTurn, releaseTurn, searchTurnIndex, searchTurnSignature });
 
 function isAssistantRunEnd(index: number): boolean {
   const turn = props.turns[index];
@@ -1558,7 +1646,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         :compacting="isCompacting"
         :instruction="pendingCompaction?.instruction"
         :started-at="compaction?.startedAt"
-        @cancel="void client.cancelScheduledCompaction()"
+        @cancel="void cancelScheduledCompaction()"
       />
       <div class="chat-row" :data-row-kind="turn.role" :data-row-key="windowHistory ? undefined : turn.id">
       <SessionContextPrelude v-if="ti === 0 && !hasMoreMessages && contextPrelude" :snapshot="contextPrelude" />
@@ -1914,7 +2002,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       :compacting="isCompacting"
       :instruction="pendingCompaction?.instruction"
       :started-at="compaction?.startedAt"
-      @cancel="void client.cancelScheduledCompaction()"
+      @cancel="void cancelScheduledCompaction()"
     />
 
     <!-- Inline queue — pending user messages shown after the running turn.
@@ -1936,6 +2024,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           'drop-before': dragOver?.index === qi && dragOver.position === 'before',
           'drop-after': dragOver?.index === qi && dragOver.position === 'after',
         }"
+        :aria-busy="item.sending === true ? 'true' : undefined"
         @dragover="onQueueDragOver(qi, $event)"
         @drop="onQueueDrop(qi, $event)"
       >
@@ -1944,6 +2033,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             type="button"
             class="q-send"
             :aria-label="queueSteerLabel"
+            :disabled="item.sending === true"
             @click.stop="emit('steerQueued', item.id)"
           >
             <Icon name="send" size="lg" />
@@ -1953,7 +2043,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           <span
             class="q-grip"
             :title="t('composer.queueDragTitle')"
-            draggable="true"
+            :draggable="item.sending !== true"
             @dragstart="onQueueDragStart(qi, $event)"
             @dragend="onQueueDragEnd"
           >
@@ -2024,7 +2114,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             size="xs"
             tone="danger"
             :label="t('composer.remove')"
-            @click.stop="void client.unqueue(item.id)"
+            :disabled="item.sending === true"
+            @click.stop="void unqueue(item.id)"
           >
             <Icon name="close" size="sm" />
           </IconButton>
@@ -2890,12 +2981,16 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   box-shadow: var(--shadow-xs);
   cursor: pointer;
   user-select: none;
-  transition: background var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+  transition: background var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
 }
-.q-send:hover {
+.q-send:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.q-send:hover:not(:disabled) {
   background: var(--color-accent-hover);
 }
-.q-send:active {
+.q-send:active:not(:disabled) {
   transform: scale(0.92);
 }
 .q-send:focus-visible {

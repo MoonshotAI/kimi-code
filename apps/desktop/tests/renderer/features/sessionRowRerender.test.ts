@@ -108,7 +108,7 @@ describe('SessionRow re-render isolation', () => {
       render: () =>
         h('div', [
           h(SessionRow, { session: session({ id: 'plain' }), active: false }),
-          h(SessionRow, { session: session({ id: 'waiting' }), active: false, approvalCount: 1 }),
+          h(SessionRow, { session: session({ id: 'waiting', status: 'awaiting-approval', approvals: 1 }), active: false }),
         ]),
     });
     app.use(createKimiI18n({ locale: 'en' }));

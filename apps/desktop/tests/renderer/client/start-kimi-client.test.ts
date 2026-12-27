@@ -3,7 +3,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
 
-const NOT_STARTED = 'Call startKimiClient() before useKimiWebClient().';
 const cleanups: (() => void)[] = [];
 
 afterEach(() => {
@@ -31,14 +30,13 @@ async function loadClient() {
   });
   const reloadUnread = vi.spyOn(sessionViewsStore(), 'reloadUnread');
   const pushOperationFailure = vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
-  const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   return {
     startKimiClient: () => {
       const stop = startKimiClient();
       cleanups.push(stop);
       return stop;
     },
-    useKimiWebClient,
     reloadUnread,
     pushOperationFailure,
     changeUnreadInAnotherWindow: () => window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEYS.unread })),
@@ -54,7 +52,6 @@ it('leaves the page and the stores alone when the client module is only imported
 
   expect(client.reloadUnread).not.toHaveBeenCalled();
   expect(client.pushOperationFailure).not.toHaveBeenCalled();
-  expect(() => client.useKimiWebClient()).toThrow(NOT_STARTED);
 });
 
 it('wires page events and store hooks from startKimiClient until its stop function runs', async () => {
@@ -66,7 +63,6 @@ it('wires page events and store hooks from startKimiClient until its stop functi
   expect(await client.failConfigWrite()).toBe(false);
   expect(client.reloadUnread).toHaveBeenCalledOnce();
   expect(client.pushOperationFailure).toHaveBeenCalledWith('setConfig', expect.any(Error), undefined, expect.anything());
-  expect(() => client.useKimiWebClient()).not.toThrow();
 
   stop();
   client.reloadUnread.mockClear();
@@ -76,7 +72,6 @@ it('wires page events and store hooks from startKimiClient until its stop functi
   expect(await client.failConfigWrite()).toBe(false);
   expect(client.reloadUnread).not.toHaveBeenCalled();
   expect(client.pushOperationFailure).not.toHaveBeenCalled();
-  expect(() => client.useKimiWebClient()).toThrow(NOT_STARTED);
 });
 
 it('ignores a stale stop function after the client was started again', async () => {
@@ -89,5 +84,4 @@ it('ignores a stale stop function after the client was started again', async () 
 
   client.changeUnreadInAnotherWindow();
   expect(client.reloadUnread).toHaveBeenCalledOnce();
-  expect(() => client.useKimiWebClient()).not.toThrow();
 });

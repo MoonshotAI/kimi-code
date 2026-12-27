@@ -488,7 +488,7 @@ describe('AgentLifecycleService', () => {
       }),
       cancel: loopCancel,
       settled: loopSettled,
-      loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })) },
+      loop: { tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })), subscribe: () => () => {} },
       tryAcquireHold: vi.fn(() => ({ dispose: vi.fn() })),
       quiesceAndClose: vi.fn(async (options) => {
         for (const promptId of [...loopPendingPromptIds]) loopCancel({ promptId }, options?.reason);

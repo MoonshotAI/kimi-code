@@ -15,18 +15,6 @@ export function matchesItemQuery(query: string, fields: readonly (string | undef
   return fields.some((value) => (value ?? '').toLocaleLowerCase().includes(query));
 }
 
-const CONFIG_ERROR_PREFIXES = [
-  'Plugin state failed to load:',
-  'Invalid JSON in ',
-  'Invalid MCP server config in ',
-  'Failed to read ',
-];
-
-export function isItemConfigError(error: string | null | undefined): boolean {
-  if (!error) return false;
-  return CONFIG_ERROR_PREFIXES.some((prefix) => error.startsWith(prefix)) || /frontmatter/i.test(error);
-}
-
 export function skillEntryKey(entry: {
   source: string;
   scope: string;

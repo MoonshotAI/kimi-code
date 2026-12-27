@@ -407,7 +407,7 @@ describe('SessionSubagentScopeCacheService', () => {
       }),
       cancel: () => true,
       settled: async () => {},
-      loop: { tryAcquireHold: () => ({ dispose: () => {} }) },
+      loop: { tryAcquireHold: () => ({ dispose: () => {} }), subscribe: () => () => {} },
       tryAcquireHold: () => ({ dispose: () => {} }),
       close: async () => {
         await Promise.all(ix.get(IAgentToolExecutorService).handlers().map(async (handler) => handler.stop()));

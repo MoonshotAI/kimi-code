@@ -58,6 +58,17 @@ describe('TUI config', () => {
     expect(text).toContain('notification_condition = "unfocused"');
   });
 
+  it('reads a file saved with a byte order mark and keeps its settings on the next save', async () => {
+    writeFileSync(filePath, '\uFEFFdisable_feedback_survey = true\ntheme = "light"\n\n[editor]\ncommand = "code --wait"\n', 'utf-8');
+
+    const loaded = await loadTuiConfig(filePath);
+    expect(loaded).toMatchObject({ theme: 'light', editorCommand: 'code --wait' });
+
+    await saveTuiConfig({ ...loaded, disableFeedbackSurvey: undefined, theme: 'dark' }, filePath);
+    expect(await loadTuiConfig(filePath)).toMatchObject({ theme: 'dark', editorCommand: 'code --wait' });
+    expect(readFileSync(filePath, 'utf-8')).toContain('disable_feedback_survey = true');
+  });
+
   it('parses valid TOML', () => {
     const config = parseTuiConfig(`
 theme = "light"
@@ -697,6 +708,52 @@ follow_up_behavior = ${value}
     expect(text).not.toContain('# follow_up_behavior');
     expect((await loadTuiConfig(filePath)).followUpBehavior).toBe(value);
   });
+});
+
+describe('TUI config language', () => {
+  it('leaves the language unset when the key is omitted', () => {
+    expect(parseTuiConfig(`theme = "dark"`).language).toBeUndefined();
+  });
+
+  it('parses "en" and "zh"', () => {
+    expect(parseTuiConfig(`language = "en"`).language).toBe('en');
+    expect(parseTuiConfig(`language = "zh"`).language).toBe('zh');
+  });
+
+  it.each([
+    ['"zh-CN"', 'zh-CN'],
+    ['1', '1'],
+  ])('warns and leaves %s unset without failing the file', (value, shown) => {
+    const warnings: string[] = [];
+    const config = parseTuiConfig(`theme = "dark"\nlanguage = ${value}\n`, (message) =>
+      warnings.push(message),
+    );
+
+    expect(config.language).toBeUndefined();
+    expect(config.theme).toBe('dark');
+    expect(warnings).toEqual([`[tui.toml] ignoring unknown language value: ${shown}`]);
+  });
+
+  it('writes the commented default right after the theme into a freshly created config', async () => {
+    await loadTuiConfig(filePath);
+
+    expect(readFileSync(filePath, 'utf-8')).toMatch(
+      /^theme = .*\n# language = "en" # "en" \| "zh"\n/m,
+    );
+    expect((await loadTuiConfig(filePath)).language).toBeUndefined();
+  });
+
+  it.each(['en', 'zh'] as const)(
+    'writes a live %s line once chosen and round-trips it',
+    async (language) => {
+      await saveTuiConfig({ ...DEFAULT_TUI_CONFIG, language }, filePath);
+
+      const text = readFileSync(filePath, 'utf-8');
+      expect(text).toContain(`\nlanguage = "${language}" # "en" | "zh"\n`);
+      expect(text).not.toContain('# language');
+      expect((await loadTuiConfig(filePath)).language).toBe(language);
+    },
+  );
 });
 
 describe('TUI config tui_mode', () => {

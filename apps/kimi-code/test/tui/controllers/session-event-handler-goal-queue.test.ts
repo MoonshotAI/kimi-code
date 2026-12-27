@@ -461,6 +461,67 @@ describe('SessionEventHandler goal queue promotion', () => {
     expect(host.sendQueuedMessage).not.toHaveBeenCalled();
   });
 
+  it('says that the upcoming goals cannot be read, and starts the next one after a later turn', async () => {
+    vi.mocked(readGoalQueue).mockRejectedValueOnce(new Error('goals.json is locked'));
+    const { host, session } = makeHost();
+    const handler = new SessionEventHandler(host);
+
+    handler.handleEvent(completionEvent(), vi.fn());
+    handler.handleEvent(clearedEvent(), vi.fn());
+    handler.handleEvent(turnEndedEvent(), sendQueuedViaHost(host, session));
+    await vi.waitFor(() => {
+      expect(host.showError.mock.calls).toEqual([['Failed to read upcoming goals: goals.json is locked']]);
+    });
+    expect(session.createGoal).not.toHaveBeenCalled();
+
+    handler.handleEvent(turnEndedEvent(), sendQueuedViaHost(host, session));
+    await vi.waitFor(() => {
+      expect(host.sendQueuedMessage.mock.calls).toEqual([[session, { text: 'Ship queued goal' }]]);
+    });
+  });
+
+  it('says so when a goal it could not start can be neither put back nor cancelled', async () => {
+    const { host, session } = makeHost();
+    vi.mocked(removeGoalQueueItem).mockImplementationOnce(async () => {
+      host.setAppState({ streamingPhase: 'waiting' });
+      return { goals: [] };
+    });
+    vi.mocked(restoreGoalQueueItem).mockRejectedValueOnce(new Error('disk is full'));
+    session.cancelGoal.mockRejectedValueOnce(new Error('session is closed'));
+    const handler = new SessionEventHandler(host);
+
+    handler.handleEvent(completionEvent(), vi.fn());
+    handler.handleEvent(clearedEvent(), vi.fn());
+    handler.handleEvent(turnEndedEvent(), sendQueuedViaHost(host, session));
+
+    await vi.waitFor(() => {
+      expect(host.showError.mock.calls).toEqual([
+        ['Queued goal could not be restored: disk is full'],
+        ['Queued goal could not be cancelled: session is closed'],
+      ]);
+    });
+    expect(host.sendQueuedMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps the goal in the queue when the user starts something while it is being created', async () => {
+    const { host, session } = makeHost();
+    session.createGoal.mockImplementationOnce(async () => {
+      host.setAppState({ streamingPhase: 'waiting' });
+      return fakeGoalSnapshot('Ship queued goal', 'active');
+    });
+    const handler = new SessionEventHandler(host);
+
+    handler.handleEvent(completionEvent(), vi.fn());
+    handler.handleEvent(clearedEvent(), vi.fn());
+    handler.handleEvent(turnEndedEvent(), sendQueuedViaHost(host, session));
+
+    await vi.waitFor(() => {
+      expect(session.cancelGoal).toHaveBeenCalledOnce();
+    });
+    expect(removeGoalQueueItem).not.toHaveBeenCalled();
+    expect(host.sendQueuedMessage).not.toHaveBeenCalled();
+  });
+
   it('shows a notice when a blocked goal has queued goals', async () => {
     const { host, session } = makeHost();
     const handler = new SessionEventHandler(host);

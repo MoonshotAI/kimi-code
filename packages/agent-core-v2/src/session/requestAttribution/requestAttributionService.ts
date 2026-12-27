@@ -9,6 +9,7 @@ import {
 interface ObservedStep {
   request: TurnModelStep;
   subagents: TurnModelStep[];
+  providerName?: string;
 }
 
 export class SessionRequestAttributionService
@@ -70,20 +71,30 @@ export class SessionRequestAttributionService
       turn = { turnId, steps: new Map() };
       this.modelTurns.set(agentId, turn);
     }
-    const current: ObservedStep = { request: { ...model, step, role: 'step' }, subagents: [] };
+    const current: ObservedStep = {
+      request: { model: model.model, provider: model.provider, isKfc: model.isKfc, step, role: 'step' },
+      subagents: [],
+      providerName: model.providerName,
+    };
     turn.steps.set(step, current);
     turn.currentStep = current;
     const parent = turn.parentStep;
     if (parent !== undefined && !parent.subagents.some(other => other.model === model.model && other.provider === model.provider && other.isKfc === model.isKfc)) {
-      parent.subagents.push({ ...model, role: 'subagent', step: parent.request.step });
+      parent.subagents.push({
+        model: model.model,
+        provider: model.provider,
+        isKfc: model.isKfc,
+        role: 'subagent',
+        step: parent.request.step,
+      });
     }
   }
 
-  modelStep(agentId: string, turnId: number, step: number): TurnModelStep | undefined {
+  modelStep(agentId: string, turnId: number, step: number): (TurnModelStep & { providerName?: string }) | undefined {
     const turn = this.modelTurns.get(agentId);
     if (turn?.turnId !== turnId) return undefined;
-    const observed = turn.steps.get(step)?.request;
-    return observed === undefined ? undefined : { ...observed };
+    const observed = turn.steps.get(step);
+    return observed === undefined ? undefined : { ...observed.request, providerName: observed.providerName };
   }
 
   finishModelSteps(agentId: string, turnId: number): TurnModelStep[] | undefined {

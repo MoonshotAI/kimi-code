@@ -6,6 +6,9 @@ import type {
   FsDiffRequest,
   FsDiffResponse,
   FsEntry,
+  FsGitRevisionRequest,
+  FsGitRevisionResponse,
+  FsGitStatusRequest,
   FsGitStatusResponse,
   FsGrepRequest,
   FsGrepResponse,
@@ -22,9 +25,14 @@ import type {
   FsSearchResponse,
   FsSuggestRequest,
   FsSuggestResponse,
+  HookEventType,
   IMPORTABLE_CLIENT_KINDS,
   ManagedProviderSummary,
   ModelCatalogItem,
+  PluginPermissionScope,
+  PluginSandboxPermission,
+  PluginTrustLevel,
+  PluginUiSettingType,
   ProviderCatalogItem,
   RefreshProviderModelsResponse,
   SetDefaultModelResponse,
@@ -68,6 +76,9 @@ import type {
   fsDiffRequestSchema,
   fsDiffResponseSchema,
   fsEntrySchema,
+  fsGitRevisionRequestSchema,
+  fsGitRevisionResponseSchema,
+  fsGitStatusRequestSchema,
   fsGitStatusResponseSchema,
   fsGrepRequestSchema,
   fsGrepResponseSchema,
@@ -101,6 +112,11 @@ import type {
   oauthWorkspaceSwitchResponseSchema,
   oauthWorkspaceTargetSchema,
   permissionRuleSchema,
+  pluginHookRegisterMessageSchema,
+  pluginPermissionScopeWireSchema,
+  pluginSandboxPermissionWireSchema,
+  pluginTrustLevelWireSchema,
+  pluginUiSettingWireSchema,
   promptPermissionModeSchema,
   promptThinkingSchema,
   providerCatalogItemSchema,
@@ -182,6 +198,15 @@ export const _fsGrepReq: AssertWire<typeof fsGrepRequestSchema, FsGrepRequest> =
 export const _fsGrepRes: AssertWire<typeof fsGrepResponseSchema, FsGrepResponse> = true;
 export const _fsPullRequest: AssertWire<typeof fsPullRequestSchema, FsPullRequest> = true;
 export const _fsPullRequestBatch: AssertWire<typeof fsPullRequestBatchResponseSchema, FsPullRequestBatchResponse> = true;
+export const _fsGitStatusReq: AssertWire<typeof fsGitStatusRequestSchema, FsGitStatusRequest> = true;
 export const _fsGitStatus: AssertWire<typeof fsGitStatusResponseSchema, FsGitStatusResponse> = true;
+export const _fsGitRevisionReq: AssertWire<typeof fsGitRevisionRequestSchema, FsGitRevisionRequest> = true;
+export const _fsGitRevisionRes: AssertWire<typeof fsGitRevisionResponseSchema, FsGitRevisionResponse> = true;
 export const _fsDiffReq: AssertWire<typeof fsDiffRequestSchema, FsDiffRequest> = true;
 export const _fsDiffRes: AssertWire<typeof fsDiffResponseSchema, FsDiffResponse> = true;
+
+export const _pluginSandboxPermission: AssertWire<typeof pluginSandboxPermissionWireSchema, PluginSandboxPermission> = true;
+export const _pluginPermissionScope: AssertWire<typeof pluginPermissionScopeWireSchema, PluginPermissionScope> = true;
+export const _pluginTrustLevel: AssertWire<typeof pluginTrustLevelWireSchema, PluginTrustLevel> = true;
+export const _pluginUiSettingType: AssertWire<(typeof pluginUiSettingWireSchema)['shape']['type'], PluginUiSettingType> = true;
+export const _pluginHookEvent: AssertWire<(typeof pluginHookRegisterMessageSchema)['shape']['event'], HookEventType> = true;

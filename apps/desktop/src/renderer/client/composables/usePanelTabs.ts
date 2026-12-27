@@ -4,11 +4,14 @@ import type { PromptEnvelopeContent } from '../client/types';
 import { computed, getCurrentScope, onScopeDispose, shallowRef, shallowReactive, ref, readonly, watch, watchEffect, type Ref } from 'vue';
 import type { BrowserPanelSession } from '../../core/client';
 import { panelCloseTargets } from '../panel/panelCloseTargets';
+import type { OpenChangesPanelOptions } from '../panel/panelApi';
+import { changesStore, changesViewKey } from '../stores/changes';
+import { sessionsStore } from '../stores/sessions';
 import { reorderedPanelTabs } from '../lib/panelTabDrag';
 import { defaultPanelStorage, onPanelBtwDestroyed, onPanelContextDestroyed, onPanelWorkspaceDestroyed, panelContextsOfWorkspace, readPanelSnapshot, removeStoredBtwTab, writePanelSnapshot, type PanelStorage, type StoredPanelSnapshot } from '../panel/panelPersistence';
 
 import type { AppTask } from '../../core/api';
-import type { MainView } from '../../core/lib';
+import { isSafePluginImageUrl, type MainView } from '../../core/lib';
 import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus, TurnFileChange } from '../../core/client';
 import type { Translator } from '../../core/contracts';
 import { createConversationProjector, toAgentMember } from '../../core/client';
@@ -88,26 +91,10 @@ const PREVIEW_WIDTH_KEY = 'kimi-web.file-preview-width';
 export const PREVIEW_MIN = 320;
 const MAX_PARKED_BROWSER_TABS = 16;
 
-const SAFE_PLUGIN_TAB_DATA_IMAGE_RE =
-  /^data:image\/(?:svg\+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd\.microsoft\.icon);(?:base64,[A-Za-z0-9+/=]+|utf8,.+)$/i;
-
 function isPluginTabCustomIconUrl(raw: string | undefined): raw is string {
   if (!raw) return false;
   const trimmed = raw.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('data:')) {
-    return trimmed.length <= 256 * 1024 && SAFE_PLUGIN_TAB_DATA_IMAGE_RE.test(trimmed);
-  }
-  if (trimmed.startsWith('/api/') || trimmed.startsWith('blob:')) return true;
-  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-    try {
-      const parsed = new URL(trimmed);
-      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return trimmed.length > 0 && isSafePluginImageUrl(trimmed);
 }
 
 export function buildPluginTabPresentation(payload: PluginTabPayload): PanelTabPresentation | undefined {
@@ -937,12 +924,24 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     detailDiffPath.value = null;
   }
 
-  function openDiffDetail(root?: string): void {
+  function openDiffDetail(root?: string, options?: OpenChangesPanelOptions): void {
     const existing = panelTabs.value.find((tab) => tab.type === 'diff');
     const currentRoot = (existing?.payload as DiffTabPayload | undefined)?.root;
     if (!existing || currentRoot !== root) {
       resetDiffState();
       if (existing) filesStore().clearFileDiff();
+    }
+    if (options?.scope !== undefined) {
+      const sessionId = client.activeSessionId.value;
+      if (sessionId !== null) {
+        const resolvedRoot = root ?? sessionsStore().sessions.find((s) => s.id === sessionId)?.cwd;
+        changesStore().setScope(changesViewKey(sessionId, resolvedRoot), options.scope, {
+          turnNumber: options.turnNumber ?? undefined,
+          turnNumbers: options.turnNumbers,
+          commitSha: options.commitSha ?? undefined,
+          baseRef: options.baseRef ?? undefined,
+        });
+      }
     }
     openTab('diff', root === undefined ? {} : { root } satisfies DiffTabPayload);
   }

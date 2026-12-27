@@ -84,12 +84,12 @@ it('restarts same-session and same-workspace observations after boot', async () 
   vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
   const git = api.getGitStatus;
   const warnings = api.getSessionWarnings;
-  const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   startKimiClient();
-  const client = useKimiWebClient();
+  const hooks = await import('../../../src/renderer/client/composables');
   const { useWorkspaceViews } = await import('../../../src/renderer/client/composables/useWorkspaceViews');
   const { activeWorkspaceId } = useWorkspaceViews();
-  await client.selectSession('same');
+  await hooks.useSessionSelection().selectSession('same');
   await vi.waitFor(() => {
     expect(api.listSkills).toHaveBeenCalledOnce();
     expect(api.listSkillsForWorkspace).toHaveBeenCalledOnce();
@@ -101,7 +101,7 @@ it('restarts same-session and same-workspace observations after boot', async () 
     modelsStore().loadSkillsForWorkspace('ws1', oldWorkspaceOptions),
   ];
 
-  const boot = client.load();
+  const boot = hooks.useWorkspaceBoot().load();
   expect(oldSessionOptions.signal?.aborted).toBe(true);
   expect(oldWorkspaceOptions.signal?.aborted).toBe(true);
   await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
@@ -116,7 +116,7 @@ it('restarts same-session and same-workspace observations after boot', async () 
     expect(api.listSkills).toHaveBeenCalledTimes(2);
     expect(api.listSkillsForWorkspace).toHaveBeenCalledTimes(2);
   });
-  expect(client.activeSessionId.value).toBe('same');
+  expect(hooks.useActiveSession().activeSessionId.value).toBe('same');
   expect(activeWorkspaceId.value).toBe('ws1');
   const newSessionOptions = api.listSkills.mock.calls[1]![1] as ReadRequestOptions;
   const newWorkspaceOptions = api.listSkillsForWorkspace.mock.calls[1]![1] as ReadRequestOptions;
@@ -137,8 +137,8 @@ it('restarts same-session and same-workspace observations after boot', async () 
   newSessionSkills.resolve([{ name: 'new session skill' } as AppSkill]);
   newWorkspaceSkills.resolve([{ name: 'new workspace skill' } as AppSkill]);
   await vi.waitFor(() => {
-    expect(client.skillsLoaded.value).toBe(true);
-    expect(client.skills.value.map(skill => skill.name)).toEqual(['new session skill']);
+    expect(hooks.useActiveSkills().skillsLoaded.value).toBe(true);
+    expect(hooks.useActiveSkills().skills.value.map(skill => skill.name)).toEqual(['new session skill']);
     expect(modelsStore().skillsFetchedByWorkspace.ws1).toBe(true);
     expect(modelsStore().skillsByWorkspace.ws1?.map(skill => skill.name)).toEqual(['new workspace skill']);
   });
@@ -184,22 +184,23 @@ it('loads workspace skills only for a current trusted workspace', async () => {
     resetClientApi();
     resetKimiClientDeps();
   });
-  const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   startKimiClient();
-  const client = useKimiWebClient();
+  const { useWorkspaceTrustState } = await import('../../../src/renderer/client/composables/useWorkspaceTrustState');
+  const { activeWorkspaceTrust, activeWorkspaceTrustError, trustWorkspace: confirmTrust } = useWorkspaceTrustState();
 
   await vi.waitFor(() => expect(api.getWorkspaceTrust).toHaveBeenCalledWith('ws1', expect.anything()));
   reads.get('ws1')!.resolve({ trusted: false });
-  await vi.waitFor(() => expect(client.activeWorkspaceTrust.value).toBe(false));
+  await vi.waitFor(() => expect(activeWorkspaceTrust.value).toBe(false));
   expect(listSkillsForWorkspace).not.toHaveBeenCalled();
 
-  client.selectWorkspace('ws2');
-  await vi.waitFor(() => expect(client.activeWorkspaceTrustError.value).toBeDefined());
+  store.selectWorkspace('ws2');
+  await vi.waitFor(() => expect(activeWorkspaceTrustError.value).toBeDefined());
   expect(listSkillsForWorkspace).not.toHaveBeenCalled();
 
-  client.selectWorkspace('ws3');
+  store.selectWorkspace('ws3');
   await vi.waitFor(() => expect(api.getWorkspaceTrust).toHaveBeenCalledWith('ws3', expect.anything()));
-  client.selectWorkspace('ws4');
+  store.selectWorkspace('ws4');
   await vi.waitFor(() => expect(api.getWorkspaceTrust).toHaveBeenCalledWith('ws4', expect.anything()));
   reads.get('ws3')!.resolve({ trusted: true });
   await Promise.resolve();
@@ -209,7 +210,7 @@ it('loads workspace skills only for a current trusted workspace', async () => {
   await vi.waitFor(() => expect(listSkillsForWorkspace).toHaveBeenCalledTimes(1));
   expect(listSkillsForWorkspace).toHaveBeenLastCalledWith('ws4', expect.anything());
 
-  await client.trustWorkspace('ws4');
+  await confirmTrust('ws4');
   await vi.waitFor(() => expect(listSkillsForWorkspace).toHaveBeenCalledTimes(2));
   expect(listSkillsForWorkspace).toHaveBeenLastCalledWith('ws4');
 });

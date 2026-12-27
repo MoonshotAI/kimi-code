@@ -6,6 +6,7 @@ import {
   canPickLocalPluginDirectory,
   CUSTOM_INSTALL_ROW_ID,
   pickLocalPluginDirectory,
+  useForegroundPluginInstallFlow,
   usePlugins,
   buildPluginOverwriteComparison,
   classifyPluginFailure,
@@ -91,6 +92,8 @@ const overwriteComparison = computed(() =>
 const failure = computed(() =>
   describeCustomPluginInstallError(state.rowErrors[CUSTOM_INSTALL_ROW_ID], source.value, t),
 );
+
+useForegroundPluginInstallFlow?.(() => props.open);
 
 watch(
   () => props.open,

@@ -22,7 +22,7 @@ afterEach(async () => {
 });
 
 function clientFor(services: KimiServices): ClientConfigClient {
-  return new ClientConfigClient({ region: () => 'mainland-cn', baseUrlOverride: () => services.baseUrl, cacheDir: () => undefined });
+  return new ClientConfigClient<string>({ region: () => 'mainland-cn', baseUrlFor: () => services.baseUrl, cacheDir: () => undefined });
 }
 
 describe.each([

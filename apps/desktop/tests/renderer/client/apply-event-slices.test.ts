@@ -51,7 +51,7 @@ const session: AppSession = {
   workspaceId: 'workspace-1',
 };
 
-describe('useKimiWebClient (applyEvent slice isolation)', () => {
+describe('Kimi client (applyEvent slice isolation)', () => {
   it('an event that changes no session leaves sidebar computeds untouched', async () => {
     vi.stubGlobal('WebSocket', class {});
 
@@ -119,18 +119,18 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+      const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
       startKimiClient();
-      const client = useKimiWebClient();
+      const hooks = await import('../../../src/renderer/client/composables');
       const { useSessionViews } = await import('../../../src/renderer/client/composables/useSessionViews');
       const { sessionsForView, workspaceGroups } = useSessionViews();
-      await client.load();
+      await hooks.useWorkspaceBoot().load();
       expect(handlers).toBeDefined();
       await new Promise((resolve) => setTimeout(resolve, 120));
 
       const sessionsBefore = sessionsForView.value;
       const groupsBefore = workspaceGroups.value;
-      const turnsBefore = client.turns.value;
+      const turnsBefore = hooks.useMainTranscript().turns.value;
 
       handlers!.onEvent(
         { type: 'unknown', raw: { _noop: true, _wireType: 'event.capability.changed' } },
@@ -138,7 +138,7 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
       );
       await new Promise((resolve) => setTimeout(resolve, 120));
 
-      expect(client.turns.value).toBe(turnsBefore);
+      expect(hooks.useMainTranscript().turns.value).toBe(turnsBefore);
       expect(sessionsForView.value).toBe(sessionsBefore);
       expect(workspaceGroups.value).toBe(groupsBefore);
 
@@ -225,14 +225,14 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+      const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
       startKimiClient();
-      const client = useKimiWebClient();
-      await client.load();
+      const hooks = await import('../../../src/renderer/client/composables');
+      await hooks.useWorkspaceBoot().load();
       expect(handlers).toBeDefined();
       await new Promise((resolve) => setTimeout(resolve, 120));
 
-      await client.openSideChat();
+      await hooks.useSideChat().openSideChat();
       handlers!.onConversation?.(sessionId, 'agent-btw-1', {
         type: 'turns',
         turns: [{
@@ -264,7 +264,7 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
         has_more: false,
       });
 
-      expect(client.sideChatTurnErrorOf('agent-btw-1')).toEqual(
+      expect(hooks.useSideChat().sideChatTurnErrorOf('agent-btw-1')).toEqual(
         expect.objectContaining({
           code: 'quota_exhausted',
           message: 'exceeded your current quota',
@@ -272,12 +272,12 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
           requestId: 'req-1',
         }),
       );
-      expect(client.sideChatSendingOf('agent-btw-1')).toBe(false);
-      expect(client.sideChatRunningOf('agent-btw-1')).toBe(false);
+      expect(hooks.useSideChat().sideChatSendingOf('agent-btw-1')).toBe(false);
+      expect(hooks.useSideChat().sideChatRunningOf('agent-btw-1')).toBe(false);
 
-      await expect(client.sendSideChatPromptOn(sessionId, 'agent-btw-1', 'again')).resolves.toBe(true);
-      expect(client.sideChatRunningOf('agent-btw-1')).toBe(true);
-      expect(client.sideChatTurnErrorOf('agent-btw-1')).toBeNull();
+      await expect(hooks.useSideChat().sendSideChatPromptOn(sessionId, 'agent-btw-1', 'again')).resolves.toBe(true);
+      expect(hooks.useSideChat().sideChatRunningOf('agent-btw-1')).toBe(true);
+      expect(hooks.useSideChat().sideChatTurnErrorOf('agent-btw-1')).toBeNull();
     } finally {
       connection.close();
     }

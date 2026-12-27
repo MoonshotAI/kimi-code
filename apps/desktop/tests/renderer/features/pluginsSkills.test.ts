@@ -35,6 +35,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/renderer/client/composables')>();
   return {
     ...actual,
+    useKimiConnection: () => ({ connectEventsIfNeeded: vi.fn() }),
     useWorkspaceViews: () => ({ workspacesView: computed(() => fakes.workspaces) }),
   };
 });
@@ -45,14 +46,6 @@ vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
     ...actual,
     workspacesStore: () => ({ fsHome: null }),
     hostsStore: () => ({ hosts: [], unavailable: () => false }),
-  };
-});
-
-vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../src/renderer/client/client')>();
-  return {
-    ...actual,
-    connectEventsIfNeeded: vi.fn(),
   };
 });
 

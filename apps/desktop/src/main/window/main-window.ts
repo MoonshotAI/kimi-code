@@ -5,7 +5,7 @@ import { app, BaseWindow, dialog, nativeImage, nativeTheme, screen, shell, webCo
 import type { AppDetailsOptions, BaseWindowConstructorOptions, WebPreferences } from 'electron';
 
 import { DESKTOP_DISPLAY_NAME } from '../../shared/identity';
-import { connect } from '../server/connect';
+import { connect, isRendererSettled, onRendererSettled, showWhenServerStalls } from '../server/connect';
 import { e2eWindowMode } from '../app/e2e-mode';
 import { deepLinkSchemeAvailable } from '../app/deep-link';
 import { installEditableContextMenu } from '../shell/context-menu';
@@ -34,6 +34,7 @@ import {
   type StartupStage,
 } from '../app/screens';
 import { trackDesktopEvent } from '../diagnostics/track';
+import { reportStartupTiming } from '../diagnostics/startup-milestones';
 import { setTerminalMenuFocus, getTerminalMenuFocus } from '../shell/terminal-menu-focus';
 import {
   getMainWindow,
@@ -50,12 +51,15 @@ import { bumpTerminalGeneration, killAllTerminals, killStaleTerminals } from '..
 import { isVibrancyEnabled, isLinuxNativeTitleBar } from '../app/ui-state';
 import { recordWindowLifecycle } from './window-lifecycle';
 import { attachBrowserAnnotationWindow } from '../browser/browser-annotations';
-import { attachBrowserWindow, isBrowserOccluded } from '../browser/browser-view';
+import { attachBrowserWindow, isBrowserOcclusionCapturingFocus } from '../browser/browser-view';
 import { attachBrowserAutomationWindow } from '../browser/browser-automation';
 import { attachBrowserOverlayWindow } from '../browser/browser-overlay';
+import { attachBrowserToastWindow } from '../browser/browser-toast';
 import { isPreviewVersion, windowsAppId } from '../release/release-channel';
+import { WindowViewStack, windowViewStack } from './window-view-stack';
 
 export * from './window-registry';
+export { WindowViewStack, windowViewStack };
 
 const HOST_VIEW_RESIZE_EVENTS = ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore'] as const;
 
@@ -68,12 +72,15 @@ function fitHostView(win: MainWindow): void {
 export function createMainWindow(options: BaseWindowConstructorOptions, webPreferences: WebPreferences): MainWindow {
   const hostView = new WebContentsView({ webPreferences });
   hostView.setBackgroundColor('#00000000');
-  const win = Object.defineProperties(new BaseWindow(options), {
+  const baseWindow = new BaseWindow(options);
+  const viewStack = windowViewStack(baseWindow);
+  const win = Object.defineProperties(baseWindow, {
     hostView: { value: hostView },
+    viewStack: { value: viewStack },
     webContents: { get: () => hostView.webContents },
     loadURL: { value: (url: string) => hostView.webContents.loadURL(url) },
   }) as MainWindow;
-  win.contentView.addChildView(hostView);
+  viewStack.setHostView(hostView);
   const fit = (): void => fitHostView(win);
   fit();
   win.contentView.on('bounds-changed', fit);
@@ -89,7 +96,7 @@ export function focusMainRendererOnWindowFocus(win: MainWindow, occluded: () => 
     const contents = win.webContents;
     if (contents.isDestroyed()) return;
     const focused = electronWebContents.getFocusedWebContents();
-    const ownsFocus = focused !== null && focused !== contents && win.contentView.children.some(child => (child as WebContentsView).webContents === focused && child.getVisible());
+    const ownsFocus = focused !== null && focused !== contents && windowViewStack(win).ownsVisibleChildFocus(focused);
     if (occluded() || !ownsFocus) contents.focus();
   };
   win.on('focus', focusRenderer);
@@ -101,10 +108,7 @@ const startupPhaseSent = new Set<'window_shown' | 'renderer_loaded' | 'renderer_
 function reportStartupPhase(phase: 'window_shown' | 'renderer_loaded' | 'renderer_ready'): void {
   if (startupPhaseSent.has(phase)) return;
   startupPhaseSent.add(phase);
-  trackDesktopEvent('startup_timing', {
-    phase,
-    duration_ms: Math.round(process.uptime() * 1000),
-  });
+  reportStartupTiming(phase, Math.round(process.uptime() * 1000));
 }
 
 function showQuietWindow(win: MainWindow): void {
@@ -232,7 +236,7 @@ export function markRendererUiMounted(url: string): void {
 
 function flushRendererActions(): void {
   const current = getMainWindow();
-  if (!rendererReady || !rendererActionsReady || current === null || current.isDestroyed()) return;
+  if (!isRendererSettled() || !rendererReady || !rendererActionsReady || current === null || current.isDestroyed()) return;
   const contents = current.webContents;
   if (contents.isDestroyed() || contents.isCrashed() || contents.isLoadingMainFrame()) return;
   if (pendingTraySessionSelect !== null) {
@@ -479,11 +483,11 @@ function startupIcon(): string | null {
 
 let stopStartupScreen: (() => void) | null = null;
 
-export function showStartupScreen(win: MainWindow): void {
+export function showStartupScreen(win: MainWindow, initial: { stage?: StartupStage; slowAfterMs?: number } = {}): void {
   stopStartupScreen?.();
   if (win.isDestroyed()) return;
-  let stage: StartupStage = 'preparing';
-  const url = dataUrl(startupHtml({ icon: startupIcon(), stage, slowAfterMs: STARTUP_STALL_MS }));
+  let stage: StartupStage = initial.stage ?? 'preparing';
+  const url = dataUrl(startupHtml({ icon: startupIcon(), stage, slowAfterMs: initial.slowAfterMs ?? STARTUP_STALL_MS }));
   const applyStage = (): void => {
     if (win.isDestroyed() || win.webContents.getURL() !== url) return;
     void win.webContents
@@ -539,13 +543,14 @@ export function createWindow(): void {
   setMainWindow(win);
   logStartup('window-created');
   if (quiet) showQuietWindow(win);
-  focusMainRendererOnWindowFocus(win, isBrowserOccluded);
+  focusMainRendererOnWindowFocus(win, isBrowserOcclusionCapturingFocus);
 
 
 
   attachBrowserWindow(win);
   attachBrowserAnnotationWindow(win);
   attachBrowserAutomationWindow(win);
+  attachBrowserToastWindow(win);
   attachBrowserOverlayWindow(win);
   if (process.platform === 'win32') {
     const details = windowsAppDetails(
@@ -795,3 +800,6 @@ export function createWindow(): void {
   showStartupScreen(win);
   void connect(win);
 }
+
+onRendererSettled(flushRendererActions);
+showWhenServerStalls(STARTUP_STALL_MS, (win) => showStartupScreen(win, { stage: 'server', slowAfterMs: 0 }));

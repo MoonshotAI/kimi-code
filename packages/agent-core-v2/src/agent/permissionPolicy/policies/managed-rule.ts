@@ -1,18 +1,23 @@
 import { blockedErrorMessage, IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { matchPermissionRule } from '#/agent/permissionRules/matchesRule';
-import type { PermissionRuleDecision } from '#/agent/permissionRules/permissionRules';
+import { IAgentPermissionRulesService, type PermissionRuleDecision } from '#/agent/permissionRules/permissionRules';
 import type {
   PermissionPolicy,
   PermissionPolicyContext,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 
+import { evaluateUserConfiguredRule, UNRESOLVED_PATH_REASON } from './user-configured-rule';
+
 const DECISION_ORDER: readonly PermissionRuleDecision[] = ['deny', 'ask', 'allow'];
 
 export class ManagedRulePermissionPolicyService implements PermissionPolicy {
   readonly name = 'managed-rule';
 
-  constructor(@IManagedPolicyService private readonly managedPolicy: IManagedPolicyService) {}
+  constructor(
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @IAgentPermissionRulesService private readonly rulesService: IAgentPermissionRulesService,
+  ) {}
 
   evaluate(context: PermissionPolicyContext): PermissionPolicyResult | undefined {
     const rules = this.managedPolicy?.managedRules ?? [];
@@ -27,10 +32,18 @@ export class ManagedRulePermissionPolicyService implements PermissionPolicy {
         });
         if (match === undefined) continue;
         if (decision === 'deny') {
-          const detail = rule.reason ?? `tool "${context.toolCall.name}" is denied by managed rule`;
+          const detail = context.execution.pathUnresolved === true ? UNRESOLVED_PATH_REASON : rule.reason ?? `tool "${context.toolCall.name}" is denied by managed rule`;
           return { kind: 'deny', message: blockedErrorMessage(detail) };
         }
-        if (decision === 'ask') return { kind: 'ask', reviewable: 'never' };
+        if (decision === 'ask') {
+          const literally = matchPermissionRule({
+            rule: { ...rule, decision: 'allow' },
+            toolName: context.toolCall.name,
+            execution: context.execution,
+          });
+          if (literally === undefined && evaluateUserConfiguredRule(context, 'deny', this.rulesService) !== undefined) return undefined;
+          return { kind: 'ask', reviewable: 'never' };
+        }
         return { kind: 'approve', reason: { managed_rule: true } };
       }
     }

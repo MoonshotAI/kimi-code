@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 
 import type { TestHome } from '@moonshot-ai/testkit/fixtures';
 
@@ -26,7 +26,22 @@ public static class ConsoleInput {
 '@
 Mark-Startup console-loaded`;
 
-export async function windowsLauncher(home: TestHome, args: readonly string[], marker: string, { image, readsConsole }: { readonly image: string | undefined; readonly readsConsole: boolean }): Promise<{ file: string; startup: WindowsStartup }> {
+export interface TypedCommand {
+  readonly name: string;
+  readonly directory: string;
+  readonly nodeOptions: string;
+}
+
+export function typedCommand(path: string | undefined, imports: readonly string[], nodeOptions: string | undefined): TypedCommand | undefined {
+  if (path === undefined || path === '') return undefined;
+  return {
+    name: win32.basename(path),
+    directory: win32.dirname(path),
+    nodeOptions: [nodeOptions ?? '', ...imports.map((specifier) => `--import ${specifier}`)].filter(Boolean).join(' '),
+  };
+}
+
+export async function windowsLauncher(home: TestHome, args: readonly string[], marker: string, { image, readsConsole, typed }: { readonly image: string | undefined; readonly readsConsole: boolean; readonly typed?: TypedCommand }): Promise<{ file: string; startup: WindowsStartup }> {
   if (image && !hostedClipboard()) throw new Error('The native clipboard requires an isolated GitHub-hosted Windows runner.');
   const file = join(home.root, `check-console-${randomUUID()}.ps1`);
   const shellLog = `${file}.log`;
@@ -41,11 +56,15 @@ function Mark-Startup([string]$stage) {
 Mark-Startup entered
 ${readsConsole ? CONSOLE_INPUT : ''}
 $image = ${literal(image ? join(home.workspace, image) : '')}
-$info = [Diagnostics.ProcessStartInfo]::new(${literal(process.execPath)})
+${typed === undefined ? `$info = [Diagnostics.ProcessStartInfo]::new(${literal(process.execPath)})
 $info.UseShellExecute = $false
 $info.Environment['KIMI_STARTUP_TRACE'] = '1'
 $info.Environment['KIMI_STARTUP_TRACE_LOG'] = ${literal(cliLog)}
-${args.map(arg => `$info.ArgumentList.Add(${literal(arg)})`).join('\n')}
+${args.map(arg => `$info.ArgumentList.Add(${literal(arg)})`).join('\n')}` : `$env:KIMI_STARTUP_TRACE = '1'
+$env:KIMI_STARTUP_TRACE_LOG = ${literal(cliLog)}
+$env:NODE_OPTIONS = ${literal(typed.nodeOptions)}
+$env:Path = ${literal(typed.directory)} + ';' + $env:Path
+$typedArgs = @(${args.map(literal).join(', ')})`}
 $lock = $null
 $owned = $false
 try {
@@ -62,14 +81,17 @@ try {
     try { [Windows.Forms.Clipboard]::SetImage($bitmap) } finally { $bitmap.Dispose() }
     Mark-Startup image-set
   }
+${typed === undefined ? '' : `  $command = Get-Command ${typed.name} -ErrorAction Stop
+  if ($command.Source -match '\\.(cmd|bat)$') { & $env:ComSpec /d /c 'exit 0' }`}
 ${readsConsole ? `  Mark-Startup reading-console
   $before = [ConsoleInput]::Read()` : ''}
   Mark-Startup starting-cli
-  $cli = [Diagnostics.Process]::Start($info)
+${typed === undefined ? `  $cli = [Diagnostics.Process]::Start($info)
   Mark-Startup cli-started
-  $cli.WaitForExit()
+  $cli.WaitForExit()` : `  Mark-Startup cli-started
+  & ${typed.name} @typedArgs`}
 ${readsConsole ? '  $after = [ConsoleInput]::Read()' : ''}
-  $code = $cli.ExitCode
+  $code = ${typed === undefined ? '$cli.ExitCode' : '$LASTEXITCODE'}
   [Console]::WriteLine()
   [Console]::WriteLine("${marker}$code${readsConsole ? ' modes=$before,$after.' : ''}")
 } finally {

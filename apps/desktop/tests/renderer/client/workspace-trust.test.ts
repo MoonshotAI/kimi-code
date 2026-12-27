@@ -4,7 +4,7 @@ import type { WorkspaceTrustError } from '../../../src/renderer/client/stores/wo
 import { useWorkspaceTrust } from '../../../src/renderer/client/composables/useWorkspaceTrust';
 import { showOnlyWorkspace } from '../../../src/renderer/client/testing/workspaceViews';
 
-const client = {
+const trustState = {
   activeWorkspaceTrust: ref<boolean | undefined>(undefined),
   activeWorkspaceTrustError: ref<WorkspaceTrustError | undefined>(undefined),
   activeWorkspaceTrustLoading: ref(false),
@@ -12,7 +12,7 @@ const client = {
   trustWorkspace: vi.fn(),
 };
 
-vi.mock('../../../src/renderer/client/client/useKimiWebClient', () => ({ useKimiWebClient: () => client }));
+vi.mock('../../../src/renderer/client/composables/useWorkspaceTrustState', () => ({ useWorkspaceTrustState: () => trustState }));
 vi.mock('../../../src/renderer/client/client/deps', () => ({ t: (key: string) => key }));
 
 function failure(operation: 'read' | 'write', message: string): WorkspaceTrustError {
@@ -32,9 +32,9 @@ describe('useWorkspaceTrust', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     showOnlyWorkspace('ws/1');
-    client.activeWorkspaceTrust.value = undefined;
-    client.activeWorkspaceTrustError.value = undefined;
-    client.activeWorkspaceTrustLoading.value = false;
+    trustState.activeWorkspaceTrust.value = undefined;
+    trustState.activeWorkspaceTrustError.value = undefined;
+    trustState.activeWorkspaceTrustLoading.value = false;
     scope = effectScope();
     trust = scope.run(() => useWorkspaceTrust())!;
   });
@@ -47,30 +47,30 @@ describe('useWorkspaceTrust', () => {
 
   it('reports pending trust only until the active workspace has a result', () => {
     expect(trust.trustReadPending.value).toBe(true);
-    client.activeWorkspaceTrustLoading.value = true;
+    trustState.activeWorkspaceTrustLoading.value = true;
     expect(trust.trustReadPending.value).toBe(true);
 
-    client.activeWorkspaceTrust.value = true;
+    trustState.activeWorkspaceTrust.value = true;
     expect(trust.trustReadPending.value).toBe(false);
 
     showOnlyWorkspace('ws/2');
-    client.activeWorkspaceTrust.value = undefined;
+    trustState.activeWorkspaceTrust.value = undefined;
     expect(trust.trustReadPending.value).toBe(true);
 
-    client.activeWorkspaceTrust.value = false;
+    trustState.activeWorkspaceTrust.value = false;
     expect(trust.trustReadPending.value).toBe(false);
 
-    client.activeWorkspaceTrust.value = undefined;
-    client.activeWorkspaceTrustError.value = failure('read', 'trust read failed');
+    trustState.activeWorkspaceTrust.value = undefined;
+    trustState.activeWorkspaceTrustError.value = failure('read', 'trust read failed');
     expect(trust.trustReadPending.value).toBe(false);
     showOnlyWorkspace(null);
-    client.activeWorkspaceTrustError.value = undefined;
+    trustState.activeWorkspaceTrustError.value = undefined;
     expect(trust.trustReadPending.value).toBe(false);
   });
 
   it('does not open the dialog during the initial read and only allows explicit trust', async () => {
     let resolveRead!: (value: { status: 'success'; trusted: boolean }) => void;
-    client.ensureWorkspaceTrust.mockReturnValue(new Promise((resolve) => {
+    trustState.ensureWorkspaceTrust.mockReturnValue(new Promise((resolve) => {
       resolveRead = resolve;
     }));
 
@@ -79,7 +79,7 @@ describe('useWorkspaceTrust', () => {
     expect(trust.gateSubmitForTrust()).toBe(false);
     expect(trust.trustGateOpen.value).toBe(false);
 
-    client.activeWorkspaceTrust.value = true;
+    trustState.activeWorkspaceTrust.value = true;
     resolveRead({ status: 'success', trusted: true });
     await vi.waitFor(() => expect(trust.busy.value).toBe(false));
 
@@ -89,8 +89,8 @@ describe('useWorkspaceTrust', () => {
 
   it('opens on a read error and recovers after a later submit', async () => {
     const readFailure = failure('read', 'trust storage unavailable');
-    client.ensureWorkspaceTrust.mockImplementationOnce(async () => {
-      client.activeWorkspaceTrustError.value = readFailure;
+    trustState.ensureWorkspaceTrust.mockImplementationOnce(async () => {
+      trustState.activeWorkspaceTrustError.value = readFailure;
       return { status: 'error', error: readFailure };
     });
 
@@ -98,11 +98,11 @@ describe('useWorkspaceTrust', () => {
     await vi.waitFor(() => expect(trust.trustGateOpen.value).toBe(true));
 
     expect(trust.trustDenied.value).toBe(true);
-    expect(client.activeWorkspaceTrustError.value).toEqual(readFailure);
+    expect(trustState.activeWorkspaceTrustError.value).toEqual(readFailure);
 
-    client.ensureWorkspaceTrust.mockImplementationOnce(async () => {
-      client.activeWorkspaceTrust.value = true;
-      client.activeWorkspaceTrustError.value = undefined;
+    trustState.ensureWorkspaceTrust.mockImplementationOnce(async () => {
+      trustState.activeWorkspaceTrust.value = true;
+      trustState.activeWorkspaceTrustError.value = undefined;
       return { status: 'success', trusted: true };
     });
     expect(trust.gateSubmitForTrust()).toBe(false);
@@ -110,34 +110,34 @@ describe('useWorkspaceTrust', () => {
 
     expect(trust.trustGateOpen.value).toBe(false);
     expect(trust.trustDenied.value).toBe(false);
-    expect(client.activeWorkspaceTrustError.value).toBeUndefined();
+    expect(trustState.activeWorkspaceTrustError.value).toBeUndefined();
   });
 
   it('opens immediately for an explicitly untrusted workspace', () => {
-    client.activeWorkspaceTrust.value = false;
+    trustState.activeWorkspaceTrust.value = false;
 
     expect(trust.gateSubmitForTrust()).toBe(false);
 
     expect(trust.trustGateOpen.value).toBe(true);
-    expect(client.ensureWorkspaceTrust).not.toHaveBeenCalled();
+    expect(trustState.ensureWorkspaceTrust).not.toHaveBeenCalled();
   });
 
   it('keeps the dialog open on write failure and closes it after a successful write', async () => {
-    client.activeWorkspaceTrust.value = false;
+    trustState.activeWorkspaceTrust.value = false;
     expect(trust.gateSubmitForTrust()).toBe(false);
     const writeFailure = failure('write', 'trust marker is read-only');
-    client.trustWorkspace.mockImplementationOnce(async () => {
-      client.activeWorkspaceTrustError.value = writeFailure;
+    trustState.trustWorkspace.mockImplementationOnce(async () => {
+      trustState.activeWorkspaceTrustError.value = writeFailure;
       return { status: 'error', error: writeFailure };
     });
 
     await expect(trust.trustWorkspace()).resolves.toBe(false);
     expect(trust.trustGateOpen.value).toBe(true);
-    expect(client.activeWorkspaceTrustError.value).toEqual(writeFailure);
+    expect(trustState.activeWorkspaceTrustError.value).toEqual(writeFailure);
 
-    client.trustWorkspace.mockImplementationOnce(async () => {
-      client.activeWorkspaceTrust.value = true;
-      client.activeWorkspaceTrustError.value = undefined;
+    trustState.trustWorkspace.mockImplementationOnce(async () => {
+      trustState.activeWorkspaceTrust.value = true;
+      trustState.activeWorkspaceTrustError.value = undefined;
       return { status: 'success', trusted: true };
     });
     await expect(trust.trustWorkspace()).resolves.toBe(true);
@@ -148,37 +148,37 @@ describe('useWorkspaceTrust', () => {
   });
 
   it('blocks trust actions while a background read is in flight', async () => {
-    client.activeWorkspaceTrustError.value = failure('read', 'trust storage unavailable');
-    client.activeWorkspaceTrustLoading.value = true;
+    trustState.activeWorkspaceTrustError.value = failure('read', 'trust storage unavailable');
+    trustState.activeWorkspaceTrustLoading.value = true;
 
     expect(trust.busy.value).toBe(true);
     expect(trust.gateSubmitForTrust()).toBe(false);
-    expect(client.ensureWorkspaceTrust).not.toHaveBeenCalled();
+    expect(trustState.ensureWorkspaceTrust).not.toHaveBeenCalled();
     await expect(trust.trustWorkspace()).resolves.toBe(false);
-    expect(client.trustWorkspace).not.toHaveBeenCalled();
+    expect(trustState.trustWorkspace).not.toHaveBeenCalled();
 
-    client.activeWorkspaceTrustLoading.value = false;
+    trustState.activeWorkspaceTrustLoading.value = false;
     await nextTick();
     expect(trust.busy.value).toBe(false);
   });
 
   it('does not block a new workspace while an earlier read is in flight', async () => {
     let finishFirst!: (value: { status: 'success'; trusted: boolean }) => void;
-    client.ensureWorkspaceTrust.mockImplementationOnce(() => new Promise((resolve) => {
+    trustState.ensureWorkspaceTrust.mockImplementationOnce(() => new Promise((resolve) => {
       finishFirst = resolve;
     }));
     expect(trust.gateSubmitForTrust()).toBe(false);
-    const firstResult = client.ensureWorkspaceTrust.mock.results[0]!.value;
+    const firstResult = trustState.ensureWorkspaceTrust.mock.results[0]!.value;
     expect(trust.busy.value).toBe(true);
 
     showOnlyWorkspace('ws/2');
-    client.activeWorkspaceTrustError.value = failure('read', 'second workspace failed');
+    trustState.activeWorkspaceTrustError.value = failure('read', 'second workspace failed');
     await nextTick();
     expect(trust.busy.value).toBe(false);
 
-    client.trustWorkspace.mockImplementationOnce(async () => {
-      client.activeWorkspaceTrust.value = true;
-      client.activeWorkspaceTrustError.value = undefined;
+    trustState.trustWorkspace.mockImplementationOnce(async () => {
+      trustState.activeWorkspaceTrust.value = true;
+      trustState.activeWorkspaceTrustError.value = undefined;
       return { status: 'success', trusted: true };
     });
     await expect(trust.trustWorkspace()).resolves.toBe(true);
@@ -189,16 +189,16 @@ describe('useWorkspaceTrust', () => {
   });
 
   it('resets the open dialog and error when switching workspaces', async () => {
-    client.activeWorkspaceTrustError.value = failure('read', 'first workspace failed');
+    trustState.activeWorkspaceTrustError.value = failure('read', 'first workspace failed');
     expect(trust.gateSubmitForTrust()).toBe(false);
     expect(trust.trustGateOpen.value).toBe(true);
 
     showOnlyWorkspace('ws/2');
-    client.activeWorkspaceTrustError.value = undefined;
+    trustState.activeWorkspaceTrustError.value = undefined;
     await nextTick();
 
     expect(trust.trustGateOpen.value).toBe(false);
-    expect(client.activeWorkspaceTrustError.value).toBeUndefined();
+    expect(trustState.activeWorkspaceTrustError.value).toBeUndefined();
     expect(trust.trustDenied.value).toBe(false);
   });
 });

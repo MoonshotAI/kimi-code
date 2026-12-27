@@ -125,14 +125,14 @@ Built-in and user tools match by exact, case-sensitive name; entries starting wi
 - An incomplete `mcp__` literal: `mcp__github` matches nothing; use `mcp__github__*` for the whole server.
 - A name no registered or built-in tool has, usually a typo such as `read` instead of `Read`.
 
-The body is the agent's system prompt, and it is rendered as a template each time the prompt is built: `${var}` placeholders substitute live context values. Unknown variables stay verbatim, a bare `$` is never special, and a variable with no context value renders as an empty string. `${base_prompt}` embeds the effective default system prompt (the built-in default, or your `SYSTEM.md` override when present), so a file can wrap the default behavior instead of replacing it. If the file replaces the default prompt but should still honor instructions contributed by enabled plugins, place `${plugin_sections}` where those instructions should appear. The available variables are listed in the [SYSTEM.md section](#overriding-the-main-agents-system-prompt-with-systemmd).
+The body is the agent's system prompt. Only `${base_prompt}` is substituted: it embeds the effective default system prompt (the built-in default, or your `SYSTEM.md` override when present), so a file can wrap the default behavior instead of replacing it. Every other `${...}` placeholder (such as `${cwd}` or `${skills}`) stays verbatim, and a bare `$` is never special. Runtime context such as environment details, `AGENTS.md` content, the Skills catalog, plugin instructions, and organization instructions is delivered separately as `<system-reminder>` messages, not through template variables. See the [SYSTEM.md section](#overriding-the-main-agents-system-prompt-with-systemmd) for the variable table.
 
 Unknown fields are ignored, so newer files stay readable by older versions. Fields from other agent tools (such as Claude Code's `model` or OpenCode's `mode`) are ignored the same way, the comma-separated `tools` form keeps Claude Code-style agent files loadable, and a missing `name` falls back to the file name so OpenCode-style files load too. A minimal file with `description` and a body works across tools.
 
 A file with invalid content discovered in a directory is skipped with a warning and does not affect other files. A file passed explicitly via `--agent-file` must be valid, otherwise the CLI reports the error and exits.
 
 ::: warning Note
-`tools` and `disallowedTools` shape the tools shown to the model and are enforced again before execution. `subagents` works the same way: the `Agent` tool lists only the sub-agent types the caller may delegate to, and both `Agent` and `AgentSwarm` re-check the allowlist before dispatching; resuming an existing sub-agent is exempt. Permission rules remain a separate control for operations that require approval.
+`tools` and `disallowedTools` shape the tools shown to the model and are enforced again before execution. `subagents` works the same way: a system reminder lists only the sub-agent types the caller may delegate to, and both `Agent` and `AgentSwarm` re-check the allowlist before dispatching; resuming an existing sub-agent is exempt. Permission rules remain a separate control for operations that require approval.
 :::
 
 Custom agents delegated as sub-agents run without the built-in sub-agent framing ("your final message is the entire handoff"). If you write an agent meant for delegation, state in the body that its last message should be the complete, self-contained result for the caller.
@@ -155,7 +155,7 @@ kimi -p --agent reviewer "Review the changes on this branch"
 
 The bound agent is the session's identity: it is fixed at the session's first bind and cannot be switched later. In the TUI the flags bind only the startup session; a session created later in the same process (for example via `/new`) starts with the default agent.
 
-For main-agent customization, reference `${base_prompt}` in the body so the environment, workspace-instruction, Skill, and plugin injections already present in the effective default prompt stay in effect, along with any cloud instructions for a signed-in Kimi Code model. When you want to replace the default prompt but keep only plugin-contributed instructions, use `${plugin_sections}` instead. A body without `${base_prompt}` or `${plugin_sections}` owns the entire prompt and excludes plugin instructions, which fits self-contained sub-agents.
+For main-agent customization, reference `${base_prompt}` in the body to keep the default system prompt text and any cloud instructions for a signed-in Kimi Code model, adding your own instructions around them. A body without `${base_prompt}` owns the entire prompt text, which fits self-contained sub-agents. State reminders for environment details, `AGENTS.md` content, the Skills catalog, plugin instructions, and organization instructions are injected independently of the body, so they do not depend on `${base_prompt}` or `${plugin_sections}`.
 
 ### Overriding the main agent's system prompt with SYSTEM.md
 
@@ -169,31 +169,18 @@ Explicit intent still outranks it:
 - Selecting another agent with `--agent` bypasses SYSTEM.md entirely.
 - Within the user scope itself, SYSTEM.md wins over a same-name file discovered in the `agents/` directories.
 
-Like the body of a regular agent file, SYSTEM.md is rendered as a template each time the prompt is built, and `${var}` placeholders in the body are substituted from the live context:
+Like the body of a regular agent file, SYSTEM.md is rendered as a template each time the prompt is built, and only `${base_prompt}` is expanded:
 
 | Variable | Content |
 | --- | --- |
-| `${skills}` | The merged Agent Skills catalog, including available skill names and descriptions, followed by the root directories that hold them; disabling the `Skill` tool only blocks tool invocation and does not hide the catalog |
-| `${agents_md}` | Content of the workspace instruction files (such as `AGENTS.md`) |
-| `${cwd}` | Current working directory |
-| `${cwd_listing}` | Listing of the working directory |
-| `${os}` | Operating system kind |
-| `${shell}` | Shell name and path, for example `bash (\`/bin/bash\`)` |
-| `${now}` | Current time (ISO format) |
-| `${additional_dirs_info}` | Additional directories added to the workspace; empty when there are none |
-| `${base_prompt}` | The default system prompt. Inside `SYSTEM.md` itself this is the built-in default; inside an agent file it is the effective default (the built-in default, or your `SYSTEM.md` override when present). For the main agent on a signed-in Kimi Code model, the built-in default starts with the cloud instructions for that model when there are any (see `cloud_instructions` in [Configuration files](../configuration/config-files.md#top-level-fields)) |
-| `${plugin_sections}` | A complete Plugin Instructions block contributed by enabled plugins; empty when no enabled plugin contributes instructions |
+| `${base_prompt}` | The default system prompt. Inside `SYSTEM.md` itself this is the built-in default; inside an agent file it is the effective default (the built-in default, or your `SYSTEM.md` override when present). For the main agent on a signed-in Kimi Code model with cloud instructions configured, the built-in default is those cloud instructions (see `cloud_instructions` in [Configuration files](../configuration/config-files.md#top-level-fields)) |
 
-Unknown variables stay verbatim, a bare `$` is never special, and a variable with no context value renders as an empty string. Four pre-composed blocks (`${windows_notes}`, `${additional_dirs_section}`, `${skills_section}`, and `${plugin_sections}`) render the matching built-in prompt section, or an empty string when it does not apply. The built-in default prompt already includes `${plugin_sections}`, so do not add it again when `${base_prompt}` already expands to that prompt. The variables are enough to rebuild the skeleton of the built-in prompt, for example:
+All other `${...}` placeholders — including `${cwd}`, `${skills}`, `${agents_md}`, `${plugin_sections}`, and `${product_name}` — stay verbatim as literal text, and a bare `$` is never special. For example:
 
 ```markdown
-You are Kimi, running at ${cwd} on ${os}.
+Our team uses pnpm; never run npm install.
 
-${agents_md}
-
-${skills}
-
-${plugin_sections}
+${base_prompt}
 ```
 
 ## Instruction Files

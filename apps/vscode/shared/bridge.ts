@@ -167,7 +167,9 @@ function validateParams(method: RpcMethod, params: unknown): boolean {
         && isNonEmptyString(params["requestId"])
         && (params["response"] === "approve"
           || params["response"] === "approve_for_session"
-          || params["response"] === "reject");
+          || params["response"] === "reject")
+        && isOptionalType(params["selectedLabel"], "string")
+        && isOptionalType(params["feedback"], "string");
     case Methods.RespondQuestion:
       return isPlainObject(params)
         && isNonEmptyString(params["rpcRequestId"])
@@ -200,6 +202,10 @@ function validateParams(method: RpcMethod, params: unknown): boolean {
           || (Number.isInteger(params["maxCount"]) && (params["maxCount"] as number) >= 0))
         && isOptionalType(params["includeVideo"], "boolean");
     case Methods.OpenFile:
+      return isPlainObject(params)
+        && typeof params["filePath"] === "string"
+        && (params["line"] === undefined || Number.isInteger(params["line"]))
+        && (params["column"] === undefined || Number.isInteger(params["column"]));
     case Methods.OpenFileDiff:
     case Methods.CheckFileExists:
     case Methods.GetImageDataUri:

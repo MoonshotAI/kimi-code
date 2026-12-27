@@ -1,17 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { IEnvironmentService } from '#/app/environment/environment';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { SessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycleService';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 
 import { fakeEnvironment } from '../../environment/stubs';
 
 function closeHarness(environments: EnvironmentRegistry): SessionLifecycleService {
+  const noopLog = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
   return new SessionLifecycleService(
     undefined as never,
-    { workspaceId: 'workspace' } as never,
+    { workspaceId: 'workspace', persistenceScope: 'workspace' } as never,
     undefined as never,
     undefined as never,
     undefined as never,
@@ -20,7 +22,7 @@ function closeHarness(environments: EnvironmentRegistry): SessionLifecycleServic
     new InMemorySessionLockService(),
     undefined as never,
     undefined as never,
-    undefined as never,
+    noopLog as never,
     undefined as never,
     { publish: () => {} } as never,
     { withContext: () => ({ track2: () => {} }) } as never,
@@ -37,7 +39,7 @@ function closeHarness(environments: EnvironmentRegistry): SessionLifecycleServic
   );
 }
 
-function seedSession(service: SessionLifecycleService, sessionId: string): void {
+function seedSession(service: SessionLifecycleService, sessionId: string, overrides?: Partial<ISessionScopeHandle>): void {
   const handle = {
     id: sessionId,
     kind: 'session',
@@ -45,6 +47,7 @@ function seedSession(service: SessionLifecycleService, sessionId: string): void 
       get: () => ({ list: () => [], setArchived: async () => {} }),
     },
     dispose: () => {},
+    ...overrides,
   } as unknown as ISessionScopeHandle;
   (service as unknown as { sessions: Map<string, ISessionScopeHandle> }).sessions.set(sessionId, handle);
 }
@@ -93,6 +96,79 @@ describe('SessionLifecycleService environment cleanup', () => {
 
     expect(sent.slice(0, 1)).toEqual(signals);
     lease.dispose();
+    await registry.dispose();
+  });
+
+  it('closeForHandoff suppresses external hooks, drains leftovers, disposes concurrently and awaits session dispose without archiving', async () => {
+    const registry = new EnvironmentRegistry();
+    const drainSpy = vi.spyOn(registry, 'drainSession');
+    const setArchived = vi.fn(async () => {});
+    const order: string[] = [];
+    const resolvers: (() => void)[] = [];
+
+    const agentLifecycle = {
+      list: () => [{ agentId: 'main' }, { agentId: 'sub-1' }],
+      remove: (agent: { agentId: string }) => {
+        order.push(`remove:${agent.agentId}`);
+        return new Promise<void>((resolve) => {
+          resolvers.push(() => {
+            order.push(`removed:${agent.agentId}`);
+            resolve();
+          });
+        });
+      },
+    };
+    const handle = {
+      id: 'session-a',
+      kind: 'session',
+      accessor: {
+        get: (key: unknown) => {
+          if (key === IAgentLifecycleService) return agentLifecycle;
+          return { list: () => [], setArchived };
+        },
+      },
+      dispose: async () => {
+        order.push('dispose:session');
+      },
+    } as unknown as ISessionScopeHandle;
+
+    const service = closeHarness(registry);
+    seedSession(service, 'session-a', handle);
+    const willClose: { reason: string; suppressExternalHooks?: boolean | undefined }[] = [];
+    service.onWillCloseSession((event) => {
+      willClose.push({ reason: event.reason, suppressExternalHooks: event.suppressExternalHooks });
+    });
+
+    const closing = service.closeForHandoff('session-a');
+    await vi.waitFor(() => {
+      expect(order.slice(0, 2)).toEqual(['remove:main', 'remove:sub-1']);
+    });
+    expect(order).not.toContain('dispose:session');
+    for (const resolve of resolvers) resolve();
+    await closing;
+
+    expect(willClose).toEqual([{ reason: 'exit', suppressExternalHooks: true }]);
+    expect(drainSpy).toHaveBeenCalledWith('session-a', { keepLeftovers: false });
+    expect(setArchived).not.toHaveBeenCalled();
+    expect(service.get('session-a')).toBeUndefined();
+    expect(order).toEqual(['remove:main', 'remove:sub-1', 'removed:main', 'removed:sub-1', 'dispose:session']);
+    await registry.dispose();
+  });
+
+  it('regular close keeps default will-close event shape and does not set suppressExternalHooks', async () => {
+    const registry = new EnvironmentRegistry();
+    const drainSpy = vi.spyOn(registry, 'drainSession');
+    const service = closeHarness(registry);
+    seedSession(service, 'session-a');
+    const willClose: { reason: string; suppressExternalHooks?: boolean | undefined }[] = [];
+    service.onWillCloseSession((event) => {
+      willClose.push({ reason: event.reason, suppressExternalHooks: event.suppressExternalHooks });
+    });
+
+    await service.close('session-a');
+
+    expect(willClose).toEqual([{ reason: 'exit', suppressExternalHooks: undefined }]);
+    expect(drainSpy).toHaveBeenCalledWith('session-a', { keepLeftovers: false });
     await registry.dispose();
   });
 });

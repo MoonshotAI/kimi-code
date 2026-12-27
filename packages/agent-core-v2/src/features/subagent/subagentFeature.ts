@@ -4,6 +4,7 @@ import { Feature } from '#/features/feature';
 
 import { IAgentSubagentModelsReminderService } from './agent/subagentModelsReminder';
 import { AgentSubagentModelsReminderService } from './agent/subagentModelsReminderService';
+import { ISubagentRolesReminder, subagentRolesReminderService } from './agent/subagentRolesReminder';
 import { ISessionSubagentService } from './session/subagent';
 import { ISessionSubagentScopeCacheService } from './session/subagentScopeCache';
 import { SessionSubagentScopeCacheService } from './session/subagentScopeCacheService';
@@ -30,6 +31,9 @@ export class SubagentFeature extends Feature {
       AgentSubagentModelsReminderService,
       { activation: ScopeActivation.OnScopeCreated },
     );
+    this.contributeAgentService(ISubagentRolesReminder, subagentRolesReminderService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
     this.contributeTool(ISubagentTool, SubagentTool, {
       name: 'Agent',
       domain: 'subagent',

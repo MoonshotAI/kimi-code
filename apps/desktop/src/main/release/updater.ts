@@ -184,8 +184,8 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
     if (deps.resolveDeviceId !== undefined) return deps.resolveDeviceId();
     return Promise.all([
       import('@moonshot-ai/kimi-code-sdk'),
-      import('../app/identity'),
-    ]).then(([{ resolveKimiHome }, { resolveDesktopHostIdentity }]) => resolveDesktopHostIdentity(resolveKimiHome()).deviceId);
+      import('@moonshot-ai/kimi-code-account'),
+    ]).then(([{ resolveKimiHome }, { createKimiDeviceId }]) => createKimiDeviceId(resolveKimiHome()));
   };
   updater.isUserWithinRollout = (info) => {
     if (bypassRollout || info.version === manuallyApprovedVersion) return true;

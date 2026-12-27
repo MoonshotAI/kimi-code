@@ -1,12 +1,15 @@
 import { type CollectionToken } from '#/_base/di/collection';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import {
+  isClassRecipe,
   ScopeUnits,
   type Fiber,
   type FiberHandle,
   type FiberProvideOptions,
   type ServiceClassRecipe,
+  type ServiceFunctionRecipe,
 } from '#/_base/di/fiber';
+import { fromFunctionRecipe } from '#/_base/di/functionService';
 import { ScopeActivation, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { toDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
@@ -66,21 +69,25 @@ export abstract class Feature extends Service {
   contributeService<T>(
     scope: LifecycleScope,
     id: ServiceIdentifier<T>,
-    ctorOrDescriptor: ServiceClassRecipe | SyncDescriptor<T>,
+    ctorOrDescriptor: ServiceClassRecipe | SyncDescriptor<T> | ServiceFunctionRecipe,
     opts?: FiberProvideOptions,
   ): FiberHandle {
     this.provide(FeatureServiceContribution, { scope, id });
+    const recipe =
+      ctorOrDescriptor instanceof SyncDescriptor || isClassRecipe(ctorOrDescriptor)
+        ? ctorOrDescriptor
+        : fromFunctionRecipe(ctorOrDescriptor);
     return this.provide(ScopeUnits(scope), {
       name: `${this.name}:${String(id)}`,
       apply(fiber: Fiber): void {
-        fiber.provide(id, ctorOrDescriptor, opts);
+        fiber.provide(id, recipe, opts);
       },
     });
   }
 
   contributeAgentService<T>(
     id: ServiceIdentifier<T>,
-    ctorOrDescriptor: ServiceClassRecipe | SyncDescriptor<T>,
+    ctorOrDescriptor: ServiceClassRecipe | SyncDescriptor<T> | ServiceFunctionRecipe,
     opts?: FiberProvideOptions,
   ): FiberHandle {
     return this.contributeService(LifecycleScope.Agent, id, ctorOrDescriptor, opts);

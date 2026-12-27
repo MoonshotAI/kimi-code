@@ -389,7 +389,7 @@ void test('release workflow runs candidate tests directly and supports manual SH
   const ci = readFileSync(fileURLToPath(new URL('../.github/workflows/ci.yml', import.meta.url)), 'utf8');
   const ciOn = parse(ci).on;
   assert.deepEqual(ciOn.push.branches, ['main', 'release/*']);
-  assert.equal(ciOn.pull_request, null);
+  assert.deepEqual(ciOn.pull_request, { types: ['opened', 'synchronize', 'reopened', 'ready_for_review'] });
 });
 
 void test('every release job waits for the candidate unit tests to pass', () => {

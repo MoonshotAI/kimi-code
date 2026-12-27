@@ -53,6 +53,10 @@ function questionPropertyKey(questionIndex: number): string {
   return `q${questionIndex}`;
 }
 
+function otherPropertyKey(questionIndex: number): string {
+  return `${questionPropertyKey(questionIndex)}_other`;
+}
+
 function titledEnumOptions(question: QuestionItem): EnumOption[] {
   return question.options.map((opt) => ({
     const: opt.label,
@@ -67,18 +71,15 @@ export function questionRequestToElicitationParams(
   toolCallId?: string,
 ): Extract<CreateElicitationRequest, { mode: 'form' }> {
   const properties: Record<string, ElicitationPropertySchema> = {};
-  const required: string[] = [];
   questions.forEach((q, i) => {
     const key = questionPropertyKey(i);
-    required.push(key);
-    const title = q.header ?? q.question;
+    const title = q.header === undefined || q.header === '' ? q.question : q.header;
     properties[key] =
       q.multiSelect === true
         ? {
             type: 'array',
             title,
             description: q.body,
-            minItems: 1,
             items: { anyOf: titledEnumOptions(q) },
           }
         : {
@@ -87,13 +88,20 @@ export function questionRequestToElicitationParams(
             description: q.body,
             oneOf: titledEnumOptions(q),
           };
+    properties[otherPropertyKey(i)] = {
+      type: 'string',
+      title: q.otherLabel ?? 'Other',
+      description:
+        q.otherDescription ??
+        (q.multiSelect === true ? 'Type your own answer to add to the options you chose.' : 'Type your own answer instead of choosing an option.'),
+    };
   });
   return {
     sessionId,
     toolCallId,
     mode: 'form',
     message: questions.map((q) => q.question).join('\n'),
-    requestedSchema: { type: 'object', properties, required },
+    requestedSchema: { type: 'object', properties },
   };
 }
 
@@ -107,17 +115,12 @@ export function elicitationResponseToQuestionAnswers(
   const answers: QuestionAnswers = {};
   questions.forEach((q, i) => {
     const value = content[questionPropertyKey(i)];
-    if (q.multiSelect === true) {
-      if (!Array.isArray(value)) return;
-      const picked = q.options
-        .map((opt) => opt.label)
-        .filter((label) => value.includes(label));
-      if (picked.length > 0) answers[q.question] = picked.join(', ');
-      return;
-    }
-    if (typeof value === 'string' && q.options.some((opt) => opt.label === value)) {
-      answers[q.question] = value;
-    }
+    const chosen: readonly unknown[] = q.multiSelect !== true ? [value] : Array.isArray(value) ? value : [];
+    const picked = q.options.map((opt) => opt.label).filter((label) => chosen.includes(label));
+    const other = content[otherPropertyKey(i)];
+    const typed = typeof other === 'string' && other.trim() !== '' ? [other.trim()] : [];
+    const answer = q.multiSelect !== true && typed.length > 0 ? typed : [...new Set([...picked, ...typed])];
+    if (answer.length > 0) answers[q.question] = answer.join(', ');
   });
   return Object.keys(answers).length > 0 ? answers : null;
 }

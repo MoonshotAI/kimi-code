@@ -22,6 +22,60 @@ export function coverageFiles(summary, root) {
     .toSorted((left, right) => left.file.localeCompare(right.file));
 }
 
+export function lcovLines(text, base) {
+  const files = new Map();
+  let lines;
+  for (const row of text.split('\n')) {
+    if (row.startsWith('SF:')) {
+      const path = resolve(base, row.slice(3).trim());
+      lines = files.get(path) ?? new Map();
+      files.set(path, lines);
+    } else if (row.startsWith('DA:')) {
+      const [line, count] = row.slice(3).split(',').map(Number);
+      lines.set(line, Math.max(lines.get(line) ?? 0, count));
+    }
+  }
+  return files;
+}
+
+export function lineCounts(entry) {
+  const lines = new Map();
+  for (const [id, { start }] of Object.entries(entry.statementMap)) lines.set(start.line, Math.max(lines.get(start.line) ?? 0, entry.s[id]));
+  return lines;
+}
+
+export function mergeNodeCoverage(summary, detail, nodeFiles) {
+  const merged = { ...summary };
+  const counts = new Map(Object.entries(detail).map(([path, entry]) => [path, lineCounts(entry)]));
+  for (const [path, nodeLines] of nodeFiles) {
+    const lines = counts.get(path);
+    if (lines === undefined || merged[path] === undefined) continue;
+    for (const [line, count] of lines) lines.set(line, Math.max(count, nodeLines.get(line) ?? 0));
+    merged[path] = { ...merged[path], lines: { ...merged[path].lines, total: lines.size, covered: [...lines.values()].filter(count => count > 0).length } };
+  }
+  return { summary: merged, counts };
+}
+
+function ranges(lines) {
+  const spans = [];
+  let open;
+  for (const [line, count] of [...lines].toSorted(([left], [right]) => left - right)) {
+    if (count > 0) open = undefined;
+    else if (open === undefined) spans.push((open = [line, line]));
+    else open[1] = line;
+  }
+  return spans.map(([first, last]) => (first === last ? `${first}` : `${first}-${last}`)).join(',');
+}
+
+export function uncoveredList(counts, root) {
+  return [...counts]
+    .map(([path, lines]) => ({ file: relative(root, path).split(sep).join('/'), total: lines.size, missed: [...lines.values()].filter(count => count === 0).length, lines }))
+    .filter(entry => entry.missed > 0)
+    .toSorted((left, right) => right.missed - left.missed || left.file.localeCompare(right.file))
+    .map(entry => `${entry.file}\t${entry.total}\t${entry.missed}\t${ranges(entry.lines)}\n`)
+    .join('');
+}
+
 function packageTotals(files) {
   const packages = new Map();
   for (const { file, lines } of files) {
@@ -83,11 +137,27 @@ function main() {
       root: { type: 'string', default: process.cwd() },
       'metrics-out': { type: 'string' },
       'list-out': { type: 'string' },
+      detail: { type: 'string' },
+      'node-lcov': { type: 'string', multiple: true, default: [] },
+      'uncovered-out': { type: 'string' },
     },
   });
   if (values.summary === undefined || values['metrics-out'] === undefined || values['list-out'] === undefined) throw new Error('Pass --summary, --metrics-out and --list-out');
   if (!existsSync(values.summary)) throw new Error(`${values.summary} does not exist: the coverage run wrote no json-summary report`);
-  const summary = JSON.parse(readFileSync(values.summary, 'utf8'));
+  let summary = JSON.parse(readFileSync(values.summary, 'utf8'));
+  let uncovered;
+  if (values.detail !== undefined) {
+    const nodeFiles = new Map();
+    for (const source of values['node-lcov']) {
+      const [base, path] = source.split('=');
+      const files = existsSync(path) ? lcovLines(readFileSync(path, 'utf8'), resolve(values.root, base)) : new Map();
+      if (files.size === 0) console.log(`::warning::${base} 自己的测试没有写出覆盖率，这次的数字没有算上它们。`);
+      for (const [file, lines] of files) nodeFiles.set(file, lines);
+    }
+    const merged = mergeNodeCoverage(summary, JSON.parse(readFileSync(values.detail, 'utf8')), nodeFiles);
+    summary = merged.summary;
+    uncovered = uncoveredList(merged.counts, resolve(values.root));
+  }
   const raw = values.tests !== undefined && existsSync(values.tests) ? JSON.parse(readFileSync(values.tests, 'utf8')) : undefined;
   const tests = testCounts(raw);
   if (!tests || !tests.ran) console.log('::warning::单测覆盖率没有可核对的单测执行结果。');
@@ -96,6 +166,7 @@ function main() {
   for (const [path, content] of [
     [values['metrics-out'], `${JSON.stringify(report.document)}\n`],
     [values['list-out'], neverExecutedList(report.never)],
+    ...(uncovered === undefined || values['uncovered-out'] === undefined ? [] : [[values['uncovered-out'], uncovered]]),
   ]) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content);
@@ -107,6 +178,7 @@ function main() {
   const markdown = coverageMarkdown(report, tests) + (failed.length ? ['','### 插桩运行首错','', ...failed, ''].join('\n') : '');
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
   console.log(markdown);
+  if (uncovered !== undefined) console.log(`::group::没有单测执行到的行（文件、总行数、没执行的行数、行号）\n${uncovered}::endgroup::`);
 }
 
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();

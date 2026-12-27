@@ -456,6 +456,19 @@ describe('filesStore resolveImageUrl', () => {
     expect(apiMock.readHostFileContent).toHaveBeenCalledWith('/Users/alice/My Cat.png');
   });
 
+  it('reads an image written with a Windows home path from the home directory', async () => {
+    initClientApi(createFakeKimiWebApi({
+      ...apiMock,
+      getFsHome: async () => ({ home: 'C:\\Users\\me', recentRoots: [] }),
+    } as unknown as KimiWebApi));
+    sessionsStore().setSessions([{ id: 's1', cwd: 'D:\\work' } as never]);
+    sessionsStore().setActiveSessionId('s1');
+    apiMock.readHostFileContent.mockResolvedValue({ isBinary: true, encoding: 'base64', mime: 'image/png', content: 'QUJD' });
+
+    expect(await resolveImageUrl('~\\Pictures\\cat.png')).toBe('data:image/png;base64,QUJD');
+    expect(apiMock.readHostFileContent).toHaveBeenCalledWith('C:\\Users\\me\\Pictures\\cat.png');
+  });
+
   it('keeps literal percent names and Windows file URLs intact when reading from the host', async () => {
     sessionsStore().setSessions([{ id: 's1', cwd: '/repo/app' } as never]);
     sessionsStore().setActiveSessionId('s1');
@@ -487,6 +500,53 @@ describe('filesStore resolveImageUrl', () => {
       apiMock.readHostFileContent.mockRejectedValue(new FileTooLargeError({ size: 12 * 1024 * 1024, limit: 10_485_760 }));
       apiMock.downloadHostFile.mockRejectedValue(new FileTooLargeError({ size: 80 * 1024 * 1024, limit: 50 * 1024 * 1024 }));
       expect(await resolveImageUrl('/elsewhere/huge.png')).toBe('/elsewhere/huge.png');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('deduplicates concurrent streamed blob requests for the same large local image', async () => {
+    const createObjectURL = vi.fn(() => 'blob:shared-large-image');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([{ id: 's-dedup', cwd: '/repo/app' } as never]);
+      sessionsStore().setActiveSessionId('s-dedup');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+      let finishDownload!: (blob: Blob) => void;
+      apiMock.downloadSessionFile.mockImplementation(() => new Promise<Blob>((resolve) => { finishDownload = resolve; }));
+
+      const first = resolveImageUrl('assets/concurrent-big.png');
+      const second = resolveImageUrl('assets/concurrent-big.png');
+      await vi.waitFor(() => expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(1));
+      finishDownload(new Blob(['shared'], { type: 'image/png' }));
+
+      expect(await Promise.all([first, second])).toEqual(['blob:shared-large-image', 'blob:shared-large-image']);
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(1);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('recovers after a synchronous throw while starting a streamed blob download', async () => {
+    const createObjectURL = vi.fn(() => 'blob:recovered-large-image');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([{ id: 's-sync-throw', cwd: '/repo/app' } as never]);
+      sessionsStore().setActiveSessionId('s-sync-throw');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+      apiMock.downloadSessionFile
+        .mockImplementationOnce(() => {
+          throw new Error('host not ready');
+        })
+        .mockResolvedValueOnce(new Blob(['recovered'], { type: 'image/png' }));
+
+      expect(await resolveImageUrl('assets/sync-throw-big.png')).toBe('assets/sync-throw-big.png');
+      expect(await resolveImageUrl('assets/sync-throw-big.png')).toBe('blob:recovered-large-image');
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
     }

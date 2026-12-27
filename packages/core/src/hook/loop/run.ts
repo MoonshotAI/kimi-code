@@ -12,6 +12,7 @@ import type {
   HookToolResult,
   ToolBatchStartingDecision,
   ToolBatchStartingEvent,
+  TurnEndingEvent,
   TurnStartingEvent,
   TurnStartingVerdict,
 } from '#/loop/contract/hook';
@@ -106,6 +107,26 @@ export async function runTurnStarting(
   const run = await runItem('turn.starting', hook, [event, signal], isTurnStartingVerdict);
   const blocked = run.decision?.cause ?? run.blocked;
   return blocked === undefined ? { failures: run.failures } : { blocked, failures: run.failures };
+}
+
+export interface TurnEndingRun {
+  readonly failures: readonly HookFailure[];
+}
+
+export async function runTurnEnding(
+  hooks: Partial<LoopHooks>,
+  event: TurnEndingEvent,
+  signal: AbortSignal,
+): Promise<TurnEndingRun> {
+  const hook = hooks['turn.ending'];
+  if (hook === undefined) return { failures: [] };
+  try {
+    const execution = invokeHookChain(hook, [event, signal]);
+    await execution.result;
+    return { failures: execution.failures };
+  } catch (error) {
+    return { failures: [{ error, paused: false, blocking: false }] };
+  }
 }
 
 export interface MessageAppendingRun {

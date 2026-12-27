@@ -9,6 +9,7 @@ import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { finishDialogLines } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import {
   focusOnUnfocusedMouse,
@@ -23,13 +24,17 @@ import {
   ElementDialog,
   fadeUnlessFocused,
   indented,
+  listView,
   PointerPressTracker,
-  ruledFrame,
+  revealRow,
+  RULED_FRAME_STYLE,
   showChoice,
   singleLine,
   span,
   wrapped,
 } from './dialog-elements';
+import { scrollingFrame } from './form-elements';
+import { KeyHints } from './key-hints';
 
 export interface AlignedChoiceItem<TValue extends string> {
   readonly value: TValue;
@@ -49,7 +54,10 @@ export interface AlignedChoiceHeader {
   readonly notes: readonly AlignedChoiceNote[];
 }
 
-const NAVIGATION_HINT = '↑↓ navigate · Enter select · Esc cancel';
+const NAVIGATION_HINT: LocalizedText = {
+  en: '↑↓ navigate · Enter select · Esc cancel',
+  zh: '↑↓ 移动 · Enter 确认 · Esc 取消',
+};
 const POINTER_WIDTH = 4;
 const DESCRIPTION_GAP = 4;
 
@@ -131,7 +139,7 @@ export abstract class AlignedChoiceDialogComponent<
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
       currentTheme.boldFg('primary', ` ${header.title}`) + titleNote,
-      currentTheme.fg('textMuted', ` ${NAVIGATION_HINT}`),
+      currentTheme.fg('textMuted', ` ${t(NAVIGATION_HINT)}`),
       '',
       ...header.notes.map((note) =>
         note.bold === true
@@ -175,12 +183,12 @@ export abstract class AlignedChoiceDialogComponent<
     if (header.titleNote !== undefined) {
       title.append(span(`  ${header.titleNote}`, { color: themeColor('textMuted') }));
     }
-    const root = ruledFrame();
+    const root = scrollingFrame(RULED_FRAME_STYLE);
     this.press.watch(root);
-    const rows = new Box();
+    const rows = listView();
     root.append(
       indented(1, title),
-      indented(1, singleLine(NAVIGATION_HINT, { color: themeColor('textMuted') })),
+      new KeyHints('textMuted', { paddingLeft: 1 }, t(NAVIGATION_HINT)).element,
       blankRow(),
       ...header.notes.map(noteElement),
       rows,
@@ -214,6 +222,7 @@ export abstract class AlignedChoiceDialogComponent<
       row.index = view.page.start + offset;
       showChoice(row.pointer, row.label, row.index === view.selectedIndex);
     });
+    revealRow(elements.options[view.selectedIndex - view.page.start]?.element);
     fadeUnlessFocused(elements.root, this.focused);
   }
 

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { resolve } from 'node:path';
 
-import { defineConfig } from 'tsdown';
+import { defineConfig, type UserConfig } from 'tsdown';
 
 import { rawTextPlugin } from '../../build/raw-text-plugin.mjs';
 import { esmEntryAlias } from '../../build/esm-entry-alias.mjs';
@@ -29,11 +29,9 @@ function buildTarget(): string {
   return process.env['KIMI_CODE_BUILD_TARGET'] ?? `${process.platform}-${process.arch}`;
 }
 
-export default defineConfig({
-  entry: ['./src/main.ts'],
+const shared = {
   format: ['cjs'],
   outDir: 'dist-native/intermediates',
-  clean: true,
   dts: false,
   fixedExtension: true,
   hash: false,
@@ -63,11 +61,22 @@ export default defineConfig({
     neverBundle: [...optionalNativeDependencies],
     onlyBundle: false,
   },
-  outputOptions: {
-    codeSplitting: false,
-    entryFileNames: 'main.cjs',
-  },
   checks: {
     legacyCjs: false,
   },
-});
+} satisfies UserConfig;
+
+export default defineConfig([
+  {
+    ...shared,
+    entry: ['./src/main.ts'],
+    clean: true,
+    outputOptions: { codeSplitting: false, entryFileNames: 'main.cjs' },
+  },
+  {
+    ...shared,
+    entry: ['./src/early-input/native.ts'],
+    clean: false,
+    outputOptions: { codeSplitting: false, entryFileNames: 'early.cjs' },
+  },
+]);

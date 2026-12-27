@@ -3,6 +3,7 @@ import type { Component } from '@moonshot-ai/pi-tui';
 import type { GutterLayout, GutterRows } from '#/tui/components/chrome/gutter-container';
 import {
   firstContentLineIndex,
+  UserMessageComponent,
   userMessageLineHeights,
 } from '#/tui/components/messages/user-message';
 import { getTranscriptComponentEntry } from '#/tui/utils/transcript-component-metadata';
@@ -49,7 +50,8 @@ export class StickyUserMessageIndex {
     scrollTop: number,
     following: boolean,
   ): StickyUserMessageJudgment | null {
-    const rows = 'rowsOf' in layout ? layout : this.rowsOfRendered(layout);
+    const shown = 'rowsOf' in layout;
+    const rows = shown ? layout : this.rowsOfRendered(layout);
     if (this.children !== rows.children) this.updateAnchors(rows);
     const firstContentRow = (anchor: UserAnchor): number => {
       const { top, height } = rows.rowsOf(anchor.index);
@@ -84,20 +86,12 @@ export class StickyUserMessageIndex {
       measured.bullet !== anchor.bullet ||
       measured.width !== layoutWidth
     ) {
-      let lineRows = 0;
       measured = {
         component: anchor.component,
         text: anchor.text,
         bullet: anchor.bullet,
         width: layoutWidth,
-        lineEnds: userMessageLineHeights(
-          anchor.text.content,
-          layoutWidth,
-          anchor.bullet,
-        ).map((height) => {
-          lineRows += Math.max(1, height);
-          return lineRows;
-        }),
+        lineEnds: lineEndsOf(anchor, layoutWidth, shown),
         summaryLineCount: 0,
         summary: '',
       };
@@ -164,4 +158,15 @@ export class StickyUserMessageIndex {
       this.anchors.push({ component, index, text, bullet: entry.bullet });
     }
   }
+}
+
+function lineEndsOf(anchor: UserAnchor, width: number, shown: boolean): number[] {
+  const { component, text, bullet } = anchor;
+  const ends = shown && component instanceof UserMessageComponent ? component.lineRowEnds() : undefined;
+  if (ends !== undefined) return ends;
+  let rows = 0;
+  return userMessageLineHeights(text.content, width, bullet).map((height) => {
+    rows += Math.max(1, height);
+    return rows;
+  });
 }

@@ -9,6 +9,8 @@ export interface KimiCodeClientConfigOptions<T> {
   readonly schema: z.ZodType<T>;
   /** Checked after config is ready; when it returns false nothing is fetched or served. */
   readonly enabled?: () => boolean;
+  /** When `'business'`, fetches only while the active Kimi Code workspace is a business workspace. */
+  readonly workspace?: 'business';
 }
 
 export interface KimiCodeClientConfig<T> extends IDisposable {

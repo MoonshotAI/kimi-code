@@ -45,6 +45,7 @@ export interface PromptRecord {
   entry?: UserMessage;
   failedEntry?: UserMessage;
   launchedTurnId?: number;
+  appended?: boolean;
 }
 
 interface PromptTerminal {
@@ -159,6 +160,13 @@ export class AgentPromptProjection {
     return this.active?.prompt;
   }
 
+  unappendedUserPrompt(turnId: number): string | undefined {
+    const prompt = this.active?.prompt ?? this.pendingTurns.get(turnId)?.prompt;
+    const record = prompt === undefined ? undefined : this.records.get(prompt.id);
+    if (record === undefined || record.appended === true || record.entry?.attributes?.origin?.kind !== 'user') return undefined;
+    return record.id;
+  }
+
   hasPendingTurns(): boolean {
     return this.pendingTurns.size > 0;
   }
@@ -268,6 +276,7 @@ export class AgentPromptProjection {
     if (event.source !== 'normal' && event.source !== 'notify') return;
     const entry = event.message as UserMessage;
     const record = this.ensure(entry, false);
+    record.appended = true;
     if (event.source !== 'notify' || activeTurnId === undefined) return;
     if (event.promptId !== undefined && this.active !== undefined) this.active.steeredPromptIds.add(event.promptId);
     this.launched(record, activeTurnId);

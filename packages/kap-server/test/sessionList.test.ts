@@ -679,6 +679,29 @@ describe('server /api/v1/sessions list', () => {
     expect(body.code).toBe(40922);
   });
 
+  it('answers a page after a deleted session with an empty page', async () => {
+    expect(await getData('?after_id=session_gone')).toMatchObject({ items: [], has_more: false });
+    expect(await getData('?before_id=session_gone')).toMatchObject({ items: [], has_more: false });
+  });
+
+  it('asks for a restart when a page_token has the wrong shape', async () => {
+    const { f } = JSON.parse(Buffer.from((await getData('?page_size=2')).next_page_token!, 'base64url').toString('utf8')) as { f: string };
+    for (const token of [{ v: 1, f }, { v: 1, f, k: ['1', 's1'] }, { v: 1, f, k: [1] }, { v: 0, f, k: [1, 's1'] }]) {
+      const encoded = Buffer.from(JSON.stringify(token)).toString('base64url');
+      expect(await getError(`?page_size=2&page_token=${encoded}`)).toMatchObject({
+        code: 40922,
+        msg: 'page_token is malformed or from an incompatible version; discard it and restart from the first page',
+      });
+    }
+  });
+
+  it('refuses to list only archived sessions and all sessions at once', async () => {
+    expect(await getError('?archived_only=true&include_archive=true')).toMatchObject({
+      code: 40001,
+      msg: expect.stringContaining('archived_only and include_archive are mutually exclusive'),
+    });
+  });
+
   it('rejects an unknown include domain (40001)', async () => {
     const body = await getError('?include=git,metrics');
     expect(body.code).toBe(40001);

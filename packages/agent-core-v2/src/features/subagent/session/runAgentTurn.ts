@@ -3,7 +3,7 @@ import { APIProviderRateLimitError, isProviderRateLimitError } from '#/features/
 import { userCancellationReason } from '#/_base/utils/abort';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
-import { codePointBoundaryStart } from '#/_base/text/code-points';
+import { codePointBoundaryStart } from '@moonshot-ai/core/utils/code-points';
 import { IEventBus } from '#/app/event/eventBus';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentTaskService } from '#/features/task/agent/task';

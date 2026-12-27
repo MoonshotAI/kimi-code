@@ -409,6 +409,27 @@ describe('classifyKimiQuotaError', () => {
     expect(kimiAnthropicProtocol.decodeError(RawAnthropicSDKAPIError.generate(403, { type: 'error', error }, undefined, new Headers()))).toMatchObject({ kind: 'quota_exhausted', statusCode: 403 });
   });
 
+  it('as a Kimi user, I want a 401 for a conversation too long for the model reported as context overflow, not as a login failure', () => {
+    const message = 'k3-256k supports only 256K context.';
+    const expected = { kind: 'context_overflow', message, statusCode: 401 };
+    const error = { type: 'invalid_request_error', message };
+    expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(401, { error }, undefined, new Headers()))).toMatchObject(expected);
+    expect(kimiAnthropicProtocol.decodeError(RawAnthropicSDKAPIError.generate(401, { type: 'error', error }, undefined, new Headers()))).toMatchObject(expected);
+  });
+
+  it.each([
+    'Invalid Authentication',
+    'The API Key appears to be invalid or may have expired.',
+    'Your current plan supports only 256K context. Upgrade to use 1M context.',
+    'This key supports only organization context.',
+    'k3-256k supports only 256K context. Upgrade your plan to use 1M context.',
+    '',
+  ])('as a Kimi user, I want every other 401 to stay a login failure: %s', (message) => {
+    const error = { type: 'invalid_authentication_error', message };
+    expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(401, { error }, undefined, new Headers()))).toMatchObject({ kind: 'auth' });
+    expect(kimiAnthropicProtocol.decodeError(RawAnthropicSDKAPIError.generate(401, { type: 'error', error }, undefined, new Headers()))).toMatchObject({ kind: 'auth' });
+  });
+
   it('as a Kimi user, I want a rejected key to stay a login failure even when it mentions the usage limit', () => {
     const error = { type: 'invalid_authentication_error', message: "You've reached your 5-hour usage limit." };
     expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(401, { error }, undefined, new Headers()))).toMatchObject({ kind: 'auth' });
@@ -539,6 +560,23 @@ describe('Anthropic error decoding', () => {
   });
 });
 
+describe('OpenAI-compatible errors sent as plain text', () => {
+  it.each([
+    { status: 502, text: 'cannot reach the cloud service', kind: 'status', retryable: true },
+    { status: 403, text: 'cloud is disabled', kind: 'auth', retryable: false },
+    { status: 429, text: 'too many requests', kind: 'rate_limit', retryable: true },
+    { status: 400, text: 'maximum context length exceeded', kind: 'context_overflow', retryable: false },
+  ])('shows the text of a $status answer and classifies it: $text', ({ status, text, kind, retryable }) => {
+    const raw = RawOpenAISDKAPIError.generate(status, { error: text }, undefined, new Headers());
+    expect(decodeOpenAIError(raw)).toMatchObject({ kind, message: text, statusCode: status, retryable });
+  });
+
+  it('shows the text of an error sent inside a stream', () => {
+    const raw = new RawOpenAISDKAPIError(undefined, 'the model failed to generate a response' as unknown as object, undefined, new Headers());
+    expect(decodeOpenAIError(raw, 'stream')).toMatchObject({ kind: 'status', message: 'the model failed to generate a response' });
+  });
+});
+
 const HTML_HEADERS = { 'content-type': 'text/html' };
 
 function htmlPage(title: string): string {
@@ -625,6 +663,46 @@ describe('Google error decoding', () => {
       message: 'backend google business 503',
       statusCode: 503,
     });
+  });
+});
+
+describe('Google errors without a usable HTTP answer', () => {
+  const answered = (code: number, status: string, message: string) => new RawGoogleGenAISDKApiError({
+    status: code,
+    message: `got status: ${status}. ${JSON.stringify({ error: { code, message, status } })}`,
+  });
+
+  it.each([
+    { raw: answered(503, 'OVERLOADED', 'The model is overloaded.'), kind: 'overloaded', message: 'The model is overloaded.', retryable: true, statusCode: 503 },
+    { raw: answered(529, 'UNAVAILABLE', 'Busy.'), kind: 'overloaded', message: 'Busy.', retryable: true, statusCode: 529 },
+    { raw: new Error('The read operation timed out'), kind: 'timeout', message: 'The read operation timed out', retryable: true },
+    { raw: new Error('Deadline exceeded'), kind: 'timeout', message: 'Deadline exceeded', retryable: true },
+    { raw: new TypeError('fetch failed'), kind: 'connection', message: 'fetch failed', retryable: true },
+    {
+      raw: new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND gemini.example'), { code: 'ENOTFOUND' }) }),
+      kind: 'connection',
+      message: 'fetch failed',
+      retryable: false,
+    },
+    { raw: Object.assign(new Error('Permission denied'), { code: 403 }), kind: 'auth', message: 'Permission denied', retryable: false, statusCode: 403 },
+    { raw: Object.assign(new Error('Try later'), { code: 503 }), kind: 'status', message: 'Try later', retryable: true, statusCode: 503 },
+    { raw: new Error('Unexpected end of JSON input'), kind: 'provider', message: 'GoogleGenAI error: Unexpected end of JSON input', retryable: true },
+    { raw: 'aborted', kind: 'unknown', message: 'GoogleGenAI error: aborted', retryable: false },
+  ])('tells a user of Gemini what failed and whether trying again can help: $message ($kind)', ({ raw, ...expected }) => {
+    expect(convertGoogleGenAIError(raw)).toMatchObject(expected);
+  });
+
+  it.each([
+    { code: 401, message: 'API key not valid.', kind: 'auth', retryable: false },
+    { code: 403, message: 'Permission denied.', kind: 'auth', retryable: false },
+    { code: 400, message: 'maximum context length exceeded', kind: 'context_overflow', retryable: false },
+    { code: 400, message: 'text content is empty', kind: 'request_structure', retryable: false },
+    { code: 500, message: 'the engine is currently overloaded', kind: 'overloaded', retryable: true },
+  ])('recovers from an error in the middle of a Gemini answer as from the same error before it: $message', ({ code, message, kind, retryable }) => {
+    const converted = convertGoogleGenAIError(answered(code, 'ERROR', message), 'stream');
+    expect(converted).toMatchObject({ kind, message, retryable });
+    expect(converted).not.toHaveProperty('statusCode');
+    expect(convertGoogleGenAIError(Object.assign(new Error(message), { code }), 'stream')).toMatchObject({ kind, message, retryable });
   });
 });
 

@@ -1436,6 +1436,37 @@ describe('Agent context', () => {
   });
 
   describe('legacy compaction layout', () => {
+    const recordOf = (fields: Record<string, unknown>) => ({ type: 'context.apply_compaction', agentId: 'main', ...fields });
+    const summaryMessage = {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'what happened ' }, { type: 'think', think: 'private' }, { type: 'text', text: 'so far' }],
+      toolCalls: [],
+      origin: { kind: 'compaction_summary' },
+    };
+
+    it.each([
+      { saved: 'a plain summary', fields: { summary: 'so far', compactedCount: 1 }, first: 'so far' },
+      { saved: 'the number of compacted messages as count', fields: { summary: 'so far', count: 1 }, first: 'so far' },
+      { saved: 'the summary as contextSummary', fields: { contextSummary: 'so far', compactedCount: 1 }, first: 'so far' },
+      { saved: 'the summary as a message', fields: { summary: summaryMessage, compactedCount: 1 }, first: 'what happened so far' },
+    ])('opens a session whose compaction was saved with $saved', ({ fields, first }) => {
+      const replayed = applyContextCompactionRecord([userMessage('old'), userMessage('tail')], recordOf(fields));
+
+      expect(replayed).toHaveLength(2);
+      expect(textOf(replayed[0]!)).toContain(first);
+      expect(replayed[0]?.origin?.kind).toBe('compaction_summary');
+      expect(textOf(replayed[1]!)).toBe('tail');
+    });
+
+    it.each([
+      { missing: 'compactedCount', fields: { summary: 'so far' } },
+      { missing: 'summary', fields: { compactedCount: 1 } },
+      { missing: 'summary', fields: { compactedCount: 1, summary: { text: 'so far' } } },
+    ])('names what is missing in a damaged compaction record: $fields', ({ missing, fields }) => {
+      expect(() => applyContextCompactionRecord([userMessage('old')], recordOf(fields)))
+        .toThrow(`Invalid context.apply_compaction record: missing ${missing}`);
+    });
+
     it('keeps the verbatim summary followed by the uncompacted tail', () => {
       const history = [userMessage('old'), userMessage('tail')];
       const legacySummary: ContextMessage = {

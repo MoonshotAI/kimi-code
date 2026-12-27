@@ -2,15 +2,17 @@ import {
 	Box,
 	type BoxStyle,
 	dispatchEvent,
+	findInitialFocus,
+	hideFromTopLayer,
 	hooksSymbol,
-	hostOf,
 	invalidateLayout,
 	layoutSymbol,
 	type Rect,
 	rendered,
 	rootOf,
+	showInTopLayer,
 	type TopLayerHooks,
-	topLayerOf,
+	topModalOf,
 } from "./element.ts";
 import { type ElementEventMap, type ListenerOptions, type TuiCancelEvent, TuiEvent } from "./events.ts";
 import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
@@ -19,7 +21,7 @@ import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.
 export type DialogStyle = Omit<BoxStyle, "position" | "top" | "right" | "bottom" | "left">;
 
 export interface DialogEventMap<TSelf = Dialog> extends ElementEventMap<TSelf> {
-	/** Sent when a click on the backdrop is about to close the dialog; preventDefault() keeps it open. Does not bubble. */
+	/** Sent when Escape or a click on the backdrop is about to close the dialog; preventDefault() keeps it open. Does not bubble. */
 	cancel: TuiCancelEvent<TSelf>;
 	/** Sent after the dialog closed, whatever closed it except leaving its document. Does not bubble. */
 	close: TuiEvent<TSelf, TSelf>;
@@ -38,13 +40,17 @@ const SCREEN_GAP_ROWS = 1;
  * 2 columns at each side and a row above and below.
  *
  * While it is open, the rest of the document and what the top layer shows under it are inert. Pointer events outside
- * the dialog go to the dialog itself, as a browser sends events on a dialog's backdrop, and the host's components get
+ * the dialog go to the dialog itself, as a browser sends events on a dialog's backdrop, which takes the pointer as the
+ * dialog does: outside a dialog set to pointerEvents "none", and over what in it does not take the pointer, they go to
+ * the document's root, as a browser sends them to the root element over inert content. The host's components get
  * none. The wheel there scrolls nothing. Once the terminal reported its background, a backdrop fades what is under
  * the dialog toward it, and images under it do not show. Its own text can be selected as the page's: a press in it with
- * the main button that no pointerdown listener cancelled starts a selection, which stays in the dialog.
+ * the main button that no pointerdown listener cancelled starts a selection, which stays in the dialog, and which a drag
+ * leaves as it is while the pointer goes to the document's root.
  *
- * The document has no keyboard events yet, so the dialog does not take the keyboard: whoever shows it handles the keys,
- * such as Escape to close it.
+ * showModal() focuses the first visible focusable descendant with autoFocus, or the first focusable descendant, or the
+ * dialog itself, and close() restores the focus that was active before showModal(). So does taking the open dialog out
+ * of its document, where a browser leaves nothing focused.
  */
 export class Dialog extends Box {
 	declare readonly style: DialogStyle;
@@ -56,7 +62,8 @@ export class Dialog extends Box {
 	};
 	/**
 	 * Whether a click on the backdrop closes the dialog, after a cancel event nobody cancelled: a press and a release
-	 * both outside it, as a browser's closedby="any" does. A drag from inside the dialog that ends outside it does not.
+	 * both outside it, or over what in it does not take the pointer, as a browser's closedby="any" does. A drag from
+	 * inside the dialog that ends outside it does not.
 	 */
 	closeOnOutsideClick = false;
 	private shown = false;
@@ -64,6 +71,7 @@ export class Dialog extends Box {
 	constructor() {
 		super();
 		this[layoutSymbol].topLayer = true;
+		this[layoutSymbol].focusable = true;
 	}
 
 	get open(): boolean {
@@ -79,17 +87,19 @@ export class Dialog extends Box {
 		const root = rootOf(this);
 		if (!root[layoutSymbol].extras?.host) throw new Error("A Dialog has to be in a document to be shown");
 		this.shown = true;
-		topLayerOf(root).push(this);
+		showInTopLayer(this);
+		(findInitialFocus(this, false) ?? this).focus();
 		invalidateLayout(this)?.requestRender();
 	}
 
-	/** Closes the dialog and sends close. Closing a closed dialog does nothing. */
+	/** Closes the dialog, restores prior focus when focus was in it, and sends close. */
 	close(): void {
 		if (!this.shown) return;
-		const stack = topLayerOf(rootOf(this));
-		stack.splice(stack.indexOf(this), 1);
-		hostOf(this)?.requestRender();
-		this.leaveTopLayer();
+		const root = rootOf(this);
+		const active = root[layoutSymbol].extras?.activeElement ?? null;
+		const wasTopModal = topModalOf(root) === this;
+		const hadFocus = this.contains(active) || (active === null && wasTopModal);
+		hideFromTopLayer(this, hadFocus);
 		dispatchEvent(this, new TuiEvent("close"), false);
 	}
 

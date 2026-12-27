@@ -79,7 +79,7 @@ vi.mock('../../../src/main/app/ui-state', async (importOriginal) => ({
 }));
 vi.mock('../../../src/main/app/protocol', () => ({
   registerAppSchemes: vi.fn(),
-  registerRendererProtocol: vi.fn(),
+  serveFirstPageFromDisk: vi.fn(),
 }));
 vi.mock('../../../src/main/server/connect', () => ({
   connect: mocks.connect,
@@ -441,6 +441,15 @@ describe('app second-instance routing', () => {
     );
   });
 
+  it('ends the engine child processes when the app exits without the quit sequence', () => {
+    main();
+
+    mocks.listeners.get('quit')!({}, 0);
+
+    expect(mocks.killServerChildProcessesSync).toHaveBeenCalledOnce();
+    expect(mocks.closeServerHandle).toHaveBeenCalledTimes(0);
+  });
+
   it('holds quit until the embedded server has closed', async () => {
     let closed = (): void => {};
     mocks.closeServerHandle.mockImplementation(() => new Promise<void>((resolve) => {
@@ -788,6 +797,7 @@ describe('app startup telemetry', () => {
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_timing', {
       phase: 'main_ready',
       duration_ms: expect.any(Number),
+      engine_process: 'inline',
     });
   });
 

@@ -144,6 +144,8 @@ it('resolveFileMenuPath expands only a bare home tilde with a known home', () =>
   expect(resolveFileMenuPath('~other/notes.md', '/repo', '/Users/test')).toBe('/repo/~other/notes.md');
   expect(resolveFileMenuPath('~/notes.md', '/repo')).toBe('~/notes.md');
   expect(resolveFileMenuPath('~/notes.md', 'C:\\work', 'C:\\Users\\test')).toBe('C:\\Users\\test\\notes.md');
+  expect(resolveFileMenuPath('~\\notes.md', 'C:\\work', 'C:\\Users\\test')).toBe('C:\\Users\\test\\notes.md');
+  expect(resolveFileMenuPath('~\\notes.md', 'C:\\work')).toBe('~\\notes.md');
 });
 
 it('resolveFileMenuPath returns native Windows paths without changing POSIX paths', () => {
@@ -417,6 +419,21 @@ it('expands a tilde path before opening it with VS Code', async () => {
   await flush();
   expect(open).toHaveBeenCalledWith('vscode', { path: '/Users/test/agent-workspace/rules/common.md' });
   expect(openWithDefaultApp).not.toHaveBeenCalled();
+});
+
+it('copies the full path of a file written with a Windows home path', async () => {
+  workspaceLocation.getFsHome.mockResolvedValue({ home: 'C:\\Users\\test', recentRoots: [] });
+  mountHost();
+  const host = document.createElement('div');
+  host.innerHTML = '<button data-file-path="~\\rules\\common.md">common.md</button>';
+  document.body.append(host);
+
+  rightClickOn(host.querySelector('button')!, 'C:\\work');
+  await flush();
+  menuItem(menuEl()!, 'Copy path').click();
+  await flush();
+
+  expect(lib.copy).toHaveBeenCalledWith('C:\\Users\\test\\rules\\common.md');
 });
 
 it('queries the home directory on the visible workspace host', async () => {

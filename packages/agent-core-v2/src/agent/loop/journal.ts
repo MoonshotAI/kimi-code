@@ -516,7 +516,8 @@ export class LoopJournal implements IDisposable {
           messageId: assistant?.attributes?.messageId,
           providerFinishReason: assistant?.attributes?.finish?.finishReason ?? undefined,
           rawFinishReason: assistant?.attributes?.finish?.rawFinishReason ?? undefined,
-          provider: modelStep?.provider,
+          provider: modelStep?.providerName ?? modelStep?.provider,
+          protocol: modelStep?.provider,
           model: modelStep?.model,
           requestId: modelStep?.requestId,
         });

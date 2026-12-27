@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue';
 import { useKimiI18n } from '../../../i18n';
 import { copyTextToClipboard } from '../../../core/lib';
+import { registerToastSurface } from '../../composables/tooltipStack';
 import IconButton from './IconButton.vue';
 import Icon from './Icon.vue';
 import Spinner from './Spinner.vue';
@@ -63,6 +64,15 @@ function copyDetails(): void {
   }
   void copyText(lines.join('\n'));
 }
+
+let releaseToastSurface: (() => void) | undefined;
+onMounted(() => {
+  releaseToastSurface = registerToastSurface();
+});
+onBeforeUnmount(() => {
+  releaseToastSurface?.();
+  releaseToastSurface = undefined;
+});
 
 onUnmounted(() => {
   if (copiedTimer !== null) clearTimeout(copiedTimer);

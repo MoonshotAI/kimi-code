@@ -65,8 +65,42 @@ export default {
     retry: 'Retry',
     stillTitle: 'Session still in use',
     takeoverMessage:
-      'If another Kimi Code process is still running, taking over may mix up the history.',
+      "Ask the other instance to hand over the session. It will save its work and stop writing before handing over. If it's busy, you'll see why — the lock is never forced.",
     takeover: 'Take over',
+    takingOverHint: 'Once confirmed, the other instance will be asked to save and release the session (up to 12s).',
+    fallbackOwner: 'The other instance',
+    bgTitle: 'Stop background tasks and take over?',
+    bgMessage: '{owner} (PID {pid}) still has {count} background task(s) running.',
+    bgMore: '…and {count} more background task(s)',
+    bgTaskLine: '{tool} · {label} (running {duration})',
+    bgMessageAfter:
+      'Taking over stops these tasks first, then hands over once the other instance saves and releases the session. Handle them there first if you want to keep them.',
+    bgConfirm: 'Stop tasks and take over',
+    takenOverTitle: 'Session taken over',
+    takenOverMessage: 'This session was taken over by {owner} (PID {pid}). This window is now read-only.',
+    takenOverMessageGeneric: 'This session was taken over by another instance. This window is now read-only.',
+    readOnlyBadge: 'Read-only',
+    readOnlyBannerTakenOver: 'Taken over by {owner} (PID {pid}) · Read-only here, draft kept',
+    readOnlyBannerInUse: 'In use by {owner} (PID {pid}) · Read-only here, draft kept',
+    readOnlyBannerGeneric: 'Read-only window · Your draft is kept',
+    reloadAction: 'Reload',
+    takeBackAction: 'Take over here',
+    reasons: {
+      title: "Takeover didn't complete",
+      flushFailedTitle: 'Takeover cancelled to protect data',
+      timeoutTitle: 'Takeover request timed out',
+      busy: '{owner} is running a turn right now. Try again once it finishes.',
+      compacting: '{owner} is compacting context right now. Try again once it finishes.',
+      awaiting_interaction:
+        '{owner} is waiting for approval or an answer. Resolve it there first, then try again.',
+      background_tasks: '{owner} still has {count} background task(s) running. Takeover was not completed.',
+      flush_failed:
+        "The other instance couldn't save the session to disk. Takeover was cancelled to protect your data — try again shortly.",
+      quiescence_timeout:
+        "The other instance couldn't stop its current work in time. Takeover was not started — try again shortly.",
+      timeout:
+        "{owner} didn't respond to the takeover request (it may be busy or stuck). Not forced — try again later.",
+    },
   },
   sessionStale: {
     title: 'Session updated',

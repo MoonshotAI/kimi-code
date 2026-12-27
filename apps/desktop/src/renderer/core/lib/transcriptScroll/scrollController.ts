@@ -187,6 +187,7 @@ function easeOutCubic(progress: number): number {
 
 type Target = { kind: 'row'; key: string } | { kind: AuxKind };
 type Animation = { frame: number; apply: () => void };
+type SlideOrigin = { el: HTMLElement; top: number };
 
 export function createScrollController(adapter: ScrollAdapter, overrides: Partial<ScrollOptions> = {}): ScrollController {
   const options: ScrollOptions = { ...defaultOptions(), ...overrides };
@@ -223,16 +224,46 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   const mutations = options.createMutationObserver(onMutation);
   mutations.observe(scroller, { subtree: true, childList: true, characterData: true, attributes: true });
 
+  let tickCacheActive = false;
+  let cachedViewTop: number | null = null;
+  let cachedClientHeight: number | null = null;
+  let cachedMaxTop: number | null = null;
+  let cachedScrollTop: number | null = null;
+
+  function clearTickCache(): void {
+    tickCacheActive = false;
+    cachedViewTop = null;
+    cachedClientHeight = null;
+    cachedMaxTop = null;
+    cachedScrollTop = null;
+  }
+
+  function readScrollTop(): number {
+    if (!tickCacheActive) return scroller.scrollTop;
+    if (cachedScrollTop === null) cachedScrollTop = scroller.scrollTop;
+    return cachedScrollTop;
+  }
+
+  function readClientHeight(): number {
+    if (!tickCacheActive) return scroller.clientHeight;
+    if (cachedClientHeight === null) cachedClientHeight = scroller.clientHeight;
+    return cachedClientHeight;
+  }
+
   function viewTop(): number {
-    return scroller.getBoundingClientRect().top;
+    if (!tickCacheActive) return scroller.getBoundingClientRect().top;
+    if (cachedViewTop === null) cachedViewTop = scroller.getBoundingClientRect().top;
+    return cachedViewTop;
   }
 
   function maxTop(): number {
-    return Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (!tickCacheActive) return Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (cachedMaxTop === null) cachedMaxTop = Math.max(0, scroller.scrollHeight - readClientHeight());
+    return cachedMaxTop;
   }
 
   function docTop(el: Element): number {
-    return scroller.scrollTop + el.getBoundingClientRect().top - viewTop();
+    return readScrollTop() + el.getBoundingClientRect().top - viewTop();
   }
 
   function anchoredAt(anchor: AnchorPath, offset: number, rowOffset?: number): ScrollMode {
@@ -263,8 +294,9 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   }
 
   function updateIndicators(): void {
-    state.showJump = nextJumpPillVisible(state.showJump, maxTop() - scroller.scrollTop, scroller.clientHeight);
-    const middle = adapter.pickAnchor(viewTop() + scroller.clientHeight / 2, { rowOnly: true });
+    const clientHeight = readClientHeight();
+    state.showJump = nextJumpPillVisible(state.showJump, maxTop() - readScrollTop(), clientHeight);
+    const middle = adapter.pickAnchor(viewTop() + clientHeight / 2, { rowOnly: true });
     state.activeRowKey = middle?.path.row ?? null;
   }
 
@@ -296,16 +328,18 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
 
   function write(top: number, reason: ScrollWriteReason): void {
     const next = Math.min(Math.max(0, top), maxTop());
-    if (Math.abs(next - scroller.scrollTop) <= 0.5) return;
+    const currentTop = readScrollTop();
+    if (Math.abs(next - currentTop) <= 0.5) return;
     scroller.scrollTop = next;
     expectedTop = scroller.scrollTop;
+    if (tickCacheActive) cachedScrollTop = expectedTop;
     scrollInput = false;
     options.onWrite?.(expectedTop, reason);
   }
 
   function alignOffset(height: number, align: ScrollAlign): number {
     if (align === 'start') return 0;
-    const viewport = scroller.clientHeight;
+    const viewport = readClientHeight();
     return height >= viewport ? 0 : (viewport - height) / 2;
   }
 
@@ -333,15 +367,12 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     return rowTop - alignOffset(index === undefined ? 0 : model.height(index), mode.align) + shift;
   }
 
-  function solve(): number | null {
-    const mode = state.mode;
-    if (mode.kind === 'follow') return maxTop();
-    if (mode.kind === 'navigating') return navigationTarget(mode, true);
+  function solveAnchored(mode: Extract<ScrollMode, { kind: 'anchored' }>, resolvedEl?: HTMLElement | null): number | null {
     if (held) {
       if (held.el.isConnected && scroller.contains(held.el)) return docTop(held.el) - held.offset;
       held = null;
     }
-    const el = adapter.resolveAnchor(mode.anchor);
+    const el = resolvedEl !== undefined ? resolvedEl : adapter.resolveAnchor(mode.anchor);
     if (el) {
       if (mode.rowOffset === undefined || (mode.anchor.block === undefined && mode.anchor.child === undefined)) return docTop(el) - mode.offset;
       const row = el.closest<HTMLElement>(`[${ROW_KEY_ATTRIBUTE}]`) ?? el;
@@ -354,10 +385,17 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     return rowTop === null ? null : rowTop - (mode.rowOffset ?? mode.offset);
   }
 
+  function solve(): number | null {
+    const mode = state.mode;
+    if (mode.kind === 'follow') return maxTop();
+    if (mode.kind === 'navigating') return navigationTarget(mode, true);
+    return solveAnchored(mode);
+  }
+
   function correct(reason: ScrollWriteReason): void {
     if (disposed) return;
     if (isUnexpectedScroll(scroller.scrollTop, expectedTop) && !adoptClamp()) handleScroll(true);
-    const slide = appendedSlideStart();
+    const slide = appendedSlideOrigin();
     if (slide !== null) {
       slideToBottom(slide);
     } else if (animation && !dragging && !touching) {
@@ -387,20 +425,34 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     tail = null;
   }
 
-  function appendedSlideStart(): number | null {
+  function slideStart({ el, top }: SlideOrigin): number {
+    return docTop(el) - top;
+  }
+
+  function appendedSlideOrigin(): SlideOrigin | null {
     if (options.now() > slideArmedUntil || !tail?.following || state.mode.kind !== 'follow' || dragging || touching || restoring) return null;
     if (options.animationMs <= 0 || options.reducedMotion()) return null;
     const last = model.keyAt(model.length - 1);
     if (last === undefined || last === tail.key || model.indexOf(tail.key) === undefined) return null;
     const el = rows.get(tail.key);
     if (!el?.isConnected) return null;
-    const start = scroller.scrollTop + el.getBoundingClientRect().top - viewTop() - tail.top;
-    return maxTop() - start > 0.5 ? start : null;
+    const origin = { el, top: tail.top };
+    return maxTop() - slideStart(origin) > 0.5 ? origin : null;
   }
 
-  function slideToBottom(start: number): void {
+  function slideToBottom(origin: SlideOrigin): void {
     slideArmedUntil = 0;
-    animate(() => (state.mode.kind === 'follow' ? maxTop() : null), () => {}, start);
+    let start = slideStart(origin);
+    let slid = 0;
+    animate(
+      () => (state.mode.kind === 'follow' ? maxTop() : null),
+      () => {},
+      (live, eased) => {
+        if (origin.el.isConnected) start = slideStart(origin);
+        slid = Math.min(live - start, Math.max(slid, (live - start) * eased));
+        return start + slid;
+      },
+    );
     animation?.apply();
   }
 
@@ -426,8 +478,9 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   function pendingShift(): number {
     const mode = state.mode;
     if (dragging || touching || mode.kind !== 'anchored') return 0;
-    if (!held && !adapter.resolveAnchor(mode.anchor)) return 0;
-    const target = solve();
+    const resolvedEl = held ? undefined : adapter.resolveAnchor(mode.anchor);
+    if (!held && !resolvedEl) return 0;
+    const target = solveAnchored(mode, resolvedEl);
     return target === null ? 0 : target - expectedTop;
   }
 
@@ -442,7 +495,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   }
 
   function onMutation(): void {
-    if (disposed) return;
+    if (disposed || state.mode.kind !== 'follow') return;
     if (mutatedFrame) options.cancelFrame(mutatedFrame);
     mutatedFrame = options.requestFrame(() => {
       mutatedFrame = options.requestFrame(() => {
@@ -452,7 +505,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   }
 
   function handleScroll(layout = false): void {
-    const top = scroller.scrollTop;
+    const top = readScrollTop();
     if (!isUnexpectedScroll(top, expectedTop) || adoptClamp()) return;
     if (touching) {
       touchScrolled = true;
@@ -478,7 +531,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     }
     held = null;
     if (Math.abs(shift) > 0.5) write(top + shift, 'resize');
-    const distance = maxTop() - scroller.scrollTop;
+    const distance = maxTop() - readScrollTop();
     if (state.mode.kind === 'follow') {
       if (direction < 0 || distance > options.followThreshold) anchorHere();
     } else if (direction > 0 && distance <= options.followThreshold) {
@@ -490,8 +543,13 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
 
   function onScroll(): void {
     if (disposed) return;
-    handleScroll();
-    updateIndicators();
+    tickCacheActive = true;
+    try {
+      handleScroll();
+      updateIndicators();
+    } finally {
+      clearTickCache();
+    }
     emit();
     noteTail();
   }
@@ -598,13 +656,14 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     correct('sync');
   }
 
-  function animate(target: () => number | null, done: () => void, from = scroller.scrollTop): void {
+  function animate(target: () => number | null, done: () => void, between?: (live: number, eased: number) => number): void {
     cancelAnimation();
     const initial = target();
-    const offset = initial === null ? 0 : from - initial;
+    const offset = initial === null ? 0 : scroller.scrollTop - initial;
+    const along = between ?? ((live: number, eased: number): number => live + offset * (1 - eased));
     const start = options.now();
     const progressAt = (): number => (options.animationMs > 0 ? Math.min(1, (options.now() - start) / options.animationMs) : 1);
-    const position = (live: number, progress: number): number => (progress >= 1 ? live : live + offset * (1 - easeOutCubic(progress)));
+    const position = (live: number, progress: number): number => (progress >= 1 ? live : along(live, easeOutCubic(progress)));
     const run: Animation = {
       frame: 0,
       apply: () => {
