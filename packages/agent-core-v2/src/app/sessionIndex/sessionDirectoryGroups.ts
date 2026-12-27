@@ -18,7 +18,7 @@ const WIN_GROUP_KEY = /^[A-Za-z]:\//;
 
 export function directoryOf(summary: SessionSummary): string {
   const cwd = summary.cwd === undefined ? '' : normalizeDir(summary.cwd);
-  return cwd.length > 0 ? cwd : summary.workspaceId;
+  return cwd.length > 0 ? cwd : summary.projectId;
 }
 
 export function directoryGroupKey(dir: string): string {
@@ -91,7 +91,7 @@ export function foldDirectoryGroups(
   const groups: {
     key: string;
     cwd?: string;
-    workspaceId: string;
+    projectId: string;
     total: number;
     items: SessionSummary[];
   }[] = [];
@@ -105,7 +105,7 @@ export function foldDirectoryGroups(
     groups.push({
       key: row.groupKey,
       cwd: row.value.cwd === undefined || row.value.cwd.length === 0 ? undefined : dir,
-      workspaceId: row.value.workspaceId,
+      projectId: row.value.projectId,
       total: row.groupTotal,
       items: [row.value],
     });

@@ -1,7 +1,7 @@
 import {
   createKimiDeviceId,
   KIMI_CODE_PROVIDER_NAME,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import {
   KimiAuthFacade,
   loadRuntimeConfigSafe,
@@ -17,6 +17,7 @@ import {
   flushTelemetry,
   initializeTelemetry,
   setTelemetryContext,
+  setTelemetryIdentity,
   track,
   withTelemetryContext,
 } from '@moonshot-ai/kimi-telemetry';
@@ -45,6 +46,7 @@ export interface InitializeCliTelemetryOptions {
   readonly uiMode: string;
   readonly model?: string;
   readonly sessionId?: string;
+  readonly resendSavedEventsAfter?: Promise<void>;
 }
 
 export function createCliTelemetryBootstrap(): CliTelemetryBootstrap {
@@ -69,12 +71,14 @@ export function initializeCliTelemetry(options: InitializeCliTelemetryOptions): 
     uiMode: options.uiMode,
     model: options.model ?? options.config.defaultModel,
     sessionId: options.sessionId,
+    resendSavedEventsAfter: options.resendSavedEventsAfter,
     region: resolution.region,
     regionSource: resolution.source,
     resolveRegion: () => currentKimiRegionResolution(),
     endpoint: () => currentKimiProfile().telemetryEndpoint,
     getAccessToken: async () =>
       (await options.harness.auth.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME)) ?? null,
+    getIdentity: () => options.harness.auth.resolveIdentity(KIMI_CODE_PROVIDER_NAME),
     onUnexpectedError: (error) => log.warn('telemetry property dropped', { error: String(error) }),
   });
   if (options.bootstrap.firstLaunch) {
@@ -112,6 +116,7 @@ export function initializeServerTelemetry(
     resolveRegion: () => currentKimiRegionResolution(),
     endpoint: () => freshKimiProfile().telemetryEndpoint,
     getAccessToken: async () => (await auth.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME)) ?? null,
+    getIdentity: () => auth.resolveIdentity(KIMI_CODE_PROVIDER_NAME),
     onUnexpectedError: (error) => log.warn('telemetry property dropped', { error: String(error) }),
   });
 
@@ -119,6 +124,7 @@ export function initializeServerTelemetry(
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    setIdentity: setTelemetryIdentity,
     flush: () => flushTelemetry(),
   };
 }

@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import { createI18n } from 'vue-i18n';
-import browser from '../../../../packages/app-i18n/src/locales/en/browser';
-import browserZh from '../../../../packages/app-i18n/src/locales/zh/browser';
+import browser from '../../src/renderer/i18n/locales/en/browser';
+import browserZh from '../../src/renderer/i18n/locales/zh/browser';
 import type { BrowserDataSnapshot, BrowserDownloadItem } from '../../src/shared/browser-data';
 
 const mocks = vi.hoisted(() => ({
@@ -32,8 +32,8 @@ vi.mock('../../src/renderer/lib/nativeBrowser', () => ({
   }),
 }));
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@moonshot-ai/app-core/lib')>(),
+vi.mock('../../src/renderer/core/lib', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/renderer/core/lib')>(),
   copyTextToClipboard: mocks.copy,
 }));
 
@@ -322,15 +322,15 @@ it('shows speed and time left while downloading and hides the time left when it 
   ]);
   await mount();
   const status = (filename: string) => row(filename).querySelector('small:last-of-type')!.textContent;
-  expect(status('run.zip')).toBe('1.2 MB/s - 7.1 MB of 71.2 MB, 53 secs left');
+  expect(status('run.zip')).toBe('1.2 MB/s - 7.1 MB of 71.2 MB, 53s left');
   expect(status('unsized.bin')).toBe('1.2 MB/s - 7.1 MB');
   expect(status('stalled.bin')).toBe('7.1 MB of 71.2 MB');
   mocks.push!([{ ...running, active: true, receivedBytes: 1_048_576, totalBytes: 1_048_576 * 181, speed: 1_048_576 }]);
   await nextTick();
-  expect(status('run.zip')).toBe('1.0 MB/s - 1.0 MB of 181 MB, 3 mins left');
+  expect(status('run.zip')).toBe('1.0 MB/s - 1.0 MB of 181 MB, 3m left');
   mocks.push!([{ ...running, active: true, receivedBytes: 1_288_490_189, totalBytes: 2_147_483_648, speed: 12_582_912 }]);
   await nextTick();
-  expect(status('run.zip')).toBe('12.0 MB/s - 1.2 GB of 2.0 GB, 1 min left');
+  expect(status('run.zip')).toBe('12.0 MB/s - 1.2 GB of 2.0 GB, 1m 8s left');
 });
 
 it('offers pause and cancel while downloading and sends them by id', async () => {

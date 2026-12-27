@@ -17,6 +17,7 @@ export function goalExitCode(status: string | undefined): number {
   switch (status) {
     case 'blocked':
       return GOAL_EXIT_CODES.blocked;
+    case 'active':
     case 'paused':
       return GOAL_EXIT_CODES.paused;
     default:

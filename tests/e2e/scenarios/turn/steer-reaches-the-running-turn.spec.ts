@@ -4,7 +4,7 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'steers a message into the running turn while the model writes and while a command runs',
-  { except: { acp: 'ACP has no way to send a message while a turn runs: the editor waits for the session/prompt answer before it sends the next one.' } },
+  {},
   async ({ product, model, workspace }) => {
     const draft = 'Draft the release notes.';
     const profile = 'Use the release profile.';

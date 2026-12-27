@@ -12,7 +12,7 @@ scenario(
       browse('page.elements.snapshot', browserTab),
       (request) => browse('page.element.click', browserElement(request, 'button', 'Share location')),
       (request) => held('location-asked', browse('page.elements.snapshot', browserTab(request))),
-      (request) => browse('page.element.hover', browserElement(request, 'button', 'Share screen')),
+      (request) => browse('page.element.hover', browserElement(request, 'button', 'Share screen'), 'WAITING_FOR_USER'),
       (request) => held('waiting-for-user', browse('page.elements.snapshot', browserTab(request))),
       say('You blocked the location request, so I cannot find the nearest store.'),
     );

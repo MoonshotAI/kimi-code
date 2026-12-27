@@ -10,7 +10,7 @@ export const ACP_MODES = [
   {
     id: 'plan',
     name: 'Plan',
-    description: 'Read-only planning; no tool execution.',
+    description: 'Write a plan first and carry it out after you approve it. Commands and MCP tools can still run while planning.',
   },
   {
     id: 'auto',

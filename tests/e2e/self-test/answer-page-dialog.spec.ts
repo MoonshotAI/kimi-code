@@ -29,7 +29,10 @@ selfTest('answerPageDialog', {
       config: BROWSER_PERMISSION,
       run: whileTheAgentWaits(async ({ product }) => {
         await product.answerPageDialog('Delete the draft?', 'OK');
-        await expect(product.answerPageDialog('Delete the draft?', 'OK')).rejects.toThrow('found no page dialog that says it');
+        await expect(product.answerPageDialog('Delete the draft?', 'OK')).rejects.toMatchObject({
+          message: expect.stringContaining('found no page dialog that says it'),
+          dialogs: [],
+        });
       }, 'Draft deleted'),
     },
     'presses Cancel and waits for the dialog to close': {
@@ -54,7 +57,10 @@ selfTest('answerPageDialog', {
       browserSite: true,
       config: BROWSER_PERMISSION,
       run: whileTheAgentWaits(async ({ product, site }) => {
-        await expect(product.answerPageDialog('Rename the draft?', 'OK')).rejects.toThrow('found no page dialog that says it');
+        await expect(product.answerPageDialog('Rename the draft?', 'OK')).rejects.toMatchObject({
+          message: expect.stringContaining('found no page dialog that says it'),
+          dialogs: [{ text: expect.stringContaining('Delete the draft?'), agent: true }],
+        });
         expect(site.decisions).toEqual([]);
         await product.answerPageDialog('Delete the draft?', 'OK');
       }, 'Draft deleted'),

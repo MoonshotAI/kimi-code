@@ -17,25 +17,26 @@ const ajvOptions = {
   },
 };
 
-let draft07Ajv: Ajv | undefined;
-let draft2019Ajv: Ajv2019 | undefined;
-let draft2020Ajv: Ajv2020 | undefined;
+type AjvClass = typeof Ajv | typeof Ajv2019 | typeof Ajv2020;
 
-function withFormats<T extends AnyAjv>(ajv: T): T {
+const schemaCheckers = new Map<AjvClass, AnyAjv>();
+
+function schemaCheckerFor(ajvClass: AjvClass): AnyAjv {
+  let checker = schemaCheckers.get(ajvClass);
+  if (checker === undefined) {
+    checker = new ajvClass(ajvOptions);
+    addFormats(checker);
+    schemaCheckers.set(ajvClass, checker);
+  }
+  return checker;
+}
+
+function compileAlone(schema: Record<string, unknown>): ToolArgsValidator {
+  const ajvClass = ajvClassFor(schema);
+  void schemaCheckerFor(ajvClass).validateSchema(schema, true);
+  const ajv = new ajvClass({ ...ajvOptions, validateSchema: false });
   addFormats(ajv);
-  return ajv;
-}
-
-function draft07(): Ajv {
-  return (draft07Ajv ??= withFormats(new Ajv(ajvOptions)));
-}
-
-function draft2019(): Ajv2019 {
-  return (draft2019Ajv ??= withFormats(new Ajv2019(ajvOptions)));
-}
-
-function draft2020(): Ajv2020 {
-  return (draft2020Ajv ??= withFormats(new Ajv2020(ajvOptions)));
+  return ajv.compile(schema) as ToolArgsValidator;
 }
 
 const DRAFT_2019_KEYWORDS = new Set([
@@ -51,16 +52,16 @@ const DRAFT_2019_KEYWORDS = new Set([
 
 const DRAFT_2020_KEYWORDS = new Set(['prefixItems', '$dynamicAnchor', '$dynamicRef']);
 
-function ajvFor(schema: Record<string, unknown>): AnyAjv {
+function ajvClassFor(schema: Record<string, unknown>): AjvClass {
   const $schema = schema['$schema'];
   if (typeof $schema === 'string') {
-    if ($schema.includes('2020-12')) return draft2020();
-    if ($schema.includes('2019-09')) return draft2019();
-    return draft07();
+    if ($schema.includes('2020-12')) return Ajv2020;
+    if ($schema.includes('2019-09')) return Ajv2019;
+    return Ajv;
   }
-  if (containsSchemaKeyword(schema, DRAFT_2020_KEYWORDS)) return draft2020();
-  if (containsSchemaKeyword(schema, DRAFT_2019_KEYWORDS)) return draft2019();
-  return draft07();
+  if (containsSchemaKeyword(schema, DRAFT_2020_KEYWORDS)) return Ajv2020;
+  if (containsSchemaKeyword(schema, DRAFT_2019_KEYWORDS)) return Ajv2019;
+  return Ajv;
 }
 
 function containsSchemaKeyword(value: unknown, keywords: ReadonlySet<string>): boolean {
@@ -82,6 +83,8 @@ export interface JsonArray extends Array<JsonType> {}
 export interface JsonObject extends Record<string, JsonType> {}
 
 export type ToolArgsValidator = ValidateFunction<JsonType>;
+
+const compiledValidators = new WeakMap<Record<string, unknown>, ToolArgsValidator>();
 
 export const TOOL_ARGUMENTS_EXCERPT_MAX_CHARS = 2000;
 
@@ -113,7 +116,11 @@ function formatValidationError(error: ErrorObject): string {
 }
 
 export function compileToolArgsValidator(schema: Record<string, unknown>): ToolArgsValidator {
-  return ajvFor(schema).compile(schema) as ToolArgsValidator;
+  const cached = compiledValidators.get(schema);
+  if (cached !== undefined) return cached;
+  const compiled = compileAlone(schema);
+  compiledValidators.set(schema, compiled);
+  return compiled;
 }
 
 export function validateToolArgs(validator: ToolArgsValidator, args: JsonType): string | null {

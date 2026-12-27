@@ -5,10 +5,12 @@ import { startKap, type KapHarness, type KapLaunchOptions, type KapRunningServer
 import { verifyKapInvariants } from '#/kap/invariants';
 import { verifyKapRestart } from '#/kap/restart-check';
 import { verifyKapSchemas } from '#/kap/schemas';
-import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
+import { createFakeModel, verifyModelOnce, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
 import { startKimiServices, type KimiServices, type KimiServicesOptions } from '#/services/kimi-services';
 
+export { verifyModelOnce } from '#/model/fake-model';
 export * from '#/vitest/preset';
+export * from '#/vitest/failures';
 export * from '#/vitest/timers';
 
 export type Use<T> = (value: T) => Promise<void>;
@@ -45,13 +47,18 @@ export interface KapFixtureOptions<O extends KapLaunchOptions, S extends KapRunn
   readonly createServerLogger?: (options: { level: 'info'; stream: { write(line: string): void } }) => O['logger'];
 }
 
-const verifiedModels = new WeakSet<FakeModel>();
 const kapDiagnostics = new WeakMap<FakeModel, () => string>();
 
-export function verifyModelOnce(model: FakeModel): void {
-  if (verifiedModels.has(model)) return;
-  verifiedModels.add(model);
-  model.verify();
+async function closeFixture(
+  context: TestContext & Partial<KapFixtures<KapRunningServer>>,
+  key: 'model' | 'kap',
+  fixture: FakeModel | KapHarness,
+): Promise<void> {
+  try {
+    await fixture.close();
+  } finally {
+    if (context[key] === fixture) delete context[key];
+  }
 }
 
 export function modelFixtures(options: FakeModelOptions = {}): ModelFixtureDefinitions {
@@ -66,7 +73,7 @@ export function modelFixtures(options: FakeModelOptions = {}): ModelFixtureDefin
         await use(model);
         verifyModelOnce(model);
       } finally {
-        await model.close();
+        await closeFixture(task.context, 'model', model);
       }
     },
   };
@@ -124,7 +131,7 @@ export function kapFixtures<O extends KapLaunchOptions, S extends KapRunningServ
         }
       } finally {
         modelBeforeShutdown = describeModel(model);
-        await kap.close();
+        await closeFixture(task.context, 'kap', kap);
       }
     },
   };

@@ -1,9 +1,10 @@
-import { TuiAltScreen, type Component, type Focusable } from '@moonshot-ai/pi-tui';
-import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-oauth';
+import { isViewportTUI, type Component, type Focusable } from '@moonshot-ai/pi-tui';
+import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-account';
 import type { ReverseRpcModalOwner } from '../reverse-rpc/modal-coordinator';
 
 import type { KimiHarness, Session, ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
+import type { StatusPart } from '#/tui/components/messages/status-message';
 import type { ColorToken, ThemeName } from '#/tui/theme';
 
 import { LLM_NOT_SET_MESSAGE } from '../constant/kimi-tui';
@@ -123,8 +124,8 @@ export interface SlashCommandHost {
   setAppState(patch: Partial<AppState>): void;
   resetLivePane(): void;
   showError(msg: string): void;
-  showStatus(msg: string, color?: ColorToken): void;
-  showNotice(title: string, detail?: string): void;
+  showStatus(msg: string | readonly StatusPart[], color?: ColorToken): void;
+  showNotice(title: string, detail?: string, detailHref?: string): void;
   appendTranscriptEntry(entry: TranscriptEntry): void;
   replaceTranscriptEntries?(entries: readonly TranscriptEntry[]): void;
   track(event: string, props?: Record<string, unknown>): void;
@@ -152,7 +153,6 @@ export interface SlashCommandHost {
   sendQueuedMessage(session: Session, item: QueuedMessage): void;
   drainQueueIfIdle(): void;
   completedCompactionSerial: number;
-  enqueueCompactCommand(args: string): boolean;
   enqueueModelSwitch(
     alias: string,
     thinking: ThinkingEffort,
@@ -282,16 +282,6 @@ async function executeSlashCommand(
       host.sendNormalUserInput(intent.input, undefined, delivery);
       return;
     case 'builtin':
-      if (intent.enqueue === true) {
-        if (!host.enqueueCompactCommand(intent.args)) {
-          host.track('input_command_invalid', { reason: 'duplicate-compact', command: intent.name });
-          host.showError('A /compact is already queued.');
-          host.restoreInputText(input);
-          return;
-        }
-        host.track('input_queue');
-        return;
-      }
       host.track('input_command', { command: intent.name });
       if (intent.name === 'new' && parsedCommand?.name === 'clear') {
         host.track('clear');
@@ -347,10 +337,7 @@ async function handleBuiltInSlashCommand(
       resolveSlashCommandAvailability(command, args) === 'idle-only'
     ) {
       if (name === 'compact' && busyReason === 'streaming' && !host.state.appState.isCompacting) {
-        if (!host.enqueueCompactCommand(args)) {
-          host.showError('A /compact is already queued.');
-          if (canRestoreSubmittedInput(host)) host.restoreInputText(input);
-        }
+        await handleCompactCommand(host, args);
         return;
       }
       host.showError(slashBusyMessage(name, busyReason));
@@ -366,7 +353,7 @@ async function handleBuiltInSlashCommand(
       host.showHelpPanel();
       return;
     case 'find': {
-      if (host.state.ui instanceof TuiAltScreen) {
+      if (isViewportTUI(host.state.ui)) {
         const query = args.trim();
         host.state.ui.openSearch(query.length > 0 ? query : undefined);
       }

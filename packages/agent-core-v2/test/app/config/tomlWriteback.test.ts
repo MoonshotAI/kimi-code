@@ -8,16 +8,18 @@ import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
-import { IMAGE_SECTION, type ImageConfig } from '#/agent/media/configSection';
+import { IMAGE_SECTION } from '#/agent/media/configSection';
+import type { ImageConfig } from '#/agent/media/imageConfig';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
-import { ConfigRegistry, ConfigService } from '#/app/config/configService';
+import { ConfigRegistry } from '#/app/config/configService';
 import { planConfigWriteback, type DomainUpdate } from '#/app/config/tomlWriteback';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
+import { registerTestConfigService } from './stubs';
 import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 
@@ -114,6 +116,60 @@ describe('planConfigWriteback', () => {
         '[providers.gamma]',
         'base_url = "https://gamma.example.com"',
         'api_key = "gamma-key"',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('replaces a scalar entry with an inline table in place and keeps sibling order and comments', () => {
+    const text = [
+      '[secondary_model.models]',
+      '"acme/fast"   =   "first" # keep',
+      '"acme/smart" = "second"',
+      '"acme/mid" = "third"',
+      '',
+    ].join('\n');
+    const next = {
+      'acme/fast': { description: 'first', effort: 'low' },
+      'acme/smart': 'second',
+      'acme/mid': 'third',
+    };
+    const result = edit(
+      text,
+      'secondary_model',
+      { models: { 'acme/fast': 'first', 'acme/smart': 'second', 'acme/mid': 'third' } },
+      { models: next },
+      { secondary_model: { models: next } },
+    );
+    expect(result).toBe(
+      [
+        '[secondary_model.models]',
+        '"acme/fast"   =   { description = "first", effort = "low" } # keep',
+        '"acme/smart" = "second"',
+        '"acme/mid" = "third"',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('adds a table-valued entry ahead of a plain entry in one edit without rewriting the file', () => {
+    const text = ['# keep', '[secondary_model.models]', '"acme/fast"   =   "first" # mine', ''].join(
+      '\n',
+    );
+    const next = {
+      models: { 'acme/fast': 'first', 'acme/smart': { effort: 'high' }, 'acme/mid': 'third' },
+    };
+    const result = edit(text, 'secondary_model', { models: { 'acme/fast': 'first' } }, next, {
+      secondary_model: next,
+    });
+    expect(result).toBe(
+      [
+        '# keep',
+        '[secondary_model.models]',
+        '"acme/fast"   =   "first" # mine',
+        '"acme/mid" = "third"',
+        '[secondary_model.models."acme/smart"]',
+        'effort = "high"',
         '',
       ].join('\n'),
     );
@@ -463,7 +519,7 @@ describe('ConfigService key-level writeback', () => {
     ix.stub(IFileSystemStorageService, storage);
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
-    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    registerTestConfigService(ix);
     const config = ix.get(IConfigService);
     await config.ready;
 

@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { parse } from 'yaml';
 
 const workflow = readFileSync(resolve('.github/workflows/desktop-build.yml'), 'utf8');
 const marker = '        run: |\n          set -euo pipefail\n          version="$CANARY_VERSION"';
@@ -142,4 +143,18 @@ void test('Desktop Canary publish does not create after a non-404 lookup failure
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.equal(state(f).createCalls, 0);
   assert.equal(state(f).uploadCalls, 0);
+});
+
+void test('desktop canary is never triggered by branch pushes and only publishes prereleases from main', () => {
+  const parsed = parse(workflow);
+  assert.equal(parsed.on.push, undefined);
+  assert.equal(parsed.jobs['branch-kind'], undefined);
+  assert.equal(parsed.jobs['nightly-guard'], undefined);
+  assert.equal(parsed.jobs['matrix-source'].needs, undefined);
+  assert.equal(
+    parsed.jobs['publish-canary'].if,
+    "inputs.canary && !inputs.preview && github.ref == 'refs/heads/main'",
+  );
+  assert.match(parsed['run-name'], /inputs\.canary/);
+  assert.doesNotMatch(parsed['run-name'], /schedule|release\//);
 });

@@ -2,6 +2,7 @@ import type {
   AssistantMessage,
   FinishInfo,
   FinishReason,
+  SettledAssistantMessage,
   StreamedMessagePart,
   ToolCall,
 } from '#/llm/message';
@@ -216,7 +217,11 @@ export interface LlmOutput {
 export type LlmErrorDiagnostics = Readonly<Record<string, unknown>>;
 
 export type LlmOutcome =
-  | ({ readonly type: 'done' } & LlmOutput)
+  | ({
+      readonly type: 'done';
+      readonly message: SettledAssistantMessage;
+      readonly usage: TokenUsage;
+    } & Omit<LlmOutput, 'message' | 'usage'>)
   | ({
       readonly type: 'failed';
       readonly error: LlmErrorMessage;

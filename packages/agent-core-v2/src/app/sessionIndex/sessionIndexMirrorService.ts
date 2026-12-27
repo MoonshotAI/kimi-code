@@ -1,6 +1,4 @@
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -79,6 +77,9 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
         this.overflowLogged = true;
         this.log.warn('session index mirror queue full; dropping summaries until it drains', {
           pending: this.pendingMap.size,
+        });
+        this.telemetry.track2('session_index_mirror_overflow', {
+          pending_count: this.pendingMap.size,
         });
       }
       return;
@@ -193,11 +194,3 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISessionIndexMirror,
-  SessionIndexMirror,
-  ScopeActivation.OnScopeCreated,
-  'sessionIndex',
-);

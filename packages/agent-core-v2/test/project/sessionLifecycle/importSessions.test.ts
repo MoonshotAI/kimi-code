@@ -8,7 +8,7 @@ import type { ServicesAccessor } from '#/_base/di/instantiation';
 import type { Scope } from '#/_base/di/scope';
 import { logSeed } from '#/_base/log/logConfig';
 import { drainLogCloses } from '#/_base/log/logService';
-import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { bootstrap } from '#/app/composition/bootstrap';
 import { IProjectService } from '#/app/project/project';
 import { ISessionIndex, ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
@@ -69,7 +69,7 @@ describe('importSessionsBatch', () => {
   async function readDiskMeta(sessionId: string): Promise<SessionMeta> {
     const summary = await accessor.get(ISessionIndex).get(sessionId);
     return JSON.parse(
-      await readFile(join(homeDir, 'sessions', summary!.workspaceId, sessionId, 'state.json'), 'utf8'),
+      await readFile(join(homeDir, 'sessions', summary!.projectId, sessionId, 'state.json'), 'utf8'),
     ) as SessionMeta;
   }
 
@@ -83,7 +83,10 @@ describe('importSessionsBatch', () => {
   it('imports a cold CLI session without materializing it, widening its project and preserving timestamps', async () => {
     const sessions = accessor.get(ISessionManager);
     await sessions.create({ workDir, sessionId: 'cli-cold', clientKind: 'cli' });
-    await getLiveSessionById(accessor, 'cli-cold')!.accessor.get(ISessionMetadata).applyPromptMetadata('fix the build', 'fix the build');
+    const coldMetadata = getLiveSessionById(accessor, 'cli-cold')!.accessor.get(ISessionMetadata);
+    await coldMetadata.ready;
+    coldMetadata.applyPromptMetadata('fix the build');
+    await drainSessionMetadataWrites();
     await sessions.close('cli-cold');
     await accessor.get(ISessionIndexMirror).drain();
     expect((await accessor.get(ISessionIndex).listByDirectory(importableQuery)).total).toBe(1);
@@ -102,7 +105,7 @@ describe('importSessionsBatch', () => {
     expect(after.updatedAt).toBe(before.updatedAt);
 
     const summary = await accessor.get(ISessionIndex).get('cli-cold');
-    const project = await accessor.get(IProjectService).get(summary!.workspaceId);
+    const project = await accessor.get(IProjectService).get(summary!.projectId);
     expect(project?.visibility).toEqual(['cli', 'desktop']);
     expect(summary?.visibility).toEqual(['cli', 'desktop']);
     expect((await accessor.get(ISessionIndex).listByDirectory(importableQuery)).total).toBe(0);

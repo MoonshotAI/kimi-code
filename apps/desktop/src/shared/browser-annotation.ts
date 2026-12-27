@@ -3,13 +3,15 @@ import { Type, type Static } from 'typebox';
 import { BrowserIdSchema } from './browser-schema';
 
 const ContextTargetId = Type.String({ pattern: '^[A-Za-z0-9_-]{1,128}$' });
-import type { BrowserCapture, BrowserCaptureRect } from '@moonshot-ai/app-core/browser-reference';
+import type { BrowserCapture, BrowserCaptureRect } from '../renderer/core/browserReference';
 
 const StyleValue = Type.String({ maxLength: 512 });
 export const BrowserAnnotationPickOptionsSchema = Type.Object({
   borderColor: StyleValue, ancestorColor: StyleValue, fillColor: StyleValue, borderRadius: StyleValue,
   transitionDuration: StyleValue, transitionTiming: StyleValue, labelColor: StyleValue, labelFont: StyleValue,
   labelFontSize: StyleValue, labelPadding: StyleValue, labelGap: StyleValue, labelMaxWidth: StyleValue, regionLabel: StyleValue,
+  hintLabel: Type.Optional(StyleValue),
+  modifierKey: Type.Optional(Type.Union([Type.Literal('Meta'), Type.Literal('Alt')])),
   contextTargetId: Type.Optional(ContextTargetId),
   ordinal: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000 })),
 });

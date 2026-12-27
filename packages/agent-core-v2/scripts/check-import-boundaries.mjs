@@ -24,6 +24,10 @@ const REMOTE_CLIENT_ROOT = join(SRC_ROOT, 'remote/client');
 
 const SELF_PACKAGE_PREFIX = '@moonshot-ai/agent-core-v2/';
 const KOSONG_PATH_RE = /(?:^|\/)kosong(?:\/|$)/;
+const RETIRED_TOOL_LAYER_PATH_RE =
+  /(?:^|\/)(?:tool\/executor(?:\/|$)|agent\/toolExecutor\/(?:legacyHooks|toolHooks)(?:\.ts)?$|tool\/executor\/legacy-adapter(?:\.ts)?$)/;
+const RETIRED_TOOL_CONTRACT_RE =
+  /\b(?:resolveExecution|LegacyExecutableToolAdapter|isLegacyExecutableTool|LegacyToolPreparation|LegacyDecisionContext|LegacyAfterContext|LegacyToolAgentContext|LegacyToolFields|toLegacyToolReturn|normalizeLegacyResult|legacyResultOf|legacyResultToToolResult|legacyDidExecuteContext|legacyRejectedResult|openFieldsFromLegacyResult|isLegacyToolPreparation|ExecutableToolSuccessResult|ExecutableToolErrorResult|ExecutableToolResult|ExecutableToolContext|RunnableToolExecution|RegisteredTool)\b/;
 const PIPELINE_DIR_RE = /\/llm\/builtin\/(?:protocol|provider)(?:\/|$)/;
 const PIPELINE_INTERNAL_MODULE_RE =
   /\/llm\/builtin\/protocol\/[^/]+\/(?:format|lower|patterns|reasoning-key)$/;
@@ -160,8 +164,21 @@ function resolveIntraV2(specifier, fromFile) {
 const IMPORT_RE =
   /(?:import|export)\s+(?:type\s+)?(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]|(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
 
+function retiredToolContractViolation(source, absFile) {
+  const match = RETIRED_TOOL_CONTRACT_RE.exec(source);
+  if (match === null) return undefined;
+  const line = source.slice(0, match.index).split('\n').length;
+  return {
+    file: absFile,
+    line,
+    message: `the legacy tool contract is deleted ('${match[0]}') — tools implement the native @moonshot-ai/core/tool contract (prepare/execute) and settle results through agent/toolExecutor/toolResult`,
+  };
+}
+
 export function checkSource(source, absFile) {
   const violations = [];
+  const retiredContract = retiredToolContractViolation(source, absFile);
+  if (retiredContract !== undefined) violations.push(retiredContract);
   const inSrc = !relative(SRC_ROOT, absFile).startsWith('..');
   const inHuman = isInside(HUMAN_ROOT, absFile);
   const inAdapter =
@@ -181,6 +198,15 @@ export function checkSource(source, absFile) {
         file: absFile,
         line,
         message: `the kosong kernel is deleted (${specifier}) — request/provider code lives in #human/llm, the v2 compatibility boundary is #/provider-catalog`,
+      });
+      continue;
+    }
+
+    if (RETIRED_TOOL_LAYER_PATH_RE.test(specifier)) {
+      violations.push({
+        file: absFile,
+        line,
+        message: `the legacy tool executor layer is deleted ('${specifier}') — import tool runtime primitives from @moonshot-ai/core/tool/* and agent result conversions from agent/toolExecutor/toolResult`,
       });
       continue;
     }

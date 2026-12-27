@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { GrepPrepared } from './grepTool';
 
 export const GrepInputSchema = z.object({
   pattern: z.string().describe('Regular expression to search for.'),
@@ -15,7 +16,7 @@ export const GrepInputSchema = z.object({
     .string()
     .optional()
     .describe(
-      "Optional glob filter for which files to search, e.g. `*.ts`. Matched against each file's full absolute path, so a path-anchored pattern like `src/**/*.ts` silently matches nothing — use a basename pattern (`*.ts`), or anchor with `**/` (`**/src/**/*.ts`). To scope the search to a directory, use `path` instead.",
+      "Optional glob filter for which files to search. `*.ts` matches at any depth; a pattern with a slash, such as `src/**/*.ts`, is relative to `path` (or to the current working directory when `path` is omitted). Start with `!` to exclude files.",
     ),
   type: z
     .string()
@@ -86,7 +87,7 @@ export const GrepInputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      'Also search files excluded by ignore files such as `.gitignore`, `.ignore`, and `.rgignore` (for example `node_modules` or build outputs). Sensitive files (such as `.env`) remain filtered out for safety. VCS metadata directories (`.git` and similar) are always skipped, even when this is true. Defaults to false.',
+      'Also search files excluded by ignore files such as `.gitignore`, `.ignore`, and `.rgignore` (for example `node_modules` or build outputs). Not needed for an ignored folder that `path` or the start of `glob` names. Sensitive files (such as `.env`) remain filtered out for safety. VCS metadata directories (`.git` and similar) are always skipped, even when this is true. Defaults to false.',
     ),
 });
 
@@ -103,5 +104,5 @@ export const GrepOutputSchema = z.object({
 export type GrepInput = z.infer<typeof GrepInputSchema>;
 export type GrepOutput = z.infer<typeof GrepOutputSchema>;
 
-export interface IGrepTool extends AgentTool<GrepInput> { readonly _serviceBrand: undefined }
+export interface IGrepTool extends NativeAgentTool<GrepInput, GrepPrepared> { readonly _serviceBrand: undefined }
 export const IGrepTool = createDecorator<IGrepTool>('grepTool');

@@ -361,8 +361,12 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       getManagedUserInfo: async () => ({ kind: 'error' as const, message: 'unused' }),
       listManagedWorkspaces: async () => ({ kind: 'error' as const, message: 'unused' }),
       switchManagedWorkspace: async () => ({ kind: 'error' as const, message: 'unused' }),
+      listQuotaResetCards: async () => ({ kind: 'error' as const, message: 'unused' }),
+      getQuotaResetCardEligibility: async () => ({ kind: 'error' as const, message: 'unused' }),
+      useQuotaResetCard: async () => ({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -441,6 +445,20 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
     const { body } = await postJson('/api/v1/providers/foo:bogus', {});
     expect(body.code).toBe(40001);
     expect(refreshProviderModels).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['/api/v1/models/turbo', 'unsupported action: turbo'],
+    ['/api/v1/models/turbo:', 'unsupported action: turbo:'],
+    ['/api/v1/models/turbo:archive', 'unsupported action: turbo:archive'],
+    ['/api/v1/providers:export', 'unsupported action: :export'],
+  ])('refuses POST %s and keeps the default model', async (path, reason) => {
+    await boot(CATALOG_TOML);
+
+    const { body } = await postJson(path, {});
+
+    expect(body).toMatchObject({ code: 40001, msg: reason, data: null });
+    expect((await getJson<{ default_model: string }>('/api/v1/config')).body.data.default_model).toBe('k2');
   });
 
   it('loads the [model_catalog] config section from TOML', async () => {

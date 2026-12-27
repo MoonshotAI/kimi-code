@@ -1,7 +1,7 @@
 import type { Stats } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import * as vscode from "vscode";
 
 import type { SessionRuntime } from "../runtime/session-runtime";
@@ -57,8 +57,14 @@ export async function runHostSlashCommand(
       skill.scopes === undefined &&
       (skill.type === undefined || skill.type === "prompt" || skill.type === "inline" || skill.type === "flow"));
     const skill = candidates.find((candidate) => candidate.name === skillName) ?? candidates[0];
-    const result = await runtime.runTurnAction(command.raw, () =>
-      runtime.session.activateSkill(skillName, command.args || undefined, { path: skill?.path }));
+    const result = await runtime.runTurnAction(command.raw, async () => {
+      await runtime.session.activateSkill(skillName, command.args || undefined, { path: skill?.path });
+    });
+    return result.status === "finished";
+  }
+
+  if (command.name === "init") {
+    const result = await runtime.runTurnAction(command.raw, () => runtime.session.init());
     return result.status === "finished";
   }
 
@@ -75,10 +81,6 @@ export async function runHostSlashCommand(
       }
     } else {
       switch (command.name) {
-        case "init":
-          await runtime.session.init();
-          emit("AGENTS.md has been generated.");
-          break;
         case "compact":
           await runtime.compactHostAction(actionId, command.args || undefined);
           emit("The context has been compacted.");
@@ -299,7 +301,7 @@ function defaultExportName(sessionId: string, now: Date): string {
 }
 
 function resolveUserPath(value: string, workDir: string): string {
-  const expanded = value === "~" ? homedir() : value.startsWith("~/") ? join(homedir(), value.slice(2)) : value;
+  const expanded = value === "~" ? homedir() : value.startsWith("~/") || (value.startsWith("~\\") && sep === "\\") ? join(homedir(), value.slice(2)) : value;
   return isAbsolute(expanded) ? expanded : resolve(workDir, expanded);
 }
 

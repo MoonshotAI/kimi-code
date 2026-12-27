@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { join } from 'pathe';
 import { normalize } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
@@ -22,13 +23,13 @@ import { ManagedPolicyService } from '#/app/managedPolicy/managedPolicyService';
 import { IManagedPolicyTrustChecker } from '#/app/managedPolicy/trust';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IEnvironmentService } from '#/app/environment/environment';
-import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
-import { IMcpManagementService } from '#/app/mcpManagement/mcpManagement';
-import { McpManagementService } from '#/app/mcpManagement/mcpManagementService';
-import { IMcpRegistryService } from '#/app/mcpRegistry/mcpRegistry';
-import { McpRegistryService } from '#/app/mcpRegistry/mcpRegistryService';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
+import { IMcpManagementService } from '#/features/mcp/app/mcpManagement/mcpManagement';
+import { McpManagementService } from '#/features/mcp/app/mcpManagement/mcpManagementService';
+import { IMcpRegistryService } from '#/features/mcp/app/mcpRegistry/mcpRegistry';
+import { McpRegistryService } from '#/features/mcp/app/mcpRegistry/mcpRegistryService';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
@@ -53,6 +54,9 @@ import { stubLog } from '../../_base/log/stubs';
 import { stubAgentIdentity } from '../agentIdentity/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { hostTrustChecker } from './stubs';
+import { waitForPrompt } from '../../agent/loop/stubs';
+
+useFileWatching();
 
 function writeTree(root: string, files: Readonly<Record<string, string>>): void {
   for (const [rel, content] of Object.entries(files)) {
@@ -142,7 +146,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           content: [{ type: 'text', text: 'inspect' }],
           attributes: { origin: { kind: 'user' } },
         });
-        await childLoop.waitPrompt(id, 'completed');
+        await waitForPrompt(childLoop, id, 'completed');
         const childRequest = model.requests('subagent')[0]!;
         expect(childRequest.view.system).toContain(MANAGED_INSTRUCTIONS_HEADER);
         expect(childRequest.view.system).toContain('Org baseline v1.');
@@ -171,7 +175,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
 
         writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
         await managed.reload();
-        model.expectCacheBreak('managed instructions updated');
+        model.expectCacheBreak('managed instructions updated', { at: 'header' });
 
         const resumed = createTestAgent(
           {

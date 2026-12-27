@@ -140,7 +140,7 @@ describe('openInApp', () => {
     const lstat = () => ({ isFile: () => true, isSymbolicLink: () => false });
     for (const ext of ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'DOCX']) {
       const path = ext === 'docx'
-        ? '/Users/moonshot/Downloads/kimi code desktop/自研代码变更说明-KimiCode-侧边栏和session首页.docx'
+        ? '/Users/example/Downloads/test documents/测试文档.docx'
         : `/work/docs/report.${ext}`;
       expect(await openInApp('system', path, { platform: 'darwin', shell, lstat })).toEqual({ ok: true });
       expect(shell.openPath).toHaveBeenLastCalledWith(path);

@@ -2,11 +2,11 @@ import { say } from '@moonshot-ai/testkit/model';
 
 import { expect, offersPluginSkill, publishPlugin, scenario, type MarketplacePlugin } from '../../support/scenario';
 
-const RELEASE_KIT: MarketplacePlugin = {
+const RELEASE_KIT = {
   id: 'release-kit',
   displayName: 'Release Kit',
   skill: { name: 'release-notes', description: 'Write release notes for the project.', body: 'Start every release note with the word Shipped.' },
-};
+} satisfies MarketplacePlugin;
 
 scenario(
   'offers the skill of a plugin installed from the marketplace in new sessions, and stops offering it once the user turns the plugin off or uninstalls it',

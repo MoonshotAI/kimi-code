@@ -63,7 +63,7 @@
 | 分类 | 配置节 / 顶层字段 | 说明 |
 | --- | --- | --- |
 | 模型与供应商 | `default_model`、`[providers]`、`[models]`、`[model_catalog]`、`[thinking]`、`[secondary_model]` | 钉住默认模型、定义企业网关供应商与模型别名、设置 Thinking 档位与 subagent 模型池 |
-| 权限与安全 | `default_permission_mode`、`default_plan_mode`、`[permission]`、`[tools]`、`[workspace]` | 钉住默认权限模式、初始 Plan 模式、权限规则与 `dangerous_command_guard`、全局工具开关、工作区信任要求 |
+| 权限与安全 | `default_permission_mode`、`default_plan_mode`、`[permission]`、`[tools]`、`[workspace]` | 钉住默认权限模式、初始 Plan 模式、权限规则与守卫开关（`dangerous_command_guard`、`sensitive_file_guard`）、全局工具开关、工作区信任要求 |
 | 生命周期与扩展 | `[[hooks]]`、`extra_skill_dirs`、`extra_agent_dirs`、`merge_all_available_skills`、`builtin_product_skills`、`[hosts]`、`[experimental]` | 受管 hooks、额外 Skill / Agent 搜索目录、内置产品 Skills、远程主机声明、Beta / 实验功能开关 |
 | 循环与后台任务 | `[loop_control]`、`[task]`、`[background]`、`[subagent]`、`[swarm]`、`[cron]` | 单轮步数、重试与压缩阈值、后台任务保留与超时、subagent / swarm 超时、定时任务开关 |
 | MCP 与外部服务 | `[mcp]`、`[services]`、`[environments]` | MCP 全局超时与按需加载默认值、内置搜索 / 抓取服务端点、远程环境声明 |
@@ -103,7 +103,7 @@ update_channel = "stable"
 - **不自动降级**：进入 `"stable"` 渠道后，如果本机当前版本高于或等于稳定渠道指针版本，客户端会原地等待，等稳定渠道推出更高版本后再升级，不会自动降级。
 - **指针尚未发布**：如果 `"stable"` 渠道指针尚未发布（HTTP 404），客户端按暂无可用更新处理，不报错，也不回退到 `"latest"`。
 - **生效范围**：CLI（启动更新检查、后台安装、`kimi upgrade`）和 Desktop（打包最新版更新检查与强制升级弹窗）都通过标准配置接口读取合并后的最终值；Desktop 的 Canary 和 Preview 构建仍按各自构建版本行为处理。
-- **强制升级**：云端 `client_upgrade_policy` 可通过 `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` 单独配置稳定渠道的最低版本；未配置时不回退到全局最低版本，即不触发强制升级。
+- **强制升级**：云端 `client_upgrade_policy` 可通过 `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` 单独配置稳定渠道的最低版本；未配置时不回退到全局最低版本，即不触发强制升级。CLI 启动时先按上次取到的策略判断并在后台更新，新下发的最低版本从下一次启动开始生效；本机最近 7 天内没有从同一服务取到过策略时，会等待本次请求的结果。
 
 ### 受管 hooks（`[[hooks]]`）
 
@@ -139,7 +139,7 @@ hook 的完整输入输出协议、退出码 `2` 阻断语义见 [Hooks](../cust
 | `reason` | `string` | 否 | 拒绝或审计时展示的说明文字 |
 | `scope` | `string` | 否 | 无需设置；受管规则加载后统一归为内部 `managed` 作用域 |
 
-多条受管规则按 **`deny` → `ask` → `allow`** 的顺序整体评估：只要任意一条 `deny` 命中就直接拒绝（`Blocked by managed policy: <reason>`），不会被后续的 `allow` 覆盖。`[permission] dangerous_command_guard` 仍作为普通配置项参与值覆盖。
+多条受管规则按 **`deny` → `ask` → `allow`** 的顺序整体评估：只要任意一条 `deny` 命中就直接拒绝（`Blocked by managed policy: <reason>`），不会被后续的 `allow` 覆盖。`[permission] dangerous_command_guard` 与 `[permission] sensitive_file_guard` 仍作为普通配置项参与值覆盖。
 
 ## 约束层：`policy.toml`
 

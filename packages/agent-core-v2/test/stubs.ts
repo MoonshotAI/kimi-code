@@ -11,7 +11,7 @@ import {
 import type { IProviderDiscoveryService, RetiredModel } from '#/features/providerCatalog/config/discovery';
 import type { IModelOAuthTokens } from '#/features/providerCatalog/catalog/model/model-oauth';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import type { ISessionLockService } from '#/persistence/interface/sessionLock';
+import type { ISessionLockService, SessionLockLease } from '#/persistence/interface/sessionLock';
 import { ErrorCodes } from '#/errors';
 import type { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 
@@ -179,13 +179,27 @@ export function stubSessionRunGate(
   sessionId = 'test-session',
 ): ISessionRunGate {
   const begin = () => locks.hold(sessionId);
+  let inFlight = 0;
+  const wrap = (lease: SessionLockLease): SessionLockLease => {
+    inFlight += 1;
+    let released = false;
+    return {
+      sessionId: lease.sessionId,
+      release: () => {
+        if (released) return;
+        released = true;
+        inFlight = Math.max(0, inFlight - 1);
+        lease.release();
+      },
+    };
+  };
   return {
     _serviceBrand: undefined,
     begin,
     tryAcquire: () => {
       try {
         begin();
-        return locks.lease(sessionId);
+        return wrap(locks.lease(sessionId));
       } catch (error) {
         if (isError2(error) && error.code === ErrorCodes.SESSION_OCCUPIED) return undefined;
         throw error;
@@ -193,8 +207,9 @@ export function stubSessionRunGate(
     },
     acquire: () => {
       begin();
-      return locks.lease(sessionId);
+      return wrap(locks.lease(sessionId));
     },
+    inFlightCount: () => inFlight,
   };
 }
 

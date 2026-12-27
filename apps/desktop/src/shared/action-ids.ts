@@ -23,6 +23,7 @@ export const APP_ACTION_IDS = [
   'navigateBack',
   'navigateForward',
   'captureScreenshot',
+  'toggleDebugContext',
 ] as const;
 
 export type AppActionId = (typeof APP_ACTION_IDS)[number];
@@ -52,6 +53,7 @@ export const SHORTCUT_ACTION_IDS = [
   'navigateBack',
   'navigateForward',
   'captureScreenshot',
+  'toggleDebugContext',
   'composer.send',
   'composer.newline',
 ] as const;

@@ -1,19 +1,19 @@
 import {
-  catalogModelToAlias,
   resolveCatalogImport,
   type Catalog,
-  type CatalogModel,
   type ModelAlias,
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { capabilitiesForModel } from '@moonshot-ai/kimi-code-oauth';
-import type {
-  ManagedKimiCodeModelInfo,
-  OpenPlatformDefinition,
-} from '@moonshot-ai/kimi-code-oauth';
+import { TuiDomScreen } from '@moonshot-ai/pi-tui';
+import { Span } from '@moonshot-ai/pi-tui/dom';
+import {
+  capabilitiesForModel,
+  type OpenPlatformDefinition,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
+import type { ManagedKimiCodeModelInfo } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 
 import { ApiKeyInputDialogComponent, type ApiKeyInputResult } from '../components/dialogs/api-key-input-dialog';
 import {
@@ -21,7 +21,10 @@ import {
   PreviewChoicePickerComponent,
   type ChoiceOption,
 } from '../components/dialogs/choice-picker';
+import { blankRow, indented, ONE_ROW, singleLine } from '../components/dialogs/dialog-elements';
 import { FeedbackInputDialogComponent, type FeedbackInputDialogResult } from '../components/dialogs/feedback-input-dialog';
+import { HintRow } from '../components/dialogs/key-hints';
+import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
 import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
@@ -71,13 +74,21 @@ export function promptLogoutProviderSelection(
 
 export interface FeedbackPromptResult {
   readonly value: string;
+  readonly contact?: string;
 }
 
 export function promptFeedbackInput(host: SlashCommandHost): Promise<FeedbackPromptResult | undefined> {
   return new Promise((resolve) => {
     const dialog = new FeedbackInputDialogComponent(host.state.ui, (result: FeedbackInputDialogResult) => {
       host.restoreEditor();
-      resolve(result.kind === 'ok' ? { value: result.value } : undefined);
+      resolve(
+        result.kind === 'ok'
+          ? {
+              value: result.value,
+              ...(result.contact === undefined ? {} : { contact: result.contact }),
+            }
+          : undefined,
+      );
     });
     host.mountEditorReplacement(dialog);
   });
@@ -157,6 +168,53 @@ export function promptFeedbackAttachment(
             ...(scroll > 0 ? ['  ← previous page'] : []),
             '',
             '  session.zip also includes the application log, which may mention other sessions.',
+          ];
+        },
+        elements: () => {
+          if (session === undefined) {
+            return [
+              indented(
+                2,
+                singleLine('Session file list unavailable. session.zip is still uploaded on submit.'),
+              ),
+            ];
+          }
+          if (session.files.length === 0) {
+            return [
+              indented(2, singleLine('No session files yet.')),
+              blankRow(),
+              indented(
+                2,
+                singleLine(
+                  'session.zip also includes the application log, which may mention other sessions.',
+                ),
+              ),
+            ];
+          }
+          const shown = session.files.slice(scroll, scroll + 5);
+          const last = scroll + shown.length;
+          const hint = (text: string) => new HintRow(ONE_ROW, { paddingLeft: 2 }, text).element;
+          return [
+            hint(`${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`),
+            ...shown.map((entry) => {
+              const absolute = join(session.sessionDir, entry);
+              const link = new Span(absolute);
+              link.href = pathToFileURL(absolute).href;
+              const row = singleLine('');
+              row.append(link);
+              return indented(2, row);
+            }),
+            ...(last < session.files.length
+              ? [hint(`${String(session.files.length - last)} more files · → next page`)]
+              : []),
+            ...(scroll > 0 ? [hint('← previous page')] : []),
+            blankRow(),
+            indented(
+              2,
+              singleLine(
+                'session.zip also includes the application log, which may mention other sessions.',
+              ),
+            ),
           ];
         },
         invalidate: () => {},
@@ -293,29 +351,31 @@ export async function promptModelSelectionForOpenPlatform(
   return model ? { model, thinking: selection.thinking } : undefined;
 }
 
-export async function promptModelSelectionForCatalog(
-  host: SlashCommandHost,
-  providerId: string,
-  models: CatalogModel[],
-): Promise<{ model: CatalogModel; thinking: ThinkingEffort } | undefined> {
-  const modelDict: Record<string, ModelAlias> = {};
-  for (const m of models) {
-    modelDict[`${providerId}/${m.id}`] = catalogModelToAlias(providerId, m);
-  }
-  const selection = await runModelSelector(host, modelDict);
-  if (selection === undefined) return undefined;
-  const model = models.find((m) => `${providerId}/${m.id}` === selection.alias);
-  return model ? { model, thinking: selection.thinking } : undefined;
-}
-
 export function runModelSelector(
   host: SlashCommandHost,
   modelDict: Record<string, ModelAlias>,
 ): Promise<{ alias: string; thinking: ThinkingEffort } | undefined> {
+  const firstAlias = Object.keys(modelDict)[0] ?? '';
+  const caps = modelDict[firstAlias]?.capabilities ?? [];
+  const initialThinking = caps.includes('always_thinking') || caps.includes('thinking');
+  const ui = host.state.ui;
+  if (ui instanceof TuiDomScreen) {
+    return new Promise((resolve) => {
+      new ModelPickerDialog(ui, host.state, {
+        models: modelDict,
+        providers: host.state.appState.availableProviders,
+        currentValue: firstAlias,
+        currentThinkingEffort: initialThinking ? 'on' : 'off',
+        onSelect: ({ alias, thinking }) => {
+          resolve({ alias, thinking });
+        },
+        onCancel: () => {
+          resolve(undefined);
+        },
+      }).open();
+    });
+  }
   return new Promise((resolve) => {
-    const firstAlias = Object.keys(modelDict)[0] ?? '';
-    const caps = modelDict[firstAlias]?.capabilities ?? [];
-    const initialThinking = caps.includes('always_thinking') || caps.includes('thinking');
     const selector = new ModelSelectorComponent({
       models: modelDict,
       currentValue: firstAlias,

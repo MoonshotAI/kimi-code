@@ -676,13 +676,13 @@ describe('verifyKapRestart', () => {
         state.sessions.set(session.id, session);
         return view(session);
       }
-      const [, id = '', rest] = /^\/api\/v1\/sessions\/([^/:]+)(.*)$/.exec(path) ?? [];
+      const [, id = '', rest = ''] = /^\/api\/v1\/sessions\/([^/:]+)(.*)$/.exec(path) ?? [];
       const session = state.sessions.get(id);
       if (session === undefined) return undefined;
       if (rest === '') return view(session);
       if (rest === ':wait') return { session: view(session), pending_interactions: [], timed_out: false };
       if (rest === '/prompts' && method === 'GET') return { active: null, queued: [] };
-      if (rest === '/prompts') {
+      if (rest === '/prompts' || (method === 'PUT' && rest.startsWith('/prompts/'))) {
         await answer(session, (body['content'] as readonly { readonly text: string }[])[0]?.text ?? '');
         return { prompt_id: `p${session.turns}`, user_message_id: `u${session.turns}` };
       }
@@ -931,13 +931,16 @@ describe('verifyKapSchemas', () => {
               type: { type: 'string', enum: ['item.started', 'item.ended'] },
               item: {
                 anyOf: [
-                  { type: 'object', required: ['type', 'created_at'], properties: { type: { type: 'string', const: 'tool_call' }, created_at: { type: 'string' } } },
+                  { $ref: '#/components/schemas/Thread' },
                   { type: 'object', required: ['type', 'text'], properties: { type: { type: 'string', const: 'assistant_message' }, text: { type: 'string' } } },
                 ],
               },
             },
           },
         },
+      },
+      schemas: {
+        Thread: { type: 'object', required: ['type', 'created_at'], properties: { type: { type: 'string', const: 'tool_call' }, created_at: { type: 'string' } } },
       },
     },
   };
@@ -1012,6 +1015,11 @@ describe('verifyKapSchemas', () => {
     ]);
   });
 
+  it('resolves a frame\'s shared schemas from the AsyncAPI document, not from the OpenAPI schemas of the same name', async () => {
+    const client = await stubKap({}, [{ type: 'item.ended', item: { type: 'tool_call', created_at: FIXED_TIME } }]);
+    await expect(verifyKapSchemas(client)).resolves.toBeUndefined();
+  });
+
   it('reads OpenAPI 3.0 exclusive bounds and closed objects', async () => {
     const client = await stubKap({ 'GET /api/v1/sessions/s1': ok({ id: 's1', created_at: FIXED_TIME, count: 0, extra: true }) }, []);
     await client.rest.get('/api/v1/sessions/s1');
@@ -1063,10 +1071,11 @@ if (mode === 'remote-ready') {
 } else {
   const server = createServer((request, response) => {
     if (request.headers.authorization !== 'Bearer ' + token) return response.writeHead(401).end();
-    if (request.method !== 'POST' || request.url !== '/api/v1/shutdown') return response.writeHead(404).end();
+    if (request.method !== 'POST' || request.url !== '/api/v1/shutdown' || mode === 'signal-only') return response.writeHead(404).end();
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ code: 0, msg: 'ok', data: {} }), () => process.exit(0));
   });
+  if (mode === 'signal-only') process.on('SIGTERM', () => process.exit(0));
   server.listen(Number(process.argv[process.argv.indexOf('--port') + 1]), '127.0.0.1', async () => {
     if (mode === 'leaky') {
       await new Promise((resolve) => {
@@ -1101,6 +1110,16 @@ describe('KapProcess', () => {
     expect(server.token).toBe('stub-token');
     await server.close();
     await expect(server.close()).resolves.toBeUndefined();
+  }, 20_000);
+
+  it.skipIf(process.platform === 'win32')('stops the server with a signal, and fails when the signal kills it instead of letting it exit', async () => {
+    const server = await startStub('signal-only');
+    await expect(server.close({ signal: 'SIGTERM' })).resolves.toBeUndefined();
+    const unprepared = await startStub('normal');
+    await expect(unprepared.close({ signal: 'SIGTERM' })).rejects.toMatchObject({
+      message: expect.stringContaining('exit=null signal=SIGTERM'),
+      cause: expect.objectContaining({ message: expect.stringContaining('ended unexpectedly') }),
+    });
   }, 20_000);
 
   it('kills the process tree when a test simulates a crash', async () => {

@@ -33,7 +33,9 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "从 kimi-cli 迁移 `~/.kimi` 后第一次启动没有 E2E，迁移只有 packages/migration-legacy 的单测；带着旧版本数据第一次启动、打开旧会话接着聊见 J3 的 old-session"
+          "scenarios": [
+            "startup/kimi-cli-session-carries-on-after-migration.spec.ts"
+          ]
         },
         {
           "dimension": "restart",
@@ -50,12 +52,13 @@
           "dimension": "cancel-undo-compact",
           "scenarios": [
             "account/reports-a-declined-sign-in-and-signs-in-on-the-next-try.spec.ts",
-            "account/cancelled-sign-in-never-completes-later.spec.ts"
+            "account/cancelled-sign-in-never-completes-later.spec.ts",
+            "account/first-message-waits-in-the-input-while-the-user-signs-in.spec.ts"
           ]
         },
         {
           "dimension": "two-clients",
-          "notApplicable": "新装后的第一个会话只有一个客户端；两个客户端连着同一个会话在 J3、J5 里看"
+          "notApplicable": "新装后的第一个会话只有一个客户端；两个客户端连着同一个会话在 J2、J3、J5 里看"
         },
         {
           "dimension": "windows-text",
@@ -103,17 +106,23 @@
         "K104",
         "L01",
         "L03",
+        "L04",
+        "L05",
         "L06"
       ],
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "在旧版本写下的会话里接着读改文件没有场景。E2E 用场景选项 `releasedSession` 装入最新的旧版本语料（`packages/testkit/corpus/`，是 `kimi -p` 写的会话，没有标题和最后一条提示，Desktop、Web 的会话列表不列它，ACP 的 session/list 给它空标题，只在 TUI 打开得到）"
+          "scenarios": [
+            "sessions/an-older-release-session-can-read-and-edit-files.spec.ts"
+          ]
         },
         {
           "dimension": "restart",
           "scenarios": [
             "files/file-tool-cards-survive-restart.spec.ts",
+            "errors/reconnect-keeps-the-draft-and-reads-the-current-file.spec.ts",
+            "files/search-results-lead-to-the-same-file-after-restart.spec.ts",
             "changes/turn-change-cards-follow-restart-and-undo.spec.ts",
             "shell/command-card-survives-restart.spec.ts"
           ]
@@ -134,16 +143,20 @@
         },
         {
           "dimension": "two-clients",
-          "gap": "两个客户端同时连着一个会话只在 KAP 层有场景（tests/scenarios/prompt-cache.test.ts），E2E 没有"
+          "scenarios": [
+            "sessions/approval-answered-in-another-tab-leaves-both-tabs-in-step.spec.ts"
+          ]
         },
         {
           "dimension": "windows-text",
-          "gap": "带 BOM、CRLF 换行的文件没有场景：Write 覆盖时该不该保留原来的换行还没有产品结论（tests/e2e/scenarios/files/README.md）"
+          "scenarios": [
+            "files/edit-keeps-bom-and-crlf-after-restart.spec.ts"
+          ]
         },
         {
           "dimension": "bad-config",
           "scenarios": [
-            "config/permission-rules-from-the-config-file-apply.spec.ts"
+            "config/invalid-permission-reload-keeps-deny-until-restart.spec.ts"
           ]
         }
       ]
@@ -177,15 +190,22 @@
         {
           "dimension": "old-session",
           "scenarios": [
-            "sessions/session-an-older-release-wrote-carries-on.spec.ts"
+            "sessions/session-an-older-release-wrote-carries-on.spec.ts",
+            "sessions/an-older-release-session-can-read-and-edit-files.spec.ts"
           ]
         },
         {
           "dimension": "restart",
           "scenarios": [
+            "conversation/selected-reply-reaches-the-model-with-the-follow-up.spec.ts",
+            "errors/reconnect-keeps-the-draft-and-reads-the-current-file.spec.ts",
+            "conversation/edited-paste-replaces-the-original-text.spec.ts",
+            "startup/desktop-corrects-the-external-server-token-and-restarts.spec.ts",
             "conversation/continues-after-restart.spec.ts",
             "conversation/recalls-earlier-prompts-after-restart.spec.ts",
-            "sessions/search-after-a-restart-opens-the-matching-session.spec.ts"
+            "sessions/search-after-a-restart-opens-the-matching-session.spec.ts",
+            "sessions/fork-keeps-its-own-file-results-after-restart.spec.ts",
+            "sidebar/pinned-conversation-stays-separate-from-work-queued-in-another-session.spec.ts"
           ]
         },
         {
@@ -199,17 +219,22 @@
           "scenarios": [
             "turn/stopped-reply-stays-after-restart.spec.ts",
             "errors/failed-turn-stays-failed-after-restart.spec.ts",
+            "errors/reopened-retry-keeps-only-the-successful-answer.spec.ts",
             "conversation/quit-during-turn-keeps-the-prompt.spec.ts"
           ]
         },
         {
           "dimension": "two-clients",
-          "gap": "两个客户端同时连着一个会话只在 KAP 层有场景（tests/scenarios/prompt-cache.test.ts），E2E 没有"
+          "scenarios": [
+            "sessions/desktop-imports-a-busy-cli-session-and-retries-once.spec.ts",
+            "sessions/cancelling-an-imported-session-send-restores-the-draft.spec.ts",
+            "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts"
+          ]
         },
         {
           "dimension": "windows-text",
           "scenarios": [
-            "conversation/continues-after-restart.spec.ts"
+            "files/edit-keeps-bom-and-crlf-after-restart.spec.ts"
           ]
         },
         {
@@ -247,13 +272,17 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "上千轮的长会话重开不在 E2E 里造：重开的耗时和复制次数由 51 号的引擎回放守卫看"
+          "scenarios": [
+            "conversation/older-session-keeps-the-summary-and-new-file-result-after-restart.spec.ts"
+          ]
         },
         {
           "dimension": "restart",
           "scenarios": [
             "conversation/compact-builds-the-next-turn-from-the-summary.spec.ts",
-            "cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts"
+            "cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts",
+            "sessions/each-session-keeps-its-summary-and-later-replies.spec.ts",
+            "conversation/older-session-keeps-the-summary-and-new-file-result-after-restart.spec.ts"
           ]
         },
         {
@@ -265,7 +294,7 @@
         {
           "dimension": "cancel-undo-compact",
           "scenarios": [
-            "turn/blocked-prompt-allows-compact-and-carries-reminder.spec.ts"
+            "turn/blocked-prompt-allows-compact-and-stays-out-of-requests.spec.ts"
           ]
         }
       ]
@@ -299,13 +328,16 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "在旧版本写下的会话里插话、排队、停止没有场景。E2E 用场景选项 `releasedSession` 装入最新的旧版本语料（`packages/testkit/corpus/`，是 `kimi -p` 写的会话，没有标题和最后一条提示，Desktop、Web 的会话列表不列它，ACP 的 session/list 给它空标题，只在 TUI 打开得到）"
+          "scenarios": [
+            "sessions/an-older-release-session-can-steer-queue-and-stop.spec.ts"
+          ]
         },
         {
           "dimension": "restart",
           "scenarios": [
             "turn/stopped-reply-stays-after-restart.spec.ts",
-            "turn/stop-in-hook-then-steer-and-restart.spec.ts"
+            "turn/stop-in-hook-then-steer-and-restart.spec.ts",
+            "sidebar/pinned-conversation-stays-separate-from-work-queued-in-another-session.spec.ts"
           ]
         },
         {
@@ -313,6 +345,7 @@
           "scenarios": [
             "turn/steer-reaches-the-running-turn.spec.ts",
             "turn/queued-messages-run-in-order.spec.ts",
+            "turn/queued-message-can-steer-after-a-page-refresh.spec.ts",
             "turn/steered-message-ends-a-wait-for-a-background-command.spec.ts",
             "turn/background-notifications-do-not-trim-the-earlier-turn.spec.ts"
           ]
@@ -327,7 +360,9 @@
         },
         {
           "dimension": "two-clients",
-          "gap": "两个客户端同时连着一个会话只在 KAP 层有场景（tests/scenarios/prompt-cache.test.ts），E2E 没有"
+          "scenarios": [
+            "sessions/two-tabs-take-turns-queueing-messages.spec.ts"
+          ]
         },
         {
           "dimension": "windows-text",
@@ -335,7 +370,13 @@
         },
         {
           "dimension": "bad-config",
-          "gap": "停止时等命令退出的 `[background]`/`[task]` 的 `kill_grace_period_ms` 写错时，整节被忽略并提示、回到默认 5 秒，由 `packages/agent-core-v2/test/app/config/config.test.ts` 和 `packages/agent-core-v2/test/agent/task/taskManager.test.ts` 守；E2E 看不到停止时等了多久，不写场景。坏配置的通用提示由 `config/invalid-config-sections-are-shown` 覆盖"
+          "lowerLayer": {
+            "reason": "非法 kill_grace_period_ms 的整节回退和警告由配置测试守，命令退出宽限由任务测试守。E2E 已验证通用告警和继续对话。",
+            "tests": [
+              "packages/agent-core-v2/test/app/config/config.test.ts",
+              "packages/agent-core-v2/test/features/task/taskManager.test.ts"
+            ]
+          }
         }
       ],
       "note": "ACP 的编辑器在一个回合里只能发一个 session/prompt，插话和排队只在 TUI、Desktop、Web 上走；ACP 这一格看停止（turn/stop-mid-turn）"
@@ -375,6 +416,8 @@
           "dimension": "restart",
           "scenarios": [
             "model/custom-provider-answers-until-deleted.spec.ts",
+            "model/custom-headers-follow-the-selected-provider.spec.ts",
+            "model/edited-provider-keeps-then-replaces-its-key.spec.ts",
             "model/subagents-use-the-model-picked-for-them.spec.ts"
           ]
         },
@@ -429,7 +472,9 @@
         },
         {
           "dimension": "windows-text",
-          "gap": "Windows 上用 npx 这类 .cmd 脚本启动的 stdio MCP 服务（#4804）没有场景：testkit 的假 MCP 服务只走 HTTP"
+          "scenarios": [
+            "config/mcp-server-started-by-a-command-on-the-path-answers.spec.ts"
+          ]
         },
         {
           "dimension": "bad-config",
@@ -437,8 +482,7 @@
             "config/invalid-config-sections-are-shown.spec.ts"
           ]
         }
-      ],
-      "note": "要 OAuth 授权的 MCP 服务（#5197、#5246）没有场景：testkit 的假 MCP 服务不带授权"
+      ]
     },
     {
       "id": "J8",
@@ -517,7 +561,8 @@
       ],
       "golden": [
         "agents/background-agents-run-side-by-side-and-report-back.spec.ts",
-        "shell/backgrounded-command-reports-back-when-it-finishes.spec.ts"
+        "shell/backgrounded-command-reports-back-when-it-finishes.spec.ts",
+        "turn/background-task-reply-reaches-acp-editor.spec.ts"
       ],
       "features": [
         "46",
@@ -545,6 +590,7 @@
         {
           "dimension": "mid-turn-event",
           "scenarios": [
+            "agents/swarm-card-shows-each-member-while-it-runs.spec.ts",
             "turn/background-subagent-notification-keeps-the-earlier-reply.spec.ts",
             "turn/background-notifications-do-not-trim-the-earlier-turn.spec.ts"
           ]
@@ -552,11 +598,11 @@
         {
           "dimension": "cancel-undo-compact",
           "scenarios": [
-            "shell/stopping-the-turn-leaves-background-commands-running.spec.ts"
+            "shell/stopping-the-turn-leaves-background-commands-running.spec.ts",
+            "shell/stopping-one-background-command-keeps-the-other-failure-separate.spec.ts"
           ]
         }
-      ],
-      "note": "Swarm 面板（#4922 漏到用户手里的情形）没有场景"
+      ]
     },
     {
       "id": "J11",

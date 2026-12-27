@@ -12,6 +12,7 @@ export const REPLAY_TYPES = {
 } as const;
 
 export const TRACE = 'trace';
+export const SECOND_TERMINAL_CAST = 'tui-second-terminal.cast';
 
 export const PRODUCT_LOG = 'product-log-';
 

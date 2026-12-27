@@ -1,5 +1,75 @@
 # @moonshot-ai/pi-tui
 
+## 0.90.0
+
+### Minor Changes
+
+- [#6574](https://github.com/MoonshotAI/kimi-code/pull/6574) [`bfc92de`](https://github.com/MoonshotAI/kimi-code/commit/bfc92de5135d38e17a35ab624de0729559123733) Thanks [@Grapedge](https://github.com/Grapedge)! - Colors are written down to 256 or 16 colors with chalk's conversions, and not at all in the new `none` mode; `TerminalColorMode` adds `16color` and `none`. The new fullscreen host takes the depth as its `colorMode` option.
+
+- [#6589](https://github.com/MoonshotAI/kimi-code/pull/6589) [`723705e`](https://github.com/MoonshotAI/kimi-code/commit/723705efa5109e67e126c9da5879f888af00b73d) Thanks [@Grapedge](https://github.com/Grapedge)! - Boxes in `@moonshot-ai/pi-tui/dom` can draw and color each border side on its own, with the CSS side properties such as `borderTopStyle` and `borderTopColor`. Setting `borderStyle` or `borderColor` now clears what the sides set, as the CSS shorthands do, and corners take the color of the top or bottom side.
+
+- [#6574](https://github.com/MoonshotAI/kimi-code/pull/6574) [`bfc92de`](https://github.com/MoonshotAI/kimi-code/commit/bfc92de5135d38e17a35ab624de0729559123733) Thanks [@Grapedge](https://github.com/Grapedge)! - Add a modal `Dialog` to `@moonshot-ai/pi-tui/dom`. `showModal()` centers it over a backdrop that fades the screen under it and keeps the pointer away from everything under it, and its own text can be selected and copied as the page's.
+
+- [#6380](https://github.com/MoonshotAI/kimi-code/pull/6380) [`60769bf`](https://github.com/MoonshotAI/kimi-code/commit/60769bf1e5b913ed94ba8ed13668ed8472ee56f6) Thanks [@Grapedge](https://github.com/Grapedge)! - Add the `@moonshot-ai/pi-tui/dom` entry point. It exports the elements that the new fullscreen host lays out and paints, and a function that renders them as ANSI lines for the other hosts.
+
+- [#6571](https://github.com/MoonshotAI/kimi-code/pull/6571) [`ad26d70`](https://github.com/MoonshotAI/kimi-code/commit/ad26d70cf83991a159c585faa05fa42cd8b89085) Thanks [@Grapedge](https://github.com/Grapedge)! - Add an image element to `@moonshot-ai/pi-tui/dom`. It shows a `data:` URL image at the size a browser gives an `<img>`, and its alt text on terminals without the Kitty graphics protocol.
+
+- [#6589](https://github.com/MoonshotAI/kimi-code/pull/6589) [`723705e`](https://github.com/MoonshotAI/kimi-code/commit/723705efa5109e67e126c9da5879f888af00b73d) Thanks [@Grapedge](https://github.com/Grapedge)! - Boxes in `@moonshot-ai/pi-tui/dom` take an `opacity`, as in CSS: what a box paints mixes with the background under it, and turns faint while the terminal has not reported its background.
+
+- [#6668](https://github.com/MoonshotAI/kimi-code/pull/6668) [`0c29704`](https://github.com/MoonshotAI/kimi-code/commit/0c29704ef811db5cbcec8e819f0b50a541a902f3) Thanks [@Grapedge](https://github.com/Grapedge)! - On the new fullscreen host, elements outside the top layer of `@moonshot-ai/pi-tui/dom` get pointer events as those in it do, and a listener that cancels one stops what the host would do with it.
+
+- [#6525](https://github.com/MoonshotAI/kimi-code/pull/6525) [`bd17cd1`](https://github.com/MoonshotAI/kimi-code/commit/bd17cd1f5fc3338608ea095acb02591276b6d22b) Thanks [@Grapedge](https://github.com/Grapedge)! - Add popovers to `@moonshot-ai/pi-tui/dom`: panels that float over the page next to an anchor element and receive pointer events.
+
+- [#6574](https://github.com/MoonshotAI/kimi-code/pull/6574) [`bfc92de`](https://github.com/MoonshotAI/kimi-code/commit/bfc92de5135d38e17a35ab624de0729559123733) Thanks [@Grapedge](https://github.com/Grapedge)! - Elements in `@moonshot-ai/pi-tui/dom` are positioned as CSS `position: relative` elements: `top`, `right`, `bottom` and `left` move them, and `position: "absolute"` places them from the parent's padding box, over earlier siblings and, in a plain `Box`, outside it too. Scroll views take `scrollbarWidth: "thin"`, which draws only the thumb, and report `scrollHeight` and `clientHeight`.
+
+- [#6571](https://github.com/MoonshotAI/kimi-code/pull/6571) [`ad26d70`](https://github.com/MoonshotAI/kimi-code/commit/ad26d70cf83991a159c585faa05fa42cd8b89085) Thanks [@Grapedge](https://github.com/Grapedge)! - The mouse wheel over a popover in `@moonshot-ai/pi-tui/dom` now scrolls the page when nothing in the popover can scroll that way, as browsers chain scrolling. A scroll view whose overscroll behavior is `contain` keeps the wheel inside, as in CSS.
+
+- [#6668](https://github.com/MoonshotAI/kimi-code/pull/6668) [`0c29704`](https://github.com/MoonshotAI/kimi-code/commit/0c29704ef811db5cbcec8e819f0b50a541a902f3) Thanks [@Grapedge](https://github.com/Grapedge)! - `ScrollView` in `@moonshot-ai/pi-tui/dom` can scroll sideways, as a browser box with `overflow-x: auto` does, and on the new fullscreen host the sideways wheel, or Shift and the wheel, scrolls it.
+
+- [#6574](https://github.com/MoonshotAI/kimi-code/pull/6574) [`bfc92de`](https://github.com/MoonshotAI/kimi-code/commit/bfc92de5135d38e17a35ab624de0729559123733) Thanks [@Grapedge](https://github.com/Grapedge)! - Add `Theme`, `themeColor()` and `withAlpha()` to `@moonshot-ai/pi-tui/dom`. Elements can name colors that `document.theme` paints, and colors with an opacity that mix with what is under them, down to the terminal's background, which the new fullscreen host asks the terminal for.
+
+- [#6571](https://github.com/MoonshotAI/kimi-code/pull/6571) [`ad26d70`](https://github.com/MoonshotAI/kimi-code/commit/ad26d70cf83991a159c585faa05fa42cd8b89085) Thanks [@Grapedge](https://github.com/Grapedge)! - The editor can now give the screen cell where it last drew a position of its text, so a popup can line up with that text.
+
+### Patch Changes
+
+- [#6525](https://github.com/MoonshotAI/kimi-code/pull/6525) [`bd17cd1`](https://github.com/MoonshotAI/kimi-code/commit/bd17cd1f5fc3338608ea095acb02591276b6d22b) Thanks [@Grapedge](https://github.com/Grapedge)! - A click on an editor autocomplete item now inserts it also when a custom list factory built the list.
+
+- [#6525](https://github.com/MoonshotAI/kimi-code/pull/6525) [`bd17cd1`](https://github.com/MoonshotAI/kimi-code/commit/bd17cd1f5fc3338608ea095acb02591276b6d22b) Thanks [@Grapedge](https://github.com/Grapedge)! - An editor autocomplete item selected with the mouse now stays selected when more suggestions arrive, as one selected with the arrow keys does.
+
+- [#6571](https://github.com/MoonshotAI/kimi-code/pull/6571) [`ad26d70`](https://github.com/MoonshotAI/kimi-code/commit/ad26d70cf83991a159c585faa05fa42cd8b89085) Thanks [@Grapedge](https://github.com/Grapedge)! - While the new fullscreen host is stopped, the element trees it shows leave its document, so they no longer count as connected after another host takes over.
+
+- [#6571](https://github.com/MoonshotAI/kimi-code/pull/6571) [`ad26d70`](https://github.com/MoonshotAI/kimi-code/commit/ad26d70cf83991a159c585faa05fa42cd8b89085) Thanks [@Grapedge](https://github.com/Grapedge)! - The new fullscreen host places each image at its own cells, so text beside an image on its rows stays and overlays draw over rows that hold images.
+
+- [#6674](https://github.com/MoonshotAI/kimi-code/pull/6674) [`2a5067f`](https://github.com/MoonshotAI/kimi-code/commit/2a5067f5a3b2e8f1c4fbbb9afcda31c153fba1a4) Thanks [@Grapedge](https://github.com/Grapedge)! - `renderElementToAnsiLines` writes colors in the `colorMode` of the `TuiDomScreen` the element is in.
+
+- [#6611](https://github.com/MoonshotAI/kimi-code/pull/6611) [`ad98018`](https://github.com/MoonshotAI/kimi-code/commit/ad98018c7667d2ff6462ab0e1fc388e3bb06c2ba) Thanks [@Grapedge](https://github.com/Grapedge)! - Search on the new fullscreen host finds and highlights the text that elements show instead of the lines that components render, so the characters of borders, canvases and ellipses no longer match. Its box shows in the top layer, above dialogs and popovers.
+
+- [#6685](https://github.com/MoonshotAI/kimi-code/pull/6685) [`dd0a2f9`](https://github.com/MoonshotAI/kimi-code/commit/dd0a2f9e1fe85c1bc5e569ec9f470e52d2eb8674) Thanks [@Aries-441](https://github.com/Aries-441)! - Allow hosts to recover terminal focus on a key press or bracketed paste before input listeners consume it.
+
+- [#6473](https://github.com/MoonshotAI/kimi-code/pull/6473) [`528345e`](https://github.com/MoonshotAI/kimi-code/commit/528345eed64d752fc6e218349dd96e61088be2b0) Thanks [@Aries-441](https://github.com/Aries-441)! - Write fullscreen mouse-tracking modes after the terminal starts, and re-assert them after startup on Windows so Windows ConPTY forwards mouse reports instead of dropping them during startup.
+
+- [#6746](https://github.com/MoonshotAI/kimi-code/pull/6746) [`46e730f`](https://github.com/MoonshotAI/kimi-code/commit/46e730f4de1cc454fc785b5e48dfebb7a4ebb1eb) Thanks [@Aries-441](https://github.com/Aries-441)! - Keep cell size replies, SGR mouse reports, and Kitty key events with colon subparameters buffered past the input sequence timeout once their report header has arrived, so a late final byte such as `t`, `u`, or `M` is no longer typed into the editor or treated as keyboard activity.
+
+## 0.89.0
+
+### Minor Changes
+
+- [#6308](https://github.com/MoonshotAI/kimi-code/pull/6308) [`7ceba4f`](https://github.com/MoonshotAI/kimi-code/commit/7ceba4f3bb62f8f81a6c6dee7b329100b6d54f40) Thanks [@Grapedge](https://github.com/Grapedge)! - Add a second fullscreen host that lays out the component tree on an element tree and writes frames through a cell buffer, drawing the same screen as the existing fullscreen host. The fullscreen viewport interface gains the host methods the CLI calls, and the TUI interface reports the focused component.
+
+### Patch Changes
+
+- [#6258](https://github.com/MoonshotAI/kimi-code/pull/6258) [`ca80a04`](https://github.com/MoonshotAI/kimi-code/commit/ca80a04e68dab0a67f8d5dee2d4ed4a0497fe92f) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Match workspace file suggestions and opt-in terminal `@` completion case-insensitively instead of only for all-lowercase queries, and rank exact-case matches first within the same match tier.
+
+- [#6304](https://github.com/MoonshotAI/kimi-code/pull/6304) [`7746f84`](https://github.com/MoonshotAI/kimi-code/commit/7746f84066c5d6bf53b9c0115d4ff1bb1dc916ec) Thanks [@sailist](https://github.com/sailist)! - Add an optional `onUpdate` callback to `AutocompleteProvider.getSuggestions` so streaming providers can publish intermediate suggestion lists while keeping manually navigated selections anchored.
+
+- [#6308](https://github.com/MoonshotAI/kimi-code/pull/6308) [`7ceba4f`](https://github.com/MoonshotAI/kimi-code/commit/7ceba4f3bb62f8f81a6c6dee7b329100b6d54f40) Thanks [@Grapedge](https://github.com/Grapedge)! - End a fullscreen row cut to the terminal width with a style and hyperlink reset, so its colors, reverse video and link no longer continue into the rows below.
+
+## 0.88.1
+
+### Patch Changes
+
+- [#6065](https://github.com/MoonshotAI/kimi-code/pull/6065) [`c7e276e`](https://github.com/MoonshotAI/kimi-code/commit/c7e276e2a6fa5c9e5807ee140def778d7c897022) Thanks [@RealKai42](https://github.com/RealKai42)! - Path and `@` completion treat prefixes the host platform considers absolute, such as Windows drive-letter and UNC paths, as absolute, and a trailing platform separator as a directory, instead of joining them onto the base path.
+
 ## 0.88.0
 
 ### Minor Changes

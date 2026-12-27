@@ -15,7 +15,7 @@ Kimi Code CLI 已完成重大版本升级，底层从 Python/uv 迁移至 Node.j
 
 ## 如何迁移
 
-迁移有两种方式。
+通过 npm 安装后，如果 `kimi --version` 仍显示 Python 版，请先[修复 npm 命令](./getting-started.md#检查-npm-安装的命令)。切换启动器不会改动配置和会话。迁移数据有两种方式。
 
 装好 kimi-code 之后**第一次运行 `kimi`** 时，它会自动检测 `~/.kimi/` 下是否存在 kimi-cli 的数据。一旦检测到，就会弹出迁移提示，你可以选择立即迁移、稍后再说，或不再提示。
 
@@ -34,7 +34,7 @@ kimi migrate
 **不会被迁移的内容**：OAuth 登录凭证和 MCP 服务的授权都不会被复制，迁移后需要在 kimi-code 里重新执行 `/login` 和重新授权 MCP 服务。`config.toml` 中的旧版 [`[experimental]`](../configuration/config-files.md#experimental) 实验开关与 kimi-cli 的插件也不会被迁移；迁移后可在 `~/.kimi-code/config.toml` 中或通过 `/lab` 重新配置实验功能。
 
 ::: tip 提示
-迁移**不会改动或删除** `~/.kimi/` 下的任何旧数据。kimi-cli 仍可照常使用，两者互不影响。迁移也可以重复运行，已经迁移过的会话不会被重复导入。
+迁移**不会改动或删除** `~/.kimi/` 下的任何旧数据。保留旧启动器不会恢复已停用的 Python 版功能。迁移也可以重复运行，已经迁移过的会话不会被重复导入。
 :::
 
 迁移完成后，从 kimi-cli 导入的会话会带上 `[imported]` 标记，方便你与新建的会话区分。

@@ -249,7 +249,7 @@ describe('imported external session is discoverable by agent-core-v2', () => {
 
     expect(sessionDir).toBe(importedSessionDir(targetHome, PROJECT_ID, 'ses_example-source'));
     expect(await readSessionSummaryV2(targetHome, 'ses_example-source')).toMatchObject({
-      workspaceId: PROJECT_ID,
+      projectId: PROJECT_ID,
       title: 'Fix the login flow',
       cwd: WORK_DIR,
       environmentCwd: WORK_DIR,

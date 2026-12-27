@@ -1,6 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event, IWaitUntil } from '#/_base/event';
-import type { McpTunables } from '#/app/mcpConfig/configSection';
+import type { McpTunables } from '#/features/mcp/app/mcpConfig/configSection';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { McpServerConfigEntry } from '#/mcpCore/config-override';
 import type { IProjectDirs } from '#/project/projectDirs/projectDirs';

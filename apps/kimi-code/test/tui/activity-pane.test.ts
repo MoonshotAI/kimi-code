@@ -245,7 +245,7 @@ describe('updateActivityPane terminal progress', () => {
       expect(setProgress).toHaveBeenCalledTimes(1);
       expect(setProgress).toHaveBeenLastCalledWith(true);
       expect(state.activitySpinner).not.toBeNull();
-      expect(state.activityContainer.children).toHaveLength(0);
+      expect(state.activityContainer.render(80)).toEqual([]);
       expect(strip(progress.render(80).join('\n'))).toContain('🌑 Working…');
 
       state.activitySpinner?.instance.stop();

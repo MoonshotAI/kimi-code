@@ -2,15 +2,16 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { DEFAULT_INIT_PROMPT } from '@moonshot-ai/kimi-code-sdk/lite';
+
 import { detectInstallSource } from '#/cli/update/source';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { detectShellEnvironment } from '#/utils/process/shell-env';
-import { quoteShellArg } from '#/utils/shell-quote';
-import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
+import { resumeInDirectoryCommand } from '#/utils/resume-command';
 import { LLM_NOT_SET_MESSAGE, NO_ACTIVE_SESSION_MESSAGE } from '../constant/kimi-tui';
-import { isAbortError } from '../utils/errors';
 import { formatErrorMessage } from '../utils/event-payload';
 import { buildExportMarkdown } from '../utils/export-markdown';
+import { nextTranscriptId } from '../utils/transcript-id';
 import { hasUnavailableSessionModel } from '../utils/model-switch';
 import { sessionWorkDir } from '../utils/session-work-dir';
 import type { SlashCommandHost } from './dispatch';
@@ -61,10 +62,10 @@ export async function handleForkCommand(host: SlashCommandHost, _args: string): 
       host.showError(`Session forked (${forkId}), but failed to release its environment: ${msg}`);
       return;
     }
-    const command = forkResumeCommand(host.state.appState.workDir, forkId);
+    const command = resumeInDirectoryCommand(host.state.appState.workDir, forkId);
     let clipboardNote: string;
     try {
-      const method = await copyTextToClipboard(command);
+      const method = await copyTextToClipboard(command.clipboard);
       clipboardNote =
         method === 'native'
           ? 'Command copied to clipboard'
@@ -74,19 +75,13 @@ export async function handleForkCommand(host: SlashCommandHost, _args: string): 
     }
     host.showStatus(
       `Session forked (${forkId}). Still in the original session; switch to the fork via /sessions.\n` +
-        `  To enter the fork in a new process, run: ${command}\n` +
+        `  To enter the fork in a new process, run:${command.shown}\n` +
         `  ${clipboardNote}`,
     );
   } catch (error) {
     const msg = formatErrorMessage(error);
     host.showError(`Failed to fork session: ${msg}`);
   }
-}
-
-function forkResumeCommand(workDir: string, forkId: string): string {
-  const dir = quoteShellArg(workDir);
-  const changeDir = process.platform === 'win32' ? `pushd ${dir}` : `cd ${dir}`;
-  return `${changeDir} && kimi --resume ${quoteShellArg(forkId)}`;
 }
 
 export async function handleExportMdCommand(host: SlashCommandHost, args: string): Promise<void> {
@@ -125,8 +120,7 @@ export async function handleExportMdCommand(host: SlashCommandHost, args: string
     await mkdir(dirname(outputPath), { recursive: true });
     await writeFile(outputPath, md, 'utf-8');
 
-    const linked = toTerminalHyperlink(outputPath, pathToFileURL(outputPath).href);
-    host.showNotice(`Exported ${String(context.history.length)} messages`, linked);
+    host.showNotice(`Exported ${String(context.history.length)} messages`, outputPath, pathToFileURL(outputPath).href);
   } catch (error) {
     const msg = formatErrorMessage(error);
     host.showError(`Failed to export session: ${msg}`);
@@ -151,8 +145,7 @@ export async function handleExportDebugZipCommand(host: SlashCommandHost): Promi
       shellEnv,
       includeGlobalLog: true,
     });
-    const linked = toTerminalHyperlink(result.zipPath, pathToFileURL(result.zipPath).href);
-    host.showNotice('Export complete', linked);
+    host.showNotice('Export complete', result.zipPath, pathToFileURL(result.zipPath).href);
   } catch (error) {
     const msg = formatErrorMessage(error);
     host.showError(`Failed to export session: ${msg}`);
@@ -167,25 +160,19 @@ export async function handleInitCommand(host: SlashCommandHost): Promise<void> {
   }
   if (hasUnavailableSessionModel(host)) return;
 
-  host.deferUserMessages = true;
   host.beginSessionRequest();
   try {
     await session.init();
-    host.track('init_complete');
-    host.streamingUI.timeline.turnEnded('completed');
-    host.streamingUI.finalizeTurnlessRequest((item) => {
-      host.sendQueuedMessage(session, item);
+    host.appendTranscriptEntry({
+      id: nextTranscriptId(),
+      kind: 'user',
+      turnId: undefined,
+      renderMode: 'plain',
+      content: DEFAULT_INIT_PROMPT,
     });
+    host.track('init_complete');
   } catch (error) {
-    if (isAbortError(error)) {
-      host.streamingUI.timeline.turnEnded();
-      host.setAppState({ streamingPhase: 'idle' });
-      host.resetLivePane();
-      return;
-    }
     const msg = error instanceof Error ? error.message : String(error);
     host.failSessionRequest(`Init failed: ${msg}`);
-  } finally {
-    host.deferUserMessages = false;
   }
 }

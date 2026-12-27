@@ -17,6 +17,7 @@ vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: track
 
 import { fetchReleaseNotes, startAutoUpdater, updateChannelFromVersion, UPDATE_CHECK_TIMED_OUT, type ReleaseNotes, type RestartDecision, type UpdateController, type UpdateStatus } from '../../../src/main/release/updater';
 import { log } from '../../../src/main/diagnostics/log';
+import { captureOriginalRuntimeEnvironment } from '../../../src/main/app/runtime-environment';
 import { setServerRegionSource } from '../../../src/main/server/region';
 import { markQuitting } from '../../../src/main/window/window-registry';
 import { isUpdateRolloutEligible, UNCOVERED_ROLLOUT_DELAY_SECONDS, rolloutBucket, rolloutDelayForBucket, type UpdateRolloutInfo } from '../../../src/main/release/update-rollout';
@@ -274,6 +275,32 @@ describe('startAutoUpdater', () => {
     expect(markQuittingMock.mock.invocationCallOrder[0]).toBeLessThan(
       updater.quitAndInstall.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it('restores the original runtime environment before quitAndInstall launches the new version', async () => {
+    vi.stubEnv('KIMI_CODE_HOME', '/original/kimi-home');
+    vi.stubEnv('KIMI_CODE_BASE_URL', undefined);
+    captureOriginalRuntimeEnvironment();
+    vi.stubEnv('KIMI_CODE_HOME', '/override/kimi-home');
+    vi.stubEnv('KIMI_CODE_BASE_URL', 'https://api-test.example.com/coding/v1');
+    const { updater, controller } = setup();
+    const envAtInstall: Array<Record<string, string | undefined>> = [];
+    updater.quitAndInstall.mockImplementation(() => {
+      envAtInstall.push({
+        KIMI_CODE_HOME: process.env['KIMI_CODE_HOME'],
+        KIMI_CODE_BASE_URL: process.env['KIMI_CODE_BASE_URL'],
+      });
+    });
+    updater.emit('update-downloaded', { version: '1.2.3' });
+
+    try {
+      await controller.install();
+    } finally {
+      vi.unstubAllEnvs();
+      captureOriginalRuntimeEnvironment();
+    }
+
+    expect(envAtInstall).toEqual([{ KIMI_CODE_HOME: '/original/kimi-home', KIMI_CODE_BASE_URL: undefined }]);
   });
 
   it('waits for pre-restart cleanup before calling quitAndInstall', async () => {

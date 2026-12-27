@@ -136,6 +136,24 @@ describe('browser site controls', () => {
     configureBrowserDialogs({ isAgentControlled: () => false });
   });
 
+  it.each([
+    ['the clipboard write of a local page', 'clipboard-sanitized-write', 'file:///tmp/page.html', 'file:///tmp/page.html', true, true],
+    ['the clipboard read of a local page', 'clipboard-read', 'file:///tmp/page.html', 'file:///tmp/page.html', true, false],
+    ['a clipboard write from a frame in a local page', 'clipboard-sanitized-write', 'file:///tmp/frame.html', 'file:///tmp/page.html', false, false],
+    ['a clipboard write from a local URL under a web page', 'clipboard-sanitized-write', 'file:///tmp/page.html', 'https://example.test/', true, false],
+    ['a clipboard write from an opaque URL under a local page', 'clipboard-sanitized-write', 'data:text/html,copy', 'file:///tmp/page.html', true, false],
+    ['the location request of a local page', 'geolocation', 'file:///tmp/page.html', 'file:///tmp/page.html', true, false],
+    ['the camera request of a local page', 'media', 'file:///tmp/page.html', 'file:///tmp/page.html', true, false],
+  ])('answers %s without a prompt', (_label, permission, requestingUrl, pageUrl, isMainFrame, allowed) => {
+    let request: NonNullable<Parameters<Session['setPermissionRequestHandler']>[0]> | undefined;
+    configureBrowserSitePermissions({ setPermissionCheckHandler() {}, setPermissionRequestHandler: (handler: Parameters<Session['setPermissionRequestHandler']>[0]) => { request = handler ?? undefined; } } as unknown as Session, () => null, () => 'browser-1');
+    const contents = Object.assign(new EventEmitter(), { id: 1, getURL: () => pageUrl, isDestroyed: () => false });
+    const callback = vi.fn();
+    request!(contents as never, permission as never, callback, { isMainFrame, requestingUrl, ...(permission === 'media' ? { mediaTypes: ['video'] } : {}) } as never);
+    expect(callback).toHaveBeenCalledExactlyOnceWith(allowed);
+    expect(getBrowserPermissionRequests()).toEqual([]);
+  });
+
   it('tells the agent when a frame tries to open an external app', () => {
     resetBrowserDialogsForTest();
     configureBrowserDialogs({ isAgentControlled: () => true });

@@ -98,6 +98,27 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('SubAgentEventHandler — naming a sub agent', () => {
+  it('describes a sub agent by the task it was started for, and nothing once the session is reset', () => {
+    const { handler } = makeSwarmHandler();
+    handler.handleLifecycleEvent(lifecycleEvent('subagent.spawned', 'child-1', 'tc-1'));
+    handler.handleLifecycleEvent(lifecycleEvent('subagent.spawned', 'child-2', 'tc-2'));
+
+    expect(handler.descriptionOf('child-1')).toBe('task child-1');
+    expect(handler.descriptionOf('child-2')).toBe('task child-2');
+    expect(handler.descriptionOf('child-3')).toBeUndefined();
+    handler.resetRuntimeState();
+    expect(handler.descriptionOf('child-1')).toBeUndefined();
+  });
+
+  it('describes a background sub agent restored from history', () => {
+    const { handler } = makeSwarmHandler();
+    handler.backgroundAgentMetadata = new Map([['child-1', { agentId: 'child-1', parentToolCallId: 'tc-1', description: 'Audit files' }]]);
+
+    expect(handler.descriptionOf('child-1')).toBe('Audit files');
+  });
+});
+
 describe('SubAgentEventHandler — swarm render batching', () => {
   it('does not request a render for each child delta routed to a swarm', () => {
     vi.useFakeTimers();

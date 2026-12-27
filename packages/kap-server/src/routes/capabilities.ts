@@ -8,7 +8,7 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   capabilityIdParamSchema,
@@ -19,24 +19,7 @@ import {
 } from '../protocol/rest-capability';
 import { parseActionSuffix } from './action-suffix';
 
-interface CapabilitiesRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type CapabilitiesRouteHost = GetRouteHost & PostRouteHost;
 
 const capabilityTailParamsSchema = z.object({
   tail: z.string().min(1),
@@ -65,6 +48,13 @@ function toCapabilityStatusWire(status: CapabilityStatus): CapabilityStatusWire 
       note: status.install.note,
       confirmation_required: status.install.confirmationRequired,
     },
+    ...(status.unsupportedReason === undefined
+      ? {}
+      : {
+          unsupported_reason: 'minVersion' in status.unsupportedReason
+            ? { code: status.unsupportedReason.code, min_version: status.unsupportedReason.minVersion }
+            : { code: status.unsupportedReason.code },
+        }),
   };
 }
 

@@ -8,7 +8,7 @@ import type {
   UserMessage,
   UserMessageAttributes,
 } from '@moonshot-ai/core/llm/message';
-import { emptyUsage } from '@moonshot-ai/core/llm/usage';
+import { emptyUsage, toPublicUsage } from '@moonshot-ai/core/llm/usage';
 
 export const EMPTY_LOOP_PROMPT: UserMessage = { role: 'user', content: [] };
 
@@ -53,7 +53,9 @@ function historyEntryFromContextWithOptions(
       const attributes = compactAttributes<AssistantMessageAttributes>({
         ...base,
         messageId: entry.providerMessageId,
-        usage: entry.usage ?? (entry.partial === true ? undefined : emptyUsage()),
+        usage: entry.usage === undefined
+          ? (entry.partial === true ? undefined : emptyUsage())
+          : toPublicUsage(entry.usage),
       });
       return {
         role: 'assistant',
@@ -129,7 +131,7 @@ export function contextFromHistoryEntry(
       id: attributes?.promptId ?? legacy.id,
       origin: attributes?.origin ?? legacy.origin,
       providerMessageId: attributes?.messageId ?? legacy.providerMessageId,
-      usage: attributes?.usage,
+      usage: attributes?.usage === undefined ? undefined : toPublicUsage(attributes.usage),
       isError: attributes?.isError ?? legacy.isError,
       partial: attributes?.partial ?? legacy.partial,
       llmTiming: attributes?.llmTiming ?? legacy.llmTiming,

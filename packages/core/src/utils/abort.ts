@@ -16,6 +16,22 @@ export function withAbort(parent: AbortSignal): AbortScope {
   };
 }
 
+export function onAbort(signal: AbortSignal, fn: () => void): Disposable {
+  if (signal.aborted) {
+    fn();
+    return { [Symbol.dispose]() {} };
+  }
+  signal.addEventListener('abort', fn, { once: true });
+  let disposed = false;
+  return {
+    [Symbol.dispose]() {
+      if (disposed) return;
+      disposed = true;
+      signal.removeEventListener('abort', fn);
+    },
+  };
+}
+
 export function isUserCancellation(value: unknown): boolean {
   return typeof value === 'object' && value !== null && 'userCancelled' in value && value.userCancelled === true;
 }

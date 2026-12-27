@@ -27,7 +27,7 @@ import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
+import { historyEntryFromContext } from '#/agent/loop/history';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -79,6 +79,8 @@ const V2_ONLY_RECORD_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
+  'auto_review.ancestry_recorded',
+  'auto_review.decision',
   'tower_mode.enter',
   'tower_mode.exit',
   'task.started',
@@ -98,13 +100,9 @@ const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
   'prompt.aborted',
   'prompt.completed',
   'prompt.steered',
-  'token_counting.measured',
-  'token_counting.truncated',
-  'token_counting.rebased',
   'cron.add',
   'cron.delete',
   'cron.cursor',
-  'token_counting.turn_recorded',
   'turn.step.retrying',
   'turn.step.interrupted',
   'subagent.spawned',
@@ -625,9 +623,13 @@ describe('AgentRecords persistence metadata', () => {
     expect(restored.size).toBe(restored.estimated);
     expect(restored.size).toBeGreaterThan(0);
 
-    await ctx.dispatcher.dispatch(
-      new TokenCountingMeasured({ agentId: 'main', length: 1, tokens: 42 }),
-    );
+    context.remind(historyEntryFromContext({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'restored answer' }],
+      toolCalls: [],
+      usage: { inputOther: 40, output: 2, inputCacheRead: 0, inputCacheCreation: 0 },
+    }));
+    context.flushReminders();
     expect(tokenCounting.get()).toEqual({
       size: 42,
       measured: 42,

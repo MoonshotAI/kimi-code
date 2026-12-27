@@ -2,7 +2,7 @@ import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 import type { KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
 
 import { getCacheHintConfig, peekCacheHintConfig } from '#/utils/cache-hint-config';
-import { currentTuiConfig } from '../commands/config';
+import { savedTuiConfig } from '../commands/config';
 import {
   CacheHintDialogComponent,
   type CacheHintAction,
@@ -15,7 +15,7 @@ import { evaluateCacheHint } from '../utils/cache-hint';
 import { rebaseInlineSkillActivations } from '../utils/inline-skill-tokens';
 import { formatErrorMessage } from '../utils/event-payload';
 import {
-  makeSessionExtractionResendable,
+  makeExtractionResendable,
   type ExtractionResult,
 } from '../utils/image-placeholder';
 
@@ -220,7 +220,7 @@ export class CacheHintController {
         return;
       }
       try {
-        extraction = await makeSessionExtractionResendable(extraction, session);
+        extraction = makeExtractionResendable(extraction);
       } catch (error) {
         this.host.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}. Paste the image again before retrying.`);
         this.restoreStashedInput(stash);
@@ -319,7 +319,7 @@ export class CacheHintController {
       case 'never':
         host.setAppState({ cacheExpiryHint: false });
         try {
-          await saveTuiConfig({ ...currentTuiConfig(host), cacheExpiryHint: false });
+          await saveTuiConfig({ ...(await savedTuiConfig(host)), cacheExpiryHint: false });
         } catch {
           host.showError('Failed to save the tui.toml preference.');
         }

@@ -25,6 +25,31 @@ registerConfigSection(MERGE_ALL_AVAILABLE_SKILLS_SECTION, MergeAllAvailableSkill
   defaultValue: true,
 });
 
+export const SKILLS_SECTION = 'skills';
+
+export const SkillConfigEntrySchema = z
+  .object({
+    name: z.string().min(1).optional(),
+    path: z.string().min(1).optional(),
+    enabled: z.boolean(),
+  })
+  .refine((entry) => (entry.name === undefined) !== (entry.path === undefined), {
+    error: 'exactly one of "name" or "path" must be provided',
+  });
+
+export const SkillsConfigSchema = z
+  .object({
+    config: z.array(SkillConfigEntrySchema).optional(),
+  })
+  .optional();
+
+export type SkillConfigEntry = z.infer<typeof SkillConfigEntrySchema>;
+export type SkillsConfig = z.infer<typeof SkillsConfigSchema>;
+
+registerConfigSection(SKILLS_SECTION, SkillsConfigSchema, {
+  defaultValue: {},
+});
+
 export const BUILTIN_PRODUCT_SKILLS_SECTION = 'builtinProductSkills';
 export const BuiltinProductSkillsConfigSchema = z.boolean().optional();
 export type BuiltinProductSkillsConfig = z.infer<typeof BuiltinProductSkillsConfigSchema>;

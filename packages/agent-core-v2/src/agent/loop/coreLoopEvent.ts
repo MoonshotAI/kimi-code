@@ -1,6 +1,6 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
-import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
-import type { LoopEmitted, TurnOutcome, TurnTrigger } from '@moonshot-ai/core/loop/index';
+import type { UserMessage } from '@moonshot-ai/core/llm/message';
+import type { Cause, LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
 
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
@@ -8,7 +8,7 @@ import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentEvent2 } from '#/app/event/event2';
 import type { IEventBus } from '#/app/event/eventBus';
-import { ErrorCodes, Error2, toKimiErrorPayload } from '#/errors';
+import { ErrorCodes, Error2 } from '#/errors';
 
 import { turnPromptText, type TurnEndReason } from './turnEvents';
 import type { TurnEndedPayload } from './turnOps';
@@ -61,57 +61,64 @@ export interface CoreTurnLifecycleHandlers {
   ) => void;
 }
 
-export interface CoreTurnLifecycleOptions {
-  readonly fallbackMessage?: (agentId: string) => UserMessage | undefined;
+interface OpenTurn {
+  readonly turnId: number;
+  readonly message?: UserMessage;
+  readonly origin?: PromptOrigin;
+  readonly promptId?: string;
+  started: boolean;
+}
+
+function openTurnFromEnvelope(event: Extract<LoopEmitted, { type: 'turn.started' | 'turn.resumed' }>): OpenTurn {
+  return {
+    turnId: event.turnId,
+    ...(event.message === undefined ? {} : { message: event.message }),
+    ...(event.origin === undefined ? {} : { origin: event.origin as PromptOrigin }),
+    ...(event.promptId === undefined ? {} : { promptId: event.promptId }),
+    started: event.type === 'turn.resumed' || event.promptOnly === true,
+  };
 }
 
 export function onCoreTurnLifecycle(
   bus: IEventBus,
   handlers: CoreTurnLifecycleHandlers,
-  options: CoreTurnLifecycleOptions = {},
 ): IDisposable {
-  const activeTurns = new Map<string, number>();
-  const turnMessages = new Map<string, UserMessage | undefined>();
-  const turnTriggers = new Map<string, TurnTrigger>();
+  const openTurns = new Map<string, OpenTurn>();
   return bus.subscribe(CoreLoopEvent, (envelope) => {
     const { agentId, event } = envelope;
-    if (event.type === 'turn.started') {
-      turnMessages.set(agentId, event.message);
-      turnTriggers.set(agentId, event.trigger);
-    } else if (
-      event.type === 'message.appended' &&
-      (event.source === 'normal' || event.source === 'notify') &&
-      event.message.role === 'user'
-    ) {
-      turnMessages.set(agentId, event.message);
-    }
-    if (event.type === 'turn.ended') {
-      turnMessages.delete(agentId);
-      turnTriggers.delete(agentId);
-      if (activeTurns.get(agentId) !== event.turnId) return;
-      activeTurns.delete(agentId);
-      handlers.onEnded?.(event, envelope);
+    if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+      const open = openTurnFromEnvelope(event);
+      openTurns.set(agentId, open);
+      if (open.started) handlers.onStarted?.(event.turnId, envelope, coreTurnStart(open.turnId, open.message, open.origin, open.promptId));
       return;
     }
-    const startsTurn =
-      event.type === 'step.started' ||
-      event.type === 'turn.resumed' ||
-      (event.type === 'turn.started' && event.promptOnly === true);
-    if (!startsTurn) return;
-    if (activeTurns.get(agentId) === event.turnId) return;
-    activeTurns.set(agentId, event.turnId);
-    const trigger = turnTriggers.get(agentId) ?? 'continue';
-    const message =
-      event.type === 'turn.resumed' || trigger === 'continue'
-        ? options.fallbackMessage?.(agentId)
-        : turnMessages.get(agentId);
-    handlers.onStarted?.(event.turnId, envelope, coreTurnStart(event.turnId, message));
+    if (event.type === 'step.started') {
+      const previous = openTurns.get(agentId);
+      if (previous !== undefined && previous.turnId === event.turnId && previous.started) return;
+      const open: OpenTurn = previous !== undefined && previous.turnId === event.turnId
+        ? { ...previous, started: true }
+        : { turnId: event.turnId, started: true };
+      openTurns.set(agentId, open);
+      handlers.onStarted?.(event.turnId, envelope, coreTurnStart(open.turnId, open.message, open.origin, open.promptId));
+      return;
+    }
+    if (event.type !== 'turn.ended') return;
+    const open = openTurns.get(agentId);
+    if (open?.turnId !== event.turnId) return;
+    openTurns.delete(agentId);
+    if (!open.started) return;
+    handlers.onEnded?.(event, envelope);
   });
 }
 
-export function coreTurnStart(turnId: number, message?: UserMessage): CoreTurnStart {
-  const origin = (message?.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
-  const promptId = message?.attributes?.promptId;
+export function coreTurnStart(
+  turnId: number,
+  message?: UserMessage,
+  originOverride?: PromptOrigin,
+  promptIdOverride?: string,
+): CoreTurnStart {
+  const origin = originOverride ?? (message?.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+  const promptId = promptIdOverride ?? message?.attributes?.promptId;
   const base = promptId === undefined ? { turnId, origin } : { turnId, promptId, origin };
   if (message === undefined) return base;
   const prompt = turnPromptText(
@@ -121,8 +128,13 @@ export function coreTurnStart(turnId: number, message?: UserMessage): CoreTurnSt
   return prompt === undefined ? base : { ...base, prompt };
 }
 
-export function lastUserMessage(messages: readonly Message[]): UserMessage | undefined {
-  return messages.findLast((item): item is UserMessage => item.role === 'user');
+export function isTurnStartingBlocked(outcome: TurnOutcome): outcome is Extract<TurnOutcome, { type: 'blocked' }> {
+  return outcome.type === 'blocked' && outcome.at === 'turn.starting';
+}
+
+export function turnStartingBlockedError(cause: Cause): Error2 {
+  const message = cause.message ?? cause.reason;
+  return new Error2(cause.reason === 'blocked' ? ErrorCodes.PROMPT_BLOCKED : ErrorCodes.INTERNAL, message);
 }
 
 export function turnOutcomeReason(outcome: TurnOutcome): TurnEndReason {
@@ -135,23 +147,5 @@ export function turnOutcomeReason(outcome: TurnOutcome): TurnEndReason {
       return 'failed';
     case 'blocked':
       return 'blocked';
-  }
-}
-
-export function turnOutcomeResult(outcome: TurnOutcome): CoreTurnEndResult {
-  switch (outcome.type) {
-    case 'done':
-      return { reason: 'completed' };
-    case 'aborted':
-      return { reason: 'cancelled' };
-    case 'failed':
-      return { reason: 'failed', error: toKimiErrorPayload(outcome.error ?? new Error('Turn failed')) };
-    case 'blocked':
-      return {
-        reason: 'failed',
-        error: toKimiErrorPayload(
-          new Error2(ErrorCodes.INTERNAL, outcome.cause.message ?? outcome.cause.reason),
-        ),
-      };
   }
 }

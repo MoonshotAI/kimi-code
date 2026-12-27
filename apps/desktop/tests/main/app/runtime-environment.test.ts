@@ -7,6 +7,7 @@ const appMocks = vi.hoisted(() => ({
   version: '1.40.0-canary.1',
   isPackaged: true,
   userDataDir: '',
+  relaunchEnv: [] as Array<string | undefined>,
 }));
 
 vi.mock('electron', () => ({
@@ -16,11 +17,19 @@ vi.mock('electron', () => ({
       return appMocks.isPackaged;
     },
     getPath: (name: string) => (name === 'userData' ? appMocks.userDataDir : `/tmp/${name}`),
+    relaunch: () => {
+      appMocks.relaunchEnv.push(process.env['KIMI_CODE_HOME']);
+    },
   },
 }));
 
+vi.mock('../../../src/main/app/deep-link', () => ({ extractDeepLink: () => undefined }));
+vi.mock('../../../src/main/app/launch-state', () => ({ markCleanExit: () => {} }));
+
+import { relaunchDesktop } from '../../../src/main/app/relaunch';
 import {
   applyRuntimeEnvironmentOverrides,
+  captureOriginalRuntimeEnvironment,
   expandRuntimeHome,
   getRuntimeEnvironmentState,
   parseRuntimeEnvironmentInput,
@@ -44,6 +53,7 @@ describe('runtime-environment persistence and process env management', () => {
     appMocks.userDataDir = join(tempDir, 'userData');
     appMocks.version = '1.40.0-canary.1';
     appMocks.isPackaged = true;
+    appMocks.relaunchEnv = [];
     for (const key of ENV_SNAPSHOT_KEYS) vi.stubEnv(key, undefined);
   });
 
@@ -100,6 +110,7 @@ describe('runtime-environment persistence and process env management', () => {
     };
 
     writeRuntimeEnvironment({ enabled: true, overrides }, appMocks.userDataDir);
+    captureOriginalRuntimeEnvironment();
     applyRuntimeEnvironmentOverrides(appMocks.userDataDir, fakeHome);
     expect(process.env['KIMI_CODE_HOME']).toBe(resolve(fakeHome, '.kimi-code-test'));
     expect(process.env['KIMI_CODE_OAUTH_HOST']).toBe('https://auth-test.example.com');
@@ -107,12 +118,44 @@ describe('runtime-environment persistence and process env management', () => {
 
     writeRuntimeEnvironment({ enabled: false, overrides }, appMocks.userDataDir);
     restoreRuntimeEnvironmentForRelaunch();
+    captureOriginalRuntimeEnvironment();
     applyRuntimeEnvironmentOverrides(appMocks.userDataDir, fakeHome);
 
     expect(process.env['KIMI_CODE_HOME']).toBeUndefined();
     expect(process.env['KIMI_CODE_OAUTH_HOST']).toBe('https://shell-inherited.example.com');
     expect(process.env['KIMI_CODE_BASE_URL']).toBeUndefined();
     expect(readRuntimeEnvironment(appMocks.userDataDir)).toEqual({ enabled: false, overrides });
+  });
+
+  it('keeps the launcher-provided KIMI_CODE_HOME when a parent Desktop leaked an env snapshot', () => {
+    const launcherHome = resolve(fakeHome, '.kimi-code-launcher');
+    vi.stubEnv(
+      'KIMI_DESKTOP_ORIGINAL_ENV',
+      JSON.stringify(Object.fromEntries(RUNTIME_ENVIRONMENT_KEYS.map((key) => [key, null]))),
+    );
+    vi.stubEnv('KIMI_CODE_HOME', launcherHome);
+
+    captureOriginalRuntimeEnvironment();
+    applyRuntimeEnvironmentOverrides(appMocks.userDataDir, fakeHome);
+
+    expect(process.env['KIMI_CODE_HOME']).toBe(launcherHome);
+  });
+
+  it('keeps the original env snapshot out of process.env and restores it before every relaunch', () => {
+    const launcherHome = resolve(fakeHome, '.kimi-code-launcher');
+    vi.stubEnv('KIMI_CODE_HOME', launcherHome);
+    writeRuntimeEnvironment(
+      { enabled: true, overrides: { KIMI_CODE_HOME: '~/.kimi-code-test' } },
+      appMocks.userDataDir,
+    );
+
+    captureOriginalRuntimeEnvironment();
+    applyRuntimeEnvironmentOverrides(appMocks.userDataDir, fakeHome);
+    expect(process.env['KIMI_CODE_HOME']).toBe(resolve(fakeHome, '.kimi-code-test'));
+    expect(process.env['KIMI_DESKTOP_ORIGINAL_ENV']).toBeUndefined();
+
+    relaunchDesktop();
+    expect(appMocks.relaunchEnv).toEqual([launcherHome]);
   });
 
   it('surfaces loadError on malformed JSON without crashing and ignores overrides on packaged stable', () => {

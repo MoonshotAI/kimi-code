@@ -3,11 +3,7 @@ import { stat } from 'node:fs/promises';
 
 import { join, normalize } from 'pathe';
 import lockfile from 'proper-lockfile';
-
-import { LifecycleScope } from '#/app/scopes';
-
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { normalizeDir } from '#/_base/utils/workdir-slug';
@@ -403,11 +399,3 @@ function projectsCorrupted(message: string): StorageError {
     details: { key: PROJECTS_KEY },
   });
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IProjectPersistence,
-  FileProjectPersistence,
-  ScopeActivation.OnScopeCreated,
-  'workspace',
-);

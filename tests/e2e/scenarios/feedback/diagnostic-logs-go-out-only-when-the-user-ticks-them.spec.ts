@@ -9,7 +9,7 @@ scenario(
   {
     kimiAccount: true,
     onlyOn: ['desktop'],
-    reason: 'Only Desktop offers Submit diagnostic logs: it collects them from its own log files. The web UI has no way to reach them, and the terminal UI and ACP have no such option.',
+    reason: 'Only Desktop offers Submit diagnostics (logs and crash reports): it collects them from its own diagnostic files. The web UI has no way to reach them, and the terminal UI and ACP have no such option.',
   },
   async ({ product, model, kimi }) => {
     model.script(say('The build is green.'));

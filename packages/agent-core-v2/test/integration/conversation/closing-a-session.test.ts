@@ -1,0 +1,176 @@
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+
+import { deferred, nodeShellCommand, startFakeMcpHttpServer, TIMEOUTS, writeKimiConfig, type KimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { bash, fakeModelConfig, held, reply, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
+import { join, normalize } from 'pathe';
+import { afterEach, expect, test as base } from 'vitest';
+
+import { bootstrap, ensureMainAgentHandle, IAgentGoalService, IAgentLoopService, IEventBus, ISessionManager, logSeed, resolveLoggingConfig, type Scope, subscribeLegacyTurnEvents } from '#/index';
+
+import { stubClientIdentity } from '../../app/bootstrap/stubs';
+
+type Facts = Readonly<Record<string, unknown>>;
+
+const test = base.extend<ModelFixtures & HomeFixtures>({ ...modelFixtures(), ...homeFixtures() });
+const ID = 'session_1';
+const WAIT = { timeout: TIMEOUTS.wait };
+let app: Scope | undefined;
+
+async function start({ dataDir, home, workspace }: TestHome, model: FakeModel, config: KimiConfig = {}) {
+  await model.listen();
+  await writeKimiConfig(dataDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo', ...config });
+  app = bootstrap(
+    // Locks belong to a process, and here the one that quits is also the one that starts again.
+    { homeDir: dataDir, osHomeDir: home, cwd: workspace, clientIdentity: stubClientIdentity, env: { KIMI_CODE_SESSION_LOCK: '0' } },
+    logSeed(resolveLoggingConfig({ homeDir: dataDir, env: {} })),
+  ).app;
+  const sessions = app.accessor.get(ISessionManager);
+  return { sessions, create: (sessionId = ID) => sessions.create({ sessionId, workDir: workspace, mainAgentBinding: { profile: 'agent' } }) };
+}
+
+async function quit(): Promise<void> {
+  app?.dispose();
+  await app?.instantiation.disposeAsync();
+  app = undefined;
+}
+
+afterEach(quit);
+
+/** The main conversation of an open session, and what its clients hear from now on. */
+async function conversation(session: Awaited<ReturnType<ISessionManager['resume']>>) {
+  const agent = (await ensureMainAgentHandle(session!, { binding: { profile: 'agent' } }))!.accessor;
+  const loop = agent.get(IAgentLoopService);
+  const heard: { readonly type: string; readonly promptId?: string }[] = [];
+  const answering = deferred();
+  agent.get(IEventBus).subscribe((event) => { heard.push(event); });
+  subscribeLegacyTurnEvents(agent.get(IEventBus), { agentId: 'main', onEvent: ({ type }) => { if (type === 'assistant.delta') answering.resolve(); } });
+  return {
+    loop,
+    goals: agent.get(IAgentGoalService),
+    answering: answering.promise,
+    send: (promptId: string) => loop.submit({ role: 'user', content: [{ type: 'text', text: promptId }], attributes: { promptId } }),
+    told: (type: string) => heard.filter((event) => event.type === type),
+  };
+}
+
+async function saved({ dataDir }: TestHome): Promise<readonly Facts[]> {
+  const files = (await readdir(dataDir, { recursive: true })).map((file) => normalize(file)).filter((file) => file.includes(`${ID}/`) && file.endsWith('/wire.jsonl'));
+  expect(files).toHaveLength(1);
+  return (await readFile(join(dataDir, files[0]!), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as Facts);
+}
+
+/** The messages of each request, without the reminders the engine adds. */
+const sent = (model: FakeModel) => model.requests('main').map(({ view }) => view.messages.filter(({ role, text }) => role !== 'tool' && text !== '' && !text.startsWith('<')).map(({ text }) => text));
+
+test('closing a session or quitting stops what it is doing, and it only goes on with the next message after it is opened again', async ({ model, testHome }) => {
+  const { sessions, create } = await start(testHome, model);
+  const { loop, answering, send, told } = await conversation(await create());
+  const serve = nodeShellCommand('setInterval(() => {}, 1_000)');
+  model.script(bash({ command: serve, description: 'Serve', run_in_background: true }), held('answer', reply(say('It runs'), say(' on port 80.')), 1));
+  send('Serve it.');
+  await answering;
+  send('Is it up?');
+  send('And now?');
+
+  await Promise.all([sessions.close(ID), sessions.close(ID)]);
+  expect(sessions.get(ID)).toBeUndefined();
+  expect(() => send('Too late.')).toThrow('Agent loop disposed');
+  expect(told('prompt.aborted').map(({ promptId }) => promptId).toSorted()).toEqual(['And now?', 'Is it up?', 'Serve it.']);
+  expect(told('task.terminated')).toMatchObject([{ info: { description: 'Serve', status: 'killed' } }]);
+  const records = await saved(testHome);
+  expect(records.filter(({ type }) => type === 'turn.cancel' || type === 'turn.ended')).toMatchObject([
+    { type: 'turn.cancel', turnId: 0, target: 'active', reason: 'aborted' },
+    { type: 'turn.ended', turnId: 0, reason: 'cancelled' },
+  ]);
+
+  const { loop: again, goals, send: ask } = await conversation(await sessions.resume(ID));
+  expect(again).not.toBe(loop);
+  await again.settled();
+  expect(model.requests('main')).toHaveLength(2);
+  model.script(say('Not any more.'));
+  ask('Still there?');
+  await again.settled();
+  expect(sent(model).at(-1)).toEqual(['Serve it.', 'It runs', 'Still there?']);
+  expect(model.requests('main').at(-1)!.texts('user').filter((text) => text.includes('Serve killed.'))).toHaveLength(1);
+
+  model.script(held('second answer', say('Never finished.')));
+  ask('Start over.');
+  await model.hold('second answer').reached();
+  await goals.createGoal({ objective: 'ship' });
+  await goals.cancelGoal();
+  ask('Never sent.');
+  await quit();
+  await expect.poll(() => model.requests('main').at(-1)!.state, WAIT).toBe('aborted');
+  const { loop: next, send: tell } = await conversation(await (await start(testHome, model)).sessions.resume(ID));
+  model.script(say('Hello again.'));
+  tell('Back.');
+  await next.settled();
+  expect(sent(model).at(-1)!.slice(-3)).toEqual(['Not any more.', 'Start over.', 'Back.']);
+  expect(model.requests('main').at(-1)!.texts('user').filter((text) => text.includes('cancelled the current goal'))).toHaveLength(1);
+  expect(model.requests('main')).toHaveLength(5);
+  expect((await saved(testHome)).filter(({ type }) => type === 'turn.prompt').map(({ turnId }) => turnId)).toEqual([0, 1, 2, 3, 4]);
+});
+
+test('the first messages wait until the MCP servers have connected, and a session closed before that sends nothing', async ({ model, testHome, onTestFinished }) => {
+  const connected = deferred();
+  const server = await startFakeMcpHttpServer({
+    tools: [{ name: 'append', inputSchema: { properties: {} } }],
+    intercept: async () => { await connected.promise; return undefined; },
+  });
+  onTestFinished(() => server.close());
+  await writeFile(join(testHome.dataDir, 'mcp.json'), JSON.stringify({ mcpServers: { notes: { type: 'http', url: server.url } } }));
+  const { sessions, create } = await start(testHome, model, { extra: { mcp: { startup_wait_ms: 60_000 } } });
+  const { loop, send, told } = await conversation(await create());
+  const closed = await conversation(await create('session_2'));
+  const archived = await conversation(await create('session_3'));
+  expect(['taken back', 'first', 'second'].map((text) => send(text).acceptedAs)).toEqual(['queue', 'queue', 'queue']);
+  expect(loop.cancel()).toBe(true);
+  closed.send('never sent');
+  archived.send('never sent either');
+  const closing = Promise.all([sessions.close('session_2'), sessions.archive('session_3')]);
+  await expect.poll(() => [closed, archived].flatMap((one) => one.told('prompt.aborted')).length, WAIT).toBe(2);
+  expect(() => closed.send('too late')).toThrow('Agent loop disposed');
+  expect(model.requests()).toEqual([]);
+
+  model.script(say('One.'), say('Two.'));
+  connected.resolve();
+  await Promise.all([closing, loop.settled()]);
+  expect(sent(model)).toEqual([['first'], ['first', 'One.', 'second']]);
+  expect(model.requests('main')[0]!.rawBody).toContain('mcp__notes__append');
+  expect(told('prompt.started').map(({ promptId }) => promptId)).toEqual(['first', 'second']);
+  expect(told('prompt.aborted').map(({ promptId }) => promptId)).toEqual(['taken back']);
+});
+
+test('a fork takes what was said so far, and the session it came from answers all its messages', async ({ model, testHome }) => {
+  const { sessions, create } = await start(testHome, model);
+  const { loop, send } = await conversation(await create());
+  const fork = (newSessionId: string) => sessions.fork({ sourceSessionId: ID, newSessionId });
+  model.script(held('one', say('One.')), say('Two.'), say('Three.'));
+  send('one');
+  await model.hold('one').reached();
+  send('two');
+  await fork('while_answering');
+  expect(loop.snapshot()).toMatchObject({ state: 'running', queue: [{ attributes: { promptId: 'two' } }] });
+  model.hold('one').release();
+  await loop.settled();
+
+  const forking = fork('while_idle');
+  await expect.poll(() => loop.snapshot().paused, { ...WAIT, interval: 0 }).toBe(true);
+  expect(send('three').acceptedAs).toBe('queue');
+  await forking;
+  await loop.settled();
+  for (const id of ['while_answering', 'while_idle']) {
+    const copy = await conversation(await sessions.resume(id));
+    model.script(say('Copied.'));
+    copy.send(id);
+    await copy.loop.settled();
+  }
+  expect(sent(model)).toEqual([
+    ['one'],
+    ['one', 'One.', 'two'],
+    ['one', 'One.', 'two', 'Two.', 'three'],
+    ['one', 'while_answering'],
+    ['one', 'One.', 'two', 'Two.', 'while_idle'],
+  ]);
+});

@@ -11,14 +11,14 @@ import { AsyncEmitter, Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService, type ConfigSectionChangedEvent } from '#/app/config/config';
-import { MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
+import { MCP_SECTION, type McpSection } from '#/features/mcp/app/mcpConfig/configSection';
 import {
   IMcpConfigStore,
   type McpConfigWriteEvent,
-} from '#/app/mcpConfig/configStore';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { PluginReloadEvent } from '#/app/plugin/types';
+} from '#/features/mcp/app/mcpConfig/configStore';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { PluginReloadEvent } from '#/features/plugin/app/types';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
@@ -30,7 +30,7 @@ import {
   type McpServersChange,
 } from '#/project/projectMcpConfig/projectMcpConfig';
 import { ProjectMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfigService';
-import * as mcpConfigLoader from '#/app/mcpConfig/configLoader';
+import * as mcpConfigLoader from '#/features/mcp/app/mcpConfig/configLoader';
 import {
   IProjectTrust,
   type ProjectTrustChange,

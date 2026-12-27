@@ -1,5 +1,6 @@
 
-import { isLinuxDesktop, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
+import { isLinuxDesktop, isMacosDesktop, isWindowsDesktop } from '../core/lib';
+import { REMOTE_OPEN_IN_APP_IDS, type RemoteOpenInRequest } from '../../shared/open-in';
 import { track } from './track';
 
 import iconVscode from '../assets/app-icons/vscode.png';
@@ -61,6 +62,7 @@ export interface OpenInAppOption {
 interface DesktopOpenInBridge {
   listOpenInApps?: (filePath?: string) => Promise<OpenInAppOption[]>;
   openInApp?: (appId: string, path: string) => Promise<{ ok: boolean; error?: string }>;
+  openRemoteInApp?: (request: RemoteOpenInRequest) => Promise<{ ok: boolean; error?: string }>;
 }
 
 function bridge(): DesktopOpenInBridge | undefined {
@@ -93,6 +95,28 @@ export async function openInNativeApp(appId: string, path: string): Promise<bool
     return true;
   } catch {
     return false;
+  }
+}
+
+const REMOTE_OPEN_IN_ID_SET: ReadonlySet<string> = new Set(REMOTE_OPEN_IN_APP_IDS);
+
+export async function listRemoteOpenInApps(filePath?: string): Promise<OpenInAppOption[]> {
+  if (typeof bridge()?.openRemoteInApp !== 'function') return [];
+  return (await listNativeOpenInApps(filePath)).filter((app) => REMOTE_OPEN_IN_ID_SET.has(app.id));
+}
+
+export async function openRemoteInNativeApp(
+  request: RemoteOpenInRequest,
+): Promise<{ ok: boolean; error?: string }> {
+  const b = bridge();
+  if (typeof b?.openRemoteInApp !== 'function') return { ok: false, error: 'remote open-in is not supported' };
+  try {
+    const result = await b.openRemoteInApp(request);
+    if (!result?.ok) return { ok: false, error: result?.error ?? 'open failed' };
+    track('native_feature_used', { feature: 'open_in' });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
 

@@ -1,3 +1,4 @@
+export { startHttpFixture, type HttpEndpoint } from '#/model/http-transport';
 export { TestkitError, WaitTimeoutError } from '#/errors';
 export { startBrowserSite, type BrowserSite } from '#/fixtures/browser-site';
 export {
@@ -11,6 +12,7 @@ export {
   type TomlValue,
 } from '#/fixtures/config';
 export { CLI_BUILD_ENV, CLI_ENTRY_ENV, installedKimiCliEntry, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs, type KimiCliBuild } from '#/fixtures/cli';
+export { installKimiCliSession, type KimiCliSession } from '#/fixtures/kimi-cli';
 export { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES, type TestEnvOptions } from '#/fixtures/env';
 export {
   bashPathOf,
@@ -74,7 +76,10 @@ export {
   type FakeMcpHttpServer,
   type FakeMcpHttpServerOptions,
 } from '#/fixtures/mcp-http';
-export { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
+export { startMcpIssuer, type McpIssuerOptions } from '#/fixtures/mcp-issuer';
+export { STALL_PRELOAD, stallLogs, stallWatchEnv, watchDisk, type DiskWatch } from '#/fixtures/stall';
+export { FAKE_MCP_OAUTH_APPROVE, FAKE_MCP_OAUTH_PATHS, type FakeMcpOAuthLog } from '#/fixtures/mcp-oauth';
+export { BROKEN_DATA_URLS, dataUrl, mp4Header, mp4Video, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 export {
   installNetworkGuard,
   NETWORK_GUARD_PRELOAD,
@@ -105,18 +110,23 @@ export {
   type LeftoverOptions,
   type ProcessEntry,
 } from '#/fixtures/process-tree';
+export { FileOwnerError, windowsFileOwners } from '#/fixtures/windows-file-owners';
 export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
+export { programStandIn } from '#/fixtures/program-stand-in';
 export {
   corpusDirectory,
   corpusProblems,
   installCorpus,
   installedCorpusPath,
+  installNewerReleaseSession,
   installedCorpusText,
   latestRichCorpus,
   recipeOf,
   releasedCorpora,
   releasedCorpus,
+  NEWER_RELEASE_SESSION_PROBLEM,
   RELEASED_ANSWER,
+  isBinaryCorpusFile,
   RELEASED_PACKAGE,
   RELEASED_PROMPT,
   RELEASED_WORKSPACE,
@@ -124,14 +134,26 @@ export {
   RICH_CONTINUE_PROMPT,
   RICH_FINAL_ANSWER,
   RICH_FIRST_PROMPT,
+  TOOL_INTERACTIVE_APPROVAL_ANSWER,
+  TOOL_INTERACTIVE_APPROVAL_PROMPT,
+  TOOL_INTERACTIVE_FIRST_ANSWER,
+  TOOL_INTERACTIVE_FIRST_PROMPT,
+  TOOL_INTERACTIVE_LAST_ANSWER,
+  TOOL_INTERACTIVE_LAST_PROMPT,
+  TOOL_INTERACTIVE_MID_ANSWER,
+  TOOL_INTERACTIVE_MID_PROMPT,
+  TOOL_INTERACTIVE_PLAN_ANSWER,
+  TOOL_INTERACTIVE_PLAN_PROMPT,
   sha256,
   templateOf,
   type CapturedPaths,
   type CorpusManifest,
   type CorpusRecipe,
+  type NewerReleaseSession,
   type ReleasedCorpus,
 } from '#/fixtures/released-corpus';
 export { repoPath } from '#/fixtures/repo';
+export { ripgrepPath } from '#/fixtures/ripgrep';
 export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
 export { contentDigest, directoryChanges, snapshotDirectory, type DirectoryChange, type DirectorySnapshot } from '#/fixtures/snapshot';
 export { ELECTRON_BROWSER_PRELOAD, SYSTEM_BROWSER_LOG_ENV, systemBrowserEnv } from '#/fixtures/system-browser';

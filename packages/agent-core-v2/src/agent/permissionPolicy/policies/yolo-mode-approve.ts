@@ -1,6 +1,8 @@
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type {
   PermissionPolicy,
+  PermissionPolicyContext,
+  PermissionPolicyEvaluationState,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 
@@ -11,7 +13,12 @@ export class YoloModeApprovePermissionPolicyService implements PermissionPolicy 
     @IAgentPermissionModeService private readonly modeService: IAgentPermissionModeService,
   ) {}
 
-  evaluate(): PermissionPolicyResult | undefined {
-    return this.modeService.mode === 'yolo' ? { kind: 'approve' } : undefined;
+  evaluate(
+    _context: PermissionPolicyContext,
+    state?: PermissionPolicyEvaluationState,
+  ): PermissionPolicyResult | undefined {
+    return (state?.mode ?? this.modeService.mode) === 'yolo'
+      ? { kind: 'approve', unconditional: true }
+      : undefined;
   }
 }

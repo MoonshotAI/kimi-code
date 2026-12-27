@@ -104,6 +104,10 @@ function makeMcpStub(): McpStub {
       servers.delete(name);
       return list();
     },
+    probeServer: async (server) => {
+      calls.push(`probeServer:${server.name}`);
+      return { status: 'connected', toolCount: 0 };
+    },
     testServer: async (target) => {
       calls.push('testServer');
       state.lastTestTarget = target;

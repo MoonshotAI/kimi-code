@@ -1,10 +1,10 @@
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type {
   PermissionPolicy,
+  PermissionPolicyContext,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 
-const DEFAULT_APPROVE_TOOLS = new Set([
+export const DEFAULT_APPROVE_TOOLS: ReadonlySet<string> = new Set([
   'Read',
   'Grep',
   'Glob',
@@ -33,7 +33,7 @@ const DEFAULT_APPROVE_TOOLS = new Set([
 export class DefaultToolApprovePermissionPolicyService implements PermissionPolicy {
   readonly name = 'default-tool-approve';
 
-  evaluate(context: ResolvedToolExecutionHookContext): PermissionPolicyResult | undefined {
+  evaluate(context: PermissionPolicyContext): PermissionPolicyResult | undefined {
     return DEFAULT_APPROVE_TOOLS.has(context.toolCall.name)
       ? { kind: 'approve' }
       : undefined;

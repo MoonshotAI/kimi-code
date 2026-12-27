@@ -79,7 +79,6 @@ describe('RestGateway', () => {
       get: (agentId: string) => (agentId === 'main' ? agentContext : undefined),
       list: () => [agentContext],
       remove: () => Promise.resolve(),
-      broadcastPermissionMode: () => {},
       handleOf: (agentId: string) => (agentId === 'main' ? agentHandle : undefined),
       adopt: () => agentContext,
     };

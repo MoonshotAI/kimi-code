@@ -6,16 +6,15 @@ import {
   type KimiConfig,
   type OAuthRef,
 } from '#/config/index';
+import { ManagedAuthFlow } from '@moonshot-ai/agent-core-v2/features/auth/managedAuthFlow';
 import { timeoutOutcome } from '@moonshot-ai/agent-core-v2/_base/utils/promise';
 import {
-  applyManagedKimiCodeConfig,
-  applyManagedKimiCodeLogoutConfig,
   describeManagedOAuthFailure,
   DeviceCodeExpiredError,
   DeviceCodeTimeoutError,
+  isCompleteIdentity,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
-  kimiRegionLoginHosts,
   OAuthError,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeRuntimeAuth,
@@ -26,20 +25,28 @@ import {
   type DeviceAuthorization,
   type KimiHostIdentity,
   type KimiOAuthLoginOptions,
-  type KimiRegion,
+  type KimiTokenIdentity,
   type ManagedAccountProfile,
-  type ManagedKimiConfigAdapter,
   type ManagedAccountProfileResult,
-  type ManagedKimiConfigShape,
   type ManagedWorkspacesResult,
   type OAuthRefreshOutcome,
   type WorkspaceTarget,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
+import {
+  kimiRegionLoginHosts,
+  type KimiRegion,
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
+import {
+  applyManagedKimiCodeConfig,
+  applyManagedKimiCodeLogoutConfig,
+  type ManagedKimiConfigAdapter,
+  type ManagedKimiConfigShape,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 
 import { mapOAuthTokenError } from '#/oauth-error';
 import type { TelemetryClient } from '#/telemetry';
 
-export type KimiAuthLoginOptions = Omit<KimiOAuthLoginOptions, 'provisionConfig'> & {
+export type KimiAuthLoginOptions = KimiOAuthLoginOptions & {
   /**
    * Explicit region choice from the login UI ('mainland-cn' / 'global'). Maps
    * to the region profile's OAuth/API hosts — including for 'mainland-cn', so
@@ -99,7 +106,8 @@ type SDKManagedConfig = KimiConfig & ManagedKimiConfigShape;
 const LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS = 1_500;
 
 export class KimiAuthFacade {
-  private readonly toolkit: KimiOAuthToolkit<ManagedKimiConfigShape>;
+  private readonly flow: ManagedAuthFlow;
+  private readonly toolkit: KimiOAuthToolkit;
 
   constructor(private readonly options: KimiAuthFacadeOptions) {
     const store: KimiAuthConfigStore = options.configStore ?? {
@@ -108,18 +116,19 @@ export class KimiAuthFacade {
         await writeConfigFile(options.configPath, config as SDKManagedConfig);
       },
     };
-    this.toolkit = new KimiOAuthToolkit<ManagedKimiConfigShape>({
+    const configAdapter: ManagedKimiConfigAdapter<ManagedKimiConfigShape> = {
+      configPath: options.configPath,
+      read: () => store.read(),
+      write: (config) => store.write(config),
+      apply: applyManagedKimiCodeConfig,
+      remove: applyManagedKimiCodeLogoutConfig,
+    };
+    this.toolkit = new KimiOAuthToolkit({
       homeDir: options.homeDir,
       identity: options.identity,
       onRefresh: options.onRefresh,
-      configAdapter: {
-        configPath: options.configPath,
-        read: () => store.read(),
-        write: (config) => store.write(config),
-        apply: applyManagedKimiCodeConfig,
-        remove: applyManagedKimiCodeLogoutConfig,
-      },
     });
+    this.flow = new ManagedAuthFlow(this.toolkit, configAdapter);
   }
 
   async status(providerName?: string): Promise<AuthStatus> {
@@ -142,14 +151,13 @@ export class KimiAuthFacade {
     const startedAt = Date.now();
     let deviceFlowStarted = false;
     const onDeviceCode = loginOptions.onDeviceCode;
-    let result: Awaited<ReturnType<typeof this.toolkit.login>>;
+    let result: Awaited<ReturnType<typeof this.flow.login>>;
     try {
-      result = await this.toolkit.login(providerName, {
+      result = await this.flow.login(providerName, {
         ...loginOptions,
         baseUrl: loginAuth.baseUrl,
         oauthHost: loginAuth.oauthHost,
         oauthRef: loginOptions.oauthRef ?? loginAuth.oauthRef,
-        provisionConfig: true,
         onDeviceCode: async (auth: DeviceAuthorization) => {
           deviceFlowStarted = true;
           await onDeviceCode?.(auth);
@@ -182,15 +190,13 @@ export class KimiAuthFacade {
       });
       throw error;
     }
+    await this.syncTelemetryIdentity(result.providerName, true);
     this.options.telemetry?.track('oauth_login_finished', {
       provider: result.providerName,
       status: 'authenticated',
       duration_ms: Date.now() - startedAt,
       already_logged_in: !deviceFlowStarted,
     });
-    if (result.provision === undefined) {
-      throw new Error('Kimi auth login did not provision model config.');
-    }
     this.notifyConfigUpdated();
     this.options.onIdentityChanged?.({
       providerName: result.providerName,
@@ -228,7 +234,10 @@ export class KimiAuthFacade {
         }
       }
     }
-    const result = await this.toolkit.logout(providerName, oauthRef);
+    const result = await this.flow.logout(providerName, oauthRef);
+    if ((providerName ?? KIMI_CODE_PROVIDER_NAME) === KIMI_CODE_PROVIDER_NAME) {
+      this.options.telemetry?.setIdentity?.(null);
+    }
     this.notifyConfigUpdated();
     this.options.onIdentityChanged?.({
       providerName: result.providerName,
@@ -278,13 +287,12 @@ export class KimiAuthFacade {
   ): Promise<KimiAuthWorkspaceSwitchResult> {
     const startedAt = Date.now();
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    let result: Awaited<ReturnType<typeof this.toolkit.switchWorkspace>>;
+    let result: Awaited<ReturnType<typeof this.flow.switchWorkspace>>;
     try {
-      result = await this.toolkit.switchWorkspace(target, providerName, {
+      result = await this.flow.switchWorkspace(target, providerName, {
         oauthRef: auth.oauthRef,
         ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
         ...(auth.oauthRef.oauthHost !== undefined ? { oauthHost: auth.oauthRef.oauthHost } : {}),
-        provisionConfig: true,
       });
     } catch (error) {
       const failure = describeManagedOAuthFailure(error);
@@ -298,6 +306,7 @@ export class KimiAuthFacade {
       });
       throw error;
     }
+    await this.syncTelemetryIdentity(result.providerName);
     this.options.telemetry?.track('oauth_workspace_switch_finished', {
       provider: result.providerName,
       target_type: target.kind,
@@ -337,6 +346,39 @@ export class KimiAuthFacade {
     return this.toolkit.getCachedAccessToken(
       providerName,
       this.runtimeOAuthRef(providerName, oauthRef),
+    );
+  }
+
+  async resolveIdentity(
+    providerName: string = KIMI_CODE_PROVIDER_NAME,
+    waitForResolution = false,
+  ): Promise<KimiTokenIdentity | null> {
+    if (providerName !== KIMI_CODE_PROVIDER_NAME) return null;
+    const auth = this.resolveRuntimeManagedAuth(providerName);
+    const cached = await this.toolkit
+      .getCachedIdentity(providerName, auth.oauthRef)
+      .catch(() => null);
+    if (cached === null || isCompleteIdentity(cached)) return cached;
+    const resolving = this.toolkit
+      .ensureIdentity(providerName, {
+        oauthRef: auth.oauthRef,
+        ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
+      })
+      .catch(() => null);
+    if (waitForResolution) return (await resolving) ?? cached;
+    void resolving.then((resolved) => {
+      if (resolved !== null) this.options.telemetry?.setIdentity?.(resolved);
+    });
+    return cached;
+  }
+
+  private async syncTelemetryIdentity(
+    providerName: string,
+    waitForResolution = false,
+  ): Promise<void> {
+    if (providerName !== KIMI_CODE_PROVIDER_NAME) return;
+    this.options.telemetry?.setIdentity?.(
+      await this.resolveIdentity(providerName, waitForResolution),
     );
   }
 

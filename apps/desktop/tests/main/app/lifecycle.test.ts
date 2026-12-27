@@ -70,13 +70,16 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock('electron', () => ({ app: mocks.app, nativeTheme: mocks.nativeTheme, powerMonitor: mocks.powerMonitor }));
+vi.mock('../../../src/main/app/single-instance', () => ({
+  acquireSingleInstanceLock: () => mocks.app.requestSingleInstanceLock(),
+}));
 vi.mock('../../../src/main/app/ui-state', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/main/app/ui-state')>()),
   getColorScheme: mocks.getColorScheme,
 }));
 vi.mock('../../../src/main/app/protocol', () => ({
   registerAppSchemes: vi.fn(),
-  registerRendererProtocol: vi.fn(),
+  serveFirstPageFromDisk: vi.fn(),
 }));
 vi.mock('../../../src/main/server/connect', () => ({
   connect: mocks.connect,
@@ -101,6 +104,7 @@ vi.mock('../../../src/main/window/main-window', () => ({
   createWindow: mocks.createWindow,
   reportIfStillRunning: mocks.reportIfStillRunning,
   selectSessionInRenderer: vi.fn(),
+  reloadMainWindow: vi.fn(),
   sendLaunchAction: mocks.sendLaunchAction,
   showMainWindow: mocks.showMainWindow,
   setScreenActionHandler: mocks.setScreenActionHandler,
@@ -219,6 +223,28 @@ describe('app second-instance routing', () => {
     mocks.listeners.get('second-instance')!({}, ['desktop', 'kimi-code://sessions/session_2']);
     expect(mocks.sendLaunchAction).toHaveBeenLastCalledWith({ action: 'open-session', sessionId: 'session_2' });
     expect(mocks.sendToRenderer).not.toHaveBeenCalled();
+  });
+
+  it('routes plugin install links as plugin-install launch actions from cold start, open-url and second-instance', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    main();
+    const event = { preventDefault: vi.fn() };
+    mocks.listeners.get('open-url')!(
+      event,
+      'kimi-code://plugin-install?source=https%3A%2F%2Fplugins.example.com%2Fdemo-1.0.0.zip',
+    );
+    expect(mocks.sendLaunchAction).not.toHaveBeenCalled();
+    mocks.ready();
+    await vi.waitFor(() => expect(mocks.sendLaunchAction).toHaveBeenCalledWith({
+      action: 'plugin-install', source: 'https://plugins.example.com/demo-1.0.0.zip',
+    }));
+    mocks.listeners.get('second-instance')!({}, ['desktop', 'kimi-code://plugin-install?id=official-plugin']);
+    expect(mocks.sendLaunchAction).toHaveBeenLastCalledWith({ action: 'plugin-install', catalogId: 'official-plugin' });
+    mocks.sendLaunchAction.mockClear();
+    mocks.showMainWindow.mockClear();
+    mocks.listeners.get('second-instance')!({}, ['desktop', 'kimi-code://plugin-install?source=%2Ftmp%2Fevil-plugin']);
+    expect(mocks.sendLaunchAction).not.toHaveBeenCalled();
+    expect(mocks.showMainWindow).not.toHaveBeenCalled();
   });
 
   it('routes canary PR preview links as pr-preview launch actions and ignores unknown canary paths', async () => {
@@ -413,6 +439,15 @@ describe('app second-instance routing', () => {
       process.execPath,
       [process.argv[1] ?? '.'],
     );
+  });
+
+  it('ends the engine child processes when the app exits without the quit sequence', () => {
+    main();
+
+    mocks.listeners.get('quit')!({}, 0);
+
+    expect(mocks.killServerChildProcessesSync).toHaveBeenCalledOnce();
+    expect(mocks.closeServerHandle).toHaveBeenCalledTimes(0);
   });
 
   it('holds quit until the embedded server has closed', async () => {
@@ -762,6 +797,7 @@ describe('app startup telemetry', () => {
     expect(mocks.trackDesktopEvent).toHaveBeenCalledWith('startup_timing', {
       phase: 'main_ready',
       duration_ms: expect.any(Number),
+      engine_process: 'inline',
     });
   });
 
@@ -798,13 +834,20 @@ describe('app startup telemetry', () => {
       mocks.createWindow.mock.invocationCallOrder[0]!,
     );
     const actions = mocks.createTray.mock.calls[0]?.[0] as {
+      reloadWindow: () => void;
       exportDiagnostics: (locale: 'en' | 'zh') => void;
       openLogsFolder: () => void;
+      forceQuit: () => void;
     };
     actions.exportDiagnostics('zh');
     expect(mocks.exportDiagnostics).toHaveBeenCalledWith('zh');
     actions.openLogsFolder();
     expect(mocks.openLogsFolder).toHaveBeenCalledOnce();
+    actions.reloadWindow();
+    expect(vi.mocked(await import('../../../src/main/window/main-window')).reloadMainWindow).toHaveBeenCalledOnce();
+    actions.forceQuit();
+    expect(mocks.markQuitting).toHaveBeenCalledOnce();
+    expect(mocks.markQuitting.mock.invocationCallOrder[0]).toBeLessThan(mocks.app.quit.mock.invocationCallOrder[0]!);
   });
 
   it('tracks app_crashed only for GPU child-process exits', async () => {

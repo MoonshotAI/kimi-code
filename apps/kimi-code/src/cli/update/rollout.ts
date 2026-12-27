@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, mkdir, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-import { readKimiDeviceId } from '@moonshot-ai/kimi-code-oauth';
+import { readKimiDeviceId } from '@moonshot-ai/kimi-code-account';
 import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { getUpdateRolloutLogFile } from '#/utils/paths';

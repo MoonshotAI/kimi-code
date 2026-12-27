@@ -1,6 +1,4 @@
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionStateService } from '#/session/state/sessionState';
@@ -80,11 +78,3 @@ export class SessionWorkspaceContextService extends Service implements ISessionW
     return assertWorkspaceAllowed(hostWorkspacePathSemantics, this._workDir, this._additionalDirs, absPath, op);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionWorkspaceContext,
-  SessionWorkspaceContextService,
-  ScopeActivation.OnScopeCreated,
-  'workspaceContext',
-);

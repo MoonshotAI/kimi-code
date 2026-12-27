@@ -113,7 +113,7 @@ describe('kimi web', () => {
     expect(longs).toContain('--allow-remote-shutdown');
     expect(longs).toContain('--dangerous-bypass-auth');
     expect(longs).toContain('--log-level');
-    expect(longs).toContain('--debug-endpoints');
+    expect(longs).not.toContain('--debug-endpoints');
     expect(longs).toContain('--web-title');
     const remoteControl = web!.options.find((option) => option.long === '--remote-control');
     expect(remoteControl?.short).toBe('--rc');
@@ -369,6 +369,26 @@ describe('`kimi web` opens the browser', () => {
     expect(openUrl).toHaveBeenCalledWith('http://127.0.0.1:58627');
   });
 
+  it('opens the page locked into debug mode when KIMI_CODE_DEBUG=1 is set, keeping the token in the fragment', async () => {
+    vi.stubEnv('KIMI_CODE_DEBUG', '1');
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const { stdout, stderr } = makeIo();
+    const withToken = vi.fn();
+    const withoutToken = vi.fn();
+
+    await handleWebCommand(
+      { port: '58627', open: true },
+      { startServerForeground: makeRunner().runner, resolveToken: () => 'tok-xyz', openUrl: withToken, stdout, stderr },
+    );
+    await handleWebCommand(
+      { port: '58627', open: true },
+      { startServerForeground: makeRunner().runner, resolveToken: () => undefined, openUrl: withoutToken, stdout, stderr },
+    );
+
+    expect(withToken).toHaveBeenCalledWith('http://127.0.0.1:58627/?kimi_debug=1#token=tok-xyz');
+    expect(withoutToken).toHaveBeenCalledWith('http://127.0.0.1:58627/?kimi_debug=1');
+  });
+
   it('opens localhost rather than the wildcard bind address', async () => {
     const { handleWebCommand } = await import('#/cli/sub/web/run');
     const { runner } = makeRunner('http://0.0.0.0:58627');
@@ -443,6 +463,65 @@ describe('`kimi web` opens the browser', () => {
         { startServerForeground: runner, openUrl: vi.fn(), stdout, stderr },
       ),
     ).rejects.toThrow('--remote-control requires a loopback host.');
+  });
+
+  it('rejects Remote Control without a token check, so nobody can drive the machine unauthenticated', async () => {
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const { runner, calls } = makeRunner();
+    const { stdout, stderr } = makeIo();
+
+    await expect(
+      handleWebCommand(
+        { remoteControl: true, dangerousBypassAuth: true, open: false },
+        { startServerForeground: runner, openUrl: vi.fn(), stdout, stderr },
+      ),
+    ).rejects.toThrow('--remote-control cannot be combined with --dangerous-bypass-auth.');
+    expect(calls.options).toBeUndefined();
+  });
+
+  it('prints the relay status after the link even when it arrives first, and stops when the relay lock cannot be released', async () => {
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const home = mkdtempSync(join(tmpdir(), 'kimi-web-rc-'));
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    const { stdout, readStdout } = makeIo();
+    const stderr = makeIo();
+    const requestShutdown = vi.fn();
+    const url = 'https://example.test/devices/device-1/?rc=1&from=kimi_code_cli';
+
+    try {
+      await handleWebCommand(
+        { remoteControl: true, open: false },
+        {
+          startServerForeground: async (_options, hooks) => {
+            await hooks?.onReady?.('http://127.0.0.1:58627', { requestShutdown });
+            return undefined as never;
+          },
+          startRemoteControl: async (options) => {
+            options.onStatus?.('relay_connected');
+            return {
+              deviceId: 'device-1',
+              deviceName: 'example-device',
+              url,
+              relayOrigin: 'https://example.test',
+              closed: Promise.reject(new Error('lock file is read-only')),
+              close: async () => {},
+            };
+          },
+          resolveToken: () => 'tok',
+          openUrl: vi.fn(),
+          stdout,
+          stderr: stderr.stdout,
+        },
+      );
+
+      const plain = stripAnsi(readStdout());
+      expect(plain).toMatch(/Connected to relay, waiting for remote devices…\n$/);
+      expect(plain.indexOf('Connected to relay')).toBeGreaterThan(plain.indexOf('device-1'));
+      expect(requestShutdown).toHaveBeenCalledExactlyOnceWith('remote_control_closed');
+      expect(stderr.readStdout()).toBe('Remote Control lock release failed: lock file is read-only\n');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('requests foreground shutdown when the relay takes the device offline', async () => {
@@ -599,7 +678,6 @@ describe('`kimi web` option threading', () => {
         insecureNoTls: true,
         allowedHost: ['.example.com'],
         dangerousBypassAuth: true,
-        debugEndpoints: true,
         allowRemoteShutdown: true,
         open: false,
       },
@@ -610,7 +688,6 @@ describe('`kimi web` option threading', () => {
       host: '0.0.0.0',
       port: 59000,
       logLevel: 'silent',
-      debugEndpoints: true,
       insecureNoTls: true,
       allowRemoteShutdown: true,
       dangerousBypassAuth: true,
@@ -1185,6 +1262,24 @@ describe('`kimi server ensure-daemon`', () => {
     );
   });
 
+  it('polls a newly spawned server every 20ms during early startup', async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const spawned = connection();
+    const deps = makeDeps({
+      connectSocket: async () => {
+        calls += 1;
+        return calls <= 3 ? undefined : spawned;
+      },
+      wait: async (ms) => {
+        waits.push(ms);
+      },
+    });
+
+    await expect(ensureDaemon(deps)).resolves.toEqual({ version: '1.0.0', stream: spawned.stream });
+    expect(waits).toEqual([20, 20]);
+  });
+
   it('replaces an idle daemon of another version after its socket closes', async () => {
     let state: 'old' | 'draining' | 'closed' | 'new' = 'old';
     const stopIfIdle = vi.fn(async () => {
@@ -1220,6 +1315,50 @@ describe('`kimi server ensure-daemon`', () => {
 
     await expect(ensureDaemon(deps)).rejects.toMatchObject({ code: 'version_mismatch_busy' });
     expect(deps.spawnServer).not.toHaveBeenCalled();
+  });
+
+  it('gives up with the log path when the new server never answers', async () => {
+    const waits: number[] = [];
+    const deps = makeDeps({
+      connectSocket: async () => undefined,
+      wait: async (ms) => {
+        waits.push(ms);
+      },
+    });
+
+    await expect(ensureDaemon(deps)).rejects.toMatchObject({
+      code: 'start_timeout',
+      message: `the kimi server did not start; see ${join(homeDir, 'server', 'ensure-daemon.log')}`,
+    });
+    expect(deps.spawnServer).toHaveBeenCalledOnce();
+    expect(waits.reduce((total, ms) => total + ms, 0)).toBe(30_000);
+  });
+
+  it('starts no second server while the old one is still closing', async () => {
+    const close = vi.fn();
+    const connectSocket = vi.fn(async () => connection({ version: '0.9.0', close }));
+    const deps = makeDeps({ connectSocket });
+
+    await expect(ensureDaemon(deps)).rejects.toMatchObject({
+      code: 'start_timeout',
+      message: 'the previous kimi server did not shut down in time',
+    });
+    expect(deps.spawnServer).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(connectSocket.mock.calls.length);
+  });
+
+  it('leaves the lock of another live connection attempt alone and reports the timeout', async () => {
+    const lockPath = join(homeDir, 'server', 'ensure-daemon.lock');
+    mkdirSync(join(homeDir, 'server'), { recursive: true });
+    writeFileSync(lockPath, String(process.pid));
+    const deps = makeDeps();
+
+    await expect(ensureDaemon(deps)).rejects.toMatchObject({
+      code: 'lock_timeout',
+      message: `timed out waiting for ${lockPath}`,
+    });
+    expect(deps.spawnServer).not.toHaveBeenCalled();
+    expect(readFileSync(lockPath, 'utf8')).toBe(String(process.pid));
   });
 
   it.skipIf(process.platform === 'win32')('atomically updates the forwarded agent socket symlink when SSH_AUTH_SOCK is present', async () => {
@@ -1414,8 +1553,8 @@ describe('kimi web --json', () => {
     for (const [opts, pattern] of [
       [{ json: true, remoteControl: true }, /--json cannot be combined with --remote-control/],
       [{ json: true, dangerousBypassAuth: true }, /--json cannot be combined with --dangerous-bypass-auth/],
-      [{ json: true, debugEndpoints: true }, /--json cannot be combined with --debug-endpoints/],
       [{ json: true, allowRemoteShutdown: true }, /--json cannot be combined with --allow-remote-shutdown/],
+      [{ json: true, socket: '/tmp/kimi.sock' }, /--json cannot be combined with --socket/],
     ] as const) {
       await expect(
         handleWebCommand(opts, { openUrl: vi.fn(), stdout: io.stdout, stderr: io.stderr }),

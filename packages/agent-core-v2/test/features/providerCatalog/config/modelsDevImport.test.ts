@@ -10,14 +10,21 @@ import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
 } from '#/features/providerCatalog/config/modelsDevUpstream';
-import { MODELS_SECTION, PROVIDERS_SECTION } from '#/features/providerCatalog/config/configSection';
+import {
+  MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
+  PROVIDERS_SECTION,
+} from '#/features/providerCatalog/config/configSection';
 import { ModelsDevImportErrors } from '#/features/providerCatalog/config/errors';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { IModelsDevImportService } from '#/features/providerCatalog/config/modelsDevImport';
 import { ModelsDevImportService } from '#/features/providerCatalog/config/modelsDevImportService';
 import { type ProviderCatalogItem } from '#/features/providerCatalog/catalog/model/catalog';
 import type { ModelsSection } from '#/features/providerCatalog/catalog/model/model';
-import type { ProvidersSection } from '#/features/providerCatalog/catalog/provider/provider';
+import type {
+  ProviderRegistriesSection,
+  ProvidersSection,
+} from '#/features/providerCatalog/catalog/provider/provider';
 
 import { StubConfigService } from '../../../stubs';
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
@@ -209,6 +216,91 @@ describe('IModelsDevImportService', () => {
     expect(err.message).toContain('models.dev catalog unavailable');
   });
 
+  it.each([
+    { label: 'answers with an error', reply: () => new Response('down', { status: 503 }), reason: 'HTTP 503' },
+    { label: 'answers with a list', reply: () => Response.json(['openai']), reason: 'unexpected catalog payload shape' },
+  ])('says why the directory is unavailable when models.dev $label, and loads it on the next try', async ({ reply, reason }) => {
+    let healthy = false;
+    setModelsDevUpstreamForTest({
+      fetchImpl: async () => (healthy ? Response.json(CATALOG) : reply()),
+    });
+    const { imports } = createHost();
+
+    const err = await expectError2(imports.listModelsDevProviders(), codes.CATALOG_UNAVAILABLE);
+    expect(err.message).toBe(`models.dev catalog unavailable: ${reason}`);
+    healthy = true;
+    await expect(imports.listModelsDevProviders()).resolves.toHaveLength(3);
+  });
+
+  it('imports Google models without asking for an address and refuses a provider id config.toml cannot hold', async () => {
+    const google = {
+      name: 'Google',
+      npm: '@ai-sdk/google',
+      models: { 'gemini-pro': { id: 'gemini-pro', limit: { context: 1048576 }, modalities: { output: ['text'] } } },
+    };
+    setModelsDevUpstreamForTest({ fetchImpl: fetchJson({ google }) });
+    const { config, imports } = createHost({ providers: {}, models: {} });
+
+    await expect(imports.listModelsDevProviders()).resolves.toEqual([
+      expect.objectContaining({ id: 'google', wire_type: 'google-genai', guessed: false, needs_base_url: false, base_url: null }),
+    ]);
+    const err = await expectError2(
+      imports.importModelsDevProvider({ catalogId: 'google', id: 'my/google' }),
+      codes.CATALOG_IMPORT_INVALID,
+    );
+    expect(err.message).toContain('my/google');
+    expect(config.inspect(PROVIDERS_SECTION).userValue).toEqual({});
+
+    await imports.importModelsDevProvider({ catalogId: 'google', apiKey: 'YOUR_API_KEY' });
+    const provider = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.['google'];
+    expect(provider).toMatchObject({ type: 'google-genai', apiKey: 'YOUR_API_KEY' });
+    expect(provider?.baseUrl).toBeUndefined();
+  });
+
+  it('imports each gateway model with the endpoint it is served from and leaves out models it cannot call', async () => {
+    const model = (id: string, provider?: { npm?: string; api?: string }) => [
+      id,
+      {
+        id,
+        limit: { context: 64000 },
+        modalities: { output: ['text'] },
+        reasoning_options: [{ type: 'effort', values: ['low', 'high'] }],
+        ...(provider === undefined ? {} : { provider }),
+      },
+    ];
+    const gate = {
+      npm: '@ai-sdk/openai-compatible',
+      api: 'https://gate.example/v1',
+      models: Object.fromEntries([
+        model('plain'),
+        model('same', { npm: '@ai-sdk/openai' }),
+        model('unknown-sdk', { npm: 'gate-sdk' }),
+        model('elsewhere', { api: 'https://other.example/v1' }),
+        model('messages', { npm: '@ai-sdk/anthropic' }),
+        model('templated', { api: 'https://${REGION}.gate.example/v1' }),
+        model('bedrock', { npm: '@ai-sdk/amazon-bedrock' }),
+        model('gemini', { npm: '@ai-sdk/google' }),
+        model('vertex', { npm: '@ai-sdk/google-vertex' }),
+      ]),
+    };
+    setModelsDevUpstreamForTest({ fetchImpl: fetchJson({ gate }) });
+    const { config, imports } = createHost({ providers: {}, models: {} });
+
+    await expect(imports.importModelsDevProvider({ catalogId: 'gate' })).resolves.toMatchObject({ modelsImported: 5 });
+
+    const records = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
+    const alwaysThinks = (id: string) => records[id]?.capabilities?.includes('always_thinking');
+    expect(
+      Object.entries(records).map(([id, record]) => [id, record.protocol, record.baseUrl, alwaysThinks(id)]),
+    ).toEqual([
+      ['gate/plain', undefined, undefined, true],
+      ['gate/same', undefined, undefined, true],
+      ['gate/unknown-sdk', undefined, undefined, true],
+      ['gate/elsewhere', undefined, 'https://other.example/v1', true],
+      ['gate/messages', 'anthropic', 'https://gate.example', false],
+    ]);
+  });
+
   it('imports a catalog entry as provider + aliases without touching the default pointers', async () => {
     setModelsDevUpstreamForTest({ fetchImpl: fetchJson(CATALOG) });
     const { config, imports } = createHost({
@@ -250,7 +342,6 @@ describe('IModelsDevImportService', () => {
         k2: { provider: 'kimi', model: 'kimi-k2', maxContextSize: 131072 },
       },
       secondaryModel: {
-        defaultModel: 'k2',
         models: { k2: 'fast', 'openai/gpt-4o': 'smart' },
       },
     });
@@ -258,24 +349,23 @@ describe('IModelsDevImportService', () => {
     await imports.importModelsDevProvider({ catalogId: 'openai' });
 
     expect(config.get('secondaryModel')).toEqual({
-      defaultModel: 'k2',
       models: { k2: 'fast', 'openai/gpt-4o': 'smart' },
     });
   });
 
-  it('leaves the pool untouched when a catalog import orphans its default', async () => {
+  it('leaves the pool untouched when a catalog import orphans its only model', async () => {
     setModelsDevUpstreamForTest({ fetchImpl: fetchJson(CATALOG) });
     const { config, imports } = createHost({
       providers: { openai: { type: 'openai', apiKey: 'sk-old' } },
       models: {
         'openai/gpt-4o': { provider: 'openai', model: 'gpt-4o', maxContextSize: 128000 },
       },
-      secondaryModel: { defaultModel: 'openai/gpt-4o' },
+      secondaryModel: { models: { 'openai/gpt-4o': '' } },
     });
 
     await imports.importModelsDevProvider({ catalogId: 'openai' });
 
-    expect(config.get('secondaryModel')).toEqual({ defaultModel: 'openai/gpt-4o' });
+    expect(config.get('secondaryModel')).toEqual({ models: { 'openai/gpt-4o': '' } });
   });
 
   it('leaves the pool untouched on custom-registry imports too', async () => {
@@ -285,12 +375,12 @@ describe('IModelsDevImportService', () => {
       models: {
         'acme-gpt/gpt-old': { provider: 'acme-gpt', model: 'gpt-old', maxContextSize: 64000 },
       },
-      secondaryModel: { defaultModel: 'acme-gpt/gpt-old' },
+      secondaryModel: { models: { 'acme-gpt/gpt-old': '' } },
     });
 
     await imports.importCustomRegistry({ url: REGISTRY_URL });
 
-    expect(config.get('secondaryModel')).toEqual({ defaultModel: 'acme-gpt/gpt-old' });
+    expect(config.get('secondaryModel')).toEqual({ models: { 'acme-gpt/gpt-old': '' } });
   });
 
   it('seeds default_model from the first imported model only when none is configured', async () => {
@@ -440,14 +530,12 @@ describe('IModelsDevImportService', () => {
     expect(seen).toEqual([DEFAULT_IDENTITY_SLUG]);
   });
 
-  it('imports a custom registry with a source blob and drops providers vanished upstream', async () => {
+  it('imports a custom registry into one provider registry and drops providers vanished upstream', async () => {
     setModelsDevUpstreamForTest({ fetchImpl: fetchJson(REGISTRY_DOC) });
     const { config, imports } = createHost({
+      providerRegistries: { internal: { url: REGISTRY_URL, apiKey: 'tok-1' } },
       providers: {
-        'acme-old': {
-          type: 'openai',
-          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'tok-1' },
-        },
+        'acme-old': { type: 'openai', registry: 'internal' },
         kimi: { type: 'kimi', apiKey: 'sk-kimi' },
       },
       models: {
@@ -471,14 +559,80 @@ describe('IModelsDevImportService', () => {
     const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
     expect(providers['acme-old']).toBeUndefined();
     expect(providers['kimi']).toMatchObject({ type: 'kimi' });
-    expect(providers['acme-gpt']).toMatchObject({
+    expect(providers['acme-gpt']).toEqual({
       type: 'openai',
       baseUrl: 'https://acme.example/v1',
-      source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'tok-2' },
+      registry: 'internal',
+      apiKey: 'tok-2',
+    });
+    expect(config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue).toEqual({
+      internal: { url: REGISTRY_URL, apiKey: 'tok-2' },
     });
     const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
     expect(models['acme-old/gpt-y']).toBeUndefined();
     expect(models['acme-gpt/gpt-x']).toMatchObject({ provider: 'acme-gpt', model: 'gpt-x' });
+  });
+
+  it('creates a provider registry named after the registry host on a first import', async () => {
+    const seen: Array<string | null> = [];
+    setModelsDevUpstreamForTest({
+      fetchImpl: (async (_input: unknown, init?: { headers?: Record<string, string> }) => {
+        seen.push(new Headers(init?.headers).get('Authorization'));
+        return new Response(JSON.stringify(REGISTRY_DOC), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    const { config, imports } = createHost();
+
+    await imports.importCustomRegistry({ url: REGISTRY_URL, apiKey: 'tok-1' });
+
+    expect(seen).toEqual(['Bearer tok-1']);
+    expect(config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue).toEqual({
+      'internal-example': { url: REGISTRY_URL, apiKey: 'tok-1' },
+    });
+    expect(config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.['acme-gpt']).toMatchObject({
+      registry: 'internal-example',
+    });
+  });
+
+  it('reuses the stored registry credential on a re-import without a key', async () => {
+    const seen: Array<string | null> = [];
+    setModelsDevUpstreamForTest({
+      fetchImpl: (async (_input: unknown, init?: { headers?: Record<string, string> }) => {
+        seen.push(new Headers(init?.headers).get('Authorization'));
+        return new Response(JSON.stringify(REGISTRY_DOC), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    vi.stubEnv('KIMI_TEST_INTERNAL_KEY', 'tok-env');
+    const { config, imports } = createHost({
+      providerRegistries: { internal: { url: REGISTRY_URL, apiKeyEnv: 'KIMI_TEST_INTERNAL_KEY' } },
+    });
+
+    await imports.importCustomRegistry({ url: REGISTRY_URL });
+
+    expect(seen).toEqual(['Bearer tok-env']);
+    expect(config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue).toEqual({
+      internal: { url: REGISTRY_URL, apiKeyEnv: 'KIMI_TEST_INTERNAL_KEY' },
+    });
+  });
+
+  it('clears the stored registry credential on a re-import with an empty key', async () => {
+    const seen: Array<string | null> = [];
+    setModelsDevUpstreamForTest({
+      fetchImpl: (async (_input: unknown, init?: { headers?: Record<string, string> }) => {
+        seen.push(new Headers(init?.headers).get('Authorization'));
+        return new Response(JSON.stringify(REGISTRY_DOC), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    const { config, imports } = createHost({
+      providerRegistries: { internal: { url: REGISTRY_URL, apiKey: 'tok-old' } },
+    });
+
+    await imports.importCustomRegistry({ url: REGISTRY_URL, apiKey: '' });
+
+    expect(seen).toEqual([null]);
+    expect(config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue).toEqual({
+      internal: { url: REGISTRY_URL },
+    });
   });
 
   it('returns declared credential env names as hints without persisting them', async () => {
@@ -530,13 +684,14 @@ describe('IModelsDevImportService', () => {
 
   it('maps registry endpoint changes to provider.registry_import_invalid without changing config', async () => {
     setModelsDevUpstreamForTest({ fetchImpl: fetchJson(REGISTRY_DOC) });
+    vi.stubEnv('ACME_API_KEY', 'tok-env');
     const initial = {
+      providerRegistries: { internal: { url: REGISTRY_URL, apiKeyEnv: 'ACME_API_KEY' } },
       providers: {
         'acme-gpt': {
           type: 'openai',
           baseUrl: 'https://old.example/v1',
-          apiKeyEnv: 'ACME_API_KEY',
-          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: '' },
+          registry: 'internal',
         },
       },
       models: {},
@@ -548,6 +703,53 @@ describe('IModelsDevImportService', () => {
       codes.REGISTRY_IMPORT_INVALID,
     );
     expect(config.getAll()).toEqual(initial);
+  });
+
+  it('clears the registry exclude list on a re-import so every listed provider comes back', async () => {
+    setModelsDevUpstreamForTest({ fetchImpl: fetchJson(REGISTRY_DOC) });
+    const { config, imports } = createHost({
+      providerRegistries: { internal: { url: REGISTRY_URL, apiKey: 'tok-1', exclude: ['acme-gpt'] } },
+    });
+
+    await imports.importCustomRegistry({ url: REGISTRY_URL });
+
+    expect(config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue?.['internal']?.exclude).toBeUndefined();
+    expect(config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.['acme-gpt']).toMatchObject({
+      registry: 'internal',
+    });
+  });
+
+  it('migrates a legacy api.json source first so a re-import without a key reuses its key', async () => {
+    const seen: Array<string | null> = [];
+    setModelsDevUpstreamForTest({
+      fetchImpl: (async (_input: unknown, init?: { headers?: Record<string, string> }) => {
+        seen.push(new Headers(init?.headers).get('Authorization'));
+        return new Response(JSON.stringify(REGISTRY_DOC), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    const { config, imports } = createHost({
+      providers: {
+        'acme-gpt': {
+          type: 'openai',
+          baseUrl: 'https://acme.example/v1',
+          apiKey: 'tok-legacy',
+          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'tok-legacy' },
+        },
+      },
+    });
+
+    await imports.importCustomRegistry({ url: REGISTRY_URL });
+
+    expect(seen).toEqual(['Bearer tok-legacy']);
+    expect(config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue).toEqual({
+      'internal-example': { url: REGISTRY_URL, apiKey: 'tok-legacy' },
+    });
+    expect(config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.['acme-gpt']).toEqual({
+      type: 'openai',
+      baseUrl: 'https://acme.example/v1',
+      registry: 'internal-example',
+      apiKey: 'tok-legacy',
+    });
   });
 
   it('maps an unreachable registry to provider.registry_import_invalid', async () => {

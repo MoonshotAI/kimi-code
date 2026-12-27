@@ -26,6 +26,7 @@ function makeStreamingUIStub() {
     clearNotifyPanel: vi.fn(),
     markNotifyPanelEnded: vi.fn(),
     finalizeTurn: vi.fn(),
+    finalizeContinuation: vi.fn(),
     backgroundNotificationTurnIds: new Set<string>(),
   };
 }
@@ -318,6 +319,7 @@ describe('SessionEventHandler — background.task.terminated', () => {
         type: 'turn.ended',
         turnId: 1,
         reason: 'cancelled',
+        continuation: 'none',
       } as Event,
       vi.fn(),
     );

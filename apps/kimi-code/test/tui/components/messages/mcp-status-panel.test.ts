@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildMcpStatusReportLines } from '#/tui/components/messages/mcp-status-panel';
+import { mcpStatusReportParts } from '#/tui/components/messages/mcp-status-panel';
+import { styledPanelLine } from '#/tui/components/messages/usage-panel';
 
 function strip(text: string): string {
   return text.replaceAll(/\[[0-9;]*m/g, '');
 }
 
-describe('buildMcpStatusReportLines', () => {
+describe('mcpStatusReportParts', () => {
   it('folds a multi-line server error onto one row so the panel box stays intact', () => {
-    const lines = buildMcpStatusReportLines({
+    const lines = mcpStatusReportParts({
       servers: [
         {
           name: 'ghidra',
@@ -19,7 +20,7 @@ describe('buildMcpStatusReportLines', () => {
             'MCP error -32000: Connection closed\nstderr: usage: bridge_mcp_ghidra.py [-h] [--mcp-host MCP_HOST]',
         },
       ],
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     for (const line of lines) {
       expect(line).not.toContain('\n');
@@ -32,7 +33,7 @@ describe('buildMcpStatusReportLines', () => {
   });
 
   it('trims and keeps a single-line error intact', () => {
-    const lines = buildMcpStatusReportLines({
+    const lines = mcpStatusReportParts({
       servers: [
         {
           name: 'ida',
@@ -42,7 +43,7 @@ describe('buildMcpStatusReportLines', () => {
           error: '  fetch failed  ',
         },
       ],
-    }).map(strip);
+    }).map(styledPanelLine).map(strip);
 
     const errorLine = lines.find((line) => line.includes('error:'));
     expect(errorLine).toContain('error: fetch failed');

@@ -12,6 +12,7 @@ import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
 import {
   type ProviderConfig,
+  type ProviderRegistriesSection,
   type ProvidersSection,
 } from '#/features/providerCatalog/catalog/provider/provider';
 import {
@@ -67,6 +68,9 @@ function createHost(
     [IHostRequestHeaders, hostHeadersPort(hostHeaders)],
   ]);
   const providers = host.app.accessor.get(IProviderCatalogService);
+  providers.loadProviderRegistries(
+    (sections['providerRegistries'] ?? {}) as ProviderRegistriesSection,
+  );
   providers.loadProviderConfigs(
     (sections['providers'] ?? {}) as ProvidersSection,
     sections['defaultProvider'] as string | undefined,
@@ -539,6 +543,100 @@ describe('Model assembly (pure data)', () => {
     } finally {
       host.dispose();
     }
+  });
+
+  describe('for providers that belong to a provider registry', () => {
+    const registrySections = (registry: Record<string, unknown>): Record<string, unknown> => ({
+      providerRegistries: { corp: { url: 'https://corp.example.test/api.json', ...registry } },
+      providers: {
+        'corp-openai': { type: 'openai', baseUrl: 'https://corp.example.test/v1', registry: 'corp' },
+        'corp-claude': { type: 'anthropic', baseUrl: 'https://corp.example.test/anthropic', registry: 'corp' },
+      },
+      models: {
+        'corp-openai/gpt': { provider: 'corp-openai', model: 'gpt', maxContextSize: 1000 },
+        'corp-claude/claude': { provider: 'corp-claude', model: 'claude', maxContextSize: 1000 },
+      },
+    });
+
+    it('resolves every provider of the registry with the registry key', async () => {
+      const { host, catalog } = createHost(registrySections({ apiKey: 'sk-reg' }));
+      try {
+        expect(await catalog.get('corp-openai/gpt').endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-reg' });
+        expect(await catalog.get('corp-claude/claude').endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-reg' });
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it('resolves the registry api_key_env on every request', async () => {
+      vi.stubEnv('KIMI_TEST_CORP_KEY', 'sk-env');
+      const { host, catalog } = createHost(registrySections({ apiKeyEnv: 'KIMI_TEST_CORP_KEY' }));
+      try {
+        expect(await catalog.get('corp-openai/gpt').endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-env' });
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it('rebuilds cached models with the rotated key when the registry changes', async () => {
+      const { host, catalog } = createHost(registrySections({ apiKey: 'sk-old' }));
+      try {
+        const before = catalog.get('corp-openai/gpt');
+        expect(await before.endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-old' });
+
+        catalog.loadProviderRegistries({ corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-new' } });
+
+        const after = catalog.get('corp-openai/gpt');
+        expect(after).not.toBe(before);
+        expect(await after.endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-new' });
+        expect(await catalog.get('corp-claude/claude').endpoint.credentials?.resolve()).toEqual({
+          apiKey: 'sk-new',
+        });
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it('keeps cached models of providers outside the changed registry', () => {
+      const sections = registrySections({ apiKey: 'sk-old' });
+      (sections['providers'] as Record<string, unknown>)['acme'] = {
+        type: 'openai',
+        apiKey: 'sk-acme',
+        baseUrl: 'https://acme.example.test/v1',
+      };
+      (sections['models'] as Record<string, unknown>)['acme/m'] = { provider: 'acme', model: 'm', maxContextSize: 1000 };
+      const { host, catalog } = createHost(sections);
+      try {
+        const acme = catalog.get('acme/m');
+        catalog.loadProviderRegistries({ corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-new' } });
+        expect(catalog.get('acme/m')).toBe(acme);
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it('uses the registry key over a stale key copy on the provider', async () => {
+      const sections = registrySections({ apiKey: 'sk-reg' });
+      (sections['providers'] as Record<string, Record<string, unknown>>)['corp-openai']!['apiKey'] = 'sk-stale-copy';
+      const { host, catalog } = createHost(sections);
+      try {
+        expect(await catalog.get('corp-openai/gpt').endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-reg' });
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it('reports has_api_key from the registry', async () => {
+      const withKey = createHost(registrySections({ apiKey: 'sk-reg' }));
+      const withoutKey = createHost(registrySections({}));
+      try {
+        expect((await withKey.catalog.getProvider('corp-openai')).has_api_key).toBe(true);
+        expect((await withoutKey.catalog.getProvider('corp-openai')).has_api_key).toBe(false);
+      } finally {
+        withKey.host.dispose();
+        withoutKey.host.dispose();
+      }
+    });
   });
 });
 
@@ -1059,6 +1157,27 @@ describe('ProviderCatalogService enumeration', () => {
         support_efforts: ['low', 'high', 'max'],
         default_effort: 'max',
       });
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('drops a default effort the overridden effort list no longer offers and caps the input limit at the context size', async () => {
+    const sections = structuredClone(catalogSections);
+    (sections['models'] as Record<string, ModelRecord>)['k2'] = {
+      ...(catalogSections['models'] as Record<string, ModelRecord>)['k2'],
+      supportEfforts: ['low', 'high'],
+      defaultEffort: 'high',
+      maxContextSize: 1000,
+      overrides: { supportEfforts: ['low', 'max'], maxInputSize: 5000 },
+    };
+    const { host, catalog } = createHost(sections);
+    try {
+      const [k2] = await catalog.listModels();
+      expect(k2?.support_efforts).toEqual(['low', 'max']);
+      expect(k2?.default_effort).not.toBe('high');
+      const { spec } = catalog.get('k2');
+      expect([spec.maxInputSize, spec.maxContextSize]).toEqual([1000, 1000]);
     } finally {
       host.dispose();
     }

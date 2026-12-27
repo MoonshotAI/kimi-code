@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { useFakeTimers } from 'sinon';
-import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { deferred, killProcessTree } from '@moonshot-ai/testkit/fixtures';
 
 import { RemoteExecConnection } from '#/remote/client/connection';
@@ -247,6 +247,131 @@ describe('process group over a subprocess loopback', () => {
   }, 15_000);
 });
 
+describe('process group over an in-process executor', () => {
+  let connection: RemoteExecConnection;
+  let done: Promise<void>;
+  let processes: RemoteProcessService;
+
+  beforeEach(async () => {
+    const connected = await connectInProcess();
+    connection = connected.connection;
+    done = connected.loopback.host.done;
+    processes = new RemoteProcessService(connection, tmpdir(), '/bin/sh');
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    connection.close();
+    await done;
+  });
+
+  it('delivers stdin up to its end and keeps the environment, both outputs and the exit code apart', async () => {
+    const proc = await processes.spawn(process.execPath, ['-e', `
+      let input = '';
+      process.stdin.on('data', (chunk) => { input += chunk; });
+      process.stdin.on('end', () => {
+        process.stderr.write('warn:' + process.env.REMOTE_FLAVOUR);
+        process.stdout.write('got:' + input);
+        process.exitCode = 7;
+      });
+    `], { env: { REMOTE_FLAVOUR: 'mint' } });
+    const outputs = Promise.all([collect(proc.stdout), collect(proc.stderr)]);
+    proc.stdin.write('one ');
+    proc.stdin.end('two');
+
+    const [stdout, stderr] = await outputs;
+    expect(stdout.toString()).toBe('got:one two');
+    expect(stderr.toString()).toBe('warn:mint');
+    await expect(proc.wait()).resolves.toBe(7);
+  });
+
+  it('explains a command that cannot start and still runs the next one', async () => {
+    const missingProgram = join(tmpdir(), 'no-such-program.exe');
+    await expect(processes.spawn(missingProgram)).rejects.toMatchObject({
+      name: 'HostProcessError',
+      code: 'os.process.spawn_failed',
+      message: expect.stringContaining(`failed to spawn "${missingProgram}"`),
+      details: { errno: 'ENOENT' },
+    });
+    const missingCwd = join(tmpdir(), 'no-such-directory');
+    await expect(processes.spawn(process.execPath, ['-e', ''], { cwd: missingCwd })).rejects.toMatchObject({
+      name: 'HostProcessError',
+      code: 'os.process.spawn_failed',
+      message: `cwd ${missingCwd} does not exist or is not a directory`,
+      details: { cwd: missingCwd },
+    });
+
+    const proc = await processes.spawn(process.execPath, ['-e', 'process.stdout.write("fine")']);
+    expect((await collect(proc.stdout)).toString()).toBe('fine');
+  });
+
+  it('refuses a signal it cannot forward and leaves the process running', async () => {
+    const proc = await processes.spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000); process.stdout.write("up")']);
+    await once(proc.stdout, 'data');
+    await expect(proc.kill('SIGHUP')).rejects.toMatchObject({
+      name: 'HostProcessError',
+      code: 'os.process.kill_failed',
+      message: 'unsupported signal for a remote process: SIGHUP',
+    });
+    expect(isAlive(proc.pid)).toBe(true);
+    expect(proc.exitCode).toBeNull();
+
+    await proc.kill('SIGKILL');
+    expect(await proc.wait()).not.toBe(0);
+    await waitForDeath(proc.pid);
+  });
+
+  it.skipIf(process.platform === 'win32')('kills a process that ignores a termination request only after the grace period', async () => {
+    const proc = await processes.spawn(process.execPath, ['-e',
+      'process.on("SIGTERM", () => { process.stdout.write("ignored"); }); setInterval(() => {}, 1000); process.stdout.write("up")',
+    ]);
+    expect(String(await once(proc.stdout, 'data'))).toBe('up');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const ignored = once(proc.stdout, 'data');
+    await proc.kill('SIGTERM');
+    expect(String(await ignored)).toBe('ignored');
+
+    await vi.advanceTimersByTimeAsync(PROCESS_TERMINATION_GRACE_MS - 1);
+    expect(isAlive(proc.pid)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+    expect(await proc.wait()).not.toBe(0);
+    await waitForDeath(proc.pid);
+  });
+
+  it.skipIf(process.platform === 'win32')('kills what a finished command left running when it is asked to', async () => {
+    const proc = await processes.spawn('sh', ['-c', 'sleep 300 </dev/null >/dev/null 2>&1 & echo $!; exit 0']);
+    const childPid = Number((await collect(proc.stdout)).toString());
+    onTestFinished(() => {
+      if (isAlive(childPid)) process.kill(childPid, 'SIGKILL');
+    });
+    await expect(proc.wait()).resolves.toBe(0);
+    expect(isAlive(childPid)).toBe(true);
+
+    await proc.kill('SIGKILL');
+    await waitForDeath(childPid);
+  });
+
+  it('pauses a command whose error output nobody reads and frees it once it is killed and discarded', async () => {
+    const notify = vi.spyOn(connection, 'notify');
+    const flowChanges = () => notify.mock.calls
+      .filter(([method]) => method === 'process/flow')
+      .map(([, params]) => (params as { paused: boolean }).paused);
+    const proc = await processes.spawn(process.execPath, ['-e', floodScript.replaceAll('process.stdout', 'process.stderr')]);
+    await vi.waitFor(() => {
+      expect(flowChanges()).toEqual([true]);
+    });
+    expect(proc.exitCode).toBeNull();
+
+    await proc.kill('SIGKILL');
+    await proc.dispose();
+    expect(flowChanges().slice(0, 2)).toEqual([true, false]);
+    expect(await proc.wait()).not.toBe(0);
+    expect([proc.stdin.destroyed, proc.stdout.destroyed, proc.stderr.destroyed]).toEqual([true, true, true]);
+    await waitForDeath(proc.pid);
+  });
+});
+
 describe('process output backpressure', () => {
   it('bounds an unread flood and resumes losslessly once the consumer catches up', async () => {
     const { connection, loopback } = await connectInProcess();
@@ -365,6 +490,45 @@ describe('process protocol semantics', () => {
       loopback.clientInput.end();
       await loopback.host.done;
       if (childPid !== undefined && childPid > 0 && isAlive(childPid)) process.kill(childPid, 'SIGKILL');
+    }
+  });
+
+  it('rejects malformed process requests without starting anything', async () => {
+    const loopback = createInProcessLoopback();
+    const raw = new RawClient(loopback);
+    const cwd = tmpdir();
+    const argv = [process.execPath, '-e', ''];
+    const refusals: ReadonlyArray<readonly [string, Record<string, unknown>, number, string]> = [
+      ['process/start', { argv, cwd }, -32602, 'processId must be a non-empty string'],
+      ['process/start', { processId: 'p'.repeat(129), argv, cwd }, -32602, 'processId must be at most 128 characters'],
+      ['process/start', { processId: 'p', argv: [], cwd }, -32602, 'argv must be a string array with a non-empty first element'],
+      ['process/start', { processId: 'p', argv: [''], cwd }, -32602, 'argv must be a string array with a non-empty first element'],
+      ['process/start', { processId: 'p', argv: [process.execPath, 1], cwd }, -32602, 'argv must be a string array with a non-empty first element'],
+      ['process/start', { processId: 'p', argv, cwd: 'relative' }, -32600, 'cwd must be an absolute'],
+      ['process/start', { processId: 'p', argv, cwd, env: ['A=1'] }, -32602, 'env must be an object of string values'],
+      ['process/start', { processId: 'p', argv, cwd, env: { A: 1 } }, -32602, 'env.A must be a string'],
+      ['process/write', { processId: 'p' }, -32602, 'chunkBase64 must be a string'],
+      ['process/write', { processId: 'p', chunkBase64: b64('x'), eof: true }, -32602, 'eof writes must carry an empty chunk'],
+      ['process/signal', { processId: 'p', signal: 'SIGTERM' }, -32602, 'signal must be interrupt, terminate or kill'],
+      ['process/signal', { processId: 'p', signal: 'kill' }, -32600, 'unknown process id p'],
+    ];
+    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    try {
+      await raw.handshake();
+      const errors: unknown[] = [];
+      for (const [index, [method, params]] of refusals.entries()) {
+        raw.send({ id: index + 10, method, params });
+        errors.push((await raw.nextResponse(index + 10))['error']);
+      }
+      expect(errors).toEqual(refusals.map(([, , code, message]) => ({ code, message: expect.stringContaining(message) })));
+      expect(spawn).not.toHaveBeenCalled();
+
+      raw.send({ id: 5, method: 'process/write', params: { processId: 'gone', chunkBase64: b64('late input') } });
+      expect((await raw.nextResponse(5))['result']).toEqual({});
+    } finally {
+      spawn.mockRestore();
+      loopback.clientInput.end();
+      await loopback.host.done;
     }
   });
 

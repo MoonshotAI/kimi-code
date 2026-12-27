@@ -7,6 +7,7 @@ import type { HostEntry } from '@moonshot-ai/agent-core-v2';
 import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from './hostProtocol';
 import type { HostSession } from './hostSession';
 import { StdioHostSession } from './stdioHostSession';
+import { sshMultiplexArgs } from './sshOptions';
 
 export type HostStatus = 'pending' | 'connecting' | 'ready' | 'disconnected';
 
@@ -62,6 +63,7 @@ const BOOTSTRAP_TIMEOUT_MS = 60_000;
 const VERSION_TIMEOUT_MS = 20_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const RECOVER_PROBE_TIMEOUT_MS = 3_000;
+const MAX_STDOUT_DIAGNOSTIC_CHARS = 2_048;
 const FAILURE_RECOVERY: Readonly<Record<HostConnectFailure, 'backoff' | 'wake' | 'manual'>> = {
   host_not_found: 'backoff',
   connection_refused: 'backoff',
@@ -92,8 +94,7 @@ export function remoteBinCommand(remoteBin: string | undefined): string {
 }
 
 export function remoteKimiCommand(remoteBin: string | undefined, subcommand: string): string {
-  const bin = remoteBinCommand(remoteBin);
-  return `${bin} --version; ${bin} ${subcommand}`;
+  return `${remoteBinCommand(remoteBin)} ${subcommand}`;
 }
 
 export function classifySshFailure(stderr: string, exitCode: number | null): HostConnectFailure {
@@ -157,9 +158,10 @@ interface SshResult {
 }
 
 function sshFailure(result: SshResult): HostConnectError {
+  const detail = result.stderr.trim() || result.stdout.trim().slice(-MAX_STDOUT_DIAGNOSTIC_CHARS);
   return new HostConnectError(
     classifySshFailure(result.stderr, result.code),
-    result.stderr.trim() || `ssh exited with code ${String(result.code)}`,
+    detail || `ssh exited with code ${String(result.code)}`,
     readVersionLine(result.stdout),
   );
 }
@@ -168,6 +170,10 @@ function identityArgs(entry: HostEntry): string[] {
   return entry.identityFile === undefined
     ? []
     : ['-i', entry.identityFile, '-o', 'IdentitiesOnly=yes'];
+}
+
+function baseSshArgs(entry: HostEntry, platform: NodeJS.Platform): string[] {
+  return ['-T', ...SSH_OPTIONS, ...sshMultiplexArgs({ platform }), ...identityArgs(entry)];
 }
 
 interface ActiveHostSession {
@@ -247,6 +253,7 @@ export interface SshKapBridgeOptions {
   readonly sshProgram?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly onChange?: () => void;
+  readonly platform?: NodeJS.Platform;
 }
 
 export class SshKapBridge {
@@ -262,6 +269,7 @@ export class SshKapBridge {
   private reconnectAbort: AbortController | undefined;
   private readonly sshProgram: string;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly platform: NodeJS.Platform;
 
   constructor(
     private readonly entry: HostEntry,
@@ -269,6 +277,7 @@ export class SshKapBridge {
   ) {
     this.sshProgram = options.sshProgram ?? 'ssh';
     this.env = options.env ?? process.env;
+    this.platform = options.platform ?? process.platform;
   }
 
   get status(): HostStatus {
@@ -359,16 +368,35 @@ export class SshKapBridge {
   async probe(): Promise<void> {
     const result = await this.collect(
       [
-        '-T',
-        ...SSH_OPTIONS,
-        ...identityArgs(this.entry),
+        ...baseSshArgs(this.entry, this.platform),
         this.entry.host,
         remoteKimiCommand(this.entry.remoteBin, 'server ensure-daemon --probe'),
       ],
       VERSION_TIMEOUT_MS,
     );
     if (checkBootstrapOutput(result.stdout)) return;
-    throw sshFailure(result);
+    throw await this.withOutdatedVersion(sshFailure(result));
+  }
+
+  private async withOutdatedVersion(error: unknown): Promise<unknown> {
+    if (
+      this.disposed ||
+      !(error instanceof HostConnectError) ||
+      error.failure !== 'executor_outdated' ||
+      error.remoteVersion !== undefined
+    ) {
+      return error;
+    }
+    const result = await this.collect(
+      [
+        ...baseSshArgs(this.entry, this.platform),
+        this.entry.host,
+        `${remoteBinCommand(this.entry.remoteBin)} --version`,
+      ],
+      VERSION_TIMEOUT_MS,
+    );
+    const version = readVersionLine(result.stdout);
+    return version === undefined ? error : new HostConnectError(error.failure, error.message, version);
   }
 
   private update(status: HostStatus, failure?: HostConnectFailure, error?: string): void {
@@ -391,7 +419,8 @@ export class SshKapBridge {
       this.cancelReconnect();
       this.update('ready');
       return active.session;
-    } catch (error) {
+    } catch (caught) {
+      const error = await this.withOutdatedVersion(caught);
       const failure = error instanceof HostConnectError ? error.failure : 'unknown';
       const message = error instanceof Error ? error.message : String(error);
       this.sessionValue = undefined;
@@ -411,9 +440,7 @@ export class SshKapBridge {
       const child = spawn(
         this.sshProgram,
         [
-          '-T',
-          ...SSH_OPTIONS,
-          ...identityArgs(this.entry),
+          ...baseSshArgs(this.entry, this.platform),
           this.entry.host,
           remoteKimiCommand(this.entry.remoteBin, 'server ensure-daemon'),
         ],

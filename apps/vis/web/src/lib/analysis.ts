@@ -279,7 +279,7 @@ export function analyzeWire(entries: readonly WireEntry[]): Analysis {
         }
         break;
       case 'turn.ended':
-        if (current !== null) {
+        if (current !== null && current.outcome === undefined) {
           current.turnId = rec.turnId;
           current.endLineNo = entry.lineNo;
           current.outcome = rec.reason;

@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+import { parseSync, Visitor } from 'oxc-parser';
 import { parse } from 'yaml';
 
 import { findSources, isProductCode, sourceKey } from './e2e-cache-sources.mjs';
@@ -34,7 +35,64 @@ export function readCatalog(text) {
   return { entries: Array.isArray(entries) ? entries : [], sources: Array.isArray(sources) ? sources : [], problems };
 }
 
-function entryProblems(entry, index, readText) {
+function literal(node) {
+  if (node?.type === 'Literal' && typeof node.value === 'string') return node.value;
+  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0) return node.quasis[0].value.cooked;
+  return undefined;
+}
+
+function locationOf(options) {
+  if (options?.type !== 'ObjectExpression') return undefined;
+  let at;
+  for (const property of options.properties) {
+    if (property.type !== 'Property' || property.computed) at = undefined;
+    else if ((property.key.name ?? property.key.value) === 'at') at = literal(property.value);
+  }
+  return at;
+}
+
+function declarations(file, text) {
+  const { program, errors } = parseSync(file, text);
+  if (errors.length) return { error: errors[0].message };
+  const calls = [];
+  const scopes = [new Map()];
+  const cases = [];
+  new Visitor({
+    BlockStatement() { scopes.push(new Map()); },
+    'BlockStatement:exit'() { scopes.pop(); },
+    VariableDeclaration(node) {
+      for (const { id, init } of node.declarations) {
+        if (id.type === 'Identifier') scopes.at(-1).set(id.name, node.kind === 'const' ? literal(init) : undefined);
+      }
+    },
+    CallExpression(node) {
+      const { callee, arguments: args } = node;
+      if (callee.type === 'Identifier' && ['scenario', 'test', 'it', 'base'].includes(callee.name)) {
+        const title = args[0];
+        const prefix = title?.type === 'TemplateLiteral' ? title.quasis[0].value.cooked : literal(title);
+        cases.push({ node, title: prefix?.trimEnd(), body: args.at(-1)?.body });
+      }
+      if (callee.type !== 'MemberExpression') return;
+      if ((callee.computed ? literal(callee.property) : callee.property.name) !== 'expectCacheBreak') return;
+      const [reason, options] = args;
+      const owner = cases.at(-1);
+      const inCase = owner?.body && node.start >= owner.body.start && node.end <= owner.body.end;
+      const scope = reason?.type === 'Identifier' && scopes.findLast((bindings) => bindings.has(reason.name));
+      calls.push({
+        reason: scope ? scope.get(reason.name) : literal(reason),
+        at: locationOf(options),
+        title: inCase ? owner.title : undefined,
+        scenario: inCase ? owner.node.callee.name === 'scenario' : program.body.some((statement) => statement.expression === node),
+      });
+    },
+    'CallExpression:exit'(node) {
+      if (cases.at(-1)?.node === node) cases.pop();
+    },
+  }).visit(program);
+  return { calls };
+}
+
+function entryProblems(entry, index, readText, parsed) {
   const name = filled(entry?.id) ? entry.id : `entry ${index + 1}`;
   const problems = [];
   if (!filled(entry?.id) || !ID.test(entry.id)) problems.push(`${name}: id must be a group letter A-F followed by a number`);
@@ -51,6 +109,8 @@ function entryProblems(entry, index, readText) {
   if (!Array.isArray(coverage)) return [...problems, `${name}: coverage must be a list`];
   if (coverage.length === 0 && !filled(entry?.gap)) problems.push(`${name}: list the tests that cover it, or say in gap what is missing`);
   if (entry?.promise === 'unknown' && !filled(entry?.gap)) problems.push(`${name}: an unknown promise needs a gap that says what to find out`);
+  const expectsBreak = entry?.promise === 'breaks' && BREAK_PARTS.includes(entry.break?.at) && filled(entry.break?.reason);
+  let hasDeclaration = false;
   for (const item of coverage) {
     const kind = KINDS[item?.kind];
     if (kind === undefined) {
@@ -68,18 +128,35 @@ function entryProblems(entry, index, readText) {
       continue;
     }
     if (item.case !== undefined && (!filled(item.case) || !text.includes(item.case))) problems.push(`${name}: ${item.test} has no case ${JSON.stringify(item.case)}`);
-    if (item.kind !== 'explicit') continue;
-    const declares = text.includes('expectCacheBreak(');
-    if (entry.promise === 'keeps' && declares) problems.push(`${name}: ${item.test} declares a cache break, but the promise is keeps`);
-    if (entry.promise === 'breaks' && filled(entry.break?.reason) && !text.includes(entry.break.reason)) {
-      problems.push(`${name}: ${item.test} must declare the break with model.expectCacheBreak(${JSON.stringify(entry.break?.reason)}, …)`);
+    const explicit = item.kind === 'explicit';
+    const namedTest = filled(item.case) && (item.kind === 'kap' || item.kind === 'engine');
+    if (!explicit && !(expectsBreak && namedTest)) continue;
+    if (!parsed.has(item.test)) parsed.set(item.test, declarations(item.test, text));
+    const { calls, error } = parsed.get(item.test);
+    if (error) {
+      problems.push(`${name}: cannot check cache declarations in ${item.test}: ${error}`);
+      continue;
     }
+    if (explicit && entry.promise === 'keeps' && calls.length) problems.push(`${name}: ${item.test} declares a cache break, but the promise is keeps`);
+    if (!expectsBreak) continue;
+    const matching = calls.filter((call) =>
+      call.reason === entry.break.reason && (explicit ? call.scenario : call.title === item.case),
+    );
+    if (explicit && matching.length === 0) {
+      problems.push(`${name}: ${item.test} must declare the break with model.expectCacheBreak(${JSON.stringify(entry.break.reason)}, …)`);
+    } else if (matching.some((call) => call.at !== entry.break.at)) {
+      problems.push(`${name}: ${item.test} must declare ${JSON.stringify(entry.break.reason)} at ${entry.break.at}`);
+    } else if (matching.length) hasDeclaration = true;
+  }
+  if (expectsBreak && !hasDeclaration && !problems.length) {
+    problems.push(`${name}: no listed case declares model.expectCacheBreak(${JSON.stringify(entry.break.reason)}, { at: '${entry.break.at}' })`);
   }
   return problems;
 }
 
 export function catalogProblems({ entries, scenarios, readText }) {
-  const problems = entries.flatMap((entry, index) => entryProblems(entry, index, readText));
+  const parsed = new Map();
+  const problems = entries.flatMap((entry, index) => entryProblems(entry, index, readText, parsed));
   const ids = entries.map((entry) => entry?.id).filter(filled);
   for (const id of new Set(ids.filter((id, index) => ids.indexOf(id) !== index))) problems.push(`${id} is listed twice`);
   const covered = new Set(entries.flatMap((entry) => (Array.isArray(entry?.coverage) ? entry.coverage : [])).filter((item) => item?.kind === 'explicit').map((item) => item.test));

@@ -8,7 +8,7 @@ import {
   FileTokenStorage,
   resolveKimiCodeOAuthRef,
   resolveKimiTokenStorageName,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { createGitRepository, createGitWorktree, fakeMcpServer, normalize, removeDirectory, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { createKimiServices, createModelCatalog, startModelCatalog } from '@moonshot-ai/testkit/services';
@@ -32,6 +32,9 @@ import {
   type ClientKind,
   type WorktreeCreateEvent,
 } from '#/index';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import type { Message as LoopMessage } from '@moonshot-ai/core/llm/message';
 import { foldAgentWireReplay } from '#/v2/resume-replay';
 import {
   drainQueryStoreDisposals,
@@ -48,7 +51,6 @@ import {
   IAgentLoopService,
   IAgentSkillService,
   IAgentToolActivationService,
-  IAgentToolRegistryService,
   INotifyUserTool,
   IAtomicDocumentStore,
   IConfigService,
@@ -87,6 +89,7 @@ import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/rem
 
 import { McpOAuthService as McpOAuthServiceV2 } from '@moonshot-ai/agent-core-v2/mcpCore/oauth/service';
 import { TowerStore } from '@moonshot-ai/agent-core-v2/features/tower/protocol/store';
+import { prepareNativeTool, runNativeTool } from '../../agent-core-v2/test/tools/fixtures/execute-tool';
 
 import { TEST_IDENTITY } from './test-identity';
 import {
@@ -708,7 +711,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     }
   });
 
-  it('keeps remote AGENTS.md change notifications on the session workdir across reloads', async () => {
+  it('keeps remote AGENTS.md context reminders on the session workdir across reloads', async () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-agents-local-'));
     const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-agents-remote-'));
     const remoteHome = await mkdtemp(join(tmpdir(), 'kimi-sdk-agents-home-'));
@@ -727,27 +730,44 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const main = () => getLiveSessionById(client.engineAccessor, session.id)!.accessor
         .get(IAgentLifecycleService)
         .handleOf(MAIN_AGENT_ID)!;
-      const changeMessages = () => main().accessor.get(IAgentLoopService).history()
-        .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === 'agents_md_change')
-        .map((message) => message.content.map((part) => part.type === 'text' ? part.text : '').join(''));
+      const contextMessages = () => main().accessor.get(IAgentLoopService).history()
+        .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === 'agents_md_context')
+        .map((message) => message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''));
       const prompt = main().accessor.get(IAgentLoopService).getSystemPrompt();
-      expect(prompt).toContain('remote v1');
-      expect(prompt).toContain('local personal');
+      expect(prompt).not.toContain('remote v1');
+      expect(prompt).not.toContain('local personal');
       expect(prompt).not.toContain('local project');
       expect(prompt).not.toContain('remote personal');
 
+      await runLoopStepHooks(main().accessor.get(IAgentLoopService));
+      const initialContext = contextMessages();
+      expect(initialContext).toHaveLength(1);
+      expect(initialContext[0]).toContain('remote v1');
+      expect(initialContext[0]).not.toContain('local project');
+
       await harness.reloadSession({ id: session.id });
-      expect(changeMessages()).toEqual([]);
+      expect(
+        main().accessor.get(IAgentLoopService).history()
+          .filter((m) => m.origin?.kind === 'injection' && m.origin.variant === 'agents_md_change'),
+      ).toHaveLength(0);
 
       await writeFile(remoteAgentsMd, 'remote v2');
       await harness.reloadSession({ id: session.id });
-      main().accessor.get(IAgentLoopService).flushReminders();
-      expect(changeMessages()).toHaveLength(1);
-      const message = changeMessages()[0]!;
-      expect(message).toContain(`- ${slashPathOf(remoteAgentsMd)}\n`);
-      expect(message).not.toContain('(deleted)');
-      expect(message).not.toContain(slashPathOf(join(workDir, 'AGENTS.md')));
-      expect(message).not.toContain(slashPathOf(remotePersonalAgentsMd));
+      await runLoopStepHooks(main().accessor.get(IAgentLoopService));
+      const updated = contextMessages().at(-1)!;
+      expect(updated).toContain('AGENTS.md file(s) may have changed. Read them for the latest instructions:');
+      expect(updated).toContain(`- ${slashPathOf(remoteAgentsMd)}`);
+      expect(updated).not.toContain('remote v2');
+      expect(updated).not.toContain('remote v1');
+      expect(updated).not.toContain(slashPathOf(join(workDir, 'AGENTS.md')));
+
+      const countAfterUpdate = contextMessages().length;
+      await runLoopStepHooks(main().accessor.get(IAgentLoopService));
+      expect(contextMessages()).toHaveLength(countAfterUpdate);
+      expect(
+        main().accessor.get(IAgentLoopService).history()
+          .filter((m) => m.origin?.kind === 'injection' && m.origin.variant === 'agents_md_change'),
+      ).toHaveLength(0);
     } finally {
       await provider.dispose(); await harness.close();
     }
@@ -997,6 +1017,13 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const reference = await session.attachFile(bytes, { name: 'original.png', mimeType: 'image/png' });
       expect(reference).toMatch(/^kimi-file:\/\/f_attachment_/);
       expect(await read(session.id, reference)).toEqual(bytes);
+      const fileId = reference.slice('kimi-file://'.length);
+      expect(await session.readAttachment(fileId)).toEqual({
+        data: bytes,
+        mimeType: 'image/png',
+        name: 'original.png',
+      });
+      expect(await session.readAttachment('f_attachment_missing')).toBeUndefined();
       const fork = await harness.forkSession({ id: session.id });
       expect(await read(fork.id, reference)).toEqual(bytes);
       await client.engineAccessor.get(IAtomicDocumentStore).set('', 'session_index.jsonl', {
@@ -1013,6 +1040,49 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(getLiveSessionById(client.engineAccessor, restoredFork.id)!.accessor.get(ISessionContext).cwd).toBe(slashPathOf(workDir));
     } finally {
       await provider.dispose(); await harness.close();
+    }
+  });
+
+  it('stores inline data-url prompt and steer media as session attachments instead of wire records', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-inline-media-home-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-inline-media-work-'));
+    tempDirs.push(homeDir, workDir);
+    await writeFile(
+      join(homeDir, 'config.toml'),
+      `default_model = "acme/vision"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/vision"]\nprovider = "acme"\nmodel = "vision-wire"\nmax_context_size = 100000\ncapabilities = ["image_in"]\n`,
+    );
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    const model = createFakeModel();
+    model.route('prompt', () => true).script(say('seen'), say('steered'));
+    const fetchStub = vi.spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
+    const encodePng = (fill: number): string =>
+      Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        Buffer.alloc(8192, fill),
+      ]).toString('base64');
+    const prompted = encodePng(7);
+    const steered = encodePng(9);
+    try {
+      const session = await harness.createSession({ workDir });
+      await session.prompt([
+        { type: 'text', text: 'look at this' },
+        { type: 'image_url', imageUrl: { url: `data:image/png;base64,${prompted}` } },
+      ]);
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(1));
+      await session.steer([{ type: 'image_url', imageUrl: { url: `data:image/png;base64,${steered}` } }]);
+      await vi.waitFor(() => expect(model.requests()).toHaveLength(2));
+      await session.close();
+
+      const wirePath = join(await findSessionDir(homeDir, session.id), 'agents', MAIN_AGENT_ID, 'wire.jsonl');
+      const wire = await readFile(wirePath, 'utf-8');
+      expect(wire).not.toContain(prompted);
+      expect(wire).not.toContain(steered);
+      expect(wire).toContain('kimi-file://f_attachment_');
+      model.verify();
+    } finally {
+      fetchStub.mockRestore();
+      await model.close();
+      await harness.close();
     }
   });
 
@@ -1281,7 +1351,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       });
 
       const promptWithSkills = vi.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills').mockResolvedValue({
-        turn_id: 3,
         prompt_id: 'prompt-skill',
         created_at: '2026-01-01T00:00:00.000Z',
         state: 'running',
@@ -1294,7 +1363,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         steerIfActive: true,
         promptId: 'prompt-client-skill',
       })).resolves.toEqual({
-        turnId: 3,
         promptId: 'prompt-skill',
         createdAt: '2026-01-01T00:00:00.000Z',
         state: 'running',
@@ -1305,7 +1373,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }));
       expect(promptWithSkills).toHaveBeenCalledWith(expect.objectContaining({
         promptId: 'prompt-client-skill',
-      }));
+      }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     } finally {
       await client.close();
     }
@@ -1325,7 +1393,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const submitSpy = vi.spyOn(main.accessor.get(IAgentLoopService), 'submit');
       const steerSpy = vi.spyOn(main.accessor.get(IAgentLoopService), 'notifyClient');
       const skillsSpy = vi.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills');
-      const beginSpy = vi.spyOn(main.accessor.get(IAgentFullCompactionService), 'begin');
+      const submitManualSpy = vi.spyOn(main.accessor.get(IAgentFullCompactionService), 'submitManual');
       const undoSpy = vi.spyOn(main.accessor.get(IAgentConversationUndoService), 'undo');
       const activateSpy = vi.spyOn(main.accessor.get(IAgentPluginCommandService), 'activate');
 
@@ -1350,7 +1418,9 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }> = [
         {
           name: 'prompt',
-          rejectWith: (error) => submitSpy.mockRejectedValueOnce(error),
+          rejectWith: (error) => submitSpy.mockImplementationOnce(() => {
+            throw error;
+          }),
           call: () =>
             client.prompt({ sessionId: 'ses_lock', input: [{ type: 'text', text: 'hi' }] }),
         },
@@ -1373,7 +1443,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         {
           name: 'compact',
           rejectWith: (error) =>
-            beginSpy.mockImplementationOnce(() => {
+            submitManualSpy.mockImplementationOnce(() => {
               throw error;
             }),
           call: () => client.compact({ sessionId: 'ses_lock' }),
@@ -1444,15 +1514,15 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(handler.mock.calls[0]?.[0]).toMatchObject({ id: 'ses_stale' });
       expect(getLiveSessionById(client.engineAccessor, 'ses_stale')).not.toBe(before);
 
-      const begin = vi
-        .spyOn((await mainOf()).accessor.get(IAgentFullCompactionService), 'begin')
+      const submitManual = vi
+        .spyOn((await mainOf()).accessor.get(IAgentFullCompactionService), 'submitManual')
         .mockImplementationOnce(() => {
           throw stale();
         });
       await expect(client.compact({ sessionId: 'ses_stale' })).rejects.toMatchObject({
         code: 'compaction.unable',
       });
-      expect(begin).toHaveBeenCalledTimes(1);
+      expect(submitManual).toHaveBeenCalledTimes(1);
       expect(handler).toHaveBeenCalledTimes(2);
     } finally {
       await client.close();
@@ -1598,7 +1668,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         expect(typeof feature.env).toBe('string');
         expect(typeof feature.enabled).toBe('boolean');
         expect(typeof feature.active).toBe('boolean');
-        expect(['experimental', 'beta', 'ga']).toContain(feature.stage);
+        expect(['experimental', 'beta', 'canary', 'ga']).toContain(feature.stage);
         expect(['immediate', 'next-session', 'restart']).toContain(feature.effectTiming);
       }
       const betaState = await harness.getExperimentalBetaState();
@@ -2544,6 +2614,43 @@ key = "${titleOAuthRef.key}"
     }
   });
 
+  it('streams suggestFiles previews and finals across additionalDirs and honors abort', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-suggest-stream-'));
+    const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-suggest-extra-'));
+    tempDirs.push(workDir, extraDir);
+    await mkdir(join(workDir, 'src'), { recursive: true });
+    await mkdir(join(extraDir, 'lib'), { recursive: true });
+    await writeFile(join(workDir, 'src', 'app.ts'), 'app');
+    await writeFile(join(extraDir, 'lib', 'app-extra.ts'), 'extra');
+    const harness = createKimiHarness({ identity: TEST_IDENTITY });
+    try {
+      const phases: string[] = [];
+      let finalPaths: string[] = [];
+      for await (const event of harness.suggestFilesStream(workDir, {
+        query: 'app',
+        limit: 20,
+        followGitignore: false,
+        additionalDirs: [join('..', basename(extraDir))],
+      })) {
+        phases.push(event.phase);
+        if (event.phase === 'final') finalPaths = event.items.map((item) => item.path);
+      }
+      expect(phases.at(-1)).toBe('final');
+      expect(finalPaths).toContain('src/app.ts');
+      expect(finalPaths.some((path) => path.endsWith('/lib/app-extra.ts'))).toBe(true);
+
+      const controller = new AbortController();
+      controller.abort();
+      const aborted: string[] = [];
+      for await (const event of harness.suggestFilesStream(workDir, { query: 'app', signal: controller.signal })) {
+        aborted.push(event.phase);
+      }
+      expect(aborted).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('serves suggestFiles from a live remote session working directory', async () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
     const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-remote-'));
@@ -2742,6 +2849,32 @@ key = "${titleOAuthRef.key}"
     }
   });
 
+  it('excludes a removed registry provider and drops the registry with its last provider', async () => {
+    const { harness } = await makeHarness();
+    try {
+      await harness.setConfig({
+        providerRegistries: { corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-corp' } },
+        providers: {
+          a: { type: 'openai', baseUrl: 'https://a.example.test/v1', registry: 'corp' },
+          b: { type: 'openai', baseUrl: 'https://b.example.test/v1', registry: 'corp' },
+        },
+      });
+      const afterFirst = await harness.removeProvider('a');
+      expect(afterFirst.providerRegistries?.['corp']).toEqual({
+        url: 'https://corp.example.test/api.json',
+        apiKey: 'sk-corp',
+        exclude: ['a'],
+      });
+
+      await harness.removeProvider('b');
+      const reread = await harness.getConfig({ reload: true });
+      expect(reread.providers).toEqual({});
+      expect(reread.providerRegistries?.['corp']).toBeUndefined();
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('leaves the secondary_model pool untouched on removeProvider', async () => {
     const { harness } = await makeHarness();
     try {
@@ -2755,30 +2888,44 @@ key = "${titleOAuthRef.key}"
           'b/m1': { provider: 'b', model: 'm1', maxContextSize: 100 },
         },
         secondaryModel: {
-          defaultModel: 'a/m1',
           models: { 'a/m1': 'fast', 'b/m1': 'smart' },
         },
       });
 
       const kept = await harness.removeProvider('b');
       expect(kept.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
 
-      await harness.setConfig({
-        secondaryModel: { defaultModel: 'a/m1' },
-      });
       const cleared = await harness.removeProvider('a');
       expect(cleared.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('merges secondaryModel patches on setConfig and deletes keys, entries, or the section set to null', async () => {
+    const { harness } = await makeHarness();
+    try {
+      await harness.setConfig({
+        secondaryModel: {
+          rule: 'Cost first.',
+          models: { 'a/m1': { description: 'fast', effort: 'low' }, 'b/m1': 'smart' },
+        },
+      });
+      await harness.setConfig({
+        secondaryModel: { rule: null, models: { 'b/m1': null } },
+      });
+      const expected = { models: { 'a/m1': { description: 'fast', effort: 'low' } } };
+      expect((await harness.getConfig({ reload: true })).secondaryModel).toEqual(expected);
+
+      expect((await harness.setConfig({ secondaryModel: null })).secondaryModel).toBeUndefined();
     } finally {
       await harness.close();
     }
@@ -2804,7 +2951,14 @@ key = "${titleOAuthRef.key}"
       });
       expect(result.modelsImported).toBe(1);
       const config = await harness.getConfig({ reload: true });
-      expect(config.providers['example']).toMatchObject({ type: 'openai', apiKey: '' });
+      expect(config.providers['example']).toEqual({
+        type: 'openai',
+        baseUrl: 'https://api.example.test/v1',
+        registry: 'registry-example-test',
+      });
+      expect(config.providerRegistries).toEqual({
+        'registry-example-test': { url: 'https://registry.example.test/api.json' },
+      });
       expect(config.models?.['example/m1']).toMatchObject({ provider: 'example', model: 'm1' });
       expect(config.defaultModel).toBeUndefined();
       expect(registry.requests('catalog').map((request) => request.path)).toEqual(['/api.json']);
@@ -2828,12 +2982,9 @@ key = "${titleOAuthRef.key}"
     const { harness } = await makeHarness();
     try {
       await harness.setConfig({
+        providerRegistries: { acme: { url: catalog.url, apiKey: 'sk-registry' } },
         providers: {
-          acme: {
-            type: 'openai',
-            apiKey: 'sk-acme',
-            source: { kind: 'apiJson', url: catalog.url, apiKey: 'sk-registry' },
-          },
+          acme: { type: 'openai', registry: 'acme' },
         },
         models: {
           'acme/current': {
@@ -2887,22 +3038,37 @@ key = "${titleOAuthRef.key}"
     try {
       await harness.setConfig({
         secondaryModel: {
-          defaultModel: 'provider/fast',
+          rule: 'Cost first.',
           models: { 'provider/fast': 'fast and cheap' },
         },
       });
 
       const toml = await readFile(join(homeDir, 'config.toml'), 'utf-8');
       expect(toml).toContain('[secondary_model]');
-      expect(toml).toContain('default_model');
+      expect(toml).toContain('rule = "Cost first."');
       expect(toml).toContain('[secondary_model.models]');
       expect(toml).not.toContain('[subagent.models]');
 
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({
-        defaultModel: 'provider/fast',
+        rule: 'Cost first.',
         models: { 'provider/fast': 'fast and cheap' },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('exposes the engine [image] limits on the harness for client-side compression', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-image-limits-'));
+    tempDirs.push(homeDir);
+    await writeFile(join(homeDir, 'config.toml'), '[image]\nmax_edge_px = 1200\nread_byte_budget = 65536\n', 'utf-8');
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await harness.getConfig();
+
+      expect(harness.imageLimits?.maxEdgePx()).toBe(1200);
+      expect(harness.imageLimits?.readByteBudget()).toBe(65536);
     } finally {
       await harness.close();
     }
@@ -3081,25 +3247,28 @@ key = "${titleOAuthRef.key}"
           const agent = lifecycle.handleOf(id)!;
           await agent.accessor.get(IAgentToolActivationService).activate();
           const offered = agent.accessor
-            .get(IAgentToolRegistryService)
-            .list()
+            .get(IAgentToolActivationService)
+            .activeToolDescriptions()
             .some((tool) => tool.name === 'NotifyUser');
           expect(offered).toBe(enabled && panel);
-          if (profile === 'agent') {
-            const delegation = agent.accessor
-              .get(IAgentToolRegistryService)
-              .list()
-              .find((tool) => tool.name === 'Agent');
-            expect(delegation?.description.includes('NotifyUser')).toBe(enabled && panel);
-          }
           const prompt = agent.accessor.get(IAgentLoopService).getSystemPrompt();
-          expect(prompt.includes('When `NotifyUser` is available')).toBe(enabled && panel);
+          expect(prompt).not.toContain('NotifyUser');
+          expect(
+            agent.accessor
+              .get(IAgentToolActivationService)
+              .activeToolDescriptions()
+              .find((tool) => tool.name === 'NotifyUser')
+              ?.description.includes('Use it proactively') ?? false,
+          ).toBe(enabled && panel);
           if (offered) {
-            expect(
-              agent.accessor
-                .get(INotifyUserTool)
-                .resolveExecution({ title: 'Checking', message: 'Checking this subtask.' }),
-            ).toMatchObject({ accesses: [], approvalRule: 'NotifyUser' });
+            await expect(
+              prepareNativeTool(agent.accessor.get(INotifyUserTool), {
+                title: 'Checking',
+                message: 'Checking this subtask.',
+              }),
+            ).resolves.toMatchObject({
+              prepared: { accesses: [], approvalRule: 'NotifyUser' },
+            });
           }
         }
         const main = lifecycle.handleOf('main')!;
@@ -3108,7 +3277,9 @@ key = "${titleOAuthRef.key}"
         expect(
           lifecycle.handleOf(fork.agentId)!.accessor.get(IAgentLoopService).getSystemPrompt(),
         ).toBe(originalPrompt);
-        const originalTools = structuredClone(main.accessor.get(IAgentToolRegistryService).list());
+        const originalTools = structuredClone(
+          main.accessor.get(IAgentToolActivationService).activeToolDescriptions(),
+        );
         for (const [index, nextEnabled] of [!enabled, enabled, !enabled].entries()) {
           await client.setConfig({ experimental: { cli: { notify_user: nextEnabled } } });
           let current = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
@@ -3116,15 +3287,14 @@ key = "${titleOAuthRef.key}"
           expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(
             originalPrompt,
           );
-          expect(currentMain.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
+          expect(currentMain.accessor.get(IAgentToolActivationService).activeToolDescriptions()).toEqual(
+            originalTools,
+          );
           if (enabled && panel) {
-            const execution = currentMain.accessor
-              .get(INotifyUserTool)
-              .resolveExecution({ title: 'Working', message: 'Still working.' });
-            if (!('execute' in execution)) throw new Error('Expected executable notification');
-            expect(
-              await execution.execute({ signal: new AbortController().signal } as never),
-            ).toEqual({
+            const result = await runNativeTool(currentMain.accessor.get(INotifyUserTool), {
+              args: { title: 'Working', message: 'Still working.' },
+            });
+            expect(result).toMatchObject({
               isError: false,
               output: nextEnabled
                 ? 'Update shown to the user.'
@@ -3140,20 +3310,19 @@ key = "${titleOAuthRef.key}"
             .handleOf(`late-worker-${index}`)!;
           expect(
             child.accessor
-              .get(IAgentToolRegistryService)
-              .list()
+              .get(IAgentToolActivationService)
+              .activeToolDescriptions()
               .some((tool) => tool.name === 'NotifyUser'),
           ).toBe(enabled && panel);
-          expect(
-            child.accessor
-              .get(IAgentLoopService)
-              .getSystemPrompt()
-              .includes('When `NotifyUser` is available'),
-          ).toBe(enabled && panel);
+          expect(child.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
+            'NotifyUser',
+          );
           await client.reloadSession({ sessionId: 'ses_notify' });
           current = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
           currentMain = current.accessor.get(IAgentLifecycleService).handleOf('main')!;
-          expect(currentMain.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
+          expect(currentMain.accessor.get(IAgentToolActivationService).activeToolDescriptions()).toEqual(
+            originalTools,
+          );
           expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(
             originalPrompt,
           );
@@ -3166,22 +3335,16 @@ key = "${titleOAuthRef.key}"
           .handleOf('main')!;
         expect(
           fresh.accessor
-            .get(IAgentToolRegistryService)
-            .list()
+            .get(IAgentToolActivationService)
+            .activeToolDescriptions()
             .some((tool) => tool.name === 'NotifyUser'),
         ).toBe(!enabled && panel);
-        expect(
-          fresh.accessor
-            .get(IAgentLoopService)
-            .getSystemPrompt()
-            .includes('When `NotifyUser` is available'),
-        ).toBe(!enabled && panel);
+        expect(fresh.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
+          'NotifyUser',
+        );
         if (enabled || !panel) {
-          expect(fresh.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
-            'NotifyUser',
-          );
           expect(
-            JSON.stringify(fresh.accessor.get(IAgentToolRegistryService).list()),
+            JSON.stringify(fresh.accessor.get(IAgentToolActivationService).activeToolDescriptions()),
           ).not.toContain('NotifyUser');
         }
         await client.setConfig({ experimental: { cli: { notify_user: !enabled } } });
@@ -3194,7 +3357,12 @@ key = "${titleOAuthRef.key}"
           .accessor.get(IAgentLifecycleService)
           .handleOf('main')!;
         expect(migrated.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(originalPrompt);
-        expect(migrated.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
+        expect(
+          migrated.accessor
+            .get(IAgentToolActivationService)
+            .activeToolDescriptions()
+            .map((tool) => tool.name),
+        ).toEqual(originalTools.map((tool) => tool.name).filter((name) => name !== 'NotifyUser'));
       } finally {
         await client.close();
       }
@@ -3235,8 +3403,8 @@ key = "${titleOAuthRef.key}"
       await main.accessor.get(IAgentToolActivationService).activate();
       expect(
         main.accessor
-          .get(IAgentToolRegistryService)
-          .list()
+          .get(IAgentToolActivationService)
+          .activeToolDescriptions()
           .some((tool) => tool.name === 'NotifyUser'),
       ).toBe(true);
     } finally {
@@ -3259,8 +3427,8 @@ key = "${titleOAuthRef.key}"
       await main.accessor.get(IAgentToolActivationService).activate();
       expect(
         main.accessor
-          .get(IAgentToolRegistryService)
-          .list()
+          .get(IAgentToolActivationService)
+          .activeToolDescriptions()
           .some((tool) => tool.name === 'NotifyUser'),
       ).toBe(false);
     } finally {
@@ -3268,7 +3436,7 @@ key = "${titleOAuthRef.key}"
     }
   });
 
-  it('reloads workspace dirs without duplicating agent reminders', async () => {
+  it('reloads workspace dirs without emitting retired workspace_dirs_change reminders and recovers from failed reload', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
     const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
@@ -3322,13 +3490,25 @@ key = "${titleOAuthRef.key}"
             message.origin?.kind === 'injection' &&
             message.origin.variant === 'workspace_dirs_change',
         );
-      expect(dirsReminders()).toHaveLength(1);
-      expect(JSON.stringify(dirsReminders()[0])).toContain(`Added directories: ${slashPathOf(extraDir)}.`);
+      expect(dirsReminders()).toHaveLength(0);
+      await runLoopStepHooks(
+        getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
+          .accessor.get(IAgentLifecycleService)
+          .handleOf('main')!
+          .accessor.get(IAgentLoopService),
+      );
+      const envReminders = context().filter(
+        (message) =>
+          message.origin?.kind === 'injection' &&
+          message.origin.variant === 'environment_snapshot',
+      );
+      expect(envReminders.length).toBeGreaterThan(0);
+      expect(JSON.stringify(envReminders.at(-1))).toContain(slashPathOf(extraDir));
 
       const secondReloadDirs = vi.spyOn(currentProgram().dirs, 'reload');
       await client.reloadSession({ sessionId: 'ses_dirs_reload' });
       expect(secondReloadDirs).toHaveBeenCalledTimes(1);
-      expect(dirsReminders()).toHaveLength(1);
+      expect(dirsReminders()).toHaveLength(0);
 
       const beforeFailure = getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!;
       const latestProjects = JSON.parse(await readFile(projectsPath, 'utf8')) as {
@@ -3349,13 +3529,34 @@ key = "${titleOAuthRef.key}"
       instructionsReload.mockRestore();
       expect(getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')).toBe(beforeFailure);
       expect(failureReloadDirs).toHaveBeenCalledTimes(1);
-      expect(dirsReminders()).toHaveLength(2);
-      expect(JSON.stringify(dirsReminders().at(-1))).toContain(
-        `Added directories: ${slashPathOf(failureDir)}.`,
-      );
+      expect(dirsReminders()).toHaveLength(0);
 
       await client.reloadSession({ sessionId: 'ses_dirs_reload' });
-      expect(dirsReminders()).toHaveLength(2);
+      expect(dirsReminders()).toHaveLength(0);
+      await runLoopStepHooks(
+        getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
+          .accessor.get(IAgentLifecycleService)
+          .handleOf('main')!
+          .accessor.get(IAgentLoopService),
+      );
+      expect(
+        context().filter(
+          (message) =>
+            message.origin?.kind === 'injection' &&
+            message.origin.variant === 'environment_snapshot',
+        ),
+      ).toHaveLength(envReminders.length);
+      const workspaceDirsReminders = context().filter(
+        (message) =>
+          message.origin?.kind === 'injection' && message.origin.variant === 'workspace_dirs',
+      );
+      expect(workspaceDirsReminders).toHaveLength(1);
+      expect(JSON.stringify(workspaceDirsReminders[0])).toContain(slashPathOf(failureDir));
+      expect(
+        getLiveSessionById(client.engineAccessor, 'ses_dirs_reload')!
+          .accessor.get(ISessionWorkspaceContext)
+          .additionalDirs.map(slashPathOf),
+      ).toEqual([slashPathOf(extraDir), slashPathOf(failureDir)]);
     } finally {
       await client.close();
     }
@@ -3997,6 +4198,25 @@ describe('SDKRpcClientV2 workspace trust', () => {
     }
   });
 
+  it('names the directories a session saved among the ones that trusting its project opens', async () => {
+    const { harness } = await makeHarness();
+    const { main } = await gitWorktreeLayout();
+    const kept = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    const gone = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    tempDirs.push(kept, gone);
+    await writeFile(join(main, '.mcp.json'), JSON.stringify({ mcpServers: { server: { command: 'cmd' } } }), 'utf-8');
+    try {
+      const { id } = await harness.createSession({ workDir: main, additionalDirs: [kept, gone] });
+      await harness.closeSession(id);
+      await rm(gone, { recursive: true });
+
+      expect((await harness.getWorkspaceTrustInfo(main, { sessionId: id })).gatedAdditionalDirs).toEqual([await realpath(kept)]);
+      expect((await harness.getWorkspaceTrustInfo(main)).gatedAdditionalDirs).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it.each([
     ['an environment that cannot be reached', { environmentId: 'box', additionalDirs: ['shared'] }],
     ['an environment that is not declared', { environmentId: 'typo' }],
@@ -4303,21 +4523,63 @@ describe('SDKRpcClientV2 workspace trust', () => {
     }
   });
 
-  it('answers directory queries at the project root from the view the sessions there run in', async () => {
+  it('answers directory queries with the directories the project shares, not the ones of a session', async () => {
     const { harness } = await makeHarness();
     const { main, worktree } = await gitWorktreeLayout();
     const sessionOnly = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
-    tempDirs.push(sessionOnly);
+    const remembered = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    tempDirs.push(sessionOnly, remembered);
     try {
       const session = await harness.createSession({ workDir: main });
-      await harness.createSession({ workDir: worktree });
 
       const added = await session.addAdditionalDir(sessionOnly, { persist: false });
+      const kept = await session.addAdditionalDir(remembered);
 
-      expect(added.additionalDirs).toEqual([slashPathOf(sessionOnly)]);
-      expect(await harness.getWorkspaceAdditionalDirs(main)).toEqual([slashPathOf(sessionOnly)]);
-      expect(await harness.getWorkspaceAdditionalDirs(`${main}/`)).toEqual([slashPathOf(sessionOnly)]);
-      expect(await harness.getWorkspaceAdditionalDirs(worktree)).toEqual([]);
+      expect(added).toEqual({
+        additionalDirs: [slashPathOf(sessionOnly)],
+        sessionAdditionalDirs: [slashPathOf(sessionOnly)],
+        persisted: false,
+      });
+      expect(kept).toEqual({
+        additionalDirs: [slashPathOf(remembered), slashPathOf(sessionOnly)],
+        sessionAdditionalDirs: [slashPathOf(sessionOnly)],
+        persisted: true,
+      });
+      expect(session.summary).toMatchObject({
+        additionalDirs: kept.additionalDirs,
+        sessionAdditionalDirs: kept.sessionAdditionalDirs,
+      });
+      expect(await harness.getWorkspaceAdditionalDirs(main)).toEqual([slashPathOf(remembered)]);
+      expect(await harness.getWorkspaceAdditionalDirs(`${main}/`)).toEqual([slashPathOf(remembered)]);
+      expect(await harness.getWorkspaceAdditionalDirs(worktree)).toEqual([slashPathOf(remembered)]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('keeps the directories of a session across resume and reload, and warns about one that is gone', async () => {
+    const { harness } = await makeHarness();
+    const { main } = await gitWorktreeLayout();
+    const kept = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    const gone = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    tempDirs.push(kept, gone);
+    try {
+      const { id } = await harness.createSession({ workDir: main, additionalDirs: [kept, gone] });
+      const sibling = await harness.createSession({ workDir: main });
+      expect(sibling.summary?.additionalDirs).toEqual([]);
+      await harness.closeSession(id);
+      await rm(gone, { recursive: true });
+
+      const resumed = await harness.resumeSession({ id });
+
+      expect(resumed.summary?.additionalDirs).toEqual([slashPathOf(kept)]);
+      expect(await resumed.getSessionWarnings()).toContainEqual({
+        code: 'additional-dirs-missing',
+        message: expect.stringContaining(slashPathOf(gone)),
+        severity: 'warning',
+      });
+      await resumed.reloadSession();
+      expect(resumed.summary?.additionalDirs).toEqual([slashPathOf(kept)]);
     } finally {
       await harness.close();
     }
@@ -4946,6 +5208,34 @@ describe('foldAgentWireReplay', () => {
     );
     const folded = await foldAgentWireReplay(truncatedTail);
     expect(folded.replay).toEqual([{ type: 'permission_updated', mode: 'auto', time: 2 }]);
+  });
+
+  it('reads full journals incrementally across chunk boundaries', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-fold-'));
+    tempDirs.push(dir);
+    const wirePath = join(dir, 'large.jsonl');
+    const text = 'x'.repeat(2 * 1024 * 1024 + 17);
+    await writeFile(
+      wirePath,
+      '{"type":"metadata","protocol_version":"1.5","created_at":1}\n' +
+        JSON.stringify({
+          type: 'context.append_message',
+          message: { role: 'user', content: [{ type: 'text', text }] },
+          time: 2,
+        }) +
+        '\r\n' +
+        '{"type":"permission.set_mode","mode":"auto","time":3}',
+      'utf-8',
+    );
+
+    const folded = await foldAgentWireReplay(wirePath);
+
+    expect(folded.warning).toBeUndefined();
+    expect(folded.replay[0]).toMatchObject({
+      type: 'message',
+      message: { role: 'user', content: [{ type: 'text', text }] },
+    });
+    expect(folded.replay[1]).toEqual({ type: 'permission_updated', mode: 'auto', time: 3 });
   });
 
   it('preserves valid history and reports corrupt records in the middle of a journal', async () => {
@@ -5755,7 +6045,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
     tempDirs.push(workDir);
     await writeFile(
       join(homeDir, 'config.toml'),
-      '[experimental]\nprompt_prediction = true\nwait_for = true\n',
+      '[experimental]\nprompt_prediction = true\nauto_review = true\n',
       'utf-8',
     );
     const records: TelemetryRecord[] = [];
@@ -5783,7 +6073,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       for (const record of started) {
         const flags = String(record.properties?.['experimental_flags'] ?? '').split(',');
         expect(flags).toContain('prompt_prediction');
-        expect(flags).toContain('wait_for');
+        expect(flags).toContain('auto_review');
         expect(flags).not.toContain('notify_user');
       }
       const forked = await harness.forkSession({ id: session.id });
@@ -6198,3 +6488,26 @@ describe('KimiHarness worktrees', () => {
     }
   });
 });
+
+async function runLoopStepHooks(loop: IAgentLoopService): Promise<void> {
+  const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
+  const appended: LoopMessage[] = [];
+  await runStepStarting(
+    registry.hook,
+    {
+      turnId: 0,
+      step: 1,
+      messages: loop.rawHistory(),
+      profile: { systemPrompt: loop.getSystemPrompt() },
+      append: (message) => {
+        appended.push(message);
+      },
+    },
+    new AbortController().signal,
+  );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    loop.flushReminders();
+  }
+  loop.flushReminders();
+}

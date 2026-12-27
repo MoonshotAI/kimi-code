@@ -1,10 +1,10 @@
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
 import { describe, expect, it } from 'vitest';
 
+import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
+import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { project } from '#/agent/loop/projection';
-import { toLegacyToolReturn } from '#/tool/executor';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import { toolResultDataToReturn, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
 const NOTE = '<system>The change is applied; there is no need to Read the file back to check it.</system>';
 const CALL_ID = 'call_1';
@@ -13,16 +13,16 @@ function calling(name: string): ContextMessage {
   return { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: CALL_ID, name, arguments: '{}' }] };
 }
 
-function sentLive(name: string, result: ExecutableToolResult, durationMs?: number): unknown {
-  const returned = toLegacyToolReturn(result, name);
+function sentLive(name: string, result: AgentToolResultData, durationMs?: number): unknown {
+  const returned = toolResultDataToReturn(result, name);
   const message = createToolMessage(CALL_ID, returned.content, {
     isError: returned.outcome === 'failed' ? true : undefined,
     durationMs,
   }) as ContextMessage;
-  return project([calling(name), message]).at(-1);
+  return projectMessages([calling(name), message], { renderWallTime: shouldRenderWallTime }).at(-1);
 }
 
-function sentAfterResume(name: string, result: ExecutableToolResult, durationMs?: number): unknown {
+function sentAfterResume(name: string, result: AgentToolResultData, durationMs?: number): unknown {
   const output = result.output;
   const message: ContextMessage = {
     ...createToolMessage(CALL_ID, typeof output === 'string' ? output : [...output]),
@@ -30,11 +30,11 @@ function sentAfterResume(name: string, result: ExecutableToolResult, durationMs?
     note: result.note,
     durationMs,
   };
-  return project([calling(name), message]).at(-1);
+  return projectMessages([calling(name), message], { renderWallTime: shouldRenderWallTime }).at(-1);
 }
 
 describe('a tool result with a note', () => {
-  it.each<[string, string, ExecutableToolResult, number | undefined]>([
+  it.each<[string, string, AgentToolResultData, number | undefined]>([
     ['a Write that succeeded', 'Write', { output: 'Wrote 8 bytes to out.txt', note: NOTE }, undefined],
     ['an Edit that succeeded', 'Edit', { output: 'Replaced 1 occurrence in notes.txt', note: NOTE }, undefined],
     ['a failed tool', 'Write', { output: 'Permission denied: out.txt', isError: true, note: NOTE }, undefined],

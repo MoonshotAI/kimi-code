@@ -1,5 +1,6 @@
 
 import type { ServicesAccessor } from '#/_base/di/instantiation';
+import { IEnvironmentService } from '#/app/environment/environment';
 import { IEventService } from '#/app/event/event';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { getLiveSessionById } from '#/app/sessionManager/sessionLookup';
@@ -20,8 +21,9 @@ export async function setColdSessionArchived(
     const archivedAt = archived ? Date.now() : undefined;
     const nextMeta: SessionMeta = { ...persisted, archived, archivedAt };
     await write(nextMeta);
-    const payload = { sessionId, workspaceId: summary.workspaceId };
+    const payload = { sessionId, workspaceId: summary.projectId };
     if (archived) {
+      await accessor.get(IEnvironmentService).drainSession(sessionId);
       accessor.get(IEventService).publish(new SessionArchived({ payload }));
     } else if (persisted.archived) {
       accessor.get(IEventService).publish(new SessionRestored({ payload }));

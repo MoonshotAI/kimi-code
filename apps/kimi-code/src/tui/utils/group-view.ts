@@ -8,6 +8,7 @@ import {
   TRUNCATION_ELLIPSIS,
 } from '#/tui/constant/rendering';
 import { decodeMcpToolName } from '#/tui/utils/mcp-tool-name';
+import { isWhitespaceCode } from '#/tui/utils/message-lines';
 import {
   formatDuration,
   type ItemStatus,
@@ -350,6 +351,7 @@ function timed(body: (room: number) => string, since: Instant, columns: number, 
 }
 
 function clip(text: string, columns: number): string {
+  if (!Number.isFinite(columns)) return text;
   if (visibleWidth(text) <= columns) return text;
   if (columns <= 0) return '';
   return `${sliceByColumn(text, 0, columns - 1, true).trimEnd()}${TRUNCATION_ELLIPSIS}`;
@@ -366,12 +368,115 @@ function shownToolName(name: string | undefined): string | undefined {
   return decodeMcpToolName(name)?.toolName ?? name;
 }
 
-function latestParagraph(text: string): string {
-  const paragraph = text
-    .split(/\n\s*\n/)
-    .map((part) => part.replaceAll(/\s+/g, ' ').trim())
-    .findLast((part) => part.length > 0);
-  return paragraph ?? 'Thinking';
+export { isWhitespaceCode };
+
+const MAX_TAIL_COLUMNS = 1024;
+const COLLAPSE_CHUNK_UNITS = 256;
+const COLLAPSE_SAFETY_COLUMNS = 8;
+
+function isLeadSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isTrailSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+function collapseParagraphPrefix(
+  text: string,
+  start: number,
+  end: number,
+  maxColumns: number,
+): string {
+  const bounded = Number.isFinite(maxColumns);
+  const targetWidth = maxColumns + COLLAPSE_SAFETY_COLUMNS;
+  let result = '';
+  let runStart = start;
+  let approxWidth = 0;
+  let nextCheckUnits = COLLAPSE_CHUNK_UNITS;
+  let unitsSinceCheck = 0;
+  let pos = start;
+
+  const reachedBudget = (): boolean => {
+    if (!bounded || unitsSinceCheck < nextCheckUnits) return false;
+    unitsSinceCheck = 0;
+    if (approxWidth < targetWidth) return false;
+    const exact = visibleWidth(result);
+    if (exact >= targetWidth) return true;
+    approxWidth = exact;
+    nextCheckUnits = Math.max(COLLAPSE_CHUNK_UNITS, result.length >> 1);
+    return false;
+  };
+
+  while (pos < end) {
+    const code = text.charCodeAt(pos);
+    if (isWhitespaceCode(code)) {
+      const nextPos = pos + 1;
+      if (code === 0x20 && nextPos < end && !isWhitespaceCode(text.charCodeAt(nextPos))) {
+        pos = nextPos;
+        continue;
+      }
+      if (pos > runStart) {
+        const slice = text.slice(runStart, pos);
+        result += slice;
+        if (bounded) approxWidth += visibleWidth(slice);
+        unitsSinceCheck += pos - runStart;
+      }
+      result += ' ';
+      approxWidth += 1;
+      unitsSinceCheck += 1;
+      pos = nextPos;
+      while (pos < end && isWhitespaceCode(text.charCodeAt(pos))) pos += 1;
+      runStart = pos;
+      if (reachedBudget()) return result;
+      continue;
+    }
+    pos += 1;
+    if (bounded && pos - runStart + unitsSinceCheck >= nextCheckUnits) {
+      if (pos < end && isLeadSurrogate(code) && isTrailSurrogate(text.charCodeAt(pos))) {
+        pos += 1;
+      }
+      const slice = text.slice(runStart, pos);
+      result += slice;
+      approxWidth += visibleWidth(slice);
+      unitsSinceCheck += pos - runStart;
+      runStart = pos;
+      if (reachedBudget()) return result;
+    }
+  }
+
+  if (runStart === start) return text.slice(start, end);
+  if (pos > runStart) result += text.slice(runStart, pos);
+  return result;
+}
+
+export function latestParagraph(text: string, maxColumns = MAX_TAIL_COLUMNS): string {
+  let end = text.length;
+  while (end > 0 && isWhitespaceCode(text.charCodeAt(end - 1))) end--;
+  if (end === 0) return 'Thinking';
+
+  let start = 0;
+  let searchFrom = end - 1;
+  while (searchFrom >= 0) {
+    const nl = text.lastIndexOf('\n', searchFrom);
+    if (nl < 0) break;
+    let cursor = nl - 1;
+    let secondNewline = false;
+    while (cursor >= 0 && isWhitespaceCode(text.charCodeAt(cursor))) {
+      if (text.charCodeAt(cursor) === 10) secondNewline = true;
+      cursor--;
+    }
+    if (secondNewline) {
+      start = nl + 1;
+      while (start < end && isWhitespaceCode(text.charCodeAt(start))) start++;
+      break;
+    }
+    searchFrom = cursor;
+  }
+  if (start === 0) {
+    while (start < end && isWhitespaceCode(text.charCodeAt(start))) start++;
+  }
+  return collapseParagraphPrefix(text, start, end, maxColumns);
 }
 
 function hasThinking(members: readonly MemberState[]): boolean {

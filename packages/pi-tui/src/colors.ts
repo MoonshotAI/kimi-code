@@ -22,7 +22,8 @@ export interface OklchColorValue {
 
 /** A concrete color. Every color can be converted to sRGB, so color math never fails. */
 export type Color = IndexedColor | RgbColorValue | OklchColorValue;
-export type TerminalColorMode = "256color" | "truecolor";
+/** How many colors the terminal shows: none, the 16 basic ones, the 256-color palette, or any RGB color. */
+export type TerminalColorMode = "none" | "16color" | "256color" | "truecolor";
 export type ColorMixSpace = "oklch" | "srgb";
 
 export interface OklchChannels {
@@ -166,7 +167,6 @@ const BASIC_COLORS: readonly RgbColor[] = [
 	{ r: 255, g: 255, b: 255 },
 ];
 const CUBE_VALUES = [0, 95, 135, 175, 215, 255] as const;
-const GRAY_VALUES = Array.from({ length: 24 }, (_, index) => 8 + index * 10);
 
 function indexedToRgb(index: number): RgbColor {
 	if (index < 16) return { ...BASIC_COLORS[index]! };
@@ -256,54 +256,57 @@ export function mixColors(first: Color, second: Color, amount: number, space: Co
 	return oklchColor(a.l + (b.l - a.l) * amount, a.c + (b.c - a.c) * amount, firstHue + hueDelta * amount);
 }
 
-function findClosest(values: readonly number[], target: number): number {
-	let closestIndex = 0;
-	let closestDistance = Infinity;
-	for (let index = 0; index < values.length; index++) {
-		const distance = Math.abs(target - values[index]!);
-		if (distance < closestDistance) {
-			closestIndex = index;
-			closestDistance = distance;
-		}
+/** The 256-color index chalk writes for an RGB color, so both write the same index for the same color. */
+export function rgbToAnsi256(r: number, g: number, b: number): number {
+	// Grays use the 24-step gray ramp, except near black and white.
+	if (r === g && g === b) {
+		if (r < 8) return 16;
+		if (r > 248) return 231;
+		return Math.round(((r - 8) / 247) * 24) + 232;
 	}
-	return closestIndex;
+	return 16 + 36 * Math.round((r / 255) * 5) + 6 * Math.round((g / 255) * 5) + Math.round((b / 255) * 5);
 }
 
-function colorDistance(first: RgbColor, second: RgbColor): number {
-	const dr = first.r - second.r;
-	const dg = first.g - second.g;
-	const db = first.b - second.b;
-	return dr * dr * 0.299 + dg * dg * 0.587 + db * db * 0.114;
+/** The basic color (0 to 15) chalk writes for a 256-color index on a 16-color terminal. */
+export function ansi256ToAnsi16(index: number): number {
+	if (index < 16) return index;
+	let red: number;
+	let green: number;
+	let blue: number;
+	if (index >= 232) {
+		red = ((index - 232) * 10 + 8) / 255;
+		green = red;
+		blue = red;
+	} else {
+		const cube = index - 16;
+		red = Math.floor(cube / 36) / 5;
+		green = Math.floor((cube % 36) / 6) / 5;
+		blue = (cube % 6) / 5;
+	}
+	const value = Math.max(red, green, blue) * 2;
+	if (value === 0) return 0;
+	const basic = (Math.round(blue) << 2) | (Math.round(green) << 1) | Math.round(red);
+	return value === 2 ? basic + 8 : basic;
 }
 
-function rgbToAnsi256(color: RgbColor): number {
-	const rIndex = findClosest(CUBE_VALUES, color.r);
-	const gIndex = findClosest(CUBE_VALUES, color.g);
-	const bIndex = findClosest(CUBE_VALUES, color.b);
-	const cubeColor = { r: CUBE_VALUES[rIndex]!, g: CUBE_VALUES[gIndex]!, b: CUBE_VALUES[bIndex]! };
-	const cubeIndex = 16 + 36 * rIndex + 6 * gIndex + bIndex;
-
-	const gray = Math.round(0.299 * color.r + 0.587 * color.g + 0.114 * color.b);
-	const grayOffset = findClosest(GRAY_VALUES, gray);
-	const grayValue = GRAY_VALUES[grayOffset]!;
-	const spread = Math.max(color.r, color.g, color.b) - Math.min(color.r, color.g, color.b);
-	if (
-		spread < 10 &&
-		colorDistance(color, { r: grayValue, g: grayValue, b: grayValue }) < colorDistance(color, cubeColor)
-	) {
-		return 232 + grayOffset;
-	}
-	return cubeIndex;
+function basicColorAnsi(index: number, background: boolean): string {
+	const base = background ? 40 : 30;
+	return `\x1b[${index < 8 ? base + index : base + 52 + index}m`;
 }
 
 function colorAnsi(color: Color, mode: TerminalColorMode, background: boolean): string {
-	if (color.kind === "indexed") return `\x1b[${background ? 48 : 38};5;${color.index}m`;
+	if (mode === "none") return "";
+	if (color.kind === "indexed") {
+		if (mode === "16color") return basicColorAnsi(ansi256ToAnsi16(color.index), background);
+		return `\x1b[${background ? 48 : 38};5;${color.index}m`;
+	}
 
 	const rgb = colorToRgb(color);
-	if (mode === "truecolor") {
-		return `\x1b[${background ? 48 : 38};2;${Math.round(rgb.r)};${Math.round(rgb.g)};${Math.round(rgb.b)}m`;
-	}
-	return `\x1b[${background ? 48 : 38};5;${rgbToAnsi256(rgb)}m`;
+	const [r, g, b] = [Math.round(rgb.r), Math.round(rgb.g), Math.round(rgb.b)];
+	if (mode === "truecolor") return `\x1b[${background ? 48 : 38};2;${r};${g};${b}m`;
+	const index = rgbToAnsi256(r, g, b);
+	if (mode === "16color") return basicColorAnsi(ansi256ToAnsi16(index), background);
+	return `\x1b[${background ? 48 : 38};5;${index}m`;
 }
 
 export function foregroundAnsi(color: Color, mode: TerminalColorMode): string {

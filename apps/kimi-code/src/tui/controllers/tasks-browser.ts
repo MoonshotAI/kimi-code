@@ -12,7 +12,7 @@ import {
   type TasksFilter,
 } from '../components/dialogs/tasks-browser';
 import type { Theme } from '#/tui/theme';
-import type { CustomEditor } from '../components/editor/custom-editor';
+import type { PromptInput } from '../components/editor/prompt-input';
 import type { AppState } from '../types';
 import {
   beginScreenTakeover,
@@ -28,7 +28,7 @@ export interface TasksBrowserHost {
     readonly theme: Theme;
     readonly terminal: ProcessTerminal;
     readonly ui: TUI;
-    readonly editor: CustomEditor;
+    readonly editor: PromptInput;
     readonly appState: Pick<AppState, 'availableModels'>;
   };
   readonly sessionEventHandler: SessionEventHandler;

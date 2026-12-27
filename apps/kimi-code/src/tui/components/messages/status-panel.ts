@@ -7,24 +7,13 @@ import {
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { PRODUCT_NAME } from '#/constant/app';
-import { currentTheme } from '#/tui/theme';
 import type { ManagedWorkspaceSummary } from '#/tui/types';
 import { PERMISSION_MODE_DISPLAY_NAMES } from '#/tui/utils/permission-mode';
-import {
-  formatTokenCount,
-  ratioSeverity,
-  renderProgressBar,
-  safeUsageRatio,
-  usagePercent,
-} from '#/utils/usage/usage-format';
+import { formatTokenCount, safeUsageRatio, usagePercent } from '#/utils/usage/usage-format';
 
-import {
-  buildExtraUsageSection,
-  buildManagedUsageReportLines,
-  type ManagedUsageReport,
-} from './usage-panel';
+import { managedAndExtraUsageParts, usageBar, type ManagedUsageReport, type PanelPart } from './usage-panel';
 
-interface FieldRow {
+export interface FieldRow {
   readonly label: string;
   readonly value: string;
   readonly severity?: 'error';
@@ -53,7 +42,10 @@ export interface StatusReportOptions {
   readonly managedWorkspaceError?: string;
 }
 
-type Colorize = (text: string) => string;
+const accent = (text: string): PanelPart => ({ text, tone: 'primary', bold: true });
+const value = (text: string): PanelPart => ({ text, tone: 'text' });
+const muted = (text: string): PanelPart => ({ text, tone: 'textDim' });
+const errorStyle = (text: string): PanelPart => ({ text, tone: 'error' });
 
 function displayModelName(alias: string, models: Record<string, ModelAlias>): string {
   const model = models[alias];
@@ -69,21 +61,15 @@ function formatModelStatus(options: StatusReportOptions): string {
   return `${displayModelName(model, options.availableModels)} (thinking ${effort})`;
 }
 
-function addFieldRows(
-  lines: string[],
-  rows: readonly FieldRow[],
-  muted: Colorize,
-  value: Colorize,
-  errorStyle: Colorize,
-): void {
+function addFieldRows(lines: PanelPart[][], rows: readonly FieldRow[]): void {
   const labelWidth = Math.max(10, ...rows.map((row) => row.label.length));
   for (const row of rows) {
     const colorize = row.severity === 'error' ? errorStyle : value;
-    lines.push(`  ${muted(row.label.padEnd(labelWidth, ' '))}  ${colorize(row.value)}`);
+    lines.push(['  ', muted(row.label.padEnd(labelWidth, ' ')), '  ', colorize(row.value)]);
   }
 }
 
-function contextValues(options: StatusReportOptions): {
+export function statusContextValues(options: StatusReportOptions): {
   ratio: number;
   tokens: number;
   maxTokens: number;
@@ -95,14 +81,7 @@ function contextValues(options: StatusReportOptions): {
   };
 }
 
-export function buildStatusReportLines(options: StatusReportOptions): string[] {
-  const accent = (text: string) => currentTheme.boldFg('primary', text);
-  const value = (text: string) => currentTheme.fg('text', text);
-  const muted = (text: string) => currentTheme.fg('textDim', text);
-  const errorStyle = (text: string) => currentTheme.fg('error', text);
-  const severityToken = (sev: 'ok' | 'warn' | 'danger'): 'error' | 'warning' | 'success' =>
-    sev === 'danger' ? 'error' : sev === 'warn' ? 'warning' : 'success';
-
+export function statusFieldRows(options: StatusReportOptions): FieldRow[] {
   const permission = options.status?.permission ?? options.permissionMode;
   const planMode = options.status?.planMode ?? options.planMode;
   const towerMode = options.status?.towerMode ?? options.towerMode;
@@ -140,47 +119,29 @@ export function buildStatusReportLines(options: StatusReportOptions): string[] {
   if (options.statusError !== undefined) {
     rows.push({ label: 'Warning', value: options.statusError, severity: 'error' });
   }
+  return rows;
+}
 
-  const lines: string[] = [
-    `${accent(`>_ ${PRODUCT_NAME}`)} ${muted(`(v${options.version})`)}`,
-    '',
-  ];
-  addFieldRows(lines, rows, muted, value, errorStyle);
+export function statusReportParts(options: StatusReportOptions): PanelPart[][] {
+  const lines: PanelPart[][] = [[accent(`>_ ${PRODUCT_NAME}`), ' ', muted(`(v${options.version})`)], []];
+  addFieldRows(lines, statusFieldRows(options));
 
-  const { ratio, tokens, maxTokens } = contextValues(options);
-  lines.push('');
-  lines.push(accent('Context window'));
+  const { ratio, tokens, maxTokens } = statusContextValues(options);
+  lines.push([]);
+  lines.push([accent('Context window')]);
   if (maxTokens > 0) {
-    const safeRatio = safeUsageRatio(ratio);
-    const bar = renderProgressBar(safeRatio, 20);
-    const barColoured = currentTheme.fg(severityToken(ratioSeverity(safeRatio)), bar);
-    lines.push(
-      `  ${barColoured}  ${value(`${String(usagePercent(tokens, maxTokens))}%`.padStart(6, ' '))}  ` +
-        muted(`(${formatTokenCount(tokens)} / ${formatTokenCount(maxTokens)})`),
-    );
+    lines.push([
+      '  ',
+      usageBar(safeUsageRatio(ratio)),
+      '  ',
+      value(`${String(usagePercent(tokens, maxTokens))}%`.padStart(6, ' ')),
+      '  ',
+      muted(`(${formatTokenCount(tokens)} / ${formatTokenCount(maxTokens)})`),
+    ]);
   } else {
-    lines.push(`  ${muted('No context window data available.')}`);
+    lines.push(['  ', muted('No context window data available.')]);
   }
 
-  const managedSection = buildManagedUsageReportLines({
-    managedUsage: options.managedUsage,
-    managedUsageError: options.managedUsageError,
-  });
-  if (managedSection.length > 0) {
-    lines.push('');
-    lines.push(...managedSection);
-  }
-
-  const extraSection = buildExtraUsageSection(
-    options.managedUsage?.extraUsage,
-    accent,
-    value,
-    muted,
-  );
-  if (extraSection.length > 0) {
-    lines.push('');
-    lines.push(...extraSection);
-  }
-
+  lines.push(...managedAndExtraUsageParts(options));
   return lines;
 }

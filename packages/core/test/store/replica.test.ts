@@ -177,9 +177,9 @@ describe('store replica', () => {
     const message = createUserMessage('hi');
     const events: LoopRecord[] = [
       { type: 'system_prompt.settled', systemPrompt: 'system' },
-      { type: 'turn.started', turnId: 0, trigger: 'normal' },
-      { type: 'message.appended', turnId: 0, step: 0, source: 'normal', message },
-      { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } },
+      { type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: [] },
+      { type: 'message.appended', turnId: 0, source: 'normal', message },
+      { type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, promptIds: [] },
     ];
     replica.append({ seq: 1, time: 10, event: events[0]! });
     const view = replica.view(loopProjection());

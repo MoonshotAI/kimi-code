@@ -370,26 +370,28 @@ export class SessionReplayRenderer {
       if (message.origin.phase === 'input') {
         const cmd = (extractBashTag(text, 'bash-input') ?? text).trim();
         this.advanceTurn(context);
-        this.host.appendTranscriptEntry(
-          replayEntry(context, 'user', currentTheme.fg('shellMode', `$ ${cmd}`), 'plain', {
+        this.host.appendTranscriptEntry({
+          ...replayEntry(context, 'user', currentTheme.fg('shellMode', `$ ${cmd}`), 'plain', {
             bullet: '',
           }),
-        );
+          color: 'shellMode',
+          shellCommand: true,
+        });
       } else {
         const stdout = (extractBashTag(text, 'bash-stdout') ?? '').trim();
         const stderr = (extractBashTag(text, 'bash-stderr') ?? '').trim();
         const output = new ShellRunComponent(() => this.host.state.ui.requestRender());
         output.finish(stdout, stderr, message.origin.isError);
         if (this.host.state.transcriptContainer.toolOutputExpanded) output.setExpanded(true);
-        markTranscriptComponent(
-          output,
-          replayEntry(
+        markTranscriptComponent(output, {
+          ...replayEntry(
             context,
             'status',
             formatBashOutputForDisplay(stdout, stderr, message.origin.isError),
             'plain',
           ),
-        );
+          shellCommand: true,
+        });
         this.host.state.transcriptContainer.addChild(output);
       }
       return;

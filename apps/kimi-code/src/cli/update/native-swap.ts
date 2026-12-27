@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
-import { readdir, readFile, rename, rmdir, stat, unlink, utimes } from 'node:fs/promises';
+import { copyFile, readdir, readFile, rename, rmdir, stat, unlink, utimes } from 'node:fs/promises';
 import { constants as osConstants } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { log } from '@moonshot-ai/kimi-code-sdk/lite';
 import { takeProgramResumeToken } from '@moonshot-ai/pi-tui';
@@ -54,6 +55,16 @@ function isAlreadyExists(error: unknown): boolean {
   return (
     typeof error === 'object' && error !== null && (error as { code?: string }).code === 'EEXIST'
   );
+}
+
+const WINDOWS_LOCK_CODES: ReadonlySet<string> = new Set(['EBUSY', 'EPERM', 'EACCES']);
+const SWAP_RETRY_DELAYS_MS: readonly number[] = [50, 200, 450, 1300];
+const SWAP_ATTEMPTS = 2;
+const ROLLBACK_RETRY_DELAYS_MS: readonly number[] = [50, 200, 450];
+
+function isTransientWindowsLock(error: unknown): boolean {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: string }).code : undefined;
+  return process.platform === 'win32' && code !== undefined && WINDOWS_LOCK_CODES.has(code);
 }
 
 const SWAP_CLAIM_STALE_MS = 5 * 60 * 1000;
@@ -179,12 +190,42 @@ async function discardClaimedUpdate(claimedPath: string): Promise<void> {
   await unlink(claimedPath).catch(() => {});
 }
 
-async function rollback(bakPath: string, exePath: string): Promise<boolean> {
+async function untilUnlocked(
+  move: () => Promise<void>,
+  delays: readonly number[],
+): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await move();
+      return;
+    } catch (error) {
+      const delay = delays[attempt];
+      if (delay === undefined || !isTransientWindowsLock(error)) throw error;
+      await sleep(delay);
+    }
+  }
+}
+
+function swapBackupStem(exePath: string): string {
+  return join(getNativeStagingDir(exePath), `swap-${basename(exePath)}`);
+}
+
+async function rollback(bakPath: string, exePath: string): Promise<'moved' | 'copied' | 'failed'> {
   try {
-    await rename(bakPath, exePath);
-    return true;
-  } catch {
-    return false;
+    await untilUnlocked(() => rename(bakPath, exePath), ROLLBACK_RETRY_DELAYS_MS);
+    return 'moved';
+  } catch (error) {
+    logSwap('failed to move the previous exe back, copying it', { exePath, bakPath, error: String(error) });
+  }
+  const copyPath = `${swapBackupStem(exePath)}.${Date.now()}.bak`;
+  try {
+    await copyFile(bakPath, copyPath);
+    await untilUnlocked(() => rename(copyPath, exePath), ROLLBACK_RETRY_DELAYS_MS);
+    return 'copied';
+  } catch (error) {
+    logSwap('failed to put the previous exe back', { exePath, bakPath, error: String(error) });
+    await unlink(copyPath).catch(() => {});
+    return 'failed';
   }
 }
 
@@ -221,33 +262,8 @@ async function acquireSwapMutex(stagingDir: string): Promise<SwapMutexHandle | n
   return null;
 }
 
-async function cleanupBackups(exePath: string, keepPath?: string): Promise<void> {
-  const dir = dirname(exePath);
-  const base = basename(exePath);
-  let entries: string[];
-  try {
-    entries = await readdir(dir);
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (!entry.startsWith(`${base}.`) || !entry.endsWith('.bak')) continue;
-    const middle = entry.slice(base.length + 1, -'.bak'.length);
-    if (middle !== '' && !/^\d+$/.test(middle)) continue;
-    const full = join(dir, entry);
-    if (full === keepPath) continue;
-    await unlink(full).catch(() => {});
-  }
-}
-
-async function cleanupStaleSwapClaims(exePath: string): Promise<boolean> {
+async function cleanupStaleSwapClaims(exePath: string, entries: readonly string[]): Promise<boolean> {
   const stagingDir = getNativeStagingDir(exePath);
-  let entries: string[];
-  try {
-    entries = await readdir(stagingDir);
-  } catch {
-    return false;
-  }
   let swapInProgress = false;
   for (const entry of entries) {
     if (!entry.startsWith(`${KIMI_CODE_NATIVE_STAGED_STATE_FILE_NAME}.swap-`)) continue;
@@ -263,19 +279,31 @@ async function cleanupStaleSwapClaims(exePath: string): Promise<boolean> {
   return swapInProgress;
 }
 
+async function executableInPlace(exePath: string): Promise<boolean> {
+  const current = await stat(exePath).catch(() => null);
+  return current?.isFile() ?? false;
+}
+
 async function sweepStaleNativeUpdateArtifacts(exePath: string): Promise<boolean> {
+  const stagingDir = getNativeStagingDir(exePath);
+  const entries = await readdir(stagingDir).catch(() => []);
+  if (await cleanupStaleSwapClaims(exePath, entries)) return true;
+  const mutexInfo = await stat(join(stagingDir, 'swap.lock')).catch(() => null);
+  if (mutexInfo !== null && Date.now() - mutexInfo.mtimeMs <= SWAP_MUTEX_STALE_MS) return true;
+
+  const base = basename(swapBackupStem(exePath));
+  const backups = entries.filter(name => name.startsWith(base) && /^(?:\.\d+)?\.bak$/.test(name.slice(base.length)));
+  if (backups.length === 0) return false;
+  const mutex = await acquireSwapMutex(stagingDir);
+  if (mutex === null) return true;
   try {
-    if (await cleanupStaleSwapClaims(exePath)) {
-      return true;
+    if (!(await executableInPlace(exePath))) return true;
+    for (const name of backups) {
+      await unlink(join(stagingDir, name)).catch(() => {});
     }
-    const mutexInfo = await stat(join(getNativeStagingDir(exePath), 'swap.lock')).catch(
-      () => null,
-    );
-    if (mutexInfo !== null && Date.now() - mutexInfo.mtimeMs <= SWAP_MUTEX_STALE_MS) {
-      return true;
-    }
-    await cleanupBackups(exePath);
-  } catch {}
+  } finally {
+    await mutex.release();
+  }
   return false;
 }
 
@@ -385,39 +413,66 @@ export async function maybeRelaunchWithStagedNativeUpdate(
     return false;
   }
   try {
-    let bakPath = `${deps.exePath}.bak`;
+    if (!(await executableInPlace(deps.exePath))) {
+      await restoreClaimedUpdate(deps.exePath, claimedPath);
+      return false;
+    }
+    const stem = swapBackupStem(deps.exePath);
+    let bakPath = `${stem}.bak`;
     try {
       await unlink(bakPath);
     } catch (error) {
       if (!isNotFound(error)) {
-        bakPath = `${deps.exePath}.${process.pid}.bak`;
+        bakPath = `${stem}.${process.pid}.bak`;
       }
     }
-    try {
-      await rename(deps.exePath, bakPath);
-    } catch (error) {
-      logSwap('failed to move exe aside', { exePath: deps.exePath, error: String(error) });
-      await restoreClaimedUpdate(deps.exePath, claimedPath);
-      return false;
-    }
-
-    if ((await rename(stagedExe, deps.exePath).catch(() => null)) === null) {
-      logSwap('failed to move staged exe into place, rolling back', { exePath: deps.exePath });
-      if (!(await rollback(bakPath, deps.exePath))) {
-        logSwap('rollback failed, keeping recovery artifacts', {
+    const failSwap = async (): Promise<boolean> => {
+      await recordSwapFailure(staged.version);
+      return discard();
+    };
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await untilUnlocked(() => rename(stagedExe, stagedExe), SWAP_RETRY_DELAYS_MS);
+      } catch (error) {
+        logSwap('staged exe cannot be moved, keeping the current exe', {
           exePath: deps.exePath,
-          bakPath,
+          error: String(error),
         });
-        await recordSwapFailure(staged.version);
+        return await failSwap();
+      }
+
+      try {
+        await rename(deps.exePath, bakPath);
+      } catch (error) {
+        logSwap('failed to move exe aside', { exePath: deps.exePath, error: String(error) });
+        await restoreClaimedUpdate(deps.exePath, claimedPath);
         return false;
       }
-      await recordSwapFailure(staged.version);
-      return await discard();
+
+      try {
+        await rename(stagedExe, deps.exePath);
+        break;
+      } catch (error) {
+        logSwap('failed to move staged exe into place, rolling back', {
+          exePath: deps.exePath,
+          error: String(error),
+        });
+        const restored = await rollback(bakPath, deps.exePath);
+        if (restored === 'failed') {
+          logSwap('rollback failed, keeping recovery artifacts', {
+            exePath: deps.exePath,
+            bakPath,
+          });
+          await recordSwapFailure(staged.version);
+          return false;
+        }
+        if (restored === 'moved' && attempt < SWAP_ATTEMPTS && isTransientWindowsLock(error)) continue;
+        return await failSwap();
+      }
     }
 
     await unlink(claimedPath).catch(() => {});
     await unlink(bakPath).catch(() => {});
-    await cleanupBackups(deps.exePath, bakPath);
     logSwap('swap succeeded, re-launching', { version: staged.version });
   } finally {
     await swapMutex.release();

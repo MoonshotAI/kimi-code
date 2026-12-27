@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 defineProps<{ title: string; detail?: string }>();
 const open = ref(false);
 </script>

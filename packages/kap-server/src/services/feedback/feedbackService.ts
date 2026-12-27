@@ -27,22 +27,26 @@ import {
   UploadPartTimeoutError,
 } from '@moonshot-ai/agent-core-v2/features/feedback/upload';
 import {
+  KIMI_CODE_PROVIDER_NAME,
+  OAuthUnauthorizedError,
+  resolveKimiCodeRuntimeAuth,
+  type ManagedKimiOAuthRef,
+} from '@moonshot-ai/kimi-code-account';
+import {
   FEEDBACK_COMPLETE_TIMEOUT_MS,
+  fetchCompleteFeedbackUpload,
+  fetchCreateFeedbackUploadUrl,
+} from '@moonshot-ai/agent-core-v2/features/feedback/feedbackUploadClient';
+import {
   FEEDBACK_PRESIGN_TIMEOUT_MS,
   FEEDBACK_REQUEST_TIMEOUT_MS,
   feedbackActionUrl,
-  fetchCompleteFeedbackUpload,
-  fetchCreateFeedbackUploadUrl,
   fetchSubmitFeedback,
   fetchUpdateFeedback,
-  KIMI_CODE_PROVIDER_NAME,
   kimiCodeFeedbackUrl,
-  OAuthUnauthorizedError,
-  resolveKimiCodeRuntimeAuth,
   type FetchSubmitFeedbackError,
-  type ManagedKimiOAuthRef,
   type SubmitFeedbackBody,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/agent-core-v2/features/feedback/feedbackClient';
 import type { z } from 'zod';
 
 import { ErrorCode, type ErrorCode as FeedbackErrorCode } from '../../protocol/error-codes';
@@ -305,6 +309,7 @@ export class FeedbackGateway {
     const body: SubmitFeedbackBody = {
       session_id: input.session_id ?? 'global',
       content: input.kind === 'global' ? input.content : 'null',
+      ...(input.kind === 'global' && input.contact !== undefined ? { contact: input.contact } : {}),
       version: client.version,
       os: client.os,
       model,
@@ -329,6 +334,7 @@ export class FeedbackGateway {
       const result = await fetchUpdateFeedback(this.url.href, this.token, {
         feedback_id: feedbackId,
         content: input.kind === 'details' ? input.content : undefined,
+        ...(input.kind === 'details' && input.contact !== undefined ? { contact: input.contact } : {}),
         info: input.kind === 'details' ? { reasons: input.reasons, upload_session: input.upload_session } : { cancel: true },
       }, dispatcher === undefined ? {} : { dispatcher });
       if (result.kind === 'error') throw gatewayError(result);

@@ -96,6 +96,13 @@ describe('WS upgrade Host/Origin checks', () => {
       await expectRejected(url(), { headers: { origin: 'http://evil.com' } });
     });
 
+    it.each(['null', 'not a url', 'file://127.0.0.1', 'custom://127.0.0.1', 'http://127.0.0.1/path'])(
+      'rejects invalid or non-http(s) Origin %s',
+      async (origin) => {
+        await expectRejected(url(), { headers: { origin } });
+      },
+    );
+
     it('allows a normal Host and a Node client with no Origin', async () => {
       const ws = await openConn(url());
       sockets.push(ws);
@@ -103,7 +110,7 @@ describe('WS upgrade Host/Origin checks', () => {
     });
   });
 
-  it('allows an explicitly allowed Origin', async () => {
+  it('allows explicitly allowed web and desktop Origins while still rejecting Origin: null', async () => {
     await server?.close();
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
@@ -112,11 +119,17 @@ describe('WS upgrade Host/Origin checks', () => {
       homeDir: home,
       logLevel: 'silent',
       authTokenService: fixedTokenAuth(TOKEN),
-      corsOrigins: ['https://app.example.test'],
+      corsOrigins: ['https://app.example.test', 'app://renderer'],
     });
     const url = `ws://127.0.0.1:${server.port}/api/v1/ws`;
-    const ws = await openConn(url, { headers: { origin: 'https://app.example.test' } });
-    sockets.push(ws);
-    expect(ws.readyState).toBe(WebSocket.OPEN);
+    const webWs = await openConn(url, { headers: { origin: 'https://app.example.test' } });
+    sockets.push(webWs);
+    expect(webWs.readyState).toBe(WebSocket.OPEN);
+
+    const desktopWs = await openConn(url, { headers: { origin: 'app://renderer' } });
+    sockets.push(desktopWs);
+    expect(desktopWs.readyState).toBe(WebSocket.OPEN);
+
+    await expectRejected(url, { headers: { origin: 'null' } });
   });
 });

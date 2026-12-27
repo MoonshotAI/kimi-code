@@ -6,6 +6,74 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.11.0 (2026-12-23)
+
+### Polish
+
+- Polish subagent model configuration rules and interactions via the `/secondary-model` command
+- Add `--stdin` and `--file` flags to `kimi -p` to read prompts from stdin or a UTF-8 file
+- Support installing plugins from Git repository URLs or GitHub and GitLab monorepo subdirectories with `/plugins install`
+- Support receiving and inserting follow-up messages during a turn in `kimi acp`
+- Remove the default 10-minute timeout for background Bash tasks
+- Switch terminal theme automatically with terminal light/dark mode when `theme = auto` is set
+- Support running `/goal resume` during a turn or foreground `!` command to continue the goal once it finishes
+- Support `[model_overrides] stream = false` in `config.toml` for non-streaming model requests
+- Reduce memory usage from heavy streaming tool output in long sessions
+- Experimental: add Tool approval review, where a separate model reviews Bash and MCP tool calls in Ask When Needed and Never Ask modes
+- Experimental: enable New fullscreen renderer (Beta) in `/lab` for modal model and status panels and improved mouse interaction and image previews
+
+### Bug Fixes
+
+- Fix incomplete MCP tool pagination and duplicate tool calls after dropped responses or malformed results
+- Fix losing the latest instruction when reopening or forking a session compacted after an interrupted tool call
+- Fix empty error messages on non-JSON gateway error pages and auto-compact oversized images before retrying
+- Fix occasional crashes when exiting CLI right after a reply and pixel misalignment when pasting images with `Alt+V` on Windows
+- Make various refinements and fix known issues. See the full changelog on [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)
+## 2.10.2 (2026-12-21)
+
+### Bug Fixes
+
+- Fix truncated replies and repeated empty-response retries near the model context window limit.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.10.1 (2026-12-15)
+
+### Polish
+
+- Compact the context automatically after the current turn when `/compact` is sent during a reply.
+- Apply new or updated MCP server configurations automatically.
+- Support case-insensitive matching in `@` file completion, with exact matches shown first.
+- Preserve original image resolution when reading and pasting images.
+- Preserve the entire first user message during context compaction.
+- Support disabling specific skills in `config.toml`.
+
+### Bug Fixes
+
+- Fix context compaction failing repeatedly or triggering unexpectedly.
+- Fix background commands being interrupted by oversized output and background processes crashing unexpectedly after exit.
+- Fix certain MCP tools causing persistent session errors.
+- Fix styling on overly wide lines overflowing onto the next line in fullscreen mode.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
+## 2.10.0 (2026-12-10)
+
+### Polish
+
+- Experimental: batch-schedule Tower subagents via scripts to reduce token usage.
+- Improve execution ordering for parallel tool calls.
+- Apply changes to `hooks` in `config.toml` automatically without manual reloading.
+- Make agent responses more direct, with fewer unnecessary disclaimers and redundant explanations.
+- Remove global full-text search (`/api/v1/search` and its configuration options are no longer available).
+
+### Bug Fixes
+
+- Fix MCP servers and background command processes remaining running after exiting the CLI.
+- Fix tasks still running when stopped immediately after approving a command or sending a message.
+- Fix valid `config.toml` configurations causing errors during sign-in, sign-out, or workspace switching, and other service configurations being removed on sign-out.
+- Fix occasional failures when compacting long conversations and when resuming older sessions with images, videos, or audio.
+- Fix multiple Windows compatibility issues across sign-in, path completion, `worktree` cleanup, and status line commands.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
 ## 2.9.1 (2026-12-07)
 
 ### Bug Fixes

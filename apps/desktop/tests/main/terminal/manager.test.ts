@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
-import { resolveWindowsBashEnv } from '../../../src/main/server/windows-bash-runtime';
+import { resolveWindowsBashEnv } from '../../../src/engine/windows-bash-runtime';
 import {
   createTerminalManager,
   defaultShellEnv,
-  resolveDefaultShell,
+  defaultShells,
   resolveSshExecutable,
   type PtyProcess,
   type SpawnPty,
@@ -68,14 +68,14 @@ function makeDeps(overrides: Partial<TerminalManagerDeps> = {}) {
   return { deps, ptys, spawns, output, exits };
 }
 
-describe('resolveDefaultShell', () => {
+describe('defaultShells', () => {
   const exists = (paths: string[]) => (p: string) => paths.includes(p);
 
   it('prefers $SHELL on macOS/Linux, falling back per platform', () => {
-    expect(resolveDefaultShell('darwin', { SHELL: '/bin/zsh' }, () => false)).toBe('/bin/zsh');
-    expect(resolveDefaultShell('linux', { SHELL: '/usr/bin/fish' }, () => false)).toBe('/usr/bin/fish');
-    expect(resolveDefaultShell('darwin', {}, () => false)).toBe('/bin/zsh');
-    expect(resolveDefaultShell('linux', {}, () => false)).toBe('/bin/sh');
+    expect(defaultShells('darwin', { SHELL: '/bin/zsh' }, () => false)).toEqual(['/bin/zsh']);
+    expect(defaultShells('linux', { SHELL: '/usr/bin/fish' }, () => false)).toEqual(['/usr/bin/fish']);
+    expect(defaultShells('darwin', {}, () => false)).toEqual(['/bin/zsh']);
+    expect(defaultShells('linux', {}, () => false)).toEqual(['/bin/sh']);
   });
 
   it('follows the pwsh → powershell → cmd chain on Windows', () => {
@@ -83,20 +83,20 @@ describe('resolveDefaultShell', () => {
     const pwsh = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe';
     const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
     expect(
-      resolveDefaultShell('win32', { ProgramFiles: pf }, exists([pwsh, powershell])),
-    ).toBe(pwsh);
+      defaultShells('win32', { ProgramFiles: pf }, exists([pwsh, powershell])),
+    ).toEqual([pwsh, powershell, 'cmd.exe']);
     expect(
-      resolveDefaultShell(
+      defaultShells(
         'win32',
         { ProgramFiles: pf, PATH: 'C:\\Tools;C:\\Other' },
         exists(['C:\\Tools\\pwsh.exe', powershell]),
       ),
-    ).toBe('C:\\Tools\\pwsh.exe');
-    expect(resolveDefaultShell('win32', { ProgramFiles: pf }, exists([powershell]))).toBe(powershell);
+    ).toEqual(['C:\\Tools\\pwsh.exe', powershell, 'cmd.exe']);
+    expect(defaultShells('win32', { ProgramFiles: pf }, exists([powershell]))).toEqual([powershell, 'cmd.exe']);
     expect(
-      resolveDefaultShell('win32', { ProgramFiles: pf, COMSPEC: 'C:\\Windows\\System32\\cmd.exe' }, () => false),
-    ).toBe('C:\\Windows\\System32\\cmd.exe');
-    expect(resolveDefaultShell('win32', { ProgramFiles: pf }, () => false)).toBe('cmd.exe');
+      defaultShells('win32', { ProgramFiles: pf, COMSPEC: 'C:\\Windows\\System32\\cmd.exe' }, () => false),
+    ).toEqual(['C:\\Windows\\System32\\cmd.exe']);
+    expect(defaultShells('win32', { ProgramFiles: pf }, () => false)).toEqual(['cmd.exe']);
   });
 });
 
@@ -138,6 +138,8 @@ describe('createTerminalManager', () => {
       const { deps, spawns } = makeDeps({ platform: 'win32', env, pathExists: path => path === shell });
       const terminal = createTerminalManager(deps);
       const runtime = await resolveWindowsBashEnv({
+        packaged: false, version: 'test', appPath: 'D:\\App', resourcesPath: 'D:\\App\\resources', userDataPath: 'D:\\App\\user-data', singleInstance: true,
+      }, {
         platform: 'win32', runtimeRoot: 'D:\\App\\windows-bash', env, fileExists: path => path.startsWith('D:\\App\\windows-bash\\'),
       });
       expect(runtime?.['Path']).toBe(`D:\\App\\windows-bash\\usr\\bin;${original.Path}`);
@@ -218,6 +220,12 @@ describe('createTerminalManager', () => {
       'ServerAliveCountMax=3',
       '-o',
       'StrictHostKeyChecking=accept-new',
+      '-o',
+      'ControlMaster=auto',
+      '-o',
+      expect.stringMatching(/ControlPath=.*[\\/]cm-%C$/),
+      '-o',
+      'ControlPersist=60',
       '-i',
       '/home/u/.ssh/id_ed25519',
       '-o',
@@ -226,6 +234,17 @@ describe('createTerminalManager', () => {
       'dev@example.com',
       `cd '/remote/it'\\''s/app'; exec "\${SHELL:-/bin/sh}" -l`,
     ]);
+  });
+
+  it('omits ssh connection multiplexing options on Windows', async () => {
+    const { deps, spawns } = makeDeps({
+      platform: 'win32',
+      env: { SystemRoot: 'C:\\Windows', ProgramFiles: 'C:\\Program Files' },
+    });
+    const manager = createTerminalManager(deps);
+    await manager.create({ ssh: { host: 'dev@example.com', identityFile: 'C:\\keys\\id_ed25519' } });
+    const args = spawns[0]!.args;
+    expect(args.some((arg) => arg.includes('ControlMaster') || arg.includes('ControlPath') || arg.includes('ControlPersist'))).toBe(false);
   });
 
   it('routes pty output and exit to the push callbacks', async () => {

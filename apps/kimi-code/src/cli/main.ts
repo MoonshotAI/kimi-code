@@ -1,4 +1,7 @@
+import { flushCompileCache } from 'node:module';
+
 import {
+  configureDiagnosticLogs,
   createKimiHarness,
   ErrorCodes,
   flushDiagnosticLogs,
@@ -13,6 +16,7 @@ import {
   flushTelemetry,
   installCrashHandlers,
   setTelemetryContext,
+  setTelemetryIdentity,
   shutdownTelemetry,
   track,
   withTelemetryContext,
@@ -21,8 +25,9 @@ import { takeProgramResumeToken } from '@moonshot-ai/pi-tui';
 
 import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '#/constant/app';
 import { runHeadlessMigrate, type MigrateCommandOptions } from '#/migration/index';
+import { pruneUnusedCompileCaches } from '#/native/compile-cache';
 import { installNativeModuleHook } from '#/native/module-hook';
-import { cleanupStaleNativeCacheForCurrent } from '#/native/native-assets';
+import { cleanupStaleNativeCacheForCurrent, pruneOtherVersionCachesForCurrent } from '#/native/native-assets';
 import { runNativeAssetSmokeIfRequested } from '#/native/smoke';
 import { startupTrace } from '#/utils/startup-trace';
 
@@ -31,7 +36,7 @@ import { runExecServerCommand } from './exec-server';
 import { finalizeHeadlessRun } from './headless-exit';
 import type { CLIOptions } from './options';
 import { OptionConflictError, validateOptions } from './options';
-import { runPrompt } from './run-prompt';
+import { resolvePromptInput, runPrompt } from './run-prompt';
 import { runShell } from './run-shell';
 import { formatStartupError } from './startup-error';
 import { runPluginNodeEntry } from './sub/plugin-run-node';
@@ -58,7 +63,11 @@ export async function handleMainCommand(
   let validated: ReturnType<typeof validateOptions>;
   startupTrace('main:enter');
   try {
-    validated = validateOptions(opts);
+    const parsed = validateOptions(opts);
+    validated =
+      parsed.uiMode === 'print'
+        ? validateOptions(await resolvePromptInput(parsed.options))
+        : parsed;
   } catch (error) {
     if (error instanceof OptionConflictError) {
       process.stderr.write(`error: ${error.message}\n`);
@@ -127,6 +136,7 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    setIdentity: setTelemetryIdentity,
     flush: () => flushTelemetry(),
   };
   const harness = createKimiHarness({
@@ -172,6 +182,7 @@ const MIGRATE_CLI_OPTIONS: CLIOptions = {
 export function main(): void {
   process.title = PROCESS_NAME;
   installCrashHandlers();
+  void configureDiagnosticLogs(resolveKimiHome());
   void maybeRelaunchWithStagedNativeUpdate({
     exePath: process.execPath,
     argv: process.argv,
@@ -185,6 +196,8 @@ export function main(): void {
     });
 }
 
+const OTHER_VERSION_CACHE_PRUNE_DELAY_MS = 5000;
+
 function bootstrap(): void {
   const programResumeToken = takeProgramResumeToken(process.env);
   installGlobalProxyDispatcher();
@@ -196,6 +209,11 @@ function bootstrap(): void {
       cleanupStaleNativeCacheForCurrent();
     } catch {}
   });
+  setTimeout(() => {
+    void pruneOtherVersionCachesForCurrent().catch(() => {});
+    flushCompileCache();
+    void pruneUnusedCompileCaches(getVersion()).catch(() => {});
+  }, OTHER_VERSION_CACHE_PRUNE_DELAY_MS).unref();
 
   const version = getVersion();
 
@@ -213,8 +231,9 @@ function bootstrap(): void {
           }
         })
         .catch(async (error: unknown) => {
-          process.exitCode = 1;
-          const operation = opts.prompt !== undefined ? 'run prompt' : 'start shell';
+          const exitCode = Number(process.exitCode) || 1;
+          process.exitCode = exitCode;
+          const operation = opts.print === true || opts.prompt !== undefined ? 'run prompt' : 'start shell';
           await logStartupFailure(operation, error);
           process.stderr.write(
             formatStartupError(error, {
@@ -222,7 +241,7 @@ function bootstrap(): void {
             }),
           );
           process.stderr.write(`See log: ${resolveGlobalLogPath(resolveKimiHome())}\n`);
-          process.exit(1);
+          process.exit(exitCode);
         });
     },
     (migrateOptions) => {

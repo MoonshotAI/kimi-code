@@ -15,9 +15,10 @@ function runRegQuery(args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(CMD_EXE, ['/c', buildRegQueryCommand(args)], {
+      child = spawn(CMD_EXE, ['/d', '/s', '/c', `"${buildRegQueryCommand(args)}"`], {
         stdio: ['ignore', 'pipe', 'ignore'],
         windowsHide: true,
+        windowsVerbatimArguments: true,
       });
     } catch {
       resolve(null);

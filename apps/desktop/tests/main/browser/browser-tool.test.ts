@@ -14,7 +14,8 @@ const runBrowserAutomation = vi.hoisted(() =>
 
 vi.mock('../../../src/main/browser/browser-automation', () => ({ runBrowserAutomation, isAgentLocalFileAddress: () => false }));
 
-import { DESKTOP_BROWSER_BLOCKED_GUIDANCE, DESKTOP_BROWSER_DISABLED_ERROR, DESKTOP_BROWSER_RESTRICTED_GUIDANCE, DESKTOP_BROWSER_TOOL, runDesktopBrowserTool, type DesktopBrowserAccess } from '../../../src/main/browser/browser-tool';
+import { DESKTOP_BROWSER_BLOCKED_GUIDANCE, DESKTOP_BROWSER_DISABLED_ERROR, DESKTOP_BROWSER_RESTRICTED_GUIDANCE, DESKTOP_BROWSER_TOOL } from '../../../src/engine/browser/browser-tool-definition';
+import { runDesktopBrowserTool, type DesktopBrowserAccess } from '../../../src/main/browser/browser-tool';
 import { BROWSER_AUTOMATION_PROTOCOL } from '../../../src/shared/browser-automation';
 import type { BrowserSubagentRun } from '../../../src/shared/browser-run';
 import { setDesktopTrackImpl } from '../../../src/main/diagnostics/track';
@@ -46,7 +47,7 @@ function captureTelemetry(): Array<{ event: string; properties?: Record<string, 
 const ALLOW_ALL: DesktopBrowserAccess = { allows: () => true, resolveRun: () => null };
 
 function callRun(args: Record<string, unknown>, access: DesktopBrowserAccess = ALLOW_ALL, run?: BrowserSubagentRun) {
-  return runDesktopBrowserTool(access, { sessionId: 'session-test', args, signal: new AbortController().signal, ...(run === undefined ? {} : { run }) });
+  return runDesktopBrowserTool(access, { sessionId: 'session-test', args, signal: new AbortController().signal, imageMaxEdgePx: 1500, ...(run === undefined ? {} : { run }) });
 }
 
 const inputSchema = DESKTOP_BROWSER_TOOL.parameters;
@@ -135,6 +136,8 @@ describe('Desktop browser tool', () => {
       { protocol: BROWSER_AUTOMATION_PROTOCOL, operation: 'browser.get_state' },
       expect.any(AbortSignal),
       'session-test',
+      undefined,
+      1500,
     );
     expect(result.content[0]?.type).toBe('text');
     expect(() => JSON.parse(text(result))).toThrow();
@@ -162,6 +165,7 @@ describe('Desktop browser tool', () => {
       expect.any(AbortSignal),
       'session-test',
       controller,
+      1500,
     );
 
     const stale = await callRun({ protocol: BROWSER_AUTOMATION_PROTOCOL, operation: 'browser.get_state' }, access, { ...identity, turnId: 8 });

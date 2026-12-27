@@ -4,12 +4,14 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { createAssetDownload } from '@moonshot-ai/testkit/services';
+import { deferred, programStandIn } from '@moonshot-ai/testkit/fixtures';
 import { nextTimeout } from '@moonshot-ai/testkit/vitest/timers';
 
-import type { InstallPluginInput, IPluginService } from '#/app/plugin/plugin';
-import type { IPluginMarketplaceService } from '#/app/plugin/marketplaceService';
-import type { ResolvedMarketplacePluginInstallOptions } from '#/app/plugin/pluginService';
+import type { InstallPluginInput, IPluginService } from '#/features/plugin/app/plugin';
+import type { IPluginMarketplaceService } from '#/features/plugin/app/marketplaceService';
+import type { ResolvedMarketplacePluginInstallOptions } from '#/features/plugin/app/pluginService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import type { CapabilityEntryContext } from '#/app/capability/entries/context';
 import {
@@ -342,6 +344,23 @@ describe('kimi-cu entry', () => {
     );
   });
 
+  it('requires macOS 14.0 (Darwin 23) or later for Kimi Computer Use on macOS', async () => {
+    const sonoma = createKimiCuEntry(makeCtx({ osRelease: '23.0.0' }));
+    expect(sonoma.supported).toBe(true);
+    expect(sonoma.unsupportedReason).toBeUndefined();
+    expect(createKimiCuEntry(makeCtx({ osRelease: '25.1.0' })).supported).toBe(true);
+
+    const ventura = createKimiCuEntry(makeCtx({ osRelease: '22.6.0' }));
+    expect(ventura.supported).toBe(false);
+    expect(ventura.unsupportedReason).toEqual({ code: 'macos-version', minVersion: '14.0' });
+    await expect(ventura.install(() => {})).rejects.toThrow(/requires macOS 14\.0 or later/);
+
+    expect(createKimiCuEntry(makeCtx({ platform: 'linux' })).unsupportedReason).toEqual({ code: 'macos' });
+    expect(createKimiCuEntry(makeCtx({ platform: 'win32', arch: 'arm64' })).unsupportedReason).toEqual({
+      code: 'windows-x64',
+    });
+  });
+
   it('labels the Windows capability consistently with its installed plugin', () => {
     expect(createKimiCuEntry(makeCtx({ platform: 'win32', arch: 'x64' })).displayName).toBe(
       'Kimi Computer Use for Windows',
@@ -383,6 +402,64 @@ describe('kimi-cu entry', () => {
     ).toBe(true);
   });
 
+  describe.runIf(process.platform === 'win32' && process.arch === 'x64')('with the PowerShell of this computer', () => {
+    const DOCTOR = 'version=0.2.14\\r\\nmcp=true\\r\\nhelper=embedded\\r\\nagent=running\\r\\n';
+
+    beforeEach(() => {
+      vi.stubEnv('KIMI_CU_WINDOWS_EXE', '');
+      vi.stubEnv('KIMI_CU_WINDOWS_HOME', '');
+      vi.stubEnv('LOCALAPPDATA', path.join(root, '用户 one', 'Local'));
+      vi.stubEnv('ProgramFiles', path.join(root, 'Program Files'));
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    function windowsEntry(setupScript: string) {
+      return createKimiCuEntry(
+        makeCtx({
+          platform: 'win32',
+          arch: 'x64',
+          hostProcess: new HostProcessService(),
+          fetchImpl: createAssetDownload(new TextEncoder().encode(setupScript)).fetch,
+          detectProbeTimeoutMs: 30_000,
+        }),
+      );
+    }
+
+    it('installs the runtime with the downloaded setup script and then finds it', async () => {
+      const staged = path.join(root, 'staged');
+      await mkdir(staged);
+      await programStandIn(staged, 'kimi-cu', `if (process.argv[2] === 'doctor') process.stdout.write('${DOCTOR}');`);
+      vi.stubEnv('STAGED_RUNTIME', staged);
+      const entry = windowsEntry(`
+$ErrorActionPreference = 'Stop'
+$target = Join-Path $env:LOCALAPPDATA 'KimiCU'
+New-Item -ItemType Directory -Force -Path $target | Out-Null
+Copy-Item -Path (Join-Path $env:STAGED_RUNTIME '*') -Destination $target
+`);
+      expect((await entry.detect()).steps).toContainEqual({ id: 'runtime', state: 'missing' });
+
+      await entry.install(() => undefined);
+
+      await expect(entry.detect()).resolves.toMatchObject({
+        version: '0.2.14',
+        steps: [{ id: 'plugin', state: 'ok' }, { id: 'runtime', state: 'ok', detail: '0.2.14' }],
+      });
+    }, 120_000);
+
+    it.each([
+      ['throws', 'throw $env:SETUP_ERROR'],
+      ['exits with an error', '[Console]::Error.WriteLine($env:SETUP_ERROR); exit 5'],
+    ])('shows the readable reason when the setup script %s', async (_name, setupScript) => {
+      vi.stubEnv('SETUP_ERROR', '磁盘已满');
+
+      await expect(windowsEntry(setupScript).install(() => undefined)).rejects.toThrow(
+        /kimi-cu Windows runtime install failed: [^]*磁盘已满/,
+      );
+    }, 120_000);
+  });
+
   it('installs Windows with the official setup script and shared plugin wiring', async () => {
     const plugins = fakePlugins([]);
     const calls: string[] = [];
@@ -418,17 +495,7 @@ describe('kimi-cu entry', () => {
         return Promise.resolve(fakeProc(1));
       },
     } as IHostProcessService;
-    const downloads: string[] = [];
-    const fetchImpl = ((input: unknown) => {
-      downloads.push(String(input));
-      const bytes = new TextEncoder().encode("Write-Host 'official setup'");
-      return Promise.resolve(
-        new Response(bytes, {
-          status: 200,
-          headers: { 'content-length': String(bytes.length) },
-        }),
-      );
-    }) as typeof fetch;
+    const { downloads, fetch: fetchImpl } = createAssetDownload(new TextEncoder().encode("Write-Host 'official setup'"));
     const entry = createKimiCuEntry(
       makeCtx({
         platform: 'win32',
@@ -502,12 +569,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -559,12 +621,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -709,12 +766,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -760,12 +812,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -1098,6 +1145,71 @@ describe('kimi-cu entry', () => {
     expect(host.calls.every((call) => call.includes('service-status') || call.includes('xpc-ping'))).toBe(true);
   });
 
+  describe('on a Mac where Kimi Code runs as x64', () => {
+    const running = [
+      { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
+      { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=true screenRecording=true' },
+    ];
+    const intel = { match: 'hw.optional.arm64', code: 1, stderr: "sysctl: unknown oid 'hw.optional.arm64'" };
+    const rosetta = { match: 'hw.optional.arm64', code: 0, stdout: '1\n' };
+    const ARM64_HEADER = [0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01];
+    const X86_64_HEADER = [0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01];
+
+    async function macWithApp(header: readonly number[] | undefined, chip: typeof intel | typeof rosetta) {
+      const applicationsDir = path.join(root, 'Applications');
+      const appBin = path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu');
+      if (header !== undefined) {
+        await fakeAppBundle();
+        await writeFile(appBin, Buffer.from(header));
+      }
+      const { downloads, fetch: fetchImpl } = createAssetDownload('app');
+      const host = fakeHostProcess([chip, ...running]).service;
+      const hostProcess = {
+        ...host,
+        spawn: async (command: string, args: readonly string[] = []) => {
+          if (command === 'ditto' && args[1] === path.join(applicationsDir, 'KimiCU.app')) {
+            await fakeAppBundle();
+            const intelBuild = String(downloads[0]).includes('x86_64');
+            await writeFile(appBin, Buffer.from(intelBuild ? X86_64_HEADER : ARM64_HEADER));
+          }
+          return host.spawn(command, args);
+        },
+      } as IHostProcessService;
+      const entry = createKimiCuEntry(makeCtx({ arch: 'x64', applicationsDir, hostProcess, fetchImpl }));
+      const app = async () => (await entry.detect()).steps.find((step) => step.id === 'app');
+      return { entry, app, downloads };
+    }
+
+    it('downloads the Intel app on an Intel Mac', async () => {
+      const { entry, app, downloads } = await macWithApp(undefined, intel);
+      await entry.install(() => {});
+      expect(downloads.map(String)).toEqual([expect.stringMatching(/\/latest\/KimiCU-x86_64\.app\.zip$/)]);
+      await expect(app()).resolves.toEqual({ id: 'app', state: 'ok', detail: '0.5.4' });
+    });
+
+    it('replaces an Apple silicon app that an Intel Mac cannot run', async () => {
+      const { entry, app, downloads } = await macWithApp(ARM64_HEADER, intel);
+      await expect(app()).resolves.toEqual({ id: 'app', state: 'missing', detail: 'built for Apple silicon, not for this Intel Mac' });
+      await entry.install(() => {});
+      expect(downloads.map(String)).toEqual([expect.stringMatching(/\/latest\/KimiCU-x86_64\.app\.zip$/)]);
+      await expect(app()).resolves.toEqual({ id: 'app', state: 'ok', detail: '0.5.4' });
+    });
+
+    it('keeps an Intel app on an Intel Mac', async () => {
+      const { app } = await macWithApp(X86_64_HEADER, intel);
+      await expect(app()).resolves.toEqual({ id: 'app', state: 'ok', detail: '0.5.4' });
+    });
+
+    it('keeps and downloads the Apple silicon app under Rosetta', async () => {
+      const installed = await macWithApp(ARM64_HEADER, rosetta);
+      await expect(installed.app()).resolves.toEqual({ id: 'app', state: 'ok', detail: '0.5.4' });
+      await rm(path.join(root, 'Applications'), { recursive: true });
+      const { entry, downloads } = await macWithApp(undefined, rosetta);
+      await entry.install(() => {});
+      expect(downloads.map(String)).toEqual([expect.stringMatching(/\/latest\/KimiCU\.app\.zip$/)]);
+    });
+  });
+
   it('uses the fixed official CDN when the marketplace catalog is unavailable', async () => {
     const applicationsDir = await fakeAppBundle();
     const plugins = fakePlugins([]);
@@ -1391,13 +1503,7 @@ describe('kimi-cu entry', () => {
         { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
         { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=true screenRecording=true' },
       ]);
-      const fetchImpl = (() =>
-        Promise.resolve(
-          new Response(new Uint8Array([1, 2, 3]), {
-            status: 200,
-            headers: { 'content-length': '3' },
-          }),
-        )) as never;
+      const fetchImpl = createAssetDownload(new Uint8Array([1, 2, 3])).fetch;
       const appBin = path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu');
       const cleanupStarted = deferred();
       const hostProcess = {
@@ -1475,16 +1581,7 @@ describe('kimi-cu entry', () => {
     const host = fakeHostProcess([
       { match: 'ditto -x -k', code: 1, stderr: 'ditto: Not a zip file' },
     ]);
-    const downloads: string[] = [];
-    const fetchImpl = ((input: unknown) => {
-      downloads.push(String(input));
-      return Promise.resolve(
-        new Response(new TextEncoder().encode('<html>captive portal</html>'), {
-          status: 200,
-          headers: { 'content-length': '26' },
-        }),
-      );
-    }) as never;
+    const { downloads, fetch: fetchImpl } = createAssetDownload(new TextEncoder().encode('<html>captive portal</html>'), 26);
     const entry = createKimiCuEntry(
       makeCtx({
         applicationsDir: path.join(root, 'Applications'),

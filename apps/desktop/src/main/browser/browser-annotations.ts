@@ -5,7 +5,7 @@ import type { MainWindow } from '../window/main-window';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isBrowserReferenceId, parseBrowserCapture } from '@moonshot-ai/app-core/browser-reference';
+import { isBrowserReferenceId, parseBrowserCapture } from '../../renderer/core/browserReference';
 import { browserAnnotationCrop, type BrowserAnnotationAsset, type BrowserAnnotationLocation, type BrowserAnnotationPickOptions, type BrowserAnnotationPickResult } from '../../shared/browser-annotation';
 import { getBrowserPage } from './browser-view';
 import { suspendBrowserMouseTouch } from './browser-debugger';

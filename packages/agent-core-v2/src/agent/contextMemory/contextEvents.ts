@@ -1,14 +1,15 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 import { dehydrateContextAppendLoopEvent } from '#/wire/dehydrate';
 
 import type { LoopRecordedEvent } from './loopEventFold';
 import type { ContextMessage } from './types';
 
-const contextMessageSchema = z.custom<ContextMessage>();
-const loopRecordedEventSchema = z.custom<LoopRecordedEvent>();
+const contextMessageSchema = allowMissing(z.custom<ContextMessage>());
+const loopRecordedEventSchema = allowMissing(z.custom<LoopRecordedEvent>());
 
 const contextAppendMessageSchema = z.object({
   agentId: z.string(),
@@ -65,11 +66,15 @@ const contextCompactionBaseShape = {
   tokensBefore: z.number().optional(),
   tokensAfter: z.number().optional(),
   summaryOutputTokens: z.number().optional(),
+  anchorInputTokens: z.number().optional(),
   keptUserMessageCount: z.number().optional(),
   keptHeadUserMessageCount: z.number().optional(),
   appendedInjectionCount: z.number().optional(),
   droppedCount: z.number().optional(),
   legacyTail: z.boolean().optional(),
+  postCompactionBudget: z.number().optional(),
+  protectedTailStart: z.number().int().nonnegative().optional(),
+  retentionStrategy: z.string().optional(),
   wireLines: z
     .object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative() })
     .optional(),

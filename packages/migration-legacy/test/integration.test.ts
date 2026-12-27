@@ -82,6 +82,51 @@ describe('runMigration (end-to-end on multi-workdir fixture)', () => {
     }
   });
 
+  it('completes when stray files sit next to the legacy session buckets', async () => {
+    const src = await mkdtemp(join(tmpdir(), 'stray-files-src-'));
+    try {
+      await mkdir(join(src, 'sessions'), { recursive: true });
+      await writeFile(join(src, 'sessions', '.DS_Store'), 'finder metadata');
+      await writeFile(join(src, 'sessions', 'notes.txt'), 'not a session');
+      const plan = await detectMigration({ sourcePath: src });
+      expect(plan.sessionScanFailures).toEqual([]);
+
+      const report = await runMigration({
+        plan,
+        scope: { config: true, mcp: true, userHistory: true, skills: true, sessions: true },
+        source: src,
+        target: tgt,
+      });
+
+      expect(report.summary.sessions.sessionsFailed).toEqual([]);
+      await expect(readFile(join(src, '.migrated-to-kimi-code'), 'utf-8')).resolves.not.toBe('');
+    } finally {
+      await rm(src, { recursive: true, force: true });
+    }
+  });
+
+  it('still reports unknown session folders next to stray files', async () => {
+    const src = await mkdtemp(join(tmpdir(), 'unknown-folder-src-'));
+    try {
+      const unknown = join(src, 'sessions', 'unknown-folder');
+      await mkdir(unknown, { recursive: true });
+      await writeFile(join(src, 'sessions', '.DS_Store'), 'finder metadata');
+      const plan = await detectMigration({ sourcePath: src });
+      expect(plan.sessionScanFailures?.map((failure) => failure.sourcePath)).toEqual([unknown]);
+
+      const report = await runMigration({
+        plan,
+        scope: { config: true, mcp: true, userHistory: true, skills: true, sessions: true },
+        source: src,
+        target: tgt,
+      });
+
+      expect(report.summary.sessions.sessionsFailed.map((failure) => failure.sourcePath)).toEqual([unknown]);
+    } finally {
+      await rm(src, { recursive: true, force: true });
+    }
+  });
+
   it('config-only scope writes config but skips sessions', async () => {
     await writeFile(FIXTURE_CONFIG, 'default_thinking = true\n');
 

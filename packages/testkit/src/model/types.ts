@@ -23,8 +23,9 @@ export interface ToolCallSpec {
 }
 
 export type ReplyPart =
-  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'text'; readonly text: string; readonly signature?: string }
   | { readonly type: 'think'; readonly text: string; readonly signature?: string }
+  | { readonly type: 'redacted_think'; readonly data: string }
   | { readonly type: 'call'; readonly call: ToolCallSpec };
 
 export interface ErrorSpec {
@@ -49,6 +50,7 @@ export interface HoldPoint {
 export type ReplyEnding =
   | { readonly type: 'complete' }
   | { readonly type: 'stream-error'; readonly error: ErrorSpec }
+  | { readonly type: 'cut-short' }
   | { readonly type: 'disconnect'; readonly afterUsage?: boolean };
 
 interface StepBase {
@@ -162,6 +164,7 @@ export interface ModelRequest {
   readonly metadata?: ClientMetadata;
   readonly step: ScriptedStep | null;
   readonly state: RequestState;
+  readonly usage: Required<UsageSpec> | null;
   readonly tools: readonly string[];
   readonly firstUserText: string;
   readonly userTextsSinceReply: readonly string[];

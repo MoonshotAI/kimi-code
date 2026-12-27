@@ -1,6 +1,11 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  failedToolReturn,
+  okTextToolReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
-
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IAgentPlanService } from '#/features/plan/plan';
 import type { PlanData } from '#/features/plan/plan';
@@ -15,7 +20,7 @@ import {
 
 type ResolvePlanResult =
   | { readonly ok: true; readonly plan: string; readonly path?: string | undefined }
-  | { readonly ok: false; readonly error: ExecutableToolResult };
+  | { readonly ok: false; readonly error: string };
 
 type PlanReviewOption = NonNullable<ExitPlanModeInput['options']>[number];
 
@@ -47,13 +52,52 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
 
   constructor(@IAgentPlanService private readonly planMode: IAgentPlanService) {}
 
-  async resolveExecution(args: ExitPlanModeInput): Promise<ToolExecution> {
+  async prepare({ args }: ToolPrepareContext<ExitPlanModeInput>): Promise<ToolPreparation<AgentToolPrepared>> {
     return {
-      description: 'Presenting plan and exiting plan mode',
-      display: await this.resolvePlanReviewDisplay(args),
-      approvalRule: this.name,
-      execute: (ctx) => this.execution(args, ctx),
+      type: 'execute',
+      prepared: {
+        description: 'Presenting plan and exiting plan mode',
+        display: await this.resolvePlanReviewDisplay(args),
+        approvalRule: this.name,
+      },
     };
+  }
+
+  async execute(
+    ctx: ToolExecuteContext<ExitPlanModeInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, context } = ctx;
+    const status = await this.planMode.status();
+    if (status === null) {
+      return failedToolReturn(
+        'ExitPlanMode can only be called while plan mode is active. Only the user can turn plan mode on.',
+      );
+    }
+
+    const resolvedPlan = await this.resolvePlan();
+    if (!resolvedPlan.ok) return failedToolReturn(resolvedPlan.error);
+
+    const approval = planReviewApproval(context.metadata);
+    if (approval === undefined) {
+      return failedToolReturn(
+        'The plan could not be shown to the user for review, so plan mode is still active. Call ExitPlanMode again.',
+      );
+    }
+
+    const failed = this.exitPlanMode();
+    if (failed !== undefined) return failedToolReturn(failed);
+
+    const selected = selectedOption(args.options, approval.selectedLabel);
+    const optionPrefix =
+      selected === undefined
+        ? ''
+        : `Selected approach: ${selected.label}\nExecute ONLY the selected approach. Do not execute any unselected alternatives.\n\n`;
+    const savedTo =
+      resolvedPlan.path !== undefined ? `Plan saved to: ${resolvedPlan.path}\n\n` : '';
+    return okTextToolReturn(
+      ctx,
+      `Exited plan mode. ${optionPrefix}Plan mode deactivated. All tools are now available.\n${savedTo}## Approved Plan:\n${resolvedPlan.plan}`,
+    );
   }
 
   private async resolvePlanReviewDisplay(
@@ -81,56 +125,12 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
     return display;
   }
 
-  private async execution(
-    args: ExitPlanModeInput,
-    ctx: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
-    const status = await this.planMode.status();
-    if (status === null) {
-      return {
-        isError: true,
-        output:
-          'ExitPlanMode can only be called while plan mode is active. Only the user can turn plan mode on.',
-      };
-    }
-
-    const resolvedPlan = await this.resolvePlan();
-    if (!resolvedPlan.ok) return resolvedPlan.error;
-
-    const approval = planReviewApproval(ctx.metadata);
-    if (approval === undefined) {
-      return {
-        isError: true,
-        output:
-          'The plan could not be shown to the user for review, so plan mode is still active. Call ExitPlanMode again.',
-      };
-    }
-
-    const failed = this.exitPlanMode();
-    if (failed !== undefined) return failed;
-
-    const selected = selectedOption(args.options, approval.selectedLabel);
-    const optionPrefix =
-      selected === undefined
-        ? ''
-        : `Selected approach: ${selected.label}\nExecute ONLY the selected approach. Do not execute any unselected alternatives.\n\n`;
-    const savedTo =
-      resolvedPlan.path !== undefined ? `Plan saved to: ${resolvedPlan.path}\n\n` : '';
-    return {
-      isError: false,
-      output: `Exited plan mode. ${optionPrefix}Plan mode deactivated. All tools are now available.\n${savedTo}## Approved Plan:\n${resolvedPlan.plan}`,
-    };
-  }
-
-  private exitPlanMode(): ExecutableToolResult | undefined {
+  private exitPlanMode(): string | undefined {
     try {
       this.planMode.exit();
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to exit plan mode.';
-      return {
-        isError: true,
-        output: `Failed to exit plan mode: ${message}`,
-      };
+      return `Failed to exit plan mode: ${message}`;
     }
   }
 
@@ -141,10 +141,7 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
       source = data === null ? null : { plan: data.content, path: data.path ?? undefined };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to read plan file.';
-      return {
-        ok: false,
-        error: { isError: true, output: `Failed to read plan file: ${message}` },
-      };
+      return { ok: false, error: `Failed to read plan file: ${message}` };
     }
 
     if (source !== null && source.plan.trim().length > 0) {
@@ -159,13 +156,10 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
     const path = source?.path ?? status?.path ?? null;
     return {
       ok: false,
-      error: {
-        isError: true,
-        output:
-          path === null
-            ? 'No plan file found. Write the plan to the current plan file first, then call ExitPlanMode.'
-            : `No plan file found. Write your plan to ${path} first, then call ExitPlanMode.`,
-      },
+      error:
+        path === null
+          ? 'No plan file found. Write the plan to the current plan file first, then call ExitPlanMode.'
+          : `No plan file found. Write your plan to ${path} first, then call ExitPlanMode.`,
     };
   }
 }

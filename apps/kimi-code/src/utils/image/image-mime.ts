@@ -42,26 +42,70 @@ function isJpeg(b: Uint8Array): boolean {
 
 function parseJpeg(b: Uint8Array): ImageMeta | null {
   let i = 2;
+  let dims: { width: number; height: number } | null = null;
+  let orientation: number | null = null;
   while (i < b.length) {
     if (b[i] !== 0xff) {
       i += 1;
       continue;
     }
     while (i < b.length && b[i] === 0xff) i += 1;
-    if (i >= b.length) return null;
+    if (i >= b.length) break;
     const marker = b[i]!;
     i += 1;
-    if (marker === 0xd8 || marker === 0xd9) continue;
-    if (i + 1 >= b.length) return null;
+    if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (i + 1 >= b.length) break;
     const segLen = readUInt16BE(b, i);
-    if (isSofMarker(marker)) {
+    if (segLen < 2) break;
+    if (marker === 0xe1 && orientation === null) {
+      orientation = parseExifOrientation(b, i + 2, Math.min(b.length, i + segLen));
+    } else if (dims === null && isSofMarker(marker)) {
       if (i + 7 >= b.length) return null;
       const height = readUInt16BE(b, i + 3);
       const width = readUInt16BE(b, i + 5);
       if (width <= 0 || height <= 0) return null;
-      return { mime: 'image/jpeg', width, height };
+      dims = { width, height };
     }
+    if (dims !== null && orientation !== null) break;
     i += segLen;
+  }
+  if (dims === null) return null;
+  return orientation !== null && orientation >= 5 && orientation <= 8
+    ? { mime: 'image/jpeg', width: dims.height, height: dims.width }
+    : { mime: 'image/jpeg', width: dims.width, height: dims.height };
+}
+
+function parseExifOrientation(b: Uint8Array, start: number, end: number): number | null {
+  if (
+    start + 14 > end ||
+    b[start] !== 0x45 ||
+    b[start + 1] !== 0x78 ||
+    b[start + 2] !== 0x69 ||
+    b[start + 3] !== 0x66 ||
+    b[start + 4] !== 0x00 ||
+    b[start + 5] !== 0x00
+  ) {
+    return null;
+  }
+  const tiff = start + 6;
+  const littleEndian = b[tiff] === 0x49 && b[tiff + 1] === 0x49;
+  const bigEndian = b[tiff] === 0x4d && b[tiff + 1] === 0x4d;
+  if (!littleEndian && !bigEndian) return null;
+  const read16 = littleEndian ? readUInt16LE : readUInt16BE;
+  const read32 = littleEndian ? readUInt32LE : readUInt32BE;
+  if (read16(b, tiff + 2) !== 42) return null;
+  const ifdOffset = read32(b, tiff + 4);
+  const ifd = tiff + ifdOffset;
+  if (ifd < tiff || ifd + 2 > end) return null;
+  const entries = read16(b, ifd);
+  for (let idx = 0; idx < entries; idx += 1) {
+    const entry = ifd + 2 + idx * 12;
+    if (entry + 12 > end) return null;
+    if (read16(b, entry) === 0x0112) {
+      const value = read16(b, entry + 8);
+      return value >= 1 && value <= 8 ? value : null;
+    }
   }
   return null;
 }
@@ -144,6 +188,11 @@ function readUInt16LE(b: Uint8Array, off: number): number {
 }
 function readUInt24LE(b: Uint8Array, off: number): number {
   return b[off]! | (b[off + 1]! << 8) | (b[off + 2]! << 16);
+}
+function readUInt32LE(b: Uint8Array, off: number): number {
+  return Math.trunc(
+    b[off]! + (b[off + 1]! << 8) + (b[off + 2]! << 16) + b[off + 3]! * 0x100_0000,
+  );
 }
 function readUInt32BE(b: Uint8Array, off: number): number {
   return Math.trunc(

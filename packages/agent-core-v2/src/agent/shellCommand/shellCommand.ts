@@ -1,4 +1,5 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { Event } from '#/_base/event';
 
 export interface RunShellCommandInput {
   readonly command: string;
@@ -17,6 +18,8 @@ export interface IAgentShellCommandService {
 
   run(input: RunShellCommandInput): Promise<RunShellCommandResult>;
   cancel(commandId: string): void;
+  hasForegroundCommand(): boolean;
+  readonly onDidFinishForegroundCommand: Event<void>;
 }
 
 export const IAgentShellCommandService: ServiceIdentifier<IAgentShellCommandService> =

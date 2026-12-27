@@ -90,6 +90,7 @@ worker 会在预留的 scope 内提交所有交付物，并将 `reports/q3/summa
 - **调整任务方向：** Tower 开启期间，直接发送普通消息即可补充约束、调整优先级或要求总结。Tower 把消息转给 worker 后，worker 会在下一步看到，不会打断当前工具调用。
 - **检查或停止 Agent：** 打开 `/tasks` 查看后台 Agent 的进展和输出，必要时可以停止其中一个。对于你主动停止的 worker 或 reviewer，Tower 默认不会恢复、改派或替换；除非你另有指示。
 - **切换 base：** 再次输入 `/tower <base-branch>`。Tower 会按新 base 重新检查现有 mission，只有落后的 branch 需要 rebase。合并前，主 checkout 必须位于记录的 base 上。
+- **服务过载与额度耗尽的不同应对：** Tower 主控处理信箱唤醒失败时，会区分供应商侧临时故障和用户侧额度耗尽，两者都不计入连续无进展唤醒上限。**服务过载或临时故障**（如 529 过载、非配额 429 限流、5xx 或连接超时）会短暂暂停并自动重试：优先按供应商返回的等待时间，否则从 1 分钟起逐步延长重试间隔（最长 15 分钟）。**模型额度耗尽**按较长间隔自动重试：优先按供应商返回的等待时间，否则从 15 分钟起逐步延长（最长 2 小时）。
 
 同一工作区只能有一个 Tower 主控。如果另一个会话已经在使用本项目的 Tower，当前会话就无法开启；请先关闭原会话中的 Tower。
 
@@ -117,20 +118,22 @@ kimi-code 重启后，如果改由另一个会话接管当前项目，原会话�
 
 Tower 与 Goal、Plan 和 swarm 模式互斥。进入 Tower 会退出 Plan 或 swarm，并暂停正在运行的 goal；启用 goal、Plan 或 swarm 也会退出 Tower。Tower 的状态会保留在磁盘上，之后可以用 `/tower on` 返回。
 
-未配置 `[secondary_model]` 时，worker 继承 Tower 当前模型；配置后，新派生的 worker 使用 `default_model`。reviewer 则始终默认继承 Tower 当前模型，让合并门禁的评审与 Tower 保持同一模型；只有显式指定池中别名时，reviewer 才改用其他模型。配置方式见 [subagent 模型池](../configuration/config-files.md#subagent-模型池)。
+`TodoList` 在 Tower 开启期间不可用。进入 Tower 时会清空已有 todo 列表，避免它继续留在界面的待办面板或上下文压缩生成的摘要中；在 Tower 开启期间撤销之前的轮次也不会把它恢复。退出 Tower 后会恢复 `TodoList` 工具，但不会带回已清空的列表。
+
+未配置 `[secondary_model]` 时，worker 继承 Tower 当前模型；只配置 1 个候选模型时，新派生的 worker 自动使用该模型；配置 2 个及以上候选模型时，Tower 派生 worker 必须按选择规则从可选模型中指定一个，开启 `follow_main` 时也可以传入 `inherit` 使用 Tower 当前模型。reviewer 则默认继承 Tower 当前模型，让合并门禁的评审与 Tower 保持同一模型；只有显式指定可选别名时，reviewer 才改用其他模型。配置方式见 [subagent 模型池](../configuration/config-files.md#subagent-模型池)。
 
 你也可以通过普通消息为某次新派生明确指定模型。例如，假设 `smart/slow` 已在池内配置：
 
 - "让 worker agent-docs 使用 smart/slow。"
 - "让审查 feat/build-gemm 的 reviewer 使用 smart/slow。"
 
-配置模型池时，可选值仅限 `[secondary_model.models]` 中的别名或单独一行的 `default_model`。未配置模型池时，显式传入任何 `model` 都会被拒绝，包括只存在于 `[models]` 中的别名。`model` 参数始终可用，单条目池也不例外，reviewer 可用它显式选用池中模型。
+配置模型池时，可选值限 `[secondary_model.models]` 中的别名、`providers` 展开的供应商模型，以及开启 `follow_main` 时的 `inherit`（即 Tower 当前模型）。未配置模型池时，显式传入任何 `model` 都会被拒绝，包括只存在于 `[models]` 中的别名。`model` 参数始终可用，单条目池也不例外，reviewer 可用它显式选用池中模型。
 
-如果希望控制 token 开支，可以把池默认值设为成本较低的模型：worker 默认使用它；worker 和 reviewer 都可以在单次派生时显式指定池中别名，覆盖各自的默认选择。
+如果希望控制 token 开支，可以在 `[secondary_model.models]` 中只配置一个成本较低的模型让 worker 自动使用，或配置多个候选并通过 `rule` 引导按任务选用低成本模型；worker 和 reviewer 都可以在单次派生时显式指定池中别名。
 
 ## 安全边界与资源开销
 
-worktree 只能隔离写入，不能当作安全沙箱。worker 可以读取仓库内容，并以你的权限运行工具；在 Never Ask 模式下，worker 和 reviewer 不会逐项向你请求审批。Tower worker 没有 `Agent` 工具，不能再派发 subagent。不过，mission 范围和合并检查只是流程约束，不是安全边界。
+worktree 只能隔离写入，不能当作安全沙箱。worker 可以读取仓库内容，并以你的权限运行工具；在 Never Ask 模式下，worker 和 reviewer 不会逐项向你请求审批，但会继承父 profile 的 [`tools` 和 `disallowedTools`](../customization/agents.md#agent-文件格式) 限制，并在执行前拒绝这些工具。如果父 profile 配置了 `tools` 白名单，worker 仍会保留 `TowerExec` 以及 `TowerComplete`、`TowerSend`、`TowerFinding`、`TowerReview`、`TowerMission` 这些 Tower 协议工具名，以便与 Tower 协作汇报；`disallowedTools` 对它们依然生效。Tower worker 没有 `Agent` 工具，不能再派发 subagent。不过，mission 范围和合并检查只是流程约束，不是安全边界。
 
 worker 和 reviewer 都有独立的模型上下文，也会分别消耗 token。Tower 的规划、消息路由、故障恢复和合并轮次还会产生额外消耗。Agent 越多，配额、CPU 和磁盘压力越大。Tower 同时运行的 worker 和 reviewer 合计最多 256 个。`/tower status` 会显示当前数值预算和运行数量，而且不会启动模型轮次。建议先拆少量相互独立的 mission，完成后及时清理 worktree，释放磁盘空间。
 

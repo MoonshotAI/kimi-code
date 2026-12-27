@@ -4,7 +4,6 @@ import {
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  wrapTextWithAnsi,
   type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
@@ -14,6 +13,7 @@ import { DEFAULT_OAUTH_PROVIDER_NAME, PRODUCT_NAME } from '#/constant/app';
 import {
   DockSection,
   finishDialogLines,
+  warningLines,
   type DockLayout,
   type DockPart,
 } from '#/tui/components/chrome/dock-section';
@@ -358,13 +358,9 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       currentTheme.fg('primary', '─'.repeat(width)),
       currentTheme.boldFg('primary', this.opts.title ?? ' Select a model') + titleSuffix,
       currentTheme.fg('textMuted', ' ' + hintParts.join(' · ')),
+      ...warningLines(this.opts.warning, width),
+      '',
     ];
-    if (this.opts.warning !== undefined) {
-      for (const line of wrapTextWithAnsi(this.opts.warning, Math.max(1, width - 1))) {
-        lines.push(currentTheme.fg('warning', ` ${line}`));
-      }
-    }
-    lines.push('');
     if (extraBelowHeader !== undefined) {
       lines.push(...extraBelowHeader);
     }

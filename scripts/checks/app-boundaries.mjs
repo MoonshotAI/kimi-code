@@ -10,16 +10,24 @@ import { reportChanges, runCountCheck, trackedFiles } from './ratchet.mjs';
 const ROOT = resolve(import.meta.dirname, '../..');
 const CHECK_FILE = 'scripts/checks/app-boundaries.mjs';
 const BASELINE_FILE = 'scripts/checks/baselines/app-boundaries.json';
-const APP_PACKAGES = ['app-core', 'app-client', 'app-components', 'app-composer', 'app-markdown', 'app-ui', 'app-i18n'];
-const SCAN_PREFIXES = ['apps/desktop/src/', ...APP_PACKAGES.map((pkg) => `packages/${pkg}/src/`)];
+const LAYER_DIRS = {
+  'app-core': 'apps/desktop/src/renderer/core/',
+  'app-client': 'apps/desktop/src/renderer/client/',
+  'app-components': 'apps/desktop/src/renderer/features/',
+  'app-composer': 'apps/desktop/src/renderer/editor/',
+  'app-markdown': 'apps/desktop/src/renderer/markdown/',
+  'app-ui': 'apps/desktop/src/renderer/ui/',
+  'app-i18n': 'apps/desktop/src/renderer/i18n/',
+};
+const SCAN_PREFIX = 'apps/desktop/src/';
 const SOURCE_FILE = /\.(?:ts|tsx|vue)$/;
 const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__|testing)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
-const STORES_PREFIX = 'packages/app-client/src/stores/';
-const STORES_INFRA = new Set(['packages/app-client/src/stores/index.ts', 'packages/app-client/src/stores/pinia.ts']);
+const STORES_PREFIX = `${LAYER_DIRS['app-client']}stores/`;
+const STORES_INFRA = new Set([`${STORES_PREFIX}index.ts`, `${STORES_PREFIX}pinia.ts`]);
 const BROWSER_VIEW_PREFIXES = ['/components/browser/', '/components/browser-overlay/'];
 const SCRIPT_BLOCK = /<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script>/g;
 const DIRECT_API_CALL = /(?<![\w.$])(?:getKimiWebApi|getClientApi|getDeviceApi|fetch)\s*\(/g;
-const DIRECT_IPC_ACCESS = /\bwindow\.kimiDesktop\b|(?<![\w.$])(?:getNativeBrowserBridge|getDesktopBridge)\s*\(/g;
+const DIRECT_IPC_ACCESS = /\.kimiDesktop\b|(?<![\w.$])get\w*Bridge\s*\(/g;
 
 export const BOUNDARY_RULES = {
   'upward-package-import': {
@@ -29,6 +37,10 @@ export const BOUNDARY_RULES = {
   'store-cross-import': {
     what: 'a Pinia store importing another store (stores/index.ts and stores/pinia.ts excepted)',
     instead: 'keep stores as isolated state containers and compose them in business hooks under src/composables',
+  },
+  'store-direct-api': {
+    what: 'a Pinia store calling getKimiWebApi, getClientApi, getDeviceApi or fetch directly',
+    instead: 'call the API in a business hook under client/composables and pass the result to a synchronous store action',
   },
   'view-direct-api': {
     what: 'a Vue component calling getKimiWebApi, getClientApi, getDeviceApi or fetch directly',
@@ -59,15 +71,17 @@ export function isCheckedFile(file) {
     !file.endsWith('.d.ts') &&
     !TEST_FILE.test(file) &&
     !file.includes('node_modules/') &&
-    SCAN_PREFIXES.some((prefix) => file.startsWith(prefix))
+    file.startsWith(SCAN_PREFIX)
   );
 }
 
 export function packageOfFile(file) {
+  const layer = Object.keys(LAYER_DIRS).find((key) => file.startsWith(LAYER_DIRS[key]));
+  if (layer !== undefined) return layer;
   if (file.startsWith('apps/desktop/src/main/')) return 'desktop:main';
   if (file.startsWith('apps/desktop/src/renderer/')) return 'desktop:renderer';
   if (file.startsWith('apps/desktop/src/shared/')) return 'desktop:shared';
-  return /^packages\/(app-[a-z0-9]+)\//.exec(file)?.[1];
+  return undefined;
 }
 
 export function scriptBlocks(file, text) {
@@ -187,7 +201,7 @@ export function countBoundaries({ files, readText, resolveTarget }) {
       const target = resolveTarget(specifier, file);
       if (target === undefined) continue;
       const { targetFile, targetPkg } = target;
-      if (fromPkg === 'app-ui' && targetPkg === 'app-core' && specifier.startsWith('@moonshot-ai/app-core/api')) {
+      if (fromPkg === 'app-ui' && targetPkg === 'app-core' && targetFile?.startsWith(`${LAYER_DIRS['app-core']}api/`)) {
         add('upward-package-import', file);
       }
       if (targetPkg !== undefined && targetPkg !== fromPkg && UPWARD_FORBIDDEN[fromPkg]?.test(targetPkg)) {
@@ -205,6 +219,10 @@ export function countBoundaries({ files, readText, resolveTarget }) {
       if (!typeOnly && targetFile !== undefined && targetFile !== file && fileSet.has(targetFile)) {
         edges.get(file).add(targetFile);
       }
+    }
+    if (file.startsWith(STORES_PREFIX) && !STORES_INFRA.has(file)) {
+      const apiCalls = [...text.matchAll(DIRECT_API_CALL)].length;
+      if (apiCalls > 0) add('store-direct-api', file, apiCalls);
     }
     if (file.endsWith('.vue') && !isBrowserView(file)) {
       const script = scriptBlocks(file, text).map((block) => block.code).join('\n');
@@ -241,25 +259,12 @@ function resolveOnDisk(root, base) {
   return undefined;
 }
 
-export function createDiskResolver(root, packages = APP_PACKAGES) {
-  const entries = packages.map((pkg) => {
-    const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
-    return [`@moonshot-ai/${pkg}`, pkg, manifest.exports ?? {}];
-  });
+export function createDiskResolver(root) {
   return (specifier, fromFile) => {
-    if (specifier.startsWith('.')) {
-      const targetFile = resolveOnDisk(root, resolve(dirname(join(root, fromFile)), specifier));
-      if (targetFile === undefined) return undefined;
-      return { targetFile, targetPkg: packageOfFile(targetFile) };
-    }
-    for (const [prefix, pkg, exportsMap] of entries) {
-      if (specifier !== prefix && !specifier.startsWith(`${prefix}/`)) continue;
-      const subpath = specifier === prefix ? '.' : `.${specifier.slice(prefix.length)}`;
-      const entry = exportsMap[subpath];
-      const targetFile = typeof entry === 'string' ? resolveOnDisk(root, resolve(root, 'packages', pkg, entry)) : undefined;
-      return { targetFile, targetPkg: pkg };
-    }
-    return undefined;
+    if (!specifier.startsWith('.')) return undefined;
+    const targetFile = resolveOnDisk(root, resolve(dirname(join(root, fromFile)), specifier));
+    if (targetFile === undefined) return undefined;
+    return { targetFile, targetPkg: packageOfFile(targetFile) };
   };
 }
 

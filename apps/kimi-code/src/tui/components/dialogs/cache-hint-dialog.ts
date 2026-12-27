@@ -1,9 +1,9 @@
-import { currentTheme } from '#/tui/theme';
 import { formatIdleDuration } from '#/tui/utils/cache-hint';
 import { formatTokenCount } from '#/utils/usage/usage-format';
 
 import {
   AlignedChoiceDialogComponent,
+  type AlignedChoiceHeader,
   type AlignedChoiceItem,
 } from './aligned-choice-dialog';
 
@@ -43,16 +43,15 @@ export class CacheHintDialogComponent extends AlignedChoiceDialogComponent<Cache
     this.opts = opts;
   }
 
-  protected renderHeaderLines(): string[] {
-    const title = `This session has been idle for ${formatIdleDuration(this.opts.idleSeconds)} and is ~${formatTokenCount(this.opts.totalTokens)} tokens.`;
-    return [
-      currentTheme.boldFg('primary', ` ${title}`),
-      currentTheme.fg('textMuted', ' ↑↓ navigate · Enter select · Esc cancel'),
-      '',
-      currentTheme.fg(
-        'text',
-        ' Cache expired — the next message re-sends the entire history at full price.',
-      ),
-    ];
+  protected header(): AlignedChoiceHeader {
+    return {
+      title: `This session has been idle for ${formatIdleDuration(this.opts.idleSeconds)} and is ~${formatTokenCount(this.opts.totalTokens)} tokens.`,
+      notes: [
+        {
+          text: 'Cache expired — the next message re-sends the entire history at full price.',
+          tone: 'text',
+        },
+      ],
+    };
   }
 }

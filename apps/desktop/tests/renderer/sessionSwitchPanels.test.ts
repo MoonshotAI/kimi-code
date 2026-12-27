@@ -1,23 +1,41 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { buildWholeFileDiffLines, type ChatTurn } from '@moonshot-ai/app-core/client';
-import { FetchTurnFileContentKey, ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { usePanelTabs } from '@moonshot-ai/app-client/composables';
-import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { buildWholeFileDiffLines, type ChatTurn, type QueuedPromptView } from '../../src/renderer/core/client';
+import { draftStorageKey } from '../../src/renderer/core/lib';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { FetchTurnFileContentKey, ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import { usePanelTabs } from '../../src/renderer/client/composables';
+import { sessionsStore, workspacesStore } from '../../src/renderer/client/stores';
+import { showOnlyWorkspace } from '../../src/renderer/client/testing';
+
+interface QueueActions {
+  queued?: QueuedPromptView[];
+  onEditQueued: (promptId: string) => Promise<void>;
+  onReorderQueue: (move: { from: number; to: number }) => void;
+}
 
 const mocks = vi.hoisted(() => ({
-  client: null as unknown,
+  client: {} as Record<string, unknown>,
+  queueActions: null as QueueActions | null,
+  composer: {} as Record<string, unknown>,
   agentMounts: 0,
   syncBounds: (() => {}) as () => void,
 }));
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionShellStore: () => vue.reactive({ sessionLoading: mocks.client.sessionLoading, mainView: mocks.client.mainView }),
+    promptStore: () => vue.reactive({ draftEntryNonce: mocks.client.draftEntryNonce, draftEntry: mocks.client.draftEntry }),
+  };
+});
+vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => mocks.client,
 }));
 
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
@@ -36,7 +54,12 @@ vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
 }));
 
 vi.mock('../../src/renderer/components/chat/ChatDock.vue', () => ({
-  default: { render: () => h('div', { class: 'chat-dock' }) },
+  default: {
+    setup(_props: unknown, { expose }: { expose: (exposed: Record<string, unknown>) => void }) {
+      expose(mocks.composer);
+      return () => h('div', { class: 'chat-dock' });
+    },
+  },
 }));
 
 vi.mock('../../src/renderer/components/panel/PanelTabBar.vue', () => ({
@@ -56,14 +79,14 @@ vi.mock('../../src/renderer/components/browser/PanelBrowserTab.vue', async () =>
   };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: { render: () => null },
 }));
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
+vi.mock('../../src/renderer/features', async (importOriginal) => {
   const { h, onMounted, ref } = await import('vue');
   return {
-  ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
+  ...(await importOriginal<typeof import('../../src/renderer/features')>()),
   AgentPanel: {
     setup() {
       onMounted(() => { mocks.agentMounts += 1; });
@@ -75,7 +98,13 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
       });
     },
   },
-  ChatPane: { render: () => h('div', { class: 'chat' }) },
+  ChatPane: {
+    props: ['queued', 'onEditQueued', 'onReorderQueue'],
+    setup(props: QueueActions) {
+      mocks.queueActions = props;
+      return () => h('div', { class: 'chat' });
+    },
+  },
   Composer: { render: () => null },
   ConversationToc: { render: () => null },
   KimiMascotPeek: { render: () => null },
@@ -85,8 +114,8 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
   useComposerAutoFocus: vi.fn(),
   useEscInterrupt: () => ({ armed: ref(false), press: vi.fn(), reset: vi.fn() }),
   useWorkspaceTrust: () => ({
@@ -99,12 +128,52 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
     rejectTrust: vi.fn(),
     gateSubmitForTrust: () => true,
   }),
+  useSessionActions: () => ({ forkSession: mocks.client.forkSession }),
+  useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
+  useSessionViews: () => ({ activeSessionArchived: mocks.client.activeSessionArchived }),
+  useConversationStatus: () => ({ status: mocks.client.status }),
+  useQueuedPrompts: () => ({ queued: mocks.client.queued }),
+  useSideChat: () => ({
+    sideChatRunningOf: mocks.client.sideChatRunningOf,
+    sideChatSendingOf: mocks.client.sideChatSendingOf,
+    sideChatTargetsOfSession: mocks.client.sideChatTargetsOfSession,
+    sideChatTurnsOf: mocks.client.sideChatTurnsOf,
+    sideChatTurnErrorOf: mocks.client.sideChatTurnErrorOf,
+  }),
+  usePromptPipeline: () => ({ reorderQueue: mocks.client.reorderQueue, unqueue: mocks.client.unqueue }),
+  useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
+  useSessionActivity: () => ({
+      activity: mocks.client.activity,
+      turnActive: mocks.client.turnActive,
+      activeTurnEnd: mocks.client.activeTurnEnd,
+      isStartingFirstPrompt: mocks.client.isStartingFirstPrompt,
+      activeTurnRetry: mocks.client.activeTurnRetry,
+      activeTurnError: mocks.client.activeTurnError,
+    }),
+  useConversationViews: () => ({
+      loadingMoreMessages: mocks.client.loadingMoreMessages,
+      loadOlderMessages: mocks.client.loadOlderMessages,
+      sessionPlans: mocks.client.sessionPlans,
+      todos: mocks.client.todos,
+      goal: mocks.client.goal,
+      hasMoreMessages: mocks.client.hasMoreMessages,
+    }),
+  usePendingInteractions: () => ({ questions: mocks.client.questions, pendingApprovals: mocks.client.pendingApprovals }),
+  useMainTranscript: () => ({ turns: mocks.client.turns }),
+  useConversations: () => ({ auxiliaryConversations: mocks.client.auxiliaryConversations }),
+  useTaskViews: () => ({ activeAppTasks: mocks.client.activeAppTasks, tasks: mocks.client.tasks }),
+  useActiveSession: () => ({
+      activeSessionEnvironment: mocks.client.activeSessionEnvironment,
+      activeSessionWorktree: mocks.client.activeSessionWorktree,
+      activeSessionId: mocks.client.activeSessionId,
+    }),
 }));
 
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
 import { useLayoutMotion } from '../../src/renderer/composables/useLayoutMotion';
 import appSource from '../../src/renderer/App.vue?raw';
+import conversationPaneSource from '../../src/renderer/components/chat/ConversationPane.vue?raw';
 import chatHeaderSource from '../../src/renderer/components/chat/ChatHeader.vue?raw';
 
 class TestWorker {
@@ -157,7 +226,6 @@ function createMockClient() {
     turns,
     status,
     activeSessionId,
-    activeWorkspaceId: ref<string | null>('ws-1'),
     activeAppTasks: ref([]),
     pendingApprovals: ref([]),
     tasks: ref([]),
@@ -171,10 +239,8 @@ function createMockClient() {
     compaction: ref(null),
     hasMoreMessages: ref(false),
     loadingMoreMessages: ref(false),
-    workspacesView: ref([]),
     draftEntry: ref('newChat'),
     draftEntryNonce: ref(0),
-    visibleWorkspace: ref(null),
     activeSessionArchived: ref(false),
     activeSessionWorktree: ref(undefined),
     activeSessionEnvironment: ref('local'),
@@ -182,10 +248,6 @@ function createMockClient() {
     activeTurnRetry: ref(null),
     activeTurnEnd: ref(null),
     activity: ref('idle'),
-    selectedDiffPath: ref(null),
-    selectedDiffRoot: ref(undefined),
-    fileDiffLoadStartedSeq: ref(0),
-    fileDiffLoadedSeq: ref(0),
     auxiliaryConversations: {
       getEntry: () => undefined,
       activate: vi.fn(),
@@ -200,13 +262,9 @@ function createMockClient() {
     sideChatTurnErrorOf: () => null,
     getDraftPromotion: () => null,
     loadOlderMessages: vi.fn(),
-    loadFileDiff: vi.fn(async () => {}),
-    clearFileDiff: vi.fn(),
     reorderQueue: vi.fn(),
     unqueue: vi.fn(),
     forkSession: vi.fn(),
-    respondQuestion: vi.fn(),
-    respondApproval: vi.fn(),
   };
 }
 
@@ -231,6 +289,8 @@ function createFilePreviewMock() {
 }
 
 beforeEach(() => {
+  mocks.composer = {};
+  showOnlyWorkspace('ws-1');
   localStorage.clear();
   vi.stubGlobal('Worker', TestWorker);
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
@@ -255,6 +315,7 @@ beforeEach(() => {
     return { top: 0, bottom: 0, left: 0, right: width, width, height: 0, x: 0, y: 0, toJSON() {} };
   });
   mocks.client = createMockClient();
+  mocks.queueActions = null;
   mocks.agentMounts = 0;
   syncBounds = vi.fn();
   mocks.syncBounds = syncBounds;
@@ -274,16 +335,21 @@ afterEach(() => {
   setViewportWidth(1024);
 });
 
-function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: number, path: string, phase: 'start' | 'end', sessionId?: string) => Promise<{ version: number; content: string }> }) {
+function mountShell(options: {
+  withPanelTabs?: boolean;
+  queued?: QueuedPromptView[];
+  fetchContent?: (turnId: number, path: string, phase: 'start' | 'end', sessionId?: string) => Promise<{ version: number; content: string }>;
+}) {
   host = document.createElement('div');
   document.body.append(host);
   let panel!: ReturnType<typeof usePanelTabs>;
+  let motion!: ReturnType<typeof useLayoutMotion>;
   const client = mocks.client as ReturnType<typeof createMockClient>;
   const filePreview = createFilePreviewMock();
   app = createApp({
     setup() {
       panel = usePanelTabs({ client: client as never, sideWidth: ref(240), t: (key: string) => key });
-      const motion = useLayoutMotion({
+      motion = useLayoutMotion({
         mobile: ref(false),
         sidebarCollapsed: ref(false),
         panelVisible: panel.panelVisible,
@@ -298,6 +364,7 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
       return () => h('div', { class: 'harness', onTransitionend: motion.onTransitionEnd }, [
         h(ConversationPane, {
           sessionId: activeSessionId.value ?? undefined,
+          queued: activeSessionId.value === 'session-a' ? options.queued : undefined,
           supportsReplyFeedback: false,
           status: client.status.value as never,
           rightPanelOpen: panel.panelVisible.value,
@@ -330,10 +397,59 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
   app.provide(SubagentEffortKey, () => undefined);
   if (options.fetchContent) app.provide(FetchTurnFileContentKey, options.fetchContent);
   app.mount(host);
-  return { panel, host };
+  return { panel, host, motion };
 }
 
 describe('session switch panel transitions', () => {
+  it('moves the first prompt into the middle before the remaining last prompt', () => {
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    mountShell({
+      queued: ['a', 'b', 'c'].map(id => ({ id, text: 'same', attachmentCount: 0 })),
+    });
+
+    mocks.queueActions!.onReorderQueue({ from: 0, to: 1 });
+    expect(client.reorderQueue).toHaveBeenCalledExactlyOnceWith('a', 'c');
+  });
+
+  it.each([true, false])('restores a queued edit only to its original session after switching (withdrawn: %s)', async (withdrawn) => {
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    const withdrawal = deferred<boolean>();
+    client.unqueue.mockReturnValueOnce(withdrawal.promise);
+    mountShell({
+      queued: [
+        { id: 'first', text: 'first prompt', attachmentCount: 0 },
+        { id: 'second', text: 'expanded prompt', editText: 'original draft', attachmentCount: 0 },
+      ],
+    });
+    const actions = mocks.queueActions;
+    const prompt = actions?.queued?.find(item => item.text === 'expanded prompt');
+    if (!actions || !prompt) throw new Error('Missing queued prompt');
+    const editing = actions.onEditQueued(prompt.id);
+    await vi.waitFor(() => expect(client.unqueue).toHaveBeenCalledExactlyOnceWith('second'));
+    activeSessionId.value = 'session-b';
+    await nextTick();
+    expect(localStorage.getItem(draftStorageKey('session-a'))).toBeNull();
+
+    withdrawal.resolve(withdrawn);
+    await editing;
+    expect(client.unqueue).toHaveBeenCalledExactlyOnceWith('second');
+    expect(localStorage.getItem(draftStorageKey('session-a'))).toBe(withdrawn ? 'original draft' : null);
+    expect(localStorage.getItem(draftStorageKey('session-b'))).toBeNull();
+  });
+
+  it('takes a queued message back into the composer together with its attachments', async () => {
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    client.unqueue.mockResolvedValueOnce(true);
+    const composer = { loadForEdit: vi.fn(), loadAttachmentsForEdit: vi.fn(), focus: vi.fn() };
+    mocks.composer = composer;
+    const attachments = [{ kind: 'file' as const, url: '', fileId: 'notes-file', name: 'notes.txt' }];
+    mountShell({ queued: [{ id: 'first', text: 'Read the notes', attachmentCount: 1, attachments }] });
+
+    await mocks.queueActions!.onEditQueued('first');
+    expect(composer.loadForEdit).toHaveBeenCalledExactlyOnceWith('Read the notes', undefined);
+    expect(composer.loadAttachmentsForEdit).toHaveBeenCalledExactlyOnceWith(attachments);
+  });
+
   it('snaps session info across session switches and slides it with same-session panel toggles', async () => {
     const { panel, host } = mountShell({});
     panel.openFilesPanel();
@@ -360,6 +476,24 @@ describe('session switch panel transitions', () => {
     panel.openFilesPanel();
     await nextTick();
     expect(host.querySelector('.session-info-slide-leave-active')).not.toBeNull();
+  });
+
+  it('starts the session info slide together with the panel, before the next frame', async () => {
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openFilesPanel();
+    await nextTick();
+    expect(host.querySelector('.global-preview.open.moving')).not.toBeNull();
+    expect(host.querySelector('.session-info-slide-leave-active.is-sidebar')).not.toBeNull();
+    expect(conversationPaneSource).toMatch(/\.session-info-slide-leave-active\.is-sidebar \{\s*width: 0;\s*\}/);
+    await settleTransitions();
+    finishPanelSlide(host.querySelector('.global-preview')!);
+    await nextTick();
+
+    panel.closeAllTabs();
+    await nextTick();
+    expect(host.querySelector('.global-preview.moving:not(.open)')).not.toBeNull();
+    expect(host.querySelector('.session-info-slide-enter-active.is-sidebar')).not.toBeNull();
+    expect(host.querySelector('.session-info-slide-enter-from')).toBeNull();
   });
 
   it('keeps one beside-the-panel session info choice across sessions', async () => {
@@ -464,6 +598,36 @@ describe('session switch panel transitions', () => {
     await flushAnimationFrame();
     await flushAnimationFrame();
     expect(syncBounds.mock.calls.length).toBe(settled);
+  });
+
+  it('waits for a lagging panel transition before reporting the slide settled', async () => {
+    const realComputedStyle = window.getComputedStyle.bind(window);
+    vi.stubGlobal('getComputedStyle', (element: Element) => element.classList.contains('global-preview')
+      ? { transitionDuration: '0.26s' } as CSSStyleDeclaration
+      : realComputedStyle(element));
+    const { panel, host, motion } = mountShell({ withPanelTabs: true });
+    const tab = panel.addSessionBrowserTab('session-a', { browserId: 'browser-1' });
+    await nextTick();
+    const preview = host.querySelector('.global-preview')!;
+    let transitioning = true;
+    Object.defineProperty(preview, 'getAnimations', {
+      configurable: true,
+      value: () => transitioning ? [{ transitionProperty: 'width', playState: 'running' }] : [],
+    });
+    panel.activateTab(tab.id);
+    await nextTick();
+    await nextTick();
+    let settled = false;
+    void motion.whenLayoutSettled().then(() => { settled = true; });
+    finishPanelSlide(preview);
+    await settleTransitions();
+    expect(settled).toBe(false);
+    transitioning = false;
+    await settleTransitions();
+    expect(settled).toBe(true);
+    const syncedAtSettled = syncBounds.mock.calls.length;
+    await settleTransitions();
+    expect(syncBounds.mock.calls.length).toBe(syncedAtSettled);
   });
 
   it('only transitions header padding while the layout is moving', () => {

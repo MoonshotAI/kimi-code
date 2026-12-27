@@ -1,6 +1,3 @@
-import { LifecycleScope } from '#/app/scopes';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IBlobStore, type BlobReadRange } from '#/persistence/interface/blobStore';
 
@@ -37,11 +34,3 @@ export class BlobStoreService implements IBlobStore {
     return this.storage.list(scope, prefix);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IBlobStore,
-  BlobStoreService,
-  ScopeActivation.OnScopeCreated,
-  'blobStore',
-);

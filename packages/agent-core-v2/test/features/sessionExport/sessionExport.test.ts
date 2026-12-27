@@ -916,7 +916,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_failed_stats',
-        workspaceId: 'ws_demo',
+        projectId: 'ws_demo',
         title: 'Locked session',
         createdAt: 1,
         updatedAt: 1,
@@ -1151,7 +1151,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_live',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Live',
         createdAt: 1,
         updatedAt: 2,
@@ -1210,7 +1210,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_live',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Stale title',
         createdAt: 1,
         updatedAt: 1,
@@ -1261,7 +1261,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_flush_failure',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Stale title',
         createdAt: 1,
         updatedAt: 1,
@@ -1310,7 +1310,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_presence',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Presence test',
         createdAt: 1,
         updatedAt: 1,
@@ -1384,7 +1384,7 @@ function registerSessionExportServices(
     withLifecycleSerialization: async <T>(
       _sessionId: string,
       work: (unguarded: UnguardedSessionLifecycle) => Promise<T>,
-    ): Promise<T> => work({ archive: async () => {}, restore: async () => undefined }),
+    ): Promise<T> => work({ archive: async () => {}, restore: async () => undefined, closeForHandoff: async () => {} }),
     list: () => (options.lifecycleHandle === undefined ? [] : [options.lifecycleHandle]),
     close: async () => {},
     closeIfIdle: async () => false,
@@ -1425,6 +1425,7 @@ function liveSessionHandle(options: {
           noteActiveRequest: () => {},
           noteSubagentDispatch: () => ({}),
           noteModel: () => {},
+          modelStep: () => undefined,
           finishModelSteps: () => undefined,
         } satisfies ISessionRequestAttributionService,
       ],
@@ -1465,7 +1466,7 @@ function stubSessionMetadata(meta: SessionMeta): ISessionMetadata {
     read: async () => meta,
     update: async () => {},
     updateSnapshot: async () => {},
-    applyPromptMetadata: async () => false,
+    applyPromptMetadata: () => undefined,
     addVisibleClients: async () => undefined,
     setTitle: async () => {},
     setGeneratedTitleIfUncustomized: async () => false,
@@ -1488,7 +1489,6 @@ function stubAgentLifecycle(agents: readonly IAgentScopeHandle[]): IAgentLifecyc
       agents.some((agent) => agent.id === agentId) ? stubAgentContext(agentId, 1) : undefined,
     list: () => agents.map((agent) => stubAgentContext(agent.id, 1)),
     remove: async () => {},
-    broadcastPermissionMode: () => {},
     handleOf: (agentId: string) => agents.find((agent) => agent.id === agentId),
     adopt: (handle: IAgentScopeHandle) => stubAgentContext(handle.id, 1),
   };

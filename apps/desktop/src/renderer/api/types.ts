@@ -1,1 +1,1 @@
-export * from '@moonshot-ai/app-core/api';
+export * from '../core/api';

@@ -35,7 +35,7 @@ Kimi Code CLI 支持同时接入多家模型供应商服务，模型在供应商
 添加时有两条路径：
 
 - **Known third-party provider**：从 [models.dev](https://models.dev/) 拉取模型目录，选供应商 → 输入 API 密钥 → 选默认模型。目录未声明协议类型的供应商（如 xai、openrouter 这类厂商专用 SDK）会按 OpenAI 兼容协议导入并显示 "guessed" 提示；目录没有可用端点时会先弹出 base URL 输入框；Amazon Bedrock / Cohere 等专有协议和无法识别的显式协议会被拒绝导入。已下线（deprecated）和 alpha 状态的模型不会出现在导入列表中。如果公共目录不可达，CLI 会回退到内置目录快照，离线或网络受限环境下也能完成导入
-- **Custom registry (api.json)**：粘贴自定义 registry 地址，私有 registry 再附上 Bearer token，CLI 自动创建 `providers` / `models` 条目。当 registry 条目声明了 `env` 字段（存放 API 密钥的环境变量名）时，CLI 会把它作为提示打印出来——想用就在 `config.toml` 里自己设置 `api_key_env`。绑定永远不会自动发生：registry 既决定变量名、又决定凭证发往的端点，不能由它来选择读取你的哪份密钥。对私有 registry，Bearer token 本身仍会存为 `source.apiKey`，供刷新时重新拉取。后续启动时，同一个 registry 地址下的供应商会一起刷新，因此上游新增、删除供应商以及模型元数据变化都会同步。
+- **Custom registry (api.json)**：粘贴自定义 registry 地址，私有 registry 再附上 Bearer token，CLI 自动创建 `providers` / `models` 条目。registry 的地址和 token 存在 [`[provider_registries.<id>]`](./config-files.md#provider-registries) 里，导入的每个供应商用 `registry = "<id>"` 指向它，并带一份供旧版本读取的密钥副本。这个 token 既用来拉取 registry，也用于它下面所有供应商的请求，所以在桌面端设置里改其中任意一个供应商的密钥，整个 registry 都会换用新密钥，之后的刷新也不会改回去。当 registry 条目声明了 `env` 字段（存放 API 密钥的环境变量名）时，CLI 会把它作为提示打印出来——想用就在 `config.toml` 里给这个 registry 条目自己设置 `api_key_env`。绑定永远不会自动发生：registry 既决定变量名、又决定凭证发往的端点，不能由它来选择读取你的哪份密钥。后续启动时，同一个 registry 下的供应商会一起刷新，因此上游新增、删除供应商以及模型元数据变化都会同步。如果 registry 之后列出了一个和你手动配置的供应商同名的条目，你的供应商保持不变。导入的供应商的 `type`、`base_url` 和模型列表来自 registry，不能在桌面端设置里修改。在那里删除某个导入的供应商后，之后的刷新不会再把它加回来；在同一个 registry 的其他供应商里点 **全部恢复**（或者用同一个地址重新导入）可以恢复，**移除 api.json 源** 会把 registry 连同它下面的供应商一起删掉。
 
   registry 中的模型还可以声明 `upgrade` 对象。`model` 选择同一供应商下的替代模型，`migration_markdown` 提供迁移说明（其中的 `{model_from}` 和 `{model_to}` 会在导入时替换为模型 ID），`retirement_at` 是可选的 RFC3339 时间戳或 `null`。该字段会保存在对应的模型别名上，并通过 `GET /api/v1/models` 返回，客户端每次重新读取模型目录后都能恢复迁移提示。刷新会同步或移除这些元数据；只要默认模型仍在 registry 中，刷新就不会修改它。registry 删除默认模型时，如果该模型此前声明的 `upgrade` 目标仍然存在，默认模型会切换到该目标并保留 Thinking 设置；否则默认模型与 Thinking 设置一并清空。仍在使用被删除模型的已打开会话也会切换到该目标，目标支持时保留各自的 Thinking 档位。因此下线模型时，应先给它声明 `upgrade` 并保留一段过渡期，让客户端至少刷新一次，再从 registry 中删除。
 
@@ -243,6 +243,9 @@ kimi
 
 如需让 Vertex 请求走自定义（如代理）端点，可设置 `base_url`（或 `GOOGLE_VERTEX_BASE_URL` 环境变量）；不填时使用 SDK 默认的区域化 `*-aiplatform.googleapis.com` 地址。结尾的 `/v1beta1` 会在请求前去掉。SDK 随后自行追加 `/v1beta1/publishers/google/models/…`。
 
+## OAuth 与凭证管理
+
+Kimi Code 托管服务使用 OAuth。运行 `/login` 后，客户端会自动保存和刷新凭证，无需在 `config.toml` 中手动填写 API 密钥。
 
 ## 下一步
 

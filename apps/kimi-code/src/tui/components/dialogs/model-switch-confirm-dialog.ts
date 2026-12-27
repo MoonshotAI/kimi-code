@@ -1,8 +1,9 @@
-import { currentTheme } from '#/tui/theme';
 import type { ModelSwitchAction } from '#/utils/model-switch-confirm-config';
 
 import {
   AlignedChoiceDialogComponent,
+  noteLines,
+  type AlignedChoiceHeader,
   type AlignedChoiceItem,
 } from './aligned-choice-dialog';
 
@@ -59,30 +60,12 @@ export class ModelSwitchConfirmDialogComponent extends AlignedChoiceDialogCompon
     this.opts = opts;
   }
 
-  protected renderHeaderLines(): string[] {
-    const title =
-      this.opts.kind === 'effort'
-        ? `Switch effort from ${this.opts.fromModel} to ${this.opts.toModel}?`
-        : MODEL_TITLE;
-    const titleSuffix =
-      this.opts.kind === 'effort'
-        ? ''
-        : currentTheme.fg('textMuted', `  ${this.opts.fromModel} → ${this.opts.toModel}`);
-    const lines: string[] = [
-      currentTheme.boldFg('primary', ` ${title}`) + titleSuffix,
-      currentTheme.fg('textMuted', ' ↑↓ navigate · Enter select · Esc cancel'),
-      '',
-    ];
-    if (this.opts.hint !== undefined) {
-      for (const hintLine of this.opts.hint.split(/\r\n|\r|\n/)) {
-        lines.push(currentTheme.fg('text', ` ${hintLine}`));
-      }
-    }
-    if (this.opts.warning !== undefined) {
-      for (const warningLine of this.opts.warning.split(/\r\n|\r|\n/)) {
-        lines.push(currentTheme.boldFg('warning', ` ${warningLine}`));
-      }
-    }
-    return lines;
+  protected header(): AlignedChoiceHeader {
+    const effort = this.opts.kind === 'effort';
+    return {
+      title: effort ? `Switch effort from ${this.opts.fromModel} to ${this.opts.toModel}?` : MODEL_TITLE,
+      titleNote: effort ? undefined : `${this.opts.fromModel} → ${this.opts.toModel}`,
+      notes: [...noteLines(this.opts.hint, 'text'), ...noteLines(this.opts.warning, 'warning', true)],
+    };
   }
 }

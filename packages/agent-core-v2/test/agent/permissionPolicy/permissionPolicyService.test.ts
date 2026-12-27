@@ -5,7 +5,7 @@ import * as win32Path from 'node:path/win32';
 
 import type { ToolCall } from '#human/message';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import {
@@ -19,14 +19,28 @@ import {
   matchesGlobRuleSubject,
   matchesPathRuleSubject,
 } from '#/tool/rule-match';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import type {
+  PermissionDecisionReason,
+  PermissionPolicyContext,
+  PermissionMode,
+} from '#/agent/permissionPolicy/types';
 import { IHostEnvironment, type IHostEnvironment as HostEnvironmentService } from '#/os/interface/hostEnvironment';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { IAgentPermissionPolicyService, type PermissionPolicyEvaluation } from '#/agent/permissionPolicy/permissionPolicy';
+import {
+  IAgentPermissionPolicyService,
+  type PermissionPolicyEvaluateOptions,
+  type PermissionPolicyEvaluation,
+} from '#/agent/permissionPolicy/permissionPolicy';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { AgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicyService';
-import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
+import {
+  analyzeBashReadOnly,
+  BashReadOnlyApprovePermissionPolicyService,
+} from '#/agent/permissionPolicy/policies/bash-read-only';
+import { SensitiveFileAccessAskPermissionPolicyService } from '#/agent/permissionPolicy/policies/sensitive-file-access-ask';
+import { FallbackAskPermissionPolicyService } from '#/agent/permissionPolicy/policies/fallback-ask';
+import { createAutoReviewReviewer } from '#/features/autoReview/autoReviewGate';
+import type { IAutoReviewService } from '#/features/autoReview/review';
 import {
   IAgentPermissionRulesService,
   type IAgentPermissionRulesService as PermissionRulesServiceContract,
@@ -40,6 +54,8 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { EnvironmentError } from '#/environment/environmentRegistry';
 import { IConfigService } from '#/app/config/config';
+import { IFlagService } from '#/app/flag/flag';
+import { stubFlag } from '../../app/flag/stubs';
 import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { BashParserService } from '#/app/bashParser/bashParserService';
@@ -53,7 +69,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 
 import { stubPermissionModeService } from '../permissionMode/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { stubToolExecutorEvents } from '../toolExecutor/stubs';
+import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../toolExecutor/stubs';
 
 const signal = new AbortController().signal;
 
@@ -68,30 +84,46 @@ describe('AgentPermissionPolicyService chain', () => {
   let workspace: ReturnType<typeof workspaceStub>;
   let hostArgs: HostArgs;
   let dangerousCommandGuardEnabled: boolean;
+  let autoReviewEnabled: boolean;
+  let sensitiveFileGuardEnabled: boolean | undefined;
   let records: TelemetryRecord[];
+  let executorEvents: ToolExecutorEventStubs;
+  let managedRules: PermissionRule[];
+  let requestToolApproval: ReturnType<typeof vi.fn<IAgentToolApprovalService['requestToolApproval']>>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     records = [];
+    executorEvents = stubToolExecutorEvents();
     mode = 'manual';
     rules = [];
+    managedRules = [];
+    requestToolApproval = vi.fn<IAgentToolApprovalService['requestToolApproval']>(async () => undefined);
     sessionApprovalRulePatterns = [];
     workspace = workspaceStub('/workspace');
     hostArgs = { requestHeaders: {}, nonInteractive: false };
     dangerousCommandGuardEnabled = true;
+    autoReviewEnabled = false;
+    sensitiveFileGuardEnabled = true;
     ix = createServices(disposables, {
       additionalServices: (reg) => {
         reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => mode));
+        reg.defineInstance(IFlagService, stubFlag(() => autoReviewEnabled));
         reg.definePartialInstance(IBootstrapService, {
           get args() {
             return hostArgs;
           },
         });
         reg.definePartialInstance(IConfigService, {
-          get: ((section: string) =>
-            section === PERMISSION_SECTION && !dangerousCommandGuardEnabled
-              ? { dangerousCommandGuard: false }
-              : undefined) as IConfigService['get'],
+          get: ((section: string) => {
+            if (section !== PERMISSION_SECTION) return undefined;
+            return {
+              ...(!dangerousCommandGuardEnabled ? { dangerousCommandGuard: false } : {}),
+              ...(sensitiveFileGuardEnabled !== undefined
+                ? { sensitiveFileGuard: sensitiveFileGuardEnabled }
+                : {}),
+            };
+          }) as IConfigService['get'],
           onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
         });
         reg.defineInstance(
@@ -139,12 +171,17 @@ describe('AgentPermissionPolicyService chain', () => {
         reg.defineInstance(ITelemetryService, recordingTelemetry(records));
         reg.definePartialInstance(IAgentToolApprovalService, {
           resolvePermissionResolution: async () => undefined,
+          requestToolApproval,
         });
-        reg.defineInstance(IAgentToolExecutorService, stubToolExecutorEvents().executor);
+        reg.defineInstance(IAgentToolExecutorService, executorEvents.executor);
         reg.define(IAgentPermissionGate, AgentPermissionGate);
         reg.definePartialInstance(IGitService, { findWorkTree: async () => null });
         reg.define(IBashParserService, BashParserService);
-        reg.definePartialInstance(IManagedPolicyService, {});
+        reg.definePartialInstance(IManagedPolicyService, {
+          get managedRules() {
+            return managedRules;
+          },
+        });
         reg.define(IAgentPermissionPolicyService, AgentPermissionPolicyService);
       },
       strict: true,
@@ -161,9 +198,9 @@ describe('AgentPermissionPolicyService chain', () => {
 
   async function evaluate(
     input: PolicyContextInput,
+    options?: PermissionPolicyEvaluateOptions,
   ): Promise<PermissionPolicyEvaluation | undefined> {
-    const svc = service();
-    return svc.evaluate(policyContext(input));
+    return service().evaluate(policyContext(input), options);
   }
 
   it('keeps auto-mode AskUserQuestion deny above default approval', async () => {
@@ -286,7 +323,7 @@ describe('AgentPermissionPolicyService chain', () => {
     ['echo $(reboot)', 'reboot'],
     ['init 0', 'init'],
     ['telinit 6', 'telinit'],
-    ['mkfs.ext4 /dev/sda1', 'mkfs.ext4'],
+    ['mkfs.ext4 /dev/sda1', 'mkfs'],
     ['wipefs -a /dev/sda', 'wipefs'],
     ['dd if=/dev/zero of=/dev/sda bs=1M', 'dd'],
     ['Restart-Computer -Force', 'restart-computer'],
@@ -304,6 +341,8 @@ describe('AgentPermissionPolicyService chain', () => {
     ['rm -r -f dir', 'rm -rf'],
     ['rm -R --force dir', 'rm -rf'],
     ['rm -rfv dir', 'rm -rf'],
+    ['rm -rf -- dir', 'rm -rf'],
+    ['rm -rf -- /tmp/build -dir', 'rm -rf'],
     ['sudo -u root rm --recursive --force dir', 'rm -rf'],
     ['echo ok && rm -rf dir', 'rm -rf'],
     ['env rm -rf dir', 'rm -rf'],
@@ -395,6 +434,39 @@ describe('AgentPermissionPolicyService chain', () => {
     },
   );
 
+  it.each([
+    '$CMD --force',
+    'init $LEVEL',
+    'systemctl $ACTION sshd',
+    'dd if=disk.img of=$TARGET',
+    'busybox $APPLET',
+    'rm $OPTIONS dir',
+  ])('says in manual mode that `%s` may be dangerous because part of it is only known when it runs', async (command) => {
+    mode = 'manual';
+
+    await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({
+      policyName: 'dangerous-command-ask',
+      result: { kind: 'ask', reason: { unanalyzable_command: true } },
+    });
+  });
+
+  it.each([
+    'init 3',
+    'systemctl --version',
+    'systemctl restart sshd',
+    'dd if=disk.img of=copy.img',
+    'busybox --list',
+    'rm -- -dir',
+    'rm -rf -- /tmp/build',
+  ])('asks for `%s` in manual mode as for any other command', async (command) => {
+    mode = 'manual';
+
+    const evaluation = await evaluate({ toolName: 'Bash', args: { command, timeout: 60 } });
+
+    expect(evaluation?.policyName).not.toBe('dangerous-command-ask');
+    expect(evaluation?.result.kind).toBe('ask');
+  });
+
   it('approves a heredoc command containing a single quote in yolo mode', async () => {
     mode = 'yolo';
 
@@ -478,6 +550,30 @@ describe('AgentPermissionPolicyService chain', () => {
     'git worktree list --porcelain',
     'git --no-pager log -5',
     'cat <<\'EOF\'\nhello\nEOF',
+    'cat <<\'EOF\' > /dev/null\nhello\nEOF',
+    'command cd src',
+    'command cd',
+    'seq 1 10',
+    'seq -w 0 0.5 2',
+    'id root',
+    'groups root',
+    'echo "costs 5$"',
+    'LANG= ls',
+    'sed -n -e \'1,5p\' notes.txt',
+    'sed -n \'1,5p\' -- notes.txt',
+    'sed -n -- \'2p\' notes.txt',
+    'grep -m5 foo notes.txt',
+    'grep -efoo notes.txt',
+    'grep -nm 5 foo notes.txt',
+    'grep -nefoo notes.txt',
+    'grep --exclude-from=ignored.txt foo src',
+    'sort -k2 notes.txt',
+    'uniq -f 1 -s 2 -w 3 notes.txt',
+    'uniq --skip-fields 1 notes.txt',
+    'head -- notes.txt',
+    'base64 -- notes.txt',
+    'git log -- notes.txt',
+    'git blame -- src/main.ts',
   ])('approves safe read-only invocation `%s`', async (command) => {
     await expect(evaluate({
       toolName: 'Bash',
@@ -562,6 +658,27 @@ describe('AgentPermissionPolicyService chain', () => {
     'cat \'\'',
     'pwd \'\'',
     'sed -n \'\' notes.txt',
+    'cat notes\udc00.txt',
+    'cat <<\'EOF\' > out.txt\nhello\nEOF',
+    'LANG+=C ls',
+    'command cd src docs',
+    'command cd -',
+    'command cd ~root',
+    'seq',
+    'seq 1 2 3 4',
+    'seq 1 ten',
+    'id root daemon',
+    'id \'root daemon\'',
+    'hostname new-name',
+    'sed -n -e',
+    'grep -nm',
+    'grep -nm five foo notes.txt',
+    'grep -nX foo notes.txt',
+    'uniq notes.txt out.txt',
+    'uniq -f',
+    'uniq -f one notes.txt',
+    'uniq --skip-fields',
+    'base64 -- -o out.txt notes.txt',
   ])('keeps the existing approval result for `%s`', async (command) => {
     await expect(evaluate({
       toolName: 'Bash',
@@ -638,17 +755,311 @@ describe('AgentPermissionPolicyService chain', () => {
     });
   });
 
-  it('does not load the dangerous command policy for non-interactive hosts', async () => {
-    hostArgs = { ...hostArgs, nonInteractive: true };
-    mode = 'auto';
+  it.each([
+    'cat .env',
+    'cat .env.local',
+    'cat .env.production',
+    'head -n 50 .env',
+    'cat ~/.ssh/id_rsa',
+    'cat ~/.ssh/id_ed25519',
+    'cat ~/.ssh/id_ecdsa',
+    'cat ~/.aws/credentials',
+    'cat .aws/credentials',
+    'cat ~/.gcp/credentials',
+    'cat credentials',
+    'cat ".env"',
+    "cat '.env'",
+    'cat .e"nv"',
+    'cat ./.env',
+    'cat ../.env',
+    'cat /home/test/.ssh/id_rsa',
+    'cat /c/Users/test/.env',
+    'cat /cygdrive/c/Users/test/.ssh/id_rsa',
+    'cat "C:\\Users\\test\\.env"',
+    "cat 'C:\\Users\\test\\.env'",
+    'cat C:\\Users\\test\\.env',
+    'cat C:/Users/test/.env',
+    'type C:\\Users\\test\\.env',
+    'cat .env | grep TOKEN',
+    'echo ok && cat .env',
+    'echo ok; cat .env',
+    'echo $(cat .env)',
+    'diff <(cat .env) <(cat ../.env)',
+    '(cat .env)',
+    '{ cat .env; }',
+    'if [ -f .env ]; then cat .env; fi',
+    'cat < .env',
+    '< .env cat',
+    'cat 2>&1 .env',
+    'echo TOKEN=x > .env',
+    'echo TOKEN=x >> .env',
+    'echo err 2> .env',
+    'echo hi >& .env',
+    'echo hi &> .env',
+    'echo hi &>> .env',
+    'cat <<EOF > .env\nTOKEN=x\nEOF',
+    'while read -r line; do echo "$line"; done < .env',
+    'echo TOKEN=x | tee .env',
+    'echo TOKEN=x | tee -a .env',
+    'sudo cat .env',
+    'sudo -u root cat ~/.ssh/id_rsa',
+    'env FOO=bar cat .env',
+    'cp .env .env.bak',
+    'mv .env .env.old',
+    'rm .env',
+    'chmod 600 ~/.ssh/id_rsa',
+    'touch .env',
+    'ln -s .env .env.link',
+    'source .env',
+    '. ./.env',
+    'sed -i \'s/a/b/\' .env',
+    'sed -f .env input.txt',
+    'grep -f .env foo',
+    'grep --file=.env foo',
+    'grep -e TOKEN .env',
+    'grep -eTOKEN .env',
+    'grep -ne TOKEN .env',
+    'rg --regexp=TOKEN .env',
+    'sed --expression=s/a/b/ .env',
+    'rg --hidden TOKEN .env',
+    "awk '{print $1}' .env",
+    "jq --raw-output '.a' .env",
+    'dd if=.env of=/dev/null',
+    'dd if=/dev/zero of=.env',
+    'docker run --env-file .env image',
+    'docker run --env-file=.env image',
+    'cat --files0-from=.env',
+    'ssh -i ~/.ssh/id_rsa example.test',
+    'find .env -type f',
+    'FOO=$(cat .env) echo ok',
+    'FOO=bar cat .env',
+    'cat .env &',
+    'grep -f.env input.txt',
+    'grep -nf.env input.txt',
+    'sed -f.env input.txt',
+    'awk -f.env input.txt',
+    "cat $'.env'",
+    "cat $'.\\x65nv'",
+    "cat $'~/.ssh/id_rsa'",
+    'find -H .env -type f',
+    'find -L -P .env -type f',
+    'find -O2 .env -type f',
+    'find -D search .env -type f',
+    'reader=cat; "$reader" .env',
+    'reader=cat; $reader ~/.ssh/id_rsa',
+    'cat .env\necho "unterminated',
+    'grep -nf .env input.txt',
+    'sed -nf .env input.txt',
+    'grep -e -- .env',
+    "cat $'.\\145nv'",
+    "cat $'.\\u0065nv'",
+    'find . -maxdepth 0 -fprint .env',
+    'find . -maxdepth 0 -fprintf .env "%p\\n"',
+    'find . -maxdepth 0 -fls .env',
+    'find . -files0-from .env',
+  ])('asks for literal sensitive Bash path `%s` in yolo mode', async (command) => {
+    mode = 'yolo';
 
     await expect(evaluate({
       toolName: 'Bash',
-      args: { command: 'rm -rf /tmp/build', timeout: 60 },
+      args: { command },
+    })).resolves.toMatchObject({
+      policyName: 'sensitive-file-access-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
+  it.each([
+    'cat README.md',
+    'cat package.json',
+    'cat .env.example',
+    'cat .env.sample',
+    'cat .env.template',
+    'cat .ENV.EXAMPLE',
+    'cat ~/.ssh/id_rsa.pub',
+    'cat ~/.ssh/id_ed25519.pub',
+    'cat ~/.ssh/id_ecdsa.pub',
+    'cat id_rsa.pub',
+    'cat "C:\\Users\\test\\.env.example"',
+    'cat "C:\\Users\\test\\.ssh\\id_rsa.pub"',
+    'cat .envrc',
+    'cat credentials.json',
+    'cat environment.py',
+    'cat .env_example',
+    'echo ".env"',
+    'echo "reading .env"',
+    "printf '%s\\n' '.env'",
+    'echo TOKEN=x > .env.example',
+    'echo TOKEN=x | tee .env.sample',
+    'export ENV_FILE=.env',
+    'FOO=.env',
+    "grep '\\.env' README.md",
+    "grep -e '\\.env' README.md",
+    "grep -ne '\\.env' README.md",
+    "grep --regexp='\\.env' README.md",
+    "grep -rn '\\.env' src/",
+    "rg '\\.env' .",
+    "rg --regexp='\\.env' .",
+    "rg --no-ignore '\\.env' .",
+    "rg -g '.env' TOKEN src/",
+    "sed -n '/\\.env/p' README.md",
+    "sed -i 's/\\.env/x/' README.md",
+    "awk '/\\.env/ {print}' README.md",
+    "jq '.env' config.json",
+    'fd -f .env src/',
+    'grep -F .env README.md',
+    'find . -name .env',
+    'find . -name .env -print',
+    'cat <<< ".env"',
+    'cat <<EOF\n.env\nEOF',
+    'FILE=.env; cat "$FILE"',
+    'cat $HOME/.env',
+    'cat *.env',
+    'cat ~/.ssh/id_[r]sa',
+    'sh -c "cat .env"',
+    "bash -c 'cat .env'",
+    'eval "cat .env"',
+    'find . -name .env -exec cat {} +',
+    "printf '.env' | xargs cat",
+    'echo "unterminated',
+  ])('approves Bash command `%s` without a literal sensitive path in yolo mode', async (command) => {
+    mode = 'yolo';
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command },
+    })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
+  });
+
+  it('asks when the Bash parser budget is exhausted before scanning the whole command in yolo mode', async () => {
+    mode = 'yolo';
+    const command = `${':; '.repeat(6000)}cat .env`;
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command },
+    })).resolves.toMatchObject({
+      policyName: 'sensitive-file-access-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
+  it('keeps sensitive Bash paths approved in auto mode and when the guard is disabled', async () => {
+    mode = 'auto';
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'cat .env' },
     })).resolves.toMatchObject({
       policyName: 'auto-mode-approve',
       result: { kind: 'approve' },
     });
+
+    hostArgs = { ...hostArgs, nonInteractive: true };
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'cat ~/.ssh/id_rsa' },
+    })).resolves.toMatchObject({
+      policyName: 'auto-mode-approve',
+      result: { kind: 'approve' },
+    });
+
+    hostArgs = { ...hostArgs, nonInteractive: false };
+    mode = 'yolo';
+    dangerousCommandGuardEnabled = false;
+    for (const command of ['cat .env', 'cat ~/.ssh/id_rsa', 'echo TOKEN=x > .env']) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'yolo-mode-approve',
+        result: { kind: 'approve' },
+      });
+    }
+  });
+
+  it('keeps manual-mode sensitive Bash reads on the existing read-only fallback path', async () => {
+    mode = 'manual';
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'cat .env' },
+    })).resolves.toMatchObject({
+      policyName: 'fallback-ask',
+      result: {
+        kind: 'ask',
+        reason: { read_only_rejection: 'path_check_failed' },
+      },
+    });
+  });
+
+  it('honors explicit allow rules and records no sensitive path in yolo telemetry', async () => {
+    mode = 'yolo';
+    rules.push({ decision: 'allow', scope: 'user', pattern: 'Bash(cat .env.local)' });
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'cat .env.local' },
+    })).resolves.toMatchObject({
+      policyName: 'user-configured-allow',
+      result: { kind: 'approve' },
+    });
+
+    records.length = 0;
+    ix.get(IAgentPermissionGate);
+    await executorEvents.fireBeforeExecute(policyContext({ toolName: 'Bash', args: { command: 'cat .env.production' } }));
+    expect(records).toEqual([{
+      event: 'permission_policy_decision',
+      properties: {
+        turn_id: 0,
+        tool_call_id: 'call_Bash',
+        policy_name: 'sensitive-file-access-ask',
+        tool_name: 'Bash',
+        permission_mode: 'yolo',
+        decision: 'ask',
+      },
+    }]);
+    expect(JSON.stringify(records)).not.toContain('.env');
+  });
+
+  it('keeps dangerous command detection for manual re-evaluation on non-interactive hosts', async () => {
+    hostArgs = { ...hostArgs, nonInteractive: true };
+    mode = 'yolo';
+    autoReviewEnabled = true;
+    const context = policyContext({ toolName: 'Bash', args: { command: 'rm -rf build', timeout: 60 } });
+    const evaluation = await service().evaluate(context);
+    expect(evaluation).toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve', unconditional: true },
+    });
+    await expect(evaluate({ toolName: 'Bash', args: { command: 'rm -rf build', timeout: 60 } }, { mode: 'manual' })).resolves.toMatchObject({
+      policyName: 'dangerous-command-ask',
+      result: { kind: 'ask', reviewable: 'always' },
+    });
+    if (evaluation === undefined) throw new Error('expected evaluation');
+
+    const review = vi.fn<IAutoReviewService['review']>(async () => ({ decision: 'failed', kind: 'unavailable', failureReason: 'deadline', reason: 'timeout' }));
+    const reviewer = createAutoReviewReviewer(ix.get(IFlagService), ix.get(IAgentPermissionModeService), service(), { review });
+    expect(await reviewer(context, evaluation)).toBeUndefined();
+    expect(review).toHaveBeenCalledWith(expect.anything(), 'dangerous-command-ask');
+  });
+
+  it('reads the current permission mode at each policy step unless overridden', async () => {
+    mode = 'yolo';
+    const spy = vi.spyOn(SensitiveFileAccessAskPermissionPolicyService.prototype, 'evaluate').mockImplementationOnce(() => {
+      mode = 'manual';
+      return undefined;
+    });
+    try {
+      const input = { toolName: 'Write', args: { path: 'notes.txt', content: 'x' } };
+      await expect(evaluate(input)).resolves.toMatchObject({ policyName: 'fallback-ask', result: { kind: 'ask' } });
+      mode = 'yolo';
+      await expect(evaluate(input, { mode: 'yolo' })).resolves.toMatchObject({ policyName: 'yolo-mode-approve', result: { kind: 'approve' } });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('does not load the built-in guard policies when disabled by config', async () => {
@@ -689,8 +1100,68 @@ describe('AgentPermissionPolicyService chain', () => {
     });
   });
 
-  it('does not let session approval history exempt dangerous commands', async () => {
-    sessionApprovalRulePatterns.push('Bash(shutdown -h now)');
+  it('keeps managed ask rules in human approval instead of delegating them to auto review', async () => {
+    autoReviewEnabled = true;
+    managedRules = [{ decision: 'ask', scope: 'managed', pattern: 'Bash(git push *)' }];
+    const review = vi.fn<IAutoReviewService['review']>(async () => ({ decision: 'allow', risk: 'low' }));
+    const gate = ix.get(IAgentPermissionGate);
+    disposables.add(gate.registerReviewer(
+      createAutoReviewReviewer(
+        ix.get(IFlagService),
+        ix.get(IAgentPermissionModeService),
+        ix.get(IAgentPermissionPolicyService),
+        { review },
+      ),
+    ));
+
+    for (const nextMode of ['yolo', 'auto'] as const) {
+      mode = nextMode;
+      await executorEvents.fireBeforeExecute(policyContext({
+        toolName: 'Bash',
+        args: { command: 'git push origin main', timeout: 60 },
+      }));
+    }
+
+    expect(review).not.toHaveBeenCalled();
+    expect(requestToolApproval).toHaveBeenCalledTimes(2);
+    expect(requestToolApproval).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: 'ask' }),
+      'managed-rule',
+    );
+  });
+
+  it.each([
+    ['cat secrets/.env', 'user-configured-deny'],
+    ['cat secrets/key', 'managed-rule'],
+    ['cat secrets/.cache', 'managed-rule'],
+  ])('does not let a managed ask rule soften what the user denies: %s', async (command, policyName) => {
+    managedRules = [{ decision: 'ask', scope: 'managed', pattern: 'Bash(cat secrets/*)' }];
+    rules.push({ decision: 'deny', scope: 'user', pattern: 'Bash(cat secrets/.env)' }, { decision: 'deny', scope: 'user', pattern: 'Bash(cat secrets/key)' });
+    await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({ policyName });
+  });
+
+  it('keeps sensitive-file prompts off by default when sensitive_file_guard is unset', async () => {
+    sensitiveFileGuardEnabled = undefined;
+    mode = 'yolo';
+
+    for (const command of ['cat .env', 'cat ~/.ssh/id_rsa', 'echo TOKEN=x > .env']) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'yolo-mode-approve',
+        result: { kind: 'approve' },
+      });
+    }
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.env' },
+    })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
 
     await expect(evaluate({
       toolName: 'Bash',
@@ -699,6 +1170,83 @@ describe('AgentPermissionPolicyService chain', () => {
       policyName: 'dangerous-command-ask',
       result: { kind: 'ask' },
     });
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.git/config' },
+    })).resolves.toMatchObject({
+      policyName: 'git-control-path-access-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
+  it('disables only the sensitive-file guard when sensitive_file_guard is false', async () => {
+    sensitiveFileGuardEnabled = false;
+    mode = 'yolo';
+
+    for (const command of ['cat .env', 'cat ~/.ssh/id_rsa', 'echo TOKEN=x > .env']) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'yolo-mode-approve',
+        result: { kind: 'approve' },
+      });
+    }
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.env' },
+    })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'shutdown -h now', timeout: 60 },
+    })).resolves.toMatchObject({
+      policyName: 'dangerous-command-ask',
+      result: { kind: 'ask' },
+    });
+
+    await expect(evaluate({
+      toolName: 'Read',
+      args: { path: '/workspace/.git/config' },
+    })).resolves.toMatchObject({
+      policyName: 'git-control-path-access-ask',
+      result: { kind: 'ask' },
+    });
+  });
+
+  it('lets dangerous_command_guard = false override sensitive_file_guard = true', async () => {
+    dangerousCommandGuardEnabled = false;
+    sensitiveFileGuardEnabled = true;
+    mode = 'yolo';
+
+    await expect(evaluate({
+      toolName: 'Bash',
+      args: { command: 'cat .env' },
+    })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
+  });
+
+  it('lets allow rules and exact session approvals bypass dangerous command guards in manual mode', async () => {
+    rules.push({ decision: 'allow', scope: 'user', pattern: 'Bash(rm *)' });
+    sessionApprovalRulePatterns.push('Bash(shutdown -h now)');
+
+    for (const [command, policyName, kind] of [
+      ['rm -rf build', 'user-configured-allow', 'approve'],
+      ['shutdown -h now', 'session-approval-history', 'approve'],
+      ['shutdown -r now', 'dangerous-command-ask', 'ask'],
+    ] as const) {
+      await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({
+        policyName,
+        result: { kind },
+      });
+    }
   });
 
   it('keeps deny rules above dangerous command ask', async () => {
@@ -717,6 +1265,35 @@ describe('AgentPermissionPolicyService chain', () => {
     });
   });
 
+  it('evaluates what Always Ask would decide when asked for manual mode', async () => {
+    mode = 'auto';
+    autoReviewEnabled = true;
+    rules.push({ decision: 'allow', scope: 'user', pattern: 'Bash(rm build/*)' });
+    const bash = (command: string): PolicyContextInput => ({ toolName: 'Bash', args: { command, timeout: 60 } });
+
+    await expect(evaluate(bash('curl -X POST https://example.test'))).resolves.toMatchObject({
+      policyName: 'auto-mode-approve',
+      result: { kind: 'approve' },
+    });
+    for (const [input, policyName, kind] of [
+      [bash('curl -X POST https://example.test'), 'fallback-ask', 'ask'],
+      [{ toolName: 'SetTodoList', args: {} }, 'default-tool-approve', 'approve'],
+      [bash('rm build/out'), 'user-configured-allow', 'approve'],
+    ] satisfies Array<[PolicyContextInput, string, string]>) {
+      await expect(evaluate(input, { mode: 'manual' })).resolves.toMatchObject({ policyName, result: { kind } });
+    }
+
+    rules.push({ decision: 'allow', scope: 'user', pattern: 'Bash(rm *)' });
+    await expect(evaluate(bash('rm -rf build'))).resolves.toMatchObject({
+      policyName: 'auto-mode-approve',
+      result: { kind: 'approve' },
+    });
+    await expect(evaluate(bash('rm -rf build'), { mode: 'manual' })).resolves.toMatchObject({
+      policyName: 'user-configured-allow',
+      result: { kind: 'approve' },
+    });
+  });
+
   it.each(['AgentSwarm', 'ExitPlanMode', 'CreateGoal'] as const)(
     'approves %s through the default tool allowlist in manual mode',
     async (toolName) => {
@@ -727,22 +1304,23 @@ describe('AgentPermissionPolicyService chain', () => {
     },
   );
 
-  it('tracks command families and executable names without command arguments', async () => {
-    const gate = ix.get(IAgentPermissionGate);
+  it('tracks command families and read-only rejection reasons without executable names or arguments', async () => {
+    ix.get(IAgentPermissionGate);
     const cases = [
       ['cat notes.txt', 'bash-read-only-approve', 'approve', { command_family: 'cat' }],
       ['git stash list', 'bash-read-only-approve', 'approve', { command_family: 'git.stash.list' }],
       ['cat notes.txt | head -n 5', 'bash-read-only-approve', 'approve', { command_family: 'multiple', command_count: 2 }],
-      ['/usr/bin/wget --directory-prefix=/tmp/private https://example.com/file', 'fallback-ask', 'ask', { executable_name: 'wget', read_only_rejection: 'unsupported_command' }],
-      ['tail -f private.log', 'fallback-ask', 'ask', { executable_name: 'tail', read_only_rejection: 'unsafe_arguments' }],
-      ['cat .env', 'fallback-ask', 'ask', { executable_name: 'cat', read_only_rejection: 'path_check_failed' }],
-      ['cat $HOME/private.txt', 'fallback-ask', 'ask', { executable_name: 'cat', read_only_rejection: 'unsafe_arguments' }],
-      ['cat notes.txt > private.txt', 'fallback-ask', 'ask', { executable_name: 'cat', read_only_rejection: 'unsupported_structure' }],
+      ['/usr/bin/wget --directory-prefix=/tmp/private https://example.com/file', 'fallback-ask', 'ask', { read_only_rejection: 'unsupported_command' }],
+      ['./deploy-private-service.sh', 'fallback-ask', 'ask', { read_only_rejection: 'unsupported_command' }],
+      ['tail -f private.log', 'fallback-ask', 'ask', { read_only_rejection: 'unsafe_arguments' }],
+      ['cat .env', 'fallback-ask', 'ask', { read_only_rejection: 'path_check_failed' }],
+      ['cat $HOME/private.txt', 'fallback-ask', 'ask', { read_only_rejection: 'unsafe_arguments' }],
+      ['cat notes.txt > private.txt', 'fallback-ask', 'ask', { read_only_rejection: 'unsupported_structure' }],
       ['cat private.txt\u202e', 'fallback-ask', 'ask', { read_only_rejection: 'parse_failed' }],
     ] as const;
     for (const [command, policyName, decision, extra] of cases) {
       records.length = 0;
-      await gate.authorize(policyContext({ toolName: 'Bash', args: { command } }));
+      await executorEvents.fireBeforeExecute(policyContext({ toolName: 'Bash', args: { command } }));
       expect(records).toEqual([{
         event: 'permission_policy_decision',
         properties: {
@@ -756,6 +1334,91 @@ describe('AgentPermissionPolicyService chain', () => {
         },
       }]);
       expect(JSON.stringify(records)).not.toContain('private');
+    }
+  });
+
+  const askRm: PermissionRule = { decision: 'ask', scope: 'user', pattern: 'Bash(rm *)' };
+
+  it.each([
+    ['yolo', false, [askRm], [], 'rm -rf build', 0, 1, 'ask rule'],
+    ['yolo', true, [askRm], [], 'rm -rf build', 0, 1, 'ask rule'],
+    ['yolo', false, [{ decision: 'allow', scope: 'project', pattern: 'Bash(sudo *)' }, { decision: 'ask', scope: 'user', pattern: 'Bash(sudo *)' }], [], 'sudo rm -rf dir', 0, 1, 'user ask and project allow'],
+    ['yolo', false, [{ decision: 'allow', scope: 'user', pattern: 'Bash(rm *)' }], [], 'rm -rf build', 0, 0, 'user allow'],
+    ['yolo', false, [askRm], ['Bash(rm -rf build)'], 'rm -rf build', 0, 0, 'matching session approval'],
+    ['yolo', false, [askRm], ['Bash(rm -rf build)'], 'rm -rf dist', 0, 1, 'different command than the session approval'],
+    ['auto', false, [askRm], [], 'rm -rf build', 1, 0, 'ask rule'],
+    ['yolo', false, [], [], 'rm -rf build', 1, 0, 'no explicit rule'],
+  ] satisfies Array<[PermissionMode, boolean, PermissionRule[], string[], string, number, number, string]>)(
+    'applies explicit rules before dangerous command review ($0 nonInteractive=$1, $7)',
+    async (nextMode, nonInteractive, configuredRules, sessionApprovals, command, expectedReviews, expectedHumanAsks, _label) => {
+      autoReviewEnabled = true;
+      mode = nextMode;
+      hostArgs = { ...hostArgs, nonInteractive };
+      rules = [...configuredRules];
+      sessionApprovalRulePatterns = [...sessionApprovals];
+      const review = vi.fn<IAutoReviewService['review']>(async () => ({ decision: 'allow', risk: 'low' }));
+      const gate = ix.get(IAgentPermissionGate);
+      disposables.add(gate.registerReviewer(
+        createAutoReviewReviewer(ix.get(IFlagService), ix.get(IAgentPermissionModeService), service(), { review }),
+      ));
+
+      await executorEvents.fireBeforeExecute(policyContext({ toolName: 'Bash', args: { command, timeout: 60 } }));
+
+      expect(review).toHaveBeenCalledTimes(expectedReviews);
+      expect(requestToolApproval).toHaveBeenCalledTimes(expectedHumanAsks);
+    },
+  );
+
+  it('passes bash-read-only fallback reasons explicitly while preserving context, args, and execution identity', async () => {
+    const args = { command: '/usr/bin/wget --directory-prefix=/tmp/private https://example.com/file' };
+    const context = policyContext({ toolName: 'Bash', args });
+    const seenContexts: PermissionPolicyContext[] = [];
+    let passedFallbackReason: PermissionDecisionReason | undefined;
+    const originalReadOnly = BashReadOnlyApprovePermissionPolicyService.prototype.evaluate;
+    const readOnlySpy = vi.spyOn(BashReadOnlyApprovePermissionPolicyService.prototype, 'evaluate')
+      .mockImplementation(
+        async function (this: BashReadOnlyApprovePermissionPolicyService, ctx, state) {
+          seenContexts.push(ctx);
+          const decision = await originalReadOnly.call(this, ctx, state);
+          expect(decision).toEqual({
+            kind: 'pass',
+            fallbackReason: { read_only_rejection: 'unsupported_command' },
+          });
+          passedFallbackReason = decision?.kind === 'pass' ? decision.fallbackReason : undefined;
+          return decision;
+        },
+      );
+    const originalFallback = FallbackAskPermissionPolicyService.prototype.evaluate;
+    const fallbackSpy = vi.spyOn(FallbackAskPermissionPolicyService.prototype, 'evaluate')
+      .mockImplementation(
+        function (this: FallbackAskPermissionPolicyService, ctx, state) {
+          seenContexts.push(ctx);
+          expect(state?.fallbackReason).toBe(passedFallbackReason);
+          return originalFallback.call(this, ctx, state);
+        },
+      );
+    try {
+      const requestToolApproval = vi.fn<IAgentToolApprovalService['requestToolApproval']>(
+        async () => undefined,
+      );
+      ix.stub(IAgentToolApprovalService, { requestToolApproval });
+      ix.get(IAgentPermissionGate);
+
+      await executorEvents.fireBeforeExecute(context);
+
+      expect(seenContexts).toHaveLength(2);
+      expect(seenContexts[0]).toBe(seenContexts[1]);
+      expect(seenContexts[0]?.args).toBe(args);
+      expect(seenContexts[0]?.execution).toBe(context.execution);
+      expect(requestToolApproval).toHaveBeenCalledTimes(1);
+      const [approvalContext, askResult] = requestToolApproval.mock.calls[0]!;
+      expect(approvalContext).toBe(seenContexts[0]);
+      expect(approvalContext.args).toBe(args);
+      expect(approvalContext.execution).toBe(context.execution);
+      expect(askResult.kind === 'ask' && askResult.reason).toBe(passedFallbackReason);
+    } finally {
+      readOnlySpy.mockRestore();
+      fallbackSpy.mockRestore();
     }
   });
 });
@@ -784,13 +1447,17 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
     ix = createServices(disposables, {
       additionalServices: (reg) => {
         reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => mode));
+        reg.defineInstance(IFlagService, stubFlag());
         reg.definePartialInstance(IBootstrapService, {
           args: { requestHeaders: {}, nonInteractive: false },
         });
         reg.definePartialInstance(IConfigService, {
           get: ((section: string) =>
-            section === PERMISSION_SECTION && !dangerousCommandGuardEnabled
-              ? { dangerousCommandGuard: false }
+            section === PERMISSION_SECTION
+              ? {
+                  ...(!dangerousCommandGuardEnabled ? { dangerousCommandGuard: false } : {}),
+                  sensitiveFileGuard: true,
+                }
               : undefined) as IConfigService['get'],
           onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
         });
@@ -969,6 +1636,24 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
     'diff --to-file=.env /dev/null',
     'cat --files0-from=.env',
     'cat .e"nv"',
+    'cat -- .env',
+    'command cat .env',
+    'command cd .git',
+    'cat <<\'EOF\' > /dev/null .env\nhello\nEOF',
+    'grep -m5 secret .env',
+    'grep -f.env notes.txt',
+    'grep -nf .env notes.txt',
+    'grep -nf.env notes.txt',
+    'grep --exclude-from .env foo notes.txt',
+    'rg -nf .env src',
+    'sort -k2 .env',
+    'uniq -f 1 .env',
+    'sed -n -e \'1,5p\' .env',
+    'sed -n \'1,5p\' -- .env',
+    'sed -n -- \'1,5p\' .env',
+    'base64 -- .env',
+    'git log -- .env',
+    'git blame -- .env',
   ])('does not approve expanded or option-embedded sensitive reads: %s', async (command) => {
     await expect(evaluate({
       toolName: 'Bash',
@@ -1218,6 +1903,7 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
   let ix: TestInstantiationService;
   let shellPathBridge: ShellPathBridge | undefined;
   let workspace: ReturnType<typeof workspaceStub>;
+  let mode: PermissionMode;
 
   const winWorkDir = 'C:\\workspace';
   const winHomeDir = 'C:\\Users\\test';
@@ -1292,15 +1978,17 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
       },
     );
     const fs = makeWindowsFs();
+    mode = 'manual';
     workspace = workspaceStub(winWorkDir);
     ix = createServices(disposables, {
       additionalServices: (reg) => {
-        reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => 'manual'));
+        reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => mode));
         reg.definePartialInstance(IBootstrapService, {
           args: { requestHeaders: {}, nonInteractive: false },
         });
         reg.definePartialInstance(IConfigService, {
-          get: (() => undefined) as IConfigService['get'],
+          get: ((section: string) =>
+            section === PERMISSION_SECTION ? { sensitiveFileGuard: true } : undefined) as IConfigService['get'],
           onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
         });
         reg.defineInstance(
@@ -1396,6 +2084,43 @@ describe('AgentPermissionPolicyService with Windows Git Bash paths', () => {
       toolName: 'Bash',
       args: { command: 'cat /c/workspace/.env' },
     })).resolves.toMatchObject({ policyName: 'fallback-ask', result: { kind: 'ask' } });
+  });
+
+  it('asks for literal Windows and Git Bash sensitive paths in yolo mode', async () => {
+    mode = 'yolo';
+
+    for (const command of [
+      'cat /c/workspace/.env',
+      'cat /c/Users/test/.ssh/id_rsa',
+      'cat /cygdrive/c/Users/test/.aws/credentials',
+      'cat "C:\\Users\\test\\.env"',
+      "cat '~/.ssh/id_ed25519'",
+      'cat C:/workspace/.env',
+      'echo TOKEN=x > .env',
+    ]) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'sensitive-file-access-ask',
+        result: { kind: 'ask' },
+      });
+    }
+
+    for (const command of [
+      'cat /c/workspace/.env.example',
+      'cat /c/Users/test/.ssh/id_rsa.pub',
+      'cat "C:\\workspace\\.env.template"',
+      'cat /c/workspace/notes.txt',
+    ]) {
+      await expect(evaluate({
+        toolName: 'Bash',
+        args: { command },
+      })).resolves.toMatchObject({
+        policyName: 'yolo-mode-approve',
+        result: { kind: 'approve' },
+      });
+    }
   });
 
   it('fails closed when a Windows POSIX path cannot be bridged', async () => {
@@ -1505,14 +2230,14 @@ interface PolicyContextInput {
   readonly accesses?: ToolAccessList;
 }
 
-function policyContext(input: PolicyContextInput): ResolvedToolExecutionHookContext {
+function policyContext(input: PolicyContextInput): PermissionPolicyContext {
   const toolCall = toolCallFor(input.id ?? `call_${input.toolName}`, input.toolName, input.args);
   const subject = ruleSubject(input.toolName, input.args);
   return {
+    origin: 'loop',
     turnId: 0,
     signal,
     toolCall,
-    toolCalls: [toolCall],
     args: input.args,
     execution: {
       description: description(input.toolName),
@@ -1523,8 +2248,7 @@ function policyContext(input: PolicyContextInput): ResolvedToolExecutionHookCont
       matchesRule:
         subject === undefined
           ? undefined
-          : (ruleArgs) => matchesRuleSubject(input.toolName, ruleArgs, subject),
-      execute: async () => ({ output: '' }),
+          : (ruleArgs, decision) => matchesRuleSubject(input.toolName, ruleArgs, subject, decision),
     },
   };
 }
@@ -1555,15 +2279,15 @@ function ruleSubject(toolName: string, args: Record<string, unknown>): string | 
   }
 }
 
-function matchesRuleSubject(toolName: string, ruleArgs: string, subject: string): boolean {
+function matchesRuleSubject(toolName: string, ruleArgs: string, subject: string, decision?: PermissionRule['decision']): boolean {
   switch (toolName) {
     case 'Read':
     case 'ReadMediaFile':
     case 'Write':
     case 'Edit':
-      return matchesPathRuleSubject(ruleArgs, subject, { cwd: '/workspace', pathClass: 'posix' });
+      return matchesPathRuleSubject(ruleArgs, subject, { cwd: '/workspace', pathClass: 'posix' }, decision);
     default:
-      return matchesGlobRuleSubject(ruleArgs, subject);
+      return matchesGlobRuleSubject(ruleArgs, subject, decision);
   }
 }
 

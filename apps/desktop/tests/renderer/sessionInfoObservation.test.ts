@@ -1,18 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import type { AppSession, GitStatusBatchResult } from '@moonshot-ai/app-core/api';
-import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
-import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
-import { resetKimiClientDeps, setKimiClientDeps } from '../../../../packages/app-client/src/client/deps';
-import { sessionInfoStore } from '../../../../packages/app-client/src/stores/sessionInfo';
-import { sessionsStore } from '../../../../packages/app-client/src/stores/sessions';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import type { AppSession, GitStatusBatchResult } from '../../src/renderer/core/api';
+import { initClientApi, resetClientApi } from '../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';
+import { resetKimiClientDeps, setKimiClientDeps } from '../../src/renderer/client/client/deps';
+import { sessionInfoStore } from '../../src/renderer/client/stores/sessionInfo';
+import { sessionsStore } from '../../src/renderer/client/stores/sessions';
 
-vi.mock('@moonshot-ai/app-client/stores', async () => {
-  const { sessionInfoStore } = await import('../../../../packages/app-client/src/stores/sessionInfo');
-  const { sessionsStore } = await import('../../../../packages/app-client/src/stores/sessions');
-  const { workspacesStore } = await import('../../../../packages/app-client/src/stores/workspaces');
+vi.mock('../../src/renderer/client/stores', async () => {
+  const { sessionInfoStore } = await import('../../src/renderer/client/stores/sessionInfo');
+  const { sessionsStore } = await import('../../src/renderer/client/stores/sessions');
+  const { workspacesStore } = await import('../../src/renderer/client/stores/workspaces');
   return { sessionInfoStore, sessionsStore, workspacesStore };
 });
 

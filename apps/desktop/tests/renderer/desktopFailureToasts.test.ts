@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import type { DesktopFailureKind } from '../../src/shared/failure-feedback';
 import { desktopFailureNotice, observeDesktopFailureToasts } from '../../src/renderer/lib/desktopFailureToasts';
 

@@ -26,6 +26,7 @@ export function registerWsV1(core: Scope, opts: RegisterWsV1Options): WebSocketS
   wss.on('connection', (socket, req) => {
     const conn = new WsConnectionV1({
       socket,
+      core,
       broadcaster,
       taskSource,
       connectionRegistry: registry,

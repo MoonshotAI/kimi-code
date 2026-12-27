@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { say } from '@moonshot-ai/testkit/model';
 import { describe, expect, it } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -13,9 +14,12 @@ import type { WireRecord } from '#/wire/record';
 import {
   InMemoryWireRecordPersistence,
   openTestAgent,
+  useTestkitModel,
   type TestAgentContext,
   type TestAgentOptions,
 } from '../../harness';
+
+const model = useTestkitModel();
 
 async function bootCronContext(options: TestAgentOptions = {}): Promise<TestAgentContext> {
   const ctx = await openTestAgent(options);
@@ -72,6 +76,50 @@ describe('session cron wire persistence', () => {
       });
     } finally {
       await second.dispose();
+    }
+  });
+
+  it('runs an hourly prompt once per hour, however often it checks and after the session is reopened', async () => {
+    const clockDir = mkdtempSync(join(tmpdir(), 'kimi-cron-once-'));
+    const clockFile = join(clockDir, 'clock.txt');
+    const setTime = (hour: number, minute: number): void => {
+      writeFileSync(clockFile, String(Date.UTC(2030, 0, 1, hour, minute)));
+    };
+    const open = async (persistence: InMemoryWireRecordPersistence): Promise<TestAgentContext> => {
+      const ctx = await openTestAgent({ persistence, model: model() });
+      ctx.kimiConfig = {
+        ...ctx.kimiConfig,
+        cron: { debug: false, noJitter: true, noStale: false, disabled: false, manualTick: true, clock: `file:${clockFile}` },
+      };
+      await ctx.restorePersisted();
+      return ctx;
+    };
+    const check = async (ctx: TestAgentContext): Promise<number> => {
+      await ctx.get(IAgentCronService).tick();
+      await ctx.get(IAgentLoopService).settled();
+      return model().requests('main').length;
+    };
+    model().script(say('Looked at eleven.'), say('Looked at twelve.'));
+    const persistence = new InMemoryWireRecordPersistence();
+    let ctx: TestAgentContext | undefined;
+    try {
+      setTime(10, 5);
+      ctx = await open(persistence);
+      ctx.get(IAgentCronService).addTask({ cron: '0 * * * *', prompt: 'Look at the build.', recurring: true });
+      expect(await check(ctx)).toBe(0);
+      setTime(11, 30);
+      expect(await check(ctx)).toBe(1);
+      expect(await check(ctx)).toBe(1);
+      await ctx.dispatcher.flush();
+      await ctx.dispose();
+
+      ctx = await open(new InMemoryWireRecordPersistence(persistence.records));
+      expect(await check(ctx)).toBe(1);
+      setTime(12, 30);
+      expect(await check(ctx)).toBe(2);
+    } finally {
+      await ctx?.dispose();
+      rmSync(clockDir, { recursive: true, force: true });
     }
   });
 

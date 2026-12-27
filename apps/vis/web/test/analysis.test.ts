@@ -13,6 +13,20 @@ function loop(event: Record<string, unknown>, time?: number): WireEntry {
 }
 
 describe('analyzeWire', () => {
+  it('keeps the outcome of the previous turn when a blocked turn without a prompt record ends', () => {
+    line = 0;
+    const entries: WireEntry[] = [
+      e({ type: 'turn.prompt', turnId: 0, input: [{ type: 'text', text: 'hello' }], origin: { kind: 'user' } }, 1000),
+      e({ type: 'turn.ended', turnId: 0, reason: 'completed' }, 1100),
+      e({ type: 'turn.ended', turnId: 1, reason: 'blocked', promptIds: ['p2'] }, 1200),
+    ];
+
+    const a = analyzeWire(entries);
+
+    expect(a.turns).toHaveLength(1);
+    expect(a.turns[0]).toMatchObject({ turnId: 0, outcome: 'completed', endLineNo: 2 });
+  });
+
   it('folds a session into turns/steps/tools with derived metrics', () => {
     line = 0;
     const entries: WireEntry[] = [

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import { createI18n } from 'vue-i18n';
-import browser from '../../../../packages/app-i18n/src/locales/en/browser';
+import browser from '../../src/renderer/i18n/locales/en/browser';
 import type { BrowserDataSnapshot, BrowserPreferences, BrowserPreferencesPatch } from '../../src/shared/browser-data';
 import type { BrowserUserAgentSavedPreset } from '../../src/shared/browser-user-agent';
 
@@ -22,8 +22,8 @@ vi.mock('../../src/renderer/lib/nativeBrowser', () => ({
 
 vi.mock('../../src/renderer/lib/track', () => ({ track: mocks.track }));
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@moonshot-ai/app-core/lib')>(),
+vi.mock('../../src/renderer/core/lib', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/renderer/core/lib')>(),
   copyTextToClipboard: mocks.copy,
 }));
 

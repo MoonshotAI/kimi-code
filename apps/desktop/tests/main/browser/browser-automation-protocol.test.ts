@@ -115,7 +115,14 @@ it.each([
 describe('model-facing operation contracts', () => {
   const validate = new AjvJsonSchemaValidator().getValidator(JSON.parse(JSON.stringify(BROWSER_RUN_INPUT_SCHEMA)));
 
-  it.each(validRequests)('accepts the runtime request for $operation', request => {
+  const runtimeCases = validRequests.map(request => {
+    const { operation } = request;
+    if (operation === 'tab.set_device_mode') return { request, label: `${operation} ${request.device.enabled ? 'enabled' : 'disabled'}` };
+    if (operation === 'browser.create_tab') return { request, label: `${operation} by ${request.url ? 'URL' : 'query'}` };
+    if (operation === 'page.dialog.respond') return { request, label: `${operation} ${request.accept ? 'accept' : 'dismiss'}` };
+    return { request, label: operation };
+  });
+  it.each(runtimeCases)('accepts the runtime request for $label', ({ request }) => {
     expect(validate(request).valid).toBe(true);
     for (const field of BROWSER_OPERATION_PARAMETERS[request.operation].required) {
       const missing: Record<string, unknown> = { ...request };
@@ -128,12 +135,12 @@ describe('model-facing operation contracts', () => {
   });
 
   it.each([
-    { ...base, operation: 'page.element.fill', tabId: 'tab-1', snapshotId: 's-1', ref: 'e-1', value: 'hello' },
-    { ...base, operation: 'page.visual.scroll', tabId: 'tab-1', snapshotId: 's-1', deltaY: 500 },
-    { ...base, operation: 'page.element.type_text', tabId: 'tab-1', text: 'hello' },
-    { ...base, operation: 'page.element.select_option', tabId: 'tab-1', snapshotId: 's-1', ref: 'e-1' },
-    { ...base, operation: 'page.element.select_option', tabId: 'tab-1', snapshotId: 's-1', ref: 'e-1', value: 'a', label: 'A' },
-  ])('rejects incomplete or ambiguous $operation calls in both layers', request => {
+    { variant: 'value instead of text', request: { ...base, operation: 'page.element.fill', tabId: 'tab-1', snapshotId: 's-1', ref: 'e-1', value: 'hello' } },
+    { variant: 'missing coordinates', request: { ...base, operation: 'page.visual.scroll', tabId: 'tab-1', snapshotId: 's-1', deltaY: 500 } },
+    { variant: 'missing element', request: { ...base, operation: 'page.element.type_text', tabId: 'tab-1', text: 'hello' } },
+    { variant: 'missing selector', request: { ...base, operation: 'page.element.select_option', tabId: 'tab-1', snapshotId: 's-1', ref: 'e-1' } },
+    { variant: 'both value and label', request: { ...base, operation: 'page.element.select_option', tabId: 'tab-1', snapshotId: 's-1', ref: 'e-1', value: 'a', label: 'A' } },
+  ])('rejects $request.operation with $variant in both layers', ({ request }) => {
     expect(validate(request).valid).toBe(false);
     expect(asBrowserRunRequest(request)).toBeNull();
   });
