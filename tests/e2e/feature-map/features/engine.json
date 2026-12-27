@@ -80,6 +80,6 @@
     {"id": "X08", "feature": "开启 Tower 多 agent 工作与评审流程", "surfaces": ["tui", "desktop", "web", "kap"], "risk": "P2", "sources": ["flag:tower"], "tests": ["packages/agent-core-v2/test/features/tower/towerFeature.test.ts"], "flag": "tower"},
     {"id": "X09", "feature": "开启全屏模式的新渲染引擎", "surfaces": ["tui"], "risk": "P2", "sources": ["flag:tui_dom"], "tests": ["packages/agent-core-v2/test/features/tuiDom/flag.test.ts", "apps/kimi-code/test/tui/create-interactive-tui.test.ts"], "flag": "tui_dom"},
     {"id": "X10", "feature": "开启由独立模型自动审核 Bash 和 MCP 工具调用", "surfaces": ["tui", "desktop", "web", "cli", "kap"], "risk": "P1", "sources": ["flag:auto_review"], "tests": ["packages/agent-core-v2/test/features/autoReview/autoReview.test.ts"], "flag": "auto_review"},
-    {"id": "X11", "feature": "开启沙盒 UI 插件扩展、动态工具与运行时 hook", "surfaces": ["desktop", "web", "kap"], "risk": "P2", "sources": ["flag:ui_plugins"], "tests": ["packages/agent-core-v2/test/features/plugin/app/uiPlugins.test.ts", "packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"}
+    {"id": "X11", "feature": "开启沙盒 UI 插件扩展、动态工具与运行时 hook", "surfaces": ["desktop", "web", "kap"], "risk": "P2", "sources": ["flag:ui_plugins", "verb:expectUiExtensions", "verb:openPluginPage", "verb:pressInPluginPage", "verb:expectInPluginPage", "verb:expectPluginPages"], "tests": ["packages/agent-core-v2/test/features/plugin/app/uiPlugins.test.ts", "packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"}
   ]
 }

@@ -391,6 +391,32 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
     expect(locations()).toEqual([undefined, [{ path: '/elsewhere/b.txt' }], undefined, undefined, undefined]);
   });
 
+  it('locates a read at the line it starts from, when the call says so', () => {
+    const calls: Array<[string, string]> = [
+      ['Read', '{"path":"/work/a.txt","line_offset":120}'],
+      ['Read', '{"path":"/work/a.txt","line_offset":-50}'],
+      ['Read', '{"path":"/work/a.txt"}'],
+      ['Write', '{"path":"/work/a.txt","content":"x","line_offset":120}'],
+    ];
+    const messages: ContextMessage[] = [
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: calls.map(([name, args], i) => ({ type: 'function', id: `c${i}`, name, arguments: args })),
+      },
+    ];
+    expect(
+      projectHistoryToSessionUpdates(SESSION_ID, messages)
+        .filter((u) => u.update.sessionUpdate === 'tool_call')
+        .map((u) => (u.update as { locations?: unknown }).locations),
+    ).toEqual([
+      [{ path: '/work/a.txt', line: 120 }],
+      [{ path: '/work/a.txt' }],
+      [{ path: '/work/a.txt' }],
+      [{ path: '/work/a.txt' }],
+    ]);
+  });
+
   it.each([
     ['D:/work/app', 'D:\\work\\app'],
     ['//server/share/app', '\\\\server\\share\\app'],

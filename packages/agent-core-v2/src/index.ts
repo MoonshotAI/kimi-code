@@ -674,6 +674,7 @@ export * from '#/features/interruptionReminder/interruptionReminderOps';
 export * from '#/features/mcp/agent/mcp';
 export * from '#/features/mcp/agent/mcpService';
 export * from '#/features/mcp/agent/mcpDiscoveryOps';
+export { McpServerStatus as McpServerStatusChanged } from '#/features/mcp/agent/mcpEvents';
 export * from '#/features/mcp/agent/mcpFailureOps';
 export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';

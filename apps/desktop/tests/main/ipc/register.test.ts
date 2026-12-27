@@ -304,6 +304,7 @@ vi.mock('../../../src/main/system/open-in', () => ({
   listAvailableOpenInApps: mocks.listAvailableOpenInApps,
   openInApp: mocks.openInApp,
   openRemoteInApp: mocks.openRemoteInApp,
+  pathOrAliasExists: () => false,
 }));
 vi.mock('../../../src/main/release/updater', () => ({
   getUpdateAutoDownload: vi.fn(() => false),

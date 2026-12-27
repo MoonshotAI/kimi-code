@@ -82,6 +82,8 @@ arguments:
 
 位置参数支持单双引号包裹：在 `/skill:commit "fix login" patch` 中，`$0` 展开为 `fix login`。若正文不含任何参数占位符，调用时附带的文本会以 `\n\nARGUMENTS: <文本>` 的形式追加到正文末尾。
 
+在通过 [`kimi acp`](../reference/kimi-acp.md) 接入的编辑器里，声明了 `arguments`，或正文用到 `$ARGUMENTS`、`$0`、`$1` 的 Skill，会标为需要输入的命令，编辑器可以停下来等你输入。声明 `arguments` 后，提示里会显示这些参数名。
+
 ## Skill 存放位置
 
 Kimi Code CLI 按作用域分四档扫描，越具体的作用域优先级越高：**Project > User > Extra > Built-in**。
