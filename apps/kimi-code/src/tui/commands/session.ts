@@ -53,15 +53,7 @@ export async function handleForkCommand(host: SlashCommandHost, _args: string): 
   }
 
   try {
-    const forked = await host.harness.forkSession({ id: session.id });
-    const forkId = forked.id;
-    try {
-      await forked.close();
-    } catch (error) {
-      const msg = formatErrorMessage(error);
-      host.showError(`Session forked (${forkId}), but failed to release its environment: ${msg}`);
-      return;
-    }
+    const { id: forkId } = await host.harness.copySession({ id: session.id });
     const command = resumeInDirectoryCommand(host.state.appState.workDir, forkId);
     let clipboardNote: string;
     try {

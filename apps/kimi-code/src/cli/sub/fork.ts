@@ -101,10 +101,7 @@ function createDefaultForkDeps(overrides: Partial<ForkDeps> = {}): ForkDeps & {
     forkSession:
       overrides.forkSession ??
       ((sessionId: string) =>
-        command.withTelemetry(async () => {
-          const forked = await command.getHarness().forkSession({ id: sessionId });
-          return { id: forked.id, title: forked.summary?.title };
-        })),
+        command.withTelemetry(() => command.getHarness().copySession({ id: sessionId }))),
     confirmPreviousSession: overrides.confirmPreviousSession ?? confirmPreviousSession,
     ...cliProcessDeps(overrides),
     close: command.close,

@@ -389,7 +389,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
     onConfigDiagnosticsChanged: vi.fn(() => vi.fn()),
     createSession: vi.fn(async () => session),
     resumeSession: vi.fn(async () => session),
-    forkSession: vi.fn(async () => session),
+    copySession: vi.fn(async () => ({ id: session.id })),
     reloadSession: vi.fn(async () => session),
     listSessions: vi.fn(async () => []),
     exportSession: vi.fn(async () => ({
@@ -16115,12 +16115,8 @@ max_context_size = 262144
       id: 'ses-source',
       summary: { title: 'Source title' },
     });
-    const forked = makeSession({
-      id: 'ses-fork',
-      summary: { title: 'Fork: Source title' },
-    });
-    const forkSession = vi.fn(async () => forked);
-    const { driver, harness } = await makeDriver(source, { forkSession });
+    const copySession = vi.fn(async () => ({ id: 'ses-fork', title: 'Fork: Source title' }));
+    const { driver, harness } = await makeDriver(source, { copySession });
     const setTitle = vi.spyOn(driver.state.terminal, 'setTitle').mockImplementation(() => {});
 
     try {
@@ -16128,7 +16124,7 @@ max_context_size = 262144
       driver.handleUserInput('/fork ignored args');
 
       await vi.waitFor(() => {
-        expect(forkSession).toHaveBeenCalledWith({ id: 'ses-source' });
+        expect(copySession).toHaveBeenCalledWith({ id: 'ses-source' });
         expect(driver.state.transcriptContainer.render(120).join('\n')).toContain(
           'Session forked (ses-fork). Still in the original session; switch to the fork via /sessions.',
         );
@@ -16139,8 +16135,6 @@ max_context_size = 262144
       expect(transcript).toContain('Command copied to clipboard');
       expect(driver.getCurrentSessionId()).toBe('ses-source');
       expect(source.close).not.toHaveBeenCalled();
-      expect(forked.close).toHaveBeenCalledOnce();
-      expect(forked.onEvent).not.toHaveBeenCalled();
       expect(setTitle).not.toHaveBeenCalled();
       expect(process.title).toBe('kimi-test-runner');
       expect(harness.resumeSession).not.toHaveBeenCalled();
@@ -16153,9 +16147,8 @@ max_context_size = 262144
     const resumeCommand = resumeInDirectoryCommand('/tmp/proj-a', 'ses-fork');
     vi.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error('no clipboard'));
     const source = makeSession({ id: 'ses-source' });
-    const forked = makeSession({ id: 'ses-fork' });
-    const forkSession = vi.fn(async () => forked);
-    const { driver } = await makeDriver(source, { forkSession });
+    const copySession = vi.fn(async () => ({ id: 'ses-fork' }));
+    const { driver } = await makeDriver(source, { copySession });
 
     driver.handleUserInput('/fork');
 
@@ -16170,9 +16163,8 @@ max_context_size = 262144
   it('labels OSC 52 clipboard delivery as unverified after a fork', async () => {
     vi.mocked(copyTextToClipboard).mockResolvedValueOnce('osc52');
     const source = makeSession({ id: 'ses-source' });
-    const forked = makeSession({ id: 'ses-fork' });
-    const forkSession = vi.fn(async () => forked);
-    const { driver } = await makeDriver(source, { forkSession });
+    const copySession = vi.fn(async () => ({ id: 'ses-fork' }));
+    const { driver } = await makeDriver(source, { copySession });
 
     driver.handleUserInput('/fork');
 
@@ -16189,9 +16181,8 @@ max_context_size = 262144
     Object.defineProperty(process, 'platform', { value: 'win32' });
     try {
       const source = makeSession({ id: 'ses-source' });
-      const forked = makeSession({ id: 'ses-fork' });
-      const forkSession = vi.fn(async () => forked);
-      const { driver } = await makeDriver(source, { forkSession }, {
+      const copySession = vi.fn(async () => ({ id: 'ses-fork' }));
+      const { driver } = await makeDriver(source, { copySession }, {
         ...makeStartupInput(),
         workDir: 'D:\\proj',
       });
@@ -16214,39 +16205,20 @@ max_context_size = 262144
   });
 
   it('keeps the current session when fork fails', async () => {
-    const forkSession = vi.fn(async () => {
+    const copySession = vi.fn(async () => {
       throw new Error('fork unavailable');
     });
-    const { driver } = await makeDriver(makeSession({ id: 'ses-source' }), { forkSession });
+    const { driver } = await makeDriver(makeSession({ id: 'ses-source' }), { copySession });
 
     driver.handleUserInput('/fork');
 
     await vi.waitFor(() => {
-      expect(forkSession).toHaveBeenCalledWith({ id: 'ses-source' });
+      expect(copySession).toHaveBeenCalledWith({ id: 'ses-source' });
       expect(driver.getCurrentSessionId()).toBe('ses-source');
       expect(driver.state.transcriptContainer.render(120).join('\n')).toContain(
         'Failed to fork session: fork unavailable',
       );
     });
-  });
-
-  it('reports when the forked environment cannot be released', async () => {
-    const source = makeSession({ id: 'ses-source' });
-    const forked = makeSession({ id: 'ses-fork' });
-    forked.close.mockRejectedValueOnce(new Error('close unavailable'));
-    const forkSession = vi.fn(async () => forked);
-    const { driver } = await makeDriver(source, { forkSession });
-
-    driver.handleUserInput('/fork');
-
-    await vi.waitFor(() => {
-      expect(forked.close).toHaveBeenCalledOnce();
-      expect(driver.getCurrentSessionId()).toBe('ses-source');
-      expect(driver.state.transcriptContainer.render(120).join('\n')).toContain(
-        'Session forked (ses-fork), but failed to release its environment: close unavailable',
-      );
-    });
-    expect(source.close).not.toHaveBeenCalled();
   });
 
   it('does not create a thinking component for empty thinking deltas', async () => {

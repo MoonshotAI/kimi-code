@@ -247,6 +247,8 @@ export abstract class SDKRpcClientBase {
 
   abstract forkSession(input: ForkSessionInput): Promise<SessionSummary>;
 
+  abstract copySession(input: ForkSessionInput): Promise<SessionSummary>;
+
   abstract closeSession(input: SessionIdRpcInput): Promise<void>;
 
   abstract deleteSession(input: SessionIdRpcInput): Promise<void>;
