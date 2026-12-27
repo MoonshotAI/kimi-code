@@ -88,6 +88,7 @@ function handleMarkdownOpenFile(target: { path: string; line?: number }): void {
 }
 
 const rootRef = ref<HTMLElement | null>(null);
+const codeRef = ref<InstanceType<typeof HighlightedCode> | null>(null);
 
 type ContentKind = 'markdown' | 'json' | 'html' | 'pdf' | 'csv' | 'image' | 'text' | 'binary';
 
@@ -162,13 +163,17 @@ function scrollToLine(line: number | undefined, reset = false): void {
   if (!line) return;
   void nextTick(() => {
     const bodyEl = rootRef.value?.querySelector<HTMLElement>('.fp-body');
-    const el = bodyEl?.querySelector<HTMLElement>(`[data-line="${line}"]`);
-    if (!bodyEl || !el) return;
+    if (!bodyEl) return;
     if (reset) bodyEl.scrollTop = 0;
-    const bodyRect = bodyEl.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    const relativeTop = elRect.top - bodyRect.top + bodyEl.scrollTop;
-    bodyEl.scrollTop = relativeTop - bodyEl.clientHeight / 2 + elRect.height / 2;
+    const el = bodyEl.querySelector<HTMLElement>(`[data-line="${line}"]`);
+    if (el) {
+      const bodyRect = bodyEl.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      const relativeTop = elRect.top - bodyRect.top + bodyEl.scrollTop;
+      bodyEl.scrollTop = relativeTop - bodyEl.clientHeight / 2 + elRect.height / 2;
+      return;
+    }
+    codeRef.value?.scrollToLine(line, 'center');
   });
 }
 
@@ -624,7 +629,7 @@ function menuDownload(): void {
             :resolve-mention-path="resolveMarkdownLinkDir"
           />
           <div v-else class="fp-code">
-            <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+            <HighlightedCode ref="codeRef" :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" :target-line="props.line" />
           </div>
         </div>
 
@@ -632,7 +637,7 @@ function menuDownload(): void {
              has FORMATTED display lines instead of source-file lines — the
              quote provenance marker tracks jsonReformatted) -->
         <div v-else-if="contentKind === 'json'" class="fp-body fp-code" data-panel-content :data-quote-display-lines="jsonReformatted || undefined">
-          <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+          <HighlightedCode ref="codeRef" :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" :target-line="props.line" />
         </div>
 
         <!-- Body: HTML (sandboxed preview + source mode) -->
@@ -645,7 +650,7 @@ function menuDownload(): void {
             :title="file.path"
           ></iframe>
           <div v-else class="fp-code">
-            <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+            <HighlightedCode ref="codeRef" :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" :target-line="props.line" />
           </div>
         </div>
 
@@ -690,7 +695,7 @@ function menuDownload(): void {
 
         <!-- Body: Text/Code (with line numbers) -->
         <div v-else-if="contentKind === 'text'" class="fp-body fp-code" data-panel-content>
-          <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+          <HighlightedCode ref="codeRef" :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" :target-line="props.line" />
         </div>
 
         <!-- Body: Binary / unknown -->

@@ -1,0 +1,435 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp, h, nextTick, ref, type App } from 'vue';
+import { createKimiI18n } from '../../../src/renderer/i18n';
+import { IconResolverKey } from '../../../src/renderer/ui';
+import type { GitStatusEntry, KimiWebApi } from '../../../src/renderer/core/api';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
+import { changesStore } from '../../../src/renderer/client/stores/changes';
+import ChangesPanel from '../../../src/renderer/features/changes/ChangesPanel.vue';
+import HighlightedCode from '../../../src/renderer/features/HighlightedCode.vue';
+import {
+  resetShikiHighlighter,
+} from '../../../src/renderer/features/lib/shikiHighlighter';
+import type { HighlightWorkerRequest, HighlightWorkerResponse } from '../../../src/renderer/features/lib/shikiTokens';
+import { nextMillisecond } from './helpers/dom';
+
+class ImmediateHighlightWorker {
+  static requests: Array<Extract<HighlightWorkerRequest, { type: 'highlight' }>> = [];
+  static cancels: number[] = [];
+  onmessage: ((event: MessageEvent<HighlightWorkerResponse>) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  onmessageerror: ((event: Event) => void) | null = null;
+
+  postMessage(msg: HighlightWorkerRequest): void {
+    if (msg.type === 'cancel') {
+      ImmediateHighlightWorker.cancels.push(msg.id);
+      return;
+    }
+    ImmediateHighlightWorker.requests.push(msg);
+    const color = msg.theme === 'github-dark' ? '#ff7b72' : '#cf222e';
+    queueMicrotask(() => {
+      for (const block of msg.blocks) {
+        const tokens = block.lines.map((line) => [{ content: line, color }]);
+        this.onmessage?.({
+          data: { type: 'chunk', id: msg.id, key: block.key, startLine: 0, tokens },
+        } as MessageEvent<HighlightWorkerResponse>);
+      }
+      this.onmessage?.({ data: { type: 'done', id: msg.id } } as MessageEvent<HighlightWorkerResponse>);
+    });
+  }
+
+  terminate(): void {}
+}
+
+let app: App | undefined;
+let host: HTMLDivElement | undefined;
+
+function makeUnifiedPatch(lineCount: number, tag: string): string {
+  const out = [`@@ -1,${lineCount} +1,${lineCount} @@`];
+  for (let i = 1; i <= lineCount; i++) {
+    if (i % 10 === 0) {
+      out.push(`-const old_${tag}_${i} = ${i};`);
+      out.push(`+const new_${tag}_${i} = ${i + 1};`);
+    } else {
+      out.push(` const ctx_${tag}_${i} = ${i};`);
+    }
+  }
+  return `${out.join('\n')}\n`;
+}
+
+async function flush(rounds = 8): Promise<void> {
+  for (let i = 0; i < rounds; i++) {
+    await Promise.resolve();
+    await nextTick();
+  }
+  await nextMillisecond();
+}
+
+beforeEach(() => {
+  resetShikiHighlighter();
+  ImmediateHighlightWorker.requests = [];
+  ImmediateHighlightWorker.cancels = [];
+  vi.stubGlobal('Worker', ImmediateHighlightWorker);
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  document.documentElement.dataset['colorScheme'] = 'light';
+  changesStore().$reset();
+  changesStore().updatePrefs({ layout: 'unified', wrap: false, showTree: true, testsLast: false, groupByFolder: false });
+});
+
+afterEach(async () => {
+  app?.unmount();
+  host?.remove();
+  app = undefined;
+  host = undefined;
+  resetClientApi();
+  resetShikiHighlighter();
+  document.documentElement.dataset['colorScheme'] = 'light';
+  await Promise.resolve();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('ChangesPanel virtualization and lazy worker highlighting', () => {
+  function setupMultiFileRepo(fileCount: number, linesPerFile: number) {
+    const files = Array.from({ length: fileCount }, (_, idx) => {
+      const path = `src/mod-${String(idx + 1).padStart(2, '0')}.ts`;
+      return {
+        path,
+        indexStatus: 'modified' as const,
+        worktreeStatus: 'modified' as const,
+        uncommittedStats: { additions: Math.floor(linesPerFile / 10), deletions: Math.floor(linesPerFile / 10) },
+      };
+    });
+    const status: GitStatusEntry = {
+      branch: 'main',
+      ahead: 0,
+      behind: 0,
+      entries: Object.fromEntries(files.map((f) => [f.path, 'modified'])),
+      additions: files.length * Math.floor(linesPerFile / 10),
+      deletions: files.length * Math.floor(linesPerFile / 10),
+      head: 'abc1234',
+      files,
+      commits: [],
+      refs: [],
+      defaultBranch: 'main',
+    };
+    const api = createFakeKimiWebApi({
+      getGitStatus: vi.fn().mockResolvedValue(status),
+      getFileDiff: vi.fn().mockImplementation(async (_sid: string, path: string) => ({
+        path,
+        diff: makeUnifiedPatch(linesPerFile, path.replace(/\W+/g, '_')),
+        truncated: false,
+      })),
+      readFile: vi.fn().mockResolvedValue({ size: 100 }),
+    } as unknown as KimiWebApi);
+    initClientApi(api);
+    return files;
+  }
+
+  function installVirtualGeometry(clientHeight: number, cardHeight: number): () => void {
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('cp-list') ? clientHeight : 0;
+      },
+    });
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const list = this.classList.contains('cp-list') ? this : this.closest<HTMLElement>('.cp-list');
+      if (this.classList.contains('cp-list')) {
+        return { top: 0, bottom: clientHeight, left: 0, right: 900, width: 900, height: clientHeight, x: 0, y: 0, toJSON: () => {} };
+      }
+      if (list && this.classList.contains('cfc')) {
+        const cards = [...list.querySelectorAll<HTMLElement>('.cfc[data-path]')];
+        const idx = cards.indexOf(this);
+        if (idx >= 0) {
+          const top = 12 + idx * (cardHeight + 12) - list.scrollTop;
+          return { top, bottom: top + cardHeight, left: 0, right: 900, width: 900, height: cardHeight, x: 0, y: top, toJSON: () => {} };
+        }
+      }
+      if (list && this.classList.contains('cfc-body')) {
+        const card = this.closest<HTMLElement>('.cfc[data-path]');
+        const cards = [...list.querySelectorAll<HTMLElement>('.cfc[data-path]')];
+        const idx = card ? cards.indexOf(card) : -1;
+        if (idx >= 0) {
+          const top = 12 + idx * (cardHeight + 12) + 40 - list.scrollTop;
+          return { top, bottom: top + cardHeight - 40, left: 0, right: 900, width: 900, height: cardHeight - 40, x: 0, y: top, toJSON: () => {} };
+        }
+      }
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => {} };
+    });
+    return () => {
+      rectSpy.mockRestore();
+      if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+    };
+  }
+
+  it('virtualizes large multi-file diffs, defers offscreen highlighting, and re-highlights on theme change', async () => {
+    setupMultiFileRepo(8, 220);
+    const restoreGeometry = installVirtualGeometry(600, 4800);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(12);
+
+      // All 8 file card headers remain mounted for tree/jump navigation
+      const cards = host.querySelectorAll<HTMLElement>('.cfc[data-path]');
+      expect(cards).toHaveLength(8);
+
+      // Total diff lines across 8 files > 1,900, yet mounted rows stay bounded to visible + overscan
+      const mountedRows = host.querySelectorAll('.cdl-row');
+      expect(mountedRows.length).toBeGreaterThan(20);
+      expect(mountedRows.length).toBeLessThan(150);
+
+      // Offscreen cards (cards 2..7) have 0 mounted diff rows and a virtual height spacer
+      expect(cards[0]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
+      expect(cards[5]!.querySelectorAll('.cdl-row')).toHaveLength(0);
+      expect(cards[5]!.querySelector('.cfc-vspace')).not.toBeNull();
+
+      // Colored tokens appeared on the visible first card with light theme color
+      const firstColored = cards[0]!.querySelector<HTMLElement>('.cdl-code span[style*="color"]');
+      expect(firstColored).not.toBeNull();
+      expect(firstColored!.style.color).toBe('rgb(207, 34, 46)');
+
+      // Offscreen cards were NOT sent to the highlight worker on initial open
+      const requestsBeforeScroll = ImmediateHighlightWorker.requests.length;
+      expect(requestsBeforeScroll).toBeLessThan(4);
+
+      // Small scroll inside hysteresis buffer keeps the mounted row slice unchanged (zero DOM churn)
+      const firstBeforeSmallScroll = cards[0]!.querySelector<HTMLElement>('.cdl-row')?.dataset.line;
+      const lastBeforeSmallScroll = [...cards[0]!.querySelectorAll<HTMLElement>('.cdl-row')].at(-1)?.dataset.line;
+      list.scrollTop = 120;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(6);
+      expect(cards[0]!.querySelector<HTMLElement>('.cdl-row')?.dataset.line).toBe(firstBeforeSmallScroll);
+      expect([...cards[0]!.querySelectorAll<HTMLElement>('.cdl-row')].at(-1)?.dataset.line).toBe(lastBeforeSmallScroll);
+
+      // Scroll down to card 5 -> card 5 mounts rows & highlights, card 0 unmounts rows
+      list.scrollTop = 5 * 4812;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(12);
+      expect(cards[5]!.querySelectorAll('.cdl-row').length).toBeGreaterThan(20);
+      expect(cards[0]!.querySelectorAll('.cdl-row')).toHaveLength(0);
+      expect(ImmediateHighlightWorker.requests.length).toBeGreaterThan(requestsBeforeScroll);
+
+      // Live dark theme switch triggers re-highlighting with dark theme color
+      document.documentElement.dataset['colorScheme'] = 'dark';
+      await flush(12);
+      const darkColored = cards[5]!.querySelector<HTMLElement>('.cdl-code span[style*="color"]');
+      expect(darkColored).not.toBeNull();
+      expect(darkColored!.style.color).toBe('rgb(255, 123, 114)');
+    } finally {
+      restoreGeometry();
+    }
+  });
+
+  it('supports keyboard range commenting on a virtualized file where not all lines are mounted', async () => {
+    setupMultiFileRepo(2, 220);
+    const attached = vi.fn();
+    Element.prototype.scrollIntoView = vi.fn();
+    const restoreGeometry = installVirtualGeometry(500, 4800);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, {
+        sessionId: 's1',
+        cwd: '/repo',
+        root: '/repo',
+        roots: ['/repo'],
+        onAttachComment: attached,
+      });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      const list = host.querySelector<HTMLElement>('.cp-list')!;
+      list.dispatchEvent(new Event('scroll'));
+      await flush(12);
+
+      const card0 = host.querySelectorAll<HTMLElement>('.cfc[data-path]')[0]!;
+      const mountedCount = card0.querySelectorAll('.cdl-row').length;
+      expect(mountedCount).toBeLessThan(200);
+
+      const firstPlus = card0.querySelector<HTMLButtonElement>('.cdl-plus')!;
+      firstPlus.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true }));
+      await flush(4);
+      firstPlus.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true }));
+      await flush(4);
+      expect(card0.querySelectorAll('[data-marking]').length).toBe(3);
+
+      firstPlus.click();
+      await flush(6);
+      const box = card0.querySelector<HTMLTextAreaElement>('.ccb textarea')!;
+      expect(box).not.toBeNull();
+      box.value = 'Check these three lines';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush(4);
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await flush(4);
+      expect(attached).toHaveBeenCalledTimes(1);
+      expect(attached.mock.calls[0]![0]).toMatchObject({
+        path: 'src/mod-01.ts',
+        comment: 'Check these three lines',
+      });
+    } finally {
+      restoreGeometry();
+    }
+  });
+
+  it('keeps small single-file diffs unvirtualized with all rows rendered and colored', async () => {
+    setupMultiFileRepo(1, 30);
+    const restoreGeometry = installVirtualGeometry(600, 600);
+    try {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'] });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      await flush(12);
+
+      // 30 lines with edits at 10, 20, 30 and 3-line context radius -> 8 + 8 + 5 = 21 hunk rows, unvirtualized
+      expect(host.querySelectorAll('.cdl-row')).toHaveLength(21);
+      expect(host.querySelector('.cfc-vspace')).toBeNull();
+      expect(host.querySelector('.cdl-code span[style*="color"]')).not.toBeNull();
+    } finally {
+      restoreGeometry();
+    }
+  });
+});
+
+describe('HighlightedCode virtualization, scrollToLine, copy, and file switch', () => {
+  it('virtualizes 1,200 lines, advances window on scroll, jumps to line, preserves copy, and cancels stale highlights on path switch', async () => {
+    const lineCount = 1200;
+    const rawLines = Array.from({ length: lineCount }, (_, i) => `export const line_${i + 1} = ${i + 1};`);
+    const code = ref(rawLines.join('\r\n') + '\r\n');
+    const path = ref('src/large-engine.ts');
+    const lineNumbers = Array.from({ length: lineCount }, (_, i) => i + 1);
+    const codeRef = ref<InstanceType<typeof HighlightedCode> | null>(null);
+
+    host = document.createElement('div');
+    const scroller = document.createElement('div');
+    scroller.className = 'fp-body';
+    scroller.style.overflowY = 'auto';
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 600 });
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+      bottom: 600,
+      left: 0,
+      right: 800,
+      width: 800,
+      height: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+    host.append(scroller);
+    document.body.append(host);
+
+    app = createApp({
+      render: () => h(HighlightedCode, {
+        ref: codeRef,
+        code: code.value,
+        path: path.value,
+        lineNumbers,
+        framed: false,
+      }),
+    });
+    app.mount(scroller);
+
+    const hlRoot = scroller.querySelector<HTMLElement>('.hl-code')!;
+    vi.spyOn(hlRoot, 'getBoundingClientRect').mockImplementation(() => ({
+      top: -scroller.scrollTop,
+      bottom: lineCount * 20 - scroller.scrollTop,
+      left: 0,
+      right: 800,
+      width: 800,
+      height: lineCount * 20,
+      x: 0,
+      y: -scroller.scrollTop,
+      toJSON: () => {},
+    }));
+    scroller.dispatchEvent(new Event('scroll'));
+    await flush(10);
+
+    // Only a bounded window of rows is mounted (not 1,200!)
+    const initialRows = scroller.querySelectorAll<HTMLElement>('.hl-row');
+    expect(initialRows.length).toBeGreaterThan(20);
+    expect(initialRows.length).toBeLessThan(150);
+    expect(scroller.querySelector('.hl-vspace')).not.toBeNull();
+    expect(scroller.querySelector('.hl-text span[style*="color"]')).not.toBeNull();
+
+    // Small scroll within hysteresis margin does not churn the mounted window
+    const hlFirstBefore = initialRows[0]!.dataset.rowIndex;
+    const hlLastBefore = initialRows[initialRows.length - 1]!.dataset.rowIndex;
+    scroller.scrollTop = 120;
+    scroller.dispatchEvent(new Event('scroll'));
+    await flush(4);
+    const rowsAfterSmallScroll = scroller.querySelectorAll<HTMLElement>('.hl-row');
+    expect(rowsAfterSmallScroll[0]!.dataset.rowIndex).toBe(hlFirstBefore);
+    expect(rowsAfterSmallScroll[rowsAfterSmallScroll.length - 1]!.dataset.rowIndex).toBe(hlLastBefore);
+
+    // Jump to line 800 via exposed scrollToLine
+    codeRef.value!.scrollToLine(800, 'center');
+    await flush(8);
+    expect(scroller.scrollTop).toBeGreaterThan(15_000);
+    const line800 = scroller.querySelector<HTMLElement>('.hl-row[data-line="800"]');
+    expect(line800).not.toBeNull();
+    expect(line800!.textContent).toContain('line_800');
+
+    // Partial selection copy inside scrolled virtualized rows preserves CRLF using data-row-index
+    const row800Text = line800!.querySelector('.hl-text')!;
+    const row801Text = scroller.querySelector<HTMLElement>('.hl-row[data-line="801"] .hl-text')!;
+    const range = document.createRange();
+    range.setStart(row800Text, 0);
+    range.setEnd(row801Text, row801Text.childNodes.length);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const copied = new Map<string, string>();
+    const copyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(copyEvent, 'clipboardData', {
+      value: { setData: (mime: string, value: string) => copied.set(mime, value) },
+    });
+    row800Text.dispatchEvent(copyEvent);
+    expect(copyEvent.defaultPrevented).toBe(true);
+    expect(copied.get('text/plain')).toBe('export const line_800 = 800;\r\nexport const line_801 = 801;');
+
+    // Select all copies the full 1,200-line file even while virtualized
+    sel.selectAllChildren(hlRoot);
+    const allCopied = new Map<string, string>();
+    const allEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(allEvent, 'clipboardData', {
+      value: { setData: (mime: string, value: string) => allCopied.set(mime, value) },
+    });
+    hlRoot.dispatchEvent(allEvent);
+    expect(allEvent.defaultPrevented).toBe(true);
+    expect(allCopied.get('text/plain')).toBe(code.value);
+    sel.removeAllRanges();
+
+    // Switching path immediately re-highlights the new file
+    const reqBefore = ImmediateHighlightWorker.requests.length;
+    path.value = 'src/other.ts';
+    code.value = 'export const other = true;\n';
+    await flush(8);
+    expect(ImmediateHighlightWorker.requests.length).toBeGreaterThan(reqBefore);
+  });
+});

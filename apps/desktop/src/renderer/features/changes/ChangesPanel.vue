@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, markRaw, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, shallowRef, watch } from 'vue';
+import { computed, inject, markRaw, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, shallowRef, watch, type ShallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, EmptyState, focusMenuContainerItem, Icon, isImeKeyEvent, Menu, MenuItem, Spinner } from '../../ui';
 import type { DiffLineRange } from '../../core/client';
@@ -35,6 +35,16 @@ import { CommentSessionKey } from './commentSession';
 import { baseOfPath, groupChangeFiles, orderChangeFiles } from './changesNavigation';
 import { useSlide } from './changesMotion';
 import { useSmoothScroll } from './useSmoothScroll';
+import {
+  CHANGES_CARD_CHROME_HEIGHT,
+  CHANGES_DEFAULT_ROW_HEIGHT,
+  CHANGES_OVERSCAN_PX,
+  CHANGES_REFILL_MARGIN_PX,
+  CHANGES_VIRTUALIZE_MIN_ROWS,
+  ChangesViewportKey,
+  nextCardSlice,
+  type CardViewportSlice,
+} from './changesViewport';
 import FileTreeSidebarFrame from '../FileTreeSidebarFrame.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { useCopyFeedback } from '../composables/useCopyFeedback';
@@ -430,8 +440,229 @@ function scrollToFile(path: string): void {
   }
 }
 
+const panelActive = ref(true);
+const viewportHeight = shallowRef(0);
+const cardSlices = new Map<string, ShallowRef<CardViewportSlice | null>>();
+let listResizeObserver: ResizeObserver | null = null;
+let measureScheduled = false;
+let lastMeasuredActivePath: string | null = null;
+
+function sliceSlot(path: string): ShallowRef<CardViewportSlice | null> {
+  let slot = cardSlices.get(path);
+  if (slot === undefined) {
+    slot = shallowRef<CardViewportSlice | null>(null);
+    cardSlices.set(path, slot);
+  }
+  return slot;
+}
+
+function setCardSlice(path: string, next: CardViewportSlice | null): void {
+  const slot = sliceSlot(path);
+  const prev = slot.value;
+  if (prev === next) return;
+  if (prev !== null && next !== null && prev.startY === next.startY && prev.endY === next.endY) return;
+  slot.value = next;
+}
+
+const totalExpandedRows = computed(() => {
+  let total = 0;
+  for (const file of files.value) {
+    if (store.isFileCollapsed(viewKey.value, file.path)) continue;
+    const diff = diffFor(file.path);
+    if (diff) total += diff.lines.length;
+  }
+  return total;
+});
+
+const virtualEnabled = computed(() => viewportHeight.value > 0 && totalExpandedRows.value > CHANGES_VIRTUALIZE_MIN_ROWS);
+
+function estimateDiffRowCount(diff: ChangesFileDiffState, layout: 'unified' | 'split'): number {
+  const lines = diff.lines;
+  if (layout === 'unified') {
+    let count = 0;
+    for (const line of lines) if (line.type !== 'hunk') count++;
+    return count;
+  }
+  let count = 0;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (line.type === 'hunk') { i++; continue; }
+    if (line.type === 'context') { count++; i++; continue; }
+    let dels = 0;
+    while (i < lines.length && lines[i]!.type === 'del') { dels++; i++; }
+    let adds = 0;
+    while (i < lines.length && lines[i]!.type === 'add') { adds++; i++; }
+    count += Math.max(dels, adds);
+  }
+  return count;
+}
+
+function estimateSlicesBeforePaint(): void {
+  if (totalExpandedRows.value <= CHANGES_VIRTUALIZE_MIN_ROWS) return;
+  const list = listEl.value;
+  const height = list?.clientHeight ?? viewportHeight.value;
+  if (height <= 0) return;
+  if (height !== viewportHeight.value) viewportHeight.value = height;
+
+  const scrollTop = list?.scrollTop ?? 0;
+  if (scrollTop > 0) {
+    measureViewportFromDom();
+    return;
+  }
+  const layout = effectiveLayout.value;
+  let cursor = CARD_GAP;
+  for (const section of sections.value) {
+    if (section.label) cursor += 32;
+    for (const file of section.files) {
+      const collapsed = store.isFileCollapsed(viewKey.value, file.path);
+      const diff = collapsed ? undefined : diffFor(file.path);
+      let bodyHeight = 0;
+      if (!collapsed) {
+        if (!diff || (diff.loading && diff.lines.length === 0)) bodyHeight = 96;
+        else if (diff.binary || diff.unavailable || diff.lines.length === 0) bodyHeight = 48;
+        else bodyHeight = estimateDiffRowCount(diff, layout) * CHANGES_DEFAULT_ROW_HEIGHT;
+      }
+      const cardHeight = CHANGES_CARD_CHROME_HEIGHT + bodyHeight;
+      const topInView = cursor - scrollTop;
+      const bottomInView = topInView + cardHeight;
+      const bodyTopInView = topInView + 40;
+      const prev = cardSlices.get(file.path)?.value ?? null;
+      setCardSlice(
+        file.path,
+        collapsed ? null : nextCardSlice(prev, topInView, bottomInView, bodyTopInView, bodyHeight, height),
+      );
+      cursor += cardHeight + CARD_GAP;
+    }
+  }
+}
+
+function measureViewportFromDom(): void {
+  if (totalExpandedRows.value <= CHANGES_VIRTUALIZE_MIN_ROWS) return;
+  const list = listEl.value;
+  if (!list) {
+    viewportHeight.value = 0;
+    return;
+  }
+  const height = list.clientHeight;
+  if (height !== viewportHeight.value) viewportHeight.value = height;
+  if (height <= 0) return;
+
+  const listRect = list.getBoundingClientRect();
+  if (listRect.height <= 0) {
+    estimateSlicesBeforePaint();
+    return;
+  }
+  const listTop = listRect.top;
+  const cards = list.querySelectorAll<HTMLElement>('.cfc[data-path]');
+  const updates: Array<{ path: string; next: CardViewportSlice | null }> = [];
+  let anyMeasured = false;
+  let activePath: string | null = null;
+
+  for (const card of cards) {
+    const path = card.dataset.path;
+    if (path === undefined) continue;
+    const rect = card.getBoundingClientRect();
+    if (rect.height > 0) anyMeasured = true;
+    const topInView = rect.top - listTop;
+    const bottomInView = rect.bottom - listTop;
+    if (topInView <= CARD_GAP) activePath = path;
+
+    const prev = cardSlices.get(path)?.value ?? null;
+    if (bottomInView < -CHANGES_OVERSCAN_PX || topInView > height + CHANGES_OVERSCAN_PX) {
+      if (prev !== null) updates.push({ path, next: null });
+      continue;
+    }
+    if (prev === null && (bottomInView < -CHANGES_REFILL_MARGIN_PX || topInView > height + CHANGES_REFILL_MARGIN_PX)) {
+      continue;
+    }
+    const body = card.querySelector<HTMLElement>('.cfc-body');
+    if (!body) {
+      if (prev !== null) updates.push({ path, next: null });
+      continue;
+    }
+    const bodyRect = body.getBoundingClientRect();
+    const bodyTopInView = bodyRect.top - listTop;
+    const bodyHeight = bodyRect.height > 0 ? bodyRect.height : Math.max(0, bottomInView - bodyTopInView);
+    const next = nextCardSlice(prev, topInView, bottomInView, bodyTopInView, bodyHeight, height);
+    if (next !== prev) updates.push({ path, next });
+  }
+
+  if (!anyMeasured) {
+    estimateSlicesBeforePaint();
+    return;
+  }
+
+  lastMeasuredActivePath = activePath;
+  for (const { path, next } of updates) {
+    setCardSlice(path, next);
+  }
+}
+
+function scheduleViewportMeasure(): void {
+  if (measureScheduled || totalExpandedRows.value <= CHANGES_VIRTUALIZE_MIN_ROWS) return;
+  measureScheduled = true;
+  void nextTick(() => {
+    measureScheduled = false;
+    measureViewportFromDom();
+  });
+}
+
+watch(files, (list) => {
+  const active = new Set(list.map((f) => f.path));
+  for (const path of cardSlices.keys()) {
+    if (!active.has(path)) cardSlices.delete(path);
+  }
+  estimateSlicesBeforePaint();
+  scheduleViewportMeasure();
+});
+
+watch(
+  () => [virtualEnabled.value, totalExpandedRows.value, effectiveLayout.value, prefs.value.wrap, prefs.value.hideWhitespace, prefs.value.groupByFolder] as const,
+  () => {
+    estimateSlicesBeforePaint();
+    scheduleViewportMeasure();
+  },
+);
+
+watch(
+  listEl,
+  (el) => {
+    listResizeObserver?.disconnect();
+    listResizeObserver = null;
+    if (!el) {
+      viewportHeight.value = 0;
+      return;
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      listResizeObserver = new ResizeObserver((entries) => {
+        const nextHeight = entries[entries.length - 1]?.contentRect.height;
+        if (nextHeight !== undefined && Math.abs(nextHeight - viewportHeight.value) > 0.5) {
+          viewportHeight.value = nextHeight;
+        }
+        if (totalExpandedRows.value > CHANGES_VIRTUALIZE_MIN_ROWS) measureViewportFromDom();
+      });
+      listResizeObserver.observe(el);
+    }
+    if (totalExpandedRows.value > CHANGES_VIRTUALIZE_MIN_ROWS) {
+      viewportHeight.value = el.clientHeight;
+      estimateSlicesBeforePaint();
+      measureViewportFromDom();
+    }
+  },
+  { flush: 'post' },
+);
+
+provide(ChangesViewportKey, {
+  enabled: virtualEnabled,
+  panelActive,
+  sliceFor: (path: string) => sliceSlot(path).value,
+  requestMeasure: scheduleViewportMeasure,
+});
+
 let scrollRaf = 0;
 function onListScroll(): void {
+  if (virtualEnabled.value) measureViewportFromDom();
   if (scrollRaf) return;
   scrollRaf = requestAnimationFrame(() => {
     scrollRaf = 0;
@@ -439,6 +670,10 @@ function onListScroll(): void {
     if (!list) return;
     store.setScrollTop(viewKey.value, list.scrollTop);
     if (!followScroll) return;
+    if (virtualEnabled.value) {
+      if (lastMeasuredActivePath) currentPath.value = lastMeasuredActivePath;
+      return;
+    }
     const cards = list.querySelectorAll<HTMLElement>('.cfc[data-path]');
     let active: string | null = null;
     for (const card of cards) {
@@ -844,13 +1079,19 @@ onMounted(() => {
     listEl.value.scrollTop = store.scrollTopOf(viewKey.value);
     restoreScroll(panelEl.value, panelState.value.scrollMarks);
     followScroll = currentPath.value === null;
+    measureViewportFromDom();
   });
 });
 onActivated(() => {
+  panelActive.value = true;
   startProbing();
   probeNow();
+  scheduleViewportMeasure();
 });
-onDeactivated(stopProbing);
+onDeactivated(() => {
+  panelActive.value = false;
+  stopProbing();
+});
 onBeforeUnmount(() => {
   if (props.sessionId && listEl.value) store.setScrollTop(viewKey.value, listEl.value.scrollTop);
   if (props.sessionId && panelEl.value) panelState.value.scrollMarks = captureScroll(panelEl.value);
@@ -862,6 +1103,7 @@ onBeforeUnmount(() => {
   setRefreshed(false);
   stopProbing();
   resizeObserver?.disconnect();
+  listResizeObserver?.disconnect();
   if (typeof document !== 'undefined') document.removeEventListener('mousedown', onDocMousedownForTree, true);
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
 });

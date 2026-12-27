@@ -422,3 +422,35 @@ export function hunkStats(lines: readonly DiffViewLine[]): { additions: number; 
 export function fileStatsFromDiff(lines: readonly DiffViewLine[]): { additions: number; deletions: number } {
   return hunkStats(lines);
 }
+
+/** Fast row count for a hunk without running word-level diffing. */
+export function countHunkRows(hunk: ChangeHunk, layout: DiffLayout, hideWhitespace: boolean): number {
+  const lines = shownLines(hunk, hideWhitespace);
+  if (layout === 'unified') return lines.length;
+  let count = 0;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (line.type === 'hunk') {
+      i++;
+      continue;
+    }
+    if (line.type === 'context') {
+      count++;
+      i++;
+      continue;
+    }
+    let dels = 0;
+    while (i < lines.length && lines[i]!.type === 'del') {
+      dels++;
+      i++;
+    }
+    let adds = 0;
+    while (i < lines.length && lines[i]!.type === 'add') {
+      adds++;
+      i++;
+    }
+    count += Math.max(dels, adds);
+  }
+  return count;
+}
