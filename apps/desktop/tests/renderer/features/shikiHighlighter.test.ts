@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codeLanguageFromPath } from '../../../src/renderer/core/lib/codeLanguage';
@@ -179,12 +180,13 @@ describe('shikiTokens', () => {
   }, 30_000);
 
   it('maintains 1:1 exhaustiveness between codeLanguage.ts mappings and shikiCore.ts LANG_LOADERS', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
     const codeLanguageSource = readFileSync(
-      fileURLToPath(new URL('../../../src/renderer/core/lib/codeLanguage.ts', import.meta.url)),
+      resolve(here, '../../../src/renderer/core/lib/codeLanguage.ts'),
       'utf8',
     );
     const shikiCoreSource = readFileSync(
-      fileURLToPath(new URL('../../../src/renderer/features/lib/shikiCore.ts', import.meta.url)),
+      resolve(here, '../../../src/renderer/features/lib/shikiCore.ts'),
       'utf8',
     );
 

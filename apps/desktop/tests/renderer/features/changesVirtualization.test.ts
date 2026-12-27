@@ -1330,13 +1330,17 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
     } as unknown as KimiWebApi));
     changesStore().updatePrefs({ layout: 'split', wrap: false });
 
-    const resizeCallbacks: Array<() => void> = [];
+    const resizeCallbacks: Array<(entries: ResizeObserverEntry[]) => void> = [];
     vi.stubGlobal('ResizeObserver', class {
-      constructor(cb: () => void) { resizeCallbacks.push(cb); }
+      constructor(cb: (entries: ResizeObserverEntry[]) => void) { resizeCallbacks.push(cb); }
       observe(): void {}
       unobserve(): void {}
       disconnect(): void {}
     });
+    const notifyResize = () => {
+      const entries = [{ contentRect: { height: 500, width: 900 } } as ResizeObserverEntry];
+      for (const cb of resizeCallbacks) cb(entries);
+    };
 
     let sideClientWidth = 500;
     let overflowingRowIndex = -1;
@@ -1374,12 +1378,12 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       expect(host.querySelector('.cdl-hscrolls')).toBeNull();
 
       sideClientWidth = 350;
-      for (const cb of resizeCallbacks) cb();
+      notifyResize();
       await flush(8);
       expect(host.querySelector('.cdl-hscrolls')).toBeNull();
 
       overflowingRowIndex = 2;
-      for (const cb of resizeCallbacks) cb();
+      notifyResize();
       await flush(8);
       expect(host.querySelector('.cdl-hscrolls')).not.toBeNull();
 
@@ -1390,7 +1394,7 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
       expect(host.querySelector('.cdl-hscrolls')).not.toBeNull();
 
       sideClientWidth = 800;
-      for (const cb of resizeCallbacks) cb();
+      notifyResize();
       await flush(8);
       expect(host.querySelector('.cdl-hscrolls')).toBeNull();
     } finally {
