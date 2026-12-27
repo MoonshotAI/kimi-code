@@ -21,15 +21,25 @@ import {
   formatDuration,
   formatMessageTime,
   formatTokens,
+  formatZonedDateTime,
+  humanizeCronSchedule,
   normalizeToolName,
+  parseCronCreateResult,
+  parseCronDeleteResult,
+  parseCronListResult,
   parseNotifyUserArgs,
   parseReadOutput,
   parseSwarmResult,
+  parseTaskListResult,
+  parseTaskOutputResult,
+  parseTaskStopResult,
+  parseWaitForResult,
   pathRelativeTo,
   type CompiledSearchSegments,
   type SegmentText,
   type WhitespaceMode,
 } from '../../core/lib';
+import { resolvePluginToolPresentation } from '../../client/plugins';
 import {
   classifyMentionHref,
   pastedTextLineCount,
@@ -62,13 +72,21 @@ import {
   type AssistantRenderBlock,
 } from '../chatTurnRendering';
 import { summarizeActivity } from '../lib/activitySummary';
-import { toolLabel, toolSummary } from '../lib/toolMeta';
+import { computerUseArgFields, toolLabel, toolSummary } from '../lib/toolMeta';
 import { formatCronHeadLabel } from './cronNoticeFormat';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
 import { browserHandledDialogs, digestBrowserActivity } from './tool-calls/browserActivity';
 import { browserPageHost, readableBrowserUrl } from './tool-calls/browserPages';
-import { browserToolFailed, isBrowserTool, type BrowserToolContext } from './tool-calls/browserToolPresentation';
+import {
+  browserToolFailed,
+  browserToolPresentation,
+  isBrowserTool,
+  type BrowserToolContext,
+} from './tool-calls/browserToolPresentation';
+import { browserToolView, type BrowserFact, type BrowserToolView, type BrowserValue } from './tool-calls/browserToolView';
 import { answerFor, clipAskSummary, formatAskQuestionSummary, parseAskBackground, parseAskInput, parseAskOutput, resolveAnswer } from './tool-calls/askUserToolParse';
+import { GOAL_TOOL_KIND, goalHeadline, goalVisibleOutput } from './tool-calls/goalToolOutput';
+import { parseSelectToolsNames, parseSelectToolsResult } from './tool-calls/selectToolsTool';
 import {
   argFallbackText,
   argFilePath,
@@ -82,9 +100,11 @@ import {
   parseReadLineRange,
   parseSwarmInput,
   parseTodoItems,
+  str,
   SWARM_ROW_STATUS_KEYS,
   swarmHeaderMeta,
   swarmRowStatus,
+  urlHost,
 } from './tool-calls/toolArgs';
 
 export interface TurnSearchContext {
@@ -647,6 +667,126 @@ function diffLineSign(line: DiffViewLine): string {
   return line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ';
 }
 
+function pushBrowserValue(builder: SegmentBuilder, value: BrowserValue | null | undefined, t: Translator, locale: string): void {
+  if (!value) return;
+  switch (value.type) {
+    case 'text':
+    case 'code':
+      builder.pushBlock(value.text);
+      return;
+    case 'url':
+      builder.pushBlock(value.url);
+      return;
+    case 'keys':
+      builder.pushBlock(value.keys.join(' + '));
+      return;
+    case 'number':
+      builder.pushBlock(String(value.value));
+      return;
+    case 'bool':
+      builder.pushBlock(t(`tools.browser.detail.bool.${value.value ? 'yes' : 'no'}`));
+      return;
+    case 'duration':
+      builder.pushBlock(formatDuration(value.ms, locale));
+      return;
+    case 'time':
+      builder.pushBlock(String(value.ms));
+      return;
+    case 'bytes':
+      builder.pushBlock(String(value.value));
+      return;
+    case 'point':
+      builder.pushBlock(`${value.x}, ${value.y}`);
+      return;
+    case 'size':
+      builder.pushBlock(`${value.width}×${value.height}`);
+      return;
+    case 'region':
+      builder.pushBlock(`${value.x}, ${value.y} · ${value.width}×${value.height}`);
+      return;
+    case 'element':
+      if (value.name) builder.pushBlock(value.name);
+      builder.pushBlock(value.ref);
+      return;
+  }
+}
+
+function pushBrowserFacts(builder: SegmentBuilder, facts: readonly BrowserFact[], t: Translator, locale: string): void {
+  for (const fact of facts) {
+    builder.pushBlock(t(`tools.browser.detail.facts.${fact.key}`));
+    pushBrowserValue(builder, fact.value, t, locale);
+  }
+}
+
+function pushBrowserToolView(builder: SegmentBuilder, view: BrowserToolView, t: Translator, locale: string): void {
+  for (const section of view.sections) {
+    switch (section.kind) {
+      case 'error':
+        builder.pushBlock(section.code);
+        if (section.message) builder.pushBlock(section.message);
+        pushBrowserFacts(builder, section.facts, t, locale);
+        break;
+      case 'request':
+      case 'result':
+        pushBrowserFacts(builder, section.facts, t, locale);
+        break;
+      case 'page':
+        if (section.title) builder.pushBlock(section.title);
+        if (section.url) builder.pushBlock(section.url);
+        pushBrowserFacts(builder, section.facts, t, locale);
+        for (const change of section.changes) {
+          builder.pushBlock(t(`tools.browser.detail.facts.${change.key}`));
+          pushBrowserValue(builder, change.before, t, locale);
+          pushBrowserValue(builder, change.after, t, locale);
+        }
+        break;
+      case 'elements':
+        pushBrowserFacts(builder, section.facts, t, locale);
+        for (const row of section.rows) {
+          for (const field of [row.ref, row.role, row.name, row.text, row.value, ...row.states]) {
+            if (field) builder.pushBlock(field);
+          }
+        }
+        break;
+      case 'candidates':
+        for (const row of section.rows) {
+          builder.pushBlock(t(`tools.browser.detail.relation.${row.relation}`));
+          for (const field of [row.ref, row.role, row.name, row.tagName, row.id, row.evidence]) {
+            if (field) builder.pushBlock(field);
+          }
+          if (row.classes.length > 0) builder.pushBlock(row.classes.join(' '));
+        }
+        break;
+      case 'tabs':
+        for (const row of section.rows) {
+          for (const field of [row.tabId, row.title, row.url]) {
+            if (field) builder.pushBlock(field);
+          }
+        }
+        break;
+      case 'text':
+        pushBrowserFacts(builder, section.facts, t, locale);
+        for (const block of section.blocks) builder.pushBlock(block.text, 'preserve');
+        break;
+      case 'table':
+        for (const row of section.rows) {
+          for (const cell of row) pushBrowserValue(builder, cell, t, locale);
+        }
+        break;
+      case 'shot':
+        pushBrowserFacts(builder, section.facts, t, locale);
+        break;
+      case 'receipt':
+        break;
+    }
+  }
+  for (const entry of view.rest) {
+    builder.pushBlock(entry.path);
+    const val = typeof entry.value === 'string' ? entry.value : (JSON.stringify(entry.value) ?? '');
+    if (val) builder.pushBlock(val, 'preserve');
+  }
+}
+
 function pushToolCall(
   builder: SegmentBuilder,
   tool: ToolCall,
@@ -655,6 +795,37 @@ function pushToolCall(
 ): void {
   const { t, locale } = ctx;
   const kind = normalizeToolName(tool.name);
+
+  if (tool.mcpAuth) {
+    const req = tool.mcpAuth.phase === 'waiting' ? tool.mcpAuth.request : undefined;
+    const isExpired = req !== undefined && req.expiresAt <= Date.now();
+    const phase = isExpired ? 'expired' : tool.mcpAuth.phase;
+    const server = tool.mcpAuth.serverName.replace(/^plugin-[^:]+:/u, '');
+    builder.pushBlock(t(`tools.mcpAuth.${phase}`, { server }));
+    if (!isExpired && req) {
+      builder.pushBlock(req.authorizationUrl);
+      builder.pushBlock(t('tools.mcpAuth.open'));
+      builder.pushBlock(t('login.copyLink'));
+    }
+    if ((phase === 'failed' || phase === 'reconnectFailed') && tool.output?.length) {
+      builder.pushBlock(t('login.rcViewErrorDetails'));
+    }
+    return;
+  }
+
+  if (isBrowserTool(tool)) {
+    const bctx = ctx.browserContexts.get(tool) ?? {};
+    const presentation = browserToolPresentation(tool, bctx, t);
+    builder.pushBlock(presentation.label);
+    if (presentation.detail) builder.pushBlock(presentation.detail);
+    if (tool.timing) builder.pushBlock(tool.timing);
+    if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true)) {
+      const view = browserToolView(tool, bctx);
+      if (view) pushBrowserToolView(builder, view, t, locale);
+      else pushToolOutput(builder, tool.output);
+    }
+    return;
+  }
 
   if (kind === 'notifyuser' && tool.status !== 'error' && ctx.notifyUserEnabled) {
     const update = parseNotifyUserArgs(tool.arg);
@@ -980,13 +1151,323 @@ function pushToolCall(
     return;
   }
 
-  builder.pushBlock(toolLabel(t, tool.name, tool.arg));
-  const summary = toolSummary(t, tool.name, tool.arg);
+  if (kind === 'web_fetch') {
+    const rec = parseArgRecord(tool.arg);
+    const url = str(rec?.url) ?? str(rec?.uri) ?? '';
+    const host = url ? urlHost(url) : '';
+    const argText = argFallbackText(tool.arg);
+    const hasOutput = !!(tool.output && tool.output.length > 0);
+    builder.pushBlock(t('tools.label.web_fetch'));
+    if (host) builder.pushBlock(host);
+    else if (argText) builder.pushBlock(argText);
+    if (hasOutput && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && hasOutput)) {
+      if (host) builder.pushBlock(host);
+      if (url) builder.pushBlock(url);
+      pushToolOutput(builder, tool.output);
+    }
+    return;
+  }
+
+  if (kind === 'skill') {
+    const rec = parseArgRecord(tool.arg);
+    const skillName = str(rec?.skill) ?? str(rec?.name) ?? '';
+    const skillArgs = str(rec?.args) ?? '';
+    const summary = toolSummary(t, tool.name, tool.arg);
+    const summaryFull = toolSummary(t, tool.name, tool.arg, true);
+    const showOutput = tool.status === 'error' && !!(tool.output && tool.output.length > 0);
+    const canExpand = Boolean(skillArgs) || showOutput || summaryFull !== summary;
+    builder.pushBlock(t('tools.label.skill'));
+    if (summary) builder.pushBlock(summary);
+    if (tool.timing) builder.pushBlock(tool.timing);
+    if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
+      if (skillName) builder.pushBlock(skillName);
+      if (skillArgs) builder.pushBlock(skillArgs, 'preserve');
+      else if (!skillName && summaryFull) builder.pushBlock(summaryFull, 'preserve');
+      if (showOutput) pushToolOutput(builder, tool.output);
+    }
+    return;
+  }
+
+  if (
+    kind === 'creategoal' ||
+    kind === 'getgoal' ||
+    kind === 'setgoalbudget' ||
+    kind === 'updategoal'
+  ) {
+    const rec = parseArgRecord(tool.arg);
+    const objective = str(rec?.objective) ?? '';
+    const criterion = str(rec?.completionCriterion) ?? str(rec?.completion_criterion) ?? '';
+    const headline = goalHeadline(kind, rec, t);
+    const hasOutput = !!(tool.output && tool.output.length > 0);
+    const canExpand = Boolean(criterion) || hasOutput;
+    builder.pushBlock(toolLabel(t, tool.name));
+    if (headline) builder.pushBlock(headline);
+    if (kind === GOAL_TOOL_KIND.create && tool.status === 'ok') {
+      builder.pushBlock(t('status.goalStatusActive'));
+    }
+    if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
+      if (objective) {
+        builder.pushBlock(objective, 'preserve');
+        if (criterion) builder.pushBlock(criterion, 'preserve');
+      }
+      if (hasOutput) pushToolOutput(builder, goalVisibleOutput(tool.output ?? [], kind));
+    }
+    return;
+  }
+
+  if (kind === 'select_tools') {
+    const requested = parseSelectToolsNames(tool.arg);
+    const parsed = tool.status !== 'running' && tool.resultText !== undefined
+      ? parseSelectToolsResult(tool.resultText)
+      : null;
+    const hasParsed =
+      parsed !== null &&
+      (parsed.loaded.length > 0 || parsed.alreadyAvailable.length > 0 || parsed.unknown.length > 0);
+    const summaryParts: string[] = [];
+    if (tool.status === 'running') {
+      summaryParts.push(
+        requested.length > 0
+          ? t('tools.selectTools.loading', { count: requested.length })
+          : t('tools.selectTools.loadingAny'),
+      );
+    } else if (parsed !== null) {
+      if (parsed.loaded.length > 0) summaryParts.push(t('tools.selectTools.loaded', { count: parsed.loaded.length }));
+      if (parsed.alreadyAvailable.length > 0) summaryParts.push(t('tools.selectTools.alreadyAvailable', { count: parsed.alreadyAvailable.length }));
+      if (parsed.unknown.length > 0) summaryParts.push(t('tools.selectTools.unknown', { count: parsed.unknown.length }));
+    }
+    const headerSummary = summaryParts.length > 0
+      ? summaryParts.join(' · ')
+      : tool.status === 'error'
+        ? t('tools.selectTools.failure')
+        : tool.resultText?.trim().length === 0
+          ? t('tools.selectTools.empty')
+          : t('tools.selectTools.fallback');
+    builder.pushBlock(headerSummary);
+    if (tool.status === 'running' && requested.length > 0) builder.pushBlock(requested.join(', '));
+    const loadedSet = new Set(parsed?.loaded ?? []);
+    const reqMatches = requested.length === loadedSet.size && requested.every((n) => loadedSet.has(n));
+    const rows: Array<{ label: string; names: readonly string[] }> = [
+      { label: t('tools.selectTools.field.requested'), names: reqMatches ? [] : requested },
+      { label: t('tools.selectTools.field.loaded'), names: parsed?.loaded ?? [] },
+      { label: t('tools.selectTools.field.alreadyAvailable'), names: parsed?.alreadyAvailable ?? [] },
+      { label: t('tools.selectTools.field.unknown'), names: parsed?.unknown ?? [] },
+    ].filter((r) => r.names.length > 0);
+    const rawLines = tool.status === 'running'
+      ? []
+      : tool.status !== 'error' && hasParsed
+        ? (parsed?.notes ?? [])
+        : (tool.resultText ?? tool.output?.join('\n') ?? '').split('\n').filter((_, i, a) => a.length > 1 || a[0] !== '');
+    const canExpand = rows.length > 0 || rawLines.length > 0;
+    if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
+      for (const row of rows) {
+        builder.pushBlock(row.label);
+        builder.pushBlock(row.names.join('\n'), 'preserve');
+      }
+      if (rawLines.length > 0) pushToolOutput(builder, rawLines);
+    }
+    return;
+  }
+
+  if (kind === 'waitfor') {
+    const rec = parseArgRecord(tool.arg);
+    const taskId = str(rec?.task_id) ?? str(rec?.taskId);
+    const parsed = tool.status === 'error' ? null : parseWaitForResult(tool.output);
+    const firstLine = tool.output?.find((l) => l.trim().length > 0) ?? '';
+    const finStatus = parsed?.finishedStatus
+      ? t(`conversation.notification.status.${parsed.finishedStatus}`)
+      : '';
+    const headline = tool.status === 'running'
+      ? (taskId ? t('tools.waitfor.waitingTask', { id: taskId }) : t('tools.waitfor.waitingAny'))
+      : tool.status === 'error'
+        ? firstLine
+        : !parsed
+          ? (taskId ?? firstLine)
+          : parsed.status === 'completed'
+            ? (parsed.finishedDescription ?? parsed.taskId ?? '')
+            : parsed.status === 'timed_out'
+              ? (parsed.runningCount > 0 ? t('tools.waitfor.stillRunning', { count: parsed.runningCount }) : t('tools.waitfor.timedOut'))
+              : parsed.status === 'interrupted'
+                ? t('tools.waitfor.interrupted')
+                : t('tools.waitfor.noTasks');
+    const waited = parsed && parsed.status !== 'no_tasks' ? formatDuration(parsed.waitedMs, locale) : '';
+    const chip = waited || tool.timing || '';
+    builder.pushBlock(toolLabel(t, tool.name));
+    if (headline) builder.pushBlock(headline);
+    if (chip) builder.pushBlock(chip);
+    if (parsed?.status === 'timed_out') builder.pushBlock(t('tools.waitfor.timedOut'));
+    else if (parsed?.status === 'completed' && finStatus) builder.pushBlock(finStatus);
+    const hasOutput = !!(tool.output && tool.output.length > 0);
+    const canExpand = parsed !== null || hasOutput;
+    if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
+      if (parsed) {
+        const resKey = parsed.status === 'timed_out'
+          ? 'tools.waitfor.timedOut'
+          : parsed.status === 'no_tasks'
+            ? 'tools.waitfor.noTasks'
+            : `tools.waitfor.result.${parsed.status}`;
+        builder.pushBlock(t('tools.waitfor.field.result'));
+        builder.pushBlock(t(resKey));
+        if (parsed.taskId) {
+          builder.pushBlock(t('tools.waitfor.field.task'));
+          builder.pushBlock(parsed.taskId);
+        }
+        if (parsed.status === 'completed' && finStatus) {
+          builder.pushBlock(t('tools.waitfor.field.taskStatus'));
+          builder.pushBlock(finStatus);
+        }
+        if (parsed.status === 'completed' && parsed.finishedDescription) {
+          builder.pushBlock(t('tools.waitfor.field.description'));
+          builder.pushBlock(parsed.finishedDescription, 'preserve');
+        }
+        if (waited) {
+          builder.pushBlock(t('tools.waitfor.field.waited'));
+          builder.pushBlock(waited);
+        }
+        if (parsed.runningSamples.length > 0) {
+          builder.pushBlock(t('tools.waitfor.field.runningTasks'));
+          for (const sample of parsed.runningSamples) builder.pushBlock(sample);
+        }
+        if (parsed.warning) {
+          builder.pushBlock(t('tools.waitfor.field.warning'));
+          builder.pushBlock(parsed.warning, 'preserve');
+        }
+        if (parsed.outputPreview) pushToolOutput(builder, parsed.outputPreview.split('\n'));
+      } else if (hasOutput) {
+        pushToolOutput(builder, tool.output);
+      }
+    }
+    return;
+  }
+
+  if (kind === 'tasklist' || kind === 'taskoutput' || kind === 'taskstop') {
+    const rec = parseArgRecord(tool.arg);
+    const taskId = str(rec?.task_id) ?? '';
+    const activeOnly = rec?.active_only !== false;
+    const isOk = tool.status === 'ok';
+    const list = isOk && kind === 'tasklist' ? parseTaskListResult(tool.output) : null;
+    const read = isOk && kind === 'taskoutput' ? parseTaskOutputResult(tool.output) : null;
+    const stop = isOk && kind === 'taskstop' ? parseTaskStopResult(tool.output) : null;
+    const fields = read?.fields ?? stop;
+    const subject = kind === 'tasklist'
+      ? t(activeOnly ? 'tools.bgTask.active' : 'tools.bgTask.all')
+      : (fields?.description || taskId);
+    const chip = list
+      ? (list.count > 0 ? t('tools.bgTask.count', { count: list.count }) : t('tools.bgTask.none'))
+      : (fields?.status ?? '');
+    builder.pushBlock(toolLabel(t, tool.name));
+    if (subject) builder.pushBlock(subject);
+    if (chip) builder.pushBlock(chip);
+    const hasOutput = !!(tool.output && tool.output.length > 0);
+    const canExpand = (list?.tasks.length ?? 0) > 0 || fields !== null || hasOutput;
+    if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
+      if (list && list.tasks.length > 0) {
+        for (const task of list.tasks) {
+          builder.pushBlock(task.description || task.task_id);
+          if (task.kind) builder.pushBlock(task.kind);
+          if (task.status) builder.pushBlock(task.status);
+        }
+      } else if (fields) {
+        for (const key of ['status', 'kind', 'command', 'pid', 'exit_code', 'subagent_type', 'model', 'reason', 'stop_reason', 'output_path']) {
+          const val = fields[key];
+          if (!val) continue;
+          builder.pushBlock(t(`tools.bgTask.field.${key}`));
+          builder.pushBlock(val, 'preserve');
+        }
+      }
+      if (read?.truncated) builder.pushBlock(t('tools.bgTask.truncated'));
+      if (read) pushToolOutput(builder, read.output);
+      else if (list === null && fields === null && hasOutput) pushToolOutput(builder, tool.output);
+    }
+    return;
+  }
+
+  if (kind === 'croncreate' || kind === 'cronlist' || kind === 'crondelete') {
+    const rec = parseArgRecord(tool.arg);
+    const promptArg = str(rec?.prompt) ?? '';
+    const summary = toolSummary(t, tool.name, tool.arg);
+    const summaryFull = toolSummary(t, tool.name, tool.arg, true);
+    const isOk = tool.status === 'ok';
+    const created = isOk && kind === 'croncreate' ? parseCronCreateResult(tool.output) : null;
+    const deleted = isOk && kind === 'crondelete' ? parseCronDeleteResult(tool.output) : null;
+    const list = isOk && kind === 'cronlist' ? parseCronListResult(tool.output) : null;
+    const parsed = created !== null || deleted !== null || list !== null;
+    const hasOutput = !!(tool.output && tool.output.length > 0);
+    const showArgs = !parsed && summaryFull !== '' && summaryFull !== summary;
+    const fieldSource = deleted ?? created;
+    const canExpand = fieldSource !== null || list !== null || showArgs || (!parsed && hasOutput);
+    builder.pushBlock(toolLabel(t, tool.name, tool.arg));
+    if (summary) builder.pushBlock(summary);
+    if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
+      if (fieldSource) {
+        const schedule = fieldSource.cron ? (humanizeCronSchedule(t, fieldSource.cron, fieldSource.recurring !== 'false') ?? '') : '';
+        const promptVal = deleted ? (fieldSource.prompt ?? '') : promptArg;
+        const nextFire = !deleted && fieldSource.nextFireAt && fieldSource.nextFireAt !== 'null'
+          ? formatZonedDateTime(locale, fieldSource.nextFireAt)
+          : '';
+        for (const [key, val] of [
+          ['id', fieldSource.id ?? ''],
+          ['cron', fieldSource.cron ?? ''],
+          ['schedule', schedule],
+          ['prompt', promptVal],
+          ['nextFireAt', nextFire],
+        ] as const) {
+          if (!val) continue;
+          builder.pushBlock(t(`tools.cron.field.${key}`));
+          builder.pushBlock(val, 'preserve');
+        }
+      } else if (list) {
+        if (list.jobs.length === 0) builder.pushBlock(t('tools.cron.none'));
+        for (const job of list.jobs) {
+          let preview = job.prompt ?? '';
+          if (preview) {
+            try {
+              const p: unknown = JSON.parse(preview);
+              if (typeof p === 'string') preview = p;
+            } catch {
+              // keep raw prompt string
+            }
+          }
+          builder.pushBlock(preview || job.id, 'preserve');
+          builder.pushBlock(job.id);
+        }
+      }
+      if (showArgs) builder.pushBlock(summaryFull, 'preserve');
+      if (!parsed && hasOutput) pushToolOutput(builder, tool.output);
+    }
+    return;
+  }
+
+  const pluginPresentation = resolvePluginToolPresentation(tool.name, tool.arg, tool.id);
+  const label = pluginPresentation?.label ?? toolLabel(t, tool.name, tool.arg);
+  const summary = pluginPresentation?.summary ?? toolSummary(t, tool.name, tool.arg);
+  const summaryFull = toolSummary(t, tool.name, tool.arg, true);
+  const argFields = computerUseArgFields(t, tool.name, tool.arg);
+  const hasMedia = tool.status === 'ok' && tool.media !== undefined;
+  const outputLines = hasMedia
+    ? (tool.resultText?.trimEnd() ? tool.resultText.trimEnd().split('\n') : undefined)
+    : tool.output;
+  const hasOutput = !!(tool.output && tool.output.length > 0);
+  const canExpand =
+    hasOutput ||
+    hasMedia ||
+    argFields.length > 0 ||
+    (Boolean(summaryFull) && summaryFull !== summary);
+
+  builder.pushBlock(label);
   if (summary) builder.pushBlock(summary);
   if (tool.timing) builder.pushBlock(tool.timing);
 
-  if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true)) {
-    pushToolOutput(builder, tool.output);
+  if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
+    for (const field of argFields) {
+      builder.pushBlock(field.label);
+      builder.pushBlock(field.value, 'preserve');
+    }
+    if (summaryFull && summaryFull !== summary) {
+      builder.pushBlock(summaryFull, 'preserve');
+    }
+    if (outputLines && outputLines.length > 0) {
+      pushToolOutput(builder, outputLines);
+    }
   }
 }
 
@@ -1377,7 +1858,7 @@ function assistantRunDynamicSignature(
       if (block.kind !== 'tool') continue;
       if (isBrowserTool(block.tool)) {
         const bctx = ctx.browserContexts.get(block.tool);
-        if (bctx) parts.push(`b:${block.tool.id}:${bctx.url ?? ''}:${bctx.title ?? ''}:${bctx.page ?? ''}:${bctx.address ?? ''}`);
+        if (bctx) parts.push(`b:${block.tool.id}:${bctx.element ?? ''}:${bctx.url ?? ''}:${bctx.title ?? ''}:${bctx.page ?? ''}:${bctx.address ?? ''}`);
       } else if (entry === turn && normalizeToolName(block.tool.name) === 'agentswarm') {
         const members = ctx.resolveSwarmMembers?.(block.tool.id);
         if (members && members.length > 0) {

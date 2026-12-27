@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
-import { compileSearchQuery, compileSearchSegments, countCompiledMatches } from '../../../src/renderer/core/lib';
+import { BROWSER_TOOL_NAME, compileSearchQuery, compileSearchSegments, countCompiledMatches } from '../../../src/renderer/core/lib';
 import { createTurnSearchIndexCache, extractTurnSearchSegments, turnSearchCacheKey, type TurnSearchContext } from '../../../src/renderer/features/chat/turnSearchText';
 import { msg } from './helpers/dom';
 
@@ -521,6 +521,74 @@ describe('extractTurnSearchSegments', () => {
     const expanded = makeBlockState('ask-bg', [['tool:ask-bg:open', true]]);
     expect(countInTurn(bgAskTurn, 'TAIL_TOKEN_Q1', { ...baseOpts, rowState: () => expanded })).toBe(1);
     expect(countInTurn(bgAskTurn, q2, { ...baseOpts, rowState: () => expanded })).toBe(1);
+  });
+
+  it('indexes BrowserTool resolved context headlines, SkillTool args, and GenericTool summaryFull', () => {
+    const baseOpts: Partial<TurnSearchContext> = { turnFolding: false, activityRunFolding: false };
+
+    const browserTool = {
+      id: 'br-click-1',
+      name: BROWSER_TOOL_NAME,
+      arg: JSON.stringify({ operation: 'page.element.click', snapshotId: 'snap-7', ref: 'e42' }),
+      status: 'ok' as const,
+      output: [JSON.stringify({ ok: true, tab: { title: 'Checkout', url: 'https://shop.example.com/cart' } })],
+    };
+    const browserTurn: ChatTurn = {
+      id: 'a-browser-ctx',
+      role: 'assistant',
+      no: 1,
+      text: '',
+      blocks: [{ kind: 'tool', tool: browserTool }],
+    };
+    const browserContexts = new Map([[browserTool, { element: 'Confirm purchase', page: 'Checkout', url: 'https://shop.example.com/cart', title: 'Checkout' }]]);
+    expect(countInTurn(browserTurn, 'Confirm purchase', { ...baseOpts, browserContexts })).toBe(1);
+    expect(countInTurn(browserTurn, 'https://shop.example.com/cart', { ...baseOpts, browserContexts })).toBe(0);
+    const browserOpen = makeBlockState('br-click-1', [['tool:br-click-1:open', true]]);
+    expect(countInTurn(browserTurn, 'https://shop.example.com/cart', { ...baseOpts, browserContexts, rowState: () => browserOpen })).toBe(1);
+
+    const longSkillArgs = `${'deploy-step-argument '.repeat(8)}SKILL_TAIL_TOKEN`;
+    const skillTurn: ChatTurn = {
+      id: 'a-skill',
+      role: 'assistant',
+      no: 2,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'sk-1',
+            name: 'Skill',
+            arg: JSON.stringify({ skill: 'release-check', args: longSkillArgs }),
+            status: 'ok',
+          },
+        },
+      ],
+    };
+    expect(countInTurn(skillTurn, 'SKILL_TAIL_TOKEN', baseOpts)).toBe(0);
+    const skillOpen = makeBlockState('sk-1', [['tool:sk-1:open', true]]);
+    expect(countInTurn(skillTurn, 'SKILL_TAIL_TOKEN', { ...baseOpts, rowState: () => skillOpen })).toBe(1);
+
+    const longGenericArg = `${'generic-tool-payload-segment '.repeat(8)}GENERIC_TAIL_TOKEN`;
+    const genericTurn: ChatTurn = {
+      id: 'a-generic',
+      role: 'assistant',
+      no: 3,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'gen-1',
+            name: 'custom_lookup',
+            arg: JSON.stringify({ query: longGenericArg }),
+            status: 'ok',
+          },
+        },
+      ],
+    };
+    expect(countInTurn(genericTurn, 'GENERIC_TAIL_TOKEN', baseOpts)).toBe(0);
+    const genericOpen = makeBlockState('gen-1', [['tool:gen-1:open', true]]);
+    expect(countInTurn(genericTurn, 'GENERIC_TAIL_TOKEN', { ...baseOpts, rowState: () => genericOpen })).toBe(1);
   });
 
   it('changes turnSearchCacheKey when secondary context fields or rowState openRows update and avoids quadratic run scans', () => {
