@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
+import { directSends, firstSendMarkdown } from './nightly-first-send.mjs';
 import { interactionProblems, interactionSummary } from './interaction-evidence.mjs';
 import { featureCoverage, featureCoverageMarkdown } from './e2e-feature-coverage.mjs';
 import { crossNight, EARLIER_NIGHTS, nightIndex, resultPart } from './nightly-history.mjs';
@@ -320,6 +321,7 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
       control: coverageFailures ? controlSummary(metricDocuments, record.run.sha, coverageFailures) : undefined,
     }),
     ...(execution && { execution }),
+    directSends: directSends(record),
     ...(record.interruptedShards?.length && { interruptedShards: record.interruptedShards }),
     ...(repeatExecution && { repeatExecution }),
     ...(unregistered.length && { missingServices: unregistered }),
@@ -380,6 +382,7 @@ export function scorecardMarkdown(card) {
       ...card.missingServices.map(([pair, count, files = []]) => `| ${pair} | ${count} | ${files.join('、') || '未定位'} |`), '',
     ] : []),
     ...interactionSummary(card.metrics, card.problems),
+    ...firstSendMarkdown(card.metrics, card.directSends),
     `前几晚：${card.nights.map(night => `${night.createdAt.slice(0, 10)} ${NIGHT_STATES[String(night.green)]}`).join('，')}`,
     '',
     '| 指标 | 维度 | 值 |',

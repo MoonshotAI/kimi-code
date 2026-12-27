@@ -79,7 +79,7 @@ Agent 调用 MCP 授权工具并获准执行后，仍需在服务商网页确认
 
 项目级 `mcp.json` 可以执行本地命令，因此只在受信任的工作区启用：
 
-- **交互式会话**：发现未信任项目的 MCP server 时，终端会列出传输方式和启动目标。核对命令、参数或远程 URL 后选择 `Trust and continue` 启用；选择 `Exit` 则退出且不启用。
+- **交互式会话**：发现未信任工作区的 MCP server 时，终端会列出传输方式和启动目标。核对命令、参数或远程 URL 后选择 `Trust and continue` 启用；选择 `Exit` 则退出且不启用。
 - **无头运行**：CI 中的 `kimi -p` 等场景无法弹窗确认，未信任工作区的项目级 server 默认禁用。可将 [`KIMI_CODE_TRUST_WORKSPACE`](../configuration/env-vars.md#运行时开关) 设为 `1` 信任当前进程，或在 `config.toml` 中设置 [`[workspace] require_trust = false`](../configuration/config-files.md#workspace-trust) 全局关闭检查；后者仅在所有工作区均可信时使用。
 
 ## 连接、超时与重连

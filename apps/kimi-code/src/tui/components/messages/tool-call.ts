@@ -24,7 +24,7 @@ import {
 import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { Markdown, type KimiMarkdownOptions } from '#/tui/components/markdown/markdown';
 import { highlightLines, langFromPath } from '#/tui/components/media/code-highlight';
-import { renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
+import { renderClusteredDiff, renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
 import {
   BRAILLE_SPINNER_FRAMES,
   BRAILLE_SPINNER_INTERVAL_MS,
@@ -48,6 +48,7 @@ import {
   STATUS_BULLET,
   SUCCESS_MARK,
 } from '#/tui/constant/symbols';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import type { PointerLook } from '#/tui/theme/theme';
@@ -90,6 +91,8 @@ import {
   dimPaddedText,
   domElementForCard,
   domElementForDetail,
+  formatBytes,
+  formatElapsed,
   indentedDimText,
   isSpilledToolOutput,
   styledToolSpan,
@@ -136,6 +139,10 @@ interface OngoingSubCall {
   readonly streamingArguments?: string | undefined;
 }
 
+function subToolVerb(phase: SubToolActivity['phase']): string {
+  return phase === 'ongoing' ? t({ en: 'Using', zh: '正在调用' }) : t({ en: 'Used', zh: '已调用' });
+}
+
 interface SubToolActivity {
   readonly id: string;
   name: string;
@@ -171,16 +178,19 @@ export interface ToolCallReadSnapshot {
 
 function backgroundFailureMessage(
   status: 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost' | undefined,
-): string | undefined {
+): LocalizedText | undefined {
   switch (status) {
     case 'lost':
-      return 'Background agent lost (session restarted before completion)';
+      return {
+        en: 'Background agent lost (session restarted before completion)',
+        zh: '后台智能体已丢失（会话在它完成前重启）',
+      };
     case 'killed':
-      return 'Background agent killed';
+      return { en: 'Background agent killed', zh: '后台智能体已停止' };
     case 'timed_out':
-      return 'Background agent timed out';
+      return { en: 'Background agent timed out', zh: '后台智能体超时' };
     case 'failed':
-      return 'Background agent failed';
+      return { en: 'Background agent failed', zh: '后台智能体失败' };
     case 'completed':
     case undefined:
       return undefined;
@@ -209,19 +219,6 @@ function formatSubagentTokens(usage: TokenUsage | undefined): string | undefined
   const total = usageTotal(usage);
   if (total <= 0) return undefined;
   return `${formatTokenCount(total)} tok`;
-}
-
-function formatByteSize(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-function formatElapsed(seconds: number): string {
-  if (seconds < 60) return `${String(seconds)}s`;
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  return `${String(minutes)}m ${String(remainder)}s`;
 }
 
 function extractApprovedPlan(output: string): string {
@@ -473,7 +470,7 @@ export function extractKeyArgumentDetail(
       summary += ` · ${makeWorkspaceRelativePath(path, workspaceDir)}`;
     }
     if (args['include_ignored'] === true) {
-      summary += ' · include ignored';
+      summary += t({ en: ' · include ignored', zh: ' · 含已忽略的文件' });
     }
     return { text: summary, keep: 'head' };
   }
@@ -496,14 +493,14 @@ export function extractKeyArgumentDetail(
 
 function formatSubagentLabel(agentName: string | undefined): string {
   const raw = agentName?.trim();
-  if (raw === undefined || raw.length === 0) return 'SubAgent';
+  if (raw === undefined || raw.length === 0) return t({ en: 'SubAgent', zh: '子智能体' });
   const label = raw
     .split(/[-_\s]+/)
     .filter((part) => part.length > 0)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
   if (/\bagent$/i.test(label)) return label;
-  return `${label} Agent`;
+  return t({ en: `${label} Agent`, zh: `${label} 智能体` });
 }
 
 function tailNonEmptyLines(text: string, maxLines: number): string[] {
@@ -665,7 +662,7 @@ function notifyUserPrefix(fullscreen: boolean): string {
   if (fullscreen) return currentTheme.fg('primary', STATUS_BULLET);
   return `${currentTheme.bg(
     'primary',
-    chalk.hex(NOTIFY_USER_MARK_FOREGROUND)(NOTIFY_USER_MARK),
+    chalk.hex(NOTIFY_USER_MARK_FOREGROUND)(t(NOTIFY_USER_MARK)),
   )} `;
 }
 
@@ -1037,25 +1034,18 @@ function splitNodesWithUnselectablePrefix(
 class EditDiffBodyComponent extends MultiLineTextDomBox {
   constructor(
     private readonly lines: readonly string[],
-    private readonly interactiveHint: boolean,
+    private readonly hiddenHint: string | undefined,
   ) {
-    super(lines, 2);
+    super(hiddenHint === undefined ? lines : [...lines, hiddenHint], 2);
   }
 
   protected override populateDomBox(box: Box): void {
-    const lastLine = this.lines.at(-1);
-    const lastPlain = lastLine === undefined ? '' : stripTerminalSequences(lastLine);
-    const hasExpandHint =
-      lastLine !== undefined &&
-      lastPlain.trimStart().startsWith('… ') &&
-      lastPlain.includes('to expand)');
-    const bodyLines = hasExpandHint ? this.lines.slice(0, -1) : this.lines;
     const children: Box[] = [];
-    if (bodyLines.length > 0) {
+    if (this.lines.length > 0) {
       const codeBox = new Box();
       Object.assign(codeBox.style, { paddingLeft: 2, paddingRight: 2 });
       const block = new TextBlock();
-      for (const [index, line] of bodyLines.entries()) {
+      for (const [index, line] of this.lines.entries()) {
         const plain = stripTerminalSequences(line);
         const isGapMeta = plain.startsWith('     … ');
         if (index > 0) {
@@ -1072,8 +1062,8 @@ class EditDiffBodyComponent extends MultiLineTextDomBox {
       codeBox.append(block);
       children.push(codeBox);
     }
-    if (hasExpandHint) {
-      children.push(buildExpandHintRow(2, lastPlain, this.interactiveHint));
+    if (this.hiddenHint !== undefined) {
+      children.push(buildExpandHintRow(2, stripTerminalSequences(this.hiddenHint), true));
     }
     box.replaceChildren(...children);
   }
@@ -1153,7 +1143,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   private subagentModel: string | undefined;
   private subagentEffort: string | undefined;
   private subagentResultSummary: string | undefined;
-  private subagentError: string | undefined;
+  private subagentError: string | LocalizedText | undefined;
   private streamingProgressTimer: ReturnType<typeof setInterval> | undefined;
   private subagentElapsedTimer: ReturnType<typeof setInterval> | undefined;
   private subagentStartedAtMs: number | undefined;
@@ -1609,7 +1599,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     this.liveOutput += text;
     this.hiddenContent = undefined;
     if (this.liveOutput.length > MAX_LIVE_OUTPUT_CHARS) {
-      this.liveOutput = `[…truncated]\n${this.liveOutput.slice(
+      this.liveOutput = `${t({ en: '[…truncated]', zh: '[…已截断]' })}\n${this.liveOutput.slice(
         this.liveOutput.length - MAX_LIVE_OUTPUT_CHARS,
       )}`;
     }
@@ -1701,7 +1691,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     );
     const derivedPhase = this.getDerivedSubagentPhase();
     const errorText =
-      this.subagentError ?? (derivedPhase === 'failed' ? this.result?.output : undefined);
+      this.subagentErrorText() ?? (derivedPhase === 'failed' ? this.result?.output : undefined);
     return {
       toolCallId: this.toolCall.id,
       toolName: this.toolCall.name,
@@ -1788,6 +1778,11 @@ export class ToolCallComponent extends Container implements DomComponent {
       ...(output !== undefined ? { output } : {}),
       orderSeq: ++this.subToolOrderSeq,
     });
+  }
+
+  private subagentErrorText(): string | undefined {
+    const error = this.subagentError;
+    return error === undefined || typeof error === 'string' ? error : t(error);
   }
 
   private getCombinedSubagentText(): string {
@@ -1887,7 +1882,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   private buildDetachHintBlock(): void {
     if (!this.detachHintVisible) return;
     if (this.result !== undefined) return;
-    this.addChild(new CardOnly(dimPaddedText(DETACH_HINT_TEXT, 2, 'none')));
+    this.addChild(new CardOnly(dimPaddedText(t(DETACH_HINT_TEXT), 2, 'none')));
   }
 
   private syncSubagentElapsedTimer(): void {
@@ -2166,7 +2161,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     const existingOutput = options?.replace === true ? '' : (activity?.output ?? '');
     let output = existingOutput + text;
     if (output.length > MAX_LIVE_OUTPUT_CHARS) {
-      output = `[…truncated]\n${output.slice(output.length - MAX_LIVE_OUTPUT_CHARS)}`;
+      output = `${t({ en: '[…truncated]', zh: '[…已截断]' })}\n${output.slice(output.length - MAX_LIVE_OUTPUT_CHARS)}`;
     }
     this.upsertSubToolActivity(id, name, args, activity?.phase ?? 'ongoing', output);
     this.rebuildContent();
@@ -2213,7 +2208,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     const bullet = this.statusMarker();
 
     if (toolCall.name === 'ExitPlanMode') {
-      const label = currentTheme.boldFg('primary', 'Current plan');
+      const label = currentTheme.boldFg('primary', t({ en: 'Current plan', zh: '当前计划' }));
       if (!isFinished || result === undefined || result.is_error === true) {
         return label;
       }
@@ -2221,12 +2216,12 @@ export class ToolCallComponent extends Container implements DomComponent {
       if (outcome.kind === 'approved') {
         const chipText =
           outcome.chosen !== undefined && outcome.chosen.length > 0
-            ? `Approved: ${outcome.chosen}`
-            : 'Approved';
+            ? t({ en: `Approved: ${outcome.chosen}`, zh: `已批准：${outcome.chosen}` })
+            : t({ en: 'Approved', zh: '已批准' });
         return `${label}${currentTheme.fg('success', ` · ${chipText}`)}`;
       }
       if (outcome.kind === 'auto_approved') {
-        return `${label}${currentTheme.fg('warning', ' · Auto-approved')}`;
+        return `${label}${currentTheme.fg('warning', t({ en: ' · Auto-approved', zh: ' · 已自动批准' }))}`;
       }
       return label;
     }
@@ -2235,13 +2230,13 @@ export class ToolCallComponent extends Container implements DomComponent {
       const isBackgroundAsk = toolCall.args['background'] === true;
       const label = isFinished
         ? isError
-          ? 'Could not collect your input'
+          ? t({ en: 'Could not collect your input', zh: '未能收到你的回答' })
           : isBackgroundAsk
-            ? 'Started background question'
-          : 'Collected your answers'
+            ? t({ en: 'Started background question', zh: '已在后台提问' })
+            : t({ en: 'Collected your answers', zh: '已收到你的回答' })
         : isBackgroundAsk
-          ? 'Starting background question'
-          : 'Waiting for your input';
+          ? t({ en: 'Starting background question', zh: '正在后台提问' })
+          : t({ en: 'Waiting for your input', zh: '等待你回答' });
       const tone = isError ? 'error' : 'primary';
       return bulletedHeader(bullet, currentTheme.boldFg(tone, label));
     }
@@ -2250,7 +2245,10 @@ export class ToolCallComponent extends Container implements DomComponent {
       if (isTruncated) {
         return bulletedHeader(
           bullet,
-          `${currentTheme.boldFg('error', 'Update cut off')}${currentTheme.dim(' (arguments truncated by max_tokens)')}`,
+          currentTheme.boldFg('error', t({ en: 'Update cut off', zh: '进展被截断' })) +
+            currentTheme.dim(
+              t({ en: ' (arguments truncated by max_tokens)', zh: '（参数达到 max_tokens 上限）' }),
+            ),
         );
       }
       const delivery = notifyResultState(result?.output);
@@ -2266,12 +2264,12 @@ export class ToolCallComponent extends Container implements DomComponent {
         return content;
       }
       const label = isError
-        ? 'Could not send you an update'
+        ? t({ en: 'Could not send you an update', zh: '进展发送失败' })
         : delivery === 'displayed'
-          ? 'Sent you an update'
+          ? t({ en: 'Sent you an update', zh: '已发送进展' })
           : delivery === 'suppressed'
-            ? 'Update not displayed'
-            : 'Update completed';
+            ? t({ en: 'Update not displayed', zh: '进展未显示' })
+            : t({ en: 'Update completed', zh: '进展已处理' });
       const tone = isError ? 'error' : 'primary';
       const preview = extractKeyArgumentDetail(toolCall.name, toolCall.args, this.workspaceDir);
       const head = currentTheme.boldFg(tone, label);
@@ -2288,10 +2286,12 @@ export class ToolCallComponent extends Container implements DomComponent {
       if (isTruncated) {
         return bulletedHeader(
           bullet,
-          `${currentTheme.fg('error', 'Truncated')} ${currentTheme.boldFg('primary', 'Bash')}`,
+          `${currentTheme.fg('error', t({ en: 'Truncated', zh: '已截断' }))} ${currentTheme.boldFg('primary', 'Bash')}`,
         );
       }
-      const label = isFinished ? 'Ran a command' : 'Running a command';
+      const label = isFinished
+        ? t({ en: 'Ran a command', zh: '已运行命令' })
+        : t({ en: 'Running a command', zh: '正在运行命令' });
       const tone = isError ? 'error' : 'primary';
       const command = extractKeyArgumentDetail(toolCall.name, toolCall.args, this.workspaceDir);
       const chipStr = isFinished && result !== undefined ? this.buildHeaderChip(result) : '';
@@ -2326,8 +2326,14 @@ export class ToolCallComponent extends Container implements DomComponent {
     }
 
     const finishedVerb =
-      toolCall.name === 'TodoList' && isTodoListRead(toolCall.args) ? 'Read' : 'Used';
-    const verb = isFinished ? finishedVerb : isTruncated ? 'Truncated' : 'Using';
+      toolCall.name === 'TodoList' && isTodoListRead(toolCall.args)
+        ? t({ en: 'Read', zh: '已读取' })
+        : t({ en: 'Used', zh: '已调用' });
+    const verb = isFinished
+      ? finishedVerb
+      : isTruncated
+        ? t({ en: 'Truncated', zh: '已截断' })
+        : t({ en: 'Using', zh: '正在调用' });
     const keyArg = extractKeyArgumentDetail(toolCall.name, toolCall.args, this.workspaceDir);
     const decoded = decodeMcpToolName(toolCall.name);
     const verbStyled = isTruncated
@@ -2459,8 +2465,14 @@ export class ToolCallComponent extends Container implements DomComponent {
     const phaseChip = this.formatPhaseChip();
     const headerLabel =
       this.subagentAgentName !== undefined
-        ? `subagent ${this.subagentAgentName} (${this.formatAgentId()})`
-        : `subagent (${this.formatAgentId()})`;
+        ? t({
+            en: `subagent ${this.subagentAgentName} (${this.formatAgentId()})`,
+            zh: `子智能体 ${this.subagentAgentName}（${this.formatAgentId()}）`,
+          })
+        : t({
+            en: `subagent (${this.formatAgentId()})`,
+            zh: `子智能体（${this.formatAgentId()}）`,
+          });
     this.addChild(
       new ToolTextComponent(`  ${currentTheme.dim(`↳ ${headerLabel}`)}${phaseChip}`, 0, 0, {
         paddingLeft: 2,
@@ -2471,7 +2483,10 @@ export class ToolCallComponent extends Container implements DomComponent {
 
     if (this.hiddenSubCallCount > 0) {
       const suffix = this.hiddenSubCallCount > 1 ? 's' : '';
-      const moreText = `${String(this.hiddenSubCallCount)} more tool call${suffix} …`;
+      const moreText = t({
+        en: `${String(this.hiddenSubCallCount)} more tool call${suffix} …`,
+        zh: `还有 ${String(this.hiddenSubCallCount)} 次工具调用…`,
+      });
       this.addChild(
         new ToolTextComponent(currentTheme.italic(currentTheme.dim(`    ${moreText}`)), 0, 0, {
           paddingLeft: 4,
@@ -2488,8 +2503,12 @@ export class ToolCallComponent extends Container implements DomComponent {
       const keyArg = extractKeyArgument(sub.name, sub.args, this.workspaceDir);
       const nameCol = currentTheme.fg('primary', sub.name);
       const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
+      const line = t({
+        en: `    ${mark} Used ${nameCol}${argCol}`,
+        zh: `    ${mark} 已调用 ${nameCol}${argCol}`,
+      });
       this.addChild(
-        new ToolTextComponent(`    ${mark} Used ${nameCol}${argCol}`, 0, 0, {
+        new ToolTextComponent(line, 0, 0, {
           paddingLeft: 4,
           prefix: {
             width: 2,
@@ -2500,7 +2519,7 @@ export class ToolCallComponent extends Container implements DomComponent {
             ],
           },
           build: () => [
-            'Used ',
+            t({ en: 'Used ', zh: '已调用 ' }),
             styledToolSpan(sub.name, { color: themeColor('primary') }),
             ...(keyArg ? [styledToolSpan(` (${keyArg})`, { dim: true })] : []),
           ],
@@ -2512,12 +2531,16 @@ export class ToolCallComponent extends Container implements DomComponent {
       const keyArg = extractKeyArgument(call.name, call.args, this.workspaceDir);
       const nameCol = currentTheme.fg('primary', call.name);
       const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
+      const line = t({
+        en: `    ${currentTheme.dim('…')} Using ${nameCol}${argCol}`,
+        zh: `    ${currentTheme.dim('…')} 正在调用 ${nameCol}${argCol}`,
+      });
       this.addChild(
-        new ToolTextComponent(`    ${currentTheme.dim('…')} Using ${nameCol}${argCol}`, 0, 0, {
+        new ToolTextComponent(line, 0, 0, {
           paddingLeft: 4,
           prefix: { width: 2, build: () => [styledToolSpan('… ', { dim: true })] },
           build: () => [
-            'Using ',
+            t({ en: 'Using ', zh: '正在调用 ' }),
             styledToolSpan(call.name, { color: themeColor('primary') }),
             ...(keyArg ? [styledToolSpan(` (${keyArg})`, { dim: true })] : []),
           ],
@@ -2545,8 +2568,9 @@ export class ToolCallComponent extends Container implements DomComponent {
       }
     }
 
-    if (this.subagentPhase === 'failed' && this.subagentError !== undefined) {
-      const errLines = this.subagentError.split('\n');
+    const errorText = this.subagentErrorText();
+    if (this.subagentPhase === 'failed' && errorText !== undefined) {
+      const errLines = errorText.split('\n');
       for (const line of errLines) {
         this.addChild(
           new ToolTextComponent(`    ${currentTheme.fg('error', '└')} ${line}`, 0, 0, {
@@ -2564,18 +2588,25 @@ export class ToolCallComponent extends Container implements DomComponent {
     const parts: string[] = [];
     switch (this.subagentPhase) {
       case 'queued':
-        parts.push('○ queued');
+        parts.push(t({ en: '○ queued', zh: '○ 排队中' }));
         break;
       case 'spawning':
-        parts.push('↻ starting…');
+        parts.push(t({ en: '↻ starting…', zh: '↻ 正在启动…' }));
         break;
       case 'running':
-        parts.push('↻ running');
+        parts.push(t({ en: '↻ running', zh: '↻ 运行中' }));
         break;
       case 'done': {
-        parts.push(currentTheme.fg('success', '✓ done'));
+        parts.push(currentTheme.fg('success', t({ en: '✓ done', zh: '✓ 已完成' })));
         const toolCount = this.finishedSubCalls.length + this.hiddenSubCallCount;
-        if (toolCount > 0) parts.push(`${String(toolCount)} tool${toolCount > 1 ? 's' : ''}`);
+        if (toolCount > 0) {
+          parts.push(
+            t({
+              en: `${String(toolCount)} tool${toolCount > 1 ? 's' : ''}`,
+              zh: `${String(toolCount)} 次工具调用`,
+            }),
+          );
+        }
         const tokens =
           formatSubagentContextTokens(this.subagentContextTokens) ??
           formatSubagentTokens(this.subagentUsage);
@@ -2583,10 +2614,10 @@ export class ToolCallComponent extends Container implements DomComponent {
         break;
       }
       case 'failed':
-        parts.push(currentTheme.fg('error', '✗ failed'));
+        parts.push(currentTheme.fg('error', t({ en: '✗ failed', zh: '✗ 失败' })));
         break;
       case 'backgrounded':
-        parts.push('◐ backgrounded');
+        parts.push(t({ en: '◐ backgrounded', zh: '◐ 后台运行中' }));
         break;
     }
     return parts.length > 0 ? currentTheme.dim(` · ${parts.join(' · ')}`) : '';
@@ -2637,13 +2668,20 @@ export class ToolCallComponent extends Container implements DomComponent {
       rawDescription.length > MAX_SUBAGENT_DESCRIPTION_LENGTH
         ? `${rawDescription.slice(0, MAX_SUBAGENT_DESCRIPTION_LENGTH - 1)}…`
         : rawDescription;
-    const descriptionPlain = description.length > 0 ? ` (${description})` : '';
+    const descriptionPlain =
+      description.length > 0 ? t({ en: ` (${description})`, zh: `（${description}）` }) : '';
     const descriptionText = descriptionPlain.length > 0 ? currentTheme.dim(descriptionPlain) : '';
     const statsText = this.formatSingleSubagentStatsText();
     if (isDone) {
       return bulletedHeader(
         marker,
-        `${currentTheme.boldFg('success', labelText)} ${currentTheme.fg('success', `Completed${descriptionPlain}${statsText}`)}`,
+        `${currentTheme.boldFg('success', labelText)} ${currentTheme.fg(
+          'success',
+          t({
+            en: `Completed${descriptionPlain}${statsText}`,
+            zh: `已完成${descriptionPlain}${statsText}`,
+          }),
+        )}`,
       );
     }
     const stats = currentTheme.dim(statsText);
@@ -2653,18 +2691,18 @@ export class ToolCallComponent extends Container implements DomComponent {
   private formatSingleSubagentStatus(phase: SubagentPhase | undefined): string {
     switch (phase) {
       case 'done':
-        return currentTheme.fg('success', 'Completed');
+        return currentTheme.fg('success', t({ en: 'Completed', zh: '已完成' }));
       case 'failed':
-        return currentTheme.fg('error', 'Failed');
+        return currentTheme.fg('error', t({ en: 'Failed', zh: '失败' }));
       case 'running':
-        return currentTheme.fg('primary', 'Running');
+        return currentTheme.fg('primary', t({ en: 'Running', zh: '运行中' }));
       case 'backgrounded':
-        return 'Backgrounded';
+        return t({ en: 'Backgrounded', zh: '后台运行中' });
       case 'queued':
-        return currentTheme.fg('primary', 'Queued');
+        return currentTheme.fg('primary', t({ en: 'Queued', zh: '排队中' }));
       case 'spawning':
       case undefined:
-        return currentTheme.fg('primary', 'Starting');
+        return currentTheme.fg('primary', t({ en: 'Starting', zh: '启动中' }));
     }
   }
 
@@ -2672,7 +2710,12 @@ export class ToolCallComponent extends Container implements DomComponent {
     const parts: string[] = [];
     if (this.subagentModel !== undefined) parts.push(this.subagentModel);
     if (this.subagentEffort !== undefined) parts.push(this.subagentEffort);
-    parts.push(`${String(this.subToolActivities.size)} tool${this.subToolActivities.size === 1 ? '' : 's'}`);
+    parts.push(
+      t({
+        en: `${String(this.subToolActivities.size)} tool${this.subToolActivities.size === 1 ? '' : 's'}`,
+        zh: `${String(this.subToolActivities.size)} 次工具调用`,
+      }),
+    );
     const elapsed = this.getSubagentElapsedSeconds();
     if (elapsed !== undefined) parts.push(formatElapsed(elapsed));
     const tokens =
@@ -2752,17 +2795,24 @@ export class ToolCallComponent extends Container implements DomComponent {
     return undefined;
   }
 
+  private subagentToolCountLabel(): string {
+    const count = this.subToolActivities.size;
+    return t({
+      en: `${String(count)} tool${count === 1 ? '' : 's'}`,
+      zh: `${String(count)} 次工具调用`,
+    });
+  }
+
   private buildSingleSubagentSummaryComponent(): ToolTextComponent {
     const ansi = this.buildSingleSubagentSummaryLine();
     return new ToolTextComponent(ansi, 0, 0, {
       paddingLeft: 2,
       prefix: { width: 2, build: () => [styledToolSpan('· ', { dim: true })] },
       build: () => {
-        const toolCount = this.subToolActivities.size;
-        const countLabel = `${String(toolCount)} tool${toolCount === 1 ? '' : 's'}`;
+        const countLabel = this.subagentToolCountLabel();
         const current = this.getCurrentSubToolActivity();
         if (current === undefined) return [styledToolSpan(countLabel, { dim: true })];
-        const verb = current.phase === 'ongoing' ? 'Using' : 'Used';
+        const verb = subToolVerb(current.phase);
         const keyArg = extractKeyArgument(current.name, current.args, this.workspaceDir);
         const nodes: (Span | string)[] = [
           styledToolSpan(`${countLabel} · `, { dim: true }),
@@ -2781,13 +2831,12 @@ export class ToolCallComponent extends Container implements DomComponent {
   }
 
   private buildSingleSubagentSummaryLine(): string {
-    const toolCount = this.subToolActivities.size;
-    const countLabel = `${String(toolCount)} tool${toolCount === 1 ? '' : 's'}`;
+    const countLabel = this.subagentToolCountLabel();
     const current = this.getCurrentSubToolActivity();
     if (current === undefined) {
       return currentTheme.dim(`  · ${countLabel}`);
     }
-    const verb = current.phase === 'ongoing' ? 'Using' : 'Used';
+    const verb = subToolVerb(current.phase);
     const keyArg = extractKeyArgument(current.name, current.args, this.workspaceDir);
     const nameCol = currentTheme.fg('primary', current.name);
     const argCol = keyArg ? currentTheme.dim(` (${keyArg})`) : '';
@@ -2822,7 +2871,7 @@ export class ToolCallComponent extends Container implements DomComponent {
 
   private buildSingleSubagentResultWindow(kind: 'output' | 'error'): Component {
     const gutter = currentTheme.dim('│');
-    const source = kind === 'error' ? this.subagentError : this.subagentText;
+    const source = kind === 'error' ? this.subagentErrorText() : this.subagentText;
     const text = source === undefined ? '' : tailNonEmptyLines(source, 2).join('\n');
     const styled =
       kind === 'error' ? currentTheme.fg('error', text) : currentTheme.fg('text', text);
@@ -2844,7 +2893,10 @@ export class ToolCallComponent extends Container implements DomComponent {
     if (this.result === undefined && this.toolCall.truncated === true) {
       this.addChild(
         dimPaddedText(
-          'Tool call arguments truncated by max_tokens — call never executed.',
+          t({
+            en: 'Tool call arguments truncated by max_tokens — call never executed.',
+            zh: '工具调用参数被 max_tokens 截断，没有执行。',
+          }),
           2,
         ),
       );
@@ -2893,7 +2945,10 @@ export class ToolCallComponent extends Container implements DomComponent {
       if (writeShouldCap && remaining > 0) {
         this.addChild(
           new InteractiveExpandHintComponent(
-            `… (${String(remaining)} more lines, ${String(allLines.length)} total, ctrl+o to expand)`,
+            t({
+              en: `… (${String(remaining)} more lines, ${String(allLines.length)} total, ctrl+o to expand)`,
+              zh: `… 还有 ${String(remaining)} 行，共 ${String(allLines.length)} 行（ctrl+o 展开）`,
+            }),
           ),
         );
       }
@@ -2902,7 +2957,7 @@ export class ToolCallComponent extends Container implements DomComponent {
       const newStr = str(this.toolCall.args['new_string']);
       if (oldStr.length === 0 && newStr.length === 0) return;
       const filePath = str(this.toolCall.args['file_path'] ?? this.toolCall.args['path']);
-      const lines = renderDiffLinesClustered(oldStr, newStr, filePath, {
+      const { lines, hiddenHint } = renderClusteredDiff(oldStr, newStr, filePath, {
         contextLines: 3,
         ...(shouldCap ? { maxLines: COMMAND_PREVIEW_LINES } : {}),
       });
@@ -2919,12 +2974,14 @@ export class ToolCallComponent extends Container implements DomComponent {
         );
       }
       if (lines.length > 1) {
-        this.addChild(new EditDiffBodyComponent(lines.slice(1), shouldCap));
+        this.addChild(new EditDiffBodyComponent(lines.slice(1), hiddenHint));
       }
     } else if (name === 'Bash') {
       const executionCwd = this.stampedExecutionCwd();
       if (executionCwd !== undefined) {
-        this.addChild(dimPaddedText(`cwd: ${executionCwd}`, 2));
+        this.addChild(
+          dimPaddedText(t({ en: `cwd: ${executionCwd}`, zh: `工作目录：${executionCwd}` }), 2),
+        );
       }
       if (!this.expanded) return;
       const command = str(this.toolCall.args['command']);
@@ -2988,10 +3045,18 @@ export class ToolCallComponent extends Container implements DomComponent {
       const startedAtMs = this.toolCall.streamingStartedAtMs;
       const elapsedSeconds =
         startedAtMs === undefined ? 0 : Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
-      const target = filePath.length > 0 ? ` for ${filePath}` : '';
-      const progress = `Preparing changes${target}... ${formatByteSize(bytes)} · ${formatElapsed(
-        elapsedSeconds,
-      )} elapsed`;
+      const size = formatBytes(bytes);
+      const elapsed = formatElapsed(elapsedSeconds);
+      const progress =
+        filePath.length > 0
+          ? t({
+              en: `Preparing changes for ${filePath}... ${size} · ${elapsed} elapsed`,
+              zh: `正在准备修改 ${filePath}… ${size} · 已用 ${elapsed}`,
+            })
+          : t({
+              en: `Preparing changes... ${size} · ${elapsed} elapsed`,
+              zh: `正在准备修改… ${size} · 已用 ${elapsed}`,
+            });
       this.addChild(dimPaddedText(progress, 2));
       return;
     }
@@ -3045,7 +3110,7 @@ export class ToolCallComponent extends Container implements DomComponent {
     if (!isExitPlanModeOutcomeOutput(result.output)) return undefined;
     const outcome = interpretExitPlanModeOutcome(result.output);
     if (outcome.kind !== 'rejected') return undefined;
-    return { label: 'Rejected', colorHex: currentTheme.color('error') };
+    return { label: t({ en: 'Rejected', zh: '已拒绝' }), colorHex: currentTheme.color('error') };
   }
 
   private buildContent(): void {
@@ -3074,7 +3139,7 @@ export class ToolCallComponent extends Container implements DomComponent {
         if (trimmed.length > 0) {
           const labelTone = (text: string) => currentTheme.boldFg('warning', text);
           this.addChild(
-            new ToolTextComponent(labelTone('↪ Suggestion'), 2, 0, {
+            new ToolTextComponent(labelTone(t({ en: '↪ Suggestion', zh: '↪ 修改建议' })), 2, 0, {
               paddingLeft: 2,
               paddingRight: 2,
               prefix: {
@@ -3082,7 +3147,10 @@ export class ToolCallComponent extends Container implements DomComponent {
                 build: () => [styledToolSpan('↪ ', { bold: true, color: themeColor('warning') })],
               },
               build: () => [
-                styledToolSpan('Suggestion', { bold: true, color: themeColor('warning') }),
+                styledToolSpan(t({ en: 'Suggestion', zh: '修改建议' }), {
+                  bold: true,
+                  color: themeColor('warning'),
+                }),
               ],
             }),
           );
@@ -3140,6 +3208,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   private buildAgentSwarmResultSummary(result: ToolResultBlockData): void {
     const summary = agentSwarmResultSummaryFromOutput(result.output);
     const dim = (s: string): string => currentTheme.fg('textDim', s);
+    const lead = t({ en: 'Agent swarm: ', zh: 'Swarm 结果：' });
     const segments: string[] = [];
     const domEntries: {
       readonly mark: string;
@@ -3149,31 +3218,40 @@ export class ToolCallComponent extends Container implements DomComponent {
 
     if (summary.completed > 0) {
       const mark = `${SUCCESS_MARK.trimEnd()} `;
-      const text = `${String(summary.completed)} completed`;
+      const text = t({
+        en: `${String(summary.completed)} completed`,
+        zh: `${String(summary.completed)} 个已完成`,
+      });
       segments.push(currentTheme.fg('success', `${mark}${text}`));
       domEntries.push({ mark, text, color: 'success' });
     }
     if (summary.failed > 0) {
       const mark = `${FAILURE_MARK.trimEnd()} `;
-      const text = `${String(summary.failed)} failed`;
+      const text = t({
+        en: `${String(summary.failed)} failed`,
+        zh: `${String(summary.failed)} 个失败`,
+      });
       segments.push(currentTheme.fg('error', `${mark}${text}`));
       domEntries.push({ mark, text, color: 'error' });
     }
     if (summary.aborted > 0) {
       const mark = `${ABORTED_MARK} `;
-      const text = `${String(summary.aborted)} aborted`;
+      const text = t({
+        en: `${String(summary.aborted)} aborted`,
+        zh: `${String(summary.aborted)} 个已中止`,
+      });
       segments.push(currentTheme.fg('warning', `${mark}${text}`));
       domEntries.push({ mark, text, color: 'warning' });
     }
 
     if (segments.length > 0) {
       this.addChild(
-        new ToolTextComponent(`${dim('Agent swarm: ')}${segments.join(dim(' · '))}`, 2, 0, {
+        new ToolTextComponent(`${dim(lead)}${segments.join(dim(' · '))}`, 2, 0, {
           paddingLeft: 2,
           paddingRight: 2,
           build: () => {
             const nodes: (Span | string)[] = [
-              styledToolSpan('Agent swarm: ', { color: themeColor('textDim') }),
+              styledToolSpan(lead, { color: themeColor('textDim') }),
             ];
             for (const [index, entry] of domEntries.entries()) {
               if (index > 0) nodes.push(styledToolSpan(' · ', { color: themeColor('textDim') }));
@@ -3199,14 +3277,18 @@ export class ToolCallComponent extends Container implements DomComponent {
       : result.is_error === true
         ? `${FAILURE_MARK.trimEnd()} `
         : `${SUCCESS_MARK.trimEnd()} `;
-    const statusText = isAborted ? 'Aborted.' : result.is_error === true ? 'Failed.' : 'Completed.';
+    const statusText = isAborted
+      ? t({ en: 'Aborted.', zh: '已中止。' })
+      : result.is_error === true
+        ? t({ en: 'Failed.', zh: '失败。' })
+        : t({ en: 'Completed.', zh: '已完成。' });
     const label = `${statusMark}${statusText}`;
     this.addChild(
-      new ToolTextComponent(`${dim('Agent swarm: ')}${currentTheme.fg(colorToken, label)}`, 2, 0, {
+      new ToolTextComponent(`${dim(lead)}${currentTheme.fg(colorToken, label)}`, 2, 0, {
         paddingLeft: 2,
         paddingRight: 2,
         build: () => [
-          styledToolSpan('Agent swarm: ', { color: themeColor('textDim') }),
+          styledToolSpan(lead, { color: themeColor('textDim') }),
           styledToolSpan(statusMark, { color: themeColor(colorToken), ...DECORATION }),
           styledToolSpan(statusText, { color: themeColor(colorToken) }),
         ],
@@ -3233,7 +3315,9 @@ export class ToolCallComponent extends Container implements DomComponent {
 
     if (!hasAnswers) {
       const noteText =
-        typeof note === 'string' && note.length > 0 ? note : 'User dismissed the question.';
+        typeof note === 'string' && note.length > 0
+          ? note
+          : t({ en: 'User dismissed the question.', zh: '你关闭了这个提问。' });
       this.addChild(indentedDimText(2, noteText));
       return true;
     }
@@ -3271,13 +3355,15 @@ function computeLatestActivity(
   if (ongoing.size > 0) {
     const lastOngoing = [...ongoing.values()].at(-1);
     if (lastOngoing !== undefined) {
-      return formatActivityLine('Using', lastOngoing.name, lastOngoing.args, workspaceDir);
+      const verb = t({ en: 'Using', zh: '正在调用' });
+      return formatActivityLine(verb, lastOngoing.name, lastOngoing.args, workspaceDir);
     }
   }
   if (finished.length > 0) {
     const last = finished.at(-1);
     if (last !== undefined) {
-      return formatActivityLine('Used', last.name, last.args, workspaceDir);
+      const verb = t({ en: 'Used', zh: '已调用' });
+      return formatActivityLine(verb, last.name, last.args, workspaceDir);
     }
   }
   if (text.length > 0) {

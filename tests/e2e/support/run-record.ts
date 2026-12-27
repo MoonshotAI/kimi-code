@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { DesktopCleanup } from './windows-desktop';
 import type { Metric } from './metrics';
 import { evidenceText, failureEvidence, type FailureEvidence } from './failure-evidence';
@@ -165,6 +167,7 @@ type CleanupSample = DesktopCleanup['samples'][number] & { readonly driverStep?:
 type CleanupRecord = Omit<DesktopCleanup, 'samples'> & { readonly samples: readonly CleanupSample[] };
 
 export interface RunRecord {
+  readonly firstSend?: RecordData['firstSend'];
   readonly schema: typeof RECORD_SCHEMA;
   readonly diagnosis?: FailureEvidence;
   readonly tuiApproval?: { readonly step: number; readonly firstFrame: number; readonly inLastFrame: boolean };
@@ -228,6 +231,11 @@ export function plain(text: string): string {
 
 export function caseId(file: string, title: string): string {
   return `${file.startsWith('scenarios/') ? file.slice('scenarios/'.length) : file} › ${title}`;
+}
+
+export function recordStem(project: string, id: string, repeat: number, retry: number, rerun: boolean): string {
+  const hash = createHash('sha256').update(`${project}\u0000${id}`).digest('hex').slice(0, 16);
+  return `${hash}-${repeat}-${retry}${rerun ? '-rerun' : ''}`;
 }
 
 function cellsOf(line: string): string[] {
@@ -442,6 +450,7 @@ export function buildRecord(input: RecordInput): RunRecord {
     run: input.run,
     attempt: input.attempt,
     steps,
+    ...(data?.firstSend ? { firstSend: data.firstSend } : {}),
     ...(data?.calls ? { calls: data.calls } : {}),
     ...(data?.checks?.length ? { checks: data.checks } : {}),
     ...(input.cleanupError ? { cleanupError: input.cleanupError } : {}),

@@ -2,6 +2,7 @@ import type { DirectoryChange } from '@moonshot-ai/testkit/fixtures';
 import type { FakeModel, ModelRequest, ScriptedStep } from '@moonshot-ai/testkit/model';
 import { fileURLToPath } from 'node:url';
 
+import { firstSendOf, type FirstSend } from './first-send';
 import type { DesktopShutdown } from './desktop-shutdown';
 import type { DesktopCleanup } from './windows-desktop';
 import type { RecordingStart } from './replay';
@@ -59,7 +60,7 @@ export interface ActionCall extends DriverEvidence {
   outcome?: 'returned' | 'threw';
 }
 
-export type CheckSource = 'model' | 'service' | 'network' | 'image' | 'workspace' | 'cache' | 'process';
+export type CheckSource = 'model' | 'service' | 'network' | 'image' | 'workspace' | 'cache' | 'process' | 'web-page';
 
 export interface ReplySummary {
   readonly kind: ScriptedStep['kind'];
@@ -99,6 +100,7 @@ type HoldTimeout = NonNullable<ReturnType<FakeModel['holdTimeout']>>;
 
 export interface RecordData {
   readonly holdTimeout?: HoldTimeout & { readonly teardownStartedAt: number; readonly observedAt: number };
+  readonly firstSend?: FirstSend | null;
   readonly calls?: readonly ActionCall[];
   readonly checks?: readonly CheckSource[];
   readonly desktopCommands?: number;
@@ -113,6 +115,11 @@ export interface RecordData {
   readonly disk: readonly DiskChange[] | null;
   readonly closing: ClosingChecks;
   readonly recordings: readonly RecordingStart[];
+}
+
+export function readRecordData(body: Buffer): RecordData {
+  const data = JSON.parse(body.toString('utf8')) as RecordData;
+  return { ...data, firstSend: firstSendOf(data.firstSend) };
 }
 
 export function clipped(text: string): string {

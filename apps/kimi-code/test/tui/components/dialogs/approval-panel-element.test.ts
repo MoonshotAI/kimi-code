@@ -7,6 +7,7 @@ import {
   ApprovalPanelComponent,
   type ApprovalPanelResponse,
 } from '#/tui/components/dialogs/approval-panel';
+import { setLocale } from '#/tui/i18n';
 import type { PendingApproval } from '#/tui/reverse-rpc/types';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
@@ -81,6 +82,7 @@ afterEach(() => {
   vi.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
+  setLocale('en');
 });
 
 async function openFeedbackPanel(size?: { width: number; height: number }) {
@@ -244,6 +246,7 @@ describe('ApprovalPanelComponent on TuiDomScreen', () => {
   it.each([
     {
       hint: 'the count of hidden lines of a file',
+      locale: 'en' as const,
       start: '4 more lines hidden',
       display: [
         {
@@ -255,6 +258,7 @@ describe('ApprovalPanelComponent on TuiDomScreen', () => {
     },
     {
       hint: 'the count of hidden changes of a diff',
+      locale: 'en' as const,
       start: 'more changes hidden',
       display: [
         {
@@ -265,7 +269,21 @@ describe('ApprovalPanelComponent on TuiDomScreen', () => {
         },
       ],
     },
-  ])('selects nothing from a drag that starts on $hint and goes up into the preview', async ({ start, display }) => {
+    {
+      hint: 'the Chinese count of hidden changes of a diff',
+      locale: 'zh' as const,
+      start: '行改动',
+      display: [
+        {
+          type: 'diff' as const,
+          path: 'src/many.ts',
+          old_text: Array.from({ length: 30 }, (_, i) => `old ${String(i)}`).join('\n'),
+          new_text: Array.from({ length: 30 }, (_, i) => `new ${String(i)}`).join('\n'),
+        },
+      ],
+    },
+  ])('selects nothing from a drag that starts on $hint and goes up into the preview', async ({ locale, start, display }) => {
+    setLocale(locale);
     const request: PendingApproval = {
       data: {
         id: 'app-hidden',

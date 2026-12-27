@@ -21,17 +21,24 @@ import {
 
 import type { DockLayout, DockPart } from '#/tui/components/chrome/dock-section';
 import { highlightLines, langFromPath } from '#/tui/components/media/code-highlight';
-import { renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
+import {
+  renderClusteredDiff,
+  renderDiffLinesClustered,
+} from '#/tui/components/media/diff-preview';
+import { t, type LocalizedText } from '#/tui/i18n';
 import type {
   ApprovalPanelChoice,
   DiffDisplayBlock,
   DisplayBlock,
   FileContentDisplayBlock,
+  FileOpDisplayBlock,
   PendingApproval,
+  TodoDisplayItem,
 } from '#/tui/reverse-rpc/types';
 import { currentTheme, type ColorPalette } from '#/tui/theme';
 import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
+import { padEndToWidth } from '#/tui/utils/text-width';
 
 import {
   blankRow,
@@ -74,6 +81,18 @@ const DESCRIPTION_AREA_MAX_ROWS = 3;
 const REVIEW_DETAIL_MAX_LINES = 2;
 const CONTENT_SUMMARY_MAX_LINES = 10;
 const ANSI_SGR_RE = /\u001B\[[0-9;]*m/g;
+export const FILE_OPERATION_LABEL: Readonly<Record<FileOpDisplayBlock['operation'], LocalizedText>> = {
+  read: { en: 'read', zh: '读取' },
+  write: { en: 'write', zh: '写入' },
+  edit: { en: 'edit', zh: '编辑' },
+  glob: { en: 'glob', zh: '查找' },
+  grep: { en: 'grep', zh: '搜索' },
+};
+const TODO_STATUS_LABEL: Readonly<Record<TodoDisplayItem['status'], LocalizedText>> = {
+  pending: { en: 'pending', zh: '待处理' },
+  in_progress: { en: 'in_progress', zh: '进行中' },
+  done: { en: 'done', zh: '已完成' },
+};
 
 interface BlockStyles {
   strong: (s: string) => string;
@@ -121,10 +140,12 @@ function renderShellDisplayBlock(
 ): string[] {
   const lines: string[] = [];
   if (block.cwd !== undefined && block.cwd.length > 0) {
-    lines.push(s.dim(`cwd: ${block.cwd}`));
+    lines.push(s.dim(t({ en: `cwd: ${block.cwd}`, zh: `工作目录：${block.cwd}` })));
   }
   if (block.danger !== undefined) {
-    lines.push(s.errorBold(`Dangerous: ${block.danger}`));
+    lines.push(
+      s.errorBold(t({ en: `Dangerous: ${block.danger}`, zh: `高危操作：${block.danger}` })),
+    );
   }
   const cmdLines = block.command.length > 0 ? block.command.split('\n') : [''];
   cmdLines.forEach((cmdLine, idx) => {
@@ -146,7 +167,7 @@ function renderDisplayBlock(
     case 'diff':
       return renderDiffLinesClustered(block.old_text, block.new_text, block.path, {
         contextLines: 3,
-        expandKeyHint: 'ctrl+e to preview',
+        expandKeyHint: t({ en: 'ctrl+e to preview', zh: 'ctrl+e 预览' }),
         maxLines: DIFF_SUMMARY_MAX_LINES,
       });
     case 'file_content': {
@@ -161,7 +182,10 @@ function renderDisplayBlock(
       if (remaining > 0) {
         lines.push(
           s.dim(
-            `     … ${String(remaining)} more line${remaining > 1 ? 's' : ''} hidden (ctrl+e to preview)`,
+            t({
+              en: `     … ${String(remaining)} more line${remaining > 1 ? 's' : ''} hidden (ctrl+e to preview)`,
+              zh: `     … 还有 ${String(remaining)} 行（ctrl+e 预览）`,
+            }),
           ),
         );
       }
@@ -170,7 +194,7 @@ function renderDisplayBlock(
     case 'shell':
       return renderShellDisplayBlock(block, s, contentWidth);
     case 'file_op': {
-      const op = s.accent(block.operation.padEnd(5));
+      const op = s.accent(padEndToWidth(t(FILE_OPERATION_LABEL[block.operation]), 5));
       const lines = [`${op} ${s.strong(block.path)}`];
       if (block.detail !== undefined && block.detail.length > 0) {
         lines.push(s.dim(block.detail));
@@ -182,9 +206,9 @@ function renderDisplayBlock(
       return [`${method} ${s.strong(block.url)}`];
     }
     case 'search': {
-      const lines = [`${s.accent('search')} ${s.strong(block.query)}`];
+      const lines = [`${s.accent(t({ en: 'search', zh: '搜索' }))} ${s.strong(block.query)}`];
       if (block.scope !== undefined && block.scope.length > 0) {
-        lines.push(s.dim(`scope: ${block.scope}`));
+        lines.push(s.dim(t({ en: `scope: ${block.scope}`, zh: `范围：${block.scope}` })));
       }
       return lines;
     }
@@ -205,10 +229,17 @@ function renderDisplayBlock(
         : [];
     case 'background_task':
       return [
-        s.strong(`${block.status} ${block.kind} task ${block.task_id}: ${block.description}`),
+        s.strong(
+          t({
+            en: `${block.status} ${block.kind} task ${block.task_id}: ${block.description}`,
+            zh: `${block.status} ${block.kind} 任务 ${block.task_id}：${block.description}`,
+          }),
+        ),
       ];
     case 'todo':
-      return block.items.map((item) => s.strong(`- [${item.status}] ${item.title}`));
+      return block.items.map((item) =>
+        s.strong(`- [${t(TODO_STATUS_LABEL[item.status])}] ${item.title}`),
+      );
     default:
       return [];
   }
@@ -255,21 +286,23 @@ function splitAnsiPrefixUnselectable(
 function buildDisplayBlockElements(block: DisplayBlock): Box[] {
   switch (block.type) {
     case 'diff': {
-      const rendered = renderDiffLinesClustered(block.old_text, block.new_text, block.path, {
-        contextLines: 3,
-        expandKeyHint: 'ctrl+e to preview',
-        maxLines: DIFF_SUMMARY_MAX_LINES,
-      });
-      if (rendered.length === 0) return [];
+      const { lines, hiddenHint } = renderClusteredDiff(
+        block.old_text,
+        block.new_text,
+        block.path,
+        {
+          contextLines: 3,
+          expandKeyHint: t({ en: 'ctrl+e to preview', zh: 'ctrl+e 预览' }),
+          maxLines: DIFF_SUMMARY_MAX_LINES,
+        },
+      );
+      if (lines.length === 0) return [];
       const header = singleLine('');
-      header.append(...spansFromAnsi(rendered[0]!));
+      header.append(...spansFromAnsi(lines[0]!));
       const out: Box[] = [];
       const wrap = new Box();
       wrap.append(header);
-      const bodyLines = rendered.slice(1);
-      const lastPlain = bodyLines.at(-1)?.replaceAll(ANSI_SGR_RE, '').trimStart() ?? '';
-      const hiddenChanges =
-        lastPlain.startsWith('… ') && lastPlain.includes('to expand)') ? bodyLines.pop() : undefined;
+      const bodyLines = lines.slice(1);
       if (bodyLines.length > 0) {
         const diffBlock = new TextBlock('');
         diffBlock.style.textWrap = 'nowrap';
@@ -298,8 +331,8 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
         });
         wrap.append(diffBlock);
       }
-      if (hiddenChanges !== undefined) {
-        wrap.append(new HintRow(ONE_ROW, {}, ...spansFromAnsi(hiddenChanges)).element);
+      if (hiddenHint !== undefined) {
+        wrap.append(new HintRow(ONE_ROW, {}, ...spansFromAnsi(hiddenHint)).element);
       }
       out.push(wrap);
       return out;
@@ -332,7 +365,10 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
           new HintRow(
             { color: themeColor('textDim') },
             { paddingLeft: 5 },
-            `… ${String(remaining)} more line${remaining > 1 ? 's' : ''} hidden (ctrl+e to preview)`,
+            t({
+              en: `… ${String(remaining)} more line${remaining > 1 ? 's' : ''} hidden (ctrl+e to preview)`,
+              zh: `… 还有 ${String(remaining)} 行（ctrl+e 预览）`,
+            }),
           ).element,
         );
       }
@@ -341,11 +377,18 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
     case 'shell': {
       const wrap = new Box();
       if (block.cwd !== undefined && block.cwd.length > 0) {
-        wrap.append(singleLine(`cwd: ${block.cwd}`, { color: themeColor('textDim') }));
+        wrap.append(
+          singleLine(t({ en: `cwd: ${block.cwd}`, zh: `工作目录：${block.cwd}` }), {
+            color: themeColor('textDim'),
+          }),
+        );
       }
       if (block.danger !== undefined) {
         wrap.append(
-          multiLine(`Dangerous: ${block.danger}`, { color: themeColor('error'), bold: true }),
+          multiLine(t({ en: `Dangerous: ${block.danger}`, zh: `高危操作：${block.danger}` }), {
+            color: themeColor('error'),
+            bold: true,
+          }),
         );
       }
       const cmdLines = block.command.length > 0 ? block.command.split('\n') : [''];
@@ -377,7 +420,9 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
       const wrap = new Box();
       const head = singleLine('');
       head.append(
-        span(`${block.operation.padEnd(5)} `, { color: themeColor('accent') }),
+        span(`${padEndToWidth(t(FILE_OPERATION_LABEL[block.operation]), 5)} `, {
+          color: themeColor('accent'),
+        }),
         span(block.path, { color: themeColor('textStrong') }),
       );
       wrap.append(head);
@@ -402,12 +447,16 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
       const wrap = new Box();
       const line = singleLine('');
       line.append(
-        span('search ', { color: themeColor('accent') }),
+        span(t({ en: 'search ', zh: '搜索 ' }), { color: themeColor('accent') }),
         span(block.query, { color: themeColor('textStrong') }),
       );
       wrap.append(line);
       if (block.scope !== undefined && block.scope.length > 0) {
-        wrap.append(singleLine(`scope: ${block.scope}`, { color: themeColor('textDim') }));
+        wrap.append(
+          singleLine(t({ en: `scope: ${block.scope}`, zh: `范围：${block.scope}` }), {
+            color: themeColor('textDim'),
+          }),
+        );
       }
       return [wrap];
     }
@@ -463,7 +512,10 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
       const wrap = new Box();
       wrap.append(
         singleLine(
-          `${block.status} ${block.kind} task ${block.task_id}: ${block.description}`,
+          t({
+            en: `${block.status} ${block.kind} task ${block.task_id}: ${block.description}`,
+            zh: `${block.status} ${block.kind} 任务 ${block.task_id}：${block.description}`,
+          }),
           { color: themeColor('textStrong') },
         ),
       );
@@ -473,7 +525,9 @@ function buildDisplayBlockElements(block: DisplayBlock): Box[] {
       const wrap = new Box();
       for (const item of block.items) {
         wrap.append(
-          singleLine(`- [${item.status}] ${item.title}`, { color: themeColor('textStrong') }),
+          singleLine(`- [${t(TODO_STATUS_LABEL[item.status])}] ${item.title}`, {
+            color: themeColor('textStrong'),
+          }),
         );
       }
       return [wrap];
@@ -511,20 +565,24 @@ function descriptionAreaHeight(choices: readonly ApprovalPanelChoice[], width: n
   );
 }
 
+function subagentLabel(name: string): string {
+  return t({ en: `sub agent · ${name}`, zh: `子智能体 · ${name}` });
+}
+
 function headerFor(toolName: string): string {
   switch (toolName) {
     case 'Bash':
-      return 'Run this command?';
+      return t({ en: 'Run this command?', zh: '运行这条命令？' });
     case 'Write':
-      return 'Write this file?';
+      return t({ en: 'Write this file?', zh: '写入这个文件？' });
     case 'Edit':
-      return 'Apply these edits?';
+      return t({ en: 'Apply these edits?', zh: '应用这些修改？' });
     case 'TaskStop':
-      return 'Stop this task?';
+      return t({ en: 'Stop this task?', zh: '停止这个任务？' });
     case 'ExitPlanMode':
-      return 'Ready to build with this plan?';
+      return t({ en: 'Ready to build with this plan?', zh: '按这个计划开始执行？' });
     default:
-      return `Approve ${toolName}?`;
+      return t({ en: `Approve ${toolName}?`, zh: `批准 ${toolName}？` });
   }
 }
 
@@ -698,7 +756,7 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
       title.append(span(`  ${environment}`, { color: themeColor('textDim') }));
     }
     if (subagent !== undefined) {
-      title.append(span(`  sub agent · ${subagent}`, { color: themeColor('textDim') }));
+      title.append(span(`  ${subagentLabel(subagent)}`, { color: themeColor('textDim') }));
     }
     const head = new Box();
     Object.assign(head.style, { borderTopStyle: 'solid' });
@@ -862,14 +920,20 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
   }
 
   private hintText(width: number): string {
-    if (!this.isFocused) return 'esc back to approval';
-    if (this.feedbackMode) return 'Type feedback · ↵ submit.';
+    if (!this.isFocused) return t({ en: 'esc back to approval', zh: 'esc 返回审批' });
+    if (this.feedbackMode) return t({ en: 'Type feedback · ↵ submit.', zh: '输入反馈 · ↵ 提交。' });
     const canPreview = this.visibleBlocks().some(
       (block) => block.type === 'diff' || block.type === 'file_content',
     );
-    const previewHint = canPreview ? ' · ctrl+e preview' : '';
-    const scrollHint = this.bodyOverflows(width) ? ' · shift+↑/↓ scroll' : '';
-    return `↑/↓ select · ${buildNumericHint(this.choiceCount())} choose · ↵ confirm${previewHint}${scrollHint}`;
+    const previewHint = canPreview ? t({ en: ' · ctrl+e preview', zh: ' · ctrl+e 预览' }) : '';
+    const scrollHint = this.bodyOverflows(width)
+      ? t({ en: ' · shift+↑/↓ scroll', zh: ' · shift+↑/↓ 滚动' })
+      : '';
+    const choiceHint = t({
+      en: `↑/↓ select · ${buildNumericHint(this.choiceCount())} choose · ↵ confirm`,
+      zh: `↑/↓ 移动 · ${buildNumericHint(this.choiceCount())} 选择 · ↵ 确认`,
+    });
+    return `${choiceHint}${previewHint}${scrollHint}`;
   }
 
   private submit(index: number, feedback: string = ''): void {
@@ -1007,7 +1071,7 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
       currentTheme.fg(this.isFocused ? 'borderFocus' : 'border', '─'.repeat(width)),
       `  ${borderColorBold('▶')} ${borderColorBold(headerFor(this.request.data.tool_name))}` +
         (environment === undefined ? '' : `  ${dim(environment)}`) +
-        (subagent === undefined ? '' : `  ${dim(`sub agent · ${subagent}`)}`),
+        (subagent === undefined ? '' : `  ${dim(subagentLabel(subagent))}`),
     ];
     if (this.visibleBlocks().length > 0 || this.request.data.description) lines.push('');
     return lines.map((line) => truncateToWidth(line, width));

@@ -235,7 +235,7 @@ auto_install = false
 
     expect(host.switchTuiMode).toHaveBeenCalledWith('fullscreen');
     expect(host.state.transcriptContainer.setPresentationOptions).toHaveBeenCalledOnce();
-    expect(host.showNotice).toHaveBeenCalledWith(TUI_MODE_SWITCH_BLOCKED_NOTICE);
+    expect(host.showNotice).toHaveBeenCalledWith(TUI_MODE_SWITCH_BLOCKED_NOTICE.en);
   });
 
   it('shows the env override notice when KIMI_CODE_TUI_FULL_SCREEN overrides tui.toml', async () => {
@@ -466,6 +466,7 @@ function makeHost({
     applyTheme: vi.fn((theme: string) => {
       state.appState.theme = theme;
     }),
+    applyLanguage: vi.fn(),
     refreshTerminalThemeTracking: vi.fn(),
     refreshSlashCommandAutocomplete: vi.fn(),
     reloadCurrentSessionView: vi.fn(async () => {}),

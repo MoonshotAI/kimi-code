@@ -17,6 +17,8 @@ import { log, type ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk/lite
 import type { ChoiceOption } from '../components/dialogs/choice-picker';
 import { DEFAULT_OAUTH_PROVIDER_NAME, PRODUCT_NAME } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
+import { padEndToWidth } from '../utils/text-width';
+import { t } from '#/tui/i18n';
 import { formatManagedLoginSuccessLabel } from '#/utils/login-workspace-label';
 import {
   KIMI_CODE_GLOBAL_PLATFORM_VALUE,
@@ -92,7 +94,10 @@ async function handleKimiCodeOAuthLogin(
         }
       } catch {}
     }
-    const loginLabel = formatManagedLoginSuccessLabel(appliedProfile, 'Logged in.');
+    const loginLabel = formatManagedLoginSuccessLabel(
+      appliedProfile,
+      t({ en: 'Logged in.', zh: '已登录。' }),
+    );
     spinner?.stop({ ok: true, label: loginLabel });
     spinner = undefined;
     try {
@@ -101,7 +106,12 @@ async function handleKimiCodeOAuthLogin(
       });
     } catch (refreshError) {
       const message = formatErrorMessage(refreshError);
-      host.showError(`Authentication successful, but failed to refresh config: ${message}`);
+      host.showError(
+        t({
+          en: `Authentication successful, but failed to refresh config: ${message}`,
+          zh: `登录成功，但刷新配置失败：${message}`,
+        }),
+      );
       return;
     }
     host.track('login', {
@@ -110,20 +120,29 @@ async function handleKimiCodeOAuthLogin(
       already_logged_in: alreadyLoggedIn,
     });
     if (alreadyLoggedIn) {
-      host.showStatus('Already logged in. Model configuration refreshed.', 'success');
+      host.showStatus(
+        t({
+          en: 'Already logged in. Model configuration refreshed.',
+          zh: '当前已登录，模型配置已刷新。',
+        }),
+        'success',
+      );
     }
   } catch (error) {
     const cancelled = controller.signal.aborted;
     const denied = error instanceof OAuthAccessDeniedError;
     spinner?.stop({
       ok: false,
-      label: cancelled || denied ? 'Login cancelled.' : 'Login failed.',
+      label:
+        cancelled || denied
+          ? t({ en: 'Login cancelled.', zh: '登录已取消。' })
+          : t({ en: 'Login failed.', zh: '登录失败。' }),
     });
     spinner = undefined;
     if (cancelled) return;
     const message = formatErrorMessage(error);
     if (denied) {
-      host.showError(`Login cancelled: ${message}`);
+      host.showError(t({ en: `Login cancelled: ${message}`, zh: `登录已取消：${message}` }));
       return;
     }
     log.warn('login failed', {
@@ -132,7 +151,7 @@ async function handleKimiCodeOAuthLogin(
       sessionId: host.session?.id,
       error,
     });
-    host.showError(`Login failed: ${message}`);
+    host.showError(t({ en: `Login failed: ${message}`, zh: `登录失败：${message}` }));
   } finally {
     if (host.cancelInFlight === cancelLogin) {
       host.cancelInFlight = undefined;
@@ -148,7 +167,7 @@ async function handleOpenPlatformLogin(
   const platformName = consoleHost.length > 0 ? `Kimi Platform (${consoleHost})` : 'Kimi Platform';
   const subtitleLines = [
     `${'base_url'.padEnd(12)}${platform.baseUrl}`,
-    `${'saved to'.padEnd(12)}~/.kimi-code/config.toml`,
+    `${padEndToWidth(t({ en: 'saved to', zh: '保存到' }), 12)}~/.kimi-code/config.toml`,
   ];
   const apiKey = await promptApiKey(host, platformName, subtitleLines);
   if (apiKey === undefined) return;
@@ -166,13 +185,16 @@ async function handleOpenPlatformLogin(
   } catch (error) {
     if (controller.signal.aborted) return;
     const msg = formatErrorMessage(error);
-    host.showError(`Failed to verify API key: ${msg}`);
+    host.showError(t({ en: `Failed to verify API key: ${msg}`, zh: `验证 API Key 失败：${msg}` }));
     if (
       error instanceof OpenPlatformApiError &&
       error.status === 401
     ) {
       host.showStatus(
-        'Hint: If your API key was obtained from Kimi Code, please select "Kimi Code" instead.',
+        t({
+          en: 'Hint: If your API key was obtained from Kimi Code, please select "Kimi Code" instead.',
+          zh: '提示：如果这个 API Key 来自 Kimi Code，请改选「Kimi Code」。',
+        }),
       );
     }
     return;
@@ -183,7 +205,9 @@ async function handleOpenPlatformLogin(
   }
 
   if (models.length === 0) {
-    host.showError('No models available for this platform.');
+    host.showError(
+      t({ en: 'No models available for this platform.', zh: '这个平台没有可用的模型。' }),
+    );
     return;
   }
 
@@ -217,7 +241,12 @@ async function handleOpenPlatformLogin(
 
   await host.authFlow.refreshConfigAfterLogin();
   host.track('login', { provider: platform.id, method: 'api_key' });
-  host.showStatus(`Setup complete: ${platform.name} · ${selection.model.id}`);
+  host.showStatus(
+    t({
+      en: `Setup complete: ${platform.name} · ${selection.model.id}`,
+      zh: `设置完成：${platform.name} · ${selection.model.id}`,
+    }),
+  );
 }
 
 export async function handleLogoutCommand(host: SlashCommandHost): Promise<void> {
@@ -237,7 +266,7 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
     options.push({
       value: DEFAULT_OAUTH_PROVIDER_NAME,
       label: PRODUCT_NAME,
-      description: 'OAuth login',
+      description: t({ en: 'OAuth login', zh: 'OAuth 登录' }),
     });
   }
   for (const id of apiKeyProviderIds) {
@@ -250,7 +279,7 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
   }
 
   if (options.length === 0) {
-    host.showStatus('Nothing to logout.');
+    host.showStatus(t({ en: 'Nothing to logout.', zh: '还没有登录，无需退出。' }));
     return;
   }
 
@@ -282,5 +311,5 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
   refreshKimiRegion();
 
   const label = target === DEFAULT_OAUTH_PROVIDER_NAME ? PRODUCT_NAME : target;
-  host.showStatus(`Logged out from ${label}.`);
+  host.showStatus(t({ en: `Logged out from ${label}.`, zh: `已退出 ${label} 的登录。` }));
 }

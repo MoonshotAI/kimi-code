@@ -1,11 +1,15 @@
+import { t } from '#/tui/i18n';
 import { ChoicePickerComponent, type ChoiceOption } from './choice-picker';
 
-const EDITOR_OPTIONS: readonly ChoiceOption[] = [
+const editorOptions = (): readonly ChoiceOption[] => [
   { value: 'code --wait', label: 'VS Code (code --wait)' },
   { value: 'vim', label: 'Vim' },
   { value: 'nvim', label: 'Neovim' },
   { value: 'nano', label: 'Nano' },
-  { value: '', label: 'Auto-detect ($VISUAL / $EDITOR)' },
+  {
+    value: '',
+    label: t({ en: 'Auto-detect ($VISUAL / $EDITOR)', zh: '自动检测（$VISUAL / $EDITOR）' }),
+  },
 ];
 
 export interface EditorSelectorOptions {
@@ -17,8 +21,8 @@ export interface EditorSelectorOptions {
 export class EditorSelectorComponent extends ChoicePickerComponent {
   constructor(opts: EditorSelectorOptions) {
     super({
-      title: 'Select external editor',
-      options: [...EDITOR_OPTIONS],
+      title: t({ en: 'Select external editor', zh: '选择外部编辑器' }),
+      options: editorOptions(),
       currentValue: opts.currentValue,
       onSelect: opts.onSelect,
       onCancel: opts.onCancel,
