@@ -1,5 +1,8 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 
+import type { FirstSend } from './first-send';
+import { readRecordData, RECORD_DATA } from './record-data';
+import { caseId, recordStem } from './run-record';
 import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
 import { REBUILD_COVERAGE, rebuildCoverageLines, type RebuildCoverage } from './rebuilds';
 import { ALL_SURFACES, VARIANTS, type Surface, type Variant } from './verbs';
@@ -31,6 +34,7 @@ interface ReportedAttachment {
 
 
 interface ReportedResult {
+  readonly retry: number;
   readonly status: TestStatus;
   readonly duration: number;
   readonly errors: readonly ReportedError[];
@@ -69,6 +73,7 @@ interface ReportedRun {
 }
 
 interface Outcome {
+  readonly firstSend?: (FirstSend & { readonly record: string }) | null;
   readonly surface: string;
   readonly file: string;
   readonly title: string;
@@ -101,6 +106,7 @@ interface FailedCase {
 }
 
 interface CaseRecord {
+  readonly firstSend?: (FirstSend & { readonly record: string }) | null;
   readonly projectName: string;
   readonly file: string;
   readonly title: string;
@@ -234,6 +240,19 @@ function environment(): Environment {
   return { node: process.version, arch: process.arch, image: image === '' ? null : image };
 }
 
+function firstSendOf(result: ReportedResult, project: string, file: string, title: string): Outcome['firstSend'] {
+  const body = result.attachments?.find(attachment => attachment.name === RECORD_DATA)?.body;
+  if (!body) return undefined;
+  try {
+    if (result.retry !== 0 || process.env['E2E_RERUN'] === '1') return undefined;
+    const value = readRecordData(body).firstSend;
+    if (!value) return value;
+    return { ...value, record: recordStem(project, caseId(file, title), 0, 0, false) };
+  } catch {
+    return undefined;
+  }
+}
+
 function caseRecord(outcome: Outcome): CaseRecord {
   return {
     projectName: outcome.surface,
@@ -242,6 +261,7 @@ function caseRecord(outcome: Outcome): CaseRecord {
     repeat: outcome.repeat,
     status: outcome.status,
     duration: Math.round(outcome.duration),
+    firstSend: outcome.firstSend,
     ...(outcome.status === 'passed' || outcome.note === '' ? {} : { note: outcome.note }),
     ...(outcome.metrics.length === 0 ? {} : { metrics: outcome.metrics }),
   };
@@ -347,7 +367,13 @@ export default class RunSummary {
     const file = path.replaceAll('\\', '/');
     const key = testKey(test);
     this.running.delete(key);
-    const outcome = { surface, file, title: test.title, repeat: test.repeatEachIndex, status: result.status, duration: result.duration, note: noteOf(test, result), metrics: this.metricsOf(result, `${surface} ${file} › ${test.title}`) };
+    const outcome = {
+      surface, file, title: test.title, repeat: test.repeatEachIndex, status: result.status,
+      duration: result.duration, note: noteOf(test, result),
+      metrics: this.metricsOf(result, `${surface} ${file} › ${test.title}`),
+      firstSend: file.startsWith('scenarios/') && result.status !== 'skipped' && test.repeatEachIndex === 0
+        ? firstSendOf(result, surface, file, test.title) : undefined,
+    };
     this.outcomes.set(key, outcome);
     const coverage = result.status === 'passed' && file.startsWith('scenarios/') ? coverageOf(result) : undefined;
     if (coverage !== undefined) this.coverages.set(test.titlePath().join('\u0000'), { surface, coverage });

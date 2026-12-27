@@ -347,3 +347,92 @@ await test('an unrelated stale report cannot hide valid target evidence or donat
   assert.equal(reason([{ ...current, shard: { current: 2, total: 4 } }]), 'identity');
   assert.equal(reason([{ ...current, commit: 'wrong' }]), 'commit');
 });
+
+await test('a long first send changes the nightly summary even when every case passes and the metric count stays fixed', () => {
+  function summary(value) {
+    const record = night('current', [['early', 'passed'], ['later', 'passed']]);
+    const result = record.results[0];
+    result.cases[0].metrics = [{ name: 'e2e.send.first_request', kind: 'wallclock', unit: 'ms', value, labels: {} }];
+    const card = scorecard({ record, history: [] });
+    assert.equal(card.execution, undefined);
+    assert.equal(card.nights[0].green, true);
+    return scorecardMarkdown(card);
+  }
+  const slow = summary(37849);
+  const fast = summary(500);
+  assert.match(slow, /1 次（1） · 37849 \/ 37849/);
+  assert.match(fast, /1 次（0） · 500 \/ 500/);
+  assert.notEqual(slow, fast);
+});
+
+await test('ordinary first sends keep misses, failures and signed time order separate from repeats and work on other lanes', () => {
+  const record = night('current', [['early','passed'],['later','passed']]);
+  record.run.attempt = 1;
+  const result = record.results[0];
+  Object.assign(result, { runId: String(record.run.id), shardSource: source, attempt: 1 });
+  const first = { state: 'received', receivedMs: 22937, returnedMs: 5614, replyStartedMs: 22943 };
+  result.cases[0].firstSend = first;
+  result.cases[1].firstSend = { state: 'received', receivedMs: 20, returnedMs: 25 };
+  const base = result.cases[0];
+  result.cases.push(
+    { ...base, title: 'private text', firstSend: { state: 'received', receivedMs: 30100, returnedMs: 5000 } },
+    { ...base, title: 'missing', firstSend: { state: 'no-request' } },
+    { ...base, title: 'other', firstSend: { state: 'unmatched', returnedMs: 50 } },
+    { ...base, title: 'no evidence', firstSend: undefined },
+    { ...base, title: 'not a direct send', firstSend: null },
+    { ...base, title: 'skipped', status: 'skipped' },
+    { ...base, title: 'driver', file: 'support/example.spec.ts' },
+    { ...base, title: 'extra', repeat: 1 },
+  );
+  const extra = { ...result, cases: [{ ...base, firstSend: { ...first, receivedMs: 75000 } }] };
+  record.results.push({ ...extra, repeatEach: 3 });
+  const card = scorecard({ record, history: [] });
+  const [group] = card.directSends.groups;
+  assert.deepEqual(group.timing, { count: 3, long: 2, p95: 30100, max: 30100 });
+  assert.deepEqual([group.late, group.uncovered, group.missing, group.unmatched, group.unfinished, group.unknown], [1,2,1,1,1,1]);
+  const md = scorecardMarkdown(card);
+  assert.match(md, /发送返回后至收件 17323 ms/);
+  assert.match(md, /e2e-records-web-1/);
+  assert.doesNotMatch(md, /private text|75000|发送返回后至收件 -5/);
+});
+
+await test('first-send timings do not mix revisions or attempts when a shard or catalog cannot be trusted', () => {
+  const record = night('current', [['early', 'passed']]);
+  record.run.attempt = 1;
+  const shard = record.results[0];
+  Object.assign(shard, { runId: String(record.run.id), attempt: 1, shardSource: source });
+  shard.cases[0].metrics = [{ name: 'e2e.send.first_request', unit: 'ms', kind: 'wallclock', value: 85000, labels: {} }];
+  for (const stale of [{ attempt: 2 }, { commit: 'other' }, { shardSource: 'unrelated' }]) {
+    const card = scorecard({ record: { ...record, results: [shard, { ...shard, ...stale }] }, history: [] });
+    assert.match(scorecardMarkdown(card), /首次发送时长暂不汇总/);
+    assert.doesNotMatch(scorecardMarkdown(card), /85000/);
+  }
+  const incomplete = scorecard({ record, featureMap: map, history: [] });
+  assert.equal(incomplete.execution.complete, false);
+  assert.match(scorecardMarkdown(incomplete), /首次发送时长暂不汇总/);
+});
+
+await test('all long sends remain locatable and an interrupted send keeps a slot even without a time', () => {
+  const record = night('current', [['early', 'passed']]);
+  record.run.attempt = 1;
+  const result = record.results[0];
+  Object.assign(result, { runId: String(record.run.id), attempt: 1, shardSource: source });
+  const base = result.cases[0];
+  result.cases = Array.from({ length: 8 }, (_, i) => ({
+    ...base, title: 'sensitive title ' + i,
+    firstSend: { state: 'received', receivedMs: 30000 + i, returnedMs: 500, record: String(i).padStart(16, 'a')+'-0-0', delayed: i===7 },
+  }));
+  result.cases.push(
+    { ...base, title: 'no attempt', status: 'timedOut', firstSend: { state: 'not-dispatched' } },
+    { ...base, title: 'uncertain', firstSend: { state: 'unmatched', returnedMs: 'sensitive path' } },
+  );
+  const card = scorecard({ record, history: [] });
+  assert.equal(card.directSends.long.length, 8);
+  assert.equal(new Set(card.directSends.long.map(row => row.member)).size, 8);
+  assert.equal(card.directSends.groups[0].notDispatched, 1);
+  const md = scorecardMarkdown(card);
+  assert.match(md, /未分发.*发送未完成/);
+  assert.match(md, /场景配有延迟/);
+  assert.match(md, /e2e-records-web-1 → web\/a{15}7-0-0.json/);
+  assert.doesNotMatch(JSON.stringify(card.directSends), /sensitive/);
+});
