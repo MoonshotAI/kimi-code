@@ -149,7 +149,7 @@ export function loopProjection(): Projection<LoopRecordState, LoopRecord> {
               stepUnfinished: false,
               appended: false,
               ...(event.promptOnly === true ? { promptOnly: true } : {}),
-              ...(event.message === undefined ? {} : { message: event.message }),
+              ...(event.trigger !== 'continue' && event.message !== undefined ? { message: event.message } : {}),
             },
           };
         case 'step.started':

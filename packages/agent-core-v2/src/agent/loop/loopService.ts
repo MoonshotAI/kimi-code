@@ -1236,7 +1236,16 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     ) {
       throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
     }
-    const ack = this.loop.cancel(promptId, { includeStarting: true });
+    if (
+      runningTurnId !== undefined &&
+      !this.prompts.isAnnounced(runningTurnId) &&
+      this.prompts.pending(runningTurnId)?.entry.attributes?.promptId === promptId
+    ) {
+      this.turns.abort(runningTurnId, cancellation);
+      this.loop.abort(cancellation, { continue: options?.continue ?? false });
+      return true;
+    }
+    const ack = this.loop.cancel(promptId);
     if (ack?.canceled === true) return true;
     throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
   }
@@ -1316,8 +1325,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }));
     }
     this.turns.abort(activeTurnId, cancellation);
-    const unappended = isUserCancellation(cancellation) ? this.prompts.unappendedUserPrompt(activeTurnId) : undefined;
-    if (unappended !== undefined && loop.cancel(unappended, { includeStarting: true })?.canceled === true) return true;
     let hasUserContinuation =
       loop.state.inbox.normal.some((entry) => entry.attributes?.origin?.kind === 'user') ||
       loop.state.inbox.notify.some((entry) => entry.attributes?.origin?.kind === 'user');

@@ -1180,12 +1180,16 @@ describe('loop starting-window retraction', () => {
       expect(await entered.promise).toBe(0);
 
       loop.remind(createUserMessage('late reminder'));
-      expect(loop.cancel('p_first', { includeStarting: true })).toEqual({
+      expect(loop.cancel('p_first')).toEqual({
         type: 'prompt.canceled',
         promptId: 'p_first',
-        canceled: true,
-        startingTurnId: 0,
+        canceled: false,
       });
+      loop.abort();
+      expect(events.filter((event) => event.type === 'prompt.canceled')).toEqual([
+        { type: 'prompt.canceled', promptId: 'p_first', canceled: false },
+        { type: 'prompt.canceled', promptId: 'p_first', canceled: true, startingTurnId: 0 },
+      ]);
       release.resolve();
       await loop.waitForIdle();
 
@@ -1281,10 +1285,10 @@ describe('loop starting-window retraction', () => {
       bgDone.resolve();
       await asyncEnded.promise;
 
-      expect(loop.cancel('p_retract', { includeStarting: true })).toMatchObject({
-        canceled: true,
-        startingTurnId: 1,
-      });
+      loop.abort();
+      expect(events.filter((event) => event.type === 'prompt.canceled')).toMatchObject([
+        { promptId: 'p_retract', canceled: true, startingTurnId: 1 },
+      ]);
       startingRelease.resolve();
       await loop.waitForIdle();
 
@@ -1330,15 +1334,14 @@ describe('loop starting-window retraction', () => {
       if (event.type === 'turn.started') announced.resolve();
     });
     try {
-      loop.submit(createUserMessage('cancel active', { promptId: 'p_active' }));
+      loop.submit(createUserMessage('cancel active', { promptId: 'p_active', origin: { kind: 'user' } }));
       await announced.promise;
       await appendEntered.promise;
 
-      expect(loop.cancel('p_active', { includeStarting: true })).toEqual({
-        type: 'prompt.canceled',
-        promptId: 'p_active',
-        canceled: true,
-      });
+      loop.abort();
+      expect(events.filter((event) => event.type === 'prompt.canceled')).toEqual([
+        { type: 'prompt.canceled', promptId: 'p_active', canceled: true },
+      ]);
       appendGate.resolve();
       await loop.waitForIdle();
 

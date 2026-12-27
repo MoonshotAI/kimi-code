@@ -4,7 +4,7 @@ import { createPolicyRegistry, type PolicyRegistry } from '#/llm/policy/registry
 import { parseToolCallArguments } from '#/tool/args';
 import { isToolDetachAck } from '#/tool/tool-executor';
 import type { ToolExecutionResponse, ToolExecutionSnapshot, ToolHandlerEvent, ToolResult } from '#/tool/types';
-import { onAbort } from '#/utils/abort';
+import { isUserCancellation, onAbort } from '#/utils/abort';
 import type { WaitOpts } from '#/utils/wait';
 import type { CreateLoopOptions, Loop, LoopToolExecutor } from './create-loop';
 import type { LoopInput, UnfinishedTurn } from './contract/command';
@@ -380,7 +380,6 @@ type LoopActorState =
       origin?: PromptOrigin;
       promptId?: string;
       announced: boolean;
-      cancelledBeforeStart?: boolean;
       readonly completion?: Deferred<TurnOutcome>;
       abortListener?: Disposable;
       continueAfterAbort?: boolean;
@@ -882,36 +881,38 @@ class LoopActor implements Loop {
     });
   }
 
-  cancel(promptId: string, options?: Parameters<Loop['cancel']>[1]): LoopAck<'prompt.canceled'> | undefined {
+  cancel(promptId: string): LoopAck<'prompt.canceled'> | undefined {
     this.check({ type: 'input.cancel', promptId });
     if (!this.open()) return undefined;
     return this.actor.act(() => {
       if (!this.open()) return undefined;
-      const turn = options?.includeStarting === true ? this.turn : undefined;
-      if (turn?.pending.some((item) => item.kind !== 'remind' && item.message.attributes?.promptId === promptId)) {
-        const ack = this.cancelTurnInput(turn, promptId);
-        this.requestAbort(turn, undefined, !this.held);
-        return ack;
-      }
       return this.mailbox.cancel(promptId);
     });
   }
 
-  private cancelTurnInput(turn: RunningTurn, promptId: string): LoopAck<'prompt.canceled'> {
+  private withdrawUncommittedInputs(turn: RunningTurn): boolean {
+    if (turn.machine.state.kind === 'resume') return false;
     const startingTurnId = turn.announced ? undefined : turn.machine.id;
-    if (startingTurnId !== undefined) turn.cancelledBeforeStart = true;
-    turn.pending = turn.pending.filter(
-      (item) => item.kind === 'remind' || item.message.attributes?.promptId !== promptId,
-    );
-    const ack: LoopAck<'prompt.canceled'> = {
-      type: 'prompt.canceled',
-      promptId,
-      canceled: true,
-      ...(startingTurnId === undefined ? {} : { startingTurnId }),
-    };
-    this.record(ack);
+    const rest: TurnMessage[] = [];
+    let withdrew = false;
+    for (const item of turn.pending) {
+      const promptId = item.kind === 'remind' ? undefined : item.message.attributes?.promptId;
+      if (promptId === undefined || (turn.announced && item.message.attributes?.origin?.kind !== 'user')) {
+        rest.push(item);
+        continue;
+      }
+      withdrew = true;
+      this.record({
+        type: 'prompt.canceled',
+        promptId,
+        canceled: true,
+        ...(startingTurnId === undefined ? {} : { startingTurnId }),
+      });
+    }
+    if (!withdrew) return false;
+    turn.pending = rest;
     this.scheduleQueueChanged();
-    return ack;
+    return true;
   }
 
   start(): void {
@@ -1237,16 +1238,7 @@ class LoopActor implements Loop {
       if (!this.open()) return;
       this.quiescingForClose = true;
       const turn = this.turn;
-      if (turn !== undefined) {
-        const startingPromptIds = turn.announced
-          ? []
-          : turn.pending.flatMap((item) =>
-              item.kind !== 'remind' && item.message.attributes?.promptId !== undefined
-                ? [item.message.attributes.promptId]
-                : []);
-        for (const promptId of startingPromptIds) this.cancelTurnInput(turn, promptId);
-        this.requestAbort(turn, reason, false);
-      }
+      if (turn !== undefined) this.requestAbort(turn, reason, false);
       this.mailbox.cancelAll();
     });
     const timeoutMs = Math.max(0, options.timeoutMs ?? DEFAULT_QUIESCE_CLOSE_TIMEOUT_MS);
@@ -1286,7 +1278,7 @@ class LoopActor implements Loop {
   }
 
   private announceTurn(turn: RunningTurn, blocked = false): void {
-    if (turn.announced || turn.cancelledBeforeStart === true) return;
+    if (turn.announced) return;
     turn.announced = true;
     if (turn.machine.state.kind === 'resume') {
       const message = this.fallbackUserMessage();
@@ -1377,7 +1369,12 @@ class LoopActor implements Loop {
       turn.machine.abort(reason, { force: true });
       return;
     }
-    turn.continueAfterAbort = continueAfterAbort || turn.continueAfterAbort === true;
+    const wasHeld = this.held;
+    const shouldWithdraw = this.quiescingForClose
+      ? !turn.announced
+      : reason === undefined || isUserCancellation(reason);
+    const withdrew = shouldWithdraw && this.withdrawUncommittedInputs(turn);
+    turn.continueAfterAbort = continueAfterAbort || turn.continueAfterAbort === true || (withdrew && !wasHeld);
     this.held = true;
     turn.machine.abort(reason);
   }
