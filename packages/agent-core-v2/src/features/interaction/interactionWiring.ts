@@ -1,3 +1,5 @@
+import type { IDisposable } from '#/_base/di/lifecycle';
+import { TurnEnded } from '#/agent/loop/turnOps';
 import {
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
@@ -11,17 +13,34 @@ import type { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { InteractionRequestEvent, InteractionResolvedEvent } from './interactionOps';
 
+const turnEndSubscriptions = new Map<string, IDisposable>();
+
+function interactionAgentKey(agentId: string, sessionId: string): string {
+  return `${sessionId}:${agentId}`;
+}
+
 export function attachInteractionAgent(
   agentId: string,
   sessionId: string,
   dispatcher: IEventDispatcher,
 ): void {
+  const key = interactionAgentKey(agentId, sessionId);
+  turnEndSubscriptions.get(key)?.dispose();
   interactions.attachAgent(agentId, sessionId, (emitted) => {
     dispatchInteractionEvent(agentId, emitted, dispatcher);
   });
+  turnEndSubscriptions.set(
+    key,
+    dispatcher.onDidDispatch(TurnEnded, (ended) => {
+      cancelInteractionsForTurn(agentId, sessionId, ended.turnId);
+    }),
+  );
 }
 
 export function detachInteractionAgent(agentId: string, sessionId: string): void {
+  const key = interactionAgentKey(agentId, sessionId);
+  turnEndSubscriptions.get(key)?.dispose();
+  turnEndSubscriptions.delete(key);
   interactions.detachAgent(agentId, sessionId);
   for (const interaction of interactions.findAll({
     resolved: false,

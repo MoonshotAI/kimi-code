@@ -25,11 +25,9 @@ import {
   makeAgentScopeContext,
 } from '#/agent/scopeContext/scopeContext';
 import { IEnvironmentService } from '#/app/environment/environment';
-import { onCoreTurnLifecycle } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopSeed, IAgentLoopService } from '#/agent/loop/loop';
 import {
   attachInteractionAgent,
-  cancelInteractionsForTurn,
   detachInteractionAgent,
 } from '#/features/interaction/interactionWiring';
 import { interactions } from '#/human/interaction/facade';
@@ -129,7 +127,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
-    @ISessionEventBus bus: ISessionEventBus,
     @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @IBlobStore private readonly blobStore: IBlobStore,
@@ -138,13 +135,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     @IKosongConfigService private readonly kosongConfig: IKosongConfigService,
   ) {
     super();
-    this._register(
-      onCoreTurnLifecycle(bus, {
-        onEnded: (event, envelope) => {
-          cancelInteractionsForTurn(envelope.agentId, this.ctx.sessionId, event.turnId);
-        },
-      }),
-    );
     this._register(
       this.onDidClose((context) => {
         detachInteractionAgent(context.agentId, this.ctx.sessionId);

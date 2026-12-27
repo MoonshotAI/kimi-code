@@ -30,7 +30,7 @@ import {
   type SystemPromptContext,
 } from '#/agent/profile/profile';
 import { reduceProfileBindingFrames } from '#/agent/profile/profileReducer';
-import type { Decoded1x } from '#/wire/v1x/decode1x';
+import type { Decoded1x } from '#/wire/v1x/index';
 
 export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   private state: { readonly profile?: ProfileBindingSnapshot; readonly bound: boolean } = { bound: false };

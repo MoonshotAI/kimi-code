@@ -141,7 +141,7 @@ import {
 } from '@moonshot-ai/core/loop/index';
 import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { AgentLoopEvent } from './agentLoopEvent';
-import { decode1xRecords, decodeLoopState1x, type Decoded1x, type DecodedLoopState1x } from '#/wire/v1x/decode1x';
+import { decode1xRecords, decodeLoopState1x, type Decoded1x, type DecodedLoopState1x } from '#/wire/v1x/index';
 import { LoopJournal } from './journal';
 import { AgentPromptProjection } from './promptProjection';
 import { AgentTurnProjection } from './turnProjection';
