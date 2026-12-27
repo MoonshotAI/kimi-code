@@ -3,4 +3,4 @@
 "kimi-code-app": patch
 ---
 
-优化 prompt
+Optimize prompts
