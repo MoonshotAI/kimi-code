@@ -344,7 +344,7 @@ describe('Ctrl-C and Ctrl-D before the interface has loaded', () => {
     stdio.type('hello');
     stdio.type(key);
     stdio.type('\u0003');
-    await stdio.rowsShowing(CTRL_C_HINT);
+    await stdio.rowsShowing(CTRL_C_HINT.en);
     stdio.type('\u0003');
     expect(exit).toHaveBeenCalledWith(0);
   });
@@ -424,8 +424,8 @@ describe('Ctrl-C and Ctrl-D before the interface has loaded', () => {
   });
 
   it.each([
-    ['\u0003', CTRL_C_HINT],
-    ['\u0004', CTRL_D_HINT],
+    ['\u0003', CTRL_C_HINT.en],
+    ['\u0004', CTRL_D_HINT.en],
   ])('ask for a second press on an empty box, then exit like the real one', async (key, hint) => {
     const stdio = useFakeStdio();
     const exit = vi.spyOn(process, 'exit').mockImplementation((() => {}) as unknown as typeof process.exit);

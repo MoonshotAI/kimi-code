@@ -16,6 +16,7 @@ import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { CHROME_GUTTER, THINKING_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET, SUCCESS_MARK } from '#/tui/constant/symbols';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import type { KimiMarkdownTheme } from '#/tui/theme/pi-tui-theme';
@@ -40,7 +41,7 @@ export interface BtwToolCall {
 
 const MIN_COLLAPSED_PANEL_LINES = 3;
 const MAX_VISIBLE_BTW_TOOL_CALLS = 4;
-const CLOSE_LABEL = 'Esc close';
+const CLOSE_LABEL: LocalizedText = { en: 'Esc close', zh: 'Esc 关闭' };
 
 const paintBorder = (text: string): string => currentTheme.fg('border', text);
 
@@ -337,16 +338,17 @@ export class BtwPanelComponent extends VStack {
     readonly closeEnd: number;
   } {
     const prefixPlain = ' BTW ─ ';
+    const closeLabel = t(CLOSE_LABEL);
     const hint =
       truncated && this.options.canUseScrollKeys()
-        ? `${CLOSE_LABEL} · ↑↓ scroll `
-        : `${CLOSE_LABEL} `;
+        ? t({ en: `${closeLabel} · ↑↓ scroll `, zh: `${closeLabel} · ↑↓ 滚动 ` })
+        : `${closeLabel} `;
     const title =
       currentTheme.boldFg('accent', ' BTW ') +
       currentTheme.fg('border', '─ ') +
       currentTheme.fg('textMuted', hint);
     const closeStart = 1 + visibleWidth(prefixPlain);
-    const closeEnd = closeStart + visibleWidth(CLOSE_LABEL);
+    const closeEnd = closeStart + visibleWidth(closeLabel);
     return { title, closeStart, closeEnd };
   }
 
@@ -387,7 +389,9 @@ export class BtwPanelComponent extends VStack {
       lines.push(...this.renderTurn(turn, width));
     }
     if (this.turns.length === 0) {
-      lines.push(currentTheme.fg('textDim', 'Ready for a side question…'));
+      lines.push(
+        currentTheme.fg('textDim', t({ en: 'Ready for a side question…', zh: '等你提问…' })),
+      );
     }
     for (const notice of this.transientNotices) {
       lines.push(...new Text(currentTheme.fg('textDim', notice), 0, 0).render(width));
@@ -436,7 +440,10 @@ export class BtwPanelComponent extends VStack {
   }
 
   private renderTurn(turn: BtwTurn, width: number): string[] {
-    const prompt = currentTheme.fg('accent', `Q: ${turn.prompt}`);
+    const prompt = currentTheme.fg(
+      'accent',
+      t({ en: `Q: ${turn.prompt}`, zh: `问：${turn.prompt}` }),
+    );
     const lines = [...new Text(prompt, 0, 0).render(width)];
     const answer = turn.answer.trim();
     const hasTools = turn.toolCalls.length > 0;
@@ -463,7 +470,9 @@ export class BtwPanelComponent extends VStack {
       if (thinking.length > 0) {
         lines.push(...renderThinkingPreview(thinking, width));
       } else if (turn.error === undefined) {
-        lines.push(currentTheme.fg('textDim', 'Waiting for answer…'));
+        lines.push(
+          currentTheme.fg('textDim', t({ en: 'Waiting for answer…', zh: '正在等待回答…' })),
+        );
       }
     }
     if (turn.error !== undefined) {
@@ -578,7 +587,13 @@ function renderBtwToolProgressLines(toolCalls: readonly BtwToolCall[], width: nu
   const hiddenCount = toolCalls.length - visibleCount;
   const noun = hiddenCount === 1 ? 'call' : 'calls';
   const foldedLine = truncateToWidth(
-    currentTheme.fg('textDim', `  … +${String(hiddenCount)} earlier tool ${noun}`),
+    currentTheme.fg(
+      'textDim',
+      t({
+        en: `  … +${String(hiddenCount)} earlier tool ${noun}`,
+        zh: `  … 前面还有 ${String(hiddenCount)} 次工具调用`,
+      }),
+    ),
     safeWidth,
   );
   return [
@@ -719,6 +734,10 @@ function shortTrailArg(call: BtwToolCall, readLabel: string | undefined): string
   return fitSummaryText(raw, 24, call.summaryKeep ?? 'head');
 }
 
+function moreCallsText(count: number): string {
+  return t({ en: ` +${String(count)} more`, zh: ` 还有 ${String(count)} 个` });
+}
+
 function renderBtwToolTrailLine(toolCalls: readonly BtwToolCall[], width: number): string {
   const safeWidth = Math.max(1, width);
   const hasRunning = toolCalls.some((call) => call.status === 'running');
@@ -739,7 +758,10 @@ function renderBtwToolTrailLine(toolCalls: readonly BtwToolCall[], width: number
       const arg = shortTrailArg(call, readLabels.get(index));
       const reason =
         call.chip !== undefined && call.chip.length > 0
-          ? ` (${truncatePlain(call.chip, 18)})`
+          ? t({
+              en: ` (${truncatePlain(call.chip, 18)})`,
+              zh: `（${truncatePlain(call.chip, 18)}）`,
+            })
           : '';
       segments.push({
         text: `${prefix}${name}${arg.length > 0 ? ` ${arg}` : ''}${reason}`,
@@ -797,7 +819,7 @@ function renderBtwToolTrailLine(toolCalls: readonly BtwToolCall[], width: number
   for (const seg of segments) {
     const nextCalls = coveredCalls + seg.count;
     const remainingCalls = totalCalls - nextCalls;
-    const moreWidth = remainingCalls > 0 ? visibleWidth(` +${String(remainingCalls)} more`) : 0;
+    const moreWidth = remainingCalls > 0 ? visibleWidth(moreCallsText(remainingCalls)) : 0;
     const segCols = (kept.length > 0 ? 3 : 0) + visibleWidth(seg.text);
     if (usedCols + segCols + moreWidth <= availCols) {
       kept.push(seg);
@@ -813,7 +835,7 @@ function renderBtwToolTrailLine(toolCalls: readonly BtwToolCall[], width: number
     const remainingCalls = totalCalls - coveredCalls;
     if (overflowSegment !== undefined && remainingCalls > 0) {
       const afterPartialRemaining = Math.max(1, remainingCalls - 1);
-      const partialMore = ` +${String(afterPartialRemaining)} more`;
+      const partialMore = moreCallsText(afterPartialRemaining);
       const partialBudget = availCols - usedCols - 3 - visibleWidth(partialMore);
       if (partialBudget >= 16) {
         const partialSeg: TrailSegment = {
@@ -827,7 +849,7 @@ function renderBtwToolTrailLine(toolCalls: readonly BtwToolCall[], width: number
       }
     }
     const moreSuffix =
-      remainingCalls > 0 ? currentTheme.fg('textDim', ` +${String(remainingCalls)} more`) : '';
+      remainingCalls > 0 ? currentTheme.fg('textDim', moreCallsText(remainingCalls)) : '';
     return truncateToWidth(
       `${mark}${kept.map(styleSegment).join(separator)}${moreSuffix}`,
       safeWidth,
@@ -836,7 +858,7 @@ function renderBtwToolTrailLine(toolCalls: readonly BtwToolCall[], width: number
 
   const first = segments[0]!;
   const extraCalls = totalCalls - 1;
-  const suffixPlain = extraCalls > 0 && availCols > 14 ? ` +${String(extraCalls)} more` : '';
+  const suffixPlain = extraCalls > 0 && availCols > 14 ? moreCallsText(extraCalls) : '';
   const firstBudget = Math.max(1, availCols - visibleWidth(suffixPlain));
   const clippedFirst: TrailSegment = {
     ...first,

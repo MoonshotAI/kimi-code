@@ -2,7 +2,6 @@ import {
   matchesKey,
   Key,
   truncateToWidth,
-  visibleWidth,
   type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
@@ -27,6 +26,7 @@ import {
   type DockPart,
 } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
@@ -37,8 +37,10 @@ import {
   handleSearchableListWheel,
   type MouseRowRegion,
 } from '#/tui/utils/mouse-hit-test';
+import type { PageView } from '#/tui/utils/paging';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SearchableList } from '#/tui/utils/searchable-list';
+import { wrapWords } from '#/tui/utils/text-width';
 
 import {
   blankRow,
@@ -91,27 +93,15 @@ export interface ChoicePickerOptions {
   readonly onExitKey?: () => void;
 }
 
-function wrapDescription(text: string, width: number): string[] {
-  const maxWidth = Math.max(1, width);
-  const words = text
-    .trim()
-    .split(/\s+/)
-    .filter((word) => word.length > 0);
-  const lines: string[] = [];
-  let current = '';
+const SEARCH_HINT: LocalizedText = { en: '  (type to search)', zh: '  （输入即可搜索）' };
+const SEARCH_LABEL: LocalizedText = { en: 'Search: ', zh: '搜索：' };
+const NO_MATCHES: LocalizedText = { en: 'No matches', zh: '没有匹配项' };
 
-  for (const word of words) {
-    const candidate = current.length === 0 ? word : `${current} ${word}`;
-    if (visibleWidth(candidate) <= maxWidth) {
-      current = candidate;
-      continue;
-    }
-    if (current.length > 0) lines.push(current);
-    current = visibleWidth(word) <= maxWidth ? word : truncateToWidth(word, maxWidth, '…');
-  }
-
-  if (current.length > 0) lines.push(current);
-  return lines;
+function pageLabel(page: PageView): string {
+  return t({
+    en: `Page ${String(page.page + 1)}/${String(page.pageCount)}`,
+    zh: `第 ${String(page.page + 1)}/${String(page.pageCount)} 页`,
+  });
 }
 
 export class ChoicePickerComponent implements DomComponent, Focusable {
@@ -243,7 +233,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     const hint = this.hintText(view.page.pageCount, hintSuffix);
 
     const titleSuffix =
-      searchable && view.query.length === 0 ? currentTheme.fg('textMuted', '  (type to search)') : '';
+      searchable && view.query.length === 0 ? currentTheme.fg('textMuted', t(SEARCH_HINT)) : '';
     const hintLines = hint.split(/\r?\n/);
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
@@ -257,7 +247,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       const noticeWidth = Math.max(1, width - 1);
       lines.push('');
       for (const noticeLine of notice.lines) {
-        for (const wrapped of wrapDescription(noticeLine.text, noticeWidth)) {
+        for (const wrapped of wrapWords(noticeLine.text, noticeWidth)) {
           lines.push(currentTheme.fg(noticeLine.tone, ` ${wrapped}`));
         }
       }
@@ -277,18 +267,20 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       const noticeWidth = Math.max(1, width - 1);
       lines.push('');
       for (const noticeLine of notice.split(/\r?\n/)) {
-        for (const wrapped of wrapDescription(noticeLine, noticeWidth)) {
+        for (const wrapped of wrapWords(noticeLine, noticeWidth)) {
           lines.push(currentTheme.fg(tone, ` ${wrapped}`));
         }
       }
     }
     lines.push('');
     if (searchable && view.query.length > 0) {
-      lines.push(currentTheme.fg('primary', ` Search: `) + currentTheme.fg('text', view.query));
+      lines.push(
+        currentTheme.fg('primary', ` ${t(SEARCH_LABEL)}`) + currentTheme.fg('text', view.query),
+      );
     }
 
     if (options.length === 0) {
-      lines.push(currentTheme.fg('textMuted', '   No matches'));
+      lines.push(currentTheme.fg('textMuted', `   ${t(NO_MATCHES)}`));
     }
     const choiceRegions: MouseRowRegion[] = [];
     for (let i = view.page.start; i < view.page.end; i++) {
@@ -301,14 +293,14 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       let line = currentTheme.fg(isSelected ? 'primary' : 'textDim', `  ${pointer} `);
       line += labelStyle(opt.label);
       if (isCurrent) {
-        line += ' ' + currentTheme.fg('success', CURRENT_MARK);
+        line += ' ' + currentTheme.fg('success', t(CURRENT_MARK));
       }
       lines.push(line);
       if (opt.description !== undefined && opt.description.length > 0) {
         const descriptionWidth = Math.max(1, width - 4);
         const descriptionColor =
           isSelected && opt.descriptionTone !== undefined ? opt.descriptionTone : 'textMuted';
-        for (const descLine of wrapDescription(opt.description, descriptionWidth)) {
+        for (const descLine of wrapWords(opt.description, descriptionWidth)) {
           lines.push(currentTheme.fg(descriptionColor, `    ${descLine}`));
         }
       }
@@ -324,7 +316,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     const { page } = this.list.view();
     const lines: string[] = [];
     if (page.pageCount > 1) {
-      lines.push(currentTheme.fg('textMuted', ` Page ${String(page.page + 1)}/${String(page.pageCount)}`));
+      lines.push(currentTheme.fg('textMuted', ` ${pageLabel(page)}`));
     }
     lines.push(currentTheme.fg('primary', '─'.repeat(width)));
     return this.finishLines(lines, width);
@@ -335,9 +327,12 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   private hintText(pageCount: number, hintSuffix: string): string {
-    const navParts = ['↑↓ navigate'];
-    if (pageCount > 1) navParts.push('←→ page');
-    navParts.push('Enter select', 'Esc cancel');
+    const navParts = [t({ en: '↑↓ navigate', zh: '↑↓ 移动' })];
+    if (pageCount > 1) navParts.push(t({ en: '←→ page', zh: '←→ 翻页' }));
+    navParts.push(
+      t({ en: 'Enter select', zh: 'Enter 确认' }),
+      t({ en: 'Esc cancel', zh: 'Esc 取消' }),
+    );
     return (this.opts.hint ?? navParts.join(' · ')) + hintSuffix;
   }
 
@@ -387,12 +382,12 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
 
   private ensureElements(): PickerElements {
     if (this.elements !== undefined) return this.elements;
-    const searchHint = inlineHint('  (type to search)', { color: themeColor('textMuted') });
+    const searchHint = inlineHint(t(SEARCH_HINT), { color: themeColor('textMuted') });
     const title = singleLine('');
     title.append(span(this.opts.title, { color: themeColor('primary'), bold: true }), searchHint);
     const query = span('', { color: themeColor('text') });
     const search = singleLine('');
-    search.append(span('Search: ', { color: themeColor('primary') }), query);
+    search.append(span(t(SEARCH_LABEL), { color: themeColor('primary') }), query);
     const elements: PickerElements = {
       head: new Box(),
       foot: new Box(),
@@ -402,7 +397,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       searchHint,
       search,
       query,
-      noMatches: singleLine('No matches', { color: themeColor('textMuted') }),
+      noMatches: singleLine(t(NO_MATCHES), { color: themeColor('textMuted') }),
       page: new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 }),
       options: [],
       root: undefined,
@@ -456,7 +451,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     revealRow(elements.options[selectedIndex - page.start]?.element);
     elements.firstRow = page.start;
     elements.page.element.hidden = page.pageCount <= 1;
-    elements.page.text = `Page ${String(page.page + 1)}/${String(page.pageCount)}`;
+    elements.page.text = pageLabel(page);
     if (elements.root !== undefined) fadeUnlessFocused(elements.root, this.isFocused);
   }
 
@@ -504,7 +499,9 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   private optionRow(option: ChoiceOption): OptionRow {
     const { line, pointer, label } = choiceLine(option.label);
     if (option.value === this.opts.currentValue) {
-      line.append(span(` ${CURRENT_MARK}`, { color: themeColor('success'), userSelect: 'none' }));
+      line.append(
+        span(` ${t(CURRENT_MARK)}`, { color: themeColor('success'), userSelect: 'none' }),
+      );
     }
     const element = new Box();
     element.append(line);
@@ -578,7 +575,7 @@ export interface PreviewChoicePickerOptions extends ChoicePickerOptions {
   readonly onPreviewScroll?: (direction: -1 | 1) => void;
 }
 
-const PREVIEW_LABEL = [' Preview', ''] as const;
+const PREVIEW_LABEL: LocalizedText = { en: ' Preview', zh: ' 预览' };
 const DEFAULT_PREVIEW_WIDTH = 80;
 
 export class PreviewChoicePickerComponent extends DockSection implements Focusable {
@@ -664,7 +661,7 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
         return [
           ...this.picker.renderHead(width, this.hintSuffix(width)),
           ...this.finishLines(
-            [this.opts.previewLabel ?? PREVIEW_LABEL[0], ''].map((line) =>
+            [this.opts.previewLabel ?? t(PREVIEW_LABEL), ''].map((line) =>
               currentTheme.fg('textMuted', line),
             ),
             width,
@@ -694,7 +691,7 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
     Object.assign(part.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
     part.append(
       this.picker.headElement(part),
-      indentedLine(this.opts.previewLabel ?? PREVIEW_LABEL[0], { color: themeColor('textMuted') }),
+      indentedLine(this.opts.previewLabel ?? t(PREVIEW_LABEL), { color: themeColor('textMuted') }),
       blankRow(),
     );
     part.addEventListener('wheel', (event) => {
@@ -769,8 +766,10 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
 
   private hintSuffix(width: number | undefined): string {
     const hints = [
-      width !== undefined && this.bodyOverflows(width) ? 'shift+↑/↓ scroll' : undefined,
-      this.opts.onPreviewScroll === undefined ? undefined : '←→ page',
+      width !== undefined && this.bodyOverflows(width)
+        ? t({ en: 'shift+↑/↓ scroll', zh: 'shift+↑/↓ 滚动' })
+        : undefined,
+      this.opts.onPreviewScroll === undefined ? undefined : t({ en: '←→ page', zh: '←→ 翻页' }),
     ].filter((part) => part !== undefined);
     return hints.length > 0 ? ` · ${hints.join(' · ')}` : '';
   }

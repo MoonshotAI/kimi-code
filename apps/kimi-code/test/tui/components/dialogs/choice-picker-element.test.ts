@@ -19,6 +19,7 @@ import {
   ToolCallDensitySelectorComponent,
 } from '#/tui/components/dialogs/settings-selector';
 import { createWorktreeDeletePrompt } from '#/tui/components/dialogs/worktree-choices';
+import { setLocale } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
 import { invalidateThemedContent } from '#/tui/tui-state';
@@ -103,6 +104,7 @@ afterEach(() => {
   vi.useRealTimers();
   chalk.level = chalkLevel;
   currentTheme.setPalette(darkColors);
+  setLocale('en');
 });
 
 const FRUITS = ['Apple', 'Banana', 'Cherry', 'Durian', 'Elderberry', 'Fig', 'Grape'].map((label) => ({
@@ -480,6 +482,26 @@ describe('PreviewChoicePickerComponent on the new host', () => {
     } finally {
       thinkingScreen.state.ui.stop();
       thinking.dispose();
+    }
+  });
+
+  it('copies the Chinese thinking preview without the line that says how much is folded', async () => {
+    setLocale('zh');
+    const picker = new ThinkingDisplaySelectorComponent({
+      current: { toolCallDensity: 'compact', thinking: 'ungrouped' },
+      layout: { maxBodyRows: 10 },
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    const screen = await showOnDomHost(picker, { width: 80 });
+    try {
+      const copied = await copyRows(screen, copies, '先看看应用是怎么启动的', 'ctrl+o');
+      expect(copied.trimEnd()).toBe(
+        '先看看应用是怎么启动的，再动手改。\nsrc/app.ts 里的 start() 没有参数，端口是写死的。',
+      );
+    } finally {
+      screen.state.ui.stop();
+      picker.dispose();
     }
   });
 

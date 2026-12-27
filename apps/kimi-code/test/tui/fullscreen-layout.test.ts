@@ -14,7 +14,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
 import chalk from 'chalk';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { currentTuiConfig, showSettingsSelector } from '#/tui/commands/config';
 import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
@@ -43,6 +43,7 @@ import { SettingsSelectorComponent } from '#/tui/components/dialogs/settings-sel
 import { TrustPromptComponent } from '#/tui/components/dialogs/trust-prompt';
 import { WorkspaceSelectorComponent } from '#/tui/components/dialogs/workspace-selector';
 import { NotifyController } from '#/tui/controllers/notify';
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 import {
   editorSlotComponent,
   isBlockingPromptPending,
@@ -285,14 +286,20 @@ async function clickRow(vt: VirtualTerminal, row: number): Promise<void> {
 
 describe('fullscreen layout', () => {
   it.each([
-    ['a native copy', () => Promise.resolve('native' as const), 'Copied!'],
-    ['an unverified OSC 52 copy', () => Promise.resolve('osc52' as const), 'Copied via terminal'],
+    ['a native copy', () => Promise.resolve('native' as const), 'Copied!', 'en'],
+    ['a native copy in Chinese', () => Promise.resolve('native' as const), '已复制', 'zh'],
+    ['an unverified OSC 52 copy', () => Promise.resolve('osc52' as const), 'Copied via terminal', 'en'],
     [
       'a failed copy',
       () => Promise.reject(new Error('Clipboard unavailable: install `xclip` or `xsel`, or check X11 access')),
       'Clipboard unavailable: install `xclip` or `xsel`',
+      'en',
     ],
-  ])('copies a dragged selection through the app clipboard and flashes %s', async (_name, copy, flash) => {
+  ] as const)('copies a dragged selection through the app clipboard and flashes %s', async (_name, copy, flash, locale) => {
+    setLocale(locale);
+    onTestFinished(() => {
+      setLocale(DEFAULT_LOCALE);
+    });
     clipboardText.copyTextToClipboard.mockImplementationOnce(copy);
     const { state, vt } = await mountFullscreen();
     state.transcriptContainer.addChild(new Text('hello world', 0, 0));
@@ -1519,7 +1526,7 @@ describe('fullscreen layout', () => {
     await vt.waitForRender();
     rows = screenRows(vt);
     expect(rows.join('\n')).toContain('Page 2/2');
-    expect(rows.join('\n')).toContain('❯ Editor');
+    expect(rows.join('\n')).toContain('❯ Mermaid diagrams');
 
     state.ui.setFocus(state.notifyPanel);
     state.ui.requestRender();
@@ -1538,7 +1545,7 @@ describe('fullscreen layout', () => {
       new Text(Array.from({ length: 40 }, (_, i) => `transcript ${String(i + 1)}`).join('\n'), 0, 0),
     );
     showSettingsSelector(editorReplacementHost(state));
-    for (let i = 0; i < 4; i++) vt.sendInput('\u001B[B');
+    for (let i = 0; i < 5; i++) vt.sendInput('\u001B[B');
     vt.sendInput('\r');
     await vt.waitForRender();
     const panel = (): string[] => screenRows(vt).map((row) => row.replace(/[┃│]$/, '').trim());
@@ -1597,7 +1604,7 @@ describe('fullscreen layout', () => {
       state.ui.stop();
     });
     showSettingsSelector(editorReplacementHost(state));
-    for (let i = 0; i < 5; i++) vt.sendInput('\u001B[B');
+    for (let i = 0; i < 6; i++) vt.sendInput('\u001B[B');
     vt.sendInput('\r');
     await vt.waitForRender();
     vt.sendInput('\u001B[B');
@@ -1921,6 +1928,10 @@ describe('fullscreen layout', () => {
 });
 
 describe('runtime TUI mode switching', () => {
+  afterEach(() => {
+    setLocale(DEFAULT_LOCALE);
+  });
+
   function mountKimiTui(
     initialMode: 'regular' | 'fullscreen',
     options: { copyOnSelect?: boolean; height?: number; wheelScrollLines?: WheelScrollLines; startEventLoop?: boolean } = {},
@@ -1985,7 +1996,7 @@ describe('runtime TUI mode switching', () => {
       for (let tick = 0; tick < 60; tick++) {
         vi.setSystemTime(tick * 10_000);
         const rendered = stripAnsi(tui.state.footer.render(160).join('\n'));
-        if (rendered.includes(TRANSCRIPT_GROUPING_TIP.text)) return true;
+        if (rendered.includes(TRANSCRIPT_GROUPING_TIP.text.en)) return true;
       }
       return false;
     } finally {
@@ -2443,4 +2454,39 @@ describe('runtime TUI mode switching', () => {
     await vt.waitForRender();
     expect(stripAnsi(tui.state.editor.render(80).join('\n'))).not.toContain('Search the conversation');
   });
+
+  it.each(['regular', 'fullscreen'] as const)(
+    'puts the %s screen into Chinese and back',
+    async (mode) => {
+      vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const { tui, vt } = mountKimiTui(mode, { height: 40 });
+      (tui as unknown as { renderWelcome(): void }).renderWelcome();
+      tui.state.surveyContainer.addChild(new SurveyPanelComponent({ phase: 'open' }));
+      tui.updateActivityPane();
+      tui.refreshSlashCommandAutocomplete();
+      const screenWithMenu = async (): Promise<string[]> => {
+        tui.state.editor.setText('');
+        vt.sendInput('/setting');
+        await vt.waitForRender();
+        return screenRows(vt);
+      };
+      const english = await screenWithMenu();
+      expect(english.join('\n')).toMatch(
+        /Welcome to Kimi Code![^]*Open TUI settings[^]*context: 0%/,
+      );
+
+      tui.applyLanguage('zh');
+      await vt.waitForRender();
+      expect(screenRows(vt).join('\n')).toContain('Kimi 在本次会话中表现如何？');
+      const chinese = (await screenWithMenu()).join('\n');
+      expect(chinese).toMatch(/欢迎使用 Kimi Code！[^]*打开 TUI 设置[^]*上下文：0%/);
+      expect(chinese).not.toMatch(/Welcome|Directory|Open TUI settings|context/);
+
+      tui.applyLanguage(undefined);
+      expect(await screenWithMenu()).toEqual(english);
+    },
+  );
 });

@@ -34,6 +34,7 @@ import {
 } from "./layout.ts";
 import { LayoutEffects } from "./layout-effects.ts";
 import { getLayoutNode } from "./layout-node.ts";
+import { completeScreenLabels, type ScreenLabels } from "./screen-labels.ts";
 import type { Terminal } from "./terminal.ts";
 import {
 	deleteAllKittyImages,
@@ -478,6 +479,12 @@ export interface TuiAltScreenOptions {
 	 * via an OSC 52 write.
 	 */
 	copySelection?: (text: string) => Promise<boolean | string>;
+	/**
+	 * Return the text to show in the search box and in the notices after a copy, in place of the English text. Called
+	 * each time the box opens or a notice shows, so an app can change its language while it runs. Labels left out stay in
+	 * English.
+	 */
+	labels?: () => Partial<ScreenLabels>;
 }
 
 // Terminals that forward the right-click to mouse-tracking apps and also paste
@@ -532,6 +539,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private readonly scrollToEndIndicator?: () => string;
 	private readonly openUrl?: (url: string) => void;
 	private readonly onRightClickPaste?: () => void;
+	private readonly labels: () => ScreenLabels;
 	private copyOnSelect: boolean;
 	protected readonly copySelection?: (text: string) => Promise<boolean | string>;
 
@@ -561,6 +569,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.scrollToEndIndicator = options.scrollToEndIndicator;
 		this.openUrl = options.openUrl;
 		this.onRightClickPaste = options.onRightClickPaste;
+		this.labels = () => completeScreenLabels(options.labels?.());
 		this.copyOnSelect = options.copyOnSelect ?? true;
 		this.copySelection = options.copySelection;
 		this.addInputListener((data) => this.handleViewportInput(data));
@@ -907,6 +916,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const component = new AltScreenSearchComponent(
 			(nextQuery) => this.updateSearchQuery(nextQuery),
 			this.searchNavigationButtonStyle,
+			this.labels(),
 		);
 		if (sanitized !== undefined) {
 			component.setQuery(sanitized);
@@ -1830,14 +1840,15 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		if (this.copySelection) {
 			const result = await this.copySelection(text);
 			const ok = result === true;
+			const { copied, copyFailed } = this.labels();
 			this.flash(
-				ok ? "Copied!" : typeof result === "string" ? result : "Copy failed",
+				ok ? copied : typeof result === "string" ? result : copyFailed,
 				ok ? undefined : COPY_ERROR_FLASH_DURATION_MS,
 			);
 			return ok;
 		}
 		this.terminal.write(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`);
-		this.flash("Copied!");
+		this.flash(this.labels().copied);
 		return true;
 	}
 

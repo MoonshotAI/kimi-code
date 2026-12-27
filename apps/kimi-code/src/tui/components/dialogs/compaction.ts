@@ -5,6 +5,7 @@ import { Box, DOM_ELEMENT, type DomComponent, type Span, themeColor } from '@moo
 import { indented, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { inlineHint } from '#/tui/components/dialogs/key-hints';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
 
@@ -196,14 +197,20 @@ export class CompactionComponent extends Box implements DomComponent {
       return {
         marker: STATUS_BULLET,
         markerTone: 'success',
-        label: 'Compaction complete',
+        label: t({ en: 'Compaction complete', zh: '上下文压缩完成' }),
         labelTone: 'success',
         detail:
           this.tokensBefore !== undefined && this.tokensAfter !== undefined
-            ? ` (${String(this.tokensBefore)} → ${String(this.tokensAfter)} tokens)`
+            ? t({
+                en: ` (${String(this.tokensBefore)} → ${String(this.tokensAfter)} tokens)`,
+                zh: `（${String(this.tokensBefore)} → ${String(this.tokensAfter)} token）`,
+              })
             : '',
         hint: summaryShown
-          ? ` (Ctrl-O to ${this.expanded ? 'hide' : 'show'} compaction summary)`
+          ? t({
+              en: ` (Ctrl-O to ${this.expanded ? 'hide' : 'show'} compaction summary)`,
+              zh: this.expanded ? ' · Ctrl-O 收起压缩摘要' : ' · Ctrl-O 展开压缩摘要',
+            })
           : '',
         tip: '',
       };
@@ -212,7 +219,7 @@ export class CompactionComponent extends Box implements DomComponent {
       return {
         marker: STATUS_BULLET,
         markerTone: 'warning',
-        label: 'Compaction cancelled',
+        label: t({ en: 'Compaction cancelled', zh: '上下文压缩已取消' }),
         labelTone: 'warning',
         detail: '',
         hint: '',
@@ -222,11 +229,11 @@ export class CompactionComponent extends Box implements DomComponent {
     return {
       marker: this.blinkOn ? STATUS_BULLET : '  ',
       markerTone: this.blinkOn ? 'text' : undefined,
-      label: 'Compacting context…',
+      label: t({ en: 'Compacting context…', zh: '正在压缩上下文…' }),
       labelTone: 'primary',
       detail: '',
       hint: '',
-      tip: this.tip ? ` · Tip: ${this.tip}` : '',
+      tip: this.tip ? t({ en: ` · Tip: ${this.tip}`, zh: ` · 提示：${this.tip}` }) : '',
     };
   }
 
