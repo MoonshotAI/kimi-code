@@ -16,7 +16,7 @@ import AGENT_MD from '../../../src/features/subagent/tools/agent/agent.md?raw';
 const EXPECTED_SP_RESTRICTION =
   'Do not launch subagents with Agent unless the user, AGENTS.md, or a skill asks for them, or the user turned on a multi-agent mode such as swarm or tower mode.';
 const EXPECTED_TOOL_RESTRICTION =
-  'Do not launch a subagent unless the user explicitly asks for one, including delegation, parallel agents, or a named agent type. Explicit instructions in AGENTS.md or a skill, and user-enabled multi-agent modes, also authorize launching. Large or multi-part tasks and requests for depth, thoroughness, research, or investigation do not; do that work yourself. Agent type descriptions below guide selection only after authorization. Resuming already-authorized work needs no new request. Each subagent starts cold and re-derives context, costing time and tokens.';
+  'Do not launch a subagent unless the user explicitly asks for one, including delegation, parallel agents, or a named agent type. Explicit instructions in AGENTS.md or a skill, and user-enabled multi-agent modes, also authorize launching. Large or multi-part tasks and requests for depth, thoroughness, research, or investigation do not; do that work yourself. Agent type descriptions in the latest system reminder guide selection only after authorization. Resuming already-authorized work needs no new request. Each subagent starts cold and re-derives context, costing time and tokens.';
 
 const SP_ANCHOR = 'Make independent tool calls in parallel in one response.';
 const TOOL_ANCHOR = 'Launch a subagent to handle a task in its own context.';
@@ -37,7 +37,7 @@ function toolParameters(): Record<string, unknown> {
 
 function makeRequest(
   modelName: string,
-  systemPrompt: string | undefined = renderSystemPromptResult('', {}, { skillActive: false }).text,
+  systemPrompt: string | undefined = renderSystemPromptResult('', {}, {}).text,
   agentDescription: string = defaultAgentDescription(),
 ): { request: LlmRequest; parameters: Record<string, unknown>; bashTool: ToolDescription } {
   const parameters = toolParameters();
@@ -71,7 +71,7 @@ describe('subagent restriction policy', () => {
   });
 
   it('omits both restrictions from the bundled default system prompt and Agent tool description', () => {
-    const defaultSystem = renderSystemPromptResult('', {}, { skillActive: false }).text;
+    const defaultSystem = renderSystemPromptResult('', {}, {}).text;
     const defaultTool = defaultAgentDescription();
 
     expect(defaultSystem).toContain(SP_ANCHOR);
