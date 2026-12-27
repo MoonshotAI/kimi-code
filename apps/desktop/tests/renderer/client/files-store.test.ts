@@ -504,6 +504,30 @@ describe('filesStore resolveImageUrl', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('deduplicates concurrent streamed blob requests for the same large local image', async () => {
+    const createObjectURL = vi.fn(() => 'blob:shared-large-image');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([{ id: 's-dedup', cwd: '/repo/app' } as never]);
+      sessionsStore().setActiveSessionId('s-dedup');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+      let finishDownload!: (blob: Blob) => void;
+      apiMock.downloadSessionFile.mockImplementation(() => new Promise<Blob>((resolve) => { finishDownload = resolve; }));
+
+      const first = resolveImageUrl('assets/concurrent-big.png');
+      const second = resolveImageUrl('assets/concurrent-big.png');
+      await vi.waitFor(() => expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(1));
+      finishDownload(new Blob(['shared'], { type: 'image/png' }));
+
+      expect(await Promise.all([first, second])).toEqual(['blob:shared-large-image', 'blob:shared-large-image']);
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(1);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('filesStore open/reveal failure reporting', () => {

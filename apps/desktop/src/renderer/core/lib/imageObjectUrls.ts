@@ -1,9 +1,13 @@
-const owners = new Map<string, { count: number; onRevoke?: () => void }>();
+const owners = new Map<string, { count: number; bytes: number; onRevoke?: () => void }>();
 
 export function createImageObjectUrl(blob: Blob, onRevoke?: () => void): string {
   const url = URL.createObjectURL(blob);
-  owners.set(url, { count: 1, onRevoke });
+  owners.set(url, { count: 1, bytes: blob.size, onRevoke });
   return url;
+}
+
+export function imageObjectUrlBytes(url: string): number | undefined {
+  return owners.get(url)?.bytes;
 }
 
 export function retainImageObjectUrl(url: string): (() => void) | undefined {
@@ -11,7 +15,12 @@ export function retainImageObjectUrl(url: string): (() => void) | undefined {
   const owner = owners.get(url);
   if (!owner) return;
   owner.count++;
-  return () => releaseImageObjectUrl(url);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    releaseImageObjectUrl(url);
+  };
 }
 
 export function releaseImageObjectUrl(url: string): void {

@@ -3,21 +3,26 @@ import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const markdownResolvers: ((src: string) => Promise<string>)[] = [];
+const injectedImageCaches: Array<import('../../../src/renderer/markdown/lib/historyImages').HistoryImageCache | undefined> = [];
 const resolveImageUrl = vi.fn(async (src: string) => `data:image/png;base64,${src}`);
 
 vi.mock('../../../src/renderer/markdown', async () => {
   const vue = await import('vue');
+  const historyImages = await import('../../../src/renderer/markdown/lib/historyImages');
   return {
     Markdown: vue.defineComponent({
       name: 'Markdown',
       props: ['text', 'resolveImage'],
-      setup: (props) => () => {
-        markdownResolvers.push(props.resolveImage as (src: string) => Promise<string>);
-        return vue.h('div', { class: 'msg' }, String(props.text ?? ''));
+      setup: (props) => {
+        injectedImageCaches.push(vue.inject(historyImages.HistoryImageCacheKey, undefined));
+        return () => {
+          markdownResolvers.push(props.resolveImage as (src: string) => Promise<string>);
+          return vue.h('div', { class: 'msg' }, String(props.text ?? ''));
+        };
       },
     }),
-    createHistoryImageCache: () => ({}),
-    HistoryImageCacheKey: Symbol('historyImageCache'),
+    createHistoryImageCache: historyImages.createHistoryImageCache,
+    HistoryImageCacheKey: historyImages.HistoryImageCacheKey,
   };
 });
 
@@ -47,6 +52,7 @@ vi.mock('../../../src/renderer/client/client', async () => {
 });
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
+import { createImageObjectUrl, releaseImageObjectUrl } from '../../../src/renderer/core/lib';
 import type { ChatTurn, ToolCall } from '../../../src/renderer/core/client/types';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 
@@ -85,6 +91,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   markdownResolvers.length = 0;
+  injectedImageCaches.length = 0;
   resolveImageUrl.mockClear();
   host = document.createElement('div');
   document.body.append(host);
@@ -153,4 +160,46 @@ it('refreshes the image resolver once a tool adds a new file path to the turn', 
   expect(after).not.toBe(before);
   await after('shot.png');
   expect(resolveImageUrl).toHaveBeenLastCalledWith('/elsewhere/out/shot.png');
+});
+
+it('clears cached blob images on session switch and disposes them on unmount', async () => {
+  let seq = 0;
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+    createObjectURL: () => `blob:chat-pane-${++seq}`,
+    revokeObjectURL: revoke,
+  }));
+  try {
+    const sessionId = ref('s1');
+    turns.value = conversation('![shot](shot.png)');
+    app = createApp({
+      render: () => h(ChatPane, { turns: turns.value, sessionId: sessionId.value, cwd: '/repo', windowHistory: true }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+
+    const cache = injectedImageCaches.at(-1);
+    expect(cache).toBeDefined();
+
+    const first = createImageObjectUrl(new Blob(['one'], { type: 'image/png' }));
+    cache!.set({}, 'turn-1', new Map([['shot.png', first]]));
+    releaseImageObjectUrl(first);
+    expect(revoke).not.toHaveBeenCalled();
+
+    sessionId.value = 's2';
+    await nextTick();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(first);
+
+    const second = createImageObjectUrl(new Blob(['two'], { type: 'image/png' }));
+    cache!.set({}, 'turn-2', new Map([['shot2.png', second]]));
+    releaseImageObjectUrl(second);
+    expect(revoke).toHaveBeenCalledTimes(1);
+
+    app.unmount();
+    app = null;
+    expect(revoke).toHaveBeenCalledWith(second);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
