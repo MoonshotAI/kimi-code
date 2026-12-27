@@ -125,6 +125,7 @@ import {
 } from './verbs';
 
 export { OUTLIVES_THE_TERMINAL } from './outliving-command';
+export { DIRECT_TERMINAL_WRITE } from './direct-terminal-write';
 export { referencedSession } from './session-reference';
 import { reportedContext } from './context-usage';
 export { reportedContext };
