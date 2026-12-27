@@ -895,7 +895,6 @@ describe('loop journal terminal records', () => {
         'wire:turn.ended',
         'committed:turn.ended:completed',
         'wire:turn.cancel',
-        'wire:prompt.completed',
         'v2:PromptCompleted',
       ]);
       expect(flushes).toBe(0);

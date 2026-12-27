@@ -344,6 +344,7 @@ function decode1xEntries(entries: readonly WireLine[], lastLine: number): Decode
   let stepFrameBuffer: CanonicalReplayFrame[] = [];
   let currentEventTime = 0;
   let maxEmittedNextTurnId = 0;
+  let currentAgentId = 'main';
   let openTurn: OpenTurnState | undefined;
   let pendingPrompt: PendingPromptState | undefined;
   let profile: ProfileBindingSnapshot | undefined;
@@ -388,6 +389,25 @@ function decode1xEntries(entries: readonly WireLine[], lastLine: number): Decode
     openStep = undefined;
     currentStepEnd = undefined;
   }
+
+  const settledPromptIds = new Set<string>();
+  const emitPromptTerminals = (
+    promptIds: readonly string[],
+    reason: 'completed' | 'cancelled' | 'failed' | 'blocked',
+    agentId: string,
+    time: number,
+  ): void => {
+    const stamp = new Date(time).toISOString();
+    for (const promptId of promptIds) {
+      if (settledPromptIds.has(promptId)) continue;
+      settledPromptIds.add(promptId);
+      if (reason === 'cancelled') {
+        emit({ type: 'prompt.aborted', agentId, promptId, abortedAt: stamp }, time);
+      } else {
+        emit({ type: 'prompt.completed', agentId, promptId, finishedAt: stamp, reason }, time);
+      }
+    }
+  };
 
   const ensureTurn = (
     turnId: number,
@@ -586,6 +606,7 @@ function decode1xEntries(entries: readonly WireLine[], lastLine: number): Decode
 
   for (const record of records) {
     const time = timeOf(record);
+    if (typeof record['agentId'] === 'string') currentAgentId = record['agentId'];
     currentEventTime = time;
     const clockOnly = isWireTurnClockOnly(record);
     const assignedTurnId = observeTurnRecord(clock, record);
@@ -639,6 +660,12 @@ function decode1xEntries(entries: readonly WireLine[], lastLine: number): Decode
           ...(ended.durationMs === undefined ? {} : { durationMs: ended.durationMs }),
           ...(ended.continuation === undefined ? {} : { continuation: ended.continuation }),
         }, time);
+        emitPromptTerminals(
+          [...new Set([...turn.promptIds, ...promptIds])],
+          ended.reason,
+          typeof ended.agentId === 'string' ? ended.agentId : 'main',
+          time,
+        );
         maxEmittedNextTurnId = Math.max(maxEmittedNextTurnId, ended.turnId + 1);
         openTurn = undefined;
         pendingPrompt = undefined;
@@ -779,9 +806,17 @@ function decode1xEntries(entries: readonly WireLine[], lastLine: number): Decode
         if (typeof record['key'] === 'string') toolStore[record['key']] = record['value'];
         emit(plainDomainFrame(record), time);
         break;
-      case 'llm.tools_snapshot':
       case 'prompt.completed':
-      case 'prompt.aborted':
+      case 'prompt.aborted': {
+        const promptId = record['promptId'];
+        if (typeof promptId === 'string') {
+          if (settledPromptIds.has(promptId)) break;
+          settledPromptIds.add(promptId);
+        }
+        emit(plainDomainFrame(record), time);
+        break;
+      }
+      case 'llm.tools_snapshot':
       case 'prompt.steered':
       case 'interaction.request':
       case 'interaction.resolved':
@@ -812,6 +847,7 @@ function decode1xEntries(entries: readonly WireLine[], lastLine: number): Decode
       outcome: { type: 'aborted', reason: CRASHED },
       promptIds: openTurn.promptIds,
     }, currentEventTime);
+    emitPromptTerminals(openTurn.promptIds, 'cancelled', currentAgentId, currentEventTime);
     maxEmittedNextTurnId = Math.max(maxEmittedNextTurnId, openTurn.turnId + 1);
   }
   flushStepBuffer();

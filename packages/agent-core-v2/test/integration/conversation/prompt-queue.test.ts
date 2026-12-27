@@ -12,6 +12,7 @@ import {
   IAgentToolExecutorService,
   IEventBus,
   IFileService,
+  PromptAborted,
   PromptSteered,
   type PromptOrigin,
   subscribeLegacyTurnEvents,
@@ -317,9 +318,8 @@ it.each(['user steer', 'background notify'] as const)('%s during a tool call pas
   await loop().settled();
   expect(asked()).toEqual([['active'], [messageText]]);
   expect(loop().promptSnapshot(id)?.state).toBe('completed');
-  expect((await session.persistedWireRecords()).filter(({ type }) => type === 'prompt.steered')).toMatchObject([
-    { activePromptId: 'active', promptIds: [id], messageId: id, content },
-  ]);
+  expect(steered).toMatchObject([{ activePromptId: 'active', promptIds: [id], messageId: id, content }]);
+  expect((await session.persistedWireRecords()).some(({ type }) => type === 'prompt.steered')).toBe(false);
   subscription.dispose();
 });
 
@@ -437,7 +437,7 @@ it('a notice taken back before the model saw it is never sent, and one the model
   await open();
   const heard: string[] = [];
   const notice = (id: string) => loop().notify({
-    message: { role: 'user', id, content: [text(id)], origin: { kind: 'injection', variant: 'tower_inbox_wake' } },
+    message: { role: 'user', content: [text(id)], attributes: { promptId: id, origin: { kind: 'injection', variant: 'tower_inbox_wake' } as PromptOrigin } },
     onConsume: () => heard.push(`${id} seen`),
     onDrop: () => heard.push(`${id} taken back`),
   });
@@ -606,9 +606,10 @@ it('a background command finishing during a running turn passes core prompt.noti
   await loop().settled();
   expect(heardOf()).toEqual(['build completed']);
   expect(loop().promptSnapshot(noticeId)?.state).toBe('completed');
-  expect((await session.persistedWireRecords()).filter(({ type }) => type === 'prompt.steered')).toMatchObject([
+  expect(told('steered').filter(({ promptIds }) => promptIds?.includes(noticeId))).toMatchObject([
     { activePromptId: 'active', promptIds: [noticeId], messageId: noticeId },
   ]);
+  expect((await session.persistedWireRecords()).some(({ type }) => type === 'prompt.steered')).toBe(false);
   subscription.dispose();
 });
 
@@ -709,12 +710,14 @@ it('when clients hear that a message is done, its approval and swarm mode are ov
   model().script(bash('make'));
   submit('ask me');
   await session.untilApprovalRequest();
+  const aborted: string[] = [];
+  session.get(IEventBus).subscribe(PromptAborted, () => aborted.push('prompt.aborted'));
   expect(loop().cancel()).toBe(true);
   await loop().settled();
   const over = ['interaction.resolved', 'swarm_mode.exit', 'prompt.aborted'];
   const saved = session.allEvents.flatMap(({ type, event }) => (type === '[wire]' && over.includes(event) ? [event] : []));
-  expect(saved.toSorted()).toEqual(over.toSorted());
-  expect(saved.at(-1)).toBe('prompt.aborted');
+  expect([...saved, ...aborted].toSorted()).toEqual(over.toSorted());
+  expect(aborted).toEqual(['prompt.aborted']);
 });
 
 it('when the conversation is too long and cannot be summarized, the user hears why, and the next message tries again', async () => {

@@ -18,7 +18,10 @@ import {
   ISessionContext,
   type WireRecord,
   type PromptOrigin,
+  IEventBus,
+  PromptCompleted,
 } from '#/index';
+import { decode1xRecords } from '#/wire/v1x/index';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -287,20 +290,23 @@ describe('Agent resume', () => {
     }
   });
 
-  it('persists prompt terminal events as durable records so replays can reconcile the queue', async () => {
+  it('emits prompt terminal events as observable records and reconstructs them in canonical replay', async () => {
     const persistence = new RecordingAgentPersistence([resumeProfileRecord()]);
     const ctx = resumeAgent({ persistence, autoConfigure: false });
 
     try {
+      const completed: string[] = [];
+      ctx.get(IEventBus).subscribe(PromptCompleted, (event) => completed.push(event.promptId));
       await ctx.restorePersisted();
       modelOf(ctx).script(say('done'));
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
+      const prompt = await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
       await ctx.untilTurnEnd();
 
-      await vi.waitFor(() => {
-        const types = persistence.appended.map((record) => record.type);
-        expect(types).toContain('prompt.completed');
-      });
+      expect(completed).toEqual([prompt.id]);
+      const types = persistence.appended.map((record) => record.type);
+      expect(types).not.toContain('prompt.completed');
+      const replayedTypes = decode1xRecords(persistence.appended).frames.map((frame) => frame.event.type);
+      expect(replayedTypes).toContain('prompt.completed');
     } finally {
       await ctx.dispose();
     }

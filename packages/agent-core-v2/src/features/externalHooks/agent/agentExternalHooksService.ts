@@ -772,7 +772,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       message: {
         role: 'user',
         content: [{ type: 'text', text: reason }],
-        origin: { kind: 'system_trigger', name: 'stop_hook' },
+        attributes: { origin: { kind: 'system_trigger', name: 'stop_hook' } as PromptOrigin },
       },
     });
   }

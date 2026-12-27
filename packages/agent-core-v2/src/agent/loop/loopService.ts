@@ -49,7 +49,7 @@ import {
 import { BugIndicatingError, ErrorCodes, Error2, isError2 } from '#/errors';
 import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
 import { newMessageId } from '#/agent/contextMemory/messageId';
-import { type ContextMessage } from '#/agent/contextMemory/types';
+import { type PromptOrigin } from '#/agent/contextMemory/types';
 import { gateImageFormatParts } from '#/agent/media/image-compress';
 import { daemonFileRefFromPart } from '#/agent/media/mediaRef';
 import { materializePromptDaemonRefs } from '#/agent/media/promptMediaIntake';
@@ -141,7 +141,7 @@ import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { AgentLoopEvent } from './agentLoopEvent';
 import { decode1xRecords, decodeLoopState1x, type Decoded1x, type DecodedLoopState1x } from '#/wire/v1x/index';
 import { LoopJournal } from './journal';
-import { AgentPromptProjection } from './promptProjection';
+import { IAgentPromptService } from '#/agent/prompt/promptService';
 import { AgentTurnProjection } from './turnProjection';
 import { AgentNotificationProjection } from './notificationProjection';
 import { AgentLoopProfileAdapter } from './profileAdapter';
@@ -185,7 +185,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private quiesceClosePromise: Promise<void> | undefined;
   private readonly loopHooks = createLoopHookRegistry();
   private readonly journal: LoopJournal;
-  private readonly prompts: AgentPromptProjection;
+  private readonly prompts: IAgentPromptService;
   private readonly turns: AgentTurnProjection;
   private readonly notifications = new AgentNotificationProjection();
   private readonly profileAdapter: AgentLoopProfileAdapter;
@@ -208,6 +208,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ISessionRequestAttributionService attribution: ISessionRequestAttributionService,
+    @IAgentPromptService prompts: IAgentPromptService,
     @IAgentProfileService private readonly profile: IAgentProfileService,
     @ISessionAgentProfileCatalog private readonly catalog: ISessionAgentProfileCatalog,
     @IProviderDiscoveryService private readonly discovery: IProviderDiscoveryService,
@@ -254,11 +255,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.journal = new LoopJournal(wire, scopeContext.agentId, dispatcher, { attribution });
     this._register(this.journal);
     const restored = this.restoreWire();
-    this.prompts = new AgentPromptProjection(
-      dispatcher,
-      scopeContext.agentId,
-      (includeCurrent) => this.snapshot().queue.length + (includeCurrent ? 1 : 0),
-    );
+    this.prompts = prompts;
+    this.prompts.reset(restored.input.inbox);
     this.turns = new AgentTurnProjection({
       commitTurnEnded: (commit) => this.journal.commitTurnEnded(commit),
       dispatcher,
@@ -353,13 +351,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
       this.attribution.observe(this.scopeContext.agentId, event, { parentAgentId: this.requestMetadata.parentAgentId() });
+      this.attribution.observe(this.scopeContext.agentId, event, { parentAgentId: this.requestMetadata.parentAgentId() });
+      this.prompts.observe(event);
       if (event.type === 'turn.ended') this.turns.beginTurnEnded(event.turnId);
       this.publishLoopEvent(event);
       this.notifications.project(event);
       this.turns.project(event);
+      if (event.type === 'turn.ended') this.prompts.settleEndedTurn(event.turnId);
       this.projectTaskEvent(event);
       this.journal.append(event);
-      this.prompts.project(event);
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);
         this.acpTurnRunner?.release(event.taskId);
@@ -811,6 +811,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const loop = this.loop;
     if (!this.released) {
       const restored = this.restoreWire();
+      this.prompts.reset(restored.input.inbox);
       this.profileAdapter.restore(restored.decoded);
       await loop.reset(async () => ({
         ...restored.input,
@@ -835,6 +836,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     try {
       await loop.reset(async () => {
         const restored = this.restoreWire();
+        this.prompts.reset(restored.input.inbox);
         this.profileAdapter.restore(restored.decoded);
         return {
           ...restored.input,
@@ -1103,11 +1105,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       return { id, acceptedAs: 'queue' };
     }
     if (this.disposing) throw abortError('Agent loop disposed');
-    const id = note.message?.id ?? newMessageId();
+    const id = note.message?.attributes?.promptId ?? newMessageId();
     const entry = createUserMessage(machineUserMessage(note.message).content, {
+      ...note.message?.attributes,
       promptId: id,
-      origin: note.message?.origin,
-      bypassMaxSteps: note.bypassMaxSteps === true,
+      origin: note.message?.attributes?.origin as PromptOrigin | undefined,
+      bypassMaxSteps: note.bypassMaxSteps === true || note.message?.attributes?.bypassMaxSteps === true,
     });
     const admitted = this.admit(entry, !this.canDispatchImmediately());
     this.notifications.register(id, note);
@@ -1375,7 +1378,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
 const EMPTY_LOOP_PROMPT: UserMessage = { role: 'user', content: [] };
 
-function machineUserMessage(message: ContextMessage | undefined): UserMessage {
+function machineUserMessage(message: UserMessage | undefined): UserMessage {
   if (message === undefined) return EMPTY_LOOP_PROMPT;
   return { role: 'user', content: [...message.content] };
 }

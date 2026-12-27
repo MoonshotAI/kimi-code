@@ -187,7 +187,7 @@ it('a turn that ends because its goal is cancelled keeps what was written, does 
   await askAndStop('Start', [say('Half an'), say(' answer')], {
     stop: async () => {
       model().script(say('Good morning.'));
-      loop().notify({ message: { role: 'user', content: [{ type: 'text', text: 'Say good morning.' }], origin: scheduled } });
+      loop().notify({ message: { role: 'user', content: [{ type: 'text', text: 'Say good morning.' }], attributes: { origin: scheduled } } });
       await session.rpc.cancelGoal({});
     },
   });
@@ -443,10 +443,9 @@ it('stopping a notify-headed turn during turn.starting parks the notification wi
     };
     const handle = loop().notify({
       message: {
-        id: 'n_task',
         role: 'user',
         content: [{ type: 'text', text: 'background task finished payload' }],
-        origin: taskOrigin,
+        attributes: { promptId: 'n_task', origin: taskOrigin },
       },
       onDrop: () => drops.push('n_task'),
     });
@@ -532,10 +531,9 @@ it('targeted cancel of a swept-in notify during turn.starting withdraws it witho
     const { ended } = await send('user prompt A', say('reply A'));
     loop().notify({
       message: {
-        id: 'n_tower',
         role: 'user',
         content: [{ type: 'text', text: 'tower inbox wake payload' }],
-        origin: { kind: 'injection', variant: 'tower_inbox_wake' },
+        attributes: { promptId: 'n_tower', origin: { kind: 'injection', variant: 'tower_inbox_wake' } as PromptOrigin },
       },
       onDrop: () => drops.push('n_tower'),
     });

@@ -26,7 +26,7 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (66 record types)
+// Index (63 record types)
 //   auto_review.ancestry_recorded      autoReview.ancestry                                                                              src/features/autoReview/autoReviewEvents.ts
 //   auto_review.decision               autoReview.callDecisions                                                                         src/features/autoReview/autoReviewEvents.ts
 //   changeNotifier.snapshot            changeNotifier.snapshot                                                                          src/agent/changeNotifier/changeNotifierOps.ts
@@ -66,9 +66,6 @@
 //   plan.revision                      plan                                                                                             src/features/plan/planOps.ts
 //   plugin.session_start               pluginSessionStartSnapshot                                                                       src/features/plugin/agent/agentPluginOps.ts
 //   profile.bind                       (none)                                                                                           src/agent/profile/profileOps.ts
-//   prompt.aborted                     (none)                                                                                           src/agent/prompt/promptEvents.ts
-//   prompt.completed                   (none)                                                                                           src/agent/prompt/promptEvents.ts
-//   prompt.steered                     (none)                                                                                           src/agent/prompt/promptEvents.ts
 //   subagent.cancelled                 (none)                                                                                           src/features/subagent/session/mirrorAgentRun.ts
 //   subagent.completed                 (none)                                                                                           src/features/subagent/session/mirrorAgentRun.ts
 //   subagent.failed                    (none)                                                                                           src/features/subagent/session/mirrorAgentRun.ts
@@ -686,43 +683,6 @@ interface ProfileBindPayload {
 
 /**
  * states: (none)
- * owner: src/agent/prompt/promptEvents.ts
- */
-interface PromptAbortedPayload {
-  _name: 'prompt.aborted';
-  agentId: string;
-  promptId: string;
-  abortedAt: string;
-}
-
-/**
- * states: (none)
- * owner: src/agent/prompt/promptEvents.ts
- */
-interface PromptCompletedPayload {
-  _name: 'prompt.completed';
-  agentId: string;
-  promptId: string;
-  finishedAt: string;
-  reason: 'completed' | 'failed' | 'blocked';
-}
-
-/**
- * states: (none)
- * owner: src/agent/prompt/promptEvents.ts
- */
-interface PromptSteeredPayload {
-  _name: 'prompt.steered';
-  agentId: string;
-  activePromptId?: string;
-  promptIds: string[];
-  content: ContentPart[];
-  steeredAt: string;
-  messageId?: string;
-}
-
-/**
- * states: (none)
  * owner: src/features/subagent/session/mirrorAgentRun.ts
  */
 interface SubagentCancelledPayload {
@@ -1099,9 +1059,6 @@ interface WirePayloadMap {
   "plan.revision": PlanRevisionPayload;
   "plugin.session_start": PluginSessionStartPayload;
   "profile.bind": ProfileBindPayload;
-  "prompt.aborted": PromptAbortedPayload;
-  "prompt.completed": PromptCompletedPayload;
-  "prompt.steered": PromptSteeredPayload;
   "subagent.cancelled": SubagentCancelledPayload;
   "subagent.completed": SubagentCompletedPayload;
   "subagent.failed": SubagentFailedPayload;

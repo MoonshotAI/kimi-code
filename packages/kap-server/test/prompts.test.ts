@@ -785,9 +785,11 @@ describe('server-v2 /api/v1 prompts', () => {
           { type: 'text', text: 'rendered skill block' },
           { type: 'text', text: 'Review this change.' },
         ],
-        origin: {
-          kind: 'user',
-          skillActivations: [{ activationId: 'a1', skillName: 'update-config' }],
+        attributes: {
+          origin: {
+            kind: 'user',
+            skillActivations: [{ activationId: 'a1', skillName: 'update-config' }],
+          } as PromptOrigin,
         },
       },
     });
@@ -800,7 +802,7 @@ describe('server-v2 /api/v1 prompts', () => {
       message: {
         role: 'user',
         content: [{ type: 'text', text: 'plain question' }],
-        origin: { kind: 'user' },
+        attributes: { origin: { kind: 'user' } },
       },
     });
     expect(plain.content).toEqual([{ type: 'text', text: 'plain question' }]);
@@ -816,10 +818,51 @@ describe('server-v2 /api/v1 prompts', () => {
       message: {
         role: 'user',
         content: [{ type: 'text', text: 'User activated the skill' }],
-        origin: { kind: 'skill_activation', activationId: 'act-1', skillName: 'update-config', trigger: 'user-slash', clientMetadata: [metadata] },
+        attributes: { origin: { kind: 'skill_activation', activationId: 'act-1', skillName: 'update-config', trigger: 'user-slash', clientMetadata: [metadata] } as PromptOrigin },
       },
     });
     expect(projected.metadata).toEqual(metadata);
+  });
+
+  it('keeps active user metadata and strips bundled skill blocks while hiding active retry and system triggers', () => {
+    const metadata = { display_text: 'Composer draft' };
+    const active = projectPromptSnapshot({
+      id: 'msg_active',
+      userMessageId: 'msg_active',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      state: 'running',
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: 'bundled skill body' }, { type: 'text', text: 'visible request' }],
+        attributes: {
+          origin: {
+            kind: 'user',
+            clientMetadata: [metadata],
+            skillActivations: [{ activationId: 'a1', skillName: 'review' }],
+          } as PromptOrigin,
+        },
+      },
+    });
+    expect(active.metadata).toEqual(metadata);
+    expect(active.content).toEqual([{ type: 'text', text: 'visible request' }]);
+
+    for (const origin of [
+      { kind: 'retry', source: 'user' },
+      { kind: 'system_trigger', name: 'goal_continuation' },
+    ] as const) {
+      const hidden = projectPromptSnapshot({
+        id: 'msg_hidden',
+        userMessageId: 'msg_hidden',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        state: 'running',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'internal continuation' }],
+          attributes: { origin: origin as unknown as PromptOrigin },
+        },
+      });
+      expect(hidden.content).toEqual([]);
+    }
   });
 
   it.each([
@@ -834,7 +877,7 @@ describe('server-v2 /api/v1 prompts', () => {
       userMessageId: 'msg_state',
       createdAt: '2026-01-01T00:00:00.000Z',
       state,
-      message: { role: 'user', content: [{ type: 'text', text: 'hello' }], origin: { kind: 'user' } },
+      message: { role: 'user', content: [{ type: 'text', text: 'hello' }], attributes: { origin: { kind: 'user' } } },
     });
     expect(projected.status).toBe(status);
   });

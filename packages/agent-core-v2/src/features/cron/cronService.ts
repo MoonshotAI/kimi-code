@@ -195,7 +195,7 @@ function deliverFire(
       message: {
         role: 'user',
         content: [{ type: 'text', text: renderCronFireXml(origin, task.prompt) }],
-        origin,
+        attributes: { origin },
       },
     });
   } catch (error) {
@@ -563,7 +563,7 @@ export class AgentCronService extends AgentActorService<CronModelState> implemen
     if (tasks.length === 0) return;
     const origin: CronMissedOrigin = { kind: 'cron_missed', count: tasks.length };
     this.actor.get(IAgentLoopService).notify({
-      message: { role: 'user', content: [...renderMissedNotification(tasks)], origin },
+      message: { role: 'user', content: [...renderMissedNotification(tasks)], attributes: { origin } },
     });
     telemetryOf(this.actor).track2(CRON_MISSED, { count: tasks.length });
   }

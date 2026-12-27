@@ -408,8 +408,9 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       const message = note.message === undefined
         ? undefined
         : createUserMessage([...note.message.content], {
-            promptId: note.message.id ?? 'n',
-            origin: note.message.origin,
+            ...note.message.attributes,
+            promptId: note.message.attributes?.promptId ?? 'n',
+            origin: note.message.attributes?.origin as PromptOrigin | undefined,
           });
       const entry: PendingEntry = {
         kind: note.bypassMaxSteps === true ? 'handoff' : message !== undefined ? 'message' : 'continuation',
@@ -420,7 +421,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       pending.push(entry);
       let dropped = false;
       return {
-        id: note.message?.id ?? 'n',
+        id: note.message?.attributes?.promptId ?? 'n',
         get dropped() { return dropped; },
         drop: () => {
           if (dropped) return;

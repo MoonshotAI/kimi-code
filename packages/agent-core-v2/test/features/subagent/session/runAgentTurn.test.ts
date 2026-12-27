@@ -15,7 +15,7 @@ import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import type { Event2 } from '#/app/event/event2';
 import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
 import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
@@ -1085,7 +1085,7 @@ describe('runAgentTurn engine lifecycle', () => {
           message: {
             role: 'user',
             content: [{ type: 'text', text: 'late task note' }],
-            origin: { kind: 'system_trigger', name: 'stop_hook' },
+            attributes: { origin: { kind: 'system_trigger', name: 'stop_hook' } as PromptOrigin },
           },
         });
 
