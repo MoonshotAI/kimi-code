@@ -107,6 +107,15 @@ function endpoint(page: PageEvents, request: Request) {
   if (method === 'PUT' && action === 'prompts' && prompt && parts.length === 3) return { origin, session, prompt, kind: 'submit' as const };
 }
 
+function samePrompt(encoded?: string, id?: string): boolean {
+  if (encoded === undefined || id === undefined) return true;
+  try {
+    return decodeURIComponent(encoded) === id;
+  } catch {
+    return false;
+  }
+}
+
 export class FirstSendObserver {
   private readonly web: WebSend = {};
   private returnedMs?: number;
@@ -116,7 +125,16 @@ export class FirstSendObserver {
   private promptId?: string;
   private ambiguous = false;
 
-  constructor(private readonly prompt: string, private readonly start: number, private readonly now = () => performance.now()) {}
+  private readonly now: () => number;
+  private readonly requireEnter: boolean;
+
+  constructor(private readonly prompt: string, private readonly start: number, options: {
+    readonly requireEnter?: boolean;
+    readonly now?: () => number;
+  } = {}) {
+    this.now = options.now ?? (() => performance.now());
+    this.requireEnter = options.requireEnter ?? false;
+  }
 
   private elapsed(): number {
     return Math.round(this.now() - this.start);
@@ -179,17 +197,17 @@ export class FirstSendObserver {
 
   result(first: Receipt | undefined): FirstSend {
     const end = this.close();
-    const id = first?.metadata?.userInputId;
-    const conflict = this.ambiguous || (id && this.promptId && encodeURIComponent(id) !== this.promptId);
+    const inWindow = first && first.receivedAt >= (this.enter ?? this.start) && first.receivedAt < end;
+    const id = inWindow && first.lane === 'main' ? first.metadata?.userInputId : undefined;
+    const conflict = this.ambiguous || !samePrompt(this.promptId, id);
     const { enterMs, inputReadyMs, echoMs } = this.web;
     const progress: Progress = {
       returnedMs: this.returnedMs,
       web: inputReadyMs === undefined ? undefined : conflict ? { inputReadyMs, enterMs, echoMs } : this.web,
     };
     if (!first || first.receivedAt >= end) return { ...progress, state: 'no-request' };
-    if (conflict || first.index !== 0 || first.lane !== 'main' || first.laneIndex !== 0 ||
-        !Number.isFinite(first.receivedAt) || first.receivedAt < (this.enter ?? this.start) ||
-        (inputReadyMs !== undefined && this.enter === undefined) ||
+    if (!inWindow || conflict || first.index !== 0 || first.lane !== 'main' || first.laneIndex !== 0 ||
+        ((this.requireEnter || inputReadyMs !== undefined) && this.enter === undefined) ||
         first.userTextsSinceReply.length !== 1 || first.userTextsSinceReply[0] !== this.prompt) {
       return { ...progress, state: 'unmatched' };
     }

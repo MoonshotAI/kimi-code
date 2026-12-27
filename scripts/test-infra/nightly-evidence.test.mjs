@@ -363,6 +363,16 @@ await test('a long first send changes the nightly summary even when every case p
   assert.match(slow, /1 次（1） · 37849 \/ 37849/);
   assert.match(fast, /1 次（0） · 500 \/ 500/);
   assert.notEqual(slow, fast);
+  const record = night('current', [['early', 'passed']]);
+  const metrics = [{ name: 'e2e.send.first_request', kind: 'wallclock', unit: 'ms', value: 1234, labels: {} }];
+  record.results[0].cases[0].metrics = metrics;
+  const unrelated = {
+    source: 'other', commit: 'old', platform: process.platform,
+    metrics: [{ ...metrics[0], value: 98765, labels: { part: 'e2e', repeat: '0', project: projectName, file: entry('early').file } }],
+  };
+  const md = scorecardMarkdown(scorecard({ record, history: [], metricDocuments: [unrelated] }));
+  assert.match(md, /1234 \/ 1234/);
+  assert.doesNotMatch(md, /98765/);
 });
 
 await test('ordinary first sends keep misses, failures and signed time order separate from repeats and work on other lanes', () => {

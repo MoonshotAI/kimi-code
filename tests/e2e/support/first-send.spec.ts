@@ -78,7 +78,7 @@ class PageEvents {
 function tracked() {
   let clock = 100;
   const page = new PageEvents();
-  const observer = new FirstSendObserver(text, 0, () => clock);
+  const observer = new FirstSendObserver(text, 0, { now: () => clock, requireEnter: true });
   observer.readyToSend();
   clock = 250;
   observer.pressingEnter(page);
@@ -158,4 +158,32 @@ test('only known phases and numeric times cross the shard boundary', () => {
   expect(firstSendOf({ state: 'not-dispatched' })).toEqual({ state: 'not-dispatched' });
   expect(firstSendOf(null)).toBeNull();
   expect(firstSendOf(undefined)).toBeUndefined();
+});
+
+test('a later submission cannot remove the evidence from a stopped first prompt', () => {
+  const { observer, page, at } = tracked();
+  page.send('POST', '')(200);
+  page.send('POST', '/current/profile')(200);
+  const respond = page.send('PUT', '/current/prompts/stopped');
+  at(270);
+  respond(200);
+  observer.returned();
+  at(300);
+  observer.close();
+  const before = observer.result(undefined);
+  const later = observer.result({ ...question, metadata: { userInputId: 'later' }, receivedAt: 350 });
+  expect(before.web?.submit?.status).toBe(200);
+  expect(later).toEqual(before);
+  const prior = observer.result({ ...question, metadata: { userInputId: 'other' }, receivedAt: 99 });
+  expect(prior.state).toBe('unmatched');
+  expect(prior.web).toEqual(before.web);
+});
+
+test('does not attribute a receipt to a failed editor or throw during cleanup on an invalid id', () => {
+  const web = new FirstSendObserver(text, 0, { now: () => 300, requireEnter: true });
+  expect(web.result({ ...question, receivedAt: 180 }).state).toBe('unmatched');
+  const { observer, page, at } = tracked();
+  page.send('PUT', '/current/prompts/first')(200);
+  at(480);
+  expect(observer.result({ ...question, receivedAt: 470, metadata: { userInputId: String.fromCharCode(0xd800) } }).state).toBe('unmatched');
 });

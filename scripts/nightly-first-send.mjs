@@ -48,7 +48,7 @@ function describe(send) {
     add('模型收件', send.receivedMs);
     add('模型开始回复', send.replyStartedMs);
   }
-  const detail = marks.sort((a, b) => a.ms - b.ms).map(mark => `${mark.label} ${mark.ms}`);
+  const detail = marks.toSorted((a, b) => a.ms - b.ms).map(mark => `${mark.label} ${mark.ms}`);
   if (send.state === 'not-dispatched') detail.push('未分发');
   if (send.state === 'no-request') detail.push('未见请求');
   if (send.state === 'unmatched') detail.push('无法关联');
@@ -127,7 +127,7 @@ export function firstSendMarkdown(metrics, direct) {
   if (direct?.incomplete) return [heading, '', '常规执行记录不完整或来源冲突，首次发送时长暂不汇总。', ''];
   const rows = new Map();
   for (const item of metrics) {
-    if (item.name !== FIRST || item.unit !== 'ms' || !time(item.value)) continue;
+    if (item.name !== FIRST || item.labels.source !== undefined || item.unit !== 'ms' || !time(item.value)) continue;
     const { part, repeat, platform, project, file } = item.labels;
     if (part !== 'e2e' || repeat !== '0' || typeof file !== 'string' || !file.startsWith('scenarios/')) continue;
     const name = group(platform, project);
@@ -147,7 +147,7 @@ export function firstSendMarkdown(metrics, direct) {
     '| 平台 / 入口 | 原计时 | 直接首问 | 未覆盖 | 返回后 | 直接首问备注 |',
     '|---|---:|---:|---:|---:|---|',
   ];
-  for (const [name, { times, data }] of [...rows].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [name, { times, data }] of [...rows].toSorted(([a], [b]) => a.localeCompare(b))) {
     const fields = data ? `${timings(data.timing)} | ${data.uncovered} | ${data.late} | ${notes(data)}` : '— | — | — | —';
     lines.push(`| ${name} | ${timings(stats(times))} | ${fields} |`);
   }
