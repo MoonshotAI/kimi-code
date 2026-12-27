@@ -2061,7 +2061,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
 
   private async flushLiveAgents(session: ISessionScopeHandle): Promise<void> {
     const agents = session.accessor.get(IAgentLifecycleService);
-    await Promise.all(agents.list().map(({ agentId }) => agents.handleOf(agentId)?.accessor.get(IWireService).flush()));
+    await Promise.all(agents.list().map(async ({ agentId }) => {
+      await agents.handleOf(agentId)?.accessor.get(IWireService).flush();
+    }));
   }
 
   /**
