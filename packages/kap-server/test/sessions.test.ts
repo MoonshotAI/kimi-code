@@ -22,6 +22,7 @@ import type { KapFrame, KapHarness, KapItem } from '@moonshot-ai/testkit/kap';
 import { startKimiServices } from '@moonshot-ai/testkit/services';
 import {
   agent,
+  askUserQuestion,
   bash,
   fakeModelConfig,
   held,
@@ -5424,6 +5425,67 @@ const kapTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
     modelFrames.push(frame);
   },
 }));
+
+async function waitDuringSessionRead(kap: KapHarness<RunningServer>, id: string, timeoutMs: number, change: () => Promise<void>) {
+  const session = getLiveSessionById(kap.server.core.accessor, id)!;
+  const metadata = session.accessor.get(ISessionMetadata);
+  const read = metadata.read.bind(metadata);
+  const paused = vi.spyOn(metadata, 'read').mockImplementationOnce(async () => {
+    const snapshot = await read();
+    await change();
+    return snapshot;
+  });
+  try {
+    return await kap.wait(id, timeoutMs);
+  } finally {
+    paused.mockRestore();
+  }
+}
+
+for (const kind of ['approval', 'question'] as const) {
+  kapTest(`:wait includes the ${kind} that arrives while reading the session`, async ({ kap, model }) => {
+    const tool = kind === 'approval'
+      ? bash('printf report')
+      : askUserQuestion({ questions: [{ question: 'Which report?', options: [{ label: 'Daily' }, { label: 'Weekly' }] }] });
+    model.script(held('tool', tool), say('The report is ready.'));
+    const { id } = await kap.createSession();
+    await kap.prompt(id, 'Prepare a report.', { permissionMode: 'manual' });
+    const toolCall = model.hold('tool');
+    await toolCall.reached();
+    const result = await waitDuringSessionRead(kap, id, 10_000, async () => {
+      toolCall.release();
+      await until(`the ${kind} to appear`, async () => (await kap.interactions(id)).length > 0);
+    });
+    const [pending] = await kap.interactions(id);
+    expect(pending?.kind).toBe(kind);
+    await kap.answer(id, pending!.interaction_id, kind === 'approval'
+      ? { kind, decision: 'approved' }
+      : { kind, dismissed: true });
+    await kap.waitIdle(id);
+    expect(result.timed_out).toBe(false);
+    expect(result.session).toMatchObject({ activity: 'turn', pending_interaction: kind });
+    expect(result.pending_interactions).toEqual([pending]);
+  });
+}
+
+kapTest(':wait omits an approval another client answered while reading the session', async ({ kap, model }) => {
+  model.script(bash('printf ready'), held('reply', say('Ready.')));
+  const { id } = await kap.createSession();
+  await kap.prompt(id, 'Check the report.', { permissionMode: 'manual' });
+  const approval = await kap.waitForInteraction(id);
+  expect(approval.kind).toBe('approval');
+  const reply = model.hold('reply');
+  const result = await waitDuringSessionRead(kap, id, 0, async () => {
+    await kap.answer(id, approval.interaction_id, { kind: 'approval', decision: 'approved' });
+    await reply.reached();
+  });
+  reply.release();
+  await kap.waitIdle(id);
+  expect(result.timed_out).toBe(true);
+  expect(result.session).toMatchObject({ activity: 'turn', pending_interaction: 'none' });
+  expect(result.pending_interactions).toEqual([]);
+});
+
 const SLOW_WRITE_MS = 1_000;
 
 kapTest(':wait reports a finished turn only after the session wrote it to disk, even when the disk is slow', { timeout: 30_000 }, async ({ kap, model }) => {

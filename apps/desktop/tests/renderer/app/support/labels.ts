@@ -17,6 +17,8 @@ export const label = {
   addToChat: msg('selection.addToChat'),
   cancel: msg('common.cancel'),
   checkingTrust: msg('workspace.trust.checkingHint'),
+  trustProject: msg('workspace.trust.title'),
+  trustAction: msg('workspace.trust.trustAction'),
   chooseProjectFirst: msg('workspace.requiredTitle'),
   close: msg('common.close'),
   closeRightPanel: msg('panel.hide'),

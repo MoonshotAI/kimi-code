@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
+import type { FirstSendObserver } from '../support/first-send';
 import type { DriverEvidence } from '../support/record-data';
 import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, ClickBeforeTyping, Control, CustomProvider, Diagnostic, DialogPicture, FeedbackOptions, Frame, GitChanges, GoalAction, GoalControl, GoalState, InstallPluginOptions, InterfaceLanguage, KimiAccount, PermissionMode, PictureColor, PlanModeState, ProjectDeletion, ProjectFileRow, ProjectRole, ProjectSettings, ProjectWorktreeRow, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, RoleChange, ScriptReview, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, ThreadAnswerPlace, ThreadExpectation, TodoItem, ToolExpectation, TurnChanges, UiExtensionsState, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
@@ -330,8 +331,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().followSessionLink(title);
   }
 
-  send(text: string): Promise<void> {
-    return this.window().send(text);
+  send(text: string, first?: FirstSendObserver): Promise<void> {
+    return this.window().send(text, first);
   }
 
   queue(text: string, evidence?: DriverEvidence): Promise<void> {
@@ -416,6 +417,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   switchModel(name: string): Promise<void> {
     return this.window().switchModel(name);
+  }
+
+  switchModelDuringTurn(name: string): Promise<void> {
+    return this.window().switchModelDuringTurn(name);
   }
 
   editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void> {
@@ -852,6 +857,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().startCompaction();
   }
 
+  compactDuringTurn(instruction?: string): Promise<void> {
+    return this.window().compactDuringTurn(instruction);
+  }
+
   compact(instruction?: string, reported?: number): Promise<void> {
     return this.window().compact(instruction, reported);
   }
@@ -926,6 +935,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   btw(question: string, reply: string): Promise<void> {
     return this.window().btw(question, reply);
+  }
+
+  btwDuringTurn(question: string, reply: string): Promise<void> {
+    return this.window().btwDuringTurn(question, reply);
   }
 
   startGoal(objective: string, by?: GoalControl): Promise<void> {
@@ -1226,6 +1239,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return [
       `Requests beyond this machine: ${JSON.stringify(this.beyond)}`,
       `Uncaught errors in the page: ${JSON.stringify(this.pageErrors)}`,
+      ...(this.picture?.connectionEvidence() ?? []),
       ...(this.traceProblem === undefined ? [] : [this.traceProblem]),
     ].join('\n');
   }
@@ -1238,6 +1252,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   private watchSockets(page: Page): void {
     page.on('websocket', (socket) => {
       if (reachesBeyondThisMachine(socket.url(), this.localHosts)) this.beyond.push(`socket ${socket.url()}`);
+      if (this.picture) {
+        socket.once('socketerror', () => this.picture?.socketEvent(page, 'errors'));
+        socket.once('framereceived', () => this.picture?.socketEvent(page, 'received'));
+      }
     });
   }
 }

@@ -5,7 +5,7 @@ import { Icon, Tooltip } from '../../../ui';
 import type { OpenMediaRequest } from '../../../core/client/types';
 import { basename } from '../../../core/lib';
 import { parseReadOutput } from '../../../core/lib';
-import { argFilePath, num } from './toolArgs';
+import { argFilePath, parseReadLineRange } from './toolArgs';
 import MediaTool from './MediaTool.vue';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
@@ -20,23 +20,9 @@ const { panelApi, status, args, argText, hasOutput } = useToolCard(props, t);
 
 const path = computed(() => argFilePath(args.value) ?? '');
 const fileName = computed(() => (path.value ? basename(path.value) : ''));
-
-const startLine = computed(() => {
-  const d = args.value;
-  if (!d) return undefined;
-  return num(d.offset) ?? num(d.line_start) ?? num(d.start_line);
-});
-const endLine = computed(() => {
-  const d = args.value;
-  if (!d) return undefined;
-  const len = num(d.limit) ?? num(d.length);
-  return num(d.line_end) ?? num(d.end_line) ?? (startLine.value !== undefined && len !== undefined ? startLine.value + len : undefined);
-});
-const range = computed(() => {
-  if (startLine.value !== undefined && endLine.value !== undefined) return `:${startLine.value}-${endLine.value}`;
-  if (startLine.value !== undefined) return `:${startLine.value}`;
-  return '';
-});
+const lineRange = computed(() => parseReadLineRange(args.value));
+const startLine = computed(() => lineRange.value.startLine);
+const range = computed(() => lineRange.value.range);
 
 const parsed = computed(() => (props.tool.status === 'ok' ? parseReadOutput(props.tool.output ?? []) : null));
 const contentRows = computed(() => parsed.value?.contents ?? []);

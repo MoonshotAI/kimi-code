@@ -2,21 +2,103 @@ import { overlayScrollbarThumb } from '../../ui';
 
 const SCROLLBAR_IDLE_FALLBACK_MS = 500;
 const MARKDOWN_CONTAINERS = '.code-block-container, .diff-wrap, .table-node-wrapper, .node-content > pre[data-markstream-pre]';
+const TABLE_FADE_SIZE = 'var(--markdown-table-fade-size)';
 
 export interface CodeScrollbarOptions {
   viewports?: string;
+}
+
+interface ScrollbarBatchEntry {
+  prepare(): void;
+  measure(rootFontSize: () => number): void;
+  apply(): void;
+}
+
+interface ScrollOnlyMeasurement {
+  full: false;
+  scrollLeft: number;
+  scrollTop: number;
+  clientWidth: number;
+  scrollWidth: number;
+}
+
+interface FullMeasurement {
+  full: true;
+  rect: DOMRect;
+  card: DOMRect;
+  radius: number;
+  inset: number;
+  horizontalStart: number;
+  clientWidth: number;
+  clientHeight: number;
+  scrollWidth: number;
+  scrollHeight: number;
+  scrollLeft: number;
+  scrollTop: number;
+}
+
+type EntryMeasurement = ScrollOnlyMeasurement | FullMeasurement | null;
+
+const pendingEntries = new Set<ScrollbarBatchEntry>();
+let batchFrame: number | null = null;
+
+function flushScrollbarBatch(): void {
+  batchFrame = null;
+  if (pendingEntries.size === 0) return;
+  const batch = Array.from(pendingEntries);
+  pendingEntries.clear();
+  for (const entry of batch) {
+    try {
+      entry.prepare();
+    } catch {}
+  }
+  let cachedRootFontSize: number | undefined;
+  const rootFontSize = () => {
+    if (cachedRootFontSize === undefined) {
+      cachedRootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    }
+    return cachedRootFontSize;
+  };
+  for (const entry of batch) {
+    try {
+      entry.measure(rootFontSize);
+    } catch {}
+  }
+  for (const entry of batch) {
+    try {
+      entry.apply();
+    } catch {}
+  }
+}
+
+function enqueueScrollbarBatch(entry: ScrollbarBatchEntry): void {
+  pendingEntries.add(entry);
+  if (batchFrame === null) batchFrame = requestAnimationFrame(flushScrollbarBatch);
+}
+
+function dequeueScrollbarBatch(entry: ScrollbarBatchEntry): void {
+  pendingEntries.delete(entry);
+  if (pendingEntries.size === 0 && batchFrame !== null) {
+    cancelAnimationFrame(batchFrame);
+    batchFrame = null;
+  }
 }
 
 export function resolveCodeBlockViewport(
   container: HTMLElement,
   shadow: ShadowRoot | null = container.querySelector('diffs-container')?.shadowRoot ?? null,
 ): HTMLElement | null {
-  const editorHost = container.querySelector<HTMLElement>('.code-editor-container');
-  const editorHidden = editorHost !== null && (
-    editorHost.getAttribute('data-markstream-host-hidden') === 'true' ||
-    getComputedStyle(editorHost).visibility === 'hidden'
-  );
-  const enhancedCode = editorHidden ? null : shadow?.querySelector<HTMLElement>('code[data-code]') ?? null;
+  let enhancedCode = shadow?.querySelector<HTMLElement>('code[data-code]') ?? null;
+  if (enhancedCode) {
+    const editorHost = container.querySelector<HTMLElement>('.code-editor-container');
+    if (
+      editorHost !== null &&
+      (editorHost.getAttribute('data-markstream-host-hidden') === 'true' ||
+        editorHost.style.visibility === 'hidden')
+    ) {
+      enhancedCode = null;
+    }
+  }
   return enhancedCode ?? container.querySelector<HTMLElement>('pre.code-pre-fallback') ?? container.querySelector<HTMLElement>('pre');
 }
 
@@ -33,18 +115,47 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
     if (isTable) overlayHost.classList.add('md-table-scroll-host');
     let viewport: HTMLElement | null = null;
     let shadow: ShadowRoot | null = null;
-    let frame = 0;
     let disposed = false;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let layoutDirty = true;
-    function paintTableFade() {
-      if (!viewport || !isTable) return;
-      const fade = 'var(--markdown-table-fade-size)';
-      viewport.style.setProperty('--md-table-visible-start', `${viewport.scrollLeft}px`);
-      viewport.style.setProperty('--md-table-visible-end', `${viewport.scrollLeft + viewport.clientWidth}px`);
-      viewport.style.setProperty('--md-table-fade-start', viewport.scrollLeft > 1 ? fade : '0px');
-      viewport.style.setProperty('--md-table-fade-end', viewport.scrollWidth - viewport.clientWidth - viewport.scrollLeft > 1 ? fade : '0px');
+    let runFull = false;
+    let measurement: EntryMeasurement = null;
+    let lastTableOverflow: boolean | null = null;
+    let lastVisibleStart = '';
+    let lastVisibleEnd = '';
+    let lastFadeStart = '';
+    let lastFadeEnd = '';
+
+    function applyTableOverflow(target: HTMLElement, overflow: boolean) {
+      if (lastTableOverflow === overflow) return;
+      lastTableOverflow = overflow;
+      target.classList.toggle('md-table-scroll-overflow', overflow);
     }
+
+    function applyTableFade(target: HTMLElement, scrollLeft: number, clientWidth: number, scrollWidth: number) {
+      if (!isTable) return;
+      const visibleStart = `${scrollLeft}px`;
+      const visibleEnd = `${scrollLeft + clientWidth}px`;
+      const fadeStart = scrollLeft > 1 ? TABLE_FADE_SIZE : '0px';
+      const fadeEnd = scrollWidth - clientWidth - scrollLeft > 1 ? TABLE_FADE_SIZE : '0px';
+      if (visibleStart !== lastVisibleStart) {
+        lastVisibleStart = visibleStart;
+        target.style.setProperty('--md-table-visible-start', visibleStart);
+      }
+      if (visibleEnd !== lastVisibleEnd) {
+        lastVisibleEnd = visibleEnd;
+        target.style.setProperty('--md-table-visible-end', visibleEnd);
+      }
+      if (fadeStart !== lastFadeStart) {
+        lastFadeStart = fadeStart;
+        target.style.setProperty('--md-table-fade-start', fadeStart);
+      }
+      if (fadeEnd !== lastFadeEnd) {
+        lastFadeEnd = fadeEnd;
+        target.style.setProperty('--md-table-fade-end', fadeEnd);
+      }
+    }
+
     const bars = (['horizontal', 'vertical'] as const).map(axis => {
       const track = document.createElement('div');
       track.className = `md-code-scrollbar md-code-scrollbar--${axis}`;
@@ -58,12 +169,24 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
       let range = 0;
       let travel = 0;
       let previousOffset = -1;
+      let lastHidden = true;
+      let lastThumbSize = '';
+      let lastLeft = '';
+      let lastWidth = '';
+      let lastTop = '';
+      let lastHeight = '';
+      let lastRight = '';
       const position = (event: PointerEvent) => axis === 'horizontal' ? event.clientX : event.clientY;
       const scroll = () => axis === 'horizontal' ? viewport!.scrollLeft : viewport!.scrollTop;
       const setScroll = (value: number) => {
         if (!viewport) return;
         if (axis === 'horizontal') viewport.scrollLeft = value;
         else viewport.scrollTop = value;
+      };
+      const setHidden = (hidden: boolean) => {
+        if (lastHidden === hidden) return;
+        lastHidden = hidden;
+        track.hidden = hidden;
       };
       track.addEventListener('pointerdown', event => {
         if (!viewport || event.button !== 0) return;
@@ -99,28 +222,49 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
         if (before !== scroll()) event.preventDefault();
       }, { passive: false });
       return {
-        axis, track, thumb,
-        paint() {
-          if (!viewport || track.hidden) return;
-          const offset = range > 0 ? Math.max(0, Math.min(range, scroll())) / range * travel : 0;
+        axis, track, thumb, setHidden,
+        paint(scrollPos: number) {
+          if (!viewport || lastHidden) return;
+          const offset = range > 0 ? Math.max(0, Math.min(range, scrollPos)) / range * travel : 0;
           if (offset !== previousOffset) {
             thumb.style.transform = `translate${axis === 'horizontal' ? 'X' : 'Y'}(${offset}px)`;
             previousOffset = offset;
           }
         },
-        update(trackSize: number) {
+        setTrackGeometry(start: number, end: number, rect: DOMRect, card: DOMRect) {
+          const span = `${Math.max(0, end - start)}px`;
+          if (axis === 'horizontal') {
+            const left = `${start}px`;
+            const top = `calc(${rect.bottom - card.top}px - var(--markdown-code-scrollbar-size) - var(--markdown-code-scrollbar-edge-gap))`;
+            if (left !== lastLeft) { lastLeft = left; track.style.left = left; }
+            if (span !== lastWidth) { lastWidth = span; track.style.width = span; }
+            if (top !== lastTop) { lastTop = top; track.style.top = top; }
+          } else {
+            const top = `${start}px`;
+            if (top !== lastTop) { lastTop = top; track.style.top = top; }
+            if (span !== lastHeight) { lastHeight = span; track.style.height = span; }
+            if (externalViewport) {
+              const right = `calc(${card.right - rect.right}px + var(--markdown-code-scrollbar-edge-gap))`;
+              if (right !== lastRight) { lastRight = right; track.style.right = right; }
+            }
+          }
+        },
+        update(trackSize: number, size: number, content: number, scrollPos: number) {
           if (!viewport) return;
-          const size = axis === 'horizontal' ? viewport.clientWidth : viewport.clientHeight;
-          const content = axis === 'horizontal' ? viewport.scrollWidth : viewport.scrollHeight;
           const inset = (size - trackSize) / 2;
-          const metric = overlayScrollbarThumb(scroll(), content, size, inset, 24);
-          track.hidden = !metric || trackSize <= 0 || size <= 0;
-          if (!metric) return;
+          const metric = overlayScrollbarThumb(scrollPos, content, size, inset, 24);
+          const hidden = !metric || trackSize <= 0 || size <= 0;
+          setHidden(hidden);
+          if (!metric || hidden) return;
           range = content - size;
           travel = trackSize - metric.height;
-          thumb.style[axis === 'horizontal' ? 'width' : 'height'] = `${metric.height}px`;
+          const thumbSize = `${metric.height}px`;
+          if (thumbSize !== lastThumbSize) {
+            lastThumbSize = thumbSize;
+            thumb.style[axis === 'horizontal' ? 'width' : 'height'] = thumbSize;
+          }
           previousOffset = -1;
-          this.paint();
+          this.paint(scrollPos);
         },
       };
     });
@@ -130,9 +274,12 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
       const host = isTable ? entries.find(entry => entry.target === overlayHost) : undefined;
       if (host) {
         const width = host.contentRect.width;
-        if (hostWidth >= 0 && width !== hostWidth) {
-          syncTableOverflow();
-          paintTableFade();
+        if (hostWidth >= 0 && width !== hostWidth && viewport) {
+          const scrollLeft = viewport.scrollLeft;
+          const clientWidth = viewport.clientWidth;
+          const scrollWidth = viewport.scrollWidth;
+          applyTableOverflow(viewport, scrollWidth > clientWidth + 1);
+          applyTableFade(viewport, scrollLeft, clientWidth, scrollWidth);
         }
         hostWidth = width;
       }
@@ -141,13 +288,6 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
     const mutations = new MutationObserver(schedule);
     mutations.observe(container, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-overflow', 'data-md-nums', 'class', 'data-markstream-enhancement-state', 'data-markstream-host-hidden'] });
     const shadowMutations = new MutationObserver(schedule);
-    function schedule() {
-      layoutDirty = true;
-      scheduleScroll();
-    }
-    function scheduleScroll() {
-      if (!disposed && !frame) frame = requestAnimationFrame(update);
-    }
     function scrollbarIdleMs() {
       const raw = getComputedStyle(container).getPropertyValue('--markdown-code-scrollbar-idle-delay').trim();
       const parsed = parseFloat(raw);
@@ -162,91 +302,149 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
       }
       scheduleScroll();
     }
-    function syncTableOverflow() {
-      if (!viewport) return;
-      viewport.classList.toggle('md-table-scroll-overflow', viewport.scrollWidth > viewport.clientWidth + 1);
-    }
-    function update() {
-      frame = 0;
-      if (disposed) return;
-      if (!layoutDirty) {
-        for (const bar of bars) bar.paint();
-        paintTableFade();
-        return;
-      }
-      layoutDirty = false;
-      const nextShadow = container.querySelector('diffs-container')?.shadowRoot ?? null;
-      if (nextShadow !== shadow) {
-        shadowMutations.disconnect();
-        shadow = nextShadow;
-        if (shadow) shadowMutations.observe(shadow, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-overflow', 'data-md-nums'] });
-      }
-      const next = externalViewport ? container : resolveCodeBlockViewport(container, shadow);
-      if (next !== viewport) {
-        const previous = viewport;
-        previous?.removeEventListener('scroll', onViewportScroll);
-        previous?.classList.remove('md-code-scroll-viewport');
-        viewport = next;
-        viewport?.classList.add('md-code-scroll-viewport');
-        viewport?.addEventListener('scroll', onViewportScroll, { passive: true });
-        if (previous && viewport) {
-          if (previous.scrollLeft) viewport.scrollLeft = previous.scrollLeft;
-          if (previous.scrollTop) viewport.scrollTop = previous.scrollTop;
-        }
-      }
 
-      if (!viewport) {
-        for (const bar of bars) bar.track.hidden = true;
-        return;
-      }
-      const targets = new Set<Element>([overlayHost, container, viewport]);
-      const content = isTable ? viewport.querySelector('table') : viewport.parentElement;
-      if (content) targets.add(content);
-      for (const el of observed) if (!targets.has(el)) { resize.unobserve(el); observed.delete(el); }
-      for (const el of targets) if (!observed.has(el)) { resize.observe(el); observed.add(el); }
-      if (isTable) syncTableOverflow();
-      const rect = viewport.getBoundingClientRect();
-      const card = overlayHost.getBoundingClientRect();
-      const radius = parseFloat(getComputedStyle(container).borderBottomLeftRadius) || 0;
-      const gap = getComputedStyle(container).getPropertyValue('--markdown-code-scrollbar-edge-gap').trim();
-      const gapScale = gap.endsWith('rem') ? parseFloat(getComputedStyle(document.documentElement).fontSize) : 1;
-      const inset = isTable ? parseFloat(gap) * gapScale : radius;
-      let horizontalStart = rect.left - card.left + inset;
-      if (container.classList.contains('md-code-nums')) {
-        const row = viewport.querySelector('[data-line], .diff-line:not(.diff-hunk)');
-        if (row) {
-          const gutter = getComputedStyle(row, '::before');
-          const width = (parseFloat(gutter.width) || 0) + (parseFloat(gutter.paddingLeft) || 0) + (parseFloat(gutter.paddingRight) || 0);
-          horizontalStart = Math.max(radius, rect.left - card.left + width);
+    const batchEntry: ScrollbarBatchEntry = {
+      prepare() {
+        if (disposed) return;
+        runFull = layoutDirty;
+        if (!runFull) return;
+        layoutDirty = false;
+        const nextShadow = container.querySelector('diffs-container')?.shadowRoot ?? null;
+        if (nextShadow !== shadow) {
+          shadowMutations.disconnect();
+          shadow = nextShadow;
+          if (shadow) shadowMutations.observe(shadow, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-overflow', 'data-md-nums'] });
         }
-      }
-      paintTableFade();
-      for (const bar of bars) {
-        if (!rect.width || !rect.height) {
-          bar.track.hidden = true;
-          continue;
+        const next = externalViewport ? container : resolveCodeBlockViewport(container, shadow);
+        if (next !== viewport) {
+          const previous = viewport;
+          previous?.removeEventListener('scroll', onViewportScroll);
+          previous?.classList.remove('md-code-scroll-viewport');
+          viewport = next;
+          lastTableOverflow = null;
+          lastVisibleStart = '';
+          lastVisibleEnd = '';
+          lastFadeStart = '';
+          lastFadeEnd = '';
+          viewport?.classList.add('md-code-scroll-viewport');
+          viewport?.addEventListener('scroll', onViewportScroll, { passive: true });
+          if (previous && viewport) {
+            if (previous.scrollLeft) viewport.scrollLeft = previous.scrollLeft;
+            if (previous.scrollTop) viewport.scrollTop = previous.scrollTop;
+          }
         }
-        const horizontal = bar.axis === 'horizontal';
-        const start = horizontal ? horizontalStart : Math.max(radius, rect.top - card.top);
-        const end = horizontal ? rect.right - card.left - inset : rect.bottom - card.top - radius;
-        if (horizontal) {
-          bar.track.style.left = `${start}px`;
-          bar.track.style.width = `${Math.max(0, end - start)}px`;
-          bar.track.style.top = `calc(${rect.bottom - card.top}px - var(--markdown-code-scrollbar-size) - var(--markdown-code-scrollbar-edge-gap))`;
-        } else {
-          bar.track.style.top = `${start}px`;
-          bar.track.style.height = `${Math.max(0, end - start)}px`;
-          if (externalViewport) bar.track.style.right = `calc(${card.right - rect.right}px + var(--markdown-code-scrollbar-edge-gap))`;
+        if (!viewport) return;
+        const targets = new Set<Element>([overlayHost, container, viewport]);
+        const content = isTable ? viewport.querySelector('table') : viewport.parentElement;
+        if (content) targets.add(content);
+        for (const el of observed) if (!targets.has(el)) { resize.unobserve(el); observed.delete(el); }
+        for (const el of targets) if (!observed.has(el)) { resize.observe(el); observed.add(el); }
+      },
+      measure(rootFontSize) {
+        measurement = null;
+        if (disposed || !viewport) return;
+        if (!runFull) {
+          measurement = {
+            full: false,
+            scrollLeft: viewport.scrollLeft,
+            scrollTop: viewport.scrollTop,
+            clientWidth: isTable ? viewport.clientWidth : 0,
+            scrollWidth: isTable ? viewport.scrollWidth : 0,
+          };
+          return;
         }
-        bar.update(end - start);
-      }
+        const rect = viewport.getBoundingClientRect();
+        const card = overlayHost.getBoundingClientRect();
+        const clientWidth = viewport.clientWidth;
+        const clientHeight = viewport.clientHeight;
+        const scrollWidth = viewport.scrollWidth;
+        const scrollHeight = viewport.scrollHeight;
+        const scrollLeft = viewport.scrollLeft;
+        const scrollTop = viewport.scrollTop;
+        const style = getComputedStyle(container);
+        const radius = parseFloat(style.borderBottomLeftRadius) || 0;
+        let inset = radius;
+        if (isTable) {
+          const gap = style.getPropertyValue('--markdown-code-scrollbar-edge-gap').trim();
+          const gapScale = gap.endsWith('rem') ? rootFontSize() : 1;
+          inset = parseFloat(gap) * gapScale;
+        }
+        let horizontalStart = rect.left - card.left + inset;
+        if (container.classList.contains('md-code-nums')) {
+          const row = viewport.querySelector('[data-line], .diff-line:not(.diff-hunk)');
+          if (row) {
+            const gutter = getComputedStyle(row, '::before');
+            const width = (parseFloat(gutter.width) || 0) + (parseFloat(gutter.paddingLeft) || 0) + (parseFloat(gutter.paddingRight) || 0);
+            horizontalStart = Math.max(radius, rect.left - card.left + width);
+          }
+        }
+        measurement = {
+          full: true,
+          rect,
+          card,
+          radius,
+          inset,
+          horizontalStart,
+          clientWidth,
+          clientHeight,
+          scrollWidth,
+          scrollHeight,
+          scrollLeft,
+          scrollTop,
+        };
+      },
+      apply() {
+        const snap = measurement;
+        measurement = null;
+        if (disposed) return;
+        if (!viewport || !snap) {
+          if (runFull) {
+            for (const bar of bars) bar.setHidden(true);
+          }
+          return;
+        }
+        if (!snap.full) {
+          for (const bar of bars) bar.paint(bar.axis === 'horizontal' ? snap.scrollLeft : snap.scrollTop);
+          applyTableFade(viewport, snap.scrollLeft, snap.clientWidth, snap.scrollWidth);
+          return;
+        }
+        if (isTable) {
+          applyTableOverflow(viewport, snap.scrollWidth > snap.clientWidth + 1);
+          applyTableFade(viewport, snap.scrollLeft, snap.clientWidth, snap.scrollWidth);
+        }
+        for (const bar of bars) {
+          if (!snap.rect.width || !snap.rect.height) {
+            bar.setHidden(true);
+            continue;
+          }
+          const horizontal = bar.axis === 'horizontal';
+          const start = horizontal ? snap.horizontalStart : Math.max(snap.radius, snap.rect.top - snap.card.top);
+          const end = horizontal ? snap.rect.right - snap.card.left - snap.inset : snap.rect.bottom - snap.card.top - snap.radius;
+          bar.setTrackGeometry(start, end, snap.rect, snap.card);
+          bar.update(
+            end - start,
+            horizontal ? snap.clientWidth : snap.clientHeight,
+            horizontal ? snap.scrollWidth : snap.scrollHeight,
+            horizontal ? snap.scrollLeft : snap.scrollTop,
+          );
+        }
+      },
+    };
+
+    function schedule() {
+      layoutDirty = true;
+      scheduleScroll();
     }
+    function scheduleScroll() {
+      if (!disposed) enqueueScrollbarBatch(batchEntry);
+    }
+
     schedule();
     return {
       update: schedule,
       destroy() {
         disposed = true;
-        cancelAnimationFrame(frame);
+        dequeueScrollbarBatch(batchEntry);
         clearTimeout(idleTimer);
         resize.disconnect();
         mutations.disconnect();

@@ -6,6 +6,8 @@ import type { Command } from 'commander';
 import { createCliTelemetryBootstrap } from '#/cli/telemetry';
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
 import { CLI_CLIENT_KIND } from '#/constant/app';
+import { DEFAULT_TUI_CONFIG, loadTuiConfig } from '#/tui/config';
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 
 import { importBudget, importSessions, scanImportableSessions, sourceHomes } from './run-import';
 import { ImportSessionsScreenComponent } from './screen';
@@ -35,6 +37,8 @@ export async function runImportSessionsCommand(): Promise<number> {
     telemetry,
   });
   try {
+    const { language } = await loadTuiConfig().catch(() => DEFAULT_TUI_CONFIG);
+    setLocale(language ?? DEFAULT_LOCALE);
     const kimiHome = harness.homeDir;
     const budget = importBudget(await harness.getConfig().catch(() => ({})));
     const now = Date.now();

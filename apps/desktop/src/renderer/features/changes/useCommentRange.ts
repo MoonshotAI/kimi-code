@@ -1,19 +1,26 @@
-import { onBeforeUnmount, type Ref } from 'vue';
+import { onBeforeUnmount, shallowRef, type Ref } from 'vue';
 import { isImeKeyEvent } from '../../ui';
 import type { DiffViewLine } from '../../core/client/types';
 import { pickKey, pickOf, type CommentPick, type PickMode } from './commentRange';
 
 const EDGE_PX = 32;
 const MAX_SCROLL_PER_MS = 0.9;
+const FALLBACK_ROW_STEP_PX = 20;
 
 interface Picking {
   mode: PickMode;
   lines: readonly DiffViewLine[];
-  gutters: readonly HTMLElement[];
+  keyToIndex: ReadonlyMap<string, number>;
   anchor: number;
   head: number;
   button: HTMLElement;
+  anchorKey: string;
   byKeyboard: boolean;
+}
+
+interface MountedGutter {
+  index: number;
+  gutter: HTMLElement;
 }
 
 function buttonAt(target: EventTarget | null): HTMLElement | null {
@@ -26,7 +33,7 @@ function modeOf(button: HTMLElement): PickMode {
 }
 
 function cellsOf(gutter: HTMLElement, mode: PickMode): Element[] {
-  if (mode === 'unified') return [gutter.parentElement!];
+  if (mode === 'unified') return gutter.parentElement ? [gutter.parentElement] : [gutter];
   return gutter.nextElementSibling ? [gutter, gutter.nextElementSibling] : [gutter];
 }
 
@@ -38,6 +45,7 @@ export function useCommentRange(
     onPick: (pick: CommentPick) => void;
   },
 ) {
+  const activeAnchorKey = shallowRef<string | null>(null);
   let picking: Picking | null = null;
   let marked = new Set<Element>();
   let pointerY = 0;
@@ -49,34 +57,59 @@ export function useCommentRange(
     return pickOf(lines.slice(Math.min(anchor, head), Math.max(anchor, head) + 1), mode);
   }
 
+  function mountedGutters(active: Picking): MountedGutter[] {
+    const found: MountedGutter[] = [];
+    for (const item of root.value?.querySelectorAll<HTMLElement>('.cdl-plus') ?? []) {
+      if (modeOf(item) !== active.mode) continue;
+      const key = item.dataset.pick;
+      if (key === undefined) continue;
+      const index = active.keyToIndex.get(key);
+      if (index === undefined || !item.parentElement) continue;
+      found.push({ index, gutter: item.parentElement });
+    }
+    found.sort((a, b) => a.index - b.index);
+    return found;
+  }
+
   function paint(): void {
     const next = new Set<Element>();
+    let headGutter: HTMLElement | null = null;
     if (picking) {
-      const { anchor, head, gutters, mode } = picking;
-      for (let i = Math.min(anchor, head); i <= Math.max(anchor, head); i++) {
-        for (const cell of cellsOf(gutters[i]!, mode)) next.add(cell);
+      const lo = Math.min(picking.anchor, picking.head);
+      const hi = Math.max(picking.anchor, picking.head);
+      for (const { index, gutter } of mountedGutters(picking)) {
+        if (index >= lo && index <= hi) {
+          for (const cell of cellsOf(gutter, picking.mode)) next.add(cell);
+        }
+        if (index === picking.head) headGutter = gutter;
       }
     }
     for (const cell of marked) if (!next.has(cell)) cell.removeAttribute('data-marking');
     for (const cell of next) if (!marked.has(cell)) cell.setAttribute('data-marking', '');
     marked = next;
     root.value?.querySelector('.cdl-gut[data-pick-head]')?.removeAttribute('data-pick-head');
-    if (picking) picking.gutters[picking.head]!.setAttribute('data-pick-head', '');
+    headGutter?.setAttribute('data-pick-head', '');
+  }
+
+  function syncPaint(): void {
+    if (picking) paint();
   }
 
   function begin(button: HTMLElement, byKeyboard: boolean): void {
     stop();
     const mode = modeOf(button);
-    const lines = options.runs(mode).find((run) => run.some((line) => pickKey(line, mode) === button.dataset.pick));
+    const key = button.dataset.pick;
+    if (key === undefined) return;
+    const lines = options.runs(mode).find((run) => run.some((line) => pickKey(line, mode) === key));
     if (!lines) return;
-    const byKey = new Map<string, HTMLElement>();
-    for (const item of root.value?.querySelectorAll<HTMLElement>('.cdl-plus') ?? []) {
-      if (modeOf(item) === mode) byKey.set(item.dataset.pick!, item.parentElement!);
+    const keyToIndex = new Map<string, number>();
+    for (let i = 0; i < lines.length; i++) {
+      keyToIndex.set(pickKey(lines[i]!, mode), i);
     }
-    const gutters = lines.flatMap((line) => byKey.get(pickKey(line, mode)) ?? []);
-    if (gutters.length !== lines.length) return;
-    const anchor = lines.findIndex((line) => pickKey(line, mode) === button.dataset.pick);
-    picking = { mode, lines, gutters, anchor, head: anchor, button, byKeyboard };
+    const anchor = keyToIndex.get(key);
+    if (anchor === undefined) return;
+    picking = { mode, lines, keyToIndex, anchor, head: anchor, button, anchorKey: key, byKeyboard };
+    activeAnchorKey.value = key;
     options.onPreview(pickNow(picking), byKeyboard);
   }
 
@@ -89,6 +122,7 @@ export function useCommentRange(
     cancelAnimationFrame(frame);
     frame = 0;
     root.value?.closest('.cp-list')?.removeAttribute('data-picking');
+    activeAnchorKey.value = null;
     if (!picking) return;
     const { byKeyboard } = picking;
     picking = null;
@@ -104,7 +138,7 @@ export function useCommentRange(
 
   function moveHead(to: number): void {
     if (!picking) return;
-    const head = Math.max(0, Math.min(picking.gutters.length - 1, to));
+    const head = Math.max(0, Math.min(picking.lines.length - 1, to));
     if (head === picking.head) return;
     picking.head = head;
     paint();
@@ -113,15 +147,16 @@ export function useCommentRange(
 
   function headUnderPointer(): void {
     if (!picking) return;
-    const { gutters } = picking;
+    const mounted = mountedGutters(picking);
+    if (mounted.length === 0) return;
     let low = 0;
-    let high = gutters.length - 1;
+    let high = mounted.length - 1;
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
-      if (gutters[middle]!.getBoundingClientRect().top <= pointerY) low = middle;
+      if (mounted[middle]!.gutter.getBoundingClientRect().top <= pointerY) low = middle;
       else high = middle - 1;
     }
-    moveHead(low);
+    moveHead(mounted[low]!.index);
   }
 
   function scrollAtEdge(now: number): void {
@@ -135,8 +170,15 @@ export function useCommentRange(
     const above = top + EDGE_PX - pointerY;
     const below = pointerY - (view.bottom - EDGE_PX);
     const step = (depth: number): number => Math.ceil(Math.min(1, depth / EDGE_PX) * MAX_SCROLL_PER_MS * elapsed);
-    if (above > 0 && picking.gutters[0]!.getBoundingClientRect().top < top) list.scrollTop -= step(above);
-    else if (below > 0 && picking.gutters.at(-1)!.getBoundingClientRect().bottom > view.bottom) list.scrollTop += step(below);
+    const mounted = mountedGutters(picking);
+    const canScrollUp = mounted.length === 0
+      ? picking.head > 0
+      : mounted[0]!.index > 0 || mounted[0]!.gutter.getBoundingClientRect().top < top;
+    const canScrollDown = mounted.length === 0
+      ? picking.head < picking.lines.length - 1
+      : mounted.at(-1)!.index < picking.lines.length - 1 || mounted.at(-1)!.gutter.getBoundingClientRect().bottom > view.bottom;
+    if (above > 0 && canScrollUp) list.scrollTop -= step(above);
+    else if (below > 0 && canScrollDown) list.scrollTop += step(below);
     else return;
     headUnderPointer();
   }
@@ -199,8 +241,15 @@ export function useCommentRange(
     } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
       if (picking?.button !== button) begin(button, true);
       if (!picking) return;
-      moveHead(picking.head + (event.key === 'ArrowDown' ? 1 : -1));
-      picking.gutters[picking.head]!.scrollIntoView({ block: 'nearest' });
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      moveHead(picking.head + delta);
+      const headGutter = mountedGutters(picking).find((entry) => entry.index === picking!.head)?.gutter;
+      if (headGutter) {
+        headGutter.scrollIntoView({ block: 'nearest' });
+      } else {
+        const list = root.value?.closest('.cp-list');
+        if (list) list.scrollTop += delta * FALLBACK_ROW_STEP_PX;
+      }
     } else return;
     event.preventDefault();
     event.stopPropagation();
@@ -212,5 +261,13 @@ export function useCommentRange(
 
   onBeforeUnmount(stop);
 
-  return { onPointerdown, onMousedown, onClickCapture, onKeydown, onFocusout };
+  return {
+    activeAnchorKey,
+    syncPaint,
+    onPointerdown,
+    onMousedown,
+    onClickCapture,
+    onKeydown,
+    onFocusout,
+  };
 }

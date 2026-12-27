@@ -34,7 +34,7 @@ import type { IEnvironmentService } from '#/app/environment/environment';
 import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
 import { IProjectService } from '#/app/project/project';
-import { sessionIndexLine } from '#/app/project/projectAlias';
+import { SESSION_INDEX_KEY, SESSION_INDEX_SCOPE, sessionIndexLine } from '#/app/project/projectAlias';
 import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
 import { LifecycleScope } from '#/app/scopes';
 import {
@@ -1052,8 +1052,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   ): Promise<void> {
     const sessionDir = sessionDirOf(this.bootstrap.homeDir, this.handlerScope, sessionId);
     this.appendLogStore.append(
-      '',
-      'session_index.jsonl',
+      SESSION_INDEX_SCOPE,
+      SESSION_INDEX_KEY,
       sessionIndexLine(
         {
           sessionId,
@@ -1065,7 +1065,11 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         this.projectContext.meta.root,
       ),
     );
-    await this.appendLogStore.flush();
+    const sessionScope = sessionScopeOf(this.handlerScope, sessionId);
+    await this.appendLogStore.flush((scope, key) =>
+      (scope === SESSION_INDEX_SCOPE && key === SESSION_INDEX_KEY) ||
+      scope === sessionScope || scope.startsWith(`${sessionScope}/`),
+    );
   }
 
   private async announceCreated(event: SessionCreatedEvent): Promise<void> {

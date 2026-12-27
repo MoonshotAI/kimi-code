@@ -9,7 +9,6 @@ import type {
   ThinkingEffort,
   WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-sdk';
-import { formatBusinessWorkspaceName } from '@moonshot-ai/kimi-code-account';
 
 import {
   confirmThenPerformModelSwitch,
@@ -20,10 +19,12 @@ import {
   DEFAULT_OAUTH_PROVIDER_NAME,
   OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE,
 } from '../constant/kimi-tui';
+import { t } from '#/tui/i18n';
 import { refreshEffortSwitchConfig } from '#/utils/effort-switch-config';
 import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
 import { refreshKimiRegion } from '#/utils/region';
 import {
+  businessWorkspaceLabel,
   firstNonEmptyWorkspaceName,
   isBusinessMembershipRevokedResult,
   toManagedWorkspaceSummary,
@@ -54,12 +55,12 @@ function switchedWorkspaceDisplayName(
   profile: ManagedAccountProfile | undefined,
 ): string {
   if (target.kind === 'business') {
-    return formatBusinessWorkspaceName(profile?.workspaceName ?? chosen.name);
+    return businessWorkspaceLabel(profile?.workspaceName ?? chosen.name);
   }
   const nickname = profile?.nickname || chosen.name;
   return nickname.length > 0 && nickname !== 'Personal'
-    ? `${nickname} · Personal workspace`
-    : 'Personal workspace';
+    ? t({ en: `${nickname} · Personal workspace`, zh: `${nickname} · 个人空间` })
+    : t({ en: 'Personal workspace', zh: '个人空间' });
 }
 
 export interface AuthFlowHost {
@@ -114,7 +115,7 @@ export class AuthFlowController {
       managedWorkspace: null,
     });
     this.host.setAuthRequired(true);
-    this.host.appendStartupNotice(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE);
+    this.host.appendStartupNotice(t(OAUTH_LOGIN_REQUIRED_STARTUP_NOTICE));
     this.host.setStartupReady();
   }
 

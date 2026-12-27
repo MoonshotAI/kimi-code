@@ -44,6 +44,18 @@ describe('fetchCatalogOrBuiltIn', () => {
     expect(result.catalog).toEqual(JSON.parse(BUILT_IN));
   });
 
+  it('falls back to the built-in snapshot when the request fails before receiving a response', async () => {
+    const result = await fetchCatalogOrBuiltIn(DEFAULT_CATALOG_URL, {
+      fetchImpl: async () => {
+        throw new TypeError('fetch failed');
+      },
+      builtInJson: BUILT_IN,
+    });
+
+    expect(result.fromBuiltIn).toBe(true);
+    expect(result.catalog).toEqual(JSON.parse(BUILT_IN));
+  });
+
   it('does not fall back for a custom catalog URL', async () => {
     const fetchImpl = vi.fn(async () => jsonResponse('no', 500));
 

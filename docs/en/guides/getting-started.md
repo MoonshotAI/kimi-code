@@ -22,6 +22,15 @@ Kimi Code CLI is a fully interactive TUI application. For the best visual experi
 
 ### Install script (recommended)
 
+On macOS and Linux, the script supports x64 and arm64 (two common 64-bit processor types). On older systems, check the following before running it.
+
+- **macOS 13.5 or later**. Run `sw_vers -productVersion` to check the system version.
+- **Linux**. You need glibc (a core system library) version 2.28 or later. Run `getconf GNU_LIBC_VERSION` to check. The script does not support systems that use musl (an alternative to glibc), such as Alpine Linux.
+
+If your system falls short of these requirements, skip the script. It can replace your current `kimi` or rename the old Python launcher and report success even if the new CLI cannot start.
+
+Reinstalling can overwrite the installer’s `.bak` file. If you need a rollback copy, save the old backup elsewhere before reinstalling and the new one **before running `kimi`**. In some versions, including 2.11.0 and 2.11.1, even `kimi --version` can delete it.
+
 ::: code-group
 
 ```sh [macOS / Linux]
@@ -56,7 +65,7 @@ pnpm add -g @moonshot-ai/kimi-code
 
 :::
 
-If you previously installed the Python CLI, run `kimi --version` first. If you see an old version, a retirement notice or a missing command, [repair the npm command](#check-the-npm-command).
+On macOS or Linux, if npm reports success but `kimi --version` shows an older version, a retirement notice, `command not found`, or `No such file or directory`, [check the npm command](#check-the-npm-command) without reinstalling.
 
 ## First launch
 
@@ -150,13 +159,13 @@ Kimi Code CLI stores its local data under `~/.kimi-code/` by default — config 
 
 ## Upgrade and uninstall
 
-After installation, verify that the executable is ready:
+[Save any installer backup you need](#install-script-recommended) before checking the version, reinstalling, or switching back to an older release.
+
+Check the installed version.
 
 ```sh
 kimi --version
 ```
-
-If the native installer saved a backup you want to keep, copy it to another directory before reinstalling or switching back to an older version. Running the installer again can overwrite the backup, and older versions of the CLI may delete it on startup.
 
 **Upgrade**: run `kimi upgrade` — the CLI checks for the latest version and presents update options. Choose `Install update now` to upgrade based on your current install source. You can also upgrade directly with npm.
 
@@ -174,7 +183,7 @@ npm uninstall -g @moonshot-ai/kimi-code
 
 ### Check the npm command
 
-npm may have skipped migration, or your shell may remember an old path. You can fix this without reinstalling.
+npm may have skipped the script that migrates the Python launcher. Even after a successful migration, Bash may remember the old path.
 
 In Bash or Zsh on macOS or Linux, paste both lines together. This runs the [path check](../reference/kimi-command.md#kimi-doctor) directly from the npm package. It saves a single standard user-wide Python launcher as `kimi-legacy` only if the npm installation is next and the backup name is free. It then prints the new version.
 
@@ -183,7 +192,9 @@ hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor pat
   "$(command -v kimi)" "$(command -v kimi-legacy)" && hash -r && kimi --version
 ```
 
-For conflicts, use `type -a kimi kimi-legacy` to check for aliases, functions and other executables. Leave any active Python virtual environment and try again. To start the npm version immediately, including versions without `doctor path`, run `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"`.
+For conflicts, use `type -a kimi kimi-legacy` to check for aliases, functions and other executables. Leave any active Python virtual environment and try again.
+
+If your shell finds a native installation such as `~/.kimi-code/bin/kimi` first, the check leaves it in place. To start the npm version immediately, run `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"`. This also works with older versions that lack `doctor path`.
 
 ## Next steps
 

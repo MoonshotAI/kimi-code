@@ -82,7 +82,7 @@ import {
   type WaitOutcome,
 } from '../support/verbs';
 import { mismatch, ObservedMismatch, sameRows } from './observation';
-import { editorServedFile, type WireEvent } from './acp-evidence';
+import { editorServedFile, openCards, type WireEvent } from './acp-evidence';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { sessionMismatch } from './session-list';
@@ -154,6 +154,8 @@ interface Turn {
   readonly prompt: string;
   readonly updates: number;
   readonly timeline: number;
+  requestId?: JsonRpcId;
+  responseAt?: number;
   stopReason: StopReason | undefined;
   rejection: unknown;
   done: boolean;
@@ -202,6 +204,14 @@ function reasonOf(error: unknown): string {
 
 function property(value: unknown, key: string): unknown {
   return typeof value === 'object' && value !== null && key in value ? (value as Record<string, unknown>)[key] : undefined;
+}
+
+function cardStage(update: unknown): WireEvent['stage'] {
+  const input = property(update, 'rawInput');
+  if (property(update, 'kind') === 'execute' && property(input, 'run_in_background') === true && typeof property(input, 'command') === 'string') return 'background';
+  if (input !== undefined && input !== null) return 'started';
+  if (property(update, 'sessionUpdate') === 'tool_call' && property(update, 'status') === 'pending') return 'arguments';
+  return undefined;
 }
 
 function toolsOf(updates: readonly SessionUpdate[]): ToolView[] {
@@ -515,7 +525,15 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   private acceptUpdate({ sessionId, update }: SessionNotification): void {
-    if (this.belongsToSession(sessionId, update.sessionUpdate)) this.updates.push(update);
+    if (!this.belongsToSession(sessionId, update.sessionUpdate)) return;
+    if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+      for (const part of update.content ?? []) {
+        if (part.type === 'terminal' && !this.terminals.has(part.terminalId)) {
+          this.sessionProblem ??= `ACP tool card ${update.toolCallId} refers to unavailable terminal ${part.terminalId}.`;
+        }
+      }
+    }
+    this.updates.push(update);
   }
 
   private selectSession(sessionId: string): void {
@@ -523,6 +541,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     this.leftSessions.delete(sessionId);
     this.sessionId = sessionId;
     this.updates.length = 0;
+    this.timeline.length = 0;
     this.prompts = [];
     this.turn = undefined;
     this.modeBeforePlan = undefined;
@@ -900,19 +919,33 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   async switchModel(name: string): Promise<void> {
-    const option = await this.configOption('switchModel()', MODEL_OPTION);
+    this.assertIdle('switchModel()');
+    await this.pickModel('switchModel()', name);
+  }
+
+  async switchModelDuringTurn(name: string): Promise<void> {
+    const verb = 'switchModelDuringTurn()';
+    if (this.permissions.length > 0) throw new Error(`${verb} cannot tell a turn at work from one waiting for an answer; answer the pending request first.\n${this.describe()}`);
+    if (this.turnOver()) throw new Error(`${verb} needs a running turn, but the product is idle.\n${this.describe()}`);
+    await this.pickModel(verb, name);
+    if (this.turnOver()) throw new Error(`${verb} needs a running turn, but it ended before the model changed.\n${this.describe()}`);
+  }
+
+  private async pickModel(verb: string, name: string): Promise<void> {
+    const option = await this.configOption(verb, MODEL_OPTION);
     const offered = choicesOf(option);
     const choice = offered.find((candidate) => candidate.name === name);
     if (choice === undefined) {
-      throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but the agent offers only ${offered.map((candidate) => JSON.stringify(candidate.name)).join(', ')}.\n${this.describe()}`);
+      throw new Error(`${verb} asked for ${JSON.stringify(name)}, but the agent offers only ${offered.map((candidate) => JSON.stringify(candidate.name)).join(', ')}.\n${this.describe()}`);
     }
     if (option.currentValue === choice.value) {
-      throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but that is already the model: the session uses ${choice.value}.\n${this.describe()}`);
+      throw new Error(`${verb} asked for ${JSON.stringify(name)}, but that is already the model: the session uses ${choice.value}.\n${this.describe()}`);
     }
-    await this.setConfigOption('switchModel()', option, choice.value);
+    await this.setConfigOption(verb, option, choice.value);
   }
 
   async setThinkingEffort(effort: string): Promise<void> {
+    this.assertIdle('setThinkingEffort()');
     const option = await this.configOption('setThinkingEffort()', THINKING_OPTION);
     const offered = choicesOf(option);
     if (!offered.some((candidate) => candidate.value === effort)) {
@@ -1230,6 +1263,12 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${this.describe()}`);
     }
     this.assertPromptValid();
+    const turn = this.turn;
+    if (turn?.stopReason === 'end_turn' && !turn.prompt.trimStart().startsWith('/')) {
+      if (turn.responseAt === undefined) throw new Error('Missing the session/prompt response in the ACP message log.');
+      const open = openCards(this.timeline.slice(turn.timeline, turn.responseAt), 'arguments');
+      if (open.length > 0) throw new Error(`session/prompt ended with unfinished tool arguments on card(s) ${open.join(', ')}.\n${this.describe()}`);
+    }
   }
 
   async listEditorTasks(expected: readonly EditorTask[]): Promise<void> {
@@ -1244,6 +1283,15 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     const wanted = expected.map(({ id, description }) => `- ${id}: ${description} (running)`).toSorted();
     if (replies.length !== 1 || header !== title || JSON.stringify(rows.toSorted()) !== JSON.stringify(wanted)) {
       throw new Error(`listEditorTasks() expected ${JSON.stringify([title, ...wanted])} but /tasks returned ${JSON.stringify(replies)}.`);
+    }
+    if (expected.length !== 0) return;
+    const from = this.turn.timeline;
+    const running = openCards(this.timeline.slice(0, from), 'background');
+    if (running.length > 0) {
+      await this.wait(`the editor to finish background command card(s) ${running.join(', ')} after /tasks reported none`, () => {
+        const updates = this.timeline.slice(from);
+        return running.every(id => updates.some(event => event.tool === id && event.settled)) ? true : undefined;
+      });
     }
   }
 
@@ -1496,7 +1544,10 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
         const line = JSON.stringify(message);
         this.wireLog?.recorder.message('editor', line);
         this.record(`-> ${line}`);
-        if ('method' in message && message.method === methods.agent.session.prompt) this.sentPrompts += 1;
+        if ('method' in message && message.method === methods.agent.session.prompt) {
+          this.sentPrompts += 1;
+          if (this.turn && 'id' in message) this.turn.requestId = message.id;
+        }
         if (!('method' in message)) {
           this.answered.add(message.id);
           if ('result' in message) this.served.add(message.id);
@@ -1527,6 +1578,8 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       if (method === methods.client.session.update) this.receivedUpdates += 1;
       if (!this.handled.has(method)) this.unhandled.push(method);
       this.trace(method, property(message, 'params'), property(message, 'id'));
+    } else if (this.turn?.requestId !== undefined && this.turn.requestId === property(message, 'id')) {
+      this.turn.responseAt = this.timeline.length;
     }
     return message as AnyMessage;
   }
@@ -1537,7 +1590,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       const update = property(params, 'update');
       const tool = property(update, 'toolCallId');
       const status = property(update, 'status');
-      if (typeof tool === 'string') this.timeline.push({ tool, settled: status === 'completed' || status === 'failed' });
+      if (typeof tool === 'string') this.timeline.push({ tool, stage: cardStage(update), settled: status === 'completed' || status === 'failed' });
       return;
     }
     const path = property(params, 'path');
@@ -1801,10 +1854,13 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     return relative(this.home.workspace, normalize(path)).split(sep).join('/');
   }
 
-  private async configOption(verb: string, category: string): Promise<SessionConfigOption> {
+  private assertIdle(verb: string): void {
     if (!this.turnOver() || this.permissions.length > 0) {
       throw new Error(`${verb} needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
     }
+  }
+
+  private async configOption(verb: string, category: string): Promise<SessionConfigOption> {
     await this.wait('the agent to send every session/update it announced', () => (this.decodedUpdates >= this.receivedUpdates ? true : undefined));
     const option = this.configOptions().find((candidate) => candidate.category === category);
     if (option === undefined) {

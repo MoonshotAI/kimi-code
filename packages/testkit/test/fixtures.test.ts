@@ -935,6 +935,22 @@ describe('useIsolatedTestProcess', () => {
     }
   });
 
+  it('checks manually scripted models in the test that used them without obscuring earlier failures', async () => {
+    const { code, report, stderr } = await runFixtureFile('manual-model.test.ts');
+    expect(code, stderr).toBe(1);
+    expect(report.testResults[0]?.message).toContain('suite reply');
+    const failed = (message: string) => ({ status: 'failed', failureMessages: [expect.stringContaining(message)] });
+    expect(report.testResults[0]?.assertionResults).toMatchObject([
+      failed('unread server reply'),
+      failed('late reply'),
+      failed('shared reply'),
+      failed('original failure'),
+      { status: 'passed' },
+      { status: 'passed' },
+      failed('reply after reload'),
+    ]);
+  });
+
   it('reports undeclared failures, including those emitted during teardown', async () => {
     const { code, report, stderr } = await runFixtureFile('reported-failures.test.ts');
     expect(code, stderr).toBe(1);
@@ -2277,6 +2293,25 @@ describe('expectGolden', () => {
     expect(jsonDifferences({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] })).toEqual([]);
     expect(jsonDifferences([1], { 0: 1 })).toEqual([{ pointer: '', expected: [1], actual: { 0: 1 } }]);
   });
+});
+
+it('serves a receipt and counts the unfinished archive only when the client disconnects', async () => {
+  const site = await startBrowserSite();
+  try {
+    const receipt = await fetch(`${site.origin}/receipt.csv`);
+    expect(receipt.headers.get('content-disposition')).toBe('attachment; filename="receipt.csv"');
+    expect(await receipt.text()).toBe('batch,items\nDecember,17\n');
+
+    const archive = await fetch(`${site.origin}/archive.bin`);
+    expect(archive.headers.get('content-disposition')).toBe('attachment; filename="archive.bin"');
+    expect(archive.headers.has('content-length')).toBe(false);
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await archive.body!.cancel();
+    await until('the server to see the archive disconnect', () => site.interruptedArchiveBytes !== undefined);
+    expect(site.interruptedArchiveBytes).toBeGreaterThan(0);
+  } finally {
+    await site.close();
+  }
 });
 
 it('records saves and uploaded file names only after the browser site receives their POSTs', async () => {

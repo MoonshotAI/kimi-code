@@ -74,6 +74,8 @@ Define `test` in the test file itself with `base.extend(...)`. The repository's 
 
 The `model` fixture calls `model.verify()` after the test and prints a request summary on failure. The `kap` fixture runs verification before shutdown so an unreleased hold stays visible. It then stops the server and removes the temporary home. A fixture that owns another driver of the model, such as the engine harness's `testkitAgentFixtures()`, calls `verifyModelOnce(model)` before tearing that driver down; the `model` fixture then skips its own verification.
 
+For models created by hand through `@moonshot-ai/testkit/model`, call `verify()` after your assertions and close the model in `finally`. The Vitest preset checks outstanding work when a passing test finishes. It checks a shared model in the test that scripts it and checks scripts from `beforeAll` at suite teardown. Adding work after `verifyModelOnce()` requires another check. When the model closes first, the preset saves verification errors before shutdown releases held requests. A failed test keeps its original error. Outside Vitest the caller owns verification and cleanup.
+
 Make assertions that need `kap` or `model` while the fixture is active. Teardown removes each instance from the Vitest task context so completed tests can release their servers and request histories. Failure hooks still print the saved diagnostics.
 
 With `verifyInvariants: true`, the `kap` fixture also calls `verifyKapInvariants(kap)` after a test that passed, then verifies the model again so a request sent while the sessions settle is checked too. It looks at every session the test created with `kap.createSession()` or `kap.fork()` or saw on a WebSocket, and fails the test when:
@@ -135,6 +137,8 @@ Failed KAP tests also print summaries of the most recent 32 WebSocket frames and
 Tool calls get deterministic ids, `call_<requestIndex>_<callIndex>`; `model.callId(r, c)` returns them.
 
 The model also answers the Kimi files API: `POST …/files` stores the upload and returns a ready file object with ID `file-<uploadIndex>`, and `GET …/files/<id>` returns it again. `model.uploads()` lists each upload's filename, purpose, content types and raw body. Use `await upload.fileBytes()` to read the binary file part without converting it to text. Match the upload ID to the URL in the model request first. After `model.holdUploads()`, uploads stay open until the client gives up, and are then recorded as `aborted`.
+
+For OpenAI Responses history, each reasoning item contributes its summary to the assistant's `reasoning` in `request.view.messages`. If the summary has no text, the view joins the item's `reasoning_text` content parts in order. To check which field was sent, inspect `request.body`.
 
 When inspecting Google request history, use the IDs in `request.view.messages` to match results to calls. The view preserves explicit wire IDs. Each call with an omitted ID gets its own ID, and results with omitted IDs match pending calls of the same name in order.
 
@@ -302,6 +306,12 @@ Use `failNextStorage(serviceError(503, 'busy'))` to fail a signed upload once af
 - `createGitHubSource({ repository, commits, archive, ref })` from `@moonshot-ai/testkit/services` provides a fetch implementation for release lookup, Atom feeds and codeload downloads. Use `verify()` after the client finishes. Use `pluginArchive` on a listening Kimi service for direct ZIP URLs.
 - `createWebbridge({ statusSequence, binary })` serves local daemon status and the Webbridge binary. Use `createAssetDownload(bytes, advertisedBytes)` for an installer or a direct archive. Both expose `fetch` and the requested `downloads`.
 - `startHttpFixture(listener)` from `@moonshot-ai/testkit/fixtures` exposes `origin` and `close()` for protocol clients that need custom socket behavior, such as a deliberately truncated HTTP body. Keep malformed samples and expected bytes independent of the implementation being tested.
+
+## Desktop browser downloads
+
+Pass `{ directory, receipt }` to `systemBrowserEnv(log, { directory, receipt })` when launching Electron with `ELECTRON_BROWSER_PRELOAD`. Use the temporary Downloads directory and a fresh receipt path for each launch. The preload sets Electron's download path and writes the effective path to that file. The Desktop driver checks it before the first action. On macOS, setting `HOME` alone does not redirect Electron downloads.
+
+The loopback site from `startBrowserSite()` serves two attachments on `/reports`. The receipt has fixed contents. The archive has no declared length. It sends at most 101 MiB with backpressure and waits for the browser to disconnect. `site.interruptedArchiveBytes` counts bytes submitted to the response when that connection closes. Check the browser's reason and the files on disk separately. Close the site during teardown.
 
 ## The fake Remote Control relay
 

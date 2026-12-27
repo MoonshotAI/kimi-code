@@ -1,6 +1,7 @@
 import { TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Frame, Page } from '@playwright/test';
 
+import { connectionNotices, type SocketCounts } from './connection-notices';
 import { describeFrame, pictureProblems, type PictureEvent, type Withdrawal } from './page-rules';
 import { completeSample, samplePage, type PageReport, type PageSample, type SampledText } from './page-sampler';
 import { DRIVER_SCROLL } from './reach';
@@ -9,6 +10,7 @@ const REPORT = '__e2ePageSample';
 const FRAMES_KEPT = 400;
 
 export class PageObserver {
+  private readonly sockets = new WeakMap<PictureEvent, SocketCounts>();
   private readonly peerArchives = new WeakMap<PageSample, string>();
   private readonly pages = new Map<Page, PictureEvent[]>();
   private readonly texts = new Map<Page, Map<string, readonly SampledText[]>>();
@@ -66,6 +68,25 @@ export class PageObserver {
     const labels: string[] = [];
     for (const event of this.eventsOf(page)) if (!('withdrawn' in event) && event.working !== '' && labels.at(-1) !== event.working) labels.push(event.working);
     return labels;
+  }
+
+  socketEvent(page: Page, kind: keyof SocketCounts): void {
+    const sample = this.pages.get(page)?.findLast(event => !('withdrawn' in event));
+    if (!sample) return;
+    const counts = this.sockets.get(sample) ?? { errors: 0, received: 0 };
+    counts[kind]++;
+    this.sockets.set(sample, counts);
+  }
+
+  connectionEvidence(): string[] {
+    return [...this.pages.values()].flatMap((events, index) => {
+      const observations = connectionNotices(events, this.sockets);
+      return observations.length === 0 ? [] : [
+        `Top-right connection notices on page ${index + 1} (stable samples, time since navigation):`,
+        ...observations,
+        'Counts are page-wide observations in delivery order. They do not identify the cause of a notice or its removal.',
+      ];
+    });
   }
 
   problems(): readonly string[] {

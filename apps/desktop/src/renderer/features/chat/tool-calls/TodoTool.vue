@@ -4,7 +4,7 @@ import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../ui';
 import type { ToolCall } from '../../../core/client/types';
-import { parseArgRecord, str } from './toolArgs';
+import { parseTodoItems, type TodoItem } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
@@ -14,33 +14,9 @@ const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), 
 
 const { t } = useI18n();
 
-interface TodoItem {
-  title: string;
-  status: 'pending' | 'in_progress' | 'done';
-}
-
-function parseTodos(arg: string): TodoItem[] {
-  const d = parseArgRecord(arg);
-  const items = d && Array.isArray(d.todos) ? d.todos : d && Array.isArray(d.items) ? d.items : undefined;
-  if (!items) return [];
-  const out: TodoItem[] = [];
-  for (const raw of items) {
-    if (!raw || typeof raw !== 'object') continue;
-    const rec = raw as Record<string, unknown>;
-    const title = str(rec.title) ?? str(rec.content) ?? str(rec.activeForm) ?? str(rec.text);
-    if (!title) continue;
-    const s = str(rec.status) ?? 'pending';
-    out.push({
-      title,
-      status: s === 'in_progress' ? 'in_progress' : s === 'done' || s === 'completed' ? 'done' : 'pending',
-    });
-  }
-  return out;
-}
-
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
 
-const todos = computed(() => parseTodos(props.tool.arg));
+const todos = computed(() => parseTodoItems(props.tool.arg));
 const doneCount = computed(() => todos.value.filter((td) => td.status === 'done').length);
 const total = computed(() => todos.value.length);
 const current = computed(() => todos.value.find((td) => td.status === 'in_progress'));

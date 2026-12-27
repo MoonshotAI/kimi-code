@@ -2,7 +2,7 @@
 import { computed, inject } from 'vue';
 import { OpenFileLinkKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenThreadLinkKey } from '../../core/contracts';
 import type { TurnAttachment } from '../../core/client/types';
-import { mentionActionLine, mentionActionPath, mentionActionSuffix, pastedTextLineCount, pastedTextPillLabel, quotePillLabel, splitInlineSegments, splitQuoteBlocks, unescapeLinkDest, type AttachmentAttrs, type ComposerTextBlock, type InlineSegment, type MentionAttrs } from '../model';
+import { mentionActionLine, mentionActionPath, mentionActionSuffix, pastedTextLineCount, pastedTextPillLabel, quotePillLabel, unescapeLinkDest, type AttachmentAttrs, type InlineSegment, type MentionAttrs } from '../model';
 import { COMPOSER_CLIPBOARD_MIME, stashComposerFlavor } from '../features/attachment/clipboard';
 import { composerSelectionRange, copyComposerSlice, renderedComposerSlice } from './selectionClipboard';
 import { attachmentTargetAttrs, attachmentTargetFor, type AttachmentTargetAttrs } from '../features/attachment/target';
@@ -13,7 +13,7 @@ import { pastedTextIconSvg } from '../features/pasted-text/pill';
 import { iconSvg } from '../shared/icons';
 import type { BrowserReference } from '../../core/browserReference';
 import type { ComposerDocumentSnapshot } from '../model/snapshot';
-import { snapshotRenderBlocks } from './snapshotBlocks';
+import { composerSepTouchesQuote, resolveComposerRenderBlocks, type ComposerRenderBlock } from './snapshotBlocks';
 import { truncateMentionName } from '../features/mention/pill';
 import { setBrowserReferenceTooltip } from '../features/browser-reference/tooltip';
 import { linkIconSvg } from '../features/link/pill';
@@ -33,7 +33,6 @@ const props = withDefaults(
   { interactive: true, openFile: undefined, attachments: undefined, mediaLabels: undefined, pastedTextMeta: undefined },
 );
 
-type RenderSegment = Exclude<InlineSegment, { type: 'quote' }>;
 function bindBrowserTooltip(element: unknown, id: string, label: string): void {
   if (!(element instanceof HTMLElement)) return;
   setBrowserReferenceTooltip(element, () => {
@@ -43,34 +42,8 @@ function bindBrowserTooltip(element: unknown, id: string, label: string): void {
     return { label, reference, capture, thumbnail };
   });
 }
-type RenderBlock =
-  | Extract<ComposerTextBlock, { type: 'quote' | 'sep' }>
-  | { type: 'inline'; text: string; segments: RenderSegment[]; annotation?: boolean };
 
-const blocks = computed<RenderBlock[]>(() =>
-  props.snapshot !== undefined ? snapshotRenderBlocks(props.snapshot) : splitQuoteBlocks(props.text).map((block) => {
-    if (block.type === 'quote' && !block.source) {
-      const segments = splitInlineSegments(block.text);
-      const segment = segments[0];
-      if (segments.length === 1 && segment?.type === 'attachment') {
-        return {
-          type: 'inline' as const,
-          text: block.text,
-          annotation: true,
-          segments: [{ ...segment, attrs: { ...segment.attrs, comment: block.comment } }],
-        };
-      }
-    }
-    if (block.type !== 'inline') return block;
-    return {
-      type: 'inline' as const,
-      text: block.text,
-      segments: splitInlineSegments(block.text).map((segment) =>
-        segment.type === 'quote' || segment.type === 'pasted-text' ? { type: 'text' as const, value: segment.attrs.text } : segment,
-      ),
-    };
-  }),
-);
+const blocks = computed<ComposerRenderBlock[]>(() => resolveComposerRenderBlocks(props.text, props.snapshot));
 
 function browserReferenceComment(id: string): string | undefined {
   return (props.browserReferences ?? props.snapshot?.browserReferences)?.find((reference) => reference.id === id)?.comment;
@@ -83,10 +56,7 @@ function openBrowserReference(id: string, event: Event): void {
 }
 
 function sepTouchesQuote(index: number): boolean {
-  const prev = blocks.value[index - 1];
-  const next = blocks.value[index + 1];
-  return prev?.type === 'quote' || next?.type === 'quote' ||
-    (prev?.type === 'inline' && prev.annotation === true) || (next?.type === 'inline' && next.annotation === true);
+  return composerSepTouchesQuote(blocks.value, index);
 }
 
 function interactiveAttrs(attrs: MentionAttrs): { tabindex?: number; role?: string } {

@@ -2,6 +2,7 @@ import { applyTuiModeChoice } from '#/tui/commands/config';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { resolveTuiMode, type TmuxControlModeProbe, type TuiMode } from '#/tui/config';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { canShowStartupPrompt } from '#/tui/utils/startup';
 import { isTuiModePromptSettled, markTuiModePromptSettled } from '#/utils/tui-mode-prompt-state';
 
@@ -19,11 +20,18 @@ export interface TuiModePromptOptions {
   readonly stateFile?: string;
 }
 
-const TUI_MODE_PROMPT_NOTICE =
-  'Kimi Code CLI now officially supports fullscreen mode. Switch to get mouse support and a tidier transcript.';
-const DEFAULT_FULLSCREEN_NOTICE_TITLE = 'Kimi Code now starts in fullscreen by default.';
-const DEFAULT_FULLSCREEN_NOTICE_DETAIL =
-  "To keep the conversation in your terminal's scrollback, choose Regular in /settings → TUI mode.";
+const TUI_MODE_PROMPT_NOTICE: LocalizedText = {
+  en: 'Kimi Code CLI now officially supports fullscreen mode. Switch to get mouse support and a tidier transcript.',
+  zh: 'Kimi Code CLI 现已正式支持全屏模式。切换后可以使用鼠标，对话内容也更整洁。',
+};
+const DEFAULT_FULLSCREEN_NOTICE_TITLE: LocalizedText = {
+  en: 'Kimi Code now starts in fullscreen by default.',
+  zh: 'Kimi Code 现在默认以全屏模式启动。',
+};
+const DEFAULT_FULLSCREEN_NOTICE_DETAIL: LocalizedText = {
+  en: "To keep the conversation in your terminal's scrollback, choose Regular in /settings → TUI mode.",
+  zh: '想把对话留在终端的滚动缓冲区里，可以在 /settings → TUI 模式中选择「常规」。',
+};
 
 export function decideTuiModePrompt(
   configuredMode: TuiMode | undefined,
@@ -96,7 +104,7 @@ export class TuiModePromptController {
     const { tuiMode } = this.host.state.appState;
     if (pending === 'notice' && tuiMode === undefined) {
       this.host.track('tui_mode_default_notice_shown', {});
-      this.host.showNotice(DEFAULT_FULLSCREEN_NOTICE_TITLE, DEFAULT_FULLSCREEN_NOTICE_DETAIL);
+      this.host.showNotice(t(DEFAULT_FULLSCREEN_NOTICE_TITLE), t(DEFAULT_FULLSCREEN_NOTICE_DETAIL));
     }
     if (pending === 'prompt' && tuiMode === 'regular') this.showPrompt();
   }
@@ -123,14 +131,17 @@ export class TuiModePromptController {
     host.track('tui_mode_prompt_shown', {});
     host.mountEditorReplacement(
       new ChoicePickerComponent({
-        title: 'Fullscreen mode is here',
-        notice: { markdown: TUI_MODE_PROMPT_NOTICE },
+        title: t({ en: 'Fullscreen mode is here', zh: '全屏模式来了' }),
+        notice: { markdown: t(TUI_MODE_PROMPT_NOTICE) },
         options: [
-          { value: 'switch', label: 'Switch to fullscreen' },
+          { value: 'switch', label: t({ en: 'Switch to fullscreen', zh: '切换到全屏模式' }) },
           {
             value: 'keep',
-            label: 'Keep regular mode',
-            description: 'Change it anytime in /settings → TUI mode',
+            label: t({ en: 'Keep regular mode', zh: '继续使用常规模式' }),
+            description: t({
+              en: 'Change it anytime in /settings → TUI mode',
+              zh: '随时可以在 /settings → TUI 模式中更改',
+            }),
           },
         ],
         currentValue: 'keep',

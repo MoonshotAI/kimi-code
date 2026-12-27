@@ -4,20 +4,26 @@ import { expect } from 'vitest';
 import { input, waitForFeedback } from './browser';
 import type { Session } from './fixture';
 
+export async function typeFirstLetter(page: Page, letter: string) {
+  const editor = input(page);
+  await editor.click();
+  const key = performance.now();
+  await page.keyboard.press(letter);
+  await page.waitForFunction(first => {
+    const field = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]');
+    return !document.hidden && field?.isContentEditable && field.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+      field.contains(document.activeElement) && field.innerText.trim() === first;
+  }, letter);
+  const echoed = performance.now();
+  return { key, echoed };
+}
+
 export async function typeFollowUp(page: Page, prompt: string) {
   const editor = input(page);
   await waitForFeedback(page.locator('[data-worktree-invalid]'), 'hidden');
   await waitForFeedback(page.getByRole('button', { name: /^(?:Interrupt|Press Esc again to interrupt)$/ }), 'hidden');
   await waitForFeedback(editor);
-  await editor.click();
-  const key = performance.now();
-  await page.keyboard.press(prompt[0]!);
-  await page.waitForFunction(first => {
-    const field = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]');
-    return !document.hidden && field?.isContentEditable && field.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
-      field.contains(document.activeElement) && field.innerText.trim() === first;
-  }, prompt[0]);
-  const echoed = performance.now();
+  const { key, echoed } = await typeFirstLetter(page, prompt[0]!);
   await page.keyboard.insertText(prompt.slice(1));
   await waitForFeedback(page.getByRole('button', { name: 'Send ↵', exact: true, disabled: false }));
   return { key, echoed };

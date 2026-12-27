@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { bashPathOf, deferred, slashPathOf, solidPng, startFakeMcpHttpServer, writeMcpConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, deferred, slashPathOf, solidPng, startFakeMcpHttpServer, TIMEOUTS, writeMcpConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapItem, KapSession, KapSocket, KapTurn, KapTurnsPage } from '@moonshot-ai/testkit/kap';
 import { agent, bash, batch, call, fakeModelConfig, held, httpError, reply, say, streamError, think, todoList, withoutReminders, withUsage } from '@moonshot-ai/testkit/model';
 import { test as base, describe, expect } from 'vitest';
@@ -892,6 +892,51 @@ describe('conversation over KAP', () => {
     expect(await kap.turns(forked.id)).toEqual(forkedBeforeRestart);
   });
 
+  test('shows how much context the conversation left after undo, compaction, a fork and a server restart takes', async ({ kap, model }) => {
+    const short = withUsage({ input: 1_000, output: 50 }, say('short answer'));
+    const long = withUsage({ input: 90_000, output: 500 }, say('long answer'));
+    model.script(short, long, long, withUsage({ input: 1_200, output: 50 }, say('answer from the summary')));
+    model.lane('compaction').script(say('summary of the conversation'));
+    const socket = await kap.connect();
+    const session = await kap.createSession();
+    await socket.subscribe(session.id);
+    const expectShown = (sessionId: string) =>
+      expect.poll(() => socket.frames.findLast((frame) => isMainContextFrame(frame, sessionId))?.['context_tokens'], { timeout: TIMEOUTS.wait });
+
+    await kap.prompt(session.id, 'short question');
+    await kap.waitIdle(session.id);
+    await expectShown(session.id).toBe(1_050);
+    await kap.prompt(session.id, 'long question');
+    await kap.waitIdle(session.id);
+    await expectShown(session.id).toBe(90_500);
+
+    const forked = await kap.fork(session.id, { turn_index: 0, title: 'fork before the long answer' });
+    await socket.subscribe(forked.id);
+    await expectShown(forked.id).toBe(1_050);
+
+    const [, longTurn] = await kap.turns(session.id);
+    await kap.undo(session.id, longTurn!.turn_id);
+    await expectShown(session.id).toBe(1_050);
+
+    model.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    await kap.prompt(session.id, 'long question again');
+    await kap.waitIdle(session.id);
+    await expectShown(session.id).toBe(90_500);
+    await kap.compact(session.id);
+    await kap.waitIdle(session.id);
+    await expectShown(session.id).toBeLessThan(90_500);
+    await kap.prompt(session.id, 'go on from the summary');
+    await kap.waitIdle(session.id);
+    await expectShown(session.id).toBe(1_250);
+
+    await kap.restart();
+    const reopened = await kap.connect();
+    for (const [sessionId, tokens] of [[session.id, 1_250], [forked.id, 1_050]] as const) {
+      await reopened.subscribe(sessionId);
+      expect(await reopened.waitFor((frame) => isMainContextFrame(frame, sessionId))).toMatchObject({ context_tokens: tokens });
+    }
+  });
+
   test('fails the turn on a model error that cannot be retried, and no longer reports it once the turn is undone', async ({ kap, model }) => {
     model.script(httpError(400, { message: 'testkit rejects this request' }));
     const session = await kap.createSession();
@@ -1127,6 +1172,7 @@ describe('conversation over KAP', () => {
     const childId = childAgentIdOf(spawn);
 
     await kap.restart();
+    expect(await agentCalls()).toEqual([spawn]);
     model.script(agent({ prompt: 'recall the token', description: 'child again', resume: childId }), say('the child remembered'));
     model.lane('subagent').script(say('the token is quartz-7731'));
     await kap.prompt(session.id, 'resume the child');
@@ -1415,6 +1461,10 @@ function sessionOf(frame: KapFrame): KapSession | undefined {
 
 function isMainAgentFrame(frame: KapFrame, sessionId: string): boolean {
   return frame.type === 'agent' && frame['session_id'] === sessionId && frame['agent_id'] === 'main';
+}
+
+function isMainContextFrame(frame: KapFrame, sessionId: string): boolean {
+  return frame.type === 'context' && frame['session_id'] === sessionId && frame['agent_id'] === 'main';
 }
 
 function isMainTurnEnd(frame: KapFrame, sessionId: string): boolean {

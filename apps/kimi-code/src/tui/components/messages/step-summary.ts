@@ -1,5 +1,6 @@
 import { Box, DOM_ELEMENT, type DomComponent, TextBlock } from '@moonshot-ai/pi-tui/dom';
 
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 export class StepSummaryComponent extends Box implements DomComponent {
@@ -19,7 +20,9 @@ export class StepSummaryComponent extends Box implements DomComponent {
     this.syncElement();
   }
 
-  invalidate(): void {}
+  invalidate(): void {
+    this.syncElement();
+  }
 
   [DOM_ELEMENT](): Box {
     if (this.line === undefined) {
@@ -45,9 +48,16 @@ export class StepSummaryComponent extends Box implements DomComponent {
 
   private summary(): string | undefined {
     const parts: string[] = [];
-    if (this.thinking > 0) parts.push(`thinking ${this.thinking} times`);
-    if (this.tool > 0) parts.push(`call ${this.tool} tools`);
-    if (this.message > 0) parts.push(`${this.message} messages`);
-    return parts.length === 0 ? undefined : `\u2026 ${parts.join(', ')}`;
+    if (this.thinking > 0) {
+      parts.push(t({ en: `thinking ${this.thinking} times`, zh: `${this.thinking} 次思考` }));
+    }
+    if (this.tool > 0) {
+      parts.push(t({ en: `call ${this.tool} tools`, zh: `${this.tool} 次工具调用` }));
+    }
+    if (this.message > 0) {
+      parts.push(t({ en: `${this.message} messages`, zh: `${this.message} 条消息` }));
+    }
+    if (parts.length === 0) return undefined;
+    return t({ en: `\u2026 ${parts.join(', ')}`, zh: `\u2026 已折叠 ${parts.join('、')}` });
   }
 }

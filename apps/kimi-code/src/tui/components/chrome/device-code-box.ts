@@ -3,6 +3,7 @@ import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi
 
 import { blankRow, ONE_ROW, singleLine } from '#/tui/components/dialogs/dialog-elements';
 import { HintRow } from '#/tui/components/dialogs/key-hints';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 export interface DeviceCodeBoxParams {
@@ -12,8 +13,11 @@ export interface DeviceCodeBoxParams {
   readonly hint?: string;
 }
 
-const PROMPT = 'Visit the URL below in your browser to authorize:';
-const CODE_LABEL = 'Verification code:';
+const PROMPT: LocalizedText = {
+  en: 'Visit the URL below in your browser to authorize:',
+  zh: '在浏览器中打开下面的链接完成授权：',
+};
+const CODE_LABEL: LocalizedText = { en: 'Verification code:', zh: '验证码：' };
 const CODE_GAP = 2;
 
 export class DeviceCodeBoxComponent extends Box implements DomComponent {
@@ -26,7 +30,7 @@ export class DeviceCodeBoxComponent extends Box implements DomComponent {
     const codeRow = new Box();
     Object.assign(codeRow.style, { flexDirection: 'row', columnGap: CODE_GAP });
     codeRow.append(
-      singleLine(CODE_LABEL, { flexShrink: 0, bold: true, color: themeColor('textDim') }),
+      singleLine(t(CODE_LABEL), { flexShrink: 0, bold: true, color: themeColor('textDim') }),
       singleLine(code, { bold: true, color: themeColor('accent') }),
     );
     const frame = new Box();
@@ -40,7 +44,7 @@ export class DeviceCodeBoxComponent extends Box implements DomComponent {
     frame.append(
       singleLine(title, { bold: true, color: themeColor('textStrong') }),
       blankRow(),
-      singleLine(PROMPT, { color: themeColor('textDim') }),
+      singleLine(t(PROMPT), { color: themeColor('textDim') }),
       singleLine(url, { color: themeColor('primary') }),
       blankRow(),
       codeRow,
@@ -67,10 +71,10 @@ export class DeviceCodeBoxComponent extends Box implements DomComponent {
     const pad = '  ';
 
     const titleLine = truncateToWidth(currentTheme.boldFg('textStrong', title), innerWidth, '…');
-    const promptLine = truncateToWidth(currentTheme.fg('textDim', PROMPT), innerWidth, '…');
+    const promptLine = truncateToWidth(currentTheme.fg('textDim', t(PROMPT)), innerWidth, '…');
     const urlLine = truncateToWidth(currentTheme.fg('primary', url), innerWidth, '…');
 
-    const codeLabel = currentTheme.boldFg('textDim', `${CODE_LABEL}${' '.repeat(CODE_GAP)}`);
+    const codeLabel = currentTheme.boldFg('textDim', `${t(CODE_LABEL)}${' '.repeat(CODE_GAP)}`);
     const codeValue = currentTheme.boldFg('accent', code);
     const codeLine = truncateToWidth(`${codeLabel}${codeValue}`, innerWidth, '…');
 

@@ -11,6 +11,7 @@ import {
   type AgentSwarmProgressOptions,
 } from '#/tui/components/messages/agent-swarm-progress';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
+import { setLocale } from '#/tui/i18n';
 import { createTUIState } from '#/tui/kimi-tui';
 
 import { copyRows, parityAppState, screenCells, settle, type Screen } from '../../../helpers/element-parity';
@@ -232,6 +233,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   copies.length = 0;
+  setLocale('en');
 });
 
 describe('AgentSwarmProgressComponent on TuiDomScreen', () => {
@@ -367,6 +369,17 @@ describe('AgentSwarmProgressComponent on TuiDomScreen', () => {
       const copied = await copyRows(screen, copies, 'Review', 'Working…');
       expect(copied).toBe(['Review', '', [RESULT, CRASH, 'src/c.ts', 'src/d.ts'].join('\t')].join('\n'));
       expect(copied).not.toMatch(/Working|Queued|Agent Swarm|00\d|demo-model|[⣀⣿✓✗⊘━]/);
+    }, { width: 120 });
+  });
+
+  it('copies no status text in Chinese', async () => {
+    setLocale('zh');
+    const panel = launched();
+    start([panel]);
+    finish([panel]);
+    await withMessages([panel], async (screen) => {
+      const copied = await copyRows(screen, copies, 'Review', '工作中…');
+      expect(copied).toBe(['Review', '', [RESULT, CRASH, 'src/c.ts', 'src/d.ts'].join('\t')].join('\n'));
     }, { width: 120 });
   });
 

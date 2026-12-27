@@ -21,6 +21,7 @@ import {
 } from '../../harness';
 import {
   compactForReminderTest,
+  loopReminderTexts,
   reminderTexts,
   runReminderTurn,
   runSubagentReminderTurn,
@@ -179,7 +180,7 @@ describe('workspace_dirs reminder', () => {
     expect(texts[0]).toContain(`Added directories: ${firstDir}.`);
   });
 
-  it('does not emit workspace_dirs for subagents', async () => {
+  it('seeds each subagent baseline from its own snapshot and reports directory deltas against that baseline', async () => {
     const change = new Emitter<void>();
     const dirs: string[] = [];
     ctx = await openTestAgent(
@@ -189,17 +190,31 @@ describe('workspace_dirs reminder', () => {
       projectInfoOverride(dirs, change.event),
     );
     await bindMain();
-    await runReminderTurn(ctx, model(), 'main turn');
+    await runReminderTurn(ctx, model(), 'main turn 1');
+    expect(reminderTexts(ctx, 'environment_snapshot')).toHaveLength(1);
+    expect(reminderTexts(ctx, 'workspace_dirs')).toHaveLength(0);
+
     dirs.push(firstDir);
     change.fire();
+    const childLoop = await runSubagentReminderTurn(ctx, model(), 'agent-child');
+    expect(loopReminderTexts(childLoop, 'environment_snapshot')).toHaveLength(1);
+    expect(loopReminderTexts(childLoop, 'environment_snapshot')[0]).toContain(resolve(firstDir));
+    expect(loopReminderTexts(childLoop, 'workspace_dirs')).toHaveLength(0);
 
-    const childLoop = await runSubagentReminderTurn(ctx, model());
-    expect(
-      childLoop.history().filter(
-        (message) =>
-          message.origin?.kind === 'injection' && message.origin.variant === 'workspace_dirs',
-      ),
-    ).toHaveLength(0);
+    dirs.push(secondDir);
+    change.fire();
+    await runSubagentReminderTurn(ctx, model(), 'agent-child');
+    const childDeltas = loopReminderTexts(childLoop, 'workspace_dirs');
+    expect(childDeltas).toHaveLength(1);
+    expect(childDeltas[0]).toContain(`Added directories: ${secondDir}.`);
+    expect(childDeltas[0]).not.toContain(`Added directories: ${firstDir}`);
+    expect(childDeltas[0]).toContain(`Effective directories: ${workDir}, ${firstDir}, ${secondDir}.`);
+    expect(loopReminderTexts(childLoop, 'environment_snapshot')).toHaveLength(1);
+
+    await runReminderTurn(ctx, model(), 'main turn 2');
+    const mainDeltas = reminderTexts(ctx, 'workspace_dirs');
+    expect(mainDeltas).toHaveLength(1);
+    expect(mainDeltas[0]).toContain(`Added directories: ${firstDir}, ${secondDir}.`);
     change.dispose();
   });
 });

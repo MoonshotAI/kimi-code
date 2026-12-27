@@ -64,6 +64,12 @@ pre::selection, pre ::selection {
   background-color: var(--color-code-selection);
   color: var(--color-code-selection-text);
 }
+::highlight(kimi-transcript-search) {
+  background-color: var(--color-search-match);
+}
+::highlight(kimi-transcript-search-current) {
+  background-color: var(--color-search-match-current);
+}
 pre[data-md-nums="on"] {
   counter-reset: md-code-line;
   position: relative;

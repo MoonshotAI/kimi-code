@@ -20,6 +20,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import type { MermaidArt } from 'lovely-mermaid';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { KimiMarkdownOptions } from '#/tui/components/markdown/markdown';
@@ -46,10 +47,10 @@ const PRESSED_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pres
 
 type CopyState = 'idle' | 'copied' | 'failed';
 
-const COPY_STATE_LABEL: Readonly<Record<CopyState, string>> = {
-  idle: '[Copy Source]',
-  copied: '[Copied]',
-  failed: '[Copy failed]',
+const COPY_STATE_LABEL: Readonly<Record<CopyState, LocalizedText>> = {
+  idle: { en: '[Copy Source]', zh: '[复制源码]' },
+  copied: { en: '[Copied]', zh: '[已复制]' },
+  failed: { en: '[Copy failed]', zh: '[复制失败]' },
 };
 
 const COPY_STATE_TONE: Readonly<Record<CopyState, ColorToken>> = {
@@ -158,16 +159,19 @@ export class MermaidBlock extends Box implements DomComponent {
     } else {
       const reason =
         draw.status === 'error'
-          ? COULD_NOT_DRAW_MESSAGE
+          ? t(COULD_NOT_DRAW_MESSAGE)
           : draw.art !== null
-            ? `mermaid diagram too wide to render (needs ${draw.art.width} columns)`
+            ? t({
+                en: `mermaid diagram too wide to render (needs ${draw.art.width} columns)`,
+                zh: `Mermaid 图太宽，放不下（需要 ${draw.art.width} 列）`,
+              })
             : undrawnDiagramReason(this.fenceBody);
       content.push(currentTheme.fg('warning', truncateToWidth(reason, contentWidth, '…')));
       this.codeMarkdown ??= new PiMarkdown(this.fenceRaw, 0, 0, this.theme, undefined, this.options);
       content.push(...this.codeMarkdown.render(contentWidth));
     }
     if (showButton) {
-      const label = truncateToWidth(COPY_STATE_LABEL[this.copyState], contentWidth, '…');
+      const label = truncateToWidth(t(COPY_STATE_LABEL[this.copyState]), contentWidth, '…');
       content.push(this.styledCopyLabel(label));
     }
 
@@ -186,7 +190,7 @@ export class MermaidBlock extends Box implements DomComponent {
     const lines = this.render(event.width);
     if (lines.length === 0) return undefined;
     const label = truncateToWidth(
-      COPY_STATE_LABEL[this.copyState],
+      t(COPY_STATE_LABEL[this.copyState]),
       Math.max(1, event.width - this.paddingX * 2),
       '…',
     );
@@ -230,7 +234,7 @@ export class MermaidBlock extends Box implements DomComponent {
       this.domBody = 'art';
     } else {
       const reason =
-        draw.status === 'error' ? COULD_NOT_DRAW_MESSAGE : undrawnDiagramReason(this.fenceBody);
+        draw.status === 'error' ? t(COULD_NOT_DRAW_MESSAGE) : undrawnDiagramReason(this.fenceBody);
       const warning = new TextBlock(reason);
       Object.assign(warning.style, {
         color: themeColor('warning'),
@@ -251,7 +255,7 @@ export class MermaidBlock extends Box implements DomComponent {
   private buildCopyRow(): Box {
     const row = new Box();
     Object.assign(row.style, { flexDirection: 'row', userSelect: 'none' });
-    const button = new TextBlock(COPY_STATE_LABEL[this.copyState]);
+    const button = new TextBlock(t(COPY_STATE_LABEL[this.copyState]));
     Object.assign(button.style, {
       userSelect: 'none',
       textWrap: 'nowrap',
@@ -310,7 +314,7 @@ export class MermaidBlock extends Box implements DomComponent {
   private updateCopyButton(): void {
     const button = this.copyButton;
     if (button === undefined) return;
-    button.textContent = COPY_STATE_LABEL[this.copyState];
+    button.textContent = t(COPY_STATE_LABEL[this.copyState]);
     const pressedLook = this.domPressed && this.hovered;
     button.style.color = themeColor(COPY_STATE_TONE[this.copyState]);
     button.style.backgroundColor = pressedLook

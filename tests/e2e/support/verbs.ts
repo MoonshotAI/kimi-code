@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { TestHome } from '@moonshot-ai/testkit/fixtures';
-import type { FakeModel, TodoItem } from '@moonshot-ai/testkit/model';
+import type { TodoItem } from '@moonshot-ai/testkit/model';
 
 import type { Recording } from './replay';
 import type { ShutdownResult } from './desktop-shutdown';
@@ -35,8 +35,10 @@ const ONLY_IN_A_SHELL = "Only the terminal UI runs inside the user's own shell, 
 const NO_REASON_OVER_ACP = 'ACP permission options carry only an option id, so an editor cannot send a reason with a rejection.';
 const NO_QUEUE_OVER_ACP =
   'ACP has no way to leave a message for the next turn: a second session/prompt is refused while a turn runs (-32600, another turn is already in progress), and _session/steering puts the message into the running turn.';
+const NO_SCHEDULED_COMPACTION_OVER_ACP =
+  'ACP has no next-turn queue, and /compact there is a prompt that waits until compaction finishes rather than returning as scheduled; packages/acp-server/test/compaction-notices.test.ts covers /compact sent while a turn runs.';
 const INPUT_IN_THE_EDITOR = "An editor writes prompts in its own input and keeps its own prompt history; the agent behind ACP never sees the user's input.";
-const NO_UNDO_OVER_ACP = 'ACP has no request to withdraw a message from the conversation.';
+const NO_UNDO_OVER_ACP = '/undo over ACP takes a message out of the conversation, but cannot remove it from the editor or put its text back into the input box.';
 const NO_STOP_MARK_OVER_ACP =
   "ACP has no message that marks a turn as stopped: an editor learns it from the cancelled stop reason, which stop() already checks, and a session/load replay carries no trace of it.";
 const NO_WINDOW_TO_RESIZE = {
@@ -269,6 +271,8 @@ export const VERBS = {
   queueRefused: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
   sendSkillWithGoalArmed: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
   steer: { on: SURFACES, checksInterface: false },
+  steerImage: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD, checksInterface: false },
+  queueImage: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD, checksInterface: false },
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   expectQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: true },
   background: { on: ['tui', 'desktop', 'web'], absentBecause: NO_BACKGROUNDING_OVER_ACP, checksInterface: false },
@@ -423,6 +427,7 @@ export const VERBS = {
   addWorkspace: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
   compact: { on: SURFACES, checksInterface: false },
   startCompaction: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
+  compactDuringTurn: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SCHEDULED_COMPACTION_OVER_ACP, checksInterface: false },
   resize: { on: ['tui', 'web'], absentBecause: NO_WINDOW_TO_RESIZE, checksInterface: false },
   reloadPage: { on: ['web'], absentBecause: NO_PAGE_TO_RELOAD, checksInterface: false },
   expectTranscript: { on: SURFACES, checksInterface: true },
@@ -439,6 +444,7 @@ export const VERBS = {
   init: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_INITS, checksInterface: false },
   useSkill: { on: SURFACES, checksInterface: false },
   switchModel: { on: SURFACES, checksInterface: false },
+  switchModelDuringTurn: { on: SURFACES, checksInterface: false },
   switchModelForSession: { on: ['tui'], absentBecause: 'Only the terminal UI has a separate key (Alt+S) that switches the model without saving it as the default.', checksInterface: true },
   editGlobalInstructions: {
     on: ['desktop', 'web'],
@@ -459,6 +465,7 @@ export const VERBS = {
   connectPluginApp: { on: ['desktop', 'web'], absentBecause: PLUGIN_APPS_IN_THE_APP, checksInterface: true },
   addDir: { on: ['tui'], absentBecause: NO_ADD_DIR, checksInterface: false },
   setBrowserControl: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
+  setAgentDownloadLimit: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   takeOverBrowser: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   answerUpload: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   expectPageDialog: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: true },
@@ -476,6 +483,7 @@ export const VERBS = {
   setPlanMode: { on: SURFACES, checksInterface: false },
   expectModes: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_LISTS_MODES, checksInterface: true },
   btw: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
+  btwDuringTurn: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
   startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   controlGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   expectGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: true },
@@ -971,6 +979,8 @@ interface VerbSignatures {
   queueRefused(command: string, notice: string): Promise<void>;
   sendSkillWithGoalArmed(name: string, args?: string): Promise<void>;
   steer(text: string): Promise<void>;
+  steerImage(path: string, text: string): Promise<void>;
+  queueImage(path: string, text: string): Promise<void>;
   steerQueued(): Promise<void>;
   expectQueued(text: string): Promise<void>;
   background(): Promise<void>;
@@ -1109,6 +1119,7 @@ interface VerbSignatures {
   addWorkspace(): Promise<void>;
   compact(instruction?: string): Promise<void>;
   startCompaction(): Promise<void>;
+  compactDuringTurn(instruction?: string): Promise<void>;
   resize(size: WindowSize): Promise<void>;
   reloadPage(): Promise<void>;
   expectTranscript(text: string, expectedCount?: 0 | 1): Promise<void>;
@@ -1121,6 +1132,7 @@ interface VerbSignatures {
   init(): Promise<void>;
   useSkill(name: string, args?: string): Promise<void>;
   switchModel(name: string): Promise<void>;
+  switchModelDuringTurn(name: string): Promise<void>;
   switchModelForSession(name: string): Promise<void>;
   editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void>;
   setSubagentModel(name: string): Promise<void>;
@@ -1133,6 +1145,7 @@ interface VerbSignatures {
   connectPluginApp(plugin: string, app: string): Promise<void>;
   addDir(path: string): Promise<void>;
   setBrowserControl(state: BrowserControl): Promise<void>;
+  setAgentDownloadLimit(limit: '100 MB' | '500 MB' | '1.0 GB' | '5.0 GB' | 'No limit'): Promise<void>;
   takeOverBrowser(): Promise<void>;
   answerUpload(choice: 'allow' | 'deny', file: string): Promise<void>;
   expectPageDialog(message: string, answerer: PageDialogAnswerer): Promise<void>;
@@ -1150,6 +1163,7 @@ interface VerbSignatures {
   setPlanMode(state: PlanModeState): Promise<void>;
   expectModes(modes: readonly SessionMode[]): Promise<void>;
   btw(question: string, reply: string): Promise<void>;
+  btwDuringTurn(question: string, reply: string): Promise<void>;
   startGoal(objective: string, by?: GoalControl): Promise<void>;
   controlGoal(action: GoalAction, by?: GoalControl): Promise<void>;
   expectGoal(state: GoalState): Promise<void>;
@@ -1249,7 +1263,7 @@ const SHARED_CLIENT_VERBS = [
   'restoreSession',
 ] as const satisfies readonly Verb[];
 
-export const SECOND_CLIENT_VERBS = [...SHARED_CLIENT_VERBS, 'archiveSession'] as const satisfies readonly Verb[];
+export const SECOND_CLIENT_VERBS = [...SHARED_CLIENT_VERBS, 'archiveSession', 'expectPinnedOrder'] as const satisfies readonly Verb[];
 
 export type SecondClientVerb = (typeof SECOND_CLIENT_VERBS)[number];
 
@@ -1391,7 +1405,6 @@ export interface KimiAccount {
 
 export interface SurfaceLaunch {
   readonly home: TestHome;
-  readonly model: FakeModel;
   readonly kimiAccount?: KimiAccount;
   readonly workspaceTrust?: 'trust' | 'exit';
   readonly args?: readonly string[];

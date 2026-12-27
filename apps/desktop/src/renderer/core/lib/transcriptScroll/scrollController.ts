@@ -228,16 +228,46 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   const mutations = options.createMutationObserver(onMutation);
   mutations.observe(scroller, { subtree: true, childList: true, characterData: true, attributes: true });
 
+  let tickCacheActive = false;
+  let cachedViewTop: number | null = null;
+  let cachedClientHeight: number | null = null;
+  let cachedMaxTop: number | null = null;
+  let cachedScrollTop: number | null = null;
+
+  function clearTickCache(): void {
+    tickCacheActive = false;
+    cachedViewTop = null;
+    cachedClientHeight = null;
+    cachedMaxTop = null;
+    cachedScrollTop = null;
+  }
+
+  function readScrollTop(): number {
+    if (!tickCacheActive) return scroller.scrollTop;
+    if (cachedScrollTop === null) cachedScrollTop = scroller.scrollTop;
+    return cachedScrollTop;
+  }
+
+  function readClientHeight(): number {
+    if (!tickCacheActive) return scroller.clientHeight;
+    if (cachedClientHeight === null) cachedClientHeight = scroller.clientHeight;
+    return cachedClientHeight;
+  }
+
   function viewTop(): number {
-    return scroller.getBoundingClientRect().top;
+    if (!tickCacheActive) return scroller.getBoundingClientRect().top;
+    if (cachedViewTop === null) cachedViewTop = scroller.getBoundingClientRect().top;
+    return cachedViewTop;
   }
 
   function maxTop(): number {
-    return Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (!tickCacheActive) return Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (cachedMaxTop === null) cachedMaxTop = Math.max(0, scroller.scrollHeight - readClientHeight());
+    return cachedMaxTop;
   }
 
   function docTop(el: Element): number {
-    return scroller.scrollTop + el.getBoundingClientRect().top - viewTop();
+    return readScrollTop() + el.getBoundingClientRect().top - viewTop();
   }
 
   function anchoredAt(anchor: AnchorPath, offset: number, rowOffset?: number): ScrollMode {
@@ -268,8 +298,9 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   }
 
   function updateIndicators(): void {
-    state.showJump = nextJumpPillVisible(state.showJump, maxTop() - scroller.scrollTop, scroller.clientHeight);
-    const middle = adapter.pickAnchor(viewTop() + scroller.clientHeight / 2, { rowOnly: true });
+    const clientHeight = readClientHeight();
+    state.showJump = nextJumpPillVisible(state.showJump, maxTop() - readScrollTop(), clientHeight);
+    const middle = adapter.pickAnchor(viewTop() + clientHeight / 2, { rowOnly: true });
     state.activeRowKey = middle?.path.row ?? null;
   }
 
@@ -301,16 +332,18 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
 
   function write(top: number, reason: ScrollWriteReason): void {
     const next = Math.min(Math.max(0, top), maxTop());
-    if (Math.abs(next - scroller.scrollTop) <= 0.5) return;
+    const currentTop = readScrollTop();
+    if (Math.abs(next - currentTop) <= 0.5) return;
     scroller.scrollTop = next;
     expectedTop = scroller.scrollTop;
+    if (tickCacheActive) cachedScrollTop = expectedTop;
     scrollInput = false;
     options.onWrite?.(expectedTop, reason);
   }
 
   function alignOffset(height: number, align: ScrollAlign): number {
     if (align === 'start') return 0;
-    const viewport = scroller.clientHeight;
+    const viewport = readClientHeight();
     return height >= viewport ? 0 : (viewport - height) / 2;
   }
 
@@ -347,15 +380,12 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     return rowTop - alignOffset(index === undefined ? 0 : model.height(index), mode.align) + shift;
   }
 
-  function solve(): number | null {
-    const mode = state.mode;
-    if (mode.kind === 'follow') return maxTop();
-    if (mode.kind === 'navigating') return navigationTarget(mode, true);
+  function solveAnchored(mode: Extract<ScrollMode, { kind: 'anchored' }>, resolvedEl?: HTMLElement | null): number | null {
     if (held) {
       if (held.el.isConnected && scroller.contains(held.el)) return docTop(held.el) - held.offset;
       held = null;
     }
-    const el = adapter.resolveAnchor(mode.anchor);
+    const el = resolvedEl !== undefined ? resolvedEl : adapter.resolveAnchor(mode.anchor);
     if (el) {
       if (mode.keepVisible && scroller.clientHeight > 0 && resolvedExactly(el, mode.anchor)) {
         mode.offset = visibleOffset(el.getBoundingClientRect().height, mode.offset);
@@ -369,6 +399,13 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     }
     const rowTop = adapter.rowTop(mode.anchor.row);
     return rowTop === null ? null : rowTop - (mode.rowOffset ?? mode.offset);
+  }
+
+  function solve(): number | null {
+    const mode = state.mode;
+    if (mode.kind === 'follow') return maxTop();
+    if (mode.kind === 'navigating') return navigationTarget(mode, true);
+    return solveAnchored(mode);
   }
 
   function correct(reason: ScrollWriteReason): void {
@@ -457,8 +494,9 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   function pendingShift(): number {
     const mode = state.mode;
     if (dragging || touching || mode.kind !== 'anchored') return 0;
-    if (!held && !adapter.resolveAnchor(mode.anchor)) return 0;
-    const target = solve();
+    const resolvedEl = held ? undefined : adapter.resolveAnchor(mode.anchor);
+    if (!held && !resolvedEl) return 0;
+    const target = solveAnchored(mode, resolvedEl);
     return target === null ? 0 : target - expectedTop;
   }
 
@@ -473,7 +511,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   }
 
   function onMutation(): void {
-    if (disposed) return;
+    if (disposed || state.mode.kind !== 'follow') return;
     if (mutatedFrame) options.cancelFrame(mutatedFrame);
     mutatedFrame = options.requestFrame(() => {
       mutatedFrame = options.requestFrame(() => {
@@ -483,7 +521,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   }
 
   function handleScroll(layout = false): void {
-    const top = scroller.scrollTop;
+    const top = readScrollTop();
     if (!isUnexpectedScroll(top, expectedTop) || adoptClamp()) return;
     if (touching) {
       touchScrolled = true;
@@ -509,7 +547,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     }
     held = null;
     if (Math.abs(shift) > 0.5) write(top + shift, 'resize');
-    const distance = maxTop() - scroller.scrollTop;
+    const distance = maxTop() - readScrollTop();
     if (state.mode.kind === 'follow') {
       if (direction < 0 || distance > options.followThreshold) anchorHere();
     } else if (direction > 0 && distance <= options.followThreshold) {
@@ -521,8 +559,13 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
 
   function onScroll(): void {
     if (disposed) return;
-    handleScroll();
-    updateIndicators();
+    tickCacheActive = true;
+    try {
+      handleScroll();
+      updateIndicators();
+    } finally {
+      clearTickCache();
+    }
     emit();
     noteTail();
   }

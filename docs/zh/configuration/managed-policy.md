@@ -232,7 +232,7 @@ hook 的完整输入输出协议、退出码 `2` 阻断语义见 [Hooks](../cust
 
 ## 受管 MCP 来源：`mcp.json`
 
-受管根目录下的 `mcp.json` 作为独立的 `managed` MCP 来源注册到会话中，进入会话启动基线（baseline），即使当前项目未被信任也会生效。
+受管根目录下的 `mcp.json` 作为独立的 `managed` MCP 来源注册到会话中，进入会话启动基线（baseline），即使当前工作区未被信任也会生效。
 
 ### 来源优先级与只读保护
 
@@ -249,7 +249,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 | **`managed-plugin`** | **`150`** | **受管插件 `plugins/<dir>/` 声明的 MCP server，不可被禁用或覆盖** |
 | **`managed`** | **`200`** | **受管根目录 `mcp.json`，不可被禁用、覆盖或删除** |
 
-在 MCP 管理界面与 API 中，受管 server 标记为只读（`mutable: false`）：用户无法通过 `/mcp-config`、SDK 或配置文件禁用 `managed` 来源，也无法修改、删除或测试被策略禁止的同名 server。项目信任确认页也不会把已被受管覆盖或屏蔽的项目 server 列为待激活项。
+在 MCP 管理界面与 API 中，受管 server 标记为只读（`mutable: false`）：用户无法通过 `/mcp-config`、SDK 或配置文件禁用 `managed` 来源，也无法修改、删除或测试被策略禁止的同名 server。工作区信任确认页也不会把已被受管覆盖或屏蔽的项目 server 列为待激活项。
 
 ### 完整 server 定义
 
@@ -317,7 +317,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 | --- | --- |
 | `systemPrompt` / `systemPromptPath` | 作为组织管控指令，按插件 ID 排序追加在 `AGENTS.md` 和 `rules/*.md` 之后（标题为 `## plugins/<id>`），与组织指令共用 64 KB 总上限；单个插件上限 32 KB，超限拒绝启动。不进入普通插件的「非特权参考数据」段落，请求期动态拼接，resume 时实时生效 |
 | `hooks` | 紧随 `config.toml` 的 `[[hooks]]` 之后、用户 `[[hooks]]` 与用户插件 hooks 之前执行；`cwd` 和 `KIMI_PLUGIN_ROOT` 指向受管插件目录 |
-| `mcpServers` | 命名为 `plugin-<id>:<server>`，通过独立的 `managed-plugin` MCP 来源（优先级 `150`，高于 `caller(100)`、低于 `managed(200)`）进入会话启动基线；用户无法在其他来源覆盖或禁用，项目未受信任时仍生效 |
+| `mcpServers` | 命名为 `plugin-<id>:<server>`，通过独立的 `managed-plugin` MCP 来源（优先级 `150`，高于 `caller(100)`、低于 `managed(200)`）进入会话启动基线；用户无法在其他来源覆盖或禁用，工作区未受信任时仍生效 |
 | `skills` | 沿用 `<pluginId>:<skill>` 命名空间，通过高优先级 `managed-plugin` 来源注册；若用户或项目 Skill 在 frontmatter 中声明相同的限定名，以受管插件为准 |
 | `agents` | 通过最高优先级 `managed-plugin` 来源注册，覆盖用户、项目和显式指定的同名 subagent |
 | `commands` | 通过 `/<pluginId>:<command>` 调用，与普通插件一致 |

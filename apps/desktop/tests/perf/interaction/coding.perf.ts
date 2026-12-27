@@ -6,9 +6,10 @@ import { bash, edit, read, say } from '@moonshot-ai/testkit/model';
 import type { Page } from '@playwright/test';
 import { expect, it } from 'vitest';
 
-import { input, withRenderer } from './browser';
+import { withRenderer } from './browser';
 import { codingVisible } from './coding-view';
 import { continueInSession } from './continue';
+import { observeSessionCreation, openDraft } from './draft';
 import { seed, withSession } from './fixture';
 import { paired } from './paired';
 import { syncClock } from './sampling';
@@ -22,13 +23,7 @@ const result = 'Receipt check passed.';
 const marker = 'Review ready.';
 
 async function newTask(page: Page) {
-  await page.getByText(marker, { exact: true }).first().waitFor();
-  const begin = performance.now();
-  await page.getByRole('button', { name: /^New Session/ }).first().click();
-  await page.waitForFunction(() => document.querySelector('.chat-scroll .empty-composer, .chat-scroll .chat-empty') !== null);
-  const editor = input(page);
-  await editor.click();
-  const ready = performance.now();
+  const { begin, ready } = await openDraft(page, marker);
   await page.keyboard.type('@receipt');
   const option = page.getByRole('option').filter({ hasText: 'receipt.ts' });
   await page.waitForFunction(() => Array.from(document.querySelectorAll('[role="option"] .mention-name')).some(el => el.textContent === 'receipt.ts' && el.checkVisibility()));
@@ -104,6 +99,7 @@ it('starts a task, edits the selected file, runs an approved check and follows u
     return withRenderer(session, async page => {
       const before = model.requests('main').length;
       model.script(read(path), edit({ path, old_string: previous, new_string: changed }), bash(command), say(result), say('The tax flag is on.'));
+      const sessionTiming = observeSessionCreation(page);
       const start = await newTask(page);
       const card = page.locator('.appr').filter({ has: page.getByText('$ ' + command, { exact: true }) });
       const approve = card.getByRole('button', { name: 'Approve', exact: true, disabled: false });
@@ -153,6 +149,7 @@ it('starts a task, edits the selected file, runs an approved check and follows u
           approval: review - requests[2]!.settledAt!,
           response: requests[3]!.settledAt! - requests[3]!.receivedAt,
           echo: follow.durations.echo,
+          ...sessionTiming(start),
           ...await finishClick(diff),
         },
       };

@@ -38,6 +38,11 @@ export const NO_VITEST = [
 ];
 
 export const UNDECLARED_READS = [
+  { from: /^tests\/e2e\/feature-map\/features\/[^/]+\.json$/, tests: 'apps/kimi-code/test/cli/feature-map.test.ts' },
+  ...['nightlyReport', 'nightlySeeds', 'recovery'].map(name => ({
+    from: /^scripts\/e2e-nightly-notify\.mjs$/,
+    tests: `packages/agent-core-v2/test/integration/conversation/randomSequences/${name}.test.ts`,
+  })),
   { from: /^tests\/scenarios\/support\/perf-stats\.ts$/, tests: 'apps/desktop/tests/perf/interaction/compare.test.ts' },
   { from: /^(?:packages\/|apps\/desktop\/src\/)/, tests: 'apps/desktop/tests/renderer/core/shortcutKeySources.test.ts' },
   { from: /^(?:packages\/|apps\/kimi-code\/src\/)/, tests: 'apps/desktop/tests/renderer/app/' },
@@ -174,7 +179,7 @@ export function costOf(files, dirs, timings, tuiOnce) {
   return sum;
 }
 
-function readManifests(root) {
+export function readManifests(root) {
   const manifests = {};
   for (const pattern of workspacePatterns(readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8'))) {
     if (pattern.startsWith('!')) continue;

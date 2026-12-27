@@ -4,7 +4,7 @@ import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../comp
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
 import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia, editRefillAttachments, SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
-import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion, TurnFileChange } from '../../core/client/types';
@@ -32,7 +32,7 @@ import TurnFilesSummary from './TurnFilesSummary.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
-import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, SelectionContextMenuKey, SessionRatingKey } from '../../client/contracts';
+import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, ModelDisplayKey, NotifyUserEnabledKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '../../client/contracts';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
 import ThinkingBlock from './ThinkingBlock.vue';
@@ -54,6 +54,8 @@ import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
 import { createChatFilePathResolver, imageSourceIn, turnToolFilePaths } from './turnFilePathIndex';
+import { createTurnSearchIndexCache, turnSearchCacheKey, type TurnSearchContext } from './turnSearchText';
+import type { CompiledSearchSegments } from '../../core/lib';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import TurnFailedCard from './TurnFailedCard.vue';
@@ -135,6 +137,9 @@ const props = withDefaults(
     inspector?: boolean;
     windowHistory?: boolean;
     renderAllHistory?: boolean;
+    /** The transcript search is open. A Tower Project chat then renders all of its history, folded messages included. */
+    searchOpen?: boolean;
+    pinnedRowKey?: string | null;
     historyState?: Map<string, unknown>;
     queued?: QueuedPromptView[];
     pendingCompaction?: { promptId: string; instruction?: string } | null;
@@ -165,6 +170,8 @@ const props = withDefaults(
     inspector: false,
     windowHistory: false,
     renderAllHistory: false,
+    searchOpen: false,
+    pinnedRowKey: null,
     queued: () => [],
     pendingCompaction: null,
     interruptedTurnId: null,
@@ -579,9 +586,12 @@ const workingLabel = computed(() => {
   return t(hasOutput ? 'conversation.working' : 'conversation.requesting');
 });
 
-provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
-provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
-provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
+const browserContextsMap = computed(() => browserToolContexts(props.turns));
+provide(BrowserToolContextKey, browserContextsMap);
+const cronContextsMap = computed(() => cronToolContexts(props.turns));
+provide(CronToolContextKey, cronContextsMap);
+const latestNotifyId = computed(() => latestNotifyToolCallId(props.turns));
+provide(LatestNotifyToolCallIdKey, latestNotifyId);
 const lineArrivals = createLineArrivals();
 watch(
   () => [props.sessionId, props.turns, props.turns.length, props.turns[0]?.id, props.sessionLoading === true || props.loadingMore] as const,
@@ -1175,7 +1185,12 @@ function assistantRunFinalTurn(index: number): ChatTurn | undefined {
 }
 
 function assistantRunHasOutput(index: number): boolean {
-  return assistantRunEndingAt(index).some(turnHasOutput);
+  for (let i = index; i >= 0; i -= 1) {
+    const turn = props.turns[i];
+    if (!turn || turn.role !== 'assistant') break;
+    if (turnHasOutput(turn)) return true;
+  }
+  return false;
 }
 
 function finalSummaryText(): string {
@@ -1214,7 +1229,7 @@ const projectChat = createProjectChatContext({
   sessionId: () => projectSessionId.value,
   threadId: () => props.threadId,
   highlightId: () => highlightMessageId.value,
-  searching: () => props.renderAllHistory,
+  searching: () => props.renderAllHistory || props.searchOpen,
   history: historyState,
 });
 const isProjectChat = computed(() => projectChat.scope.value !== undefined);
@@ -1249,7 +1264,12 @@ function removeQueued(promptId: string): void {
   }
 }
 
-if (props.windowHistory) provide(HistoryImageCacheKey, createHistoryImageCache());
+const historyImageCache = props.windowHistory ? createHistoryImageCache() : undefined;
+if (historyImageCache) {
+  provide(HistoryImageCacheKey, historyImageCache);
+  watch(() => props.sessionId, () => historyImageCache.clear?.());
+  onBeforeUnmount(() => historyImageCache.dispose?.());
+}
 const transcriptHost = inject(TranscriptScrollKey, null);
 const transcriptList = props.windowHistory && transcriptHost !== null;
 const transcriptAuxRefs = new Map<string, (el: unknown) => void>();
@@ -1279,7 +1299,7 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
   ? {
       is: TranscriptList,
       key: `v2:${props.sessionId ?? 'empty'}`,
-      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory },
+      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory || (props.searchOpen && isProjectChat.value), pinnedKey: props.pinnedRowKey },
     }
   : {
       is: BlockList,
@@ -1343,7 +1363,6 @@ async function revealMessage(reference: string): Promise<boolean> {
 onUnmounted(() => {
   if (highlightTimer !== undefined) clearTimeout(highlightTimer);
 });
-defineExpose({ copyConversation, copyFinalSummary, revealTurn, revealMessage });
 
 /**
  * The reply's work goes on in the next turn, so its row waits for the end of the chain.
@@ -1353,6 +1372,73 @@ defineExpose({ copyConversation, copyFinalSummary, revealTurn, revealMessage });
 function runGoesOn(index: number): boolean {
   return props.turns[index]?.daemonTurnContinuation === 'turn' && props.turns[index + 1]?.role !== 'project_message';
 }
+function releaseTurn(): void {
+  historyRef.value?.release?.();
+}
+const resolveSwarmMembers = inject(ResolveSwarmMembersKey, undefined);
+const resolveAgentTaskId = inject(ResolveAgentTaskIdKey, undefined);
+const resolveAgentModel = inject(ResolveAgentModelKey, undefined);
+const resolveAgentTaskState = inject(ResolveAgentTaskStateKey, undefined);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
+const compiledTurnSearch = createTurnSearchIndexCache();
+function historyRowState(turnId: string): Map<string, unknown> | undefined {
+  const scopeStates = historyState.get(`transcript:${props.sessionId ?? 'empty'}`) as
+    | Map<string, Map<string, unknown>>
+    | undefined;
+  return scopeStates?.get(turnId);
+}
+function buildTurnSearchContext(): TurnSearchContext {
+  return {
+    t: (key, params) => (params === undefined ? t(key) : t(key, params)),
+    locale: locale.value,
+    cwd: props.cwd,
+    inspector: props.inspector,
+    turnFolding: turnFolding.value,
+    activityRunFolding: activityRunFolding.value,
+    notifyUserEnabled: notifyUserEnabled.value,
+    showDebugContext: showDebugContext.value,
+    contextPrelude: !props.hasMoreMessages ? contextPrelude.value : null,
+    streamingTurnId: streamingTurnId.value,
+    latestNotifyToolCallId: latestNotifyId.value,
+    isMobile: isMobile.value,
+    turnFilesInteractive: props.turnFilesInteractive,
+    mediaLabels: mediaLabels.value,
+    pastedTextMeta,
+    userTextContent,
+    turnSnapshot,
+    editRefillAttachments,
+    fileAttachments,
+    rowState: historyRowState,
+    turnFileChanges: (turnId) => turnFileChangesById.value.get(turnId),
+    browserContexts: browserContextsMap.value,
+    cronContexts: cronContextsMap.value,
+    assistantRun: stableAssistantRun,
+    isAssistantRunEnd,
+    assistantRunHasOutput,
+    assistantRunFinalText,
+    forkEntryAvailable,
+    interruptedTurnId: props.interruptedTurnId,
+    isNextTurnSteered: (ti) => props.turns[ti + 1]?.steered === true,
+    steerReceiptText,
+    turnTimeLabel,
+    clampableUserTurns,
+    expandedUserTurns,
+    resolveSwarmMembers,
+    resolveAgentTaskId,
+    resolveAgentModel,
+    resolveAgentTaskState,
+    modelDisplay,
+    subagentEffort,
+  };
+}
+function searchTurnIndex(turn: ChatTurn, index: number): CompiledSearchSegments {
+  return compiledTurnSearch(turn, index, buildTurnSearchContext());
+}
+function searchTurnSignature(turn: ChatTurn, index: number): string | null {
+  return turnSearchCacheKey(turn, index, buildTurnSearchContext());
+}
+defineExpose({ copyConversation, copyFinalSummary, revealTurn, revealMessage, releaseTurn, searchTurnIndex, searchTurnSignature });
 
 function isAssistantRunEnd(index: number): boolean {
   const turn = props.turns[index];

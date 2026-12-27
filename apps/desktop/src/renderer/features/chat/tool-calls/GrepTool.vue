@@ -2,40 +2,21 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../ui';
-import { str } from './toolArgs';
+import OutputPanel from './OutputPanel.vue';
+import { parseGrepMatches, parseGrepToolArgs, type GrepMatch } from './toolArgs';
+import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
-import OutputPanel from './OutputPanel.vue';
-import { useToolCard, useToolCardExpansion, type ToolCardProps } from './useToolCard';
-
-interface GrepMatch {
-  path?: string;
-  line?: number;
-  text: string;
-}
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
 const { t } = useI18n();
 const { panelApi, status, kind, args, argText } = useToolCard(props, t);
 const isContentSearch = computed(() => kind.value === 'grep');
-const pattern = computed(() => {
-  const d = args.value;
-  return str(d?.pattern) ?? str(d?.query) ?? str(d?.regex) ?? '';
-});
-const scope = computed(() => {
-  const d = args.value;
-  return str(d?.path) ?? str(d?.glob) ?? str(d?.include) ?? '';
-});
+const parsedArgs = computed(() => parseGrepToolArgs(args.value));
+const pattern = computed(() => parsedArgs.value.pattern);
+const scope = computed(() => parsedArgs.value.scope);
 
-const matches = computed<GrepMatch[]>(() =>
-  (props.tool.output ?? [])
-    .filter((raw) => raw.trim().length > 0)
-    .map((raw) => {
-      const m = /^(.+?):(\d+)[:-](.*)$/.exec(raw);
-      if (m) return { path: m[1], line: Number(m[2]), text: (m[3] ?? '').trim() };
-      return { text: raw };
-    }),
-);
+const matches = computed<GrepMatch[]>(() => parseGrepMatches(props.tool.output));
 
 const resultCount = computed(() => matches.value.length);
 const canExpand = computed(() => resultCount.value > 0);

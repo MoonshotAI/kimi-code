@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig, say, startFakeModel } from '@moonshot-ai/testkit/model';
 
+import { runEarlyInputSmoke } from './smoke-early-input.mjs';
 import { appRoot, nativeBinPath, nativeSmokeHome, targetTriple } from './paths.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -133,6 +134,7 @@ async function runPromptSmoke() {
     });
     assertIncludes(output, 'native smoke reply', '-p');
     if (output.includes('ExperimentalWarning')) fail(`-p printed a Node warning:\n${output}`);
+    model.verify();
     console.log('prompt smoke passed');
   } finally {
     await model.close();
@@ -265,7 +267,9 @@ try {
 }
 
 await runPromptSmoke();
+await runEarlyInputSmoke(executablePath);
 await runExecServerSmoke();
 await runSshAskpassSmoke();
 
 console.log(`Native smoke passed: ${executablePath}`);
+process.exit();

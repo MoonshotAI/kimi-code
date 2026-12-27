@@ -3,6 +3,8 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   parseKimiCodeCustomHeaders,
 } from '@moonshot-ai/kimi-code-account';
+import { OPEN_PLATFORMS } from '#/features/providerCatalog/config/open-platform';
+import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
@@ -838,6 +840,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
         baseUrl: resolvedBaseUrl,
         headers: resolveOutboundHeaders(
           providerConfig?.type,
+          resolvedBaseUrl,
           providerConfig?.customHeaders,
           this.hostRequestHeaders,
         ),
@@ -942,6 +945,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
         baseUrl: resolvedBaseUrl,
         headers: resolveOutboundHeaders(
           undefined,
+          resolvedBaseUrl,
           transport.headers,
           this.hostRequestHeaders,
         ),
@@ -1172,14 +1176,25 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
   }
 }
 
+const KIMI_API_ORIGINS = new Set(
+  [...OPEN_PLATFORMS, ...Object.values(KIMI_REGION_PROFILES)].map(({ baseUrl }) => new URL(baseUrl).origin),
+);
+
+function isKimiApiOrigin(baseUrl: string | undefined): boolean {
+  const url = baseUrl === undefined ? null : URL.parse(baseUrl);
+  return url?.protocol === 'https:' && KIMI_API_ORIGINS.has(url.origin);
+}
+
 export function resolveOutboundHeaders(
   providerType: string | undefined,
+  baseUrl: string | undefined,
   customHeaders: Readonly<Record<string, string>> | undefined,
   host: Pick<IHostRequestHeaders, 'headers' | 'thirdPartyHeaders'>,
 ): Readonly<Record<string, string>> {
   const forwardsAll =
     providerType !== undefined &&
-    getProviderDefinition(providerType)?.hostHeaders === 'full';
+    getProviderDefinition(providerType)?.hostHeaders === 'full' &&
+    isKimiApiOrigin(baseUrl);
   const hostLayer = forwardsAll ? host.headers : host.thirdPartyHeaders;
   return { ...parseKimiCodeCustomHeaders(), ...hostLayer, ...customHeaders };
 }
