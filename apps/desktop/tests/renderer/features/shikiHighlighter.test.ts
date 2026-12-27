@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { codeLanguageFromPath } from '../../../src/renderer/core/lib/codeLanguage';
 import {
   ensureCoreHighlighter,
   resetCoreHighlighter,
@@ -174,6 +177,43 @@ describe('shikiTokens', () => {
       expect(res.tokens.length).toBeGreaterThan(0);
     }
   }, 30_000);
+
+  it('maintains 1:1 exhaustiveness between codeLanguage.ts mappings and shikiCore.ts LANG_LOADERS', () => {
+    const codeLanguageSource = readFileSync(
+      fileURLToPath(new URL('../../../src/renderer/core/lib/codeLanguage.ts', import.meta.url)),
+      'utf8',
+    );
+    const shikiCoreSource = readFileSync(
+      fileURLToPath(new URL('../../../src/renderer/features/lib/shikiCore.ts', import.meta.url)),
+      'utf8',
+    );
+
+    const extBlock = /const EXTENSION_LANGUAGES[^=]*=\s*\{([\s\S]*?)\};/.exec(codeLanguageSource)?.[1] ?? '';
+    const specialBlock = /const SPECIAL_FILENAMES[^=]*=\s*\{([\s\S]*?)\};/.exec(codeLanguageSource)?.[1] ?? '';
+    const loaderBlock = /const LANG_LOADERS[^=]*=\s*\{([\s\S]*?)\};/.exec(shikiCoreSource)?.[1] ?? '';
+
+    const mappedLangs = new Set<string>();
+    for (const match of extBlock.matchAll(/['"]?([\w.-]+)['"]?\s*:\s*'([\w-]+)'/g)) {
+      const ext = match[1]!;
+      const lang = match[2]!;
+      mappedLangs.add(lang);
+      expect(codeLanguageFromPath(`sample.${ext}`)).toBe(lang);
+    }
+    for (const match of specialBlock.matchAll(/['"]?([\w.-]+)['"]?\s*:\s*'([\w-]+)'/g)) {
+      const filename = match[1]!;
+      const lang = match[2]!;
+      mappedLangs.add(lang);
+      expect(codeLanguageFromPath(`dir/${filename}`)).toBe(lang);
+    }
+
+    const loaderLangs = new Set<string>();
+    for (const match of loaderBlock.matchAll(/^\s*['"]?([\w-]+)['"]?\s*:/gm)) {
+      loaderLangs.add(match[1]!);
+    }
+
+    expect(mappedLangs.size).toBeGreaterThan(40);
+    expect([...loaderLangs].toSorted()).toEqual([...mappedLangs].toSorted());
+  });
 });
 
 describe('shikiHighlighter worker client', () => {
