@@ -13,7 +13,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, onCoreLoopEvent, promptDisplayTextFromContentParts, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import { HookResult, onCoreLoopEvent, promptDisplayTextFromContentParts, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -45,6 +45,7 @@ import {
   ACP_BUILTIN_SLASH_COMMANDS,
   type AcpBuiltinSlashCommandName,
   runBuiltinSlashCommand,
+  type TakenBack,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
 import { acpBlocksToContentParts, displayBlockToDiff, imageUrls, materializePromptImageParts, unreadableAttachments } from './convert';
@@ -82,7 +83,7 @@ import { LiveToolOutput } from './live-output';
 import { log } from './log';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
-import { projectHistoryToSessionUpdates, readImages, readShownImages } from './replay';
+import { projectHistoryToSessionUpdates, readImages, readShownImages, sentTexts } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
 
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
@@ -104,6 +105,7 @@ function isBlankText(block: ContentBlock): boolean {
   return block.type === 'text' && block.text.trim().length === 0;
 }
 
+const CONTENT_REJECTION = /\brequest was rejected because it was considered high risk\b/i;
 const MISSING_MODEL_FAILURE = /Model (not set|".*" is not configured)/;
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
@@ -287,6 +289,8 @@ export class AcpSession {
     private readonly notices = false,
     private readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>,
     private readonly choices?: EngineChoices,
+    private readonly sentPrompts: (sessionId: string) => readonly SentPrompt[] = () => [],
+    private readonly undoTurns?: (sessionId: string, turns: number) => Promise<readonly TodoItem[] | undefined>,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
@@ -763,7 +767,7 @@ export class AcpSession {
       if (intent.kind === 'builtin') {
         return intent.name === 'compact'
           ? this.driveCompaction([intent.args, attachedText(blocks.slice(1))].filter((part) => part !== '').join(' '))
-          : this.driveBuiltinCommand(intent.name, commands.commands);
+          : this.driveBuiltinCommand(intent.name, commands.commands, intent.args);
       }
       if (intent.kind === 'skill') {
         const attached = await this.preparePromptContent(blocks.slice(1).filter((block) => !isBlankText(block)));
@@ -887,6 +891,7 @@ export class AcpSession {
   private async driveBuiltinCommand(
     name: Exclude<AcpBuiltinSlashCommandName, 'compact'>,
     availableCommands: readonly AvailableCommand[],
+    args: string,
   ): Promise<PromptResponse> {
     let text: string;
     try {
@@ -901,6 +906,8 @@ export class AcpSession {
           thinkingEnabled: this.currentThinkingLevel !== 'off',
           modeId: this.currentModeId,
           availableCommands,
+          args,
+          takeBack: (count) => this.takeBack(count),
         },
       );
     } catch (error) {
@@ -913,6 +920,40 @@ export class AcpSession {
     }
     await this.conn.sessionUpdate(this.localMessage(text));
     return { stopReason: 'end_turn' };
+  }
+
+  private async takeBack(count: number): Promise<TakenBack> {
+    if (this.undoTurns === undefined) throw new Error('This host cannot take back messages.');
+    const messages = this.sentPrompts(this.sessionId);
+    const turns = count - messages.slice(-count).filter(({ outcome }) => outcome === 'blocked').length;
+    if (turns === 0) {
+      const reached = messages.findLastIndex(({ outcome }) => outcome !== 'blocked');
+      return { enough: reached < 0 ? undefined : messages.length - reached };
+    }
+    const { skillCommandMap } = this.resolveCommands();
+    const sent = async (): Promise<string[]> => {
+      const { history } = await this.agent.getContext();
+      return sentTexts(history.map((message) => ({ ...toCoreMessage(toLlmMessage(message)), origin: message.origin })), skillCommandMap);
+    };
+    const before = await sent();
+    const modeBefore = this.currentModeId;
+    const todos = await this.undoTurns(this.sessionId, turns);
+    if (todos !== undefined) this.emit(todoListToSessionUpdate(this.sessionId, todos));
+    const mode = this.readMode?.();
+    if (mode === 'plan' && modeBefore !== 'plan') await this.setMode('plan');
+    else if (mode !== undefined && mode !== this.currentModeId) await this.publishMode(mode);
+    void this.emitUsageUpdate();
+    return { first: before[(await sent()).length] ?? '' };
+  }
+
+  private adviceOnRejection(message: string): string {
+    if (!CONTENT_REJECTION.test(message)) return message;
+    const sent = this.sentPrompts(this.sessionId);
+    const accepted = sent.findLastIndex(({ outcome, error }) => outcome === 'ended' || (outcome === 'failed' && !CONTENT_REJECTION.test(error ?? '')));
+    const count = sent.length - 1 - accepted;
+    const kept = `${message.replace(/\.?\s*$/, '')}. The rejected content stays in this session, so later messages can be rejected too.`;
+    if (count === 0) return `${kept} Start a new session to go on.`;
+    return `${kept} Send ${count > 1 ? `/undo ${count}` : '/undo'} to go back to before it. If messages are still rejected after that, ${accepted < 0 ? '' : `take back more with /undo ${count + 1}, or `}start a new session.`;
   }
 
   private async driveCompaction(instruction: string): Promise<PromptResponse> {
@@ -1560,7 +1601,7 @@ export class AcpSession {
     this.settleDriver(driver, () => {
       if ('error' in answer) {
         const { code, message, data } = answer.error;
-        driver.reject(new RequestError(code, this.explainFailure(message), data));
+        driver.reject(new RequestError(code, this.adviceOnRejection(this.explainFailure(message)), data));
         return;
       }
       driver.resolve({ stopReason: answer.stopReason });
