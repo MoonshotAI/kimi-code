@@ -1,25 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppProjectFile, AppProjectRole, PutProjectRoleInput } from '../../core/api';
+import type { AppProjectFile } from '../../core/api';
 import { phoneStepBack, useConfirmDialog, useProjectPane, type ProjectDetailsPath } from '../../client/composables';
-import { modelsStore, projectsStore } from '../../client/stores';
+import { projectsStore } from '../../client/stores';
 import { Button, Spinner } from '../../ui';
 import AddFileDialog from './AddFileDialog.vue';
 import AssociatedFiles, { type FolderPlace } from './AssociatedFiles.vue';
-import DetailsSection from './DetailsSection.vue';
 import { useDetailsView, type FilesKind } from './detailsView';
-import ProjectEmpty from './empty/ProjectEmpty.vue';
 import { filesAdded, filesInOutcome, otherOutputs, OUTCOME_FILE_ID_PREFIX, type FileItem } from './fileItems';
 import FilesSection from './FilesSection.vue';
 import InstructionsSection from './InstructionsSection.vue';
 import MemoryEditor from './MemoryEditor.vue';
 import MemorySection from './MemorySection.vue';
-import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
 import { reportFailure } from './reportFailure';
-import { firstOf, projectModelChoice } from './roleModels';
-import RoleDialog from './RoleDialog.vue';
-import RoleRow from './RoleRow.vue';
 import './phone.css';
 import { useFileAdding } from './useFileAdding';
 import { projectActions } from '../../client/composables/projectActions';
@@ -29,7 +23,6 @@ const TALL_PANE = 1000;
 const props = defineProps<{ projectId: string; sessionId?: string; pickFolder?: () => Promise<string | undefined> }>();
 const emit = defineEmits<{
   previewFile: [target: { fileId: string; path?: string }];
-  requestRolePrompt: [request: { roleId?: string; mode: 'describe' | 'change' }];
   openSettings: [section?: string];
 }>();
 
@@ -165,86 +158,7 @@ function onPaste(event: ClipboardEvent): void {
   void paste(event.clipboardData);
 }
 
-const roleOpen = ref(false);
-const openedRole = ref<AppProjectRole>();
-const editedRole = computed(
-  () => project.value?.roles.find((role) => role.id === openedRole.value?.id) ?? openedRole.value,
-);
-const savingRole = ref(false);
-
-const roleMenu = computed<MoreMenuItem[]>(() => [
-  { id: 'describe', icon: 'tower-ask-coordinator', label: t('projectDetails.roles.describeIt') },
-  { id: 'form', icon: 'file-edit', label: t('projectDetails.roles.fillInForm') },
-]);
-
-function openRole(role?: AppProjectRole): void {
-  if (roleOpen.value) return;
-  openedRole.value = role;
-  roleOpen.value = true;
-}
-
-function addRole(how: string): void {
-  if (how === 'form') openRole();
-  else emit('requestRolePrompt', { mode: 'describe' });
-}
-
-async function refreshRoles(): Promise<void> {
-  const loaded = await projectActions().loadProject(props.projectId, { background: true });
-  if (loaded === null) throw new Error(store.loadErrorById[props.projectId] ?? '');
-}
-
-async function saveRole(input: PutProjectRoleInput): Promise<void> {
-  savingRole.value = true;
-  try {
-    await projectActions().putRole(props.projectId, editedRole.value?.id ?? 'new', input);
-    roleOpen.value = false;
-  } catch (error) {
-    reportFailure(t, error);
-  } finally {
-    savingRole.value = false;
-  }
-}
-
-async function deleteRole(role: AppProjectRole | undefined): Promise<void> {
-  if (role === undefined) return;
-  const ok = await confirm({
-    title: t('projectDetails.roles.deleteTitle', { name: role.name }),
-    message: t('projectDetails.roles.deleteConfirm'),
-    confirmLabel: t('projectDetails.roles.delete'),
-    cancelLabel: t('projectDetails.roleDialog.cancel'),
-    variant: 'danger',
-  });
-  if (!ok) return;
-  try {
-    await projectActions().deleteRole(props.projectId, role.id);
-    roleOpen.value = false;
-  } catch (error) {
-    reportFailure(t, error);
-  }
-}
-
-const inherited = computed(() =>
-  firstOf([projectModelChoice(project.value, 'defaultThreadModels'), projectModelChoice(project.value, 'coordinatorModels')], modelsStore().defaultModel));
-
 const note = ref<{ file?: string }>();
-
-const roleAsked = ref<string>();
-watch(
-  [roleAsked, project],
-  () => {
-    const wanted = roleAsked.value;
-    if (wanted === undefined || project.value === undefined) return;
-    roleAsked.value = undefined;
-    const role = project.value.roles.find((r) => r.id === wanted);
-    if (role) openRole(role);
-  },
-  { flush: 'post' },
-);
-
-function editRole(roleId: string): void {
-  roleAsked.value = roleId;
-}
-defineExpose({ editRole });
 
 const failed = ref(false);
 async function load(): Promise<void> {
@@ -256,7 +170,6 @@ async function load(): Promise<void> {
 watch(
   () => props.projectId,
   () => {
-    roleOpen.value = false;
     note.value = undefined;
     request.value = undefined;
     void load();
@@ -332,36 +245,6 @@ watch(
           @remove="removeFile"
           @keep="keepFile"
         />
-        <DetailsSection
-          :title="t('projectDetails.roles.title')"
-          :about="t('projectDetails.about.roles')"
-          :count="project.roles.length"
-          :folded="isFolded('roles')"
-          @toggle="setFolded('roles', !isFolded('roles'))"
-        >
-          <template #action>
-            <MoreMenu
-              class="dt-icon"
-              icon="tower-add-role"
-              :items="roleMenu"
-              :label="t('projectDetails.roles.add')"
-              @select="addRole"
-            />
-          </template>
-          <RoleRow
-            v-for="role in project.roles"
-            :key="role.id"
-            :role="role"
-            @edit="openRole(role)"
-            @prompt="emit('requestRolePrompt', { roleId: role.id, mode: 'change' })"
-            @delete="deleteRole(role)"
-          />
-          <ProjectEmpty v-if="project.roles.length === 0" kind="roles">
-            <template #action="{ label }">
-              <MoreMenu class="roles-first" :text="label" :label="label" :items="roleMenu" @select="addRole" />
-            </template>
-          </ProjectEmpty>
-        </DetailsSection>
         <MemorySection
           :project-id="projectId"
           :entries="project.memory"
@@ -380,20 +263,6 @@ watch(
       <Spinner v-else />
     </div>
 
-    <RoleDialog
-      :open="roleOpen"
-      :role="editedRole"
-      :roles="project?.roles"
-      :models="modelsStore().models"
-      :project-model="inherited.model"
-      :project-thinking="inherited.thinking"
-      :saving="savingRole"
-      :refresh="refreshRoles"
-      :load-servers="() => projectActions().projectTools(projectId)"
-      @save="saveRole"
-      @delete="deleteRole(editedRole)"
-      @close="roleOpen = false"
-    />
     <MemoryEditor
       v-if="note"
       :project-id="projectId"
@@ -434,7 +303,6 @@ watch(
   /* What scrolls into view, the caret included, stops short of the sticky head and foot of a section. */
   scroll-padding-block: 48px;
 }
-.roles-first { margin-top: 4px; }
 .details-state {
   flex: 1;
   display: flex;

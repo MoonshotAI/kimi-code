@@ -648,7 +648,7 @@ describe('what the coordinator did', () => {
       changes: [{ field: 'prompt', before: 'One idea in each sentence.', after: 'One idea in each sentence. Leave out words like simply and just.' }],
     });
     const { host } = mount(RoleWriteTool, { tool: call });
-    expect(lines(host)).toEqual(['Changed the role Writer']);
+    expect(lines(host)).toEqual(['Changed the template Writer']);
     host.querySelector<HTMLElement>('.act-toggle')!.click();
     await nextTick();
     expect([...host.querySelectorAll('.role-change p, .role-change-grid > *')].map(words)).toEqual([
@@ -671,7 +671,7 @@ describe('what the coordinator did', () => {
       ],
     });
     const { host } = mount(RoleWriteTool, { tool: call });
-    expect(lines(host)).toEqual(['Changed the role Reviewer']);
+    expect(lines(host)).toEqual(['Changed the template Reviewer']);
     host.querySelector<HTMLElement>('.act-toggle')!.click();
     await nextTick();
     expect(host.querySelector('.role-change')).toBeNull();

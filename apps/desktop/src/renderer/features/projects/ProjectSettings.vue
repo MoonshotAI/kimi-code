@@ -8,6 +8,7 @@ import DeleteProjectDialog from './DeleteProjectDialog.vue';
 import ProjectSettingsGeneral from './settings/ProjectSettingsGeneral.vue';
 import ProjectSettingsMemory from './settings/ProjectSettingsMemory.vue';
 import ProjectSettingsNotifications from './settings/ProjectSettingsNotifications.vue';
+import ProjectSettingsSubSessions from './settings/ProjectSettingsSubSessions.vue';
 import ProjectSettingsUsage from './settings/ProjectSettingsUsage.vue';
 import ProjectSettingsWorktrees from './settings/ProjectSettingsWorktrees.vue';
 import ProjectIcon from './settings/ProjectIcon.vue';
@@ -15,12 +16,14 @@ import { ProjectSettingsKey, useProjectPatch } from './settings/context';
 import { errorText } from './settings/format';
 import { projectActions } from '../../client/composables/projectActions';
 
-type Tab = 'general' | 'notifications' | 'memory' | 'worktrees' | 'usage';
+type Tab = 'general' | 'subSessions' | 'notifications' | 'memory' | 'worktrees' | 'usage';
 
 const props = withDefaults(
   defineProps<{
     projectId: string;
     tab?: Tab;
+    /** A sub-session template to open on its page. */
+    roleId?: string;
     onPickFolder?: () => Promise<string | undefined>;
     askBlocked?: boolean;
   }>(),
@@ -33,6 +36,7 @@ const emit = defineEmits<{
   deleted: [];
   openThread: [threadId: string];
   ask: [title: string];
+  rolePrompt: [request: { roleId?: string; mode: 'describe' | 'change' }];
   openAppSettings: [];
   installGit: [];
   'update:tab': [tab: Tab];
@@ -40,6 +44,7 @@ const emit = defineEmits<{
 
 const TABS: readonly { id: Tab; icon: string }[] = [
   { id: 'general', icon: 'settings' },
+  { id: 'subSessions', icon: 'thread' },
   { id: 'notifications', icon: 'bell' },
   { id: 'memory', icon: 'tower-memory' },
   { id: 'worktrees', icon: 'tower-worktree' },
@@ -78,6 +83,7 @@ provide(ProjectSettingsKey, {
   openThread: (threadId) => emit('openThread', threadId),
   askBlocked: computed(() => props.askBlocked),
   ask: (title) => emit('ask', title),
+  rolePrompt: (request) => emit('rolePrompt', request),
   openAppSettings: () => emit('openAppSettings'),
   installGit: () => emit('installGit'),
 });
@@ -171,6 +177,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
         <div v-if="project" ref="body" class="body">
           <ProjectSettingsGeneral v-if="active === 'general'" @archived="emit('archived')" @delete="deleting = true" />
           <ProjectSettingsMemory v-else-if="active === 'memory'" ref="page" />
+          <ProjectSettingsSubSessions v-else-if="active === 'subSessions'" :open-role="roleId" />
           <component :is="PAGES[active]" v-else />
         </div>
         <div v-else class="state">

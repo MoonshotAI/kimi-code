@@ -142,7 +142,7 @@ const failure = computed(() => {
     case 'resolvethreadinteraction':
       return { icon: 'tower-answer-thread', text: titled(t, 'projects.activity.answerFailed', { name }), reason };
     case 'rolewrite':
-      return { icon: str(args.value.role) === undefined ? 'tower-add-role' : 'pencil', text: titled(t, 'projects.activity.roleWriteFailed', { name }), reason };
+      return { icon: str(args.value.role) === undefined ? 'file-plus' : 'pencil', text: titled(t, 'projects.activity.roleWriteFailed', { name }), reason };
     case 'roledelete':
       return { icon: 'trash', text: titled(t, 'projects.activity.roleDeleteFailed', { name }), reason };
     default:

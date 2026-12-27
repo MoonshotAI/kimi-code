@@ -6,7 +6,7 @@ import {
   modelsStore,
   notificationsStore,
 } from '../../../src/renderer/client/stores';
-import { handleProjectPushEvent } from '../../../src/renderer/client/composables';
+import { handleProjectPushEvent, useConfirmDialog } from '../../../src/renderer/client/composables';
 import { createFakeKimiWebApi, createFakeProjects, type FakeProjects } from '../../../src/renderer/client/testing';
 import DeleteProjectDialog from '../../../src/renderer/features/projects/DeleteProjectDialog.vue';
 import ProjectSettings from '../../../src/renderer/features/projects/ProjectSettings.vue';
@@ -305,6 +305,75 @@ describe('general', () => {
   });
 });
 
+describe('sub-session templates', () => {
+  const roleDialog = (): HTMLElement | null => document.querySelector('.role-dialog');
+  const row = (name: string): HTMLElement => field(`.templates .dt-row[data-hint^="${name}"]`);
+
+  async function pick(trigger: HTMLElement, item: string): Promise<void> {
+    trigger.click();
+    await settle();
+    within([...document.querySelectorAll<HTMLElement>('.more-menu')].at(-1)!).getByText(item).click();
+    await settle(8);
+  }
+
+  it('lists the templates on their own page, and asks the coordinator for a new one or a change', async () => {
+    const asked = vi.fn();
+    start();
+    await open({ tab: 'subSessions', onRolePrompt: asked });
+    expect(textOf(field('[data-tab="subSessions"]'))).toBe('Sub-sessions');
+    expect(textOf(row('Review'))).toContain('kimi-k2.5');
+    await pick(screen.getByRole('button', { name: 'Add a template' }), 'Have the coordinator create it');
+    await pick(within(row('Review')).getByRole('button', { name: 'More' }), 'Change with a prompt');
+    expect(asked.mock.calls).toEqual([[{ mode: 'describe' }], [{ roleId: 'reviewer', mode: 'change' }]]);
+  });
+
+  it('adds a template with the form', async () => {
+    start();
+    await open({ tab: 'subSessions' });
+    await pick(screen.getByRole('button', { name: 'Add a template' }), 'Create it yourself');
+    expect(textOf(roleDialog()!)).toContain('New template');
+    type(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!, 'Designer');
+    await settle();
+    within(roleDialog()!).getByRole('button', { name: 'Save' }).click();
+    await settle(12);
+    expect(roleDialog()).toBeNull();
+    expect(row('Designer')).toBeTruthy();
+  });
+
+  it('deletes a template only after it is confirmed', async () => {
+    start();
+    await open({ tab: 'subSessions' });
+    const { current, settle: answer } = useConfirmDialog();
+    await pick(within(row('Writing')).getByRole('button', { name: 'More' }), 'Delete');
+    expect(current.value?.title).toBe('Delete the template “Writing”?');
+    answer(false);
+    await settle(8);
+    expect(row('Writing')).toBeTruthy();
+    await pick(within(row('Writing')).getByRole('button', { name: 'More' }), 'Delete');
+    answer(true);
+    await settle(12);
+    expect(document.querySelector('.templates .dt-row[data-hint^="Writing"]')).toBeNull();
+  });
+
+  it('opens a template asked for, and Escape closes only that template', async () => {
+    const close = vi.fn();
+    start();
+    await open({ tab: 'subSessions', roleId: 'reviewer', onClose: close });
+    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!.value).toBe('Review');
+    press(roleDialog()!.querySelector('.role-name-input')!, 'Escape');
+    await settle(8);
+    expect(roleDialog()).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('says what a template is for when there is none', async () => {
+    atlas().detail.roles = [];
+    start();
+    await open({ tab: 'subSessions' });
+    expect(document.querySelector('.templates [data-empty="roles"]')).not.toBeNull();
+  });
+});
+
 describe('notifications', () => {
   it('turns the rest off with the project switch and saves the whole choice', async () => {
     const save = spy('updateProject');
@@ -538,7 +607,7 @@ describe('usage', () => {
     ]);
     screen.getByRole('tab', { name: msg('projectSettings.usage.byRole') }).click();
     await settle();
-    expect(textOf(field('[data-row="role:implementer"]'))).toContain('Implementer');
+    expect(textOf(field('[data-row="role:implementer"]'))).toContain('Code changes');
     expect(document.querySelector('[data-row="coordinator"]')).not.toBeNull();
   });
 

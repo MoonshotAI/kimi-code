@@ -103,12 +103,12 @@ describe('thread list', () => {
     expect(host.querySelector('[role=status]')!.textContent).toBe('9 sub-sessions');
     expect(rows(host)).toHaveLength(9);
     expect([...host.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(Array.from({ length: 9 }, () => 'Review the'));
-    state.search = 'writer';
+    state.search = 'writing';
     await nextTick();
-    expect(rows(host).every((row) => row.querySelector('.thread-row-main')!.getAttribute('aria-label')!.includes('Writer') || row.querySelector('.is-note'))).toBe(true);
+    expect(rows(host).every((row) => row.querySelector('.thread-row-main')!.getAttribute('aria-label')!.includes('Writing') || row.querySelector('.is-note'))).toBe(true);
     state.search = 'invoice';
     await nextTick();
-    expect(host.querySelector('[role=status]')!.textContent).toBe('No sub-sessions match “invoice”. Search looks at titles and roles.');
+    expect(host.querySelector('[role=status]')!.textContent).toBe('No sub-sessions match “invoice”. Search looks at titles and templates.');
     button(host, 'Clear search').click();
     await nextTick();
     expect(state.search).toBe('');

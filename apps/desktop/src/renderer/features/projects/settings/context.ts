@@ -15,6 +15,7 @@ export interface ProjectSettingsContext {
   openThread: (threadId: string) => void;
   askBlocked: ComputedRef<boolean>;
   ask: (title: string) => void;
+  rolePrompt: (request: { roleId?: string; mode: 'describe' | 'change' }) => void;
   openAppSettings: () => void;
   installGit: () => void;
 }

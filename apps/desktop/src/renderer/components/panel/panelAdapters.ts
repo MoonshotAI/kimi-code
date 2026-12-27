@@ -51,7 +51,6 @@ export interface ProjectPanelContext {
   projectId: string;
   changes?: { agentId: string; path: string };
   previewFile: (request: { fileId: string; path?: string }) => void;
-  requestRolePrompt: (request: { roleId?: string; mode: 'describe' | 'change' }) => void;
   openSettings: (section?: string) => void;
   openBrowserTab: (browserId: string) => void;
   stepBack?: () => void;
@@ -303,7 +302,6 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         projectId: project.projectId,
         sessionId: client.activeSessionId.value ?? undefined,
         onPreviewFile: project.previewFile,
-        onRequestRolePrompt: project.requestRolePrompt,
         onOpenSettings: project.openSettings,
         pickFolder: project.pickFolder,
       };

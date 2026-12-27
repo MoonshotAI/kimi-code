@@ -67,16 +67,15 @@ function setup(options: { session?: AppSession; threads?: AppProjectThread[]; wi
     hidePanel: vi.fn(() => { panelVisible.value = false; }),
   };
   const chat = reactive({ appendToComposer: vi.fn(), revealMessage: vi.fn(), send: vi.fn(), sendBlocked: false, loading: false });
-  const details = { editRole: vi.fn() };
   const activeSession = shallowRef<AppSession | undefined>(options.session ?? coordinator);
   const calls = { selectSession: vi.fn<(id: string) => void>(), leaveSession: vi.fn(), pickFolder: vi.fn(async (): Promise<string | undefined> => '/moved/atlas'), notifyError: vi.fn(), notifyWarning: vi.fn(), modelName: (id: string) => id };
   scope = effectScope();
   const shell = scope.run(() => useProjectShell({
     activeSession, panel: panel as never, areaWidth: ref(options.width ?? 1171), mobile: ref(options.mobile ?? false),
-    chat: () => chat, details: () => details, locale: ref('en'),
+    chat: () => chat, locale: ref('en'),
     t: (key, params) => (params ? `${key} ${JSON.stringify(params)}` : key), ...calls,
   }))!;
-  return { shell, state, threadsBySession, panel, panelVisible, activeType, chat, details, activeSession, ...calls };
+  return { shell, state, threadsBySession, panel, panelVisible, activeType, chat, activeSession, ...calls };
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -250,13 +249,18 @@ describe('projects', () => {
     expect((fakes.store.updateProject as ReturnType<typeof vi.fn>).mock.calls).toEqual([['p1', { workspacePath: '/moved/atlas' }]]);
   });
 
-  it('put a role request into the project chat, also while a thread is expanded', async () => {
+  it('put a request about a sub-session template into the project chat, also while a thread is expanded', async () => {
     const { shell, chat } = setup({ threads: [thread('t1')] });
     shell.expandThread('t1');
-    shell.requestRolePrompt({ roleId: 'reviewer', mode: 'change' });
-    await nextTick();
+    await shell.requestRolePrompt('p1', { roleId: 'reviewer', mode: 'change' });
     expect(shell.expandedThreadId.value).toBeUndefined();
     expect(chat.appendToComposer).toHaveBeenCalledWith('projectDetails.rolePrompt.change {"name":"Reviewer"}');
+  });
+
+  it('opens a sub-session template in Project settings, on its page', () => {
+    const { shell } = setup({ threads: [] });
+    shell.editRole('reviewer');
+    expect(shell.settings.value).toEqual({ projectId: 'p1', tab: 'subSessions', roleId: 'reviewer' });
   });
 
 });

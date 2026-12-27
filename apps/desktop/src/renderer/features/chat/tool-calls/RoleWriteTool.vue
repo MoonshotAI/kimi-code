@@ -45,7 +45,7 @@ const name = computed(() => str(result.value.name) ?? str(args.value.name) ?? st
 const title = computed(() =>
   deleted.value ? 'projects.activity.roleDeleted' : created.value ? 'projects.activity.roleAdded' : 'projects.activity.roleChanged');
 
-const icon = computed(() => (deleted.value ? 'trash' : created.value ? 'tower-add-role' : 'pencil'));
+const icon = computed(() => (deleted.value ? 'trash' : created.value ? 'file-plus' : 'pencil'));
 
 function splitAdded(before: string, after: string): Pick<FieldChange, 'kept' | 'added' | 'rest'> {
   let head = 0;

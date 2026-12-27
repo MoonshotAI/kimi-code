@@ -53,17 +53,16 @@ const PEN_BIG = 'M-5.8 6.8l1.1-4.6L6.6-9.1a2 2 0 0 1 2.8 0l.7.7a2 2 0 0 1 0 2.8L
 const BRANCHES = (x: number, end: number): string =>
   `M${x} 32H${x + 9}C${x + 17} 32 ${x + 15} 12.5 ${x + 23} 12.5H${end}M${x} 32H${end}M${x} 32H${x + 9}C${x + 17} 32 ${x + 15} 51.5 ${x + 23} 51.5H${end}`;
 
-function badge(x: number, y: number, glyph: string, kind: '' | 'x'): string {
+function template(x: number, y: number, glyph: string, kind: '' | 'x'): string {
   const c = x + 13;
-  return rect(x, y + 4, 26, 44, 4, `s ${kind}`)
-    + path(`M${c - 3.5} ${y + 8.5}h7`, kind)
-    + circle(c, y + 23.5, 8.5, `${kind || 'q'} g`)
-    + placed(`translate(${c} ${y + 23.5}) scale(.68)`, path(glyph, kind))
-    + path(`M${c - 7.5} ${y + 37.5}h15`, kind)
-    + path(`M${c - 4.5} ${y + 42.5}h9`, 'q');
+  return path(`M${x + 4} ${y + 4}h12.5l9.5 9.5v30.5a4 4 0 0 1-4 4h-18a4 4 0 0 1-4-4v-36a4 4 0 0 1 4-4Z`, `s ${kind}`)
+    + path(`M${x + 16.5} ${y + 4}v5.5a4 4 0 0 0 4 4h5.5`, kind)
+    + path(`M${x + 5} ${y + 10}h7`, kind)
+    + rect(c - 8, y + 17, 16, 15, 3, `${kind || 'q'} g`)
+    + placed(`translate(${c} ${y + 24.5}) scale(.68)`, path(glyph, kind))
+    + path(`M${x + 5} ${y + 37.5}h16`, kind)
+    + path(`M${x + 5} ${y + 42.5}h10`, 'q');
 }
-const lanyard = (x: number, y: number): string =>
-  path(`M${x + 6} 4.25 ${x + 11.5} ${y + 3.5}M${x + 20} 4.25 ${x + 14.5} ${y + 3.5}`, 'q');
 
 const BARS = [[12.5, 16], [23.75, 27], [35, 21], [46.25, 39], [57.5, 31], [68.75, 51], [80, 36]] as const;
 
@@ -114,8 +113,8 @@ const DRAWINGS: Record<FigureName, (id: string) => string> = {
     + path('M21 12.5C30 20 39 20 48 15.5 57 20 66 20 75 12.5', 'x')
     + ([[21, 12.5], [48, 15.5], [75, 12.5]] as const).map(([x, y], n) => nth('pin', n, '', pin(x, y))).join(''),
   roles: () =>
-    ([[4.75, 11.25, CODE], [65.25, 11.25, PEN], [35, 7, EYE]] as const).map(([x, y, glyph], n) =>
-      lanyard(x, y) + badge(x, y, glyph, '') + group(`on on${n + 1}`, badge(x, y, glyph, 'x')),
+    ([[4.75, 8.5, CODE], [65.25, 8.5, PEN], [35, 4.5, EYE]] as const).map(([x, y, glyph], n) =>
+      template(x, y, glyph, '') + group(`on on${n + 1}`, template(x, y, glyph, 'x')),
     ).join(''),
   memory: () =>
     path('M8 14.5V56.25C22 53.5 38 54 48 59.25 58 54 74 53.5 88 56.25V14.5', 'q')

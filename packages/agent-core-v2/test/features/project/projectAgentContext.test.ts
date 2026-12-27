@@ -219,7 +219,7 @@ describe('what agents of a project are told and can do with roles', () => {
   it('points the coordinator to RoleWrite instead of the files', async () => {
     const text = (await reader(MAIN_AGENT_ID)())!;
     expect(text).toContain('call RoleWrite');
-    expect(text).toContain('- Reviewer (id: reviewer): When a change is finished');
+    expect(text).toContain('- Review (id: reviewer): When a change is finished');
     expect(text).toContain('The roles folder (read-only)');
   });
 
@@ -237,10 +237,10 @@ describe('what agents of a project are told and can do with roles', () => {
   it('RoleWrite changes one field, creates a role and reports both', async () => {
     const tool = new RoleWriteTool(sessionProject, store);
     const before = (await store.readRole(projectId, 'reviewer'))!;
-    const changed = await run(tool, { role: 'Reviewer', when_to_use: 'Always.', instructions: 'Look twice.' });
+    const changed = await run(tool, { role: 'Review', when_to_use: 'Always.', instructions: 'Look twice.' });
     expect(JSON.parse(changed.text)).toEqual({
       role_id: 'reviewer',
-      name: 'Reviewer',
+      name: 'Review',
       created: false,
       changes: [
         { field: 'when_to_use', before: before.whenToUse, after: 'Always.' },
@@ -256,9 +256,9 @@ describe('what agents of a project are told and can do with roles', () => {
 
   it('RoleDelete removes a role by its name', async () => {
     const tool = new RoleDeleteTool(sessionProject, store);
-    expect(JSON.parse((await run(tool, { role: 'Writer' })).text)).toEqual({ role_id: 'writer', name: 'Writer' });
+    expect(JSON.parse((await run(tool, { role: 'Writing' })).text)).toEqual({ role_id: 'writer', name: 'Writing' });
     expect(await store.readRole(projectId, 'writer')).toBeUndefined();
-    expect(await run(tool, { role: 'Writer' })).toMatchObject({ failed: true });
+    expect(await run(tool, { role: 'Writing' })).toMatchObject({ failed: true });
   });
 
   it('gives the coordinator the model of the project, at the start and when the setting changes', async () => {

@@ -8,7 +8,8 @@ import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
 import RoleIcon from './RoleIcon.vue';
 import { roleModelChoice, roleModelName, sameAsProjectText } from './roleModels';
 
-const props = defineProps<{ role: AppProjectRole }>();
+/** `inDialog` lifts its menu above a dialog the row is shown in. */
+const props = defineProps<{ role: AppProjectRole; inDialog?: boolean }>();
 const emit = defineEmits<{ edit: []; prompt: []; delete: [] }>();
 
 const { t } = useI18n();
@@ -46,6 +47,7 @@ function onSelect(id: string): void {
       <MoreMenu
         class="dt-icon"
         wide
+        :in-dialog="inDialog"
         :items="items"
         :label="t('projectDetails.more')"
         @select="onSelect"

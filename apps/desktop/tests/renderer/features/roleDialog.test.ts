@@ -181,7 +181,7 @@ describe('role dialog', () => {
     const { events, button, type, field } = mountDialog();
     await vi.waitFor(() => expect(document.activeElement).toBe(field('Name')));
     expect(button('Save').disabled).toBe(true);
-    expect(button('Delete role')).toBeUndefined();
+    expect(button('Delete template')).toBeUndefined();
     await type('Name', '   ');
     expect(button('Save').disabled).toBe(true);
     await type('Name', ' Designer ');
@@ -196,10 +196,10 @@ describe('role dialog', () => {
   it('opens an existing role with everything it has', async () => {
     const role = defaultProjectRolesFixture()[1]!;
     const { events, button, field, dialog } = mountDialog(role);
-    expect(dialog.textContent).toContain('Edit role');
+    expect(dialog.textContent).toContain('Edit template');
     expect(field<HTMLInputElement>('Name').value).toBe(role.name);
     expect(field<HTMLTextAreaElement>('Instructions').value).toBe(role.prompt);
-    button('Delete role').click();
+    button('Delete template').click();
     expect(events).toEqual([['delete']]);
   });
 
@@ -315,7 +315,7 @@ describe('role row', () => {
     const row = (role: AppProjectRole, locale: 'en' | 'zh' = 'en') => mount(RoleRow, () => ({ role }), locale);
     const many = row(roleWith({ models: [{ model: 'kimi-code/k2.5' }, { model: 'flash' }, { model: 'opus' }] }));
     expect(words(many.querySelector('.dt-meta'))).toBe('k2.5+2');
-    expect(many.querySelector('.dt-main')!.getAttribute('aria-label')).toBe('Reviewer, k2.5, flash, opus');
+    expect(many.querySelector('.dt-main')!.getAttribute('aria-label')).toBe('Review, k2.5, flash, opus');
     expect(words(row(roleWith({ models: [{ model: 'flash' }] })).querySelector('.dt-meta'))).toBe('flash');
     expect(words(row(roleWith({}), 'zh').querySelector('.dt-meta'))).toBe('与项目相同');
   });
@@ -333,7 +333,7 @@ describe('a role whose choice of tools cannot be read', () => {
     const host = mount(RoleRow, () => ({ role: broken }));
     const reason = 'The tools in this role’s file can’t be read, so its sub-sessions can’t use any.';
     expect(host.querySelector('.role-problem')!.getAttribute('data-hint')).toBe(reason);
-    expect(host.querySelector('.dt-main')!.getAttribute('aria-label')).toBe(`Reviewer, flash, ${reason}`);
+    expect(host.querySelector('.dt-main')!.getAttribute('aria-label')).toBe(`Review, flash, ${reason}`);
     expect(mount(RoleRow, () => ({ role: roleWith({}) })).querySelector('.role-problem')).toBeNull();
   });
 

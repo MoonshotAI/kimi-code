@@ -1475,7 +1475,7 @@ function classifyProjectChangePath(
 function requireRole(roles: readonly ProjectRoleEntry[], roleId: string): ProjectRoleEntry {
   const role = findRole(roles, roleId);
   if (role === undefined) {
-    throw new Error2(ErrorCodes.PROJECT_ROLE_NOT_FOUND, `Role "${roleId}" does not exist`);
+    throw new Error2(ErrorCodes.PROJECT_ROLE_NOT_FOUND, `The sub-session template "${roleId}" does not exist`);
   }
   return role;
 }
@@ -1485,7 +1485,7 @@ function parseRoleOrThrow(id: string, raw: string): ProjectRoleEntry {
     return parseRole(id, raw, Date.now());
   } catch (error) {
     if (!(error instanceof FrontmatterError)) throw error;
-    throw new Error2(ErrorCodes.REQUEST_INVALID, `Invalid role file: ${error.message}`, { cause: error });
+    throw new Error2(ErrorCodes.REQUEST_INVALID, `The file of this sub-session template cannot be read: ${error.message}`, { cause: error });
   }
 }
 

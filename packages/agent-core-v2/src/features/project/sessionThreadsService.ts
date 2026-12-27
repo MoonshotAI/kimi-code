@@ -2210,7 +2210,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const role = await this.projectStore.requireReadableRole(projectId, roleId);
       if (role === undefined) return roleLimits ?? {};
       if (!hasRoleFields(role.raw) && roleLimits !== undefined) {
-        throw new Error2(ErrorCodes.REQUEST_INVALID, 'The role file lost the part that says what the role allows');
+        throw new Error2(ErrorCodes.REQUEST_INVALID, 'The file of this sub-session template lost the part that says what it allows');
       }
       const limits = limitsOfRole(role);
       if (JSON.stringify(limits) !== JSON.stringify(roleLimits)) {
