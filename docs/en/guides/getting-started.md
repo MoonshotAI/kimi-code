@@ -43,6 +43,8 @@ irm https://code.kimi.ai/kimi-code/install.ps1 | iex
 
 The script automatically downloads the latest release, verifies the checksum, and places the `kimi` executable on your `PATH`.
 
+To keep the installer’s `.bak` backup, copy it elsewhere **before running `kimi`**. Even `kimi --version` can delete it in some releases, including 2.11.0 and 2.11.1.
+
 ### npm installation
 
 The npm package requires Node.js 24.15.0 or later. On Windows, we recommend the latest Node.js 24.x LTS release (at least 24.16.0) to avoid a crash in 24.15.0. Check your version before installing.
@@ -157,13 +159,13 @@ Kimi Code CLI stores its local data under `~/.kimi-code/` by default — config 
 
 ## Upgrade and uninstall
 
-After installation, verify that the executable is ready:
+Before reinstalling or switching back to an older version, [save any installer backup you need](#install-script-recommended). Running the installer again can overwrite it.
+
+Check the installed version.
 
 ```sh
 kimi --version
 ```
-
-If the native installer saved a backup you want to keep, copy it to another directory before reinstalling or switching back to an older version. Running the installer again can overwrite the backup, and older versions of the CLI may delete it on startup.
 
 **Upgrade**: run `kimi upgrade` — the CLI checks for the latest version and presents update options. Choose `Install update now` to upgrade based on your current install source. You can also upgrade directly with npm.
 

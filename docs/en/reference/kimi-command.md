@@ -343,13 +343,11 @@ kimi export 01HZ...XYZ -o ./bug-report.zip --no-include-global-log
 
 ### `kimi migrate`
 
-Migrate local data from a legacy kimi-cli installation to kimi-code, including session history and configuration files. Runs entirely interactively, guiding you through the full process.
+Migrate local data from a legacy kimi-cli installation to Kimi Code, including session history and configuration files. By default, the CLI asks what to import. Before importing sessions again, [check how to protect newer messages](../guides/migration.md#how-to-migrate).
 
 ```sh
 kimi migrate
 ```
-
-For full migration instructions, see [Migrating from kimi-cli](../guides/migration.md).
 
 ### `kimi import-sessions`
 

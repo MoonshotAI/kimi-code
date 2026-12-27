@@ -27,7 +27,9 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 > On Windows, install [Git for Windows](https://gitforwindows.org/) before first launch because Kimi Code CLI uses the bundled Git Bash as its shell environment. If Git Bash is installed in a custom location, set `KIMI_SHELL_PATH` to the absolute path of `bash.exe`.
 
-Then, run it with a new shell session:
+To keep the installer’s `.bak` backup, copy it elsewhere **before running `kimi`**. Even `kimi --version` can delete it in some releases, including 2.11.0 and 2.11.1.
+
+Open a new terminal and check the version.
 
 ```sh
 kimi --version
