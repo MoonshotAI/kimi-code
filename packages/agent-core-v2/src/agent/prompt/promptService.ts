@@ -1,8 +1,13 @@
 import { createDecorator, IInstantiationService, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 
-import type { PromptOrigin } from '#/agent/contextMemory/types';
+import type { IDisposable } from '#/_base/di/lifecycle';
+import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
+import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
 import { newMessageId } from '#/agent/contextMemory/messageId';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { turnPromptText } from '#/agent/loop/turnEvents';
+import type { IEventBus } from '#/app/event/eventBus';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import { stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
@@ -292,7 +297,7 @@ export class PromptService extends Service implements IAgentPromptService {
           ...(event.trigger === 'continue' || firstEntry === undefined ? {} : { message: firstEntry }),
           promptOnly: event.promptOnly === true,
           resumed: false,
-          gatePassed: false,
+          gatePassed: event.promptOnly === true && event.message !== undefined,
           startBlocked: false,
           ended: false,
           steeredPromptIds,
@@ -309,10 +314,18 @@ export class PromptService extends Service implements IAgentPromptService {
       }
       case 'turn.resumed': {
         this.pendingTurns.delete(event.turnId);
+        const promptIds = [...event.promptIds];
+        const known = event.promptId === undefined ? undefined : this.records.get(event.promptId);
+        const message = known?.entry ?? event.message;
+        const promptId = event.promptId ?? message?.attributes?.promptId;
+        const origin = (event.origin as PromptOrigin | undefined) ?? (message?.attributes?.origin as PromptOrigin | undefined);
         const view: MutableTurnGateView = {
           turnId: event.turnId,
           trigger: event.trigger,
-          promptIds: [...event.promptIds],
+          promptIds: promptId === undefined ? promptIds : promptIds.includes(promptId) ? promptIds : [promptId, ...promptIds],
+          ...(promptId === undefined ? {} : { promptId }),
+          ...(origin === undefined ? {} : { origin }),
+          ...(message === undefined ? {} : { message }),
           promptOnly: false,
           resumed: true,
           gatePassed: true,
@@ -695,4 +708,49 @@ function turnResultOf(
 
 export function promptHistoryEntry(event: { readonly message: Message }): UserMessage | undefined {
   return event.message.role === 'user' ? event.message : undefined;
+}
+
+export interface TurnStart {
+  readonly turnId: number;
+  readonly promptId?: string;
+  readonly origin: PromptOrigin;
+  readonly prompt?: string;
+}
+
+export function turnStartFromView(view: TurnGateView): TurnStart {
+  const origin = view.origin ?? USER_PROMPT_ORIGIN;
+  const promptId = view.promptId;
+  const base = promptId === undefined ? { turnId: view.turnId, origin } : { turnId: view.turnId, promptId, origin };
+  if (view.message === undefined) return base;
+  const prompt = turnPromptText(
+    view.message.content.filter((part) => !isUserPromptSubmitHookPart(part)),
+    origin,
+  );
+  return prompt === undefined ? base : { ...base, prompt };
+}
+
+export function onTurnStarted(
+  bus: IEventBus,
+  prompts: IAgentPromptService,
+  handler: (view: TurnGateView, envelope: AgentLoopEvent) => void,
+): IDisposable {
+  let lastStartedTurnId: number | undefined;
+  const fire = (turnId: number, envelope: AgentLoopEvent): void => {
+    if (lastStartedTurnId === turnId) return;
+    const view = prompts.turnView(turnId);
+    if (view === undefined || view.ended || view.startBlocked || !view.gatePassed) return;
+    lastStartedTurnId = turnId;
+    handler(view, envelope);
+  };
+  return bus.subscribe(AgentLoopEvent, (envelope) => {
+    const { event } = envelope;
+    if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+      lastStartedTurnId = undefined;
+      fire(event.turnId, envelope);
+      return;
+    }
+    if (event.type === 'step.started') {
+      fire(event.turnId, envelope);
+    }
+  });
 }

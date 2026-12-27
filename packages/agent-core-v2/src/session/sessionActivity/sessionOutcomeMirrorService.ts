@@ -1,7 +1,8 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import { isUserCancellation } from '#/_base/utils/abort';
 import { IEventBus } from '#/app/event/eventBus';
-import { onCoreTurnLifecycle } from '#/agent/loop/agentLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { IAgentPromptService, onTurnStarted } from '#/agent/prompt/promptService';
 import { turnKey } from '#/agent/loop/turnOps';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -60,6 +61,7 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
     if (bus === undefined) return;
     const subscription = new DisposableStore();
     this.mainSubscription = subscription;
+    const prompts = handle?.accessor.get(IAgentPromptService) as IAgentPromptService | undefined;
     const dispatcher = handle?.accessor.get(IEventDispatcher) as IEventDispatcher | undefined;
     const agentStates = handle?.accessor.get(IAgentStateService) as IAgentStateService | undefined;
     if (dispatcher !== undefined && agentStates !== undefined) {
@@ -67,26 +69,28 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
         dispatcher.afterRestore('session-outcome-mirror', () => this.reconcileAfterRestore(agentStates)),
       );
     }
+    if (prompts !== undefined) {
+      subscription.add(onTurnStarted(bus, prompts, () => {
+        this.turnStartedHere = true;
+        this.write(undefined);
+      }));
+    }
     subscription.add(
-      onCoreTurnLifecycle(bus, {
-        onStarted: () => {
-          this.turnStartedHere = true;
-          this.write(undefined);
-        },
-        onEnded: (event) => {
-          const { outcome } = event;
-          if (outcome.type === 'done') {
-            this.write('completed', { turnId: event.turnId });
-            return;
-          }
-          if (outcome.type === 'failed' || outcome.type === 'blocked') {
-            this.write('failed', { turnId: event.turnId });
-            return;
-          }
-          if (outcome.type === 'aborted' && isUserCancellation(outcome.reason)) {
-            this.write('cancelled', { turnId: event.turnId });
-          }
-        },
+      onLoopEvent(bus, 'turn.ended', (event) => {
+        const view = prompts?.turnView(event.turnId);
+        if (view === undefined || view.startBlocked || !view.gatePassed) return;
+        const { outcome } = event;
+        if (outcome.type === 'done') {
+          this.write('completed', { turnId: event.turnId });
+          return;
+        }
+        if (outcome.type === 'failed' || outcome.type === 'blocked') {
+          this.write('failed', { turnId: event.turnId });
+          return;
+        }
+        if (outcome.type === 'aborted' && isUserCancellation(outcome.reason)) {
+          this.write('cancelled', { turnId: event.turnId });
+        }
       }),
     );
     subscription.add(

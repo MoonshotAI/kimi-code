@@ -1464,7 +1464,7 @@ describe('AgentLifecycleService', () => {
     contributeCronService();
 
     const svc = ix.get(IAgentLifecycleService);
-    const main = await svc.create({ agentId: 'main' });
+    await svc.create({ agentId: 'main' });
 
     expect(svc.handleOf('main')!.accessor.get(IAgentTodoService).get()).toEqual([
       { title: 'bridged', status: 'pending' },
@@ -1895,7 +1895,7 @@ describe('AgentLifecycleService', () => {
 
   it('fork seeds the child context, closing the trailing open tool exchange', async () => {
     const svc = ix.get(IAgentLifecycleService);
-    const source = await svc.create({ agentId: 'main' });
+    await svc.create({ agentId: 'main' });
     const sourceHandle = svc.handleOf('main')!;
     const agentCall: ToolCall = {
       type: 'function',

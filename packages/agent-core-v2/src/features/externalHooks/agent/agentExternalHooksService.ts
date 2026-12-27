@@ -12,11 +12,8 @@ import {
   type FullCompactionTask,
 } from '#/features/compaction/fullCompaction';
 import type { CompactionResult } from '#/features/compaction/types';
-import {
-  onLoopEvent,
-  onCoreTurnLifecycle,
-  type CoreTurnStart,
-} from '#/agent/loop/agentLoopEvent';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { IAgentPromptService, onTurnStarted, turnStartFromView, type TurnStart } from '#/agent/prompt/promptService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
 import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
@@ -124,6 +121,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   constructor(
     @IExternalHooksRunnerService private readonly runner: IExternalHooksRunnerService,
     @IAgentLoopService private readonly loop: IAgentLoopService,
+    @IAgentPromptService private readonly prompts: IAgentPromptService,
     @IEventBus private readonly eventBus: IEventBus,
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @ISessionContext private readonly sessionContext: ISessionContext,
@@ -411,14 +409,9 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private registerTurnHooks(): void {
-    this._register(
-      onCoreTurnLifecycle(
-        this.eventBus,
-        {
-          onStarted: (_turnId, _envelope, started) => this.notifyTurnStarted(started),
-        },
-      ),
-    );
+    this._register(onTurnStarted(this.eventBus, this.prompts, (view) => {
+      this.notifyTurnStarted(turnStartFromView(view));
+    }));
     this._register(
       this.dispatcher.onDidDispatch(TurnEnded, (ended) => {
         this.notifyTurnEnded(ended.turnId, {
@@ -429,7 +422,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     );
   }
 
-  private notifyTurnStarted({ turnId, origin, prompt }: CoreTurnStart): void {
+  private notifyTurnStarted({ turnId, origin, prompt }: TurnStart): void {
     this.deferredStop = undefined;
     if (origin.kind === 'system_trigger' && origin.name === 'stop_hook') {
       this.stopHookContinuationTurnIds.add(turnId);

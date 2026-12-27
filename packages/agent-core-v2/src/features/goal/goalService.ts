@@ -25,10 +25,8 @@ import type {
   StepStoppingEvent,
   StepStoppingVerdict,
 } from '@moonshot-ai/core/loop/index';
-import {
-  AgentLoopEvent,
-  onCoreTurnLifecycle,
-} from '#/agent/loop/agentLoopEvent';
+import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { IAgentPromptService, onTurnStarted, turnStartFromView } from '#/agent/prompt/promptService';
 import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
 import { PromptAborted } from '#/agent/prompt/promptEvents';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
@@ -1341,15 +1339,12 @@ const goalEffects = fromCallback(({
     disposables.push(input.runtime.get(ISessionUsageService).onDidRecord(handlers.usageRecorded));
     const loop = input.runtime.get(IAgentLoopService);
     const bus = input.runtime.get(IEventBus);
+    const prompts = input.runtime.get(IAgentPromptService);
     disposables.push(
-      onCoreTurnLifecycle(
-        bus,
-        {
-          onStarted: (turnId, _envelope, started) => {
-            handlers.turnStarted(turnId, started.origin, started.promptId);
-          },
-        },
-      ),
+      onTurnStarted(bus, prompts, (view) => {
+        const started = turnStartFromView(view);
+        handlers.turnStarted(view.turnId, started.origin, started.promptId);
+      }),
     );
     disposables.push(
       input.runtime.get(IEventDispatcher).onDidDispatch(TurnEnded, (ended) => {

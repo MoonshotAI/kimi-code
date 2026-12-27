@@ -11,7 +11,7 @@ import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/tas
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/agentLoopEvent';
+import { IAgentPromptService, onTurnStarted, turnStartFromView, type TurnStart } from '#/agent/prompt/promptService';
 import {
   subscribeLegacyTurnEvents,
   type ProjectedTurnEvent,
@@ -113,14 +113,13 @@ describe('task notification → main agent (real Agent instance)', () => {
       const run = pendingResult('background agent finished its job');
       mockSubagentRuns(ctx, new Map([['idle-state repro', run.done]]));
 
-      const turnStarted: CoreTurnStart[] = [];
+      const turnStarted: TurnStart[] = [];
       const turnPrompts: Array<Extract<ProjectedTurnEvent, { type: 'turn.prompt' }>> = [];
-      const subscription = onCoreTurnLifecycle(
+      const subscription = onTurnStarted(
         ctx.get(IEventBus),
-        {
-          onStarted: (_turnId, _envelope, started) => {
-            turnStarted.push(started);
-          },
+        ctx.get(IAgentPromptService),
+        (view) => {
+          turnStarted.push(turnStartFromView(view));
         },
       );
       const promptSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
@@ -386,13 +385,12 @@ describe('task notification → main agent (real Agent instance)', () => {
     });
 
     it('RESUME: previous-session terminal and lost tasks record prompt-only turns without model requests', async () => {
-      const launches: CoreTurnStart[] = [];
-      const launchSubscription = onCoreTurnLifecycle(
+      const launches: TurnStart[] = [];
+      const launchSubscription = onTurnStarted(
         ctx.get(IEventBus),
-        {
-          onStarted: (_turnId, _envelope, started) => {
-            launches.push(started);
-          },
+        ctx.get(IAgentPromptService),
+        (view) => {
+          launches.push(turnStartFromView(view));
         },
       );
 
