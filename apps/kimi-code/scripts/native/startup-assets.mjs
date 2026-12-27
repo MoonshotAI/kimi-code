@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { parseSync } from 'oxc-parser';
 
 import { run } from './exec.mjs';
-import { nativeIntermediatesDir, nativeJsBundlePath } from './paths.mjs';
+import { nativeEarlyBundlePath, nativeIntermediatesDir, nativeJsBundlePath } from './paths.mjs';
 import { SEA_EXEC_ARGV } from './sea-options.mjs';
 
 const MODEL = 'startup-cache-model';
@@ -26,12 +26,12 @@ export function wrapStartupSource(bundle) {
   return `(function (exports, require, module, __filename, __dirname, __importModule) {${body}${source.slice(end)}\n})`;
 }
 
-export async function buildStartupAssets() {
+async function recordStartup(name, bundlePath, readyText) {
   const outDir = resolve(nativeIntermediatesDir(), 'startup');
-  const sourcePath = resolve(outDir, 'main.cjs');
-  const cachePath = resolve(outDir, 'main.cache');
+  const sourcePath = resolve(outDir, `${name}.cjs`);
+  const cachePath = resolve(outDir, `${name}.cache`);
   await mkdir(outDir, { recursive: true });
-  await writeFile(sourcePath, wrapStartupSource(await readFile(nativeJsBundlePath(), 'utf8')));
+  await writeFile(sourcePath, wrapStartupSource(await readFile(bundlePath, 'utf8')));
 
   const home = await mkdtemp(join(tmpdir(), 'kimi-code-cache-'));
   try {
@@ -55,7 +55,7 @@ export async function buildStartupAssets() {
     );
     await run(
       process.execPath,
-      [...SEA_EXEC_ARGV, resolve(import.meta.dirname, 'record-code-cache.cjs'), sourcePath, cachePath, MODEL],
+      [...SEA_EXEC_ARGV, resolve(import.meta.dirname, 'record-code-cache.cjs'), sourcePath, cachePath, readyText],
       {
         cwd: home,
         env: {
@@ -75,6 +75,13 @@ export async function buildStartupAssets() {
   } finally {
     await rm(home, { recursive: true, force: true, maxRetries: 5 });
   }
-  console.log(`Recorded startup code cache: ${(await stat(cachePath)).size} bytes`);
-  return { 'startup/main.cjs': sourcePath, 'startup/main.cache': cachePath };
+  console.log(`Recorded the ${name} startup code cache: ${(await stat(cachePath)).size} bytes`);
+  return { [`startup/${name}.cjs`]: sourcePath, [`startup/${name}.cache`]: cachePath };
+}
+
+export async function buildStartupAssets() {
+  return {
+    ...(await recordStartup('early', nativeEarlyBundlePath(), '╰')),
+    ...(await recordStartup('main', nativeJsBundlePath(), MODEL)),
+  };
 }

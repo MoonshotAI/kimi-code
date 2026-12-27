@@ -44,6 +44,7 @@ import {
   resolveFollowUpBehavior,
   resolveTuiMode,
   resolveWheelScrollLines,
+  readTuiConfigFile,
   saveTuiConfig,
   type FollowUpBehavior,
   type MarkdownConfig,
@@ -121,6 +122,10 @@ export function currentTuiConfig(host: Pick<SlashCommandHost, 'state'>): TuiConf
     markdown: host.state.appState.markdown ?? DEFAULT_MARKDOWN_CONFIG,
     transcript: host.state.appState.transcript,
   };
+}
+
+export async function savedTuiConfig(host: Pick<SlashCommandHost, 'state'>): Promise<TuiConfig> {
+  return (await readTuiConfigFile()) ?? currentTuiConfig(host);
 }
 
 export function applyTranscriptPresentation(host: SlashCommandHost): void {
@@ -482,7 +487,7 @@ async function applyEditorChoice(host: SlashCommandHost, value: string): Promise
   const editorCommand = value.length > 0 ? value : null;
   try {
     await saveTuiConfig({
-      ...currentTuiConfig(host),
+      ...(await savedTuiConfig(host)),
       editorCommand,
     });
   } catch (error) {
@@ -906,7 +911,7 @@ async function applyThemeChoice(host: SlashCommandHost, theme: ThemeName): Promi
 
   try {
     await saveTuiConfig({
-      ...currentTuiConfig(host),
+      ...(await savedTuiConfig(host)),
       theme,
     });
   } catch (error) {
@@ -1147,7 +1152,7 @@ export async function applyUpdatePreferenceChoice(
   const upgrade = { autoInstall };
   try {
     await saveTuiConfig({
-      ...currentTuiConfig(host as unknown as SlashCommandHost),
+      ...(await savedTuiConfig(host as unknown as SlashCommandHost)),
       upgrade,
     });
   } catch (error) {
@@ -1279,7 +1284,7 @@ export async function applyMermaidPreferenceChoice(
   const markdown: MarkdownConfig = { mermaid };
   try {
     await saveTuiConfig({
-      ...currentTuiConfig(host as unknown as SlashCommandHost),
+      ...(await savedTuiConfig(host as unknown as SlashCommandHost)),
       markdown,
     });
   } catch (error) {
@@ -1322,7 +1327,7 @@ export async function applyCopyOnSelectChoice(
   }
 
   try {
-    await saveTuiConfig({ ...currentTuiConfig(host), copyOnSelect: enabled });
+    await saveTuiConfig({ ...(await savedTuiConfig(host)), copyOnSelect: enabled });
   } catch (error) {
     host.showStatus(`Failed to save copy on select setting: ${formatErrorMessage(error)}`, 'error');
     return;
@@ -1359,7 +1364,7 @@ export async function applyScrollSpeedChoice(
   }
 
   try {
-    await saveTuiConfig({ ...currentTuiConfig(host), wheelScrollLines: lines });
+    await saveTuiConfig({ ...(await savedTuiConfig(host)), wheelScrollLines: lines });
   } catch (error) {
     host.showStatus(`Failed to save scroll speed setting: ${formatErrorMessage(error)}`, 'error');
     return;
@@ -1377,10 +1382,7 @@ function showToolCallDensityPicker(host: SlashCommandHost): void {
       layout: host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_PREVIEW_ROWS },
       onSelect: (toolCallDensity) => {
         host.restoreEditor();
-        void applyTranscriptConfigChoice(host, {
-          ...host.state.appState.transcript,
-          toolCallDensity,
-        });
+        void applyTranscriptConfigChoice(host, { toolCallDensity });
       },
       onCancel: () => {
         host.restoreEditor();
@@ -1396,10 +1398,7 @@ function showThinkingDisplayPicker(host: SlashCommandHost): void {
       layout: host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_PREVIEW_ROWS },
       onSelect: (thinking) => {
         host.restoreEditor();
-        void applyTranscriptConfigChoice(host, {
-          ...host.state.appState.transcript,
-          thinking,
-        });
+        void applyTranscriptConfigChoice(host, { thinking });
       },
       onCancel: () => {
         host.restoreEditor();
@@ -1410,9 +1409,10 @@ function showThinkingDisplayPicker(host: SlashCommandHost): void {
 
 export async function applyTranscriptConfigChoice(
   host: SlashCommandHost,
-  transcript: TranscriptConfig,
+  choice: Partial<TranscriptConfig>,
 ): Promise<void> {
   const current = host.state.appState.transcript;
+  const transcript: TranscriptConfig = { ...current, ...choice };
   if (
     transcript.toolCallDensity === current.toolCallDensity &&
     transcript.thinking === current.thinking
@@ -1421,10 +1421,8 @@ export async function applyTranscriptConfigChoice(
     return;
   }
   try {
-    await saveTuiConfig({
-      ...currentTuiConfig(host),
-      transcript,
-    });
+    const saved = await savedTuiConfig(host);
+    await saveTuiConfig({ ...saved, transcript: { ...saved.transcript, ...choice } });
   } catch (error) {
     host.showStatus(
       `Failed to save transcript display settings: ${formatErrorMessage(error)}`,
@@ -1492,7 +1490,7 @@ export async function applyTuiModeChoice(host: TuiModeHost, tuiMode: TuiMode): P
   if (configChanged) {
     try {
       await saveTuiConfig({
-        ...currentTuiConfig(host as unknown as SlashCommandHost),
+        ...(await savedTuiConfig(host as unknown as SlashCommandHost)),
         tuiMode,
       });
     } catch (error) {
@@ -1572,7 +1570,7 @@ export async function applyFollowUpBehaviorChoice(
 
   try {
     await saveTuiConfig({
-      ...currentTuiConfig(host as unknown as SlashCommandHost),
+      ...(await savedTuiConfig(host as unknown as SlashCommandHost)),
       followUpBehavior,
     });
   } catch (error) {

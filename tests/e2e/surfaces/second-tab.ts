@@ -64,6 +64,10 @@ export class SecondTab implements SecondClientDriver {
     return this.surface.archiveSession(title);
   }
 
+  expectPinnedOrder(titles: readonly string[]): Promise<void> {
+    return this.surface.expectPinnedOrder(titles);
+  }
+
   restoreSession(title: string): Promise<void> {
     return this.surface.restoreSession(title);
   }

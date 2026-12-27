@@ -7,15 +7,17 @@ import type { Component } from '@moonshot-ai/pi-tui';
 import { createTestHome, writeKimiConfig, type KimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig, startFakeModel, type FakeModel, type Step } from '@moonshot-ai/testkit/model';
 import { parse } from 'smol-toml';
-import { expect, onTestFinished, vi } from 'vitest';
+import { assert, expect, onTestFinished, vi } from 'vitest';
 
+import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
+import { getTranscriptComponentEntry } from '#/tui/utils/transcript-component-metadata';
 
 vi.setConfig({ testTimeout: 15_000 });
 
-export const KEY = { enter: '\r', escape: '\u001B', up: '\u001B[A', down: '\u001B[B', ctrlC: '\u0003' } as const;
+export const KEY = { enter: '\r', escape: '\u001B', up: '\u001B[A', down: '\u001B[B', ctrlC: '\u0003', ctrlS: '\u0013' } as const;
 
-export function eventually(check: () => void | Promise<void>): Promise<void> {
+export function eventually<T>(check: () => T | Promise<T>): Promise<T> {
   return vi.waitFor(check, { interval: 5, timeout: 10_000 });
 }
 
@@ -23,6 +25,8 @@ interface TuiInternals {
   readonly state: TUIState;
   session: Session | undefined;
   init(): Promise<boolean>;
+  readonly sessionReplay: { hydrateFromReplay(session: Session): Promise<boolean> };
+  readonly sessionEventHandler: { startSubscription(): void };
   handleUserInput(text: string): void;
   persistInputHistory(text: string): Promise<void>;
   refreshSkillCommands(session?: Session): Promise<void>;
@@ -34,6 +38,7 @@ interface TuiInternals {
 export interface CommandTerminal {
   readonly home: TestHome;
   readonly harness: KimiHarness;
+  readonly host: SlashCommandHost;
   readonly state: TUIState;
   readonly session: Session | undefined;
   enter(text: string): void;
@@ -45,12 +50,13 @@ export interface CommandTerminal {
   shows(...texts: string[]): Promise<void>;
   ask(prompt: string, reply: string): Promise<void>;
   savedConfig(): Promise<Record<string, unknown>>;
+  reopen(): Promise<CommandTerminal>;
 }
 
-function startup(workDir: string): KimiTUIStartupInput {
+function startup(workDir: string, session?: string): KimiTUIStartupInput {
   return {
     cliOptions: {
-      session: undefined,
+      session,
       continue: false,
       yolo: false,
       auto: false,
@@ -111,22 +117,33 @@ export async function openCommandTerminal(
   await writeKimiConfig(home.dataDir, config);
   await writeFiles(home.dataDir, files);
   vi.stubEnv('KIMI_CODE_HOME', home.dataDir);
+  onTestFinished(() => home.remove());
+  return openTerminal(home);
+}
+
+async function openTerminal(home: TestHome, session?: string): Promise<CommandTerminal> {
   const harness = createKimiHarness({
     homeDir: home.dataDir,
     identity: { productName: 'kimi-code-cli', version: '0.0.0-test', platform: 'kimi_code_cli' },
   });
-  const tui = new KimiTUI(harness, startup(home.workspace)) as unknown as TuiInternals;
+  const tui = new KimiTUI(harness, startup(home.workspace, session)) as unknown as TuiInternals;
   const { state } = tui;
   vi.spyOn(state.ui, 'requestRender').mockImplementation(() => {});
   vi.spyOn(state.terminal, 'write').mockImplementation(() => {});
   tui.persistInputHistory = async () => {};
-  onTestFinished(async () => {
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
     await tui.waitForSessionAssembly();
     await tui.closeSession('test finished');
     await harness.close();
-    await home.remove();
-  });
-  await tui.init();
+  };
+  onTestFinished(close);
+  if (await tui.init()) {
+    await tui.sessionReplay.hydrateFromReplay(tui.session!);
+    tui.sessionEventHandler.startSubscription();
+  }
   await tui.refreshSkillCommands(tui.session);
   await tui.refreshPluginCommands(tui.session);
 
@@ -144,6 +161,7 @@ export async function openCommandTerminal(
   return {
     home,
     harness,
+    host: tui as unknown as SlashCommandHost,
     state,
     get session() {
       return tui.session;
@@ -169,10 +187,25 @@ export async function openCommandTerminal(
     screen,
     shows,
     ask: async (prompt, reply) => {
+      const previous = new Set(state.transcriptEntries.map(entry => entry.id));
       tui.handleUserInput(prompt);
-      await shows(reply);
-      await eventually(() => { expect(state.appState.streamingPhase).toBe('idle'); });
+      const answer = await eventually(() => {
+        expect(state.appState.streamingPhase).toBe('idle');
+        const message = state.transcriptContainer.children.findLast(child => {
+          const entry = getTranscriptComponentEntry(child);
+          return entry?.kind === 'assistant' && entry.modelText && !previous.has(entry.id);
+        });
+        assert(message, 'waiting for a new assistant message');
+        return plain(message);
+      });
+      expect(answer).toContain(reply);
+      expect(screen()).toContain(reply);
     },
     savedConfig: async () => parse(await readFile(join(home.dataDir, 'config.toml'), 'utf8')),
+    reopen: async () => {
+      const id = tui.session?.id;
+      await close();
+      return openTerminal(home, id);
+    },
   };
 }

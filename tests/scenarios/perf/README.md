@@ -13,7 +13,7 @@
 | 文件 | 指标 | 怎么量 | 报警 |
 |---|---|---|---|
 | `startup.perf.ts` | `startup.<路径>.ms`、`startup.<路径>` | 当前构建和 npm 上最新的正式版在同一台机器上各预热一次，再交替启动，各取中位数。四条路径：`--version` 到进程退出；`-p` 到假模型收到第一个请求；`web --json` 到服务就绪；`acp` 从启动到 `session/new` 的答复 | 当前构建是正式版的 `STARTUP_LIMIT` 倍以上 |
-| | `cli.bundle_bytes` | `dist/main.mjs` 的字节数，基线是正式版的 | 不报警 |
+| | `cli.bundle_bytes` | `dist/main.mjs` 加 `dist/app.mjs` 的字节数，基线是正式版的 | 不报警 |
 | `long-session.perf.ts` | `long_session.request.*` | 在一个服务里把会话跑到 400 轮：每轮读一遍约 1 KB 的笔记再回答，发两次模型请求。从发出消息到假模型收到这一轮第一个请求，第 11 到 30 轮和最后 20 轮各取中位数 | 后段是前段的 `REQUEST_GROWTH_LIMIT` 倍以上 |
 | | `long_session.turn.*` | 同样两段，从发出消息到会话空闲 | 不报警 |
 | | `long_session.reopen.*` | 另建 1 轮和 200 轮的会话。重启服务 12 次，每次先打开一个预热会话，再像应用那样用 WebSocket 订阅依次打开三个会话（每次换一个先后顺序），等到第一页回合。每次重启里，400 轮和 200 轮会话各减去同一次打开 1 轮会话的耗时，取中位数，再除以多出的轮数，得到每轮的成本 | 400 轮的每轮成本是 200 轮的 `REOPEN_GROWTH_LIMIT` 倍以上 |
