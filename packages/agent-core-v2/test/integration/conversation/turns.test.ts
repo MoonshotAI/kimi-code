@@ -146,7 +146,11 @@ it('file mutation notes reach the model, match the saved tool result, and surviv
       toolMessages.set(event.message.toolCallId, event.message);
     }
     const endedResults = new Map(
-      coreEvents.flatMap((event) => event.type === 'tool.ended' ? [[event.toolCallId, event.result] as const] : []),
+      coreEvents.flatMap((event) => {
+        if (event.type !== 'tool.ended') return [];
+        const { output, isError, note, durationMs } = event.outcome;
+        return [[event.toolCallId, { output, isError, note, durationMs }] as const];
+      }),
     );
     const wireResults = new Map(
       (await saved('context.append_loop_event')).flatMap(({ event }) => {

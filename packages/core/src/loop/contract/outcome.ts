@@ -1,4 +1,4 @@
-import type { ToolMessage } from '#/llm/message';
+import type { ContentPart, ToolMessage } from '#/llm/message';
 
 export interface Cause {
   readonly by?: string;
@@ -109,6 +109,21 @@ export type ToolCallOutcome = ToolCallOutcomeStop & (
   | { readonly type: 'failed'; readonly message: ToolMessage; readonly error: unknown }
   | { readonly type: 'aborted'; readonly message: ToolMessage; readonly reason?: unknown }
   | { readonly type: 'blocked'; readonly message: ToolMessage; readonly cause: Cause }
+);
+
+interface RawToolOutcomeFields extends ToolCallOutcomeStop {
+  readonly output: string | readonly ContentPart[];
+  readonly isError?: boolean;
+  readonly note?: string;
+  readonly durationMs?: number;
+  readonly synthetic?: boolean;
+}
+
+export type RawToolOutcome = RawToolOutcomeFields & (
+  | { readonly type: 'succeeded' }
+  | { readonly type: 'failed'; readonly error: unknown }
+  | { readonly type: 'aborted'; readonly reason?: unknown }
+  | { readonly type: 'blocked'; readonly cause: Cause }
 );
 
 export type AsyncToolOutcome =

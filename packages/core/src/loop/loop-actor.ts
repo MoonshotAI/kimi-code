@@ -1,8 +1,9 @@
 import { createActor, type Actor, type ActorControl } from '#/actor/index';
-import type { Message, PromptOrigin, ToolDescription, UserMessage } from '#/llm/message';
+import type { Message, PromptOrigin, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
 import { createPolicyRegistry, type PolicyRegistry } from '#/llm/policy/registry';
+import { parseToolCallArguments } from '#/tool/args';
 import { isToolDetachAck } from '#/tool/tool-executor';
-import type { ToolExecutionResponse, ToolResult } from '#/tool/types';
+import type { ToolExecutionResponse, ToolExecutionSnapshot, ToolHandlerEvent, ToolResult } from '#/tool/types';
 import { onAbort } from '#/utils/abort';
 import type { WaitOpts } from '#/utils/wait';
 import type { CreateLoopOptions, Loop, LoopToolExecutor } from './create-loop';
@@ -47,11 +48,12 @@ import {
   abortedToolOutcome,
   blockedToolOutcome,
   completionMessage,
+  rawToolOutcome,
   resolveCompletionMessage,
   settledToolIsError,
-  toolEventResult,
   toolOutcomeMessage,
   type ToolCompletionFactory,
+  type ToolResultFields,
 } from './tool/outcome';
 import { createWaitForTasks, type WaitForTasks } from './tool/tasks';
 import {
@@ -100,6 +102,19 @@ function deferred<T>(): Deferred<T> {
 
 function isStepBoundaryPoint(point: HookPoint): boolean {
   return point === 'step.starting' || point === 'step.stopping' || point === 'step.continuing';
+}
+
+function toolReady(snapshot: ToolExecutionSnapshot<ToolResultFields>): boolean {
+  return snapshot.phase === 'execute' ||
+    snapshot.status === 'success' ||
+    snapshot.status === 'failed' ||
+    snapshot.status === 'aborted';
+}
+
+function fallbackToolArgs(toolCall: ToolCall): unknown {
+  if (toolCall.argumentsError !== undefined) return undefined;
+  const parsed = parseToolCallArguments(toolCall.arguments);
+  return parsed.parseFailed ? undefined : parsed.data;
 }
 
 function toolOutcomeOf(slot: LiveTool): ToolCallOutcome {
@@ -1472,7 +1487,7 @@ class LoopActor implements Loop {
     const { turnId, step } = unfinished;
     for (const toolCall of trailingCalls(this.durable.messages).unresolved) {
       const result = abortedToolOutcome(toolCall, CRASHED);
-      this.record({ type: 'tool.ended', turnId, step, toolCallId: toolCall.id, outcome: result, detached: false, result: toolEventResult(result) });
+      this.record({ type: 'tool.ended', turnId, step, toolCallId: toolCall.id, outcome: rawToolOutcome(result), detached: false });
       this.record({ type: 'message.appended', turnId, step, source: 'tool', message: result.message });
     }
     if (unfinished.stepUnfinished) this.record({ type: 'step.ended', turnId, step, outcome });
@@ -1619,8 +1634,8 @@ class LoopActor implements Loop {
         const blocked = batch.blocked!;
         const outcomes = batch.calls.map(({ toolCall }) => {
           const outcome = blockedToolOutcome(toolCall, blocked.cause, blocked.result);
-          this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall });
-          this.record({ type: 'tool.ended', turnId: batch.turnId, step: batch.step, toolCallId: toolCall.id, outcome, detached: false, result: toolEventResult(outcome) });
+          this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall, args: fallbackToolArgs(toolCall) });
+          this.record({ type: 'tool.ended', turnId: batch.turnId, step: batch.step, toolCallId: toolCall.id, outcome: rawToolOutcome(outcome), detached: false });
           return outcome;
         });
         const result = { outcomes };
@@ -1701,9 +1716,8 @@ class LoopActor implements Loop {
             turnId: slot.turnId,
             step: slot.step,
             toolCallId: call.toolCall.id,
-            outcome,
+            outcome: rawToolOutcome(outcome, slot.handler.snapshot()),
             detached: false,
-            result: toolEventResult(outcome, slot.handler.snapshot()),
           });
           this.tools.delete(slot.key);
           this.notifyTool(slot);
@@ -1722,9 +1736,9 @@ class LoopActor implements Loop {
     return this.transition(() => {
       // jscpd:ignore-start
       const outcomes = batch.calls.map(({ toolCall }) => {
-        this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall });
+        this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall, args: fallbackToolArgs(toolCall) });
         const outcome = abortedToolOutcome(toolCall, reason);
-        this.record({ type: 'tool.ended', turnId: batch.turnId, step: batch.step, toolCallId: toolCall.id, outcome, detached: false, result: toolEventResult(outcome) });
+        this.record({ type: 'tool.ended', turnId: batch.turnId, step: batch.step, toolCallId: toolCall.id, outcome: rawToolOutcome(outcome), detached: false });
         return outcome;
       });
       const result = { outcomes };
@@ -1737,9 +1751,9 @@ class LoopActor implements Loop {
   private settleUnstartedBatchCalls(batch: ActiveToolBatch, reason: unknown): void {
     for (const [index, call] of batch.calls.entries()) {
       if (batch.outcomes[index] !== undefined || this.tools.has(call.key)) continue;
-      this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall: call.toolCall });
+      this.record({ type: 'tool.started', turnId: batch.turnId, step: batch.step, toolCall: call.toolCall, args: fallbackToolArgs(call.toolCall) });
       const outcome = abortedToolOutcome(call.toolCall, reason);
-      this.record({ type: 'tool.ended', turnId: batch.turnId, step: batch.step, toolCallId: call.toolCall.id, outcome, detached: false, result: toolEventResult(outcome) });
+      this.record({ type: 'tool.ended', turnId: batch.turnId, step: batch.step, toolCallId: call.toolCall.id, outcome: rawToolOutcome(outcome), detached: false });
       batch.outcomes[index] = outcome;
     }
   }
@@ -1763,19 +1777,19 @@ class LoopActor implements Loop {
   }
 
   private executeTool(slot: LiveTool): void {
-    const prepared = this.actor.bind(() => this.announceTool(slot));
     const responded = this.actor.bind((_ctrl, response: ToolExecutionResponse) => this.respondToTool(slot, response));
     const failed = this.actor.bind((_ctrl, error: unknown) => this.failTool(slot, error));
     const completed = this.actor.bind((_ctrl, result: ToolResult) => this.completeTool(slot, result));
+    const observed = this.actor.bind((_ctrl, event: ToolHandlerEvent<ToolResultFields>) => {
+      if (event.type === 'output') {
+        this.emitToolDelta(slot, { offset: event.offset, text: event.text });
+        return;
+      }
+      if (toolReady(event.snapshot)) this.announceTool(slot);
+      this.emitToolDelta(slot);
+    });
     const unsubscribe = slot.handler.observe((event) => {
-      if (event.type !== 'change') return;
-      const snapshot = event.snapshot;
-      if (
-        snapshot.phase === 'execute' ||
-        snapshot.status === 'success' ||
-        snapshot.status === 'failed' ||
-        snapshot.status === 'aborted'
-      ) prepared();
+      observed(event);
     });
     void Promise.resolve(slot.handler).then((response) => {
       responded(response);
@@ -1789,18 +1803,38 @@ class LoopActor implements Loop {
     }, () => undefined);
   }
 
+  private emitToolDelta(slot: LiveTool, output?: { readonly offset: number; readonly text: string }): void {
+    if (slot.done || this.actor.closed) return;
+    const snapshot = slot.handler.snapshot();
+    if (!slot.announced && !toolReady(snapshot)) return;
+    this.announceTool(slot);
+    this.record({
+      type: 'tool.delta',
+      taskId: slot.handler.taskId,
+      turnId: slot.turnId,
+      step: slot.step,
+      toolCallId: slot.toolCall.id,
+      status: snapshot.status,
+      detached: slot.detached,
+      fields: snapshot.fields,
+      output,
+    });
+  }
+
   private announceTool(slot: LiveTool): void {
     if (slot.announced || slot.done) return;
     slot.announced = true;
-    const prepared = slot.handler.snapshot().prepared as ToolStartPrepared | undefined;
+    const snapshot = slot.handler.snapshot();
+    const prepared = snapshot.prepared as ToolStartPrepared | undefined;
     this.record({
       type: 'tool.started',
       taskId: slot.handler.taskId,
       turnId: slot.turnId,
       step: slot.step,
       toolCall: slot.toolCall,
-      args: slot.handler.snapshot().args,
+      args: snapshot.args ?? fallbackToolArgs(slot.toolCall),
       display: prepared?.display,
+      description: prepared?.description,
     });
   }
 
@@ -1830,9 +1864,8 @@ class LoopActor implements Loop {
       turnId: slot.turnId,
       step: slot.step,
       toolCallId: slot.toolCall.id,
-      outcome,
+      outcome: rawToolOutcome(outcome, slot.handler.snapshot(), { detachAck: slot.detached }),
       detached: slot.detached,
-      result: toolEventResult(outcome, slot.handler.snapshot()),
     });
     if (!slot.detached) {
       this.tools.delete(slot.key);

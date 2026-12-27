@@ -664,7 +664,7 @@ describe('subscribeLegacyTurnEvents', () => {
         toolCallId: 'call-1',
         outcome: {
           type: 'succeeded',
-          message: { role: 'tool', toolCallId: 'call-1', content: [{ type: 'text', text: 'ok' }] },
+          output: 'ok',
         },
         detached: false,
       });

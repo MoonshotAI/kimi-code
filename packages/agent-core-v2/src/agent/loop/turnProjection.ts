@@ -378,7 +378,14 @@ export class AgentTurnProjection {
         if (turn === undefined || step === undefined) return;
         step.pendingToolIds.delete(event.toolCallId);
         const toolCall = step.entry?.toolCalls.find((call) => call.id === event.toolCallId);
-        if (toolCall !== undefined) step.tools.push({ toolCall, outcome: event.outcome, result: event.result });
+        if (toolCall !== undefined) {
+          const { output, isError, note, durationMs, stopTurn, stopTurnReason } = event.outcome;
+          step.tools.push({
+            toolCall,
+            outcome: event.outcome,
+            result: { output, isError, note, durationMs, stopTurn, stopTurnReason },
+          });
+        }
         if (step.pendingToolIds.size > 0) return;
         if (turn.controller.signal.aborted) {
           turn.current = undefined;

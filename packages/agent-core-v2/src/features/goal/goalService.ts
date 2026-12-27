@@ -1214,7 +1214,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
     for (const tool of context.runtime.get(IAgentLoopService).stepTools()) {
       const output = typeof tool.result?.output === 'string'
         ? tool.result.output
-        : [...(tool.result?.output ?? tool.outcome.message.content)];
+        : [...(tool.result?.output ?? [])];
       const result: AgentToolResultData = {
         output,
         isError: tool.result?.isError ?? (tool.outcome.type === 'succeeded' ? undefined : true),

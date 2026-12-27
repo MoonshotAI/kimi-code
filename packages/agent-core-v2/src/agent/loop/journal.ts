@@ -456,16 +456,18 @@ export class LoopJournal implements IDisposable {
       }
       case 'tool.ended': {
         if (!this.toolCallUuids.has(event.toolCallId)) return;
-        const entry = event.outcome.message;
+        const { output, isError, note, durationMs, stopTurn, stopTurnReason } = event.outcome;
         this.writeLoopEvent({
           type: 'tool.result',
           parentUuid: this.toolCallUuids.get(event.toolCallId) ?? randomUUID(),
           toolCallId: event.toolCallId,
-          result: Object.fromEntries(Object.entries(event.result ?? {
-            output: entry.content,
-            isError: entry.attributes?.isError,
-            note: entry.attributes?.note,
-            durationMs: entry.attributes?.durationMs,
+          result: Object.fromEntries(Object.entries({
+            output,
+            isError,
+            note,
+            durationMs,
+            stopTurn,
+            stopTurnReason,
           }).filter(([, value]) => value !== undefined)) as Extract<LoopRecordedEvent, { type: 'tool.result' }>['result'],
         });
         return;

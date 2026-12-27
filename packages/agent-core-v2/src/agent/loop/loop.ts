@@ -22,7 +22,7 @@ import type {
 } from '#/agent/profile/profile';
 import { LoopErrors } from './errors';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
-import type { ToolCallOutcome } from '@moonshot-ai/core/loop/contract/outcome';
+import type { RawToolOutcome } from '@moonshot-ai/core/loop/contract/outcome';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import type { ContextCheckpoint } from '@moonshot-ai/core/loop/contract/emitted';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
@@ -97,7 +97,7 @@ export function isMaxStepsExceededError(error: unknown): boolean {
 
 export interface LoopStepTool {
   readonly toolCall: ToolCall;
-  readonly outcome: ToolCallOutcome;
+  readonly outcome: RawToolOutcome;
   readonly result?: {
     readonly output: string | readonly ContentPart[];
     readonly isError?: boolean;

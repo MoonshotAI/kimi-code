@@ -1,8 +1,9 @@
-import type { ContentPart, Message, PromptOrigin, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
+import type { Message, PromptOrigin, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
 import type { LlmRunEvent, LlmTiming } from '#/llm/response';
+import type { ToolExecutionStatus } from '#/tool/types';
 import type { HookPoint } from './hook';
 import type { MessageSource, RemindMessage, TurnTrigger } from './inbox';
-import type { AsyncToolOutcome, Cause, StepOutcome, ToolCallOutcome, TurnOutcome } from './outcome';
+import type { AsyncToolOutcome, Cause, RawToolOutcome, StepOutcome, TurnOutcome } from './outcome';
 
 export interface ToolStartDisplay {
   readonly kind: string;
@@ -10,21 +11,7 @@ export interface ToolStartDisplay {
 
 export interface ToolStartPrepared {
   readonly display?: ToolStartDisplay;
-}
-
-export interface ToolEventResult {
-  output: string | readonly ContentPart[];
-  isError?: boolean;
-  note?: string;
-  durationMs?: number;
-  stopTurn?: boolean;
-  stopTurnReason?: string;
-}
-
-export interface ToolUpdate {
-  key: string;
-  text: string;
-  percent?: number;
+  readonly description?: string;
 }
 
 export interface LlmMessageTiming {
@@ -42,17 +29,26 @@ export interface ContextCheckpoint {
 export type ScopedLlmRunEvent = LlmRunEvent & { readonly turnId: number; readonly step: number };
 
 export type ToolEvent =
-  | { type: 'tool.started'; taskId?: string; turnId: number; step: number; toolCall: ToolCall; args?: unknown; display?: ToolStartDisplay }
-  | { type: 'tool.delta'; turnId: number; step: number; toolCallId: string; update: ToolUpdate }
+  | { type: 'tool.started'; taskId?: string; turnId: number; step: number; toolCall: ToolCall; args?: unknown; display?: ToolStartDisplay; description?: string }
+  | {
+      type: 'tool.delta';
+      taskId?: string;
+      turnId: number;
+      step: number;
+      toolCallId: string;
+      status: ToolExecutionStatus;
+      detached: boolean;
+      fields: Readonly<Record<string, unknown>>;
+      output?: { offset: number; text: string };
+    }
   | {
       type: 'tool.ended';
       taskId?: string;
       turnId: number;
       step: number;
       toolCallId: string;
-      outcome: ToolCallOutcome;
+      outcome: RawToolOutcome;
       detached: boolean;
-      result?: ToolEventResult;
     }
   | {
       type: 'tool.async_ended';

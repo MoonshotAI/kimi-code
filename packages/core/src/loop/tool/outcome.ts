@@ -9,8 +9,7 @@ import {
 import { abortedToolOutput } from '#/utils/abort';
 import { errorText } from '#/llm/protocol/errors';
 import type { ToolDetachAck, ToolExecutionSnapshot, ToolResult } from '#/tool/types';
-import type { ToolEventResult } from '../contract/emitted';
-import type { AsyncToolOutcome, Cause, ToolCallOutcome } from '../contract/outcome';
+import type { AsyncToolOutcome, Cause, RawToolOutcome, ToolCallOutcome } from '../contract/outcome';
 
 export type ToolOutputContent = string | ContentPart[];
 
@@ -48,14 +47,19 @@ export function toolOutputContent(parts: readonly ContentPart[]): ToolOutputCont
     : [...parts];
 }
 
-export function toolEventResult(
+export function rawToolOutcome(
   outcome: ToolCallOutcome,
   snapshot?: ToolExecutionSnapshot<ToolResultFields>,
-): ToolEventResult {
+  options: { readonly detachAck?: boolean } = {},
+): RawToolOutcome {
   const settled = snapshot?.result;
   const toolMessage = outcome.message;
-  return {
-    output: settled === undefined ? toolMessage.content : toolOutputContent(settled.content),
+  const synthetic = options.detachAck !== true &&
+    settled !== undefined &&
+    snapshot?.timing.execute === null &&
+    hasSettledToolResult(settled);
+  const fields = {
+    output: toolOutputContent(settled === undefined ? toolMessage.content : settled.content),
     isError: outcome.type !== 'succeeded'
       ? true
       : settled === undefined ? undefined : settledToolIsError(snapshot),
@@ -63,7 +67,14 @@ export function toolEventResult(
     durationMs: toolMessage.attributes?.durationMs,
     stopTurn: outcome.stopTurn,
     stopTurnReason: outcome.stopTurnReason,
+    synthetic,
   };
+  switch (outcome.type) {
+    case 'succeeded': return { type: 'succeeded', ...fields };
+    case 'failed': return { type: 'failed', error: outcome.error, ...fields };
+    case 'aborted': return { type: 'aborted', reason: outcome.reason, ...fields };
+    case 'blocked': return { type: 'blocked', cause: outcome.cause, ...fields };
+  }
 }
 
 export function toolOutcomeMessage(
