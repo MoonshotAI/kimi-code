@@ -652,7 +652,7 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
     };
     emitWorker({ type: 'turn.started', turnId: 7, promptIds: [], trigger: 'normal' });
     emitWorker({ type: 'step.started', turnId: 7, step: 1, stepId: 'step-7' });
-    emitWorker({ type: 'turn.ended', turnId: 7, promptIds: [], outcome: { type: 'done' } });
+    emitWorker({ type: 'turn.ended', turnId: 7, outcome: { type: 'done' } });
     expect(revoked).toHaveBeenCalledWith(session.id, { agentId: 'worker', generation: workerContext.generation, turnId: 7 });
     worker.activity.running = false;
     expect((await call(worker.agent, 7, 'browser.get_downloads')).isError).toBe(true);
@@ -879,7 +879,7 @@ it('binds main browser calls to the live engine turn, including turn zero, and r
       emit({ type: 'turn.started', turnId, promptIds: [], trigger: 'normal' });
       emit({ type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` });
     };
-    const end = (turnId: number) => emit({ type: 'turn.ended', turnId, promptIds: [], outcome: { type: 'done' } });
+    const end = (turnId: number) => emit({ type: 'turn.ended', turnId, outcome: { type: 'done' } });
     const latest = () => vi.mocked(runBrowserAutomation).mock.calls.at(-1)!;
     start(0);
     await call(main, 0);

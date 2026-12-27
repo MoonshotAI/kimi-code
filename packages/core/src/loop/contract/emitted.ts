@@ -1,9 +1,11 @@
-import type { Message, PromptOrigin, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
+import type { Message, ToolCall, ToolDescription, UserMessage,
+} from '#/llm/message';
 import type { LlmRunEvent } from '#/llm/response';
 import type { ToolExecutionStatus } from '#/tool/types';
 import type { HookPoint } from './hook';
 import type { MessageSource, RemindMessage, TurnTrigger } from './inbox';
-import type { AsyncToolOutcome, Cause, LoopLlmSettlement, RawToolOutcome, StepOutcome, TurnOutcome } from './outcome';
+import type { AsyncToolOutcome, LoopLlmSettlement, RawToolOutcome, StepOutcome, TurnOutcome,
+} from './outcome';
 
 export interface ToolStartDisplay {
   readonly kind: string;
@@ -81,9 +83,7 @@ export type LoopEmitted =
       turnId: number;
       trigger: TurnTrigger;
       promptOnly?: true;
-      message?: UserMessage;
-      origin?: PromptOrigin;
-      promptId?: string;
+      startBlocked?: true;
       promptIds: readonly string[];
     }
   | {
@@ -91,9 +91,6 @@ export type LoopEmitted =
       turnId: number;
       step: number;
       trigger: TurnTrigger;
-      message?: UserMessage;
-      origin?: PromptOrigin;
-      promptId?: string;
       promptIds: readonly string[];
     }
   | {
@@ -103,16 +100,6 @@ export type LoopEmitted =
       source: MessageSource;
       promptId?: string;
       message: Message;
-      blocked?: never;
-    }
-  | {
-      type: 'message.appended';
-      turnId: number;
-      step?: number;
-      source: MessageSource;
-      promptId?: string;
-      message?: never;
-      blocked: Cause;
     }
   | { type: 'step.started'; turnId: number; step: number; stepId: string }
   | { type: 'llm.ended'; turnId: number; step: number; outcome: LoopLlmSettlement }
@@ -129,12 +116,7 @@ export type LoopEmitted =
       type: 'turn.ended';
       turnId: number;
       outcome: TurnOutcome;
-      promptId?: string;
-      promptIds: readonly string[];
-      origin?: PromptOrigin;
       durationMs?: number;
-      stopReason?: string;
-      requestId?: string;
       continuation?: TurnContinuation;
     }
   | ({ type: 'context.settled'; messages: Message[]; reason?: string } & ContextCheckpoint)

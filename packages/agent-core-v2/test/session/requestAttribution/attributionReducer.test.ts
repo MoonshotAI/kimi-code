@@ -86,7 +86,6 @@ describe('attributionReducer terminal and replay invariants', () => {
         type: 'turn.ended',
         turnId: 0,
         outcome: { type: 'blocked', at: 'step.starting', cause: { by: 'guard', reason: 'blocked' } },
-        promptIds: ['p0'],
       },
     ]);
     const summary = service.turnSummary('main', 0);
@@ -111,7 +110,7 @@ describe('attributionReducer terminal and replay invariants', () => {
         source: 'llm',
         message: { ...createAssistantMessage([{ type: 'text', text: 'partial' }]), attributes: { model: MODEL } },
       },
-      { type: 'turn.ended', turnId: 0, outcome: { type: 'aborted', reason: new Error('cancelled') }, promptIds: ['p0'] },
+      { type: 'turn.ended', turnId: 0, outcome: { type: 'aborted', reason: new Error('cancelled') } },
     ]);
     expect(withRequestId.turnSummary('main', 0)?.requestId).toBeUndefined();
     expect(withRequestId.turnSummary('main', 0)?.replyModel).toBeUndefined();
@@ -128,7 +127,7 @@ describe('attributionReducer terminal and replay invariants', () => {
         source: 'llm',
         message: { ...createAssistantMessage([{ type: 'text', text: 'partial' }]), attributes: { model: MODEL } },
       },
-      { type: 'turn.ended', turnId: 0, outcome: { type: 'aborted', reason: new Error('cancelled') }, promptIds: ['p0'] },
+      { type: 'turn.ended', turnId: 0, outcome: { type: 'aborted', reason: new Error('cancelled') } },
     ]);
     expect(withoutRequestId.turnSummary('main', 0)?.requestId).toBeUndefined();
     expect(withoutRequestId.turnSummary('main', 0)?.replyModel).toEqual(MODEL);
@@ -141,7 +140,7 @@ describe('attributionReducer terminal and replay invariants', () => {
       { type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: ['p0'] },
       { type: 'step.started', turnId: 0, step: 1, stepId: 's1' },
       { type: 'llm.ended', turnId: 0, step: 1, outcome: { type: 'done', usage: emptyUsage(), requestId: 'req-main' } },
-      { type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, promptIds: ['p0'] },
+      { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } },
     ]);
 
     for (const event of [

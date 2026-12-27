@@ -116,7 +116,7 @@ async function completeTurn(agent: IAgentScopeHandle): Promise<void> {
   attribution.observe(MAIN_AGENT_ID, llmEnded);
   const ended = new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 1, reason: 'completed', requestId: 'req-rating-1' });
   await dispatcher.dispatch(ended);
-  emit({ type: 'turn.ended', promptIds: ['p-rating-1'], turnId: 1, outcome: { type: 'done' } });
+  emit({ type: 'turn.ended', turnId: 1, outcome: { type: 'done' } });
   await setImmediate();
   now += 2000;
 }

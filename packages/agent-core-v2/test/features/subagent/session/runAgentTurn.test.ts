@@ -16,6 +16,7 @@ import type { Event2 } from '#/app/event/event2';
 import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
+import { IAgentPromptService } from '#/agent/prompt/promptService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
 import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
@@ -221,7 +222,7 @@ interface TaskFixture {
 function promptTurnStarted(turnId: number): AgentLoopEvent {
   return new AgentLoopEvent({
     agentId: 'agent-child',
-    event: { type: 'turn.started', turnId, trigger: 'normal', promptId: 'p', promptIds: ['p'] },
+    event: { type: 'turn.started', turnId, trigger: 'normal', promptIds: ['p'] },
   });
 }
 
@@ -239,7 +240,7 @@ function turnEnded(
 ): AgentLoopEvent {
   return new AgentLoopEvent({
     agentId: 'agent-child',
-    event: { type: 'turn.ended', promptIds: [], turnId, outcome, continuation },
+    event: { type: 'turn.ended', turnId, outcome, continuation },
   });
 }
 
@@ -993,7 +994,7 @@ describe('runAgentTurn engine lifecycle', () => {
       const turnOrigins: string[] = [];
       const subscription = child.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
         if (envelope.event.type !== 'turn.started') return;
-        const origin = envelope.event.message?.attributes?.origin;
+        const origin = child.accessor.get(IAgentPromptService).turnView(envelope.event.turnId)?.origin;
         turnOrigins.push(origin?.kind ?? 'unknown');
       });
       try {

@@ -646,7 +646,7 @@ function turnCarriesPrompt(
   event: Extract<LoopEmitted, { type: 'turn.started' | 'turn.resumed' | 'turn.ended' }>,
   promptId: string,
 ): boolean {
-  return event.promptId === promptId || event.promptIds.includes(promptId);
+  return event.type !== 'turn.ended' && event.promptIds.includes(promptId);
 }
 
 function legacyEndStatus(outcome: Extract<LoopEmitted, { type: 'turn.ended' }>['outcome']): PromptStatus {
@@ -1008,7 +1008,6 @@ export function watchPromptSettlements(events: IEventBus): {
   const onCoreEvent = (event: LoopEmitted): void => {
     if (event.type === 'turn.started' || event.type === 'turn.resumed') {
       for (const id of event.promptIds) turnOf.set(id, event.turnId);
-      if (event.promptId !== undefined) turnOf.set(event.promptId, event.turnId);
       return;
     }
     if (event.type === 'message.appended') {
@@ -1017,7 +1016,9 @@ export function watchPromptSettlements(events: IEventBus): {
     }
     if (event.type === 'turn.ended') {
       endedTurnIds.add(event.turnId);
-      for (const id of event.promptIds) settledIds.add(id);
+      for (const [id, turnId] of turnOf) {
+        if (turnId === event.turnId) settledIds.add(id);
+      }
       release();
       return;
     }

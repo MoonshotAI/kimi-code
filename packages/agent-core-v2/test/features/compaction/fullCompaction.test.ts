@@ -2128,7 +2128,7 @@ describe('FullCompaction', () => {
   const testkitTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(permissionModeServices('yolo')));
 
   testkitTest(
-    'resets turn-scoped state at core step.started and clears activeTurnId at core turn.ended',
+    'resets turn-scoped state before step.starting and clears activeTurnId at core turn.ended',
     async ({ agent: ctx, model }) => {
       ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
@@ -2180,11 +2180,41 @@ describe('FullCompaction', () => {
 
       expect(observations).toEqual([
         { point: 'core.turn.started', floor: floorAfterFirstTurn, activeTurnId: undefined },
-        { point: 'core.step.started', floor: null, activeTurnId: undefined },
         { point: 'step.starting', floor: null, activeTurnId: 1 },
+        { point: 'core.step.started', floor: null, activeTurnId: 1 },
         { point: 'core.turn.ended', floor: null, activeTurnId: undefined },
       ]);
       await ctx.expectResumeMatches();
+    },
+  );
+
+  testkitTest(
+    'keeps step.starting compaction counters when a continue turn later emits step.started',
+    async ({ agent: ctx, model }) => {
+      ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+      ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
+      model.script(say('First answer.'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'First turn' }] });
+      await ctx.untilTurnEnd();
+      ctx.appendExchange(3, 'bulky user three', 'bulky assistant three', 950_000);
+      model.lane('compaction').script(say('Continued compacted summary.'));
+      model.script(say('Continued answer.'));
+      let countAtStepStarted: number | undefined;
+      const sub = ctx.get(IEventBus).subscribe(AgentLoopEvent, ({ event }) => {
+        if (event.type === 'step.started' && event.turnId === 1) {
+          countAtStepStarted = ctx.get(IAgentStateService).get(fullCompactionCompactionCountInTurnKey);
+        }
+      });
+      try {
+        const continued = ctx.untilTurnEnd();
+        ctx.get(IAgentLoopService).continueTurn();
+        await continued;
+      } finally {
+        sub.dispose();
+      }
+      expect(model.lane('compaction').requests()).toHaveLength(1);
+      expect(countAtStepStarted).toBe(1);
+      expect(ctx.get(IAgentStateService).get(fullCompactionCompactionCountInTurnKey)).toBe(1);
     },
   );
 
@@ -2204,22 +2234,22 @@ describe('FullCompaction', () => {
 
       emit({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
       emit({
-        type: 'turn.ended', promptIds: [],
+        type: 'turn.ended',
         turnId: 0,
         outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
       });
-      emit({ type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'aborted' } });
+      emit({ type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } });
 
       expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBe(123);
       expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(1);
       expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
 
-      emit({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', promptOnly: true, message: { role: 'user', content: [{ type: 'text', text: 'note' }] } });
+      emit({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', promptOnly: true });
       expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBeNull();
       expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(0);
       expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
 
-      emit({ type: 'turn.ended', promptIds: [], turnId: 2, outcome: { type: 'done' } });
+      emit({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' } });
       expect(states.get(fullCompactionActiveTurnIdKey)).toBeUndefined();
     },
   );
@@ -2875,9 +2905,7 @@ describe('FullCompaction', () => {
     expect(eventIndex(events, 'compaction.blocked')).toBeLessThan(
       eventIndex(events, 'full_compaction.complete'),
     );
-    expect(stepStartedIndex).toBeLessThan(
-      eventIndex(events, 'full_compaction.begin'),
-    );
+    expect(eventIndex(events, 'full_compaction.complete')).toBeLessThan(stepStartedIndex);
     expect(eventIndex(events, 'full_compaction.complete')).toBeLessThan(
       eventIndex(events, 'turn.ended'),
     );

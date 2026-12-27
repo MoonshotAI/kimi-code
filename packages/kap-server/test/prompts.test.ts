@@ -26,6 +26,7 @@ import {
   closeSessionById,
   getLiveSessionById,
   resumeSessionById,
+  IAgentPromptService,
 } from '@moonshot-ai/agent-core-v2';
 import {
   environmentBindingKey,
@@ -684,6 +685,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const bus = main.accessor.get(IEventBus);
     const subscription = subscribeLegacyTurnEvents(bus, {
       agentId: 'main',
+      turnView: (turnId) => main.accessor.get(IAgentPromptService).turnView(turnId),
       onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event); },
     });
     const promptSub = bus.subscribe((event) => {
@@ -720,6 +722,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const bus = main.accessor.get(IEventBus);
     const subscription = subscribeLegacyTurnEvents(bus, {
       agentId: 'main',
+      turnView: (turnId) => main.accessor.get(IAgentPromptService).turnView(turnId),
       onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event); },
     });
     const promptSub = bus.subscribe((event) => {
@@ -1435,10 +1438,9 @@ describe('server-v2 /api/v1 prompts', () => {
       },
     };
     const core = (event: LoopEmitted) => new AgentLoopEvent({ agentId: 'main', event });
-    const turnEnded = (turnId: number, promptIds: string[]): LoopEmitted => ({
+    const turnEnded = (turnId: number, _promptIds: string[]): LoopEmitted => ({
       type: 'turn.ended',
       turnId,
-      promptIds,
       outcome: { type: 'done' },
     });
 
@@ -1446,17 +1448,17 @@ describe('server-v2 /api/v1 prompts', () => {
     const tracker = watchPromptSettlements(events as never);
     tracker.settle('msg_1', discard);
     handlers[0]!(core(turnEnded(0, ['msg_other'])));
-    handlers[0]!(core({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'msg_1', promptIds: ['msg_1'] }));
+    handlers[0]!(core({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: ['msg_1'] }));
     expect(discard).not.toHaveBeenCalled();
     handlers[0]!(core(turnEnded(1, ['msg_1'])));
     expect(discard).toHaveBeenCalledTimes(1);
 
     const blockedDiscard = vi.fn();
     const blockedTracker = watchPromptSettlements(events as never);
+    handlers[1]!(core({ type: 'turn.started', turnId: 2, trigger: 'normal', promptIds: ['msg_blocked'], startBlocked: true }));
     handlers[1]!(core({
       type: 'turn.ended',
       turnId: 2,
-      promptIds: ['msg_blocked'],
       outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
     }));
     blockedTracker.settle('msg_blocked', blockedDiscard);
@@ -1469,6 +1471,7 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(steered).not.toHaveBeenCalled();
     handlers[2]!(core(turnEnded(3, ['msg_other'])));
     expect(steered).not.toHaveBeenCalled();
+    handlers[2]!(core({ type: 'turn.started', turnId: 4, trigger: 'normal', promptIds: ['msg_parent'] }));
     handlers[2]!(core(turnEnded(4, ['msg_parent'])));
     expect(steered).toHaveBeenCalledTimes(1);
 

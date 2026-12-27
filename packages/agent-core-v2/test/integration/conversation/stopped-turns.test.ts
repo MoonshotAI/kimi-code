@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { abortError } from '#/_base/utils/abort';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentLoopService, IEventBus, interactions, ISessionRequestAttributionService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { IAgentLoopService, IEventBus, IEventDispatcher, interactions, ISessionRequestAttributionService, ITelemetryService, subscribeLegacyTurnEvents, type ProjectedTurnEvent, IAgentPromptService } from '#/index';
+import { TurnEnded } from '#/agent/loop/turnOps';
 
 import {
   createCommandRunner,
@@ -37,6 +38,7 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
   shown = [];
   subscribeLegacyTurnEvents(session.get(IEventBus), {
     agentId: 'main',
+    turnView: (turnId) => session.get(IAgentPromptService).turnView(turnId),
     isTurnEnding: () => loop().snapshot().turn?.ending === true,
     snapshot: () => loop().snapshot(),
     turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),
@@ -552,6 +554,48 @@ it('targeted cancel of a swept-in notify during turn.starting withdraws it witho
   } finally {
     gate.dispose();
     release.resolve();
+    hook.dispose();
+  }
+});
+
+it('aborts a turn held in message.appending without writing ghost 1.x turn records or settling TurnEnded', async () => {
+  await open();
+  const gate = deferred();
+  const entered = deferred();
+  const hook = loop().addLoopHook({
+    id: 'test-hold-message-appending',
+    point: 'message.appending',
+    hook: async () => {
+      entered.resolve();
+      await gate.promise;
+      return undefined;
+    },
+  });
+  try {
+    const endedDispatches: unknown[] = [];
+    const sub = session.get(IEventDispatcher).onDidDispatch(TurnEnded, (event) => endedDispatches.push(event));
+    const track2 = vi.spyOn(session.get(ITelemetryService), 'track2');
+
+    await session.rpc.prompt({ input: [{ type: 'text', text: 'held-before-append' }], promptId: 'p-esc' });
+    await entered.promise;
+    expect(loop().snapshot().state).toBe('running');
+    loop().cancel();
+    gate.resolve();
+    await loop().settled();
+    sub.dispose();
+
+    const records = (await session.persistedWireRecords()).filter((r) => r.type === 'turn.prompt' || r.type === 'turn.ended');
+    expect(records).toEqual([]);
+    expect(endedDispatches).toEqual([]);
+    expect(events('turn.prompt')).toEqual([]);
+    expect(track2.mock.calls.filter(([name]) => name === 'turn_started' || name === 'turn_ended')).toEqual([]);
+
+    await ask('after-esc', say('Recovered.'));
+    const after = await session.persistedWireRecords();
+    expect(after.filter((r) => r.type === 'turn.prompt' && r['promptId'] === 'after-esc')).toHaveLength(1);
+    expect(events('turn.ended').at(-1)).toMatchObject({ reason: 'completed' });
+  } finally {
+    gate.resolve();
     hook.dispose();
   }
 });

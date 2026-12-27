@@ -22,7 +22,7 @@ import {
 import { join } from 'pathe';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { HostFileSystem, IAgentLoopService, ISessionRequestAttributionService, IBootstrapService, IEventBus, InMemorySkillCatalog, IPluginService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { HostFileSystem, IAgentLoopService, ISessionRequestAttributionService, IBootstrapService, IEventBus, InMemorySkillCatalog, IPluginService, subscribeLegacyTurnEvents, type ProjectedTurnEvent, IAgentPromptService } from '#/index';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -86,6 +86,7 @@ class Client {
   constructor() {
     subscribeLegacyTurnEvents(session.get(IEventBus), {
       agentId: 'main',
+      turnView: (turnId) => session.get(IAgentPromptService).turnView(turnId),
       isTurnEnding: () => loop().snapshot().turn?.ending === true,
       snapshot: () => loop().snapshot(),
       turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),
@@ -437,7 +438,7 @@ it('clients learn which message each turn answers and what the user wrote', asyn
     [3, 'turn.step.started', 1],
     [3, 'turn.ended', 'completed', undefined],
     [4, 'turn.prompt', 'continue', undefined, user, []],
-    [4, 'turn.started', taskId, task, notice],
+    [4, 'turn.started', undefined, user, undefined],
     [4, 'turn.step.started', 1],
     [4, 'turn.ended', 'completed', undefined],
     [5, 'turn.prompt', 'normal', 'cut short', user, [text('cut short')]],

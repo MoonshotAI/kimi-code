@@ -16,6 +16,7 @@ import {
   PromptService,
   onTurnStarted,
   turnStartFromView,
+  type TurnGateView,
   type TurnStart,
 } from '#/agent/prompt/promptService';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -83,7 +84,8 @@ describe('PromptService turn lifecycle', () => {
     const bus = ix.createInstance(AgentEventBusView);
     ix.stub(IEventBus, bus);
     registerTestEventDispatcher(ix);
-    ix.stub(IAgentLoopService, { snapshot: () => ({ queue: [] }) } as unknown as IAgentLoopService);
+    const history: UserMessage[] = [];
+    ix.stub(IAgentLoopService, { snapshot: () => ({ queue: [] }), messages: () => history } as unknown as IAgentLoopService);
     const prompts = ix.createInstance(PromptService);
     const starts: TurnStart[] = [];
     const subscription = onTurnStarted(bus, prompts, (view) => {
@@ -93,10 +95,10 @@ describe('PromptService turn lifecycle', () => {
       prompts.observe(event);
       bus.publish(new AgentLoopEvent({ agentId: 'main', event }), agent);
     };
-    return { ix, bus, agent, prompts, starts, subscription, emit };
+    return { ix, bus, agent, history, prompts, starts, subscription, emit };
   }
 
-  it('starts a normal turn on the first step.started after message.appended(normal), deduplicates later steps, and resolves origin from attributes', () => {
+  it('starts a normal turn on message.appended(normal), deduplicates later steps, and resolves origin from attributes', () => {
     const { ix, starts, emit } = setup();
     try {
       const message = createUserMessage([
@@ -107,41 +109,65 @@ describe('PromptService turn lifecycle', () => {
       emit({ type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: ['p1'] });
       expect(starts).toEqual([]);
       emit({ type: 'message.appended', turnId: 0, source: 'normal', promptId: 'p1', message });
-      expect(starts).toEqual([]);
       emit({ type: 'step.started', turnId: 0, step: 1, stepId: 's1' });
       emit({ type: 'step.started', turnId: 0, step: 2, stepId: 's2' });
-      emit({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, promptIds: ['p1'] });
+      emit({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
       expect(starts).toEqual([{ turnId: 0, promptId: 'p1', origin: { kind: 'user' }, prompt: 'Do the work' }]);
     } finally {
       ix.dispose();
     }
   });
 
+  it('derives completed TurnResult.stopReason from step.ended done causes', () => {
+    const { ix, prompts, emit } = setup();
+    try {
+      const entry = createUserMessage('do it', { promptId: 'p-stop' });
+      emit({ type: 'prompt.submitted', message: entry });
+      emit({ type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: ['p-stop'] });
+      emit({ type: 'message.appended', turnId: 0, source: 'normal', promptId: 'p-stop', message: entry });
+      emit({ type: 'step.started', turnId: 0, step: 1, stepId: 's1' });
+      emit({
+        type: 'step.ended',
+        turnId: 0,
+        step: 1,
+        outcome: { type: 'done', cause: { by: 'tool', reason: 'stop_turn', message: 'subagent finished early' } },
+      });
+      emit({ type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
+      prompts.settleEndedTurn(0);
+      expect(prompts.completion('p-stop')?.result).toMatchObject({
+        type: 'completed',
+        stopReason: 'subagent finished early',
+      });
+    } finally {
+      ix.dispose();
+    }
+  });
+
   it('starts promptOnly and resumed turns immediately and never fires for gate-blocked turns', () => {
-    const { ix, starts, prompts, emit } = setup();
+    const { ix, history, starts, prompts, emit } = setup();
     try {
       const note = createUserMessage([{ type: 'text', text: 'background done' }], {
         promptId: 'n1',
         origin: { kind: 'task', taskId: 't1', status: 'completed' } as PromptOrigin,
       });
       emit({ type: 'prompt.notified', message: note });
-      emit({ type: 'turn.started', turnId: 0, trigger: 'notify', promptOnly: true, promptIds: ['n1'], message: note });
+      emit({ type: 'turn.started', turnId: 0, trigger: 'notify', promptOnly: true, promptIds: ['n1'] });
       emit({ type: 'message.appended', turnId: 0, source: 'notify', promptId: 'n1', message: note });
-      emit({ type: 'turn.ended', turnId: 0, outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } }, promptIds: ['n1'] });
+      emit({ type: 'turn.ended', turnId: 0, outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } } });
 
       emit({ type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: ['blocked-p'] });
       emit({
         type: 'turn.ended',
         turnId: 1,
         outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'denied' } },
-        promptIds: ['blocked-p'],
       });
       expect(prompts.turnView(1)).toMatchObject({ gatePassed: false, startBlocked: true, ended: true });
 
       const resumed = createUserMessage('resumed prompt', { promptId: 'r1', origin: { kind: 'system_trigger', name: 'stop_hook' } as PromptOrigin });
-      emit({ type: 'turn.resumed', turnId: 2, step: 2, trigger: 'normal', promptIds: ['r1'], message: resumed, promptId: 'r1', origin: resumed.attributes?.origin });
+      history.push(resumed);
+      emit({ type: 'turn.resumed', turnId: 2, step: 2, trigger: 'normal', promptIds: [] });
       emit({ type: 'step.started', turnId: 2, step: 2, stepId: 's2' });
-      emit({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' }, promptIds: [] });
+      emit({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' } });
 
       expect(starts).toEqual([
         { turnId: 0, promptId: 'n1', origin: { kind: 'task', taskId: 't1', status: 'completed' }, prompt: 'background done' },
@@ -160,7 +186,7 @@ describe('PromptService turn lifecycle', () => {
 
       emit({ type: 'turn.started', turnId: 3, trigger: 'continue', promptIds: [] });
       emit({ type: 'step.started', turnId: 3, step: 1, stepId: 's1' });
-      emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' }, promptIds: [] });
+      emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
 
       const reused = createUserMessage('reused id', { promptId: 'p-reuse' });
       emit({ type: 'prompt.submitted', message: reused });
@@ -198,18 +224,42 @@ describe('subscribeLegacyTurnEvents', () => {
     const agent = stubAgentContext('main');
     bus.activateAgent(agent);
     const events: ProjectedTurnEvent[] = [];
+    let lastEmittedUserMessage: UserMessage | undefined;
+    const views = new Map<number, TurnGateView>();
     const subscription = subscribeLegacyTurnEvents(bus, {
       agentId: 'main',
+      turnView: (turnId) => options.turnView?.(turnId) ?? views.get(turnId),
       ...options,
       onEvent: (event) => events.push(event),
     });
     const emit = (event: LoopEmitted, time = 100): void => {
+      if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+        const message = event.trigger === 'continue' ? undefined : event.type === 'turn.resumed' ? fallbackResumedMessage : lastEmittedUserMessage;
+        views.set(event.turnId, {
+          turnId: event.turnId,
+          trigger: event.trigger,
+          promptIds: event.promptIds,
+          ...(event.promptIds[0] === undefined ? {} : { promptId: event.promptIds[0] }),
+          ...(message === undefined ? {} : { message, origin: message.attributes?.origin as PromptOrigin | undefined }),
+          promptOnly: event.type === 'turn.started' && event.promptOnly === true,
+          resumed: event.type === 'turn.resumed',
+          gatePassed: event.type === 'turn.resumed' || (event.type === 'turn.started' && event.startBlocked !== true),
+          startBlocked: event.type === 'turn.started' && event.startBlocked === true,
+          ended: false,
+          steeredPromptIds: new Set(),
+        });
+      }
+      if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify') && event.message.role === 'user') {
+        lastEmittedUserMessage = event.message;
+      }
       bus.publish(new AgentLoopEvent({ agentId: 'main', event }, time), agent);
     };
+    let fallbackResumedMessage: UserMessage | undefined;
     return {
       bus,
       events,
       emit,
+      setResumedMessage: (message: UserMessage) => { fallbackResumedMessage = message; },
       dispose: () => {
         subscription.dispose();
         bus.dispose();
@@ -230,16 +280,19 @@ describe('subscribeLegacyTurnEvents', () => {
     };
     const projector = setupProjector();
     try {
-      projector.emit({ type: 'turn.resumed', trigger: 'normal', promptIds: ['fallback-id'], turnId: 4, step: 2, message: fallback });
+      projector.setResumedMessage(fallback);
+      projector.emit({ type: 'turn.resumed', trigger: 'normal', promptIds: [], turnId: 4, step: 2 });
       projector.emit({ type: 'step.started', turnId: 4, step: 2, stepId: 's4-2' });
-      projector.emit({ type: 'turn.ended', promptIds: [], turnId: 4, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.ended', turnId: 4, outcome: { type: 'done' } });
 
-      projector.emit({ type: 'turn.started', promptIds: [], turnId: 5, trigger: 'normal', promptOnly: true, message: queued });
-      projector.emit({ type: 'turn.ended', promptIds: [], turnId: 5, outcome: { type: 'done' } });
+      projector.emit({ type: 'message.appended', turnId: 5, source: 'normal', promptId: 'queued-id', message: queued });
+      projector.emit({ type: 'turn.started', promptIds: ['queued-id'], turnId: 5, trigger: 'normal', promptOnly: true });
+      projector.emit({ type: 'message.appended', turnId: 5, source: 'notify', promptId: 'queued-id', message: queued });
+      projector.emit({ type: 'turn.ended', turnId: 5, outcome: { type: 'done' } });
 
-      projector.emit({ type: 'turn.started', promptIds: ['fallback-id'], turnId: 6, trigger: 'continue', message: fallback });
+      projector.emit({ type: 'turn.started', promptIds: [], turnId: 6, trigger: 'continue' });
       projector.emit({ type: 'step.started', turnId: 6, step: 1, stepId: 's6-1' });
-      projector.emit({ type: 'turn.ended', promptIds: [], turnId: 6, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.ended', turnId: 6, outcome: { type: 'done' } });
     } finally {
       projector.dispose();
     }
@@ -290,9 +343,10 @@ describe('subscribeLegacyTurnEvents', () => {
     expect(projector.events[7]).toMatchObject({
       type: 'turn.started',
       turnId: 6,
-      promptId: 'fallback-id',
-      prompt: 'earlier prompt',
+      origin: { kind: 'user' },
     });
+    expect(projector.events[7]).not.toHaveProperty('promptId');
+    expect(projector.events[7]).not.toHaveProperty('prompt');
   });
 
   it('seeds a mid-turn streaming subscription so deltas and later steps flow without turn.prompt or turn.started', () => {
@@ -343,7 +397,7 @@ describe('subscribeLegacyTurnEvents', () => {
         block: 0,
         part: { type: 'text', text: 'done' },
       });
-      projector.emit({ type: 'turn.ended', promptIds: [], turnId: 9, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.ended', turnId: 9, outcome: { type: 'done' } });
     } finally {
       projector.dispose();
     }
@@ -397,7 +451,7 @@ describe('subscribeLegacyTurnEvents', () => {
         block: 0,
         part: { type: 'text', text: 'recovered' },
       });
-      projector.emit({ type: 'turn.ended', promptIds: [], turnId: 3, outcome: { type: 'done' } });
+      projector.emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
     } finally {
       projector.dispose();
     }
@@ -475,21 +529,20 @@ describe('subscribeLegacyTurnEvents', () => {
   it('preserves core durationMs and stopReason on a promptOnly fallback turn.ended', () => {
     const projector = setupProjector();
     try {
+      const note = createUserMessage('background done', { promptId: 'np1' });
+      projector.emit({ type: 'message.appended', turnId: 0, source: 'notify', promptId: 'np1', message: note });
       projector.emit({
         type: 'turn.started',
         promptIds: ['np1'],
         turnId: 0,
         trigger: 'notify',
         promptOnly: true,
-        message: createUserMessage('background done', { promptId: 'np1' }),
       });
       projector.emit({
         type: 'turn.ended',
-        promptIds: ['np1'],
         turnId: 0,
         outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } },
         durationMs: 0,
-        stopReason: 'prompt_only',
         continuation: 'none',
       });
     } finally {

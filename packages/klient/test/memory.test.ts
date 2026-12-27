@@ -5,8 +5,11 @@ import {
   IAgentLifecycleService,
   IEventBus,
   IProjectService,
+  resumeSessionById,
 } from '@moonshot-ai/agent-core-v2';
+import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
+import { IAgentPromptService } from '@moonshot-ai/agent-core-v2/agent/prompt/promptService';
 import { TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
@@ -37,6 +40,52 @@ defineKlientConformance('memory', async () => {
 });
 
 describe('memory dispatcher specifics', () => {
+  it('projects turn.resumed origin/promptId and start-blocked promptIds from PromptService turn views', async () => {
+    const { homeDir, app } = await makeEngine();
+    const dispatcher = createMemoryDispatcher(app);
+    const created = await dispatcher.call({}, 'sessionManager', 'create', [{ workDir: process.cwd() }]) as { id: string };
+    const sessionId = created.id;
+    await resumeSessionById(app.accessor, sessionId);
+    const events: Array<Record<string, unknown>> = [];
+    const sub = dispatcher.listen({ sessionId, agentId: 'main' }, { kind: 'stream', name: 'events' }, (event) => {
+      events.push(event as Record<string, unknown>);
+    });
+    try {
+      await vi.waitFor(() => {
+        const live = getLiveSessionById(app.accessor, sessionId);
+        expect(live?.accessor.get(IAgentLifecycleService).handleOf('main')).toBeDefined();
+      });
+      const main = getLiveSessionById(app.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf('main')!;
+      const prompts = main.accessor.get(IAgentPromptService);
+      const bus = main.accessor.get(IEventBus);
+      const emit = (event: ConstructorParameters<typeof AgentLoopEvent>[0]['event']) => {
+        prompts.observe(event);
+        bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
+      };
+      const resumed = {
+        role: 'user' as const,
+        content: [{ type: 'text' as const, text: 'resume me' }],
+        attributes: { promptId: 'p-resume', origin: { kind: 'system_trigger', name: 'stop_hook' } },
+      };
+      prompts.admit(resumed, false);
+      emit({ type: 'turn.resumed', turnId: 3, step: 2, trigger: 'normal', promptIds: ['p-resume'] });
+      emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
+      emit({ type: 'turn.started', turnId: 4, trigger: 'normal', promptIds: ['p-block'], startBlocked: true });
+      emit({
+        type: 'turn.ended',
+        turnId: 4,
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'no' } },
+      });
+      const started = events.find((event) => event['type'] === 'turn.started' && event['turnId'] === 3);
+      expect(started).toMatchObject({ promptId: 'p-resume', prompt: 'resume me', origin: { kind: 'system_trigger', name: 'stop_hook' } });
+      const blocked = events.find((event) => event['type'] === 'turn.ended' && event['turnId'] === 4);
+      expect(blocked).toMatchObject({ reason: 'blocked', promptIds: ['p-block'] });
+    } finally {
+      sub.dispose();
+      app.dispose();
+      await removeDirectory(homeDir);
+    }
+  });
   it('rejects unknown services and methods with RPCError(40001)', async () => {
     const { homeDir, app } = await makeEngine();
     const dispatcher = createMemoryDispatcher(app);

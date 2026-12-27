@@ -3,7 +3,7 @@ import { disconnect, held, httpError, say, streamError, withUsage, type Step } f
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { ILogger, LogPayload } from '#/_base/log/log';
-import { IAgentLoopService, IConfigService, IEventBus, ISessionRequestAttributionService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { IAgentLoopService, IConfigService, IEventBus, ISessionRequestAttributionService, subscribeLegacyTurnEvents, type ProjectedTurnEvent, IAgentPromptService } from '#/index';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { configServices, logServices, openTestAgent, telemetryServices, useTestkitModel, type TestAgentContext, type TestAgentInput } from '../../harness';
@@ -43,6 +43,7 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
   await session.restorePersisted();
   subscribeLegacyTurnEvents(session.get(IEventBus), {
     agentId: 'main',
+    turnView: (turnId) => session.get(IAgentPromptService).turnView(turnId),
     turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),
     onEvent: (event) => {
       told.push(event);

@@ -14,6 +14,8 @@ import {
   MAIN_AGENT_ID,
   makeAgentScopeContext,
   type ISessionScopeHandle,
+  IAgentPromptService,
+  PromptService,
 } from '@moonshot-ai/agent-core-v2';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
@@ -416,6 +418,12 @@ describe('SessionEventWiring status snapshot fold', () => {
 
   it('projects AgentLoopEvent turn lifecycle, retries, and stream deltas without leaking core.loop.event', () => {
     const sub = new FakeAgentHandle('agent-1');
+    const prompts = new PromptService(
+      { dispatch: async () => {} } as never,
+      makeAgentScopeContext({ agentId: 'agent-1', agentScope: 'agents/agent-1' }),
+      { invokeFunction: () => { throw new Error('no loop in fixture'); } } as never,
+    );
+    sub.set(IAgentPromptService, prompts);
     sub.set(ISessionRequestAttributionService, {
       turnSummary: () => ({
         requestId: 'req-1',
@@ -426,6 +434,7 @@ describe('SessionEventWiring status snapshot fold', () => {
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
     const emitCore = (event: Record<string, unknown>, time = 100): void => {
+      prompts.observe(event as never);
       sub.bus.emit({
         type: 'agent.loop.event',
         agentId: 'agent-1',
@@ -435,16 +444,16 @@ describe('SessionEventWiring status snapshot fold', () => {
     };
     try {
       emitCore({
-        type: 'turn.started', promptId: 'blocked-prompt', promptIds: ['blocked-prompt'],
+        type: 'turn.started',
         turnId: 5,
         trigger: 'normal',
-        origin: { kind: 'user' },
-        outcome: undefined,
+        startBlocked: true,
+        promptIds: ['blocked-prompt'],
       });
       emitCore({
-        type: 'turn.ended', promptIds: ['blocked-prompt'],
+        type: 'turn.ended',
         turnId: 5,
-        outcome: { type: 'blocked', at: 'turn.starting', cause: { reason: 'blocked', message: 'Policy gate' } },
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'Policy gate' } },
         durationMs: 0,
         continuation: 'none',
       });
@@ -462,9 +471,17 @@ describe('SessionEventWiring status snapshot fold', () => {
       events.length = 0;
 
       emitCore({
-        type: 'turn.started', promptIds: [],
+        type: 'turn.started',
+        promptIds: ['prompt-1'],
         turnId: 1,
         trigger: 'normal',
+      });
+      expect(events).toEqual([]);
+      emitCore({
+        type: 'message.appended',
+        turnId: 1,
+        source: 'normal',
+        promptId: 'prompt-1',
         message: {
           role: 'user',
           content: [
@@ -477,8 +494,7 @@ describe('SessionEventWiring status snapshot fold', () => {
           ],
           attributes: { promptId: 'prompt-1', origin: { kind: 'user' } },
         },
-      });
-      expect(events).toEqual([]);
+      }, 101);
       emitCore({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-uuid-1' }, 101);
       emitCore({
         type: 'llm.delta.part',
@@ -519,11 +535,10 @@ describe('SessionEventWiring status snapshot fold', () => {
       }, 106);
       emitCore({ type: 'llm.requested', turnId: 1, step: 1 }, 107);
       emitCore({
-        type: 'turn.ended', promptIds: [],
+        type: 'turn.ended',
         turnId: 1,
         outcome: { type: 'done' },
         durationMs: 42,
-        requestId: 'req-1',
         continuation: 'none',
       }, 108);
     } finally {

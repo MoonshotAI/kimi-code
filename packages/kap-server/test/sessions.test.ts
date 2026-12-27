@@ -49,6 +49,7 @@ import {
   type Event2,
   type IOAuthService as IOAuthServiceType,
   IAgentLoopService,
+  IAgentPromptService,
   IAgentFullCompactionService,
   IAgentGoalService,
   IAgentConversationUndoService,
@@ -153,8 +154,8 @@ function goalContinuationStarts(events: readonly Event2<any>[]): readonly Event2
   return events.filter((event) => {
     if (event.type !== AgentLoopEvent.type) return false;
     const inner = (event as AgentLoopEvent).event;
-    if (inner.type !== 'turn.started') return false;
-    const origin = inner.message?.attributes?.origin as PromptOrigin | undefined;
+    if (inner.type !== 'message.appended' || (inner.source !== 'normal' && inner.source !== 'notify')) return false;
+    const origin = inner.message.attributes?.origin as PromptOrigin | undefined;
     return origin?.kind === 'system_trigger' && origin.name === 'goal_continuation';
   });
 }
@@ -5312,6 +5313,55 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       forkRelease.resolve();
       settled.mockRestore();
       updateSpy.mockRestore();
+    }
+  });
+
+  it('settles a :wait attached after core turn.started has already fired', async () => {
+    const createRes = await fetch(`${base}/api/v1/sessions`, {
+      method: 'POST',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ cwd: home }),
+    } as never);
+    const sid = ((await createRes.json()) as Envelope<SessionWire>).data.id;
+    model.script(held('mid-wait-gate', say('done')));
+    try {
+      await fetch(`${base}/api/v1/sessions/${sid}/prompts`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          prompt_id: 'p-mid-wait',
+          content: [{ type: 'text', text: 'start before wait attaches' }],
+          model: 'fake',
+        }),
+      } as never);
+      const live = getLiveSessionById(server!.core.accessor, sid)!;
+      const main = live.accessor.get(IAgentLifecycleService).handleOf('main')!;
+      await vi.waitFor(() => {
+        expect(main.accessor.get(IAgentPromptService).isAnnounced(0)).toBe(true);
+      });
+      const subscribeSpy = vi.spyOn(main.accessor.get(IEventBus), 'subscribe');
+      const waitPromise = fetch(`${base}/api/v1/sessions/${sid}:wait`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ timeout_ms: 5000 }),
+      } as never);
+      await vi.waitFor(() => {
+        expect(subscribeSpy.mock.calls.length).toBeGreaterThan(0);
+      });
+      subscribeSpy.mockRestore();
+      model.hold('mid-wait-gate').release();
+      const waitRes = await waitPromise;
+      const body = (await waitRes.json()) as Envelope<{
+        session: SessionWire;
+        pending_interactions: unknown[];
+        timed_out: boolean;
+      }>;
+      expect(body.code).toBe(0);
+      expect(body.data.timed_out).toBe(false);
+      expect(body.data.session.activity).toBe('idle');
+      expect(body.data.session.last_turn_outcome).toBe('completed');
+    } finally {
+      model.hold('mid-wait-gate').release();
     }
   });
 

@@ -16,6 +16,7 @@ import {
   PromptSteered,
   type PromptOrigin,
   subscribeLegacyTurnEvents,
+  IAgentPromptService,
 } from '#/index';
 
 import {
@@ -50,7 +51,7 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
   session = await openTestAgent(permissionModeServices('yolo'), ...inputs, { model: model() });
   await session.restorePersisted();
   ended = [];
-  subscribeLegacyTurnEvents(session.get(IEventBus), { agentId: 'main', onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event.reason); } });
+  subscribeLegacyTurnEvents(session.get(IEventBus), { agentId: 'main', turnView: (turnId) => session.get(IAgentPromptService).turnView(turnId), onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event.reason); } });
 }
 
 async function reopen(): Promise<void> {
@@ -250,6 +251,7 @@ it('a message sent into the running turn cuts the answer short, but not a tool c
   const interrupted: unknown[] = [];
   subscribeLegacyTurnEvents(session.get(IEventBus), {
     agentId: 'main',
+    turnView: (turnId) => session.get(IAgentPromptService).turnView(turnId),
     onEvent: (event) => {
       if (event.type === 'assistant.delta') answering.resolve();
       if (event.type === 'tool.call.delta') calling.resolve();
