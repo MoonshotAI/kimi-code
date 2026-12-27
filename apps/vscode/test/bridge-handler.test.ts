@@ -547,6 +547,26 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
     });
   });
 
+  it("does not open a chat that is still answering, and leaves the answer running", async () => {
+    const session = createResumedSession("session-1", root);
+    host.harness.resumeSession.mockResolvedValue(session as never);
+    const open = (webviewId: string) =>
+      bridge.handle(
+        { id: "rpc-1", method: Methods.LoadKimiSessionHistory, params: { kimiSessionId: "session-1" } },
+        webviewId,
+      );
+    await open("view-1");
+    const runtime = bridge.runtime.getSession("session-1")!;
+    vi.spyOn(runtime, "isBusy", "get").mockReturnValue(true);
+
+    await expect(open("view-2")).resolves.toEqual({
+      id: "rpc-1",
+      error: "It is still answering. Open it here when the answer is complete.",
+    });
+    expect(runtime.subscribers).toEqual(["view-1"]);
+    expect(session.close).not.toHaveBeenCalled();
+  });
+
   it("returns a readable error when persisted session state is corrupt without wedging the bridge", async () => {
     host.harness.resumeSession.mockRejectedValueOnce(
       new Error("Session state is invalid JSON at line 4"),
