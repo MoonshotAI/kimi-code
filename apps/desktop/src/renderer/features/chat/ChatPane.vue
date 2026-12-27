@@ -43,6 +43,8 @@ import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
 import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
+import { createTurnSearchIndexCache, type TurnSearchContext } from './turnSearchText';
+import type { CompiledSearchSegments } from '../../core/lib';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import TurnFailedCard from './TurnFailedCard.vue';
@@ -587,9 +589,11 @@ const workingLabel = computed(() => {
   return t(hasOutput ? 'conversation.working' : 'conversation.requesting');
 });
 
-provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
+const browserContextsMap = computed(() => browserToolContexts(props.turns));
+provide(BrowserToolContextKey, browserContextsMap);
 provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
-provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
+const latestNotifyId = computed(() => latestNotifyToolCallId(props.turns));
+provide(LatestNotifyToolCallIdKey, latestNotifyId);
 const notifyUserEnabled = computed(
   () => experimentalFlags.value['notify_user'] === true,
 );
@@ -1244,7 +1248,54 @@ const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; r
 async function revealTurn(id: string): Promise<HTMLElement | null> {
   return await historyRef.value?.reveal(id) ?? null;
 }
-defineExpose({ copyConversation, copyFinalSummary, revealTurn });
+function releaseTurn(): void {
+  historyRef.value?.release();
+}
+const compiledTurnSearch = createTurnSearchIndexCache();
+function historyRowState(turnId: string): Map<string, unknown> | undefined {
+  const scopeStates = historyState.get(`transcript:${props.sessionId ?? 'empty'}`) as
+    | Map<string, Map<string, unknown>>
+    | undefined;
+  return scopeStates?.get(turnId);
+}
+function searchTurnIndex(turn: ChatTurn, index: number): CompiledSearchSegments {
+  const ctx: TurnSearchContext = {
+    t: (key, params) => (params === undefined ? t(key) : t(key, params)),
+    locale: locale.value,
+    cwd: props.cwd,
+    inspector: props.inspector,
+    turnFolding: turnFolding.value,
+    activityRunFolding: activityRunFolding.value,
+    notifyUserEnabled: notifyUserEnabled.value,
+    showDebugContext: showDebugContext.value,
+    streamingTurnId: streamingTurnId.value,
+    latestNotifyToolCallId: latestNotifyId.value,
+    isMobile: isMobile.value,
+    turnFilesInteractive: props.turnFilesInteractive,
+    mediaLabels: mediaLabels.value,
+    pastedTextMeta,
+    userTextContent,
+    turnSnapshot,
+    editRefillAttachments,
+    fileAttachments,
+    rowState: historyRowState,
+    turnFileChanges: (turnId) => turnFileChangesById.value.get(turnId),
+    browserContexts: browserContextsMap.value,
+    assistantRun: stableAssistantRun,
+    isAssistantRunEnd,
+    assistantRunHasOutput,
+    assistantRunFinalText,
+    forkEntryAvailable,
+    interruptedTurnId: props.interruptedTurnId,
+    isNextTurnSteered: (ti) => props.turns[ti + 1]?.steered === true,
+    steerReceiptText,
+    turnTimeLabel,
+    clampableUserTurns,
+    expandedUserTurns,
+  };
+  return compiledTurnSearch(turn, index, ctx);
+}
+defineExpose({ copyConversation, copyFinalSummary, revealTurn, releaseTurn, searchTurnIndex });
 
 function isAssistantRunEnd(index: number): boolean {
   const turn = props.turns[index];

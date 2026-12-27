@@ -557,6 +557,18 @@ function closeTranscriptSearch(): void {
   transcriptSearchOpen.value = false;
 }
 
+function revealSearchTurn(id: string): Promise<HTMLElement | null> {
+  return chatPaneRef.value?.revealTurn(id) ?? Promise.resolve(null);
+}
+
+function releaseSearchTurn(): void {
+  chatPaneRef.value?.releaseTurn();
+}
+
+function getTurnSearchIndex(turn: ChatTurn, index: number) {
+  return chatPaneRef.value?.searchTurnIndex(turn, index) ?? null;
+}
+
 watch(
   () => turns.value.length === 0 && !sessionLoading.value,
   (empty) => {
@@ -1076,7 +1088,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :turns="turns"
               :window-history="true"
               :history-state="historyState"
-              :render-all-history="transcriptSearchOpen || historySelection"
+              :render-all-history="historySelection"
               :cwd="status.cwd"
               :worktree="sessionWorktree"
               :approvals="approvals"
@@ -1202,7 +1214,12 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
       ref="transcriptSearchRef"
       :pane="panesRef"
       :mobile="mobile"
+      :session-id="sessionId"
+      :turns="turns"
       :reveal="revealTranscriptRange"
+      :reveal-turn="revealSearchTurn"
+      :release-turn="releaseSearchTurn"
+      :get-turn-search-index="getTurnSearchIndex"
       @close="closeTranscriptSearch"
     />
 

@@ -53,10 +53,29 @@ function prefersReducedMotion(): boolean {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function parentAcrossShadow(node: Node): Element | null {
+  if (node.parentElement !== null) return node.parentElement;
+  const root = node.getRootNode();
+  return typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot ? root.host : null;
+}
+
+function lightDomOwner(node: Node): Element | null {
+  let owner: Element | null = node instanceof Element ? node : parentAcrossShadow(node);
+  while (owner !== null) {
+    const root = owner.getRootNode();
+    if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) {
+      owner = root.host;
+    } else {
+      break;
+    }
+  }
+  return owner;
+}
+
 function scrollNestedContainersToRange(range: Range, pane: HTMLElement): void {
-  const parent = range.startContainer.parentElement;
+  const parent = range.startContainer instanceof Element ? range.startContainer : parentAcrossShadow(range.startContainer);
   if (parent === null) return;
-  for (let node: Element | null = parent; node !== null && node !== pane; node = node.parentElement) {
+  for (let node: Element | null = parent; node !== null && node !== pane; node = parentAcrossShadow(node)) {
     const style = getComputedStyle(node);
     const canScrollY = /(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight;
     const canScrollX = /(auto|scroll)/.test(style.overflowX) && node.scrollWidth > node.clientWidth;
@@ -280,8 +299,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     const current = controller.value;
     if (!pane || !current || !adapter) return;
     scrollNestedContainersToRange(range, pane);
-    const start = range.startContainer;
-    const owner = start instanceof Element ? start : start.parentElement;
+    const owner = lightDomOwner(range.startContainer);
     if (!owner) return;
     const path = adapter.pathOf(owner);
     const target = path ? adapter.resolveAnchor(path) : null;

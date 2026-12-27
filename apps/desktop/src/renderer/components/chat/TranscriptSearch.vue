@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, isImeKeyEvent, Spinner } from '../../ui';
+import type { ChatTurn } from '../../types';
 import {
   clearSearchHighlights,
   collectMatchRanges,
+  compileSearchQuery,
+  countCompiledMatches,
+  MAX_MATCHES,
   setSearchHighlights,
+  TRANSCRIPT_SEARCH_DEBOUNCE_MS,
+  type CompiledSearchSegments,
 } from '../../core/lib';
 import { track } from '../../lib/track';
 
@@ -13,25 +19,63 @@ const props = withDefaults(
   defineProps<{
     pane: HTMLElement | null;
     reveal: (range: Range) => void;
+    sessionId?: string;
+    turns?: readonly ChatTurn[];
+    revealTurn?: (turnId: string) => Promise<HTMLElement | null>;
+    releaseTurn?: () => void;
+    getTurnSearchIndex?: (turn: ChatTurn, index: number) => CompiledSearchSegments | null;
     mobile?: boolean;
   }>(),
-  { mobile: false },
+  {
+    mobile: false,
+    sessionId: undefined,
+    turns: undefined,
+    revealTurn: undefined,
+    releaseTurn: undefined,
+    getTurnSearchIndex: undefined,
+  },
 );
 const emit = defineEmits<{ close: [] }>();
 
 const { t } = useI18n();
 
-const SEARCH_DEBOUNCE_MS = 800;
+const SEARCH_DEBOUNCE_MS = TRANSCRIPT_SEARCH_DEBOUNCE_MS;
 const MUTATION_DEBOUNCE_MS = 400;
 const STREAM_REFRESH_MAX_WAIT_MS = 1500;
+const SCROLL_REFRESH_DEBOUNCE_MS = 120;
+
+type MatchGroup =
+  | {
+      kind: 'dom';
+      id: string;
+      el: Element;
+      ranges: Range[];
+      count: number;
+    }
+  | {
+      kind: 'turn';
+      id: string;
+      turnIndex: number;
+      el: HTMLElement | null;
+      ranges: Range[] | null;
+      count: number;
+      source: 'dom' | 'model';
+    };
+
+interface MatchAnchor {
+  kind: 'dom' | 'turn';
+  groupId: string;
+  localIndex: number;
+  node: Node | null;
+  offset: number;
+}
 
 const query = ref('');
 const searching = ref(false);
-const matches = ref<Range[]>([]);
+const total = ref(0);
 const current = ref(0);
 const inputRef = ref<HTMLInputElement | null>(null);
 
-const total = computed(() => matches.value.length);
 const footerVisible = computed(() => query.value.trim() !== '' && !searching.value);
 const truncated = ref(false);
 const countLabel = computed(() => {
@@ -41,6 +85,15 @@ const countLabel = computed(() => {
     ? t('conversation.search.resultsCapped', params)
     : t('conversation.search.results', params);
 });
+
+let groups: MatchGroup[] = [];
+let groupOffsets: number[] = [];
+let activeQuery = '';
+let navSeq = 0;
+let navigatingTurn = false;
+let disposed = false;
+
+const domCountCache = new Map<string, { turn: ChatTurn; count: number; truncated: boolean }>();
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let mutationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -57,9 +110,78 @@ interface RingRect {
 }
 const ringRects = ref<RingRect[]>([]);
 
+function rebuildOffsets(): void {
+  const nextOffsets: number[] = [];
+  let sum = 0;
+  for (const group of groups) {
+    nextOffsets.push(sum);
+    sum += group.count;
+  }
+  groupOffsets = nextOffsets;
+  total.value = sum;
+}
+
+function locateGlobal(globalIndex: number): { groupIndex: number; group: MatchGroup; localIndex: number } | null {
+  if (globalIndex < 0 || globalIndex >= total.value || groups.length === 0) return null;
+  let lo = 0;
+  let hi = groupOffsets.length - 1;
+  let ans = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (groupOffsets[mid]! <= globalIndex) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const group = groups[ans]!;
+  return { groupIndex: ans, group, localIndex: globalIndex - groupOffsets[ans]! };
+}
+
+function captureAnchor(): MatchAnchor | null {
+  const loc = locateGlobal(current.value);
+  if (loc === null) return null;
+  const range = loc.group.ranges?.[loc.localIndex];
+  return {
+    kind: loc.group.kind,
+    groupId: loc.group.id,
+    localIndex: loc.localIndex,
+    node: range?.startContainer ?? null,
+    offset: range?.startOffset ?? 0,
+  };
+}
+
+function currentRange(): Range | undefined {
+  const loc = locateGlobal(current.value);
+  if (loc === null || loc.group.ranges === null) return undefined;
+  const range = loc.group.ranges[loc.localIndex];
+  if (range === undefined || !range.startContainer.isConnected) return undefined;
+  return range;
+}
+
+function syncHighlights(): void {
+  const visible: Range[] = [];
+  const loc = locateGlobal(current.value);
+  let activeVisibleIndex = -1;
+  for (let gi = 0; gi < groups.length; gi += 1) {
+    const group = groups[gi]!;
+    if (group.ranges === null) continue;
+    for (let li = 0; li < group.ranges.length; li += 1) {
+      const range = group.ranges[li]!;
+      if (!range.startContainer.isConnected) continue;
+      if (loc !== null && loc.groupIndex === gi && loc.localIndex === li) {
+        activeVisibleIndex = visible.length;
+      }
+      visible.push(range);
+    }
+  }
+  setSearchHighlights(visible, activeVisibleIndex);
+}
+
 function updateRings(): void {
   const pane = props.pane;
-  const range = matches.value[current.value];
+  const range = currentRange();
   if (!pane || range === undefined) {
     ringRects.value = [];
     return;
@@ -94,17 +216,74 @@ function isRingOverlayMutation(mutation: MutationRecord): boolean {
   return false;
 }
 
+function transcriptRoot(): Element | null {
+  return props.pane?.querySelector('.chat') ?? null;
+}
+
+function mountedTurnRows(listEl: Element): Map<string, HTMLElement> {
+  const map = new Map<string, HTMLElement>();
+  for (const child of listEl.children) {
+    if (child instanceof HTMLElement) {
+      const key = child.getAttribute('data-row-key');
+      if (key !== null) map.set(key, child);
+    }
+  }
+  return map;
+}
+
+function refreshMountedTurnRanges(): void {
+  const root = transcriptRoot();
+  if (!root || activeQuery === '' || groups.length === 0) return;
+  const listEl = root.querySelector(':scope > .transcript-list');
+  if (!listEl) return;
+  const mounted = mountedTurnRows(listEl);
+  let countsChanged = false;
+  const anchor = captureAnchor();
+  for (const group of groups) {
+    if (group.kind !== 'turn') continue;
+    const rowEl = mounted.get(group.id) ?? null;
+    if (rowEl === null) {
+      group.el = null;
+      group.ranges = null;
+      continue;
+    }
+    if (group.el === rowEl && group.ranges !== null) continue;
+    const res = collectMatchRanges(rowEl, activeQuery, MAX_MATCHES);
+    group.el = rowEl;
+    group.ranges = res.ranges;
+    group.source = 'dom';
+    const turnObj = props.turns?.[group.turnIndex];
+    if (turnObj && turnObj.id === group.id) {
+      domCountCache.set(group.id, { turn: turnObj, count: res.ranges.length, truncated: res.truncated });
+    }
+    if (group.count !== res.ranges.length) {
+      group.count = res.ranges.length;
+      countsChanged = true;
+    }
+  }
+  if (countsChanged) {
+    groups = groups.filter((g) => g.count > 0);
+    rebuildOffsets();
+    if (total.value === 0) {
+      current.value = 0;
+    } else if (anchor !== null) {
+      const kept = restoreAnchorIndex(anchor);
+      current.value = kept >= 0 ? kept : Math.min(current.value, total.value - 1);
+    }
+  }
+}
+
 function onPaneScroll(): void {
-  if (ringRects.value.length === 0) return;
+  if (activeQuery === '' && ringRects.value.length === 0) return;
   if (scrollRingTimer !== null) clearTimeout(scrollRingTimer);
   scrollRingTimer = setTimeout(() => {
     scrollRingTimer = null;
+    if (activeQuery !== '' && groups.length > 0 && !navigatingTurn) {
+      refreshMountedTurnRanges();
+      syncHighlights();
+    }
     updateRings();
-  }, 120);
-}
-
-function transcriptRoot(): Element | null {
-  return props.pane?.querySelector('.chat') ?? null;
+  }, SCROLL_REFRESH_DEBOUNCE_MS);
 }
 
 function onQueryInput(): void {
@@ -128,6 +307,196 @@ function resultCountBucket(count: number): '0' | '1-10' | '11-50' | '50+' {
   return '50+';
 }
 
+function restoreAnchorIndex(anchor: MatchAnchor | null): number {
+  if (anchor === null) return -1;
+  if (anchor.node !== null) {
+    for (let gi = 0; gi < groups.length; gi += 1) {
+      const group = groups[gi]!;
+      if (group.ranges === null) continue;
+      for (let li = 0; li < group.ranges.length; li += 1) {
+        const r = group.ranges[li]!;
+        if (r.startContainer === anchor.node && r.startOffset === anchor.offset) {
+          return groupOffsets[gi]! + li;
+        }
+      }
+    }
+  }
+  for (let gi = 0; gi < groups.length; gi += 1) {
+    const group = groups[gi]!;
+    if (group.kind === anchor.kind && group.id === anchor.groupId && group.count > 0) {
+      return groupOffsets[gi]! + Math.min(anchor.localIndex, group.count - 1);
+    }
+  }
+  return -1;
+}
+
+function firstMatchInView(mountedRowBounds: readonly { turnIndex: number; top: number }[]): number {
+  const paneTop = props.pane?.getBoundingClientRect().top ?? 0;
+
+  const isUnmountedTurnAboveViewport = (turnIndex: number): boolean => {
+    for (const row of mountedRowBounds) {
+      if (row.turnIndex > turnIndex) {
+        return row.top <= paneTop;
+      }
+    }
+    return false;
+  };
+
+  for (let gi = 0; gi < groups.length; gi += 1) {
+    const group = groups[gi]!;
+    if (group.ranges !== null) {
+      for (let li = 0; li < group.ranges.length; li += 1) {
+        const rects = group.ranges[li]!.getClientRects();
+        const last = rects[rects.length - 1];
+        if (last !== undefined && last.bottom >= paneTop) {
+          return groupOffsets[gi]! + li;
+        }
+      }
+    } else if (group.kind === 'turn' && !isUnmountedTurnAboveViewport(group.turnIndex)) {
+      return groupOffsets[gi]!;
+    }
+  }
+  return 0;
+}
+
+function collectGroups(root: Element, q: string): {
+  nextGroups: MatchGroup[];
+  isTruncated: boolean;
+  mountedRowBounds: { turnIndex: number; top: number }[];
+} {
+  const listEl = root.querySelector(':scope > .transcript-list');
+  const turns = props.turns;
+  const getTurnIndex = props.getTurnSearchIndex;
+
+  if (listEl === null || turns === undefined || getTurnIndex === undefined) {
+    const result = collectMatchRanges(root, q, MAX_MATCHES);
+    const nextGroups: MatchGroup[] =
+      result.ranges.length > 0
+        ? [{ kind: 'dom', id: 'root', el: root, ranges: result.ranges, count: result.ranges.length }]
+        : [];
+    return { nextGroups, isTruncated: result.truncated, mountedRowBounds: [] };
+  }
+
+  const compiledQuery = compileSearchQuery(q);
+  if (compiledQuery === null) {
+    return { nextGroups: [], isTruncated: false, mountedRowBounds: [] };
+  }
+
+  const mounted = mountedTurnRows(listEl);
+  const mountedRowBounds: { turnIndex: number; top: number }[] = [];
+  const nextGroups: MatchGroup[] = [];
+  let remaining = MAX_MATCHES;
+  let isTruncated = false;
+
+  const scanDomChild = (child: Element, id: string): void => {
+    if (isTruncated || remaining <= 0) return;
+    const result = collectMatchRanges(child, q, remaining);
+    if (result.ranges.length > 0) {
+      nextGroups.push({
+        kind: 'dom',
+        id,
+        el: child,
+        ranges: result.ranges,
+        count: result.ranges.length,
+      });
+      remaining -= result.ranges.length;
+    }
+    if (result.truncated) isTruncated = true;
+  };
+
+  const children = [...root.children];
+  const listPos = children.indexOf(listEl);
+
+  for (let ci = 0; ci < listPos; ci += 1) {
+    scanDomChild(children[ci]!, `pre:${ci}`);
+  }
+
+  for (let ti = 0; ti < turns.length; ti += 1) {
+    const turn = turns[ti]!;
+    const rowEl = mounted.get(turn.id) ?? null;
+    if (rowEl !== null) {
+      mountedRowBounds.push({ turnIndex: ti, top: rowEl.getBoundingClientRect().top });
+    }
+    if (isTruncated || remaining <= 0) continue;
+
+    if (rowEl !== null) {
+      const result = collectMatchRanges(rowEl, q, remaining);
+      if (!result.truncated) {
+        domCountCache.set(turn.id, { turn, count: result.ranges.length, truncated: false });
+      }
+      if (result.ranges.length > 0) {
+        nextGroups.push({
+          kind: 'turn',
+          id: turn.id,
+          turnIndex: ti,
+          el: rowEl,
+          ranges: result.ranges,
+          count: result.ranges.length,
+          source: 'dom',
+        });
+        remaining -= result.ranges.length;
+      }
+      if (result.truncated) isTruncated = true;
+      continue;
+    }
+
+    const cachedDom = domCountCache.get(turn.id);
+    if (cachedDom !== undefined && cachedDom.turn === turn && !cachedDom.truncated) {
+      const count = cachedDom.count;
+      if (count > 0) {
+        if (count > remaining) {
+          nextGroups.push({
+            kind: 'turn',
+            id: turn.id,
+            turnIndex: ti,
+            el: null,
+            ranges: null,
+            count: remaining,
+            source: 'dom',
+          });
+          remaining = 0;
+          isTruncated = true;
+        } else {
+          nextGroups.push({
+            kind: 'turn',
+            id: turn.id,
+            turnIndex: ti,
+            el: null,
+            ranges: null,
+            count,
+            source: 'dom',
+          });
+          remaining -= count;
+        }
+      }
+      continue;
+    }
+
+    const compiled = getTurnIndex(turn, ti);
+    if (compiled === null) continue;
+    const result = countCompiledMatches(compiled, compiledQuery, remaining);
+    if (result.count > 0) {
+      nextGroups.push({
+        kind: 'turn',
+        id: turn.id,
+        turnIndex: ti,
+        el: null,
+        ranges: null,
+        count: result.count,
+        source: 'model',
+      });
+      remaining -= result.count;
+    }
+    if (result.truncated) isTruncated = true;
+  }
+
+  for (let ci = listPos + 1; ci < children.length; ci += 1) {
+    scanDomChild(children[ci]!, `post:${ci}`);
+  }
+
+  return { nextGroups, isTruncated, mountedRowBounds };
+}
+
 function runSearch(reveal: 'first' | 'backward' | false = 'first'): void {
   if (searchTimer !== null) {
     clearTimeout(searchTimer);
@@ -135,70 +504,210 @@ function runSearch(reveal: 'first' | 'backward' | false = 'first'): void {
   }
   searching.value = false;
   const root = transcriptRoot();
-  if (query.value.trim() === '' || root === null) {
-    matches.value = [];
+  const q = query.value.trim();
+  if (q !== activeQuery) {
+    domCountCache.clear();
+    activeQuery = q;
+  }
+  if (reveal !== false) {
+    navSeq += 1;
+    lastAutoRefreshAt = Date.now();
+  }
+  if (q === '' || root === null) {
+    groups = [];
+    groupOffsets = [];
+    total.value = 0;
     truncated.value = false;
     current.value = 0;
+    props.releaseTurn?.();
     clearSearchHighlights();
     updateRings();
     return;
   }
-  const anchor = matches.value[current.value];
-  const anchorNode = anchor?.startContainer ?? null;
-  const anchorOffset = anchor?.startOffset ?? 0;
-  const result = collectMatchRanges(root, query.value.trim());
-  const found = result.ranges;
-  truncated.value = result.truncated;
-  matches.value = found;
+  const anchor = reveal === false ? captureAnchor() : null;
+  const { nextGroups, isTruncated, mountedRowBounds } = collectGroups(root, q);
+  groups = nextGroups;
+  truncated.value = isTruncated;
+  rebuildOffsets();
+
   if (reveal !== false) {
     track('search_executed', {
       scope: 'current_session',
-      result_count_bucket: resultCountBucket(found.length),
+      result_count_bucket: resultCountBucket(total.value),
     });
   }
-  if (found.length === 0) {
+  if (total.value === 0) {
     current.value = 0;
+    props.releaseTurn?.();
     setSearchHighlights([], 0);
     updateRings();
     return;
   }
   if (reveal !== false) {
-    const first = firstMatchInView(found);
-    current.value = reveal === 'backward' ? (first - 1 + found.length) % found.length : first;
-    revealMatch();
+    const first = firstMatchInView(mountedRowBounds);
+    current.value = reveal === 'backward' ? (first - 1 + total.value) % total.value : first;
+    void revealMatch(reveal === 'backward' ? -1 : 1);
     return;
   }
-  const kept =
-    anchorNode !== null
-      ? found.findIndex((r) => r.startContainer === anchorNode && r.startOffset === anchorOffset)
-      : -1;
-  current.value = kept >= 0 ? kept : firstMatchInView(found);
-  setSearchHighlights(found, current.value);
+  const kept = restoreAnchorIndex(anchor);
+  current.value = kept >= 0 ? kept : firstMatchInView(mountedRowBounds);
+  syncHighlights();
   updateRings();
 }
 
-function firstMatchInView(ranges: Range[]): number {
-  const paneTop = props.pane?.getBoundingClientRect().top ?? 0;
-  const index = ranges.findIndex((range) => {
-    const rects = range.getClientRects();
-    const last = rects[rects.length - 1];
-    return last !== undefined && last.bottom >= paneTop;
+async function revealMatch(direction: 1 | -1 = 1): Promise<void> {
+  const token = ++navSeq;
+  const loc = locateGlobal(current.value);
+  if (loc === null) {
+    syncHighlights();
+    updateRings();
+    return;
+  }
+
+  if (loc.group.ranges !== null) {
+    const range = loc.group.ranges[loc.localIndex];
+    if (range !== undefined && range.startContainer.isConnected) {
+      syncHighlights();
+      props.reveal(range);
+      updateRings();
+      void nextTick(() => {
+        if (!disposed && token === navSeq) updateRings();
+      });
+      return;
+    }
+  }
+
+  if (loc.group.kind !== 'turn' || !props.revealTurn) {
+    syncHighlights();
+    updateRings();
+    return;
+  }
+
+  const targetTurnId = loc.group.id;
+  const targetLocalIndex = loc.localIndex;
+  const q = activeQuery;
+  syncHighlights();
+  updateRings();
+
+  navigatingTurn = true;
+  let rowEl: HTMLElement | null = null;
+  try {
+    rowEl = await props.revealTurn(targetTurnId);
+  } finally {
+    if (token === navSeq) navigatingTurn = false;
+  }
+  if (disposed || token !== navSeq || q !== activeQuery) return;
+  if (!rowEl || !rowEl.isConnected) {
+    props.releaseTurn?.();
+    return;
+  }
+
+  const groupIndex = groups.findIndex((g) => g.kind === 'turn' && g.id === targetTurnId);
+  if (groupIndex === -1) {
+    props.releaseTurn?.();
+    return;
+  }
+  const group = groups[groupIndex]!;
+  if (group.kind !== 'turn') {
+    props.releaseTurn?.();
+    return;
+  }
+
+  const otherCount = total.value - group.count;
+  const maxForGroup = Math.max(0, MAX_MATCHES - otherCount);
+  const res = collectMatchRanges(rowEl, q, maxForGroup || MAX_MATCHES);
+  const turnObj = props.turns?.[group.turnIndex];
+  if (turnObj && turnObj.id === targetTurnId && !res.truncated) {
+    domCountCache.set(targetTurnId, { turn: turnObj, count: res.ranges.length, truncated: false });
+  }
+
+  if (res.ranges.length === 0) {
+    groups.splice(groupIndex, 1);
+    rebuildOffsets();
+    props.releaseTurn?.();
+    if (total.value === 0) {
+      current.value = 0;
+      syncHighlights();
+      updateRings();
+      return;
+    }
+    current.value = direction >= 0
+      ? Math.min(groupOffsets[groupIndex] ?? 0, total.value - 1)
+      : ((groupOffsets[groupIndex] ?? total.value) - 1 + total.value) % total.value;
+    void revealMatch(direction);
+    return;
+  }
+
+  group.el = rowEl;
+  group.ranges = res.ranges;
+  group.source = 'dom';
+  if (res.truncated) truncated.value = true;
+  if (group.count !== res.ranges.length) {
+    group.count = res.ranges.length;
+    rebuildOffsets();
+  }
+  const clampedLocal = Math.min(targetLocalIndex, res.ranges.length - 1);
+  current.value = groupOffsets[groupIndex]! + clampedLocal;
+
+  refreshMountedTurnRanges();
+  const range = group.ranges[clampedLocal]!;
+  syncHighlights();
+  props.reveal(range);
+  props.releaseTurn?.();
+  updateRings();
+  void nextTick(() => {
+    if (!disposed && token === navSeq) updateRings();
   });
-  return index === -1 ? 0 : index;
-}
-
-function revealMatch(): void {
-  const range = matches.value[current.value];
-  setSearchHighlights(matches.value, current.value);
-  if (range !== undefined) props.reveal(range);
-  updateRings();
 }
 
 function step(delta: number): void {
   if (total.value === 0) return;
   current.value = (current.value + delta + total.value) % total.value;
-  revealMatch();
+  void revealMatch(delta >= 0 ? 1 : -1);
 }
+
+function scheduleAutoRefresh(): void {
+  if (disposed || query.value.trim() === '' || searchTimer !== null) return;
+  if (!navigatingTurn && Date.now() - lastAutoRefreshAt >= STREAM_REFRESH_MAX_WAIT_MS) {
+    lastAutoRefreshAt = Date.now();
+    if (mutationTimer !== null) {
+      clearTimeout(mutationTimer);
+      mutationTimer = null;
+    }
+    runSearch(false);
+    return;
+  }
+  if (mutationTimer !== null) clearTimeout(mutationTimer);
+  mutationTimer = setTimeout(() => {
+    mutationTimer = null;
+    if (disposed || searchTimer !== null || query.value.trim() === '') return;
+    lastAutoRefreshAt = Date.now();
+    runSearch(false);
+  }, MUTATION_DEBOUNCE_MS);
+}
+
+watch(
+  () => props.sessionId,
+  () => {
+    domCountCache.clear();
+    navSeq += 1;
+    navigatingTurn = false;
+    props.releaseTurn?.();
+    if (query.value.trim() !== '' && searchTimer === null) {
+      void nextTick(() => {
+        if (!disposed && searchTimer === null && query.value.trim() !== '') runSearch(false);
+      });
+    }
+  },
+);
+
+watch(
+  () => props.turns,
+  () => {
+    scheduleAutoRefresh();
+  },
+  { flush: 'post' },
+);
 
 function onInputKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter') return;
@@ -233,30 +742,14 @@ onMounted(() => {
     observer = new MutationObserver((mutations) => {
       if (query.value.trim() === '') return;
       if (mutations.every((m) => isIgnorableMutation(m, props.pane))) return;
-      if (searchTimer !== null) return;
-      if (Date.now() - lastAutoRefreshAt >= STREAM_REFRESH_MAX_WAIT_MS) {
-        lastAutoRefreshAt = Date.now();
-        if (mutationTimer !== null) {
-          clearTimeout(mutationTimer);
-          mutationTimer = null;
-        }
-        runSearch(false);
-        return;
-      }
-      if (mutationTimer !== null) clearTimeout(mutationTimer);
-      mutationTimer = setTimeout(() => {
-        mutationTimer = null;
-        if (searchTimer !== null) return;
-        lastAutoRefreshAt = Date.now();
-        runSearch(false);
-      }, MUTATION_DEBOUNCE_MS);
+      scheduleAutoRefresh();
     });
     observer.observe(props.pane, {
       subtree: true,
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['inert', 'style', 'class'],
+      attributeFilter: ['inert', 'style', 'class', 'data-markstream-host-hidden'],
     });
   }
   props.pane?.addEventListener('scroll', onPaneScroll, { passive: true });
@@ -270,6 +763,9 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  disposed = true;
+  navSeq += 1;
+  navigatingTurn = false;
   if (searchTimer !== null) clearTimeout(searchTimer);
   if (mutationTimer !== null) clearTimeout(mutationTimer);
   if (scrollRingTimer !== null) clearTimeout(scrollRingTimer);
@@ -278,6 +774,7 @@ onUnmounted(() => {
   paneResizeObserver?.disconnect();
   paneResizeObserver = null;
   props.pane?.removeEventListener('scroll', onPaneScroll);
+  props.releaseTurn?.();
   clearSearchHighlights();
 });
 </script>
