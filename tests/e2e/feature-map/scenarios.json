@@ -31,6 +31,7 @@
     {"file": "browser/a-form-the-agent-leaves-is-not-sent-again-until-the-agent-repeats-it.spec.ts", "features": ["95"]},
     {"file": "browser/a-site-permission-prompt-waits-for-the-user-and-block-reaches-the-page.spec.ts", "features": ["91"]},
     {"file": "browser/agent-answers-a-confirm-it-opened-and-other-page-work-waits.spec.ts", "features": ["95"]},
+    {"file": "browser/agent-download-keeps-the-existing-file.spec.ts", "features": ["96"]},
     {"file": "browser/allow-once-uploads-only-the-selected-receipt.spec.ts", "features": ["97"]},
     {"file": "browser/leaving-an-edited-page-waits-and-stay-keeps-the-edits.spec.ts", "features": ["95"]},
     {"file": "browser/outside-workspace-uploads-need-user-approval.spec.ts", "features": ["97"]},

@@ -251,6 +251,7 @@ export interface NewerReleaseSession {
 }
 
 export interface ScenarioContext<S extends Surface> {
+  readonly expectDownloads: (files: Readonly<Record<string, string>>) => Promise<void>;
   readonly site: BrowserSite;
   readonly outsideFile: (path: string) => string;
   readonly product: ProductOn<S>;
@@ -273,6 +274,7 @@ export interface ScenarioContext<S extends Surface> {
 export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => Promise<void>;
 
 interface RunningContext {
+  readonly expectDownloads: (files: Readonly<Record<string, string>>) => Promise<void>;
   readonly site: BrowserSite;
   readonly outsideFile: (path: string) => string;
   readonly product: Actions;
@@ -1111,6 +1113,18 @@ class ScenarioSession {
         return kimi;
       },
       workspace: this.workspace(home.workspace),
+      expectDownloads: (files) =>
+        base.step(
+          '核对隔离下载目录的全部文件名和内容',
+          async () => {
+            if (this.surface !== 'desktop') throw new Error('expectDownloads() needs the Desktop browser.');
+            const expected = Object.fromEntries(Object.entries(files).map(([name, text]) => [name, contentDigest(text)]));
+            const directory = join(home.home, 'Downloads');
+            await expect.poll(async () => (await readdir(directory)).sort(), { message: '下载目录只留下预期文件' }).toEqual(Object.keys(files).sort());
+            await expect.poll(() => snapshotDirectory(directory), { message: '下载目录的文件内容完整' }).toEqual(expected);
+          },
+          stepOptions({ action: 'expectDownloads', args: [files] }, callerLocation()),
+        ),
       mcp: (name) => this.mcpServer(name),
       get releasedSession(): ReleasedSession {
         if (released === undefined) throw new Error('releasedSession is the session the last released version wrote; give the scenario the releasedSession option to install it.');

@@ -305,6 +305,12 @@ Use `failNextStorage(serviceError(503, 'busy'))` to fail a signed upload once af
 - `createWebbridge({ statusSequence, binary })` serves local daemon status and the Webbridge binary. Use `createAssetDownload(bytes, advertisedBytes)` for an installer or a direct archive. Both expose `fetch` and the requested `downloads`.
 - `startHttpFixture(listener)` from `@moonshot-ai/testkit/fixtures` exposes `origin` and `close()` for protocol clients that need custom socket behavior, such as a deliberately truncated HTTP body. Keep malformed samples and expected bytes independent of the implementation being tested.
 
+## Desktop browser downloads
+
+Pass the temporary Downloads directory to `systemBrowserEnv(log, downloads)` when launching Electron with `ELECTRON_BROWSER_PRELOAD`. The preload sets Electron's download path and records the effective path for that process. The Desktop driver checks it before the first action. On macOS, setting `HOME` alone does not redirect Electron downloads.
+
+The loopback site from `startBrowserSite()` serves two attachments on `/reports`. The receipt has fixed contents. The archive has no declared length. It sends at most 101 MiB with backpressure and waits for the browser to disconnect. `site.interruptedArchiveBytes` counts bytes submitted to the response when that connection closes. Check the browser's reason and the files on disk separately. Close the site during teardown.
+
 ## The fake Remote Control relay
 
 `await startRemoteControlRelay({ refreshToken })` serves the Remote Control relay on `127.0.0.1`. Point the product at `relay.origin` (or a path prefix under it) through `KIMI_CODE_REMOTE_CONTROL_RELAY_URL` or the client's `relayOrigin`. Paths are matched by their end, like the Kimi services. With `refreshToken` set, a WebSocket or session exchange with another token is refused and fails `verify()`.
