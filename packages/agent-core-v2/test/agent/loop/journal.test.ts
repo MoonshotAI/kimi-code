@@ -2,10 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { TestInstantiationService } from '#/_base/di/test';
 
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import {
-  LoopJournal,
-  restoreLoopJournal,
-} from '#/agent/loop/journal';
+import { LoopJournal } from '#/agent/loop/journal';
+import { restore1x } from '../../wire/v1x/restore';
 import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import {
   createLoop,
@@ -62,7 +60,7 @@ function memoryWire(records: WireRecord[]): IWireService {
 
 describe('loop journal restore', () => {
   it('restores public history and turn clock while ignoring agent records', () => {
-    const snapshot = restoreLoopJournal([
+    const snapshot = restore1x([
       { type: 'agent.message.appended', message: prompt('ignored') },
       { type: 'profile.bind', agentId: 'main', thinkingEffort: 'off', systemPrompt: 'from-bind', disallowedTools: [] },
       { type: 'config.update', agentId: 'main', systemPrompt: 'from-update' },
@@ -75,7 +73,7 @@ describe('loop journal restore', () => {
 
     expect(snapshot.input.messages!).toMatchObject([{ role: 'user', content: prompt('old').content }]);
     expect(snapshot.input.nextTurnId).toBe(3);
-    const promptBeforeMessage = restoreLoopJournal([
+    const promptBeforeMessage = restore1x([
       { type: 'turn.prompt', input: [], trigger: 'normal', origin: { kind: 'user' }, promptId: 'old', turnId: 0 },
       { type: 'context.append_message', message: contextFromHistoryEntry(prompt('old')) },
       { type: 'turn.ended', turnId: 0, reason: 'completed' },
@@ -87,7 +85,7 @@ describe('loop journal restore', () => {
   });
 
   it('settles interrupted public step and tool records without inventing an unfinished resume', () => {
-    const snapshot = restoreLoopJournal([
+    const snapshot = restore1x([
       { type: 'context.append_message', message: contextFromHistoryEntry(prompt('first')) },
       { type: 'turn.prompt', input: [], trigger: 'normal', origin: { kind: 'user' }, turnId: 2 },
       { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 'step', turnId: '2', step: 1 } },
@@ -161,8 +159,8 @@ describe('loop journal restore', () => {
       { turnId: 2, promptId: 'p2', trigger: 'notify' },
     ]);
     expect(records.every((record) => !record.type.startsWith('agent.'))).toBe(true);
-    expect(journal.snapshot().input.messages!.map((entry) => entry.role)).toEqual(['user', 'user', 'user', 'user']);
-    expect(journal.snapshot().input.messages![0]).toMatchObject({ role: 'user', content: prior.content });
+    expect(restore1x(records).input.messages!.map((entry) => entry.role)).toEqual(['user', 'user', 'user', 'user']);
+    expect(restore1x(records).input.messages![0]).toMatchObject({ role: 'user', content: prior.content });
 
     const historical = normalizeLegacyTurnSteerRecords([
       { type: 'turn.prompt', turnId: 0, input: [], origin: { kind: 'user' } },
@@ -206,7 +204,7 @@ describe('loop journal restore', () => {
 
     expect(records.filter((record) => record.type === 'turn.prompt' || record.type === 'context.append_message')).toEqual([]);
     expect(JSON.stringify(records)).not.toContain('secret text');
-    expect(journal.snapshot().input.messages).toEqual([]);
+    expect(restore1x(records).input.messages).toEqual([]);
   });
 
   it('persists a single step.begin/end pair with the step.started id across retries', () => {
@@ -360,7 +358,7 @@ describe('loop journal restore', () => {
   });
 
   it('restores legacy wire logs that contain empty per-attempt step.end(error) pairs', () => {
-    const snapshot = restoreLoopJournal([
+    const snapshot = restore1x([
       { type: 'turn.prompt', input: [], trigger: 'normal', origin: { kind: 'user' }, turnId: 0 },
       { type: 'context.append_message', message: contextFromHistoryEntry(prompt('retry legacy')) },
       { type: 'context.append_loop_event', event: { type: 'step.begin', uuid: 'attempt-1', turnId: '0', step: 1 } },
@@ -501,7 +499,7 @@ describe('loop journal restore', () => {
           llmClientBlockedMs: 20,
         }),
       }));
-      const restored = journal.snapshot().input.messages!;
+      const restored = restore1x(persisted).input.messages!;
       expect(restored.slice(0, 2)).toMatchObject([
         { role: 'user', content: entry.content },
         { role: 'assistant', content: answer.content, toolCalls: answer.toolCalls },
@@ -532,7 +530,7 @@ describe('loop journal restore', () => {
     };
     const tree = parseTree([...entries, { record: switched, line: 6 }], 6);
     const active = restorableChain([...entries, { record: switched, line: 6 }], tree);
-    const restored = restoreLoopJournal(active.map(({ record }) => record));
+    const restored = restore1x(active.map(({ record }) => record));
 
     expect(restored.input.messages!).toMatchObject([{ role: 'user', content: prompt('first').content }]);
     expect(restored.input.nextTurnId).toBe(2);
@@ -620,7 +618,7 @@ describe('loop journal restore', () => {
     ];
     const beforeSnapshot = JSON.stringify(records);
 
-    const restored = restoreLoopJournal(records);
+    const restored = restore1x(records);
 
     expect(JSON.stringify(records)).toBe(beforeSnapshot);
     expect(restored.input.nextTurnId).toBe(1);
@@ -648,14 +646,14 @@ describe('loop journal restore', () => {
         deferred: true as const,
       },
     ];
-    const restored = restoreLoopJournal([
+    const restored = restore1x([
       { type: 'profile.bind', agentId: 'main', systemPrompt: 'sp', disallowedTools: [] },
       { type: 'tools.settled', agentId: 'main', tools: baselineTools },
       { type: 'context.append_message', message: contextFromHistoryEntry(prompt('hello')) },
     ]);
     expect(restored.input.profile?.tools).toEqual(baselineTools);
 
-    const legacy = restoreLoopJournal([
+    const legacy = restore1x([
       {
         type: 'tool_select.initialized',
         agentId: 'main',
@@ -673,7 +671,7 @@ describe('loop journal restore', () => {
       },
     ]);
     expect(legacy.input.profile?.tools).toBeUndefined();
-    expect(restoreLoopJournal([]).input.profile?.tools).toBeUndefined();
+    expect(restore1x([]).input.profile?.tools).toBeUndefined();
 
     const records: WireRecord[] = [];
     const journal = new LoopJournal(memoryWire(records), 'main');
@@ -681,11 +679,11 @@ describe('loop journal restore', () => {
     journal.append({ type: 'tools.settled', tools: [...baselineTools] });
     journal.append({ type: 'tools.settled', tools: [...baselineTools] });
     expect(records.filter((record) => record.type === 'tools.settled')).toHaveLength(1);
-    expect(journal.snapshot().input.profile?.tools).toEqual(baselineTools);
+    expect(restore1x(records).input.profile?.tools).toEqual(baselineTools);
 
     journal.settleTools([baselineTools[0]!]);
     expect(records.filter((record) => record.type === 'tools.settled')).toHaveLength(2);
-    expect(journal.snapshot().input.profile?.tools).toEqual([baselineTools[0]!]);
+    expect(restore1x(records).input.profile?.tools).toEqual([baselineTools[0]!]);
   });
 });
 
@@ -971,7 +969,7 @@ describe('restored context undo boundaries', () => {
   }
 
   it('undo without compaction keeps the earlier exchange intact', () => {
-    const messages = restoreLoopJournal([
+    const messages = restore1x([
       appendMessage(userMessage('message A')),
       appendMessage(assistantMessage('reply A')),
       turnPrompt('message B'),
@@ -983,7 +981,7 @@ describe('restored context undo boundaries', () => {
   });
 
   it('removes a pre-anchor image compression reminder owned by the undone prompt', () => {
-    const messages = restoreLoopJournal([
+    const messages = restore1x([
       appendMessage(
         userMessage('compressed image', {
           kind: 'injection',
@@ -1026,7 +1024,7 @@ describe('restored context undo boundaries', () => {
       ...assistantStep('s2', 'a2'),
       undo(2),
     ];
-    const messages = restoreLoopJournal(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    const messages = restore1x(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
     expect(messages).toEqual([]);
   });
 
@@ -1053,7 +1051,7 @@ describe('restored context undo boundaries', () => {
       ...assistantStep('s2', 'a2'),
       undo(1),
     ];
-    const messages = restoreLoopJournal(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    const messages = restore1x(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
     expect(texts(messages)).toEqual(['injA', 'u1', 'a1']);
     expect(messages.map((message) => ({
       role: message.role,
@@ -1070,7 +1068,7 @@ describe('restored context undo boundaries', () => {
   });
 
   it('keeps injections not owned by any removed prompt across undo', () => {
-    const messages = restoreLoopJournal([
+    const messages = restore1x([
       appendMessage(userMessage('note', { kind: 'injection', variant: 'test' })),
       turnPrompt('u1'),
       appendMessage(userMessage('u1')),
@@ -1092,7 +1090,7 @@ describe('restored context undo boundaries', () => {
       ...assistantStep('s3', 'a3'),
       undo(1),
     ];
-    const messages = restoreLoopJournal(records).input.messages!;
+    const messages = restore1x(records).input.messages!;
     expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
     expect(texts(messages.map((entry) => contextFromHistoryEntry(entry)))).toEqual(['u2', 'a2']);
   });

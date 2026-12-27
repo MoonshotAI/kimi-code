@@ -1,7 +1,8 @@
+import { restore1x } from '../wire/v1x/restore';
 import { describe, expect, it } from 'vitest';
 
 import { foldWireRecords } from '#/agent/replayBuilder/fold';
-import { restoreLoopJournal } from '#/agent/loop/journal';
+
 import {
   sliceMainRecordsAtTurn,
   sliceMainRecordsForRunningFork,
@@ -294,7 +295,7 @@ describe('sliceMainRecordsAtTurn', () => {
         content: [{ type: 'text', text }], turnId: [0, 2, 3, 4][index],
       })));
       expect(records).toContainEqual(injection);
-      expect(restoreLoopJournal(records).input.messages?.filter((message) =>
+      expect(restore1x(records).input.messages?.filter((message) =>
         message.role === 'user',
       ).map((message) => message.content)).toEqual(
         ['A', 'date reminder', 'C', 'C1', 'C2'].map((text) => [{ type: 'text', text }]),
@@ -330,7 +331,7 @@ describe('sliceMainRecordsAtTurn', () => {
     const promptText = (record: WireRecord): string | undefined =>
       (record['input'] as { text?: string }[])[0]?.text;
     const userTexts = (records: readonly WireRecord[]): string[] =>
-      restoreLoopJournal(records).input.messages!.flatMap((message) =>
+      restore1x(records).input.messages!.flatMap((message) =>
         message.role === 'user' ? [(message.content[0] as { text?: string }).text!] : [],
       );
     const replayUsers = (records: readonly WireRecord[]) => foldWireRecords(records).replay.flatMap((record) =>

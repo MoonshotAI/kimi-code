@@ -691,8 +691,14 @@ sources:
     entries: [A10, A11]
 
   - kind: rebuild
-    name: restoreLoopJournal
-    file: packages/agent-core-v2/src/agent/loop/journal.ts
+    name: decode1xRecords
+    file: packages/agent-core-v2/src/agent/loop/loopService.ts
+    affects: request
+    entries: [A1, A6, A9]
+
+  - kind: rebuild
+    name: decode1xRecords
+    file: packages/agent-core-v2/src/wire/v1x/decode1x.ts
     affects: request
     entries: [A1, A6, A9]
 
@@ -1079,7 +1085,7 @@ sources:
   - kind: command
     name: exit
     affects: nothing
-    reason: Quits the product; what the next start sends is rebuilt by restoreLoopJournal.
+    reason: Quits the product; what the next start sends is rebuilt by decode1xRecords.
 
   - kind: command
     name: export

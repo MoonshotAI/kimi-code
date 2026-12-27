@@ -118,3 +118,29 @@ function configUpdateThinkingLevel(e: ConfigUpdatePayload): ThinkingEffort | und
   return e.thinkingLevel;
 }
 
+
+export function reduceProfileBindingFrames(
+  frames: readonly { readonly event: { readonly type: string } }[],
+): { readonly profile?: ProfileBindingSnapshot; readonly bound: boolean } {
+  let profile: ProfileBindingSnapshot | undefined;
+  let bound = false;
+  for (const { event } of frames) {
+    if (event.type === 'profile.bind') {
+      profile = reduceLoopProfileBind(profile, event as unknown as ProfileBindPayload);
+      bound = true;
+      continue;
+    }
+    if (event.type === 'config.update') {
+      profile = reduceLoopConfigUpdate(profile ?? EMPTY_LOOP_PROFILE, event as unknown as ConfigUpdatePayload);
+      continue;
+    }
+    if (event.type === 'tools.set_active_tools') {
+      profile = reduceLoopActiveTools(profile ?? EMPTY_LOOP_PROFILE, (event as unknown as Record<string, unknown>)['names'] as readonly string[]);
+      continue;
+    }
+    if (event.type === 'tools.reset_active_tools') {
+      profile = reduceLoopActiveTools(profile ?? EMPTY_LOOP_PROFILE, undefined);
+    }
+  }
+  return { ...(profile === undefined ? {} : { profile }), bound };
+}

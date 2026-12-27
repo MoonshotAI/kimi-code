@@ -1,5 +1,7 @@
 import { open } from 'node:fs/promises';
 
+import { freeze } from 'immer';
+
 import type {
   AssistantMessage,
   ContentPart,
@@ -9,6 +11,10 @@ import type {
 } from '@moonshot-ai/core/llm/message';
 import type { FinishInfo, LlmTiming } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, toPublicUsage } from '@moonshot-ai/core/llm/usage';
+import { isLoopRecord, loopProjection, type LoopRecord } from '@moonshot-ai/core/loop/record';
+import type { LoopInput } from '@moonshot-ai/core/loop/contract/command';
+import { replay } from '@moonshot-ai/core/store/projection';
+
 import {
   CRASHED,
   type LoopEmitted,
@@ -18,9 +24,12 @@ import {
   type TurnOutcome,
 } from '@moonshot-ai/core/loop/index';
 
-import { applyContextCompactionRecord } from '#/agent/contextMemory/contextOps';
+import { readContextCompactionShapeInput } from '#/agent/contextMemory/contextOps';
+import { buildContextCompactionShape, type ContextCompactionShape } from '#/agent/contextMemory/compactionHandoff';
 import {
   createLoopEventFold,
+  foldBeforeCompaction,
+  resetFold,
   type AssistantSealMeta,
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
@@ -32,6 +41,7 @@ import {
   reduceLoopActiveTools,
   reduceLoopConfigUpdate,
   reduceLoopProfileBind,
+  reduceProfileBindingFrames,
   type ProfileBindPayload,
   type ProfileBindingSnapshot,
 } from '#/agent/profile/profileReducer';
@@ -57,7 +67,7 @@ import { restorableChain } from '../tree/fork';
 import { parseTree } from '../tree/tree';
 import { WireTurnClock } from '../turnClock';
 import { isWireTurnClockOnly } from '../turnInput';
-import { fromPersistentWireRecord, historyFromContextPreservingToolNotes } from './messageCodec';
+import { contextFromHistoryEntry, fromPersistentWireRecord, historyFromContextPreservingToolNotes } from './messageCodec';
 
 export const TURN_ATTRIBUTION_SETTLED_TYPE = 'session.turn_attribution_settled';
 
@@ -75,7 +85,8 @@ export interface CompactionLifecycleFrame {
   readonly agentId: string;
   readonly trigger?: 'manual' | 'auto';
   readonly instruction?: string;
-  readonly result?: Readonly<Record<string, unknown>>;
+  readonly result?: Omit<ContextCompactionShape, 'messages' | 'contextSummary'>;
+  readonly wireLines?: { readonly start: number; readonly end: number };
 }
 
 export interface DomainRecordFrame {
@@ -233,7 +244,7 @@ function stepTimingOf(event: StepEndRecord): LlmTiming | undefined {
 }
 
 function turnOutcomeOf(record: TurnEnded): TurnOutcome {
-  switch (record.reason) {
+  switch (record.reason ?? 'completed') {
     case 'completed':
       return { type: 'done', cause: { by: 'loop', reason: record.stopReason ?? 'completed' } };
     case 'cancelled':
@@ -318,7 +329,10 @@ function plainDomainFrame(record: WireRecord): DomainRecordFrame {
 }
 
 function isToolsSettledRecord(record: WireRecord): record is WireRecord & ToolsSettled {
-  return record.type === 'tools.settled' && typeof record['agentId'] === 'string' && Array.isArray(record['tools']);
+  if (record.type !== 'tools.settled' || typeof record['agentId'] !== 'string' || !Array.isArray(record['tools'])) return false;
+  return (record['tools'] as unknown[]).every((tool) =>
+    isObject(tool) && typeof tool['name'] === 'string' && typeof tool['description'] === 'string' && isObject(tool['parameters']),
+  );
 }
 
 function stepTurnId(raw: string | undefined, fallback: number): number {
@@ -354,23 +368,23 @@ export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
   };
   const bufferOrEmit = (event: CanonicalEvent, time: number): void => {
     if (openDraft !== undefined) {
-      stepFrameBuffer.push({ seq: ++seq, time, event });
+      stepFrameBuffer.push({ seq: 0, time, event });
       return;
     }
     emit(event, time);
   };
   const flushStepBuffer = (): void => {
     if (stepFrameBuffer.length === 0) return;
-    frames.push(...stepFrameBuffer);
+    for (const frame of stepFrameBuffer) emit(frame.event, frame.time);
     stepFrameBuffer = [];
   };
 
   function closeStep(time: number, crashed: boolean): void {
     const info = openStep;
-    if (info === undefined) return;
     const hadToolCalls = (openDraft?.toolCalls.length ?? 0) > 0 || pendingToolNames.size > 0;
-    fold.settle(time);
+    if (info !== undefined || openDraft !== undefined) fold.settle(time);
     flushStepBuffer();
+    if (info === undefined) return;
     if (openTurn !== undefined && openTurn.stepOpen) {
       const outcome = stepOutcomeOf(currentStepEnd, hadToolCalls, crashed);
       emit({ type: 'step.ended', turnId: openTurn.turnId, step: info.step, outcome }, time);
@@ -387,11 +401,11 @@ export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
     time: number,
   ): OpenTurnState => {
     if (openTurn !== undefined && openTurn.turnId !== turnId) {
-      closeStep(time, false);
+      closeStep(time, true);
       emit({
         type: 'turn.ended',
         turnId: openTurn.turnId,
-        outcome: { type: 'done', cause: { by: 'loop', reason: 'implicit' } },
+        outcome: { type: 'aborted', reason: CRASHED },
         promptIds: openTurn.promptIds,
       }, time);
       maxEmittedNextTurnId = Math.max(maxEmittedNextTurnId, openTurn.turnId + 1);
@@ -427,6 +441,7 @@ export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
       if (info === undefined) return;
       const stamp = time ?? currentEventTime;
       ensureTurn(info.turnId, openTurn?.trigger ?? 'normal', openTurn?.promptIds ?? [], stamp);
+      if (openStep === undefined) return;
       if (openTurn !== undefined) {
         openTurn.step = info.step;
         openTurn.stepOpen = true;
@@ -587,6 +602,10 @@ export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
         const trigger = prompt.trigger ?? 'normal';
         const turnId = prompt.turnId ?? (openTurn === undefined ? clock.nextTurnId : openTurn.turnId);
         const promptIds = trigger !== 'continue' && prompt.promptId !== undefined ? [prompt.promptId] : [];
+        if (openStep !== undefined || openDraft !== undefined || stepFrameBuffer.length > 0) {
+          closeStep(time, true);
+        }
+        requestingStep = undefined;
         ensureTurn(turnId, trigger, promptIds, time);
         pendingPrompt = { turnId, promptId: prompt.promptId, trigger };
         break;
@@ -607,6 +626,16 @@ export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
           ? ended.promptIds.filter((id): id is string => typeof id === 'string')
           : [];
         const turn = ensureTurn(ended.turnId, openTurn?.trigger ?? 'normal', openTurn?.promptIds ?? promptIds, time);
+        if (ended.requestId !== undefined || ended.replyModel !== undefined || ended.modelSteps !== undefined) {
+          emit({
+            type: TURN_ATTRIBUTION_SETTLED_TYPE,
+            agentId: ended.agentId,
+            turnId: ended.turnId,
+            ...(ended.requestId === undefined ? {} : { requestId: ended.requestId }),
+            ...(ended.replyModel === undefined ? {} : { replyModel: ended.replyModel }),
+            ...(ended.modelSteps === undefined ? {} : { modelSteps: ended.modelSteps }),
+          }, time);
+        }
         emit({
           type: 'turn.ended',
           turnId: ended.turnId,
@@ -618,15 +647,6 @@ export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
         maxEmittedNextTurnId = Math.max(maxEmittedNextTurnId, ended.turnId + 1);
         openTurn = undefined;
         pendingPrompt = undefined;
-        if (ended.requestId === undefined && ended.replyModel === undefined && ended.modelSteps === undefined) break;
-        emit({
-          type: TURN_ATTRIBUTION_SETTLED_TYPE,
-          agentId: ended.agentId,
-          turnId: ended.turnId,
-          ...(ended.requestId === undefined ? {} : { requestId: ended.requestId }),
-          ...(ended.replyModel === undefined ? {} : { replyModel: ended.replyModel }),
-          ...(ended.modelSteps === undefined ? {} : { modelSteps: ended.modelSteps }),
-        }, time);
         break;
       }
       case 'context.append_loop_event': {
@@ -653,20 +673,35 @@ export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
         fold.appendMessage(record['message'] as ContextMessage, time);
         break;
       case 'context.apply_compaction': {
-        if (pendingToolNames.size > 0) fold.settle(time);
-        flushStepBuffer();
-        context = [...applyContextCompactionRecord(context, record)];
+        if (openStep !== undefined || openDraft !== undefined || stepFrameBuffer.length > 0) {
+          closeStep(time, true);
+        }
+        const shape = buildContextCompactionShape(
+          historyFromContextPreservingToolNotes(foldBeforeCompaction(context)),
+          readContextCompactionShapeInput(record),
+        );
+        context = [...resetFold(shape.messages.map((message) => contextFromHistoryEntry(message)))];
         fold.reset();
         openDraft = undefined;
         openDraftIndex = -1;
         pendingToolNames.clear();
+        const { messages: _messages, contextSummary: _contextSummary, ...result } = shape;
+        const rawWireLines = record['wireLines'];
+        const wireLines = isObject(rawWireLines) && typeof rawWireLines['start'] === 'number' && typeof rawWireLines['end'] === 'number'
+          ? { start: rawWireLines['start'], end: rawWireLines['end'] }
+          : undefined;
         emit({ type: 'context.settled', reason: 'compaction', messages: withoutLlmTiming(context) }, time);
         emit({
           type: 'compaction.completed',
           agentId: typeof record['agentId'] === 'string' ? record['agentId'] : 'main',
-          result: plainDomainFrame(record),
+          result,
+          ...(wireLines === undefined ? {} : { wireLines }),
         }, time);
         if (requestingStep === undefined) break;
+        if (openTurn === undefined || stepTurnId(requestingStep.turnId, openTurn.turnId) !== openTurn.turnId) {
+          requestingStep = undefined;
+          break;
+        }
         openStepFromBegin(requestingStep);
         fold.loopEvent(requestingStep, time);
         break;
@@ -701,10 +736,16 @@ export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
         break;
       case 'tools.settled': {
         if (!isToolsSettledRecord(record)) break;
-        const json = JSON.stringify(record.tools);
+        const normalized: ToolDescription[] = record.tools.map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+          ...(tool.deferred === true ? { deferred: true as const } : {}),
+        }));
+        const json = JSON.stringify(normalized);
         if (json === lastToolsJson) break;
         lastToolsJson = json;
-        emit({ type: 'tools.settled', tools: record.tools as ToolDescription[] }, time);
+        emit({ type: 'tools.settled', tools: normalized }, time);
         break;
       }
       case 'full_compaction.begin': {
@@ -765,6 +806,35 @@ export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
   flushStepBuffer();
 
   return { frames, nextTurnId: Math.max(clockNextTurnId, clock.nextTurnId, maxEmittedNextTurnId), toolStore };
+}
+
+export interface DecodedLoopState1x {
+  readonly input: Omit<LoopInput, 'messages' | 'nextTurnId'> & { readonly messages: readonly Message[]; readonly nextTurnId: number };
+  readonly profile?: ProfileBindingSnapshot;
+  readonly profileBound: boolean;
+}
+
+export function decodeLoopState1x(decoded: Decoded1x): DecodedLoopState1x {
+  const entries = decoded.frames.filter((frame): frame is CanonicalReplayFrame & { event: LoopRecord } => isLoopRecord(frame.event));
+  const projected = replay(loopProjection(), entries);
+  const { profile, bound: profileBound } = reduceProfileBindingFrames(decoded.frames);
+  const systemPrompt = profile?.systemPrompt;
+  const tools = projected.profile.tools;
+  return {
+    ...(profile === undefined ? {} : { profile }),
+    profileBound,
+    input: {
+      profile: systemPrompt === undefined && tools === undefined
+        ? undefined
+        : {
+            ...(systemPrompt === undefined ? {} : { systemPrompt }),
+            ...(tools === undefined ? {} : { tools }),
+          },
+      messages: freeze([...projected.messages], true),
+      inbox: { normal: [], notify: [], remind: [] },
+      nextTurnId: Math.max(projected.nextTurnId, decoded.nextTurnId),
+    },
+  };
 }
 
 const CHUNK_BYTES = 1024 * 1024;
