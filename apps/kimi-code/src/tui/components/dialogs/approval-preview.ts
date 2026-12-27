@@ -1,10 +1,15 @@
 import { Key, matchesKey, type Terminal } from '@moonshot-ai/pi-tui';
 
-import { highlightLines, langFromPath } from '#/tui/components/media/code-highlight';
+import {
+  highlightLines,
+  highlightStyleKey,
+  langFromPath,
+} from '#/tui/components/media/code-highlight';
 import { renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
 import { t } from '#/tui/i18n';
 import type { DiffDisplayBlock, FileContentDisplayBlock } from '#/tui/reverse-rpc/types';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorPalette } from '#/tui/theme';
+import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
 
 import {
   fitViewerLine,
@@ -25,19 +30,38 @@ export class ApprovalPreviewViewer extends FramedScrollViewer {
   private readonly props: ApprovalPreviewViewerProps;
   private bodyLines: string[];
   private headerTitle: string;
+  private renderedPalette: ColorPalette;
+  private renderedStyleKey: string;
+  private renderedLocale: string;
 
   constructor(props: ApprovalPreviewViewerProps, terminal: Terminal) {
     super({ terminal, requestRender: props.requestRender });
     this.props = props;
+    this.renderedPalette = currentTheme.palette;
+    this.renderedStyleKey = highlightStyleKey();
+    this.renderedLocale = currentLocaleKey();
     const built = buildBody(props.block);
     this.bodyLines = built.lines;
     this.headerTitle = built.title;
   }
 
   override invalidate(): void {
-    const built = buildBody(this.props.block);
-    this.bodyLines = built.lines;
-    this.headerTitle = built.title;
+    const nextPalette = currentTheme.palette;
+    const nextStyleKey = highlightStyleKey();
+    const nextLocale = currentLocaleKey();
+    if (
+      !isRenderCacheEnabled() ||
+      this.renderedPalette !== nextPalette ||
+      this.renderedStyleKey !== nextStyleKey ||
+      this.renderedLocale !== nextLocale
+    ) {
+      this.renderedPalette = nextPalette;
+      this.renderedStyleKey = nextStyleKey;
+      this.renderedLocale = nextLocale;
+      const built = buildBody(this.props.block);
+      this.bodyLines = built.lines;
+      this.headerTitle = built.title;
+    }
     super.invalidate();
   }
 
@@ -72,6 +96,10 @@ export class ApprovalPreviewViewer extends FramedScrollViewer {
   protected onClose(): void {
     this.props.onClose();
   }
+}
+
+function currentLocaleKey(): string {
+  return t({ en: 'en', zh: 'zh' });
 }
 
 interface BuiltBody {
