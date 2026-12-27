@@ -31,6 +31,7 @@ for (const { name, provider, calls, answer, carries } of [KIMI, ...PROTOCOLS, RE
       await product.waitIdle();
       await product.expectReply('The gate is open now.');
       await workspace.expectFile('notes.txt', 'gate: open\n');
+      await product.expectContextUsage(reportedContext(model.requests('main').at(-1)));
 
       await product.restart();
       await product.expectContextUsage(reportedContext(model.requests('main').at(-1)));

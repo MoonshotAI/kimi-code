@@ -82,6 +82,7 @@ export class SessionRuntime {
   private readonly unsubscribe: () => void;
   private adapterState: EventAdapterState = createEventAdapterState();
   private activePrompt: ActivePrompt | undefined;
+  private unpromptedTurnId: number | undefined;
   private hostActionActive = false;
   private hostActionSequence = 0;
   private activeHostActionId: number | undefined;
@@ -186,14 +187,16 @@ export class SessionRuntime {
     action: () => Promise<void>,
   ): Promise<PromptResult> {
     this.ensureOpen();
-    if (this.isBusy) {
+    const occupied = this.activePrompt !== undefined || this.hostActionActive;
+    if (occupied || this.exclusiveActionActive) {
       this.emitError(
         new Error(ALREADY_GENERATING_MESSAGE),
         "runtime",
-        { terminal: this.hasActiveWork ? false : undefined },
+        { terminal: occupied ? false : undefined },
       );
       return { status: "failed" };
     }
+    if (this.unpromptedTurnId !== undefined) this.emitTurnContinue();
 
     let resolveCompletion!: (result: PromptResult) => void;
     const completion = new Promise<PromptResult>((resolve) => {
@@ -386,13 +389,14 @@ export class SessionRuntime {
     this.unsubscribe();
     this.session.setApprovalHandler(undefined);
     this.session.setQuestionHandler(undefined);
-    if (this.activePrompt !== undefined || this.hostActionActive) {
+    if (this.hasActiveWork) {
       try {
         await this.session.cancel();
       } catch (error) {
         this.log("Failed to cancel the active turn while closing a session", error);
       }
       if (this.activePrompt !== undefined) this.settlePrompt({ status: "cancelled" });
+      this.unpromptedTurnId = undefined;
       this.hostActionActive = false;
       this.activeHostActionId = undefined;
       this.notifyActiveWorkSettled();
@@ -432,8 +436,13 @@ export class SessionRuntime {
       }
     }
 
-    if (event.type === "turn.started" && event.agentId === "main" && this.activePrompt !== undefined) {
-      this.activePrompt.started = true;
+    if (event.type === "turn.started" && event.agentId === "main") {
+      if (this.activePrompt === undefined) {
+        this.unpromptedTurnId = event.turnId;
+        this.emitTurnContinue();
+      } else {
+        this.activePrompt.started = true;
+      }
     }
 
     if (event.type === "tool.call.started") {
@@ -459,9 +468,11 @@ export class SessionRuntime {
     }
 
     const pendingInput = this.activePrompt?.input;
+    const turnRunning = this.activePrompt?.started === true || this.unpromptedTurnId !== undefined;
+    const awaitingTurn = this.activePrompt !== undefined && !turnRunning;
     const adapted = adaptSdkEvent(this.adapterState, event, {
       pendingInput,
-      errorPhase: this.activePrompt?.started === false ? "preflight" : "runtime",
+      errorPhase: awaitingTurn ? "preflight" : "runtime",
     });
     this.adapterState = adapted.state;
 
@@ -476,11 +487,11 @@ export class SessionRuntime {
           ? { ...adapted.event, message: revokedMessage }
           : adapted.event;
       const wireEvent =
-        adaptedEvent.type === "error" && this.activePrompt?.started === true
+        adaptedEvent.type === "error" && turnRunning
           ? { ...adaptedEvent, terminal: false as const }
           : adaptedEvent;
       this.emitStreamEvent(wireEvent);
-      if (adaptedEvent.type === "error" && this.activePrompt !== undefined && !this.activePrompt.started) {
+      if (adaptedEvent.type === "error" && awaitingTurn) {
         this.settlePrompt({ status: "failed" });
       }
     }
@@ -512,7 +523,7 @@ export class SessionRuntime {
     if (outcome.type === "stream_complete") {
       if (terminal.reason === "cancelled") this.reverseRpc.cancelAll("Turn cancelled");
       this.emitStreamEvent(outcome);
-      this.settlePrompt({ status: terminal.reason === "cancelled" ? "cancelled" : "finished" });
+      this.settleTurn(terminal.turnId, { status: terminal.reason === "cancelled" ? "cancelled" : "finished" });
       return;
     }
 
@@ -527,7 +538,7 @@ export class SessionRuntime {
     if (terminal.error !== undefined) {
       this.suppressedError = { code: terminal.error.code, message: terminal.error.message };
     }
-    this.settlePrompt({ status: "failed" });
+    this.settleTurn(terminal.turnId, { status: "failed" });
   }
 
   private consumeSuppressedError(code: string, message: string): boolean {
@@ -572,6 +583,19 @@ export class SessionRuntime {
     }
   }
 
+  private emitTurnContinue(): void {
+    this.emitStreamEvent({ type: "TurnContinue", payload: {}, _sessionId: this.id });
+  }
+
+  private settleTurn(turnId: number, result: PromptResult): void {
+    if (this.unpromptedTurnId !== turnId) {
+      this.settlePrompt(result);
+      return;
+    }
+    this.unpromptedTurnId = undefined;
+    this.notifyActiveWorkSettled();
+  }
+
   private settlePrompt(result: PromptResult): void {
     const active = this.activePrompt;
     if (active === undefined || active.settled) return;
@@ -582,7 +606,7 @@ export class SessionRuntime {
   }
 
   private get hasActiveWork(): boolean {
-    return this.activePrompt !== undefined || this.hostActionActive;
+    return this.activePrompt !== undefined || this.hostActionActive || this.unpromptedTurnId !== undefined;
   }
 
   private waitForActiveWorkToSettle(): Promise<void> {

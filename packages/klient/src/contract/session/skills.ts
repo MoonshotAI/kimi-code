@@ -16,6 +16,7 @@ export const skillSummarySchema = z.object({
   disableModelInvocation: z.boolean().optional(),
   isSubSkill: z.boolean().optional(),
   scopes: z.array(z.enum(['tui', 'web'])).optional(),
+  argumentNames: z.array(z.string()).optional(),
 }) satisfies z.ZodType<Camelize<KapSkillDescriptor>>;
 
 export const sessionSkillCatalogContract = {

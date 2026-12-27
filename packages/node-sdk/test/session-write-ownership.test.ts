@@ -184,7 +184,7 @@ async function released(client: SDKRpcClientV2, sessionId: string): Promise<void
 
 async function takeOverWhileAThirdClientTries(resume?: () => Promise<never>) {
   const { a, observer, rpc, reader, connect, model, lease } = await clients();
-  model.lane('main').script(say('First reply.'), say('Second reply.'), say('Third reply.'));
+  model.script(say('First reply.'), say('Second reply.'));
   await prompt(a, 'First question.');
   lease.release();
   await released(rpc, a.id);
@@ -207,6 +207,7 @@ async function takeOverWhileAThirdClientTries(resume?: () => Promise<never>) {
 it('keeps the lock while it reads a taken-over session again', async () => {
   const { b, taken, model } = await takeOverWhileAThirdClientTries();
   expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
+  model.script(say('Third reply.'));
   await prompt(b, 'Third question.');
   expect(taken.length).toBeGreaterThan(0);
   expect(taken).not.toContain(true);
@@ -215,11 +216,13 @@ it('keeps the lock while it reads a taken-over session again', async () => {
 });
 
 it('frees the lock when reading a taken-over session again fails', async () => {
-  const { b, id, locks, taken } = await takeOverWhileAThirdClientTries(async () => {
+  const { b, id, locks, taken, model } = await takeOverWhileAThirdClientTries(async () => {
     throw new Error('unreadable');
   });
   expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
   await expect(b.prompt('Third question.')).rejects.toThrow('unreadable');
+  expect(model.requests('main')).toHaveLength(2);
+  model.verify();
   expect(taken.length).toBeGreaterThan(0);
   expect(taken).not.toContain(true);
   expect(locks.tryHold(id)).toBe(true);
