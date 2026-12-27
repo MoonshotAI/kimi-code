@@ -9,6 +9,7 @@ import { fakeModelConfig, startFakeModel, type FakeModel, type Step } from '@moo
 import { parse } from 'smol-toml';
 import { expect, onTestFinished, vi } from 'vitest';
 
+import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
 
 vi.setConfig({ testTimeout: 15_000 });
@@ -36,6 +37,7 @@ interface TuiInternals {
 export interface CommandTerminal {
   readonly home: TestHome;
   readonly harness: KimiHarness;
+  readonly host: SlashCommandHost;
   readonly state: TUIState;
   readonly session: Session | undefined;
   enter(text: string): void;
@@ -158,6 +160,7 @@ async function openTerminal(home: TestHome, session?: string): Promise<CommandTe
   return {
     home,
     harness,
+    host: tui as unknown as SlashCommandHost,
     state,
     get session() {
       return tui.session;
