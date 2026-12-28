@@ -1,0 +1,149 @@
+name: tmp perf adv chaos ui
+
+on:
+  push:
+    branches: [tmp/perf-adv-chaos-ui]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build CLI, Web, Desktop & verify Shiki dist chunks (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Verify exact base commit and build all bundles
+        run: |
+          git log --oneline -n 3
+          pnpm run build
+      - name: Inventory Shiki & worker dist chunks (desktop-dist & web-dist)
+        run: |
+          mkdir -p "${{ runner.temp }}/chaos-build"
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            function scan(dir) {
+              const out = [];
+              for (const entry of fs.readdirSync(dir, { recursive: true })) {
+                const full = path.join(dir, entry);
+                const st = fs.statSync(full);
+                if (st.isFile()) out.push({ file: entry.replace(/\\/g, "/"), bytes: st.size });
+              }
+              return {
+                totalFiles: out.length,
+                totalBytes: out.reduce((s, x) => s + x.bytes, 0),
+                shikiAssets: out.filter((x) => /shiki/i.test(x.file)).sort((a, b) => b.bytes - a.bytes),
+                workerAssets: out.filter((x) => /worker/i.test(x.file)).sort((a, b) => b.bytes - a.bytes),
+              };
+            }
+            const summary = {
+              commit: process.env.GITHUB_SHA,
+              desktopDist: scan("apps/desktop/desktop-dist"),
+              webDist: scan("apps/kimi-code/web-dist"),
+            };
+            fs.writeFileSync(path.join(process.env.RUNNER_TEMP, "chaos-build/dist-inventory.json"), JSON.stringify(summary, null, 2));
+            console.log(JSON.stringify({
+              desktopTotal: summary.desktopDist.totalFiles,
+              desktopShiki: summary.desktopDist.shikiAssets.length,
+              desktopWorkers: summary.desktopDist.workerAssets,
+              webTotal: summary.webDist.totalFiles,
+              webShiki: summary.webDist.shikiAssets.length,
+              webWorkers: summary.webDist.workerAssets,
+            }, null, 2));
+          '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chaos-dist-inventory
+          path: ${{ runner.temp }}/chaos-build/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chaos-cli-bundle
+          path: |
+            apps/kimi-code/dist/
+            apps/kimi-code/web-dist/
+            apps/kimi-code/native/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chaos-desktop-bundle
+          path: |
+            apps/desktop/out/
+            apps/desktop/desktop-dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  chaos:
+    name: Adversarial Chaos UI (${{ matrix.surface }})
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        surface: [desktop, web, webkit]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: chaos-cli-bundle
+          path: apps/kimi-code
+      - uses: actions/download-artifact@v8
+        with:
+          name: chaos-desktop-bundle
+          path: apps/desktop
+      - name: Install Electron & Xvfb deps (desktop)
+        if: ${{ matrix.surface == 'desktop' }}
+        run: |
+          bash scripts/test-infra/install-desktop-deps.sh
+          pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - name: Install Chromium (web)
+        if: ${{ matrix.surface == 'web' }}
+        run: pnpm --filter kimi-code-app exec playwright install --with-deps chromium
+      - name: Install WebKit (webkit)
+        if: ${{ matrix.surface == 'webkit' }}
+        run: pnpm --filter kimi-code-app exec playwright install --with-deps webkit
+      - name: Run Adversarial Chaos UI Suite (${{ matrix.surface }})
+        env:
+          PERF_SURFACE: ${{ matrix.surface }}
+          CHAOS_ARTIFACTS_DIR: ${{ runner.temp }}/chaos-${{ matrix.surface }}
+        run: |
+          mkdir -p "$CHAOS_ARTIFACTS_DIR"
+          if [[ "${{ matrix.surface }}" == "desktop" ]]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1920x1200x24" \
+              pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts adv-chaos-ui
+          else
+            pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts adv-chaos-ui
+          fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: chaos-ui-results-${{ matrix.surface }}
+          path: ${{ runner.temp }}/chaos-${{ matrix.surface }}
+          if-no-files-found: ignore
+          retention-days: 7
