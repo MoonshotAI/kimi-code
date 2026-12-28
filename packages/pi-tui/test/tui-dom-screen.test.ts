@@ -362,6 +362,45 @@ describe("TuiDomScreen layout effects", () => {
 		}
 	});
 
+	it("does not re-enter [DOM_ELEMENT]() when setFocus inspects a component that reads geometry during construction", async () => {
+		const tui = new TestTui(20, 4);
+		let creations = 0;
+		let rootBox: Box | undefined;
+		let textNode: TextBlock | undefined;
+		const component: DomComponent & { focused: boolean } = {
+			focused: false,
+			[DOM_ELEMENT]() {
+				if (rootBox) return rootBox;
+				creations++;
+				const box = new Box();
+				const label = new TextBlock("initial");
+				box.append(label);
+				void box.getBoundingClientRect().width;
+				textNode = label;
+				rootBox = box;
+				return box;
+			},
+			render: () => [],
+			invalidate: () => {},
+		};
+		const stack = new VStack([new Text("top", 0, 0)]);
+		tui.host.setLayoutRoot(stack);
+		await tui.start();
+		try {
+			stack.addChild(component);
+			tui.host.setFocus(component);
+			tui.host.requestRender();
+			await tui.flush();
+			assert.strictEqual(creations, 1);
+			assert.strictEqual(textNode?.isConnected, true);
+			textNode!.textContent = "updated";
+			await tui.flush();
+			assert.deepStrictEqual(tui.screen().slice(0, 2), ["top", "updated"]);
+		} finally {
+			tui.stop();
+		}
+	});
+
 	it("honors a forced render requested from an effect without scheduling another frame", async () => {
 		const tui = new TestTui(20, 3);
 		tui.document.root.append(new LinesCanvas(() => ["text"]));

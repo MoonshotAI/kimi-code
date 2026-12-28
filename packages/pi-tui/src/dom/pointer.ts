@@ -297,6 +297,7 @@ export class DocumentPointer {
 		let route: PointerRoute = layer ? "document" : "host";
 		switch (input.type) {
 			case "press": {
+				const activeBeforePress = this.document.activeElement;
 				const allowed = dispatchEvent(target, new TuiPointerEvent("pointerdown", init, FROM_USER));
 				// The host draws no scroll bar of an element, so the document drags those outside the top layer too.
 				if (allowed && this.startScrollbarDrag(target, input)) {
@@ -304,7 +305,9 @@ export class DocumentPointer {
 					break;
 				}
 				if (allowed && input.button === "left" && !hit.backdrop) {
-					focusOnPress(this.document, target, layer);
+					if (this.document.activeElement === activeBeforePress) {
+						focusOnPress(this.document, target, layer);
+					}
 					if (target instanceof TextControl) {
 						takeSelection(this.document.root, target);
 						const count = this.presses.count(target, input);

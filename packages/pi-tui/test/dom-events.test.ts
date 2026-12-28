@@ -147,10 +147,8 @@ describe("dispatchEvent", () => {
 		for (const layer of [new Dialog(), new Popover()] as const) {
 			const seen: boolean[] = [];
 			const listener = (event: TuiEvent): void => void seen.push(event.target === layer);
-			if (layer instanceof Dialog) layer.addEventListener("close", listener);
-			else layer.addEventListener("close", listener);
-			if (layer instanceof Dialog) layer.dispatchEvent(new TuiEvent("close"));
-			else layer.dispatchEvent(new TuiEvent("close"));
+			layer.addEventListener("close", listener);
+			layer.dispatchEvent(new TuiEvent("close"));
 			assert.deepStrictEqual(seen, [true]);
 		}
 	});

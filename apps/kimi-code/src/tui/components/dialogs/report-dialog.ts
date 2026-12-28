@@ -191,7 +191,7 @@ export class ReportDialog {
     this.dialog.style.minWidth = Math.max(this.dialog.style.minWidth ?? MIN_WIDTH, width);
     const shown = reuse([...this.view.children], pages[this.selected] ?? []);
     this.pages = pages.map((page, index) => (index === this.selected ? shown : page));
-    this.view.replaceChildren(...shown);
+    reconcileBoxChildren(this.view, shown);
     this.glyphs = this.pages.flat().flatMap((element) => instancesOf(SpinnerGlyph, element));
     if (this.glyphs.length > 0 && !this.closed) this.ticker.start();
     else this.ticker.stop();
@@ -379,6 +379,18 @@ export class ReportDialog {
   }
 }
 
+function reconcileBoxChildren(box: Box, desired: readonly Element[]): void {
+  const desiredSet = new Set(desired);
+  for (const child of box.children.slice()) {
+    if (!desiredSet.has(child)) child.remove();
+  }
+  for (let index = 0; index < desired.length; index++) {
+    const child = desired[index]!;
+    const current = box.children[index];
+    if (current !== child) box.insertBefore(child, current ?? null);
+  }
+}
+
 function reuse(current: readonly Element[], next: readonly Element[]): Element[] {
   const kept = new Set<Element>();
   const equal = next.map((element, index) => {
@@ -394,7 +406,7 @@ function reuse(current: readonly Element[], next: readonly Element[]): Element[]
     const old = current[index];
     if (old === undefined || kept.has(old) || !(old instanceof Box) || !sameNode(old, element)) return element;
     kept.add(old);
-    old.replaceChildren(...reuse([...old.children], [...element.children]));
+    reconcileBoxChildren(old, reuse([...old.children], [...element.children]));
     return old;
   });
 }

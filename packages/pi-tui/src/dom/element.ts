@@ -1103,12 +1103,12 @@ export function giveFocus(element: Element): boolean {
 	extras.host?.onDomFocusChange?.(element);
 	extras.host?.requestRender();
 	if (previous !== null && rootOf(previous) === root) {
-		dispatchEvent(previous, new TuiFocusEvent("blur", element), false);
-		dispatchEvent(previous, new TuiFocusEvent("focusout", element), true);
+		dispatchEvent(previous, new TuiFocusEvent("blur", element));
+		dispatchEvent(previous, new TuiFocusEvent("focusout", element));
 	}
 	if (extras.activeElement === element) {
-		dispatchEvent(element, new TuiFocusEvent("focus", previous), false);
-		dispatchEvent(element, new TuiFocusEvent("focusin", previous), true);
+		dispatchEvent(element, new TuiFocusEvent("focus", previous));
+		dispatchEvent(element, new TuiFocusEvent("focusin", previous));
 	}
 	if (extras.activeElement !== element) return false;
 	element[hooksSymbol]?.tookFocus?.();
@@ -1123,8 +1123,8 @@ export function clearActiveElement(root: Element, fireEvents = false): void {
 	extras.host?.onDomFocusChange?.(null);
 	extras.host?.requestRender();
 	if (fireEvents) {
-		dispatchEvent(previous, new TuiFocusEvent("blur", null), false);
-		dispatchEvent(previous, new TuiFocusEvent("focusout", null), true);
+		dispatchEvent(previous, new TuiFocusEvent("blur", null));
+		dispatchEvent(previous, new TuiFocusEvent("focusout", null));
 	}
 }
 
@@ -1262,12 +1262,8 @@ export function dropLostFocus(root: Element): void {
 }
 
 /** Sends the event to the target and its ancestors; returns false when a listener cancelled it. */
-export function dispatchEvent(
-	target: Element,
-	event: TuiEvent<unknown, unknown>,
-	bubbles: boolean = event.bubbles,
-): boolean {
-	return dispatch(target, event, bubbles, (element) => element[layoutSymbol].extras?.listeners);
+export function dispatchEvent(target: Element, event: TuiEvent<unknown, unknown>): boolean {
+	return dispatch(target, event, (element) => element[layoutSymbol].extras?.listeners);
 }
 
 /** Sends the element's scroll event when the frame ends, since a listener may not change the document during a layout. */
@@ -1405,7 +1401,7 @@ function sameStyleColor(color: StyleColor, other: StyleColor): boolean {
 	return other.kind === "alpha" && Object.is(color.alpha, other.alpha) && sameStyleColor(color.color, other.color);
 }
 
-function sameStyleValue(prev: unknown, next: unknown): boolean {
+export function sameStyleValue(prev: unknown, next: unknown): boolean {
 	if (Object.is(prev, next)) return true;
 	return isStyleColor(prev) && isStyleColor(next) && sameStyleColor(prev, next);
 }

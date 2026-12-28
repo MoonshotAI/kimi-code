@@ -107,13 +107,9 @@ export function listView(): ScrollView {
   return view;
 }
 
-export function keepScrollbarOffText(_root: Element): boolean {
-  return false;
-}
-
 export function revealRow(row: Element | undefined): void {
-  row?.scrollIntoView();
-  row?.children[0]?.scrollIntoView();
+  row?.scrollIntoView({ block: 'nearest' });
+  row?.children[0]?.scrollIntoView({ block: 'nearest' });
 }
 
 export function ruledHead(): Box {
@@ -417,9 +413,16 @@ export abstract class ElementDialog<TElements extends { readonly root: Box }>
     return this.elements.root;
   }
 
+  private connectedSynced = false;
+
   consumeLayoutChange(): boolean {
     const root = this.elements?.root;
-    if (root?.isConnected !== true || !keepScrollbarOffText(root)) return false;
+    if (root?.isConnected !== true) {
+      this.connectedSynced = false;
+      return false;
+    }
+    if (this.connectedSynced) return false;
+    this.connectedSynced = true;
     this.updateElements();
     return true;
   }

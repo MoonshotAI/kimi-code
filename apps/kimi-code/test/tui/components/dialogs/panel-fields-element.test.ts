@@ -1,5 +1,5 @@
 import { Text, TuiDomScreen } from '@moonshot-ai/pi-tui';
-import { TextControl } from '@moonshot-ai/pi-tui/dom';
+import { ScrollView, TextControl, type Element } from '@moonshot-ai/pi-tui/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiKeyInputDialogComponent } from '#/tui/components/dialogs/api-key-input-dialog';
@@ -355,17 +355,30 @@ describe('the fields of the panels on TuiDomScreen', () => {
 
   describe.each([SMALL_SIZES[1]!, SMALL_SIZES[3]!])('scrolled by the wheel in a terminal of $width x $height', (size) => {
     it.each([...FIELDS, ...MASKED_FIELDS])('$field: the wheel reaches every word of the panel', async (field) => {
-      const tall = await openField(field, undefined, { ...size, height: 60 });
-      const { screen, send } = await openField(field, undefined, size);
+      const { screen, document, control, send } = await openField(field, undefined, size);
+      let tall = await openField(field, undefined, { ...size, height: 60 });
+      const gutter = tall.control.getBoundingClientRect().width - control.getBoundingClientRect().width;
+      if (gutter > 0) {
+        tall = await openField(field, undefined, { width: size.width - gutter, height: 60 });
+      }
+      const scrollViews: ScrollView[] = [];
+      const collectScrollViews = (node: Element): void => {
+        if (node instanceof ScrollView) scrollViews.push(node);
+        for (const child of node.children) collectScrollViews(child);
+      };
+      collectScrollViews(document.root);
+      const scrollKey = (): string => scrollViews.map((view) => String(view.scrollTop)).join(',');
       const seen = new Set(panelWords(screen));
       const at = `${String(size.width / 2)};${String((screen.vt.getCursorPosition()?.y ?? 0) + 1)}M`;
       for (const wheel of [`\u001B[<64;${at}`, `\u001B[<65;${at}`]) {
         let before: string;
+        let beforeScroll: string;
         do {
           before = screen.vt.getViewport().join('\n');
+          beforeScroll = scrollKey();
           await send(wheel);
           for (const word of panelWords(screen)) seen.add(word);
-        } while (screen.vt.getViewport().join('\n') !== before);
+        } while (screen.vt.getViewport().join('\n') !== before || scrollKey() !== beforeScroll);
       }
       expect(panelWords(tall.screen).filter((word) => !seen.has(word))).toEqual([]);
     });

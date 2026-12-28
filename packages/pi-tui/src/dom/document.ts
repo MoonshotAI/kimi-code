@@ -173,11 +173,6 @@ export function notifyDocumentSelectionChange(document: TuiDocument): void {
 	document.dispatchEvent(new TuiEvent<TuiDocument, TuiDocument, "selectionchange">("selectionchange"));
 }
 
-/** The document the element is in, or else the one of the screen that runs; see Element.ownerDocument. */
-export function getOwnerDocument(element: Element): TuiDocument | null {
-	return element.ownerDocument;
-}
-
 /** Sets the colors the terminal reported, which colors with an opacity are mixed with, and repaints the document. */
 export function setTerminalColors(document: TuiDocument, terminal: TerminalColors): void {
 	document[cellColorsSymbol] = new CellColors(document.theme, terminal);

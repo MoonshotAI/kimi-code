@@ -48,7 +48,6 @@ import {
   choiceLine,
   ElementDialog,
   indented,
-  keepScrollbarOffText,
   listView,
   multiLine,
   ONE_ROW,
@@ -705,7 +704,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
       dom.laidOut.textWidth === textWidth &&
       dom.laidOut.terminalRows === terminalRows
     ) {
-      return keepScrollbarOffText(dom.root);
+      return false;
     }
     dom.laidOut = { width, textWidth, terminalRows };
     this.syncDom(false);

@@ -206,6 +206,24 @@ function subjectParts(item: LogicalTranscriptItem, subject: string): readonly [s
   return [lineFeeds(subject.slice(0, start)), lineFeeds(subject.slice(start, end)), lineFeeds(subject.slice(end))];
 }
 
+function replaceInlineIfChanged(block: TextBlock, nodes: readonly (Span | string)[]): void {
+  const current = block.children;
+  if (
+    nodes.every((node): node is Span => typeof node !== 'string') &&
+    current.length === nodes.length &&
+    block.textContent === nodes.map((span) => span.textContent).join('') &&
+    current.every(
+      (span, index) =>
+        span.textContent === nodes[index]!.textContent &&
+        span.href === nodes[index]!.href &&
+        JSON.stringify(span.style) === JSON.stringify(nodes[index]!.style),
+    )
+  ) {
+    return;
+  }
+  block.replaceChildren(...nodes);
+}
+
 function subjectNodes(item: LogicalTranscriptItem, subject: string): Span[] {
   const [before, target, after] = subjectParts(item, subject);
   return [
@@ -593,7 +611,7 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
           textOverflow: 'ellipsis',
           lineClamp: 1,
         });
-        slot.subjectBlock.replaceChildren(...subjectNodes(slot.item, subject));
+        replaceInlineIfChanged(slot.subjectBlock, subjectNodes(slot.item, subject));
       } else {
         slot.subjectBlock.hidden = true;
         slot.subjectBlock.replaceChildren();
@@ -648,7 +666,7 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
       textOverflow: undefined,
       lineClamp: undefined,
     });
-    slot.subjectBlock.replaceChildren(...subjectNodes(slot.item, subject), ...suffixNodes);
+    replaceInlineIfChanged(slot.subjectBlock, [...subjectNodes(slot.item, subject), ...suffixNodes]);
   }
 
   render(width: number): string[] {
