@@ -91,7 +91,11 @@ export class CloudSecondaryModelService
     const fallback = this._register(
       config.registerSectionFallback<SecondaryModelConfig>(SECONDARY_MODEL_SECTION, {
         provide: (local) => hasLocalConfig(local) ? undefined : this.section,
-        toUserValue: (edited) => hasPool(edited) ? edited : undefined,
+        toUserValue: (edited) => {
+          if (hasPool(edited)) return edited;
+          const rule = edited.rule?.trim();
+          return rule && rule !== this.section?.rule ? edited : undefined;
+        },
         onDidPersist: (value) => {
           this.dismissals.record(this.tracked.peek(), value === undefined);
           this.section = this.resolveSection();

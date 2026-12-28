@@ -455,6 +455,16 @@ describe('CloudSecondaryModelService (effective secondary_model overlay)', () =>
     });
   });
 
+  it('saves a new rule when the user clears the last cloud candidate', async () => {
+    const { config } = await setup({
+      cloudValue: { version: 1, models: { k3: 'deep' }, rule: 'prefer fast' },
+    });
+    const edited = { followMain: true, rule: 'prefer deep' };
+    await config.set(SECONDARY_MODEL_SECTION, { ...edited, models: null });
+    await config.reload();
+    expect(config.inspect(SECONDARY_MODEL_SECTION).userValue).toEqual(edited);
+  });
+
   it('strips a cloud-supplied rule when the desktop client clears all candidate models back to follow-main', async () => {
     const { config, readDiskToml } = await setup({
       cloudValue: {
