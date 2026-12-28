@@ -4,11 +4,9 @@ import { useI18n } from 'vue-i18n';
 import type { AppProjectSummary } from '../../core/api';
 import { basename, isMacosDesktop, nativePath } from '../../core/lib';
 import {
-  projectNews,
   projectsStore,
   sidebarOrderStore,
   sortProjects,
-  type ProjectNews,
   type ProjectOrder,
   type ProjectPageOrder,
 } from '../../client/stores';
@@ -20,6 +18,7 @@ import SortMenuItems from '../sidebar/SortMenuItems.vue';
 import ProjectEmpty from './empty/ProjectEmpty.vue';
 import TowerProjectCard from './TowerProjectCard.vue';
 import { projectActions } from '../../client/composables/projectActions';
+import { projectNews, type ProjectNews } from '../../client/composables/projectNews';
 
 const TOOLS_FROM = 4;
 const CLOCK_MS = 30_000;

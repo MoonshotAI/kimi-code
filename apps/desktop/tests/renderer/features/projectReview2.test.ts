@@ -33,7 +33,7 @@ import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import { OpenThreadLinkKey } from '../../../src/renderer/core/contracts';
 import { camelKeys } from '../../../src/renderer/core/lib';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
-import { approvalsStore, projectNews, projectsStore, sessionsStore, sessionViewsStore, tasksStore } from '../../../src/renderer/client/stores';
+import { approvalsStore, projectsStore, sessionsStore, sessionViewsStore, tasksStore } from '../../../src/renderer/client/stores';
 import { atlasProjectFixture, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
@@ -45,6 +45,7 @@ import ThreadView from '../../../src/renderer/features/projects/ThreadView.vue';
 import { waitReasonText } from '../../../src/renderer/features/projects/threadPresentation';
 import recorded from './fixtures/projectRecorded.json';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
+import { projectNews } from '../../../src/renderer/client/composables/projectNews';
 import { useSessionViews } from '../../../src/renderer/client/composables/useSessionViews';
 
 

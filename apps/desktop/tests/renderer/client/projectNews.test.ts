@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { projectNews } from '../../../src/renderer/client/stores/projectNews';
+import { projectNews } from '../../../src/renderer/client/composables/projectNews';
 import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionViews';
 
 const storage = new Map<string, string>();

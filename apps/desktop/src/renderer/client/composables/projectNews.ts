@@ -1,4 +1,4 @@
-import { sessionViewsStore } from './sessionViews';
+import { sessionViewsStore } from '../stores/sessionViews';
 
 export interface ProjectNews {
   waiting: number;

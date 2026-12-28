@@ -60,7 +60,6 @@ export { useUiPreferencesStore, uiPreferencesStore } from './uiPreferences';
 export { useCliSessionImportStore, cliSessionImportStore } from './cliSessionImport';
 export { useProjectsStore, projectsStore, type SidebarProject } from './projects';
 export { useProjectWorktreesStore, projectWorktreesStore, type ProjectWorktreesBusy } from './projectWorktrees';
-export { projectNews, type ProjectNews, type ProjectNewsSource } from './projectNews';
 export {
   useSidebarOrderStore,
   sidebarOrderStore,

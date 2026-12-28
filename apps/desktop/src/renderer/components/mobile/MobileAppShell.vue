@@ -12,8 +12,8 @@ import {
 } from '../../core/lib';
 import { toast } from '../../client/client';
 import { useHostProfile } from '../../core/composables';
-import { phoneStepBack, useIsWideMobile } from '../../client/composables';
-import { projectNews, projectsStore } from '../../client/stores';
+import { phoneStepBack, projectNews, useIsWideMobile } from '../../client/composables';
+import { projectsStore } from '../../client/stores';
 import { AddWorkspaceDialog, BottomSheet } from '../../features';
 import { Avatar, Button, Icon, Input, isImeKeyEvent } from '../../ui';
 import { useRemoteControl } from '../../composables/useRemoteControl';

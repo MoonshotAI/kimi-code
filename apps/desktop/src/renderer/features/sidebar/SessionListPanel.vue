@@ -26,8 +26,8 @@ import {
 } from '../../core/lib';
 import { useHostProfile, useSidebarTabs, useAppearance } from '../../core/composables';
 import { SESSIONS_EXPAND_BATCH } from '../../client/client';
-import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot, whenActiveSessionShown, projectActions } from '../../client/composables';
-import { cliSessionImportStore, hostsStore, projectNews, projectsStore, sessionViewsStore, sidebarOrderStore, sortProjects, sessionsStore, workspacesStore, sessionListStore, type ProjectOrder } from '../../client/stores';
+import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot, whenActiveSessionShown, projectActions, projectNews } from '../../client/composables';
+import { cliSessionImportStore, hostsStore, projectsStore, sessionViewsStore, sidebarOrderStore, sortProjects, sessionsStore, workspacesStore, sessionListStore, type ProjectOrder } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '../../ui';
