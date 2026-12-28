@@ -16,7 +16,10 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
-import { DialogTitleRow, RuledScrollDialogView } from '#/tui/components/dialogs/choice-picker';
+import {
+  DialogTitleRow,
+  RuledScrollDialogView,
+} from '#/tui/components/dialogs/dialog-chrome';
 import {
   choiceLine,
   DECORATION,
