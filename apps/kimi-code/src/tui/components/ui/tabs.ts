@@ -104,6 +104,9 @@ export class Tabs extends Box {
 
   set items(value: readonly TabItem[]) {
     this.#items = [...value];
+    if (!this.#items.some((item) => item.value === this.#value)) {
+      this.#value = this.#enabledItems()[0]?.value ?? this.#items[0]?.value ?? '';
+    }
     this.#reconcileNodes();
     this.#syncVisualState();
   }

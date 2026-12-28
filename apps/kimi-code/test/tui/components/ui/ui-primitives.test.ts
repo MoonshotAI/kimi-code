@@ -305,6 +305,15 @@ describe('UI design system primitives', () => {
         await flushFrame();
         expect(tabs.value).toBe('all');
         expect(changes).toEqual(['openai', 'all', 'openai']);
+
+        const dynamic = new Tabs();
+        dynamic.items = [
+          { value: 'first', label: 'First' },
+          { value: 'second', label: 'Second' },
+        ];
+        expect(dynamic.value).toBe('first');
+        dynamic.items = [{ value: 'third', label: 'Third' }];
+        expect(dynamic.value).toBe('third');
       } finally {
         stop();
       }
