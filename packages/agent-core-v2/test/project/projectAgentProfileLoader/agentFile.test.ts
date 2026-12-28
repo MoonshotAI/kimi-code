@@ -194,7 +194,7 @@ describe('agentProfileFromFile', () => {
       skills: 'SKILLS_LISTING',
       pluginSections: 'PLUGIN_INSTRUCTIONS',
     };
-    const prompt = profile.systemPrompt(context);
+    const prompt = profile.renderSystemPrompt(context).text;
 
     expect(prompt).toBe('PROMPT_BODY');
     expect(profile.tools).toBeUndefined();
@@ -213,7 +213,7 @@ describe('agentProfileFromFile', () => {
       skills: 'SKILLS_LISTING',
     };
 
-    expect(profile.systemPrompt(context)).toBe(
+    expect(profile.renderSystemPrompt(context).text).toBe(
       'cwd=${cwd} agents=${agents_md} skills=${skills}',
     );
   });
@@ -224,7 +224,7 @@ describe('agentProfileFromFile', () => {
       basePrompt,
     );
 
-    expect(profile.systemPrompt({})).toBe('skills=${skills}');
+    expect(profile.renderSystemPrompt({}).text).toBe('skills=${skills}');
   });
 
   it('keeps ${skills} literal when Skill is in disallowedTools', () => {
@@ -233,7 +233,7 @@ describe('agentProfileFromFile', () => {
       basePrompt,
     );
 
-    expect(profile.systemPrompt({})).toBe('skills=${skills}');
+    expect(profile.renderSystemPrompt({}).text).toBe('skills=${skills}');
   });
 
   it('embeds the effective default prompt via ${base_prompt}', () => {
@@ -242,7 +242,7 @@ describe('agentProfileFromFile', () => {
       basePrompt,
     );
 
-    expect(profile.systemPrompt({})).toBe('extra instructions\n\nBASE_PROMPT');
+    expect(profile.renderSystemPrompt({}).text).toBe('extra instructions\n\nBASE_PROMPT');
   });
 
   it('forwards the base prompt environment disclosure through renderSystemPrompt', () => {
@@ -265,7 +265,7 @@ describe('agentProfileFromFile', () => {
       basePrompt,
     );
 
-    const prompt = profile.systemPrompt({});
+    const prompt = profile.renderSystemPrompt({}).text;
 
     expect(prompt).toBe('before\n${plugin_sections}after');
   });

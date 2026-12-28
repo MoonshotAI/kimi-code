@@ -2,7 +2,6 @@ import { join } from 'pathe';
 
 import {
   DEFAULT_AGENT_PROFILE_NAME,
-  normalizeAgentProfile,
   type AgentProfile,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { renderPromptTemplateResult } from '#/app/agentProfileCatalog/profile-shared';
@@ -35,7 +34,7 @@ export async function loadSystemMdProfile(
     return undefined;
   }
   if (text.trim().length === 0) return undefined;
-  return normalizeAgentProfile({
+  return {
     name: DEFAULT_AGENT_PROFILE_NAME,
     description: builtinDefault.description,
     override: true,
@@ -44,5 +43,5 @@ export async function loadSystemMdProfile(
     subagents: builtinDefault.subagents,
     renderSystemPrompt: (context) =>
       renderPromptTemplateResult(text, context, (ctx) => builtinDefault.renderSystemPrompt(ctx)),
-  });
+  };
 }

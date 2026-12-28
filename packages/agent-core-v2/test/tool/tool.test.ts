@@ -72,7 +72,7 @@ import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { MODELS_SECTION } from '#/features/providerCatalog/config/configSection';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
-import { normalizeAgentProfile, type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
@@ -563,22 +563,29 @@ function subagentMeta(parentAgentId = 'main'): AgentMeta {
   };
 }
 
+function testProfile(
+  definition: Omit<AgentProfile, 'renderSystemPrompt'> & { readonly prompt?: string },
+): AgentProfile {
+  const text = definition.prompt ?? definition.name;
+  return {
+    ...definition,
+    renderSystemPrompt: (ctx) => ({ text, environment: { cwd: ctx.cwd ?? '' } }),
+  };
+}
+
 function discoveredCatalog(): ISessionAgentProfileCatalog {
-  const agent = normalizeAgentProfile({
+  const agent = testProfile({
     name: 'agent',
     description: 'Default agent',
     subagents: ['coder', 'explore', 'plan'],
-    systemPrompt: () => 'agent',
   });
-  const coder = normalizeAgentProfile({
+  const coder = testProfile({
     name: 'coder',
     description: 'Coder',
-    systemPrompt: () => 'coder',
   });
-  const reviewer = normalizeAgentProfile({
+  const reviewer = testProfile({
     name: 'reviewer',
     description: 'Reviewer',
-    systemPrompt: () => 'reviewer',
   });
   const profiles = [agent, coder, reviewer];
   return {
@@ -714,22 +721,19 @@ describe('Agent tool description', () => {
   });
 
   it('keeps the description byte-identical when profiles or model capabilities change', async () => {
-    const caller = normalizeAgentProfile({
+    const caller = testProfile({
       name: 'agent',
       description: 'Default agent',
       subagents: ['coder'],
-      systemPrompt: () => 'agent',
     });
-    const coder = normalizeAgentProfile({
+    const coder = testProfile({
       name: 'coder',
       description: 'Coder',
       tools: ['Read', 'ReadMediaFile', 'select_tools'],
-      systemPrompt: () => 'coder',
     });
-    const explore = normalizeAgentProfile({
+    const explore = testProfile({
       name: 'explore',
       description: 'Explorer',
-      systemPrompt: () => 'explore',
     });
     const profiles = [caller, coder];
     const catalog: ISessionAgentProfileCatalog = {
@@ -944,21 +948,18 @@ describe('subagent roles reminder', () => {
   });
 
   it('pushes only role diffs on add, description edit, and remove', async () => {
-    const agent = normalizeAgentProfile({
+    const agent = testProfile({
       name: 'agent',
       description: 'Default agent',
       subagents: ['coder', 'explore'],
-      systemPrompt: () => 'agent',
     });
-    const coder = normalizeAgentProfile({
+    const coder = testProfile({
       name: 'coder',
       description: 'Coder',
-      systemPrompt: () => 'coder',
     });
-    const explore = normalizeAgentProfile({
+    const explore = testProfile({
       name: 'explore',
       description: 'Explorer',
-      systemPrompt: () => 'explore',
     });
     const live = mutableCatalog(agent, [coder, explore]);
     ctx = await openTestAgent(
@@ -973,11 +974,10 @@ describe('subagent roles reminder', () => {
     expect(roleReminders()[0]).not.toContain('- agent:');
 
     live.profiles.push(
-      normalizeAgentProfile({
+      testProfile({
         name: 'deploy',
         description: 'Deploys services',
         whenToUse: 'Use for production releases',
-        systemPrompt: () => 'deploy',
       }),
     );
     await live.fire();
@@ -989,10 +989,10 @@ describe('subagent roles reminder', () => {
     expect(roleReminders()[1]).not.toContain('- explore:');
     expect(roleReminders()[1]).not.toContain('replaces any earlier one');
 
-    live.profiles[0] = normalizeAgentProfile({
+    live.profiles[0] = testProfile({
       name: 'coder',
       description: 'Updated coder',
-      systemPrompt: () => 'coder v2',
+      prompt: 'coder v2',
     });
     await live.fire();
     await runTurn('turn 3');
@@ -1020,29 +1020,25 @@ describe('subagent roles reminder', () => {
   });
 
   it('honors the caller binding allowlist and excludes delegating targets when inherited', async () => {
-    const defaultProfile = normalizeAgentProfile({
+    const defaultProfile = testProfile({
       name: 'agent',
       description: 'Default agent',
       subagents: ['coder', 'orchestrator', 'explore'],
-      systemPrompt: () => 'agent',
     });
-    const orchestrator = normalizeAgentProfile({
+    const orchestrator = testProfile({
       name: 'orchestrator',
       description: 'Orchestrator',
       tools: ['Agent', 'Read'],
-      systemPrompt: () => 'orchestrator',
     });
-    const coder = normalizeAgentProfile({
+    const coder = testProfile({
       name: 'coder',
       description: 'Coder',
       tools: ['Read', 'Edit'],
-      systemPrompt: () => 'coder',
     });
-    const explore = normalizeAgentProfile({
+    const explore = testProfile({
       name: 'explore',
       description: 'Explorer',
       tools: ['Read'],
-      systemPrompt: () => 'explore',
     });
     const live = mutableCatalog(defaultProfile, [orchestrator, coder, explore]);
     ctx = await openTestAgent(
@@ -1626,23 +1622,20 @@ describe('Agent tool execution contract', () => {
   }
 
   function allowlistCatalog(allowlist: readonly string[]): ISessionAgentProfileCatalog {
-    const caller: AgentProfile = normalizeAgentProfile({
+    const caller: AgentProfile = testProfile({
       name: 'orchestrator',
       description: 'Orchestrator',
       subagents: allowlist,
-      systemPrompt: () => 'orchestrator',
     });
-    const coder: AgentProfile = normalizeAgentProfile({
+    const coder: AgentProfile = testProfile({
       name: 'coder',
       description: 'Coder',
       tools: ['Bash', 'Read'],
-      systemPrompt: () => 'coder',
     });
-    const explore: AgentProfile = normalizeAgentProfile({
+    const explore: AgentProfile = testProfile({
       name: 'explore',
       description: 'Explorer',
       tools: ['Read'],
-      systemPrompt: () => 'explore',
     });
     const profiles = [caller, coder, explore];
     return {
@@ -1703,23 +1696,20 @@ describe('Agent tool execution contract', () => {
   });
 
   it('blocks fallback delegation to profiles that can themselves delegate', async () => {
-    const agent = normalizeAgentProfile({
+    const agent = testProfile({
       name: 'agent',
       description: 'Default agent',
       subagents: ['coder', 'explore'],
-      systemPrompt: () => 'agent',
     });
-    const coder = normalizeAgentProfile({
+    const coder = testProfile({
       name: 'coder',
       description: 'Coder',
       tools: ['Agent', 'Read'],
-      systemPrompt: () => 'coder',
     });
-    const explore = normalizeAgentProfile({
+    const explore = testProfile({
       name: 'explore',
       description: 'Explorer',
       tools: ['Read'],
-      systemPrompt: () => 'explore',
     });
     const profiles: AgentProfile[] = [agent, coder, explore];
     const catalog: ISessionAgentProfileCatalog = {

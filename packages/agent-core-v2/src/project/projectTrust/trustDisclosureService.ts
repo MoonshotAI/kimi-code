@@ -2,12 +2,12 @@ import { isAbsolute, relative } from 'pathe';
 
 import type { ILogService } from '#/_base/log/log';
 import {
+  foldAgentProfileRegistrations,
   isVisibleAgentProfileSource,
   type AgentProfileRegistration,
   type AgentProfileViewer,
   type IAgentProfileRegistry,
 } from '#/app/agentProfileCatalog/agentProfileRegistry';
-import { BUILTIN_AGENT_PROFILE_SOURCE_ID } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
 import type { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
@@ -266,29 +266,10 @@ export class ProjectTrustDisclosureService implements IProjectTrustDisclosure {
   }
 
   private effectiveWorkspaceProfiles(): readonly string[] {
-    const entries = this.profileEntries();
-    const builtinNames = new Set(
-      entries
-        .find((entry) => entry.sourceId === BUILTIN_AGENT_PROFILE_SOURCE_ID)
-        ?.contribution.profiles.map((profile) => profile.name) ?? [],
-    );
-    const winners = new Map<string, string>();
-    const ordered = entries
-      .filter((entry) => entry.sourceId !== BUILTIN_AGENT_PROFILE_SOURCE_ID)
-      .toSorted((a, b) => b.priority - a.priority);
-    for (const entry of ordered) {
-      const seen = new Set<string>();
-      for (const profile of entry.contribution.profiles) {
-        if (seen.has(profile.name)) continue;
-        seen.add(profile.name);
-        if (winners.has(profile.name)) continue;
-        if (builtinNames.has(profile.name) && profile.override !== true) continue;
-        winners.set(profile.name, entry.sourceId);
-      }
-    }
-    return [...winners]
-      .filter(([, sourceId]) => sourceId === 'workspace')
-      .map(([name]) => name)
+    const { inspections } = foldAgentProfileRegistrations(this.profileEntries());
+    return [...inspections.values()]
+      .filter((inspection) => inspection.sourceId === 'workspace')
+      .map((inspection) => inspection.name)
       .toSorted();
   }
 }

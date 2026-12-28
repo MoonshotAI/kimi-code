@@ -11,7 +11,6 @@ import {
   type AgentProfileContributionRecord,
 } from '#/app/agentProfileCatalog/agentProfileContribution';
 import { AgentProfileRegistryService } from '#/app/agentProfileCatalog/agentProfileRegistryService';
-import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 
 interface IContributor {
   readonly record: AgentProfileContributionRecord;
@@ -36,7 +35,14 @@ function record(
     sourceId,
     priority: options?.priority,
     workspaceKey: options?.workspaceKey,
-    contribution: { profiles: [normalizeAgentProfile({ name: marker, systemPrompt: () => marker })] },
+    contribution: {
+      profiles: [
+        {
+          name: marker,
+          renderSystemPrompt: (ctx) => ({ text: marker, environment: { cwd: ctx.cwd ?? '' } }),
+        },
+      ],
+    },
   };
 }
 

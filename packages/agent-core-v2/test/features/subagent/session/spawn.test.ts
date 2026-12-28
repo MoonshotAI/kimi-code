@@ -13,10 +13,7 @@ import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemet
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
 import { ILogService } from '#/_base/log/log';
-import {
-  normalizeAgentProfile,
-  type AgentProfile,
-} from '#/app/agentProfileCatalog/agentProfileCatalog';
+import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
@@ -122,16 +119,16 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       modelCapabilities: {} as never,
     };
     profiles = [
-      normalizeAgentProfile({
+      {
         name: 'coder',
         description: 'Coder',
-        systemPrompt: () => 'coder',
-      }),
-      normalizeAgentProfile({
+        renderSystemPrompt: (ctx) => ({ text: 'coder', environment: { cwd: ctx.cwd ?? '' } }),
+      },
+      {
         name: 'explore',
         description: 'Explorer',
-        systemPrompt: () => 'explore',
-      }),
+        renderSystemPrompt: (ctx) => ({ text: 'explore', environment: { cwd: ctx.cwd ?? '' } }),
+      },
     ];
     modelIds = new Set(['main-model']);
     modelMeta = new Map();
@@ -675,12 +672,12 @@ describe('SessionSubagentService planSpawn and spawn', () => {
 
   it('applies the profile prompt prefix, made for the environment of the child, to the spawned prompt', async () => {
     profiles = [
-      normalizeAgentProfile({
+      {
         name: 'coder',
         description: 'Coder',
         promptPrefix: async ({ environmentId }) => `PREFIX-FOR ${environmentId}`,
-        systemPrompt: () => 'coder',
-      }),
+        renderSystemPrompt: (ctx) => ({ text: 'coder', environment: { cwd: ctx.cwd ?? '' } }),
+      },
     ];
     const svc = service();
 

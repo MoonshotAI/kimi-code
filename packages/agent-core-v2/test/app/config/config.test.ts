@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { ResolvedAgentProfile } from '#/agent/profile/profile';
-import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import {
   Error2,
   ErrorCodes,
@@ -223,11 +222,14 @@ describe('Agent config', () => {
   });
 
   it('useProfile emits the rendered system prompt and active tools', async () => {
-    const resolvedProfile: ResolvedAgentProfile = normalizeAgentProfile({
+    const resolvedProfile: ResolvedAgentProfile = {
       name: 'test-profile',
-      systemPrompt: () => 'Profile system prompt.',
+      renderSystemPrompt: (ctx) => ({
+        text: 'Profile system prompt.',
+        environment: { cwd: ctx.cwd ?? '' },
+      }),
       tools: ['Read'],
-    });
+    };
 
     profile.useProfile(resolvedProfile, {
       cwd: process.cwd(),
@@ -241,12 +243,14 @@ describe('Agent config', () => {
   });
 
   it('useProfile passes replyRendering to profile system prompts', async () => {
-    const resolvedProfile: ResolvedAgentProfile = normalizeAgentProfile({
+    const resolvedProfile: ResolvedAgentProfile = {
       name: 'context-profile',
-      systemPrompt: (context) =>
-        `Prompt with reply rendering: ${context.replyRendering ?? 'none'}`,
+      renderSystemPrompt: (context) => ({
+        text: `Prompt with reply rendering: ${context.replyRendering ?? 'none'}`,
+        environment: { cwd: context.cwd ?? '' },
+      }),
       tools: ['Read'],
-    });
+    };
 
     profile.useProfile(resolvedProfile, {
       cwd: process.cwd(),

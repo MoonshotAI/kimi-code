@@ -14,7 +14,8 @@ import { TOOLS_DISABLED_ENV, TOOLS_SECTION } from '#/agent/toolPolicy/configSect
 import { toActiveToolDescriptions } from '#/agent/toolActivation/toolActivationService';
 import {
   DEFAULT_AGENT_PROFILE_NAME,
-  normalizeAgentProfile,
+  type AgentProfile,
+  type AgentProfileContext,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import { BuiltinAgentProfileLoaderService } from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
@@ -71,6 +72,13 @@ import {
 
 const MOCK_MODEL = 'mock-model';
 
+function renderText(text: string | (() => string)) {
+  return (ctx: AgentProfileContext) => ({
+    text: typeof text === 'function' ? text() : text,
+    environment: { cwd: ctx.cwd ?? '' },
+  });
+}
+
 function profileServices(ctx: TestAgentContext): {
   profile: IAgentLoopService;
   defaultProfile: IAgentProfileService;
@@ -111,7 +119,7 @@ describe('AgentProfileService.bind', () => {
     registerAgentProfile({
       name: 'delegates-explore',
       subagents: ['explore'],
-      systemPrompt: () => 'delegate test',
+      renderSystemPrompt: renderText('delegate test'),
     });
   });
 
@@ -252,12 +260,12 @@ describe('AgentProfileService.bind', () => {
       priority: 30,
       contribution: {
         profiles: [
-          normalizeAgentProfile({
+          {
             name: 'code-reviewer',
             description: 'Reviews code',
             tools: ['Read'],
-            systemPrompt: () => 'reviewer',
-          }),
+            renderSystemPrompt: renderText('reviewer'),
+          } satisfies AgentProfile,
         ],
       },
     });
@@ -304,12 +312,12 @@ describe('AgentProfileService.bind', () => {
       priority: 30,
       contribution: {
         profiles: [
-          normalizeAgentProfile({
+          {
             name: 'code-reviewer',
             description: 'Reviews code',
             tools: ['Read'],
-            systemPrompt: () => 'reviewer',
-          }),
+            renderSystemPrompt: renderText('reviewer'),
+          } satisfies AgentProfile,
         ],
       },
     });
@@ -336,12 +344,12 @@ describe('AgentProfileService.bind', () => {
       priority: 30,
       contribution: {
         profiles: [
-          normalizeAgentProfile({
+          {
             name: 'custom-main',
             description: 'Custom main agent',
             subagents: ['coder'],
-            systemPrompt: () => 'custom main',
-          }),
+            renderSystemPrompt: renderText('custom main'),
+          },
         ],
       },
     });
@@ -358,12 +366,12 @@ describe('AgentProfileService.bind', () => {
       priority: 30,
       contribution: {
         profiles: [
-          normalizeAgentProfile({
+          {
             name: 'wild-main',
             description: 'Wildcard main agent',
             subagents: ['*'],
-            systemPrompt: () => 'wild main',
-          }),
+            renderSystemPrompt: renderText('wild main'),
+          },
         ],
       },
     });
@@ -511,7 +519,7 @@ describe('AgentProfileService.bind', () => {
       getDefault: () => ({
         name: DEFAULT_AGENT_PROFILE_NAME,
         tools: undefined,
-        systemPrompt: () => '',
+        renderSystemPrompt: renderText(''),
       }),
       list: () => [],
       load: async () => {},
@@ -753,18 +761,18 @@ describe('AgentToolPolicyService tool denylist', () => {
     registerAgentProfile({
       name: 'deny-builtin',
       disallowedTools: ['Bash'],
-      systemPrompt: () => 'deny test',
+      renderSystemPrompt: renderText('deny test'),
     });
     registerAgentProfile({
       name: 'deny-over-allow',
       tools: ['Read', 'Bash'],
       disallowedTools: ['Bash'],
-      systemPrompt: () => 'deny test',
+      renderSystemPrompt: renderText('deny test'),
     });
     registerAgentProfile({
       name: 'deny-mcp',
       disallowedTools: ['mcp__github__*'],
-      systemPrompt: () => 'deny test',
+      renderSystemPrompt: renderText('deny test'),
     });
   });
 
@@ -899,7 +907,7 @@ describe('AgentToolPolicyService tool denylist', () => {
       getDefault: () => ({
         name: DEFAULT_AGENT_PROFILE_NAME,
         tools: undefined,
-        systemPrompt: () => '',
+        renderSystemPrompt: renderText(''),
       }),
       list: () => [],
       load: async () => {},
@@ -976,7 +984,7 @@ describe('AgentToolPolicyService global [tools] config', () => {
       name: 'config-intersect',
       tools: ['Read', 'Bash'],
       disallowedTools: ['Bash'],
-      systemPrompt: () => 'config intersect test',
+      renderSystemPrompt: renderText('config intersect test'),
     });
   });
 
@@ -1092,7 +1100,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
     registerAgentProfile({
       name: 'session-deny',
       disallowedTools: ['Write'],
-      systemPrompt: () => 'session deny test',
+      renderSystemPrompt: renderText('session deny test'),
     });
   });
 
@@ -1197,7 +1205,7 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
       getDefault: () => ({
         name: DEFAULT_AGENT_PROFILE_NAME,
         tools: undefined,
-        systemPrompt: () => '',
+        renderSystemPrompt: renderText(''),
       }),
       list: () => [],
       load: async () => {},
@@ -1332,12 +1340,12 @@ describe('AgentToolPolicyService executor enforcement', () => {
     registerAgentProfile({
       name: 'executor-deny-builtin',
       disallowedTools: ['PolicyProbe'],
-      systemPrompt: () => 'executor policy test',
+      renderSystemPrompt: renderText('executor policy test'),
     });
     registerAgentProfile({
       name: 'executor-deny-mcp',
       disallowedTools: ['mcp__blocked__*'],
-      systemPrompt: () => 'executor policy test',
+      renderSystemPrompt: renderText('executor policy test'),
     });
   });
 
@@ -1450,7 +1458,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     registerAgentProfile({
       name: 'gate-skill-active',
       tools: ['Read', 'Skill'],
-      systemPrompt: () => 'gate-skill-active prompt',
+      renderSystemPrompt: renderText('gate-skill-active prompt'),
     });
     ctx = await openTestAgent(
       hostEnvironmentServices(homeDir),
@@ -1543,12 +1551,12 @@ describe('AgentProfileService tool-pattern warnings', () => {
       .filter((args) => args.code === 'tool-pattern-no-match');
   }
 
-  const fileProfile: ResolvedAgentProfile = normalizeAgentProfile({
+  const fileProfile: ResolvedAgentProfile = {
     name: 'bad-patterns',
     tools: ['Bashh', 'mcp__github'],
     disallowedTools: ['*'],
-    systemPrompt: () => 'tool pattern warning test',
-  });
+    renderSystemPrompt: renderText('tool pattern warning test'),
+  };
 
   it('warns about profile entries that can never activate anything', async () => {
     ctx = await openTestAgent(hostEnvironmentServices(homeDir));
@@ -1610,13 +1618,11 @@ describe('AgentProfileService tool-pattern warnings', () => {
   it('stays silent when an inactive feature-contributed tool is listed in profile disallowedTools', async () => {
     ctx = await openTestAgent(hostEnvironmentServices(homeDir));
     ctx.get(IAgentToolRegistryService).unregister(SELECT_TOOLS_TOOL_NAME);
-    await ctx.get(IAgentLoopService).applyProfile(
-      normalizeAgentProfile({
-        name: 'no-dynamic-tools',
-        disallowedTools: [SELECT_TOOLS_TOOL_NAME],
-        systemPrompt: () => 'static profile',
-      }),
-    );
+    await ctx.get(IAgentLoopService).applyProfile({
+      name: 'no-dynamic-tools',
+      disallowedTools: [SELECT_TOOLS_TOOL_NAME],
+      renderSystemPrompt: renderText('static profile'),
+    });
 
     expect(toolPatternWarnings()).toEqual([]);
   });
@@ -1626,7 +1632,7 @@ describe('AgentProfileService tool-pattern warnings', () => {
       name: 'bind-bad-patterns',
       tools: ['mcp__github'],
       disallowedTools: ['*'],
-      systemPrompt: () => 'bind warning test',
+      renderSystemPrompt: renderText('bind warning test'),
     });
     ctx = await openTestAgent(hostEnvironmentServices(homeDir));
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'bind-bad-patterns', model: MOCK_MODEL });
@@ -1683,9 +1689,9 @@ describe('agentsMdReminder seeding', () => {
   beforeAll(() => {
     registerAgentProfile({
       name: 'throws-on-prompt',
-      systemPrompt: () => {
+      renderSystemPrompt: renderText(() => {
         throw new Error('prompt build boom');
-      },
+      }),
     });
   });
 
@@ -1767,9 +1773,9 @@ describe('change-notifier belief seeding', () => {
   beforeAll(() => {
     registerAgentProfile({
       name: 'belief-throws-on-prompt',
-      systemPrompt: () => {
+      renderSystemPrompt: renderText(() => {
         throw new Error('prompt build boom');
-      },
+      }),
     });
   });
 

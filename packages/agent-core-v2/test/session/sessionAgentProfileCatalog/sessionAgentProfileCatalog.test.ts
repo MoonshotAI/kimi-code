@@ -8,7 +8,6 @@ import { Service } from '#/_base/di/service';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
 import {
   DEFAULT_AGENT_PROFILE_NAME,
-  normalizeAgentProfile,
   type AgentProfile,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { BUILTIN_AGENT_PROFILE_SOURCE_ID } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
@@ -42,12 +41,12 @@ function profile(
   name: string,
   options?: { readonly override?: boolean; readonly subagents?: readonly string[] },
 ): AgentProfile {
-  return normalizeAgentProfile({
+  return {
     name,
     override: options?.override,
     subagents: options?.subagents,
-    systemPrompt: () => `prompt:${name}`,
-  });
+    renderSystemPrompt: (ctx) => ({ text: `prompt:${name}`, environment: { cwd: ctx.cwd ?? '' } }),
+  };
 }
 
 function makeCatalog(workspaceKey: string = WORKSPACE_KEY) {

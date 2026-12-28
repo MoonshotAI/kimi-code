@@ -6,10 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import {
-  DEFAULT_AGENT_PROFILE_NAME,
-  normalizeAgentProfile,
-} from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { renderPromptTemplateResult } from '#/app/agentProfileCatalog/profile-shared';
@@ -105,7 +102,7 @@ describe('model system prompt', () => {
       priority: 20,
       contribution: {
         profiles: [
-          normalizeAgentProfile({
+          {
             name: DEFAULT_AGENT_PROFILE_NAME,
             override: true,
             tools: builtin.tools,
@@ -113,7 +110,7 @@ describe('model system prompt', () => {
               renderPromptTemplateResult(template, context, (base) =>
                 builtin.renderSystemPrompt(base),
               ),
-          }),
+          },
         ],
       },
     });

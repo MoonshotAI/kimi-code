@@ -15,7 +15,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import type { Environment, EnvironmentCapability, EnvironmentStatus } from '#/environment/environment';
 import { ENVIRONMENT_PATHS } from '#/environment/environmentDefaults';
 import { stubAgentEnvironment } from '../../environment/stubs';
-import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import type { AgentProfileContext } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import type { EnabledPluginSystemPrompt } from '#/features/plugin/app/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
@@ -43,17 +43,24 @@ import {
   type TestAgentServiceOverride,
 } from '../../harness';
 
-const agentsProfile: ResolvedAgentProfile = normalizeAgentProfile({
-  name: 'agents-profile',
-  systemPrompt: () => 'agents profile prompt',
-  tools: [],
-});
+function renderText(render: (context: AgentProfileContext) => string) {
+  return (context: AgentProfileContext) => ({
+    text: render(context),
+    environment: { cwd: context.cwd ?? '' },
+  });
+}
 
-const contextShapeProfile: ResolvedAgentProfile = normalizeAgentProfile({
+const agentsProfile: ResolvedAgentProfile = {
+  name: 'agents-profile',
+  renderSystemPrompt: renderText(() => 'agents profile prompt'),
+  tools: [],
+};
+
+const contextShapeProfile: ResolvedAgentProfile = {
   name: 'context-shape-profile',
-  systemPrompt: (context) => `cwd:${context.cwd ?? ''}`,
+  renderSystemPrompt: renderText((context) => `cwd:${context.cwd ?? ''}`),
   tools: ['Read', 'Write'],
-});
+};
 
 describe('AgentLoopService.applyProfile', () => {
   let ctx: TestAgentContext;
@@ -85,11 +92,13 @@ describe('AgentLoopService.applyProfile', () => {
   }
 
   describe('custom identity', () => {
-    const selfNaming: ResolvedAgentProfile = normalizeAgentProfile({
+    const selfNaming: ResolvedAgentProfile = {
       name: 'self-naming',
-      systemPrompt: (context) => `You are ${context.productName ?? DEFAULT_PRODUCT_NAME}`,
+      renderSystemPrompt: renderText(
+        (context) => `You are ${context.productName ?? DEFAULT_PRODUCT_NAME}`,
+      ),
       tools: [],
-    });
+    };
 
     it('names the agent after the configured identity', async () => {
       const { profile: svc } = await buildContext(
@@ -115,13 +124,13 @@ describe('AgentLoopService.applyProfile', () => {
   it('does not load AGENTS.md into builtin-style rendered system prompt fields', async () => {
     await writeFile(join(workDir, 'AGENTS.md'), 'project instructions', 'utf-8');
     const { profile: svc } = await buildContext();
-    const staticProfile = normalizeAgentProfile({
+    const staticProfile: ResolvedAgentProfile = {
       name: 'static-profile',
       renderSystemPrompt: (context) => ({
         text: `static prompt for ${context.cwd ?? ''}`,
         environment: { cwd: context.cwd ?? '' },
       }),
-    });
+    };
 
     await svc.applyProfile(staticProfile);
 
@@ -284,11 +293,11 @@ describe('AgentLoopService.applyProfile', () => {
 
   it('does not rebuild the system prompt when the plugin skill source changes', async () => {
     let renders = 0;
-    const countingProfile: ResolvedAgentProfile = normalizeAgentProfile({
+    const countingProfile: ResolvedAgentProfile = {
       name: 'counting-profile',
-      systemPrompt: () => `render:${++renders}`,
+      renderSystemPrompt: renderText(() => `render:${++renders}`),
       tools: [],
-    });
+    };
     const change = new Emitter<string>();
     const { profile: svc } = await buildContext(skillCatalogWithChange(change));
     await svc.applyProfile(countingProfile);
@@ -303,11 +312,11 @@ describe('AgentLoopService.applyProfile', () => {
 
   it('does not rebuild the system prompt when the builtin skill source changes', async () => {
     let renders = 0;
-    const countingProfile: ResolvedAgentProfile = normalizeAgentProfile({
+    const countingProfile: ResolvedAgentProfile = {
       name: 'counting-profile',
-      systemPrompt: () => `render:${++renders}`,
+      renderSystemPrompt: renderText(() => `render:${++renders}`),
       tools: [],
-    });
+    };
     const change = new Emitter<string>();
     const { profile: svc } = await buildContext(skillCatalogWithChange(change));
     await svc.applyProfile(countingProfile);

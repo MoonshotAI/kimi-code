@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   DEFAULT_AGENT_PROFILE_NAME,
-  normalizeAgentProfile,
   type AgentProfile,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import {
@@ -19,13 +18,13 @@ import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
 
 const hostFs = new HostFileSystem();
 
-const BUILTIN_DEFAULT: AgentProfile = normalizeAgentProfile({
+const BUILTIN_DEFAULT: AgentProfile = {
   name: DEFAULT_AGENT_PROFILE_NAME,
   description: 'builtin default description',
   tools: ['Read', 'Skill', 'Bash'],
   disallowedTools: ['Write'],
-  systemPrompt: () => 'BUILTIN PROMPT',
-});
+  renderSystemPrompt: (ctx) => ({ text: 'BUILTIN PROMPT', environment: { cwd: ctx.cwd ?? '' } }),
+};
 
 function collectWarnings(): { warnings: string[]; warn: (message: string) => void } {
   const warnings: string[] = [];
@@ -105,7 +104,7 @@ describe('loadSystemMdProfile', () => {
     expect(profile?.description).toBe('builtin default description');
     expect(profile?.tools).toEqual(['Read', 'Skill', 'Bash']);
     expect(profile?.disallowedTools).toEqual(['Write']);
-    expect(profile?.systemPrompt({})).toBe('You are a custom main agent.');
+    expect(profile?.renderSystemPrompt({}).text).toBe('You are a custom main agent.');
   });
 
   it('keeps retired variables literal even when context carries values', async () => {
@@ -123,7 +122,7 @@ describe('loadSystemMdProfile', () => {
       cwd: '/work',
     };
 
-    expect(profile?.systemPrompt(context)).toBe(
+    expect(profile?.renderSystemPrompt(context).text).toBe(
       'skills=${skills} dirs=${additional_dirs_info} plugin=${plugin_sections} cwd=${cwd}',
     );
   });
@@ -134,7 +133,7 @@ describe('loadSystemMdProfile', () => {
 
     const profile = await loadProfile(hostFs, BUILTIN_DEFAULT, warn);
 
-    expect(profile?.systemPrompt({})).toBe('custom header\n\nBUILTIN PROMPT');
+    expect(profile?.renderSystemPrompt({}).text).toBe('custom header\n\nBUILTIN PROMPT');
   });
 
   it('leaves other placeholders literal alongside ${base_prompt}', async () => {
@@ -143,7 +142,7 @@ describe('loadSystemMdProfile', () => {
 
     const profile = await loadProfile(hostFs, BUILTIN_DEFAULT, warn);
 
-    expect(profile?.systemPrompt({ cwd: '/work' })).toBe(
+    expect(profile?.renderSystemPrompt({ cwd: '/work' }).text).toBe(
       'before ${cwd}\nBUILTIN PROMPT\nafter ${skills}',
     );
   });

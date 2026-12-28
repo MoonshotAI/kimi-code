@@ -1,7 +1,4 @@
-import {
-  normalizeAgentProfile,
-  type AgentProfile,
-} from '#/app/agentProfileCatalog/agentProfileCatalog';
+import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import {
   renderSystemPromptResult,
   TASK_AGENT_ROLE_PREFIX,
@@ -44,7 +41,7 @@ const CODER_ROLE =
 
 const TOWER_WORKER_ROLE = `${CODER_ROLE}\n\n${TOWER_WORKER_ROLE_OVERLAY.trim()}`;
 
-export const TOWER_WORKER_PROFILE_DEF: AgentProfile = normalizeAgentProfile({
+export const TOWER_WORKER_PROFILE_DEF: AgentProfile = {
   name: TOWER_WORKER_PROFILE,
   description:
     'Tower worker/reviewer agent — executes one tower mission in its own git worktree (or reviews one branch), coordinating through the TowerExec sandbox API. Spawned via tower.spawn.',
@@ -53,7 +50,7 @@ export const TOWER_WORKER_PROFILE_DEF: AgentProfile = normalizeAgentProfile({
   tools: TOWER_WORKER_TOOLS,
   renderSystemPrompt: (context) =>
     renderSystemPromptResult(TOWER_WORKER_ROLE, context),
-});
+};
 
 export interface TowerWorkerToolPolicy {
   readonly activeToolNames?: readonly string[];

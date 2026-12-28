@@ -94,7 +94,6 @@ import {
   ITelemetryService,
   IAgentToolRegistryService,
   DYNAMIC_TOOL_SCHEMA_VARIANT,
-  normalizeAgentProfile,
   type ResolvedAgentProfile,
 } from '#/index';
 import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
@@ -132,11 +131,14 @@ const SNAPSHOT_VISIBLE_TOOLS = [
   'ExitPlanMode',
 ] as const;
 const LARGE_MCP_TOOL = 'mcp__srv__large';
-const EXACT_COMPACTION_PROFILE: ResolvedAgentProfile = normalizeAgentProfile({
+const EXACT_COMPACTION_PROFILE: ResolvedAgentProfile = {
   name: 'exact-compaction-refresh',
-  systemPrompt: (context) => `cwd:${context.cwd ?? ''}`,
+  renderSystemPrompt: (context) => ({
+    text: `cwd:${context.cwd ?? ''}`,
+    environment: { cwd: context.cwd ?? '' },
+  }),
   tools: ['Read', 'Write', 'Skill'],
-});
+};
 
 describe('compaction request budget', () => {
   const usage: TokenUsage = { inputOther: 800, inputCacheRead: 100, inputCacheCreation: 0, output: 100 };

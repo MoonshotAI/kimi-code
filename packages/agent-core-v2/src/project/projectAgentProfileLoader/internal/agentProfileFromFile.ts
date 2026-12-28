@@ -1,8 +1,7 @@
-import {
-  normalizeAgentProfile,
-  type AgentProfile,
-  type AgentProfileContext,
-  type SystemPromptRenderResult,
+import type {
+  AgentProfile,
+  AgentProfileContext,
+  SystemPromptRenderResult,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import type { AgentProfileContribution } from '#/app/agentProfileCatalog/agentProfileContribution';
 import { renderPromptTemplateResult } from '#/app/agentProfileCatalog/profile-shared';
@@ -13,7 +12,7 @@ export function agentProfileFromFile(
   definition: AgentFileDefinition,
   basePrompt: (context: AgentProfileContext) => SystemPromptRenderResult,
 ): AgentProfile {
-  return normalizeAgentProfile({
+  return {
     name: definition.name,
     description: definition.description,
     whenToUse: definition.whenToUse,
@@ -23,7 +22,7 @@ export function agentProfileFromFile(
     subagents: definition.subagents,
     renderSystemPrompt: (context) =>
       renderPromptTemplateResult(definition.prompt, context, basePrompt),
-  });
+  };
 }
 
 export function profilesFromDiscovery(
