@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildCatalog, projectsOf, rowsOfReadme } from './e2e-catalog.mjs';
+import { actionsIn, buildCatalog, projectsOf, rowsOfReadme } from './e2e-catalog.mjs';
+import { reportPlan } from './test-infra/plan.mjs';
 
 const CONFIG = [
   "    { name: 'tui', testMatch: [...SCENARIOS], use: { surface: 'tui' } },",
@@ -27,6 +28,7 @@ function catalogOf(list) {
   return buildCatalog({
     list,
     projects: projectsOf(CONFIG),
+    actionsOf: () => ['approve', 'send'],
     rowsOf: (folder) => (folder === 'scenarios/approval' ? rowsOfReadme(README) : new Map()),
     scenarioFeatures: new Map([['approval/new-session-asks-again.spec.ts', ['A01']]]),
     journeys: [{ id: 'J9', golden: ['approval/new-session-asks-again.spec.ts'] }, { id: 'J1', golden: [], dimensions: [{ scenarios: ['other.spec.ts'] }] }],
@@ -41,6 +43,30 @@ await test('reads the projects with their surface and variant from the Playwrigh
     { name: 'tui-kitty', surface: 'tui', variant: 'kitty-keyboard' },
     { name: 'acp', surface: 'acp', variant: null },
   ]);
+});
+
+await test('every Web shard includes the HTTP smoke project in the nightly report plan', () => {
+  const plan = reportPlan();
+  for (const platform of ['linux', 'win32', 'darwin']) {
+    const web = plan.filter(report => report.platform === platform && report.projects.includes('web'));
+    assert.ok(web.length > 0, platform);
+    for (const report of web) assert.ok(report.projects.includes('web-insecure'), report.source);
+  }
+  assert.ok(!reportPlan({ macos: false }).some(report => report.platform === 'darwin'));
+});
+
+await test('kimi -p runs on Linux, Windows and macOS, with and without the self-tests', () => {
+  for (const selfTests of [true, false]) {
+    const platforms = reportPlan({ selfTests }).filter(report => report.projects.includes('print')).map(report => report.platform);
+    assert.deepEqual(new Set(platforms), new Set(['darwin', 'linux', 'win32']));
+  }
+});
+
+await test('the WebKit smoke set is part of the nightly report plan and of no other', () => {
+  assert.deepEqual(reportPlan().filter(report => report.projects.includes('web-webkit')).map(({ source, platform, projects }) => ({ source, platform, projects })), [
+    { source: 'e2e-results-webkit', platform: 'linux', projects: ['web-webkit'] },
+  ]);
+  assert.ok(!reportPlan({ selfTests: false }).some(report => report.projects.includes('web-webkit')));
 });
 
 await test('gives a scenario its line, intent, features and journeys, and the projects it runs on', () => {
@@ -58,6 +84,7 @@ await test('gives a scenario its line, intent, features and journeys, and the pr
       notes: '契约：批准不跨会话',
       features: ['A01'],
       journeys: ['J9'],
+      actions: ['approve', 'send'],
       projects: [
         { project: 'tui', runs: true },
         { project: 'tui-kitty', runs: true },
@@ -66,6 +93,10 @@ await test('gives a scenario its line, intent, features and journeys, and the pr
       platforms: {},
     },
   ]);
+});
+
+await test('lists each action a scenario calls on the product once', () => {
+  assert.deepEqual(actionsIn("await product.send('a');\nawait product.approve();\nawait product.send('b');\nmodel.script(say('c'));"), ['approve', 'send']);
 });
 
 await test('marks the projects a scenario leaves out, with the reason, and the platforms it leaves out', () => {

@@ -11,7 +11,7 @@ import {
   BUSINESS_WORKSPACE_DISABLED_MESSAGE,
   BusinessMembershipRevokedError,
   OAuthWorkspaceSwitchError,
-} from "@moonshot-ai/kimi-code-oauth";
+} from "@moonshot-ai/kimi-code-account";
 import { KimiError, type Event } from "@moonshot-ai/kimi-code-sdk";
 import { Events, Methods } from "../shared/bridge";
 import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from "../shared/errors";
@@ -524,6 +524,49 @@ describe("Webview RPC boundary (validates requests before host dispatch)", () =>
     await vi.waitFor(() => expect(showLogs).toHaveBeenCalledOnce());
   });
 
+  it("shows the current history when a second panel opens a chat that is already open", async () => {
+    const session = createResumedSession("session-1", root);
+    host.harness.resumeSession.mockResolvedValue(session as never);
+    const open = (webviewId: string) =>
+      bridge.handle(
+        { id: "rpc-1", method: Methods.LoadKimiSessionHistory, params: { kimiSessionId: "session-1" } },
+        webviewId,
+      );
+
+    await open("view-1");
+    const state = session.getResumeState();
+    host.harness.resumeSession.mockImplementationOnce(async () => {
+      session.getResumeState = () => ({ ...state, agents: { main: { ...state.agents.main, plan: {} as never } } });
+      return session as never;
+    });
+
+    await expect(open("view-2")).resolves.toMatchObject({
+      result: expect.arrayContaining([
+        expect.objectContaining({ type: "StatusUpdate", payload: expect.objectContaining({ plan_mode: true }) }),
+      ]),
+    });
+  });
+
+  it("does not open a chat that is still answering, and leaves the answer running", async () => {
+    const session = createResumedSession("session-1", root);
+    host.harness.resumeSession.mockResolvedValue(session as never);
+    const open = (webviewId: string) =>
+      bridge.handle(
+        { id: "rpc-1", method: Methods.LoadKimiSessionHistory, params: { kimiSessionId: "session-1" } },
+        webviewId,
+      );
+    await open("view-1");
+    const runtime = bridge.runtime.getSession("session-1")!;
+    vi.spyOn(runtime, "isBusy", "get").mockReturnValue(true);
+
+    await expect(open("view-2")).resolves.toEqual({
+      id: "rpc-1",
+      error: "It is still answering. Open it here when the answer is complete.",
+    });
+    expect(runtime.subscribers).toEqual(["view-1"]);
+    expect(session.close).not.toHaveBeenCalled();
+  });
+
   it("returns a readable error when persisted session state is corrupt without wedging the bridge", async () => {
     host.harness.resumeSession.mockRejectedValueOnce(
       new Error("Session state is invalid JSON at line 4"),
@@ -705,7 +748,7 @@ describe("Webview config saves (thinking effort persistence parity with the TUI)
 });
 
 describe("Enterprise workspace RPC and membership revocation", () => {
-  it("keeps shared BUSINESS_MEMBERSHIP_REVOKED_MESSAGE identical to @moonshot-ai/kimi-code-oauth", () => {
+  it("keeps shared BUSINESS_MEMBERSHIP_REVOKED_MESSAGE identical to @moonshot-ai/kimi-code-account", () => {
     expect(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE).toBe(OAUTH_REVOKED_MESSAGE);
   });
 

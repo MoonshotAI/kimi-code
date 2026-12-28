@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from 'vue';
-import { ScrollArea } from '@moonshot-ai/app-ui';
+import { ScrollArea } from '../../ui';
 const area = ref<InstanceType<typeof ScrollArea>>();
 const above = ref(false);
 const below = ref(false);

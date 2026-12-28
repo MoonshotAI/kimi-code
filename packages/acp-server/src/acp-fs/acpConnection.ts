@@ -1,8 +1,5 @@
 import {
   createDecorator,
-  LifecycleScope,
-  registerScopedService,
-  ScopeActivation,
   type ServiceIdentifier,
 } from '@moonshot-ai/agent-core-v2';
 
@@ -48,6 +45,8 @@ export interface AcpTerminalCreatedEvent {
 
 export type AcpTerminalCreatedListener = (event: AcpTerminalCreatedEvent) => void;
 
+export type AcpTerminalHolder = (terminalId: string) => Promise<void> | undefined;
+
 export interface IAcpConnection {
   readonly _serviceBrand: undefined;
   bind(client: IAcpFsClient & IAcpTerminalClient): void;
@@ -59,7 +58,8 @@ export interface IAcpConnection {
   bindTerminalCapability(terminal: boolean | undefined): void;
   readonly terminalEnabled: boolean;
   notifyTerminalCreated(event: AcpTerminalCreatedEvent): void;
-  onTerminalCreated(listener: AcpTerminalCreatedListener): () => void;
+  onTerminalCreated(listener: AcpTerminalCreatedListener, holder?: AcpTerminalHolder): () => void;
+  releaseTerminal(handle: IAcpTerminalHandle): Promise<void>;
 }
 
 export const IAcpConnection: ServiceIdentifier<IAcpConnection> =
@@ -73,6 +73,7 @@ export class AcpConnection implements IAcpConnection {
   private _fsWriteTextFile = false;
   private _terminalEnabled = false;
   private readonly terminalCreatedListeners = new Set<AcpTerminalCreatedListener>();
+  private readonly terminalHolders = new Set<AcpTerminalHolder>();
 
   bind(client: IAcpFsClient & IAcpTerminalClient): void {
     this.client = client;
@@ -120,18 +121,21 @@ export class AcpConnection implements IAcpConnection {
     }
   }
 
-  onTerminalCreated(listener: AcpTerminalCreatedListener): () => void {
+  onTerminalCreated(listener: AcpTerminalCreatedListener, holder?: AcpTerminalHolder): () => void {
     this.terminalCreatedListeners.add(listener);
+    if (holder !== undefined) this.terminalHolders.add(holder);
     return () => {
       this.terminalCreatedListeners.delete(listener);
+      if (holder !== undefined) this.terminalHolders.delete(holder);
     };
   }
-}
 
-registerScopedService(
-  LifecycleScope.App,
-  IAcpConnection,
-  AcpConnection,
-  ScopeActivation.OnDemand,
-  'acp',
-);
+  async releaseTerminal(handle: IAcpTerminalHandle): Promise<void> {
+    const holds = [...this.terminalHolders].flatMap((holder) => holder(handle.id) ?? []);
+    if (holds.length === 0) {
+      await handle.release();
+      return;
+    }
+    void Promise.all(holds).then(() => handle.release()).catch(() => {});
+  }
+}

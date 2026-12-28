@@ -5,24 +5,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { createServices } from '#/_base/di/test';
-import type {
-  ExecutableTool,
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { stubLoopWithHooks } from '../../../../agent/loop/stubs';
-import {
-  _clearAgentToolContributionsForTests,
-  AgentToolContribution,
-  getAgentToolContributions,
-  overrideAgentToolService,
-} from '#/agent/toolRegistry/toolContribution';
+import { AgentToolContribution, type AgentToolContribution as AgentToolContributionRecord } from '#/agent/toolRegistry/toolContribution';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { stubToolExecutorEvents } from '../../../../agent/toolExecutor/stubs';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
@@ -31,10 +23,17 @@ import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemet
 import { IOAuthService } from '#/features/auth/auth';
 import type { PathClass } from '#/_base/execEnv/environmentProbe';
 import {
-  PathSecurityError,
   SENSITIVE_DOT_VARIANT_SUFFIXES,
   type WorkspaceConfig,
 } from '#/tool/path-access';
+import type { ExecutableTool as CoreExecutableTool } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  prepareNativeTool,
+  runNativeTool,
+  type NativeToolRunResult,
+  type TestNativeToolContext,
+} from '../../../../tools/fixtures/execute-tool';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem, type HostFileStat } from '#/os/interface/hostFileSystem';
 import { IHostProcessService, type IHostProcess } from '#/os/interface/hostProcess';
@@ -65,32 +64,19 @@ vi.mock('#/os/backends/node-local/tools/rgLocator', () => ({
 const signal = new AbortController().signal;
 
 class TestContributionAssembly extends Service {
-  constructor() {
+  constructor(records: readonly AgentToolContributionRecord[]) {
     super();
-    for (const record of getAgentToolContributions()) {
+    for (const record of records) {
       this.provide(AgentToolContribution, record);
     }
   }
 }
 const workspace: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs: ['/extra'] };
 const MAX_COLUMNS_RG_ARGS = ['--max-columns', '500'] as const;
-const COMMON_RG_ARGS = [
-  '--null',
-  '--glob',
-  '!.git',
-  '--glob',
-  '!.svn',
-  '--glob',
-  '!.hg',
-  '--glob',
-  '!.bzr',
-  '--glob',
-  '!.jj',
-  '--glob',
-  '!.sl',
-] as const;
-const DEFAULT_RG_ARGS = ['--hidden', ...MAX_COLUMNS_RG_ARGS, ...COMMON_RG_ARGS] as const;
-const CONTENT_RG_ARGS = ['--hidden', ...COMMON_RG_ARGS] as const;
+const DEFAULT_RG_ARGS = ['--crlf', ...MAX_COLUMNS_RG_ARGS, '--null'] as const;
+const CONTENT_RG_ARGS = ['--crlf', '--null'] as const;
+const WALK_RG_ARGS = ['--no-config', '--hidden', '--no-require-git'] as const;
+const VCS_RG_ARGS = ['.git', '.svn', '.hg', '.bzr', '.jj', '.sl'].flatMap((name) => ['--glob', `!${name}`]);
 const SENSITIVE_KEY_BASENAMES = ['id_rsa', 'id_ed25519', 'id_ecdsa'] as const;
 const SENSITIVE_KEY_RG_ARGS = SENSITIVE_KEY_BASENAMES.flatMap((basename) => [
   '--glob',
@@ -102,7 +88,8 @@ const SENSITIVE_KEY_RG_ARGS = SENSITIVE_KEY_BASENAMES.flatMap((basename) => [
     `!**/${basename}${suffix}`,
   ]),
 ]);
-const SENSITIVE_RG_ARGS = [
+const EXCLUDE_RG_ARGS = [
+  ...VCS_RG_ARGS,
   '--glob',
   '!**/.env',
   ...SENSITIVE_KEY_RG_ARGS,
@@ -121,6 +108,7 @@ interface FakeKaos {
   gethome(): string;
   stat(path: string): Promise<HostFileStat>;
   exec(...args: string[]): Promise<IHostProcess>;
+  listAllowedFiles(): Promise<IHostProcess>;
 }
 
 function notImplemented(method: string): never {
@@ -133,6 +121,7 @@ function createFakeKaos(overrides: Partial<FakeKaos> = {}): FakeKaos {
     gethome: () => '/home/test',
     stat: () => notImplemented('stat'),
     exec: () => notImplemented('exec'),
+    listAllowedFiles: async () => processWithOutput('', '', 2),
     ...overrides,
   };
 }
@@ -172,10 +161,16 @@ function createTestFs(kaos: FakeKaos): IHostFileSystem {
   };
 }
 
+// What the search asks ripgrep about the ignore rules. It fails here, so every result of the main search is kept.
+function listsAllowedFiles(args: readonly string[]): boolean {
+  return args.includes('--files') && (args.includes('--null') || args.includes('--quiet'));
+}
+
 function createTestProcessService(kaos: FakeKaos): IHostProcessService {
   return {
     _serviceBrand: undefined,
-    spawn: (command, args = []) => kaos.exec(command, ...args),
+    spawn: async (command, args = []) =>
+      listsAllowedFiles(args) ? kaos.listAllowedFiles() : kaos.exec(command, ...args),
   };
 }
 
@@ -184,6 +179,7 @@ class GrepTool extends ProductionGrepTool {
     kaos: FakeKaos,
     workspaceConfig: WorkspaceConfig,
     telemetry: ITelemetryService = noopTelemetryService,
+    permissionRules?: IAgentPermissionRulesService,
   ) {
     const environment = createTestEnv(kaos);
     const backend = Object.assign(
@@ -205,6 +201,9 @@ class GrepTool extends ProductionGrepTool {
       environmentService,
       stubWorkspaceContext(workspaceConfig.workspaceDir, workspaceConfig.additionalDirs),
       telemetry,
+      undefined,
+      undefined,
+      permissionRules,
     );
   }
 }
@@ -235,6 +234,10 @@ function statResult(mtime: number): HostFileStat {
     size: 0,
     mtimeMs: mtime * 1000,
   };
+}
+
+function onlyFile(file: string): FakeKaos['stat'] {
+  return async (path) => (path === file ? statResult(1) : notImplemented('stat'));
 }
 
 function processThatExitsOnKill(stdout: string, stderr = '', exitCode = 143): IHostProcess {
@@ -275,39 +278,14 @@ function nullRecord(filePath: string, payload = ''): string {
   return `${filePath}\0${payload}`;
 }
 
-type TestExecutableToolContext<Input> = ExecutableToolContext & {
-  readonly args: Input;
-};
-
-async function executeTool<Input>(
-  tool: ExecutableTool<Input>,
-  testContext: TestExecutableToolContext<Input>,
-): Promise<ExecutableToolResult> {
-  const { args, ...executionContext } = testContext;
-  let execution: ToolExecution;
-  try {
-    const resolved = tool.resolveExecution(args);
-    execution = isPromiseLike(resolved) ? await resolved : resolved;
-  } catch (error) {
-    const output =
-      error instanceof PathSecurityError
-        ? error.message
-        : `Tool "${tool.name}" failed to resolve execution: ${
-            error instanceof Error ? error.message : String(error)
-          }`;
-    return { isError: true, output };
-  }
-  if (execution.isError === true) return execution;
-  return execution.execute(executionContext);
+async function executeTool<Input, TPrepared>(
+  tool: CoreExecutableTool<Input, AgentToolContext, AgentToolFields, TPrepared>,
+  testContext: TestNativeToolContext<Input>,
+): Promise<NativeToolRunResult> {
+  return runNativeTool(tool, testContext);
 }
 
-function isPromiseLike(
-  value: ToolExecution | Promise<ToolExecution>,
-): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
-}
-
-function toolContentString(result: ExecutableToolResult): string {
+function toolContentString(result: NativeToolRunResult): string {
   const c = result.output;
   if (typeof c !== 'string') {
     throw new TypeError(`expected string content, got ${typeof c}`);
@@ -321,15 +299,13 @@ afterEach(() => {
 
 describe('GrepTool', () => {
   it('registers contribution metadata through the production DI path', async () => {
-    const savedContributions = [...getAgentToolContributions()];
     const disposables = new DisposableStore();
     try {
-      _clearAgentToolContributionsForTests();
-      overrideAgentToolService(IGrepTool, ProductionGrepTool, {
-        name: 'Grep',
-        source: 'user',
-        disclosure: 'deferred',
-      });
+      const contributions: AgentToolContributionRecord[] = [{
+        id: IGrepTool,
+        ctor: ProductionGrepTool,
+        options: { name: 'Grep', source: 'user', disclosure: 'deferred' },
+      }];
 
       const ix = createServices(disposables, {
         strict: true,
@@ -352,6 +328,7 @@ describe('GrepTool', () => {
           reg.defineInstance(IAgentEnvironmentService, stubAgentEnvironment(backend));
           reg.defineInstance(ISessionWorkspaceContext, stubWorkspaceContext('/workspace'));
           reg.defineInstance(ITelemetryService, noopTelemetryService);
+          reg.definePartialInstance(IAgentPermissionRulesService, { rules: [] });
           reg.definePartialInstance(IOAuthService, {
             getRegion: () => 'mainland-cn',
             getRegionAsync: async () => 'mainland-cn',
@@ -367,6 +344,7 @@ describe('GrepTool', () => {
             isToolActiveForDisclosure: () => true,
           });
           reg.define(IAgentToolRegistryService, AgentToolRegistryService);
+          reg.defineInstance(IAgentToolExecutorService, stubToolExecutorEvents().executor);
           reg.define(IAgentToolActivationService, AgentToolActivationService);
           reg.defineInstance(ISessionToolPolicyGate, {
             _serviceBrand: undefined,
@@ -380,7 +358,7 @@ describe('GrepTool', () => {
         },
       });
 
-      disposables.add(ix.createInstance(TestContributionAssembly));
+      disposables.add(ix.createInstance(TestContributionAssembly, contributions));
       await ix.get(IAgentToolActivationService).activate();
       const tool = ix.get(IAgentToolRegistryService).resolve('Grep');
       const info = ix.get(IAgentToolRegistryService).list().find((entry) => entry.name === 'Grep');
@@ -390,10 +368,6 @@ describe('GrepTool', () => {
       expect(info).toMatchObject({ source: 'user', disclosure: 'deferred' });
     } finally {
       disposables.dispose();
-      _clearAgentToolContributionsForTests();
-      for (const contribution of savedContributions) {
-        overrideAgentToolService(contribution.id, contribution.ctor, contribution.options);
-      }
     }
   });
 
@@ -478,10 +452,11 @@ describe('GrepTool', () => {
       '/mock/rg',
       ...DEFAULT_RG_ARGS,
       '-l',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
     expect(result.output).toBe('src/a.ts');
   });
@@ -496,10 +471,11 @@ describe('GrepTool', () => {
       '/mock/rg',
       ...DEFAULT_RG_ARGS,
       '-l',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/extra',
+      '.',
     );
     expect(result.output).toBe('/extra/pkg/b.ts');
   });
@@ -522,6 +498,44 @@ describe('GrepTool', () => {
     expect(toolContentString(countResult)).toBe(
       ['Found 2 total occurrences across 1 file.', '/extra/pkg/b.ts:2'].join('\n'),
     );
+  });
+
+  it('applies a permission rule to the pattern that the model searches for', async () => {
+    const tool = new GrepTool(createFakeKaos(), workspace);
+    const preparation = await prepareNativeTool(tool, { pattern: 'TODO: later' });
+    if (preparation === undefined) throw new TypeError('expected runnable preparation');
+
+    expect(preparation.prepared.matchesRule?.('TODO*')).toBe(true);
+    expect(preparation.prepared.matchesRule?.('FIXME*')).toBe(false);
+  });
+
+  describe('next to files that a Read rule denies', () => {
+    const notice = 'WARNING: stopped searching binary file after match (found "\\0" byte around offset 70000)';
+    const search = async (output: string) => {
+      const kaos = createFakeKaos({ exec: async () => processWithOutput(output), stat: async () => notImplemented('stat') });
+      const rules = { rules: [{ decision: 'deny', scope: 'user', pattern: 'Read(secrets/**)' }] } as unknown as IAgentPermissionRulesService;
+      return (await executeTool(new GrepTool(kaos, workspace, undefined, rules), context({ pattern: 'hit', output_mode: 'content' }))).output;
+    };
+    const denied = `${nullRecord('secrets/key', '1:hidden hit')}\n`;
+
+    it.each(['open.bin', 'src/first\nopen.bin'])('keeps the notice about the binary file %j and drops the denied file after it', async (name) => {
+      const result = await search(`${nullRecord(name, '1:hit')}\n${name}: ${notice}\n${denied}`);
+      expect(result).toContain(`open.bin: ${notice}`);
+      expect(result).not.toMatch(/secrets|hidden/);
+    });
+
+    it('does not show any part of the name of a denied binary file with a line break', async () => {
+      const name = 'secrets/first\nsecond.bin';
+      const result = await search(`${nullRecord(name, '1:hidden hit')}\n${name}: ${notice}\n${nullRecord('src/open.ts', '1:hit')}\n`);
+      expect(result).toContain('src/open.ts:1:hit');
+      expect(result).not.toMatch(/secrets|first|second|hidden/);
+    });
+
+    it('drops a denied name that contains a line that looks like a separator', async () => {
+      const result = await search(`${nullRecord('secrets/first\n--\nsecond', '1:hidden hit')}\n${nullRecord('src/open.ts', '1:hit')}\n`);
+      expect(result).toContain('src/open.ts:1:hit');
+      expect(result).not.toMatch(/secrets|second|hidden/);
+    });
   });
 
   it('returns an explicit non-sensitive message when ripgrep finds no matches', async () => {
@@ -556,7 +570,8 @@ describe('GrepTool', () => {
         'Results truncated to 1 lines (total: 2). Use offset=1 to see more.',
       ].join('\n'),
     );
-    expect(stat).toHaveBeenCalledTimes(2);
+    expect(stat.mock.calls.filter(([path]) => path.startsWith('/workspace/src/'))).toHaveLength(2);
+    expect(stat).not.toHaveBeenCalledWith('/workspace/.env');
     expect(stat).toHaveBeenCalledWith('/workspace/src/old.ts');
     expect(stat).toHaveBeenCalledWith('/workspace/src/new.ts');
   });
@@ -615,7 +630,7 @@ describe('GrepTool', () => {
     const result = await executeTool(tool, context({ pattern: 'hit', head_limit: 0 }));
     const lines = toolContentString(result).split('\n');
 
-    expect(stat).toHaveBeenCalledTimes(filePaths.length);
+    expect(stat.mock.calls.filter(([path]) => filePaths.includes(path))).toHaveLength(filePaths.length);
     expect(maxActiveStats).toBeLessThanOrEqual(32);
     expect(lines.at(0)).toBe('src/file-39.ts');
     expect(lines.at(-1)).toBe('src/file-00.ts');
@@ -687,11 +702,22 @@ describe('GrepTool', () => {
       ...DEFAULT_RG_ARGS,
       '--count-matches',
       '--with-filename',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
+  });
+
+  it('reports a Windows search that ran out of memory as failed instead of partial', async () => {
+    const exec = vi.fn().mockResolvedValue(
+      processWithOutput('/workspace/src/a.ts\n', 'rg: ./src/b.ts: The paging file is too small for this operation to complete. (os error 1455)\n', 2),
+    );
+
+    const result = await executeTool(new GrepTool(createFakeKaos({ exec }), workspace), context({ pattern: 'hit' }));
+
+    expect(result.isError).toBe(true);
   });
 
   it('retries EAGAIN ripgrep failures with a single-threaded search', async () => {
@@ -715,11 +741,47 @@ describe('GrepTool', () => {
       '1',
       ...DEFAULT_RG_ARGS,
       '-l',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
+  });
+
+  it('fails when ripgrep runs out of file descriptors, because any result may be missing', async () => {
+    const exec = vi
+      .fn()
+      .mockResolvedValue(processWithOutput('/workspace/src/a.ts\n', 'rg: ./src: Too many open files (os error 24)\n', 2));
+    const tool = new GrepTool(createFakeKaos({ exec }), workspace);
+
+    const result = await executeTool(tool, context({ pattern: 'hit' }));
+
+    expect(result).toMatchObject({ isError: true });
+    expect(result.output).toContain('Too many open files');
+  });
+
+  it('keeps the results when the listing of allowed files cannot start', async () => {
+    const tool = new GrepTool(createFakeKaos({
+      exec: async () => processWithOutput(nullRecord('/workspace/src/a.ts')),
+      listAllowedFiles: async () => { throw new Error('spawn EMFILE'); },
+    }), workspace);
+
+    const result = await executeTool(tool, context({ pattern: 'hit', glob: '*.ts' }));
+
+    expect(result.isError).toBeFalsy();
+    expect(result.output).toBe('src/a.ts');
+  });
+
+  it('keeps the results when the listing of allowed files is cut short', async () => {
+    const tool = new GrepTool(createFakeKaos({
+      exec: async () => processWithOutput(nullRecord('/workspace/src/a.ts')),
+      listAllowedFiles: async () => processWithOutput('/workspace/other.ts\0/workspace/sr'),
+    }), workspace);
+
+    const result = await executeTool(tool, context({ pattern: 'hit', glob: '*.ts' }));
+
+    expect(result.output).toBe('src/a.ts');
   });
 
   it('passes public ripgrep flags through argv', async () => {
@@ -745,11 +807,13 @@ describe('GrepTool', () => {
       'ts',
       '-U',
       '--multiline-dotall',
+      '--no-config',
+      '--hidden',
       '--no-ignore',
-      ...SENSITIVE_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
   });
 
@@ -768,10 +832,11 @@ describe('GrepTool', () => {
       '-n',
       '-C',
       '4',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
   });
 
@@ -831,12 +896,13 @@ describe('GrepTool', () => {
       '/mock/rg',
       ...DEFAULT_RG_ARGS,
       '-l',
+      ...WALK_RG_ARGS,
       '--glob',
       '**/.env',
-      ...SENSITIVE_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toBe('src/main.ts');
   });
@@ -879,10 +945,11 @@ describe('GrepTool', () => {
       ...CONTENT_RG_ARGS,
       '--with-filename',
       '-n',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
     expect(result.output).toContain('src/main.ts:10:hit');
     expect(result.output).not.toContain('SECRET=hit');
@@ -956,10 +1023,11 @@ describe('GrepTool', () => {
       '-n',
       '-C',
       '1',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toBe(
       [
@@ -998,10 +1066,11 @@ describe('GrepTool', () => {
       ...CONTENT_RG_ARGS,
       '--with-filename',
       '-n',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'workspace',
-      '/workspace',
+      '.',
     );
     expect(result.output).toBe('/workspace/not-a-path');
   });
@@ -1047,10 +1116,11 @@ describe('GrepTool', () => {
       '--with-filename',
       '--field-context-separator',
       ':',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      'C:\\workspace',
+      '.',
     );
     expect(toolContentString(result)).toBe(
       ['src/main.ts:hit', 'Filtered 1 sensitive file(s): .aws/credentials'].join('\n'),
@@ -1102,10 +1172,11 @@ describe('GrepTool', () => {
       ':',
       '-C',
       '1',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toBe(
       [
@@ -1146,10 +1217,11 @@ describe('GrepTool', () => {
       ':',
       '-C',
       '1',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hit',
-      'C:\\workspace',
+      '.',
     );
     expect(toolContentString(result)).toBe(
       [
@@ -1226,6 +1298,78 @@ describe('GrepTool', () => {
     expect(result.output).toContain('Use offset=3 to see more');
   });
 
+  it.each(['files_with_matches', 'content', 'count_matches'] as const)(
+    'pages through every file exactly once in %s mode when ripgrep changes its output order',
+    async (output_mode) => {
+      const files = Array.from({ length: 12 }, (_, index) => `/workspace/src/f${String(index)}.ts`);
+      const orders = [files, files.toReversed(), [...files.slice(5), ...files.slice(0, 5)]];
+      const render = (path: string): string =>
+        output_mode === 'files_with_matches'
+          ? nullRecord(path)
+          : output_mode === 'count_matches'
+            ? `${nullRecord(path, '2')}\n`
+            : `${nullRecord(path, '3:hit')}\n${nullRecord(path, '9:hit')}\n`;
+      const exec = vi.fn();
+      for (const order of orders) {
+        exec.mockResolvedValueOnce(processWithOutput(order.map(render).join('')));
+      }
+      const tool = new GrepTool(createFakeKaos({ exec, stat: async () => statResult(1) }), {
+        workspaceDir: '/workspace',
+        additionalDirs: [],
+      });
+
+      const pageSize = output_mode === 'content' ? 8 : 4;
+      const seen: string[] = [];
+      for (const page of [0, 1, 2]) {
+        const result = await executeTool(
+          tool,
+          context({ pattern: 'hit', output_mode, head_limit: pageSize, offset: page * pageSize }),
+        );
+        seen.push(...toolContentString(result).split('\n').filter((line) => line.startsWith('src/')));
+      }
+
+      const expected = files.map((path) => path.slice('/workspace/'.length));
+      expect(seen).toEqual(
+        output_mode === 'files_with_matches'
+          ? expected
+          : output_mode === 'count_matches'
+            ? expected.map((path) => `${path}:2`)
+            : expected.flatMap((path) => [`${path}:3:hit`, `${path}:9:hit`]),
+      );
+    },
+  );
+
+  it('keeps context groups with their file when it orders content by path', async () => {
+    const stdout = [
+      nullRecord('/workspace/src/b.ts', '1:hit'),
+      nullRecord('/workspace/src/b.ts', '2-after'),
+      '--',
+      nullRecord('/workspace/src/b.ts', '8:hit'),
+      '--',
+      nullRecord('/workspace/src/a.ts', '4-before'),
+      nullRecord('/workspace/src/a.ts', '5:hit'),
+      '',
+    ].join('\n');
+    const tool = new GrepTool(
+      createFakeKaos({ exec: vi.fn().mockResolvedValue(processWithOutput(stdout)) }),
+      { workspaceDir: '/workspace', additionalDirs: [] },
+    );
+
+    const result = await executeTool(tool, context({ pattern: 'hit', output_mode: 'content', '-C': 1 }));
+
+    expect(toolContentString(result)).toBe(
+      [
+        'src/a.ts-4-before',
+        'src/a.ts:5:hit',
+        '--',
+        'src/b.ts:1:hit',
+        'src/b.ts-2-after',
+        '--',
+        'src/b.ts:8:hit',
+      ].join('\n'),
+    );
+  });
+
   it('limits grep output to 250 lines by default', async () => {
     const paths = Array.from({ length: 251 }, (_, index) => `/workspace/src/${String(index)}.ts`);
     const displayPaths = Array.from({ length: 251 }, (_, index) => `src/${String(index)}.ts`);
@@ -1286,7 +1430,7 @@ describe('GrepTool', () => {
     await vi.advanceTimersByTimeAsync(20_000);
     const result = await resultPromise;
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       isError: true,
       output: 'Grep timed out after 20s. Try a more specific path or pattern.',
     });
@@ -1531,7 +1675,7 @@ describe('GrepTool', () => {
   it('forces filename in count_matches argv so single-file searches stay consistent', async () => {
     const stdout = `${nullRecord('/workspace/src/only.ts', '25850')}\n`;
     const exec = vi.fn().mockResolvedValue(processWithOutput(stdout));
-    const tool = new GrepTool(createFakeKaos({ exec }), workspace);
+    const tool = new GrepTool(createFakeKaos({ exec, stat: onlyFile('/workspace/src/only.ts') }), workspace);
 
     const result = await executeTool(tool,
       context({
@@ -1546,10 +1690,11 @@ describe('GrepTool', () => {
       ...DEFAULT_RG_ARGS,
       '--count-matches',
       '--with-filename',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'yyyy',
-      '/workspace/src/only.ts',
+      './only.ts',
     );
     expect(toolContentString(result)).toBe(
       ['Found 25850 total occurrences across 1 file.', 'src/only.ts:25850'].join('\n'),
@@ -1575,7 +1720,7 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }));
 
-    expect(result).toEqual({ isError: true, output: 'Failed to grep: ripgrep exited with code 2' });
+    expect(result).toMatchObject({ isError: true, output: 'Failed to grep: ripgrep exited with code 2' });
   });
 
   it('marks ripgrep stderr as truncated when error output exceeds the cap', async () => {
@@ -1598,7 +1743,7 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }));
 
-    expect(result).toEqual({ isError: true, output: 'rg unavailable: download failed' });
+    expect(result).toMatchObject({ isError: true, output: 'rg unavailable: download failed' });
     expect(exec).not.toHaveBeenCalled();
   });
 
@@ -1629,7 +1774,7 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }));
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       isError: true,
       output: 'rg unavailable: spawn /mock/rg ENOENT',
     });
@@ -1641,19 +1786,20 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }));
 
-    expect(result).toEqual({ isError: true, output: 'permission denied' });
+    expect(result).toMatchObject({ isError: true, output: 'permission denied' });
   });
 
   it('aborts while resolving the ripgrep path without spawning', async () => {
     const controller = new AbortController();
     const exec = vi.fn();
     vi.mocked(ensureRgPath).mockImplementationOnce((_probe, { signal: locatorSignal } = {}) => {
-      expect(locatorSignal).toBe(controller.signal);
+      expect(locatorSignal?.aborted).toBe(false);
       return new Promise((_resolve, reject) => {
         queueMicrotask(() => {
           const error = new Error('Aborted');
           error.name = 'AbortError';
           controller.abort();
+          expect(locatorSignal?.aborted).toBe(true);
           reject(error);
         });
       });
@@ -1670,7 +1816,7 @@ describe('GrepTool', () => {
       }),
     ]);
 
-    expect(result).toEqual({ isError: true, output: 'Grep aborted' });
+    expect(result).toMatchObject({ isError: true, output: 'Grep aborted' });
     expect(exec).not.toHaveBeenCalled();
   });
 
@@ -1695,10 +1841,11 @@ describe('GrepTool', () => {
       '-n',
       '-B',
       '2',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'TestClass',
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toContain('TestClass');
     expect(toolContentString(result)).toContain('pre1');
@@ -1726,10 +1873,11 @@ describe('GrepTool', () => {
       '-n',
       '-A',
       '2',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'TestClass',
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toContain('post1');
     expect(toolContentString(result)).toContain('post2');
@@ -1796,10 +1944,11 @@ describe('GrepTool', () => {
       '-n',
       '-U',
       '--multiline-dotall',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       String.raw`This is a\n    multiline`,
-      '/workspace',
+      '.',
     );
     expect(toolContentString(result)).toContain('This is a');
     expect(toolContentString(result)).toContain('multiline');
@@ -1823,7 +1972,7 @@ describe('GrepTool', () => {
     const exec = vi
       .fn()
       .mockResolvedValue(processWithOutput('/workspace/target.py:1:hello world\n'));
-    const tool = new GrepTool(createFakeKaos({ exec }), workspace);
+    const tool = new GrepTool(createFakeKaos({ exec, stat: onlyFile('/workspace/target.py') }), workspace);
 
     const result = await executeTool(tool,
       context({ pattern: 'hello', path: '/workspace/target.py', output_mode: 'content' }),
@@ -1834,10 +1983,11 @@ describe('GrepTool', () => {
       ...CONTENT_RG_ARGS,
       '--with-filename',
       '-n',
-      ...SENSITIVE_RG_ARGS,
+      ...WALK_RG_ARGS,
+      ...EXCLUDE_RG_ARGS,
       '--',
       'hello',
-      '/workspace/target.py',
+      './target.py',
     );
     expect(toolContentString(result)).toContain('hello');
     expect(toolContentString(result).trim().length).toBeGreaterThan(0);
@@ -1915,16 +2065,16 @@ describe('GrepTool', () => {
     expect(flags).toContain('py');
     const ddIdx = flags.indexOf('--');
     expect(flags[ddIdx + 1]).toBe('test');
-    expect(flags[ddIdx + 2]).toBe('/workspace');
+    expect(flags[ddIdx + 2]).toBe('.');
 
+    const stat = vi.fn(async (): Promise<HostFileStat> => ({ isFile: false, isDirectory: true, size: 0 }));
     const homeTool = new GrepTool(
-      createFakeKaos({ exec, gethome: () => '/home/test' }),
+      createFakeKaos({ exec, stat, gethome: () => '/home/test' }),
       { workspaceDir: '/home/test', additionalDirs: [] },
     );
     exec.mockClear();
     await executeTool(homeTool, context({ pattern: 'x', path: '~/foo' }));
-    const expanded = exec.mock.calls[0] as string[];
-    expect(expanded.at(-1)).toBe('/home/test/foo');
+    expect(stat).toHaveBeenCalledWith('/home/test/foo');
   });
 
   it('preserves the sensitive-filter warning when every match is sensitive', async () => {
@@ -2114,7 +2264,8 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }, controller.signal));
 
-    expect(result).toEqual({ isError: true, output: 'Grep aborted' });
+    expect(result).toMatchObject({ isError: true, output: 'Grep aborted' });
+    expect(result.result.outcome.type).toBe('aborted');
     expect(exec).toHaveBeenCalledTimes(1);
     expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
   });
@@ -2127,7 +2278,8 @@ describe('GrepTool', () => {
 
     const result = await executeTool(tool, context({ pattern: 'hit' }, controller.signal));
 
-    expect(result).toEqual({ isError: true, output: 'Aborted before search started' });
+    expect(result).toMatchObject({ isError: true, output: 'Tool "Grep" was aborted' });
+    expect(result.result.outcome.type).toBe('aborted');
     expect(exec).not.toHaveBeenCalled();
   });
 });

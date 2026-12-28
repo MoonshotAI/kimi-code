@@ -1,10 +1,8 @@
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { sameDir } from '#/_base/utils/workdir-slug';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { LifecycleScope } from '#/app/scopes';
 import { loadAgentsMdDetailed } from '#/agent/profile/context';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -276,5 +274,3 @@ export class AgentEnvironmentBindingService implements IAgentEnvironmentBindingS
     this.changeEmitter.dispose();
   }
 }
-
-registerScopedService(LifecycleScope.Agent, IAgentEnvironmentBindingService, AgentEnvironmentBindingService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');

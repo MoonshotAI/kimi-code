@@ -1,44 +1,63 @@
-import { normalize } from 'pathe';
+import { basename, dirname, normalize, resolve } from 'pathe';
 
-import { ToolOutputAccumulator } from '#/tool/output-accumulator';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
-  ToolAccesses,
-  type ExecutableToolResult,
-  type ToolExecution,
-} from '#/tool/toolContract';
+  failedToolReturn,
+  textToolReturn,
+  type AgentToolPrepared,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
+import { ToolOutputAccumulator } from '#/tool/output-accumulator';
+import { ToolAccesses } from '#/tool/toolContract';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IOAuthService } from '#/features/auth/auth';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
-import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration } from '#/agent/environmentBinding/agentEnvironment';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { Environment } from '#/environment/environment';
-import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import {
-  resolvePathAccessPath,
   type PathClass,
   isSensitiveFile,
-  SENSITIVE_DOT_VARIANT_SUFFIXES,
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { toInputJsonSchema } from '#/tool/input-schema';
+import { deniedSearchResults } from '#/agent/permissionRules/deniedPaths';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import {
   ensureRgPath,
   rgUnavailableMessage,
-  type RgProbe,
 } from '#/os/backends/node-local/tools/rgLocator';
 import {
   DEFAULT_TIMEOUT_MS,
   MAX_OUTPUT_BYTES,
-  runRgOnce,
   shouldRetryRipgrepEagain,
   type RunRgResult,
 } from '#/os/backends/node-local/tools/runRg';
+import {
+  anchorPattern,
+  createRgProbe,
+  deniedPathsNotice,
+  runRgWithoutDenied,
+  type SearchOutputFilter,
+  describeSkippedPaths,
+  enterNamedDirectories,
+  findIgnoredPaths,
+  gitignoreAppliesWithoutRepository,
+  ignoredPathsNotice,
+  isIgnoredDirectory,
+  prepareSearchToolContext,
+  relativizeIfUnder,
+  rgFileFilterArgs,
+  type RgFileFilter,
+  rgSearchCwd,
+  withPinnedSearchEnvironment,
+} from '../searchShared';
 import GREP_DESCRIPTION from './grep.md?raw';
 import { type GrepInput, GrepInputSchema, IGrepTool } from './grep';
 
@@ -46,23 +65,18 @@ const RG_MAX_COLUMNS = 500;
 const DEFAULT_HEAD_LIMIT = 250;
 const MTIME_STAT_CONCURRENCY = 32;
 
-const VCS_DIRECTORIES_TO_EXCLUDE = ['.git', '.svn', '.hg', '.bzr', '.jj', '.sl'] as const;
-const SENSITIVE_KEY_BASENAMES = ['id_rsa', 'id_ed25519', 'id_ecdsa'] as const;
-const SENSITIVE_KEY_GLOBS_TO_EXCLUDE = SENSITIVE_KEY_BASENAMES.flatMap((name) => [
-  `**/${name}`,
-  `**/${name}[-_]*`,
-  ...SENSITIVE_DOT_VARIANT_SUFFIXES.map((suffix) => `**/${name}${suffix}`),
-]);
-const SENSITIVE_GLOBS_TO_EXCLUDE = [
-  '**/.env',
-  ...SENSITIVE_KEY_GLOBS_TO_EXCLUDE,
-  '**/.aws/credentials',
-  '**/.aws/credentials/**',
-  '**/.gcp/credentials',
-  '**/.gcp/credentials/**',
-] as const;
+// With --crlf, ripgrep rejects a pattern that names the carriage return itself.
+const CARRIAGE_RETURN_RE = /\r|\\r|\\[xu]\{?0*d/i;
 
 const CONTENT_LINE_RE = /^(.*?)([:-])(\d+)\2/;
+const BINARY_FILE_RE = /^(.+?):( (?:binary file matches|WARNING: stopped searching binary file after match) \(found .+ byte around offset \d+\))$/;
+
+export interface GrepPrepared extends AgentToolPrepared {
+  readonly searchRoot: string;
+  readonly expectedGeneration: string | undefined;
+  readonly env: IHostEnvironment;
+  readonly workspace: WorkspaceConfig;
+}
 
 export class GrepTool implements IGrepTool {
   declare readonly _serviceBrand: undefined;
@@ -75,62 +89,56 @@ export class GrepTool implements IGrepTool {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
     @IOAuthService private readonly auth?: IOAuthService,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
-  private workspace(view: EnvironmentWorkspaceView): WorkspaceConfig {
-    return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
-  }
-
-  async resolveExecution(args: GrepInput): Promise<ToolExecution> {
-    const resolutionLease = await acquireOrWhenReady(this.environment, ['fs']);
-    try {
-      const inspected = resolutionLease.environment;
-      const expectedGeneration = pinnedGeneration(inspected);
-      const view = new EnvironmentWorkspaceView(inspected, {
-        workDir: this.workspaceCtx.workDir,
-        additionalDirs: [
-          ...this.workspaceCtx.additionalDirs,
-          ...(this.skillCatalog?.catalog.getSkillRoots() ?? []),
-        ],
-      });
-      const env = { _serviceBrand: undefined, ...view.host, ready: Promise.resolve() };
-      const workspace = this.workspace(view);
-      let path: string | undefined;
-      if (args.path !== undefined) {
-        path = resolvePathAccessPath(args.path, {
-          env,
-          shellPathBridge: view.shellPathBridge,
-          workspace,
-          operation: 'search',
-          policy: { guardMode: 'absolute-outside-allowed', checkSensitive: false },
-        });
-      }
-      const searchPaths = [path ?? workspace.workspaceDir];
-      const searchPath = args.path ?? workspace.workspaceDir;
-      return {
-        accesses: ToolAccesses.searchTree(searchPaths[0]!),
+  async prepare({ args }: ToolPrepareContext<GrepInput>): Promise<ToolPreparation<GrepPrepared>> {
+    const { env, workspace, expectedGeneration, root } = await prepareSearchToolContext(
+      this.environment,
+      this.workspaceCtx,
+      this.skillCatalog,
+      args.path,
+    );
+    const searchPath = args.path ?? workspace.workspaceDir;
+    return {
+      type: 'execute',
+      prepared: {
+        accesses: ToolAccesses.searchTree(root),
         description: `Searching for '${args.pattern}' in ${searchPath}`,
-        display: { kind: 'file_io', operation: 'grep', path: searchPaths[0]! },
+        display: { kind: 'file_io', operation: 'grep', path: root },
         approvalRule: literalRulePattern(this.name, args.pattern),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.pattern),
-        execute: async ({ signal }) => {
-          const lease = await acquireOrWhenReady(this.environment, ['fs', 'process']);
-          try {
-            if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
-              return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
-            }
-            return await this.execution(lease.environment, lease.environment.process!, lease.environment.fs!, env, workspace, args, signal, searchPaths);
-          } finally {
-            lease.dispose();
-          }
-        },
-      };
-    } finally {
-      resolutionLease.dispose();
-    }
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.pattern, decision),
+        searchRoot: root,
+        expectedGeneration,
+        env,
+        workspace,
+      },
+    };
   }
 
-  private async execution(
+  async execute(
+    ctx: ToolExecuteContext<GrepInput, AgentToolContext, AgentToolFields, GrepPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, prepared, signal } = ctx;
+    return withPinnedSearchEnvironment(
+      this.environment,
+      prepared.expectedGeneration,
+      (environment, fs, processService) => this.search(
+        ctx,
+        environment,
+        processService,
+        fs,
+        prepared.env,
+        prepared.workspace,
+        args,
+        signal,
+        prepared.searchRoot,
+      ),
+    );
+  }
+
+  private async search(
+    ctx: { set(fields: Partial<AgentToolResultFields>): void },
     environment: Environment,
     processService: IHostProcessService,
     fs: IHostFileSystem,
@@ -138,16 +146,19 @@ export class GrepTool implements IGrepTool {
     workspace: WorkspaceConfig,
     args: GrepInput,
     signal: AbortSignal,
-    searchPaths: string[],
-  ): Promise<ExecutableToolResult> {
+    searchRoot: string,
+  ): Promise<ToolReturn> {
     if (signal.aborted) {
-      return { isError: true, output: 'Aborted before search started' };
+      return failedToolReturn('Aborted before search started');
     }
 
     const pathClass = env.pathClass;
+    const deniedUnder = (root: string) => deniedSearchResults(environment, this.permissionRules?.rules, ['Read'], root, {
+      workspaceDir: workspace.workspaceDir, homeDir: env.homeDir, pathClass,
+    });
     let rgPath: string;
     try {
-      const resolution = await ensureRgPath(this.createRgProbe(processService, workspace.workspaceDir), {
+      const resolution = await ensureRgPath(createRgProbe(processService, workspace.workspaceDir), {
         signal,
         allowCachedFallback: true,
         environment,
@@ -162,64 +173,113 @@ export class GrepTool implements IGrepTool {
       }
     } catch (error) {
       if (signal.aborted) {
-        return { isError: true, output: 'Grep aborted' };
+        return failedToolReturn('Grep aborted');
       }
       this.telemetry.track2('grep_tool_rg_fallback', { outcome: 'failed' });
-      return { isError: true, output: rgUnavailableMessage(error, environment) };
+      return failedToolReturn(rgUnavailableMessage(error, environment));
     }
+
+    const target = await resolveSearchTarget(fs, searchRoot, args.glob, pathClass);
+    if (target === undefined || target.isFile) {
+      if ((await deniedUnder(searchRoot))?.(searchRoot) === true) {
+        return textToolReturn(`No non-sensitive matches found\n${deniedPathsNotice('Read')}`);
+      }
+    }
+    if (target === undefined) return failedToolReturn(`${searchRoot} does not exist`);
+    const mode = args.output_mode ?? 'files_with_matches';
+    const denied = await deniedUnder(target.directory);
+    const outputFilter: SearchOutputFilter | undefined = denied && {
+      separator: mode === 'files_with_matches' ? '\0' : '\n',
+      isDenied: denied,
+      pathsOf: (record) => parseRipgrepOutput(record, mode).flatMap((line) => parsedFilePath(line, mode, pathClass) ?? []),
+      isWhole: (record) => record.includes('\0') || parseRipgrepOutput(record, mode).every((line) => line.kind !== 'legacy'),
+    };
+    const requested: RgFileFilter = {
+      searchRoot: target.directory,
+      cwd: target.cwd,
+      pattern: target.pattern,
+      includeIgnored: args.include_ignored === true,
+      gitignoreWithoutRepository:
+        args.include_ignored !== true &&
+        (await gitignoreAppliesWithoutRepository(fs, target.directory, workspace, pathClass)),
+    };
+    const filter: RgFileFilter = {
+      ...requested,
+      includeIgnored:
+        requested.includeIgnored ||
+        (!target.isFile && (await isIgnoredDirectory(fs, processService, rgPath, requested, workspace, pathClass, signal))),
+    };
 
     let runResult: RunRgResult;
     try {
-      const firstRun = await runRgOnce(
+      const firstRun = await runRgWithoutDenied(
         processService,
-        buildRgArgs(rgPath, args, searchPaths),
+        buildRgArgs(rgPath, args, filter, target.operand),
         signal,
+        target.cwd,
+        outputFilter,
       );
       if (firstRun.kind === 'aborted') {
-        return { isError: true, output: 'Grep aborted' };
+        return failedToolReturn('Grep aborted');
       }
       runResult = firstRun;
 
       if (shouldRetryRipgrepEagain(runResult)) {
-        const retryRun = await runRgOnce(
+        const retryRun = await runRgWithoutDenied(
           processService,
-          buildRgArgs(rgPath, args, searchPaths, true),
+          buildRgArgs(rgPath, args, filter, target.operand, true),
           signal,
+          target.cwd,
+          outputFilter,
         );
         if (retryRun.kind === 'aborted') {
-          return { isError: true, output: 'Grep aborted' };
+          return failedToolReturn('Grep aborted');
         }
         runResult = retryRun;
       }
     } catch (error) {
-      return { isError: true, output: formatSpawnError(error, environment) };
+      return failedToolReturn(formatSpawnError(error, environment));
     }
 
     const { exitCode, stderrText, bufferTruncated, stderrTruncated, timedOut } = runResult;
     let { stdoutText } = runResult;
 
+    let skippedPaths: string | undefined;
     if (exitCode !== 0 && exitCode !== 1 && !timedOut && !bufferTruncated) {
-      return {
-        isError: true,
-        output: formatRipgrepError(exitCode, stderrText, stderrTruncated),
-      };
+      skippedPaths = target.isFile ? undefined : describeSkippedPaths(stderrText);
+      if (skippedPaths === undefined) {
+        return failedToolReturn(formatRipgrepError(exitCode, stderrText, stderrTruncated));
+      }
     }
 
-    const mode = args.output_mode ?? 'files_with_matches';
     if (bufferTruncated || timedOut) {
       stdoutText = omitIncompleteTrailingRecord(stdoutText, mode);
     }
     if (timedOut && stdoutText.trim() === '') {
-      return {
-        isError: true,
-        output: `Grep timed out after ${String(DEFAULT_TIMEOUT_MS / 1000)}s. Try a more specific path or pattern.`,
-      };
+      return failedToolReturn(
+        `Grep timed out after ${String(DEFAULT_TIMEOUT_MS / 1000)}s. Try a more specific path or pattern.`,
+      );
     }
     if (signal.aborted) {
-      return { isError: true, output: 'Grep aborted' };
+      return failedToolReturn('Grep aborted');
     }
 
-    const rawLines = parseRipgrepOutput(stdoutText, mode);
+    const listed = parseRipgrepOutput(stdoutText, mode);
+    const ignored = target.isFile
+      ? undefined
+      : await findIgnoredPaths(
+          processService,
+          rgPath,
+          filter,
+          listed.flatMap((line) => (line.kind === 'record' ? [line.filePath] : [])),
+          signal,
+        );
+    if (signal.aborted) {
+      return failedToolReturn('Grep aborted');
+    }
+    const rawLines = listed
+      .filter((line) => line.kind !== 'record' || ignored?.has(line.filePath) !== true)
+      .map((line) => (line.kind === 'record' ? { ...line, filePath: resolve(target.cwd, line.filePath) } : line));
 
     const filteredSensitive = new Set<string>();
     const keptLines = filterSensitiveLines(rawLines, mode, filteredSensitive, pathClass);
@@ -228,10 +288,10 @@ export class GrepTool implements IGrepTool {
       orderedLines =
         mode === 'files_with_matches' && !timedOut
           ? await this.sortFilesWithMatchesByMtime(fs, keptLines, signal)
-          : keptLines;
+          : sortByPath(keptLines, mode, pathClass);
     } catch (error) {
       if (error instanceof GrepAbortedError) {
-        return { isError: true, output: 'Grep aborted' };
+        return failedToolReturn('Grep aborted');
       }
       throw error;
     }
@@ -245,6 +305,7 @@ export class GrepTool implements IGrepTool {
 
     const headerLines: string[] = [];
     const messages: string[] = [];
+    if (denied !== undefined) messages.push(deniedPathsNotice('Read'));
     if (filteredSensitive.size > 0) {
       const displayedFilteredPaths = [...filteredSensitive].map((path) =>
         relativizeIfUnder(path, workspace.workspaceDir, pathClass),
@@ -268,6 +329,10 @@ export class GrepTool implements IGrepTool {
       } else {
         messages.push(paginationNotice);
       }
+    }
+    if (ignored !== undefined && ignored.size > 0) messages.push(ignoredPathsNotice(ignored.size));
+    if (skippedPaths !== undefined) {
+      messages.push(`Some paths could not be read and were not searched:\n${skippedPaths}`);
     }
     if (bufferTruncated) {
       messages.push(
@@ -295,39 +360,15 @@ export class GrepTool implements IGrepTool {
       orderedLines.length === 0 && filteredSensitive.size > 0
         ? 'No non-sensitive matches found'
         : contentBody;
-    const emptyResultMessage =
-      SENSITIVE_GLOBS_TO_EXCLUDE.length > 0 ? 'No non-sensitive matches found' : 'No matches found';
     const body =
-      visibleBody === '' && headerLines.length === 0 && messages.length === 0
-        ? emptyResultMessage
+      visibleBody === '' && headerLines.length === 0 && (messages.length === 0 || orderedLines.length === 0)
+        ? 'No non-sensitive matches found'
         : visibleBody;
     const combined = [...headerLines, body, ...messages].filter((part) => part !== '').join('\n');
 
     const builder = new ToolOutputAccumulator();
     builder.write(combined);
-    return builder.ok();
-  }
-
-  private createRgProbe(processService: IHostProcessService, cwd: string): RgProbe {
-    return {
-      exec: async (args) => {
-        const [command, ...rest] = args;
-        if (command === undefined) return { exitCode: -1 };
-        const proc = await processService.spawn(command, rest, { cwd });
-        try {
-          proc.stdin.end();
-        } catch {
-        }
-        proc.stdout.resume();
-        proc.stderr.resume();
-        const exitCode = await proc.wait();
-        try {
-          void proc.dispose();
-        } catch {
-        }
-        return { exitCode };
-      },
-    };
+    return builder.toToolReturn(ctx);
   }
 
   private async sortFilesWithMatchesByMtime(
@@ -339,30 +380,56 @@ export class GrepTool implements IGrepTool {
       lines,
       MTIME_STAT_CONCURRENCY,
       signal,
-      async (line, index) => {
+      async (line) => {
         const path =
-          line.kind === 'record' ? line.filePath : line.kind === 'legacy' ? line.text : undefined;
+          line.kind === 'record' ? line.filePath : line.kind === 'legacy' ? line.text : '';
         let mtime = 0;
-        if (path !== undefined) {
+        if (path !== '') {
           try {
             const mtimeMs = (await fs.stat(path)).mtimeMs ?? 0;
             mtime = Math.trunc(mtimeMs / 1000);
           } catch {
           }
         }
-        return { line, mtime, index };
+        return { line, mtime, path };
       },
     );
-    entries.sort((a, b) => b.mtime - a.mtime || a.index - b.index);
+    entries.sort((a, b) => b.mtime - a.mtime || comparePaths(a.path, b.path));
     return entries.map((entry) => entry.line);
   }
 }
 
-registerAgentToolService(IGrepTool, GrepTool, {
-  name: 'Grep',
-  domain: 'os/backends',
-  requiredEnvironmentCapabilities: ['fs', 'process'],
-});
+interface SearchTarget {
+  readonly isFile: boolean;
+  readonly directory: string;
+  readonly pattern: string | undefined;
+  readonly cwd: string;
+  readonly operand: string;
+}
+
+// ripgrep matches --glob against paths relative to its working directory, so it has to run in the
+// searched directory. A relative operand keeps that true when the directory is reached by a symlink.
+async function resolveSearchTarget(
+  fs: IHostFileSystem,
+  searchRoot: string,
+  glob: string | undefined,
+  pathClass: PathClass,
+): Promise<SearchTarget | undefined> {
+  let isFile = false;
+  try {
+    isFile = (await fs.stat(searchRoot)).isFile;
+  } catch (error) {
+    if (isHostFsNotFound(error)) return undefined;
+  }
+  const folder = isFile ? dirname(searchRoot) : searchRoot;
+  const anchored = glob === undefined ? undefined : anchorPattern(glob, folder, pathClass);
+  const { directory, pattern } = isFile
+    ? { directory: folder, pattern: anchored }
+    : await enterNamedDirectories(fs, folder, anchored);
+  const cwd = rgSearchCwd(directory, pathClass);
+  const operand = cwd === directory ? (isFile ? `./${basename(searchRoot)}` : '.') : isFile ? searchRoot : directory;
+  return { isFile, directory, pattern, cwd, operand };
+}
 
 function formatSpawnError(error: unknown, environment: Environment): string {
   return isHostFsNotFound(error)
@@ -426,20 +493,18 @@ async function mapWithConcurrency<T, U>(
 function buildRgArgs(
   rgPath: string,
   args: GrepInput,
-  searchPaths: readonly string[],
+  filter: RgFileFilter,
+  operand: string,
   singleThreaded = false,
 ): string[] {
   const cmd: string[] = [rgPath];
   if (singleThreaded) cmd.push('-j', '1');
-  cmd.push('--hidden');
+  if (!CARRIAGE_RETURN_RE.test(args.pattern)) cmd.push('--crlf');
   const mode = args.output_mode ?? 'files_with_matches';
   if (mode !== 'content') {
     cmd.push('--max-columns', String(RG_MAX_COLUMNS));
   }
   cmd.push('--null');
-  for (const dir of VCS_DIRECTORIES_TO_EXCLUDE) {
-    cmd.push('--glob', `!${dir}`);
-  }
 
   if (mode === 'files_with_matches') cmd.push('-l');
   else if (mode === 'count_matches') {
@@ -461,15 +526,9 @@ function buildRgArgs(
       if (args['-B'] !== undefined) cmd.push('-B', String(args['-B']));
     }
   }
-  if (args.glob !== undefined) cmd.push('--glob', args.glob);
-  if (args.type !== undefined) cmd.push('--type', args.type);
+  if (args.type !== undefined && args.type !== '') cmd.push('--type', args.type);
   if (args.multiline) cmd.push('-U', '--multiline-dotall');
-  if (args.include_ignored) cmd.push('--no-ignore');
-  for (const glob of SENSITIVE_GLOBS_TO_EXCLUDE) {
-    cmd.push('--glob', `!${glob}`);
-  }
-
-  cmd.push('--', args.pattern, ...searchPaths);
+  cmd.push(...rgFileFilterArgs(filter), '--', args.pattern, operand);
   return cmd;
 }
 
@@ -485,9 +544,11 @@ function splitRgLines(text: string): string[] {
 function parseRipgrepOutput(text: string, mode: GrepMode): ParsedGrepLine[] {
   if (text === '') return [];
   if (!text.includes('\0')) {
-    return splitRgLines(text).map((line) =>
-      mode === 'content' && line === '--' ? { kind: 'separator' } : { kind: 'legacy', text: line },
-    );
+    return splitRgLines(text).map((line) => {
+      if (mode !== 'content') return { kind: 'legacy', text: line };
+      if (line === '--') return { kind: 'separator' };
+      return parseBinaryFileLine(line) ?? { kind: 'legacy', text: line };
+    });
   }
 
   if (mode === 'files_with_matches') {
@@ -517,6 +578,15 @@ function parseRipgrepOutput(text: string, mode: GrepMode): ParsedGrepLine[] {
     }
 
     const nulIndex = text.indexOf('\0', cursor);
+    const firstLineEnd = text.indexOf('\n', cursor);
+    if (firstLineEnd >= 0 && (nulIndex < 0 || firstLineEnd < nulIndex)) {
+      const binaryFile = parseBinaryFileLine(text.slice(cursor, firstLineEnd));
+      if (binaryFile !== undefined) {
+        records.push(binaryFile);
+        cursor = firstLineEnd + 1;
+        continue;
+      }
+    }
     if (nulIndex < 0) {
       const tail = stripTrailingCarriageReturn(text.slice(cursor));
       if (tail !== '') records.push({ kind: 'legacy', text: tail });
@@ -531,6 +601,13 @@ function parseRipgrepOutput(text: string, mode: GrepMode): ParsedGrepLine[] {
     cursor = lineEnd >= 0 ? lineEnd + 1 : text.length;
   }
   return records;
+}
+
+// ripgrep reports a match in a binary file as a sentence, without the NUL that ends other paths.
+function parseBinaryFileLine(line: string): ParsedGrepLine | undefined {
+  const match = BINARY_FILE_RE.exec(stripTrailingCarriageReturn(line));
+  if (match?.[1] === undefined || match[2] === undefined) return undefined;
+  return { kind: 'record', filePath: match[1], payload: match[2] };
 }
 
 function formatDisplayLine(
@@ -564,19 +641,6 @@ function formatDisplayLine(
     return relativizeIfUnder(filePath, workspaceDir, pathClass) + text.slice(filePath.length);
   }
   return text;
-}
-
-function relativizeIfUnder(candidate: string, base: string, pathClass: PathClass): string {
-  const normCandidate = normalize(candidate);
-  const normBase = normalize(base);
-  const comparableCandidate = pathClass === 'win32' ? normCandidate.toLowerCase() : normCandidate;
-  const comparableBase = pathClass === 'win32' ? normBase.toLowerCase() : normBase;
-  if (comparableCandidate === comparableBase) return '.';
-  const prefix = comparableBase.endsWith('/') ? comparableBase : comparableBase + '/';
-  if (comparableCandidate.startsWith(prefix)) {
-    return normCandidate.slice(prefix.length);
-  }
-  return normCandidate;
 }
 
 function omitIncompleteTrailingRecord(text: string, mode: GrepMode): string {
@@ -683,6 +747,49 @@ function normalizeContextSeparators(lines: readonly ParsedGrepLine[]): ParsedGre
     normalized.pop();
   }
   return normalized;
+}
+
+let pathCollator: Intl.Collator | undefined;
+
+function comparePaths(a: string, b: string): number {
+  pathCollator ??= new Intl.Collator('en', { numeric: true });
+  return pathCollator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+// ripgrep searches files in parallel, so their order changes from run to run and
+// `offset` would page through a different list each time. Lines of one file stay in order.
+function sortByPath(
+  lines: readonly ParsedGrepLine[],
+  mode: GrepMode,
+  pathClass: PathClass,
+): ParsedGrepLine[] {
+  const files = new Map<string, ParsedGrepLine[]>();
+  let current: ParsedGrepLine[] | undefined;
+  let separator: ParsedGrepLine | undefined;
+  let fileSeparator: ParsedGrepLine | undefined;
+  for (const line of lines) {
+    if (line.kind === 'separator') {
+      separator = line;
+      continue;
+    }
+    const path = parsedFilePath(line, mode, pathClass);
+    let file = path === undefined ? current : files.get(path);
+    if (file === undefined) {
+      file = [];
+      files.set(path ?? '', file);
+    }
+    if (separator !== undefined) {
+      if (file === current) file.push(separator);
+      else fileSeparator = separator;
+      separator = undefined;
+    }
+    file.push(line);
+    current = file;
+  }
+  const sorted = [...files].toSorted(([a], [b]) => comparePaths(a, b));
+  return sorted.flatMap(([, file], index) =>
+    index > 0 && fileSeparator !== undefined ? [fileSeparator, ...file] : file,
+  );
 }
 
 function parsedFilePath(

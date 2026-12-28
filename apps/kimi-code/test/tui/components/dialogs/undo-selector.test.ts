@@ -1,4 +1,4 @@
-import { ScrollView, Text, TuiAltScreen, VStack } from '@moonshot-ai/pi-tui';
+import { ScrollView, Text, TuiAltScreen, TuiDomScreen, VStack } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,6 +6,8 @@ import {
   UndoSelectorComponent,
   type UndoChoice,
 } from '#/tui/components/dialogs/undo-selector';
+import { currentTheme } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 
 const strip = (text: string): string => text.replaceAll(/\u001B\[[0-9;]*m/g, '');
 
@@ -52,6 +54,7 @@ describe('UndoSelectorComponent', () => {
     );
     const vt = new VirtualTerminal(80, 16);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(
       new VStack([
         { component: transcript, basis: 0, grow: 1, shrink: 1, minSize: 1 },

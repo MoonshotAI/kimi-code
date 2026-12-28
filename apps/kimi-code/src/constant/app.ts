@@ -2,9 +2,7 @@ import { ErrorCodes, type ClientKind, type HostUiCapability } from '@moonshot-ai
 
 import { currentKimiManagedRuntimeAuth, currentKimiProfile } from '#/utils/region';
 
-export const PRODUCT_NAME = 'Kimi Code';
-export const CLI_COMMAND_NAME = 'kimi';
-export const PROCESS_NAME = 'kimi-code';
+export * from './names';
 
 export const CLI_USER_AGENT_PRODUCT = 'kimi-code-cli';
 export const CLI_MSH_PLATFORM = 'kimi_code_cli';
@@ -16,35 +14,17 @@ export const WEB_USER_AGENT_SUFFIX = 'web';
 
 export const CLI_SHUTDOWN_TIMEOUT_MS = 3000;
 
+export const PROMPT_FILE_HISTORY_TIMEOUT_MS = 1500;
+
 export const PROMPT_CLEANUP_TIMEOUT_MS = 8000;
 
 export const HEADLESS_FORCE_EXIT_GRACE_MS = 2000;
 
 export const HEADLESS_STDIO_DRAIN_TIMEOUT_MS = 10000;
 
+export const PROMPT_READER_CHECK_TIMEOUT_MS = 1000;
+
 export const NPM_PACKAGE_NAME = '@moonshot-ai/kimi-code';
-
-export const KIMI_CODE_HOME_ENV = 'KIMI_CODE_HOME';
-export const KIMI_CODE_DATA_DIR_NAME = '.kimi-code';
-export const KIMI_CODE_CACHE_DIR_NAME = 'cache';
-export const KIMI_CODE_UPDATE_DIR_NAME = 'updates';
-export const KIMI_CODE_BIN_DIR_NAME = 'bin';
-export const KIMI_CODE_UPDATE_STATE_FILE_NAME = 'latest.json';
-export const KIMI_CODE_UPDATE_INSTALL_STATE_FILE_NAME = 'install.json';
-export const KIMI_CODE_UPDATE_INSTALL_LOCK_FILE_NAME = 'install.lock';
-export const KIMI_CODE_UPDATE_ROLLOUT_LOG_FILE_NAME = 'rollout.log';
-export const KIMI_CODE_PLUGIN_UPDATE_NOTICE_STATE_FILE_NAME = 'plugin-notices.json';
-export const KIMI_CODE_NATIVE_STAGING_DIR_NAME = '.staging';
-export const KIMI_CODE_NATIVE_STAGED_STATE_FILE_NAME = 'staged.json';
-export const KIMI_CODE_UPDATE_REEXEC_ENV = 'KIMI_CODE_UPDATE_REEXEC';
-export const KIMI_CODE_INPUT_HISTORY_DIR_NAME = 'user-history';
-export const KIMI_CODE_BANNER_DIR_NAME = 'banner';
-export const KIMI_CODE_BANNER_STATE_FILE_NAME = 'state.json';
-export const KIMI_CODE_RECOMMENDED_EFFORT_STATE_FILE_NAME = 'recommended-effort-state.json';
-export const KIMI_CODE_MODEL_MIGRATION_STATE_FILE_NAME = 'model-migrations.json';
-export const KIMI_CODE_TUI_MODE_PROMPT_STATE_FILE_NAME = 'tui-mode-prompt.json';
-
-export const DEFAULT_OAUTH_PROVIDER_NAME = 'managed:kimi-code';
 
 export const OAUTH_LOGIN_REQUIRED_CODE = ErrorCodes.AUTH_LOGIN_REQUIRED;
 

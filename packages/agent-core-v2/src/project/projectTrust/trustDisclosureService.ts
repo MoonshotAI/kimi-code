@@ -12,7 +12,7 @@ import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { IConfigService } from '#/app/config/config';
 import type { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { findGitWorkTree } from '#/app/git/workTree';
-import { loadMcpServersDetailed, resolveMcpJsonPaths } from '#/app/mcpConfig/configLoader';
+import { loadMcpServersDetailed, resolveMcpJsonPaths } from '#/features/mcp/app/mcpConfig/configLoader';
 import type { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
 import {
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,
@@ -175,7 +175,7 @@ export class ProjectTrustDisclosureService implements IProjectTrustDisclosure {
       (await findGitWorkTree(this.fs, this.projectDirs.primary))?.root ?? this.projectDirs.primary;
     const [roots, realRoot] = await Promise.all([
       projectRootsForDirs(
-        [this.projectDirs.primary, ...this.projectDirs.sharedAdditionalDirs],
+        [this.projectDirs.primary, ...this.projectDirs.additionalDirs],
         { mergeAllAvailableSkills },
         this.fs,
       ),
@@ -252,7 +252,7 @@ export class ProjectTrustDisclosureService implements IProjectTrustDisclosure {
       this.config.get<MergeAllAvailableSkillsConfig>(MERGE_ALL_AVAILABLE_SKILLS_SECTION) ?? true;
     return (
       await projectRootsForDirs(
-        [this.projectDirs.primary, ...this.projectDirs.sharedAdditionalDirs],
+        [this.projectDirs.primary, ...this.projectDirs.additionalDirs],
         { mergeAllAvailableSkills },
         this.fs,
       )

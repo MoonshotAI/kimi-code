@@ -90,6 +90,23 @@ describe('chip registry', () => {
     ).toBe('5 matches across 2 files');
   });
 
+  it('Grep chip sums the rows of a count_matches result unless a summary line gives the totals', () => {
+    expect(
+      chipFor(
+        'Grep',
+        { pattern: 'foo', output_mode: 'count_matches' },
+        result('src/a.ts:3\nsrc/b.ts:2'),
+      ),
+    ).toBe('5 matches across 2 files');
+    expect(
+      chipFor(
+        'Grep',
+        { pattern: 'foo', output_mode: 'count_matches' },
+        result('Found 90 total occurrences across 12 files.\nsrc/a.ts:3\nsrc/b.ts:2'),
+      ),
+    ).toBe('90 matches across 12 files');
+  });
+
   it('Grep chip counts files only when unnumbered content rows can be context', () => {
     const unnumberedContext = { pattern: 'foo', output_mode: 'content', '-n': false, '-C': 1 };
     expect(
@@ -477,6 +494,26 @@ describe('chips and the per-line spill pointer', () => {
     const call = { id: 'tc', name: 'Bash', args: { command: 'cat x' } };
     expect(chip(call, { tool_call_id: 'tc', output: `a\nb\nc\nd\n${pointer}`, is_error: false })).toBe('3 more lines');
     expect(chipFor('Grep', { pattern: 'foo' }, result(`a.ts\nb.ts\n${pointer}`))).toBe('2 files');
+  });
+});
+
+describe('chips of a search that left files out', () => {
+  const ignored = '2 matching files are excluded by ignore files such as .gitignore; set include_ignored to include them.';
+  const skipped = 'rg: ./locked: Permission denied (os error 13)\n(+2 more)';
+
+  it.each([
+    ['Grep', `a.ts\nb.ts\n${ignored}`, '2 files'],
+    ['Glob', `a.ts\nb.ts\n${ignored}`, '2 files'],
+    ['Glob', `No matches found\n${ignored}`, 'no files'],
+  ])('counts only the files that %s lists', (name, output, expected) => {
+    expect(chipFor(name, { pattern: '*.ts' }, result(output))).toBe(expected);
+  });
+
+  it.each([
+    ['Grep', `a.ts\nb.ts\nSome paths could not be read and were not searched:\n${skipped}`],
+    ['Glob', `Glob completed with warnings; some directories could not be read: ${skipped}\nShowing matches 1–2 of 2 collected matches (partial result set).\na.ts\nb.ts`],
+  ])('marks the count as partial when %s could not read some paths', (name, output) => {
+    expect(chipFor(name, { pattern: '*.ts' }, result(output))).toBe('2+ files');
   });
 });
 

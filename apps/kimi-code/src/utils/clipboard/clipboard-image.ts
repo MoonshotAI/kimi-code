@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { t } from '#/tui/i18n';
 import { parseImageMeta } from '#/utils/image/image-mime';
 
 import {
@@ -21,6 +22,7 @@ import {
   type RunCommandOptions,
 } from './clipboard-common';
 import { clipboard, type ClipboardModule } from './clipboard-native';
+import { decodeRepeatedMaskBitmap } from './windows-bitmap';
 
 export interface ClipboardImage {
   kind: 'image';
@@ -110,8 +112,7 @@ function selectPreferredImageMimeType(candidates: string[]): string | null {
     const match = normalized.find((t) => t.base === preferred);
     if (match !== undefined) return match.raw;
   }
-  const anyImage = normalized.find((t) => t.base.startsWith('image/'));
-  return anyImage?.raw ?? null;
+  return null;
 }
 
 function videoMimeFromPath(path: string): string | null {
@@ -185,8 +186,12 @@ function readVideoPath(path: string): ClipboardVideo | null {
   }
   if (!stat.isFile()) return null;
   if (stat.size > MAX_VIDEO_BYTES) {
+    const megabytes = (stat.size / 1024 / 1024).toFixed(1);
     throw new ClipboardMediaError(
-      `Video is ${(stat.size / 1024 / 1024).toFixed(1)} MB; maximum supported size is 100 MB.`,
+      t({
+        en: `Video is ${megabytes} MB; maximum supported size is 100 MB.`,
+        zh: `视频大小为 ${megabytes} MB，最大支持 100 MB。`,
+      }),
     );
   }
   return {
@@ -285,7 +290,7 @@ function readClipboardImageViaXclip(): ClipboardImage | null {
   return null;
 }
 
-function readClipboardImageViaPowerShell(): ClipboardImage | null {
+function readClipboardImageViaPowerShell(env: NodeJS.ProcessEnv): ClipboardImage | null {
   const tmpFile = join(tmpdir(), `kimi-wsl-clip-${randomUUID()}.png`);
   try {
     const winPathResult = runCommand('wslpath', ['-w', tmpFile], {
@@ -305,7 +310,11 @@ function readClipboardImageViaPowerShell(): ClipboardImage | null {
 
     const result = runCommand('powershell.exe', ['-NoProfile', '-Command', psScript], {
       timeoutMs: DEFAULT_POWERSHELL_TIMEOUT_MS,
-      env: { ...process.env, KIMI_WSL_CLIPBOARD_IMAGE_PATH: winPath },
+      env: {
+        ...process.env,
+        KIMI_WSL_CLIPBOARD_IMAGE_PATH: winPath,
+        WSLENV: [env['WSLENV'], 'KIMI_WSL_CLIPBOARD_IMAGE_PATH/w'].filter(Boolean).join(':'),
+      },
     });
     if (!result.ok) return null;
     if (result.stdout.toString('utf-8').trim() !== 'ok') return null;
@@ -362,6 +371,14 @@ async function readClipboardImageViaNative(
   }
   if (!hasImage) return null;
 
+  if (clip.getBitmap) {
+    const formats = safeAvailableFormats(clip);
+    if (formats.includes('CF_DIBV5') && !formats.includes('PNG')) {
+      const bytes = await clip.getBitmap().then(decodeRepeatedMaskBitmap).catch(() => undefined);
+      if (bytes) return { kind: 'image', bytes, mimeType: 'image/png' };
+    }
+  }
+
   try {
     const data = await clip.getImageBinary();
     if (data.length === 0) return null;
@@ -395,7 +412,7 @@ export async function readClipboardMedia(options?: {
       image = readClipboardImageViaWlPaste() ?? readClipboardImageViaXclip();
     }
     if (image === null && wsl) {
-      image = readClipboardImageViaPowerShell();
+      image = readClipboardImageViaPowerShell(env);
     }
     if (image === null && !wayland) {
       const nativeFileMedia = await readClipboardFileMediaViaNativeText(clip);

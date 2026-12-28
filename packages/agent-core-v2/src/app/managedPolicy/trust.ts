@@ -1,9 +1,7 @@
 import { lstatSync } from 'node:fs';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { LifecycleScope } from '#/app/scopes';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 
 export interface IManagedPolicyTrustChecker {
   readonly _serviceBrand: undefined;
@@ -88,11 +86,3 @@ export class ManagedPolicyTrustCheckerService implements IManagedPolicyTrustChec
     return this.checker.checkPaths(paths);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IManagedPolicyTrustChecker,
-  ManagedPolicyTrustCheckerService,
-  ScopeActivation.OnScopeCreated,
-  'managedPolicy',
-);

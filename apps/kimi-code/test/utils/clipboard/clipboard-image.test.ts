@@ -135,6 +135,64 @@ describe('readClipboardMedia', () => {
     expect(getImageBinary).not.toHaveBeenCalled();
   });
 
+  it('skips copied files that cannot be opened and pastes the first one that can', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-code-clip-'));
+    try {
+      const imagePath = join(dir, 'photo.png');
+      const imageBytes = png(12, 34);
+      writeFileSync(imagePath, imageBytes);
+      writeFileSync(join(dir, 'empty.png'), '');
+      const lines = ['file:///%zz', join(dir, 'gone.mp4'), join(dir, 'gone.png'), join(dir, 'empty.png'), dir, imagePath];
+      const runCommand = vi.fn(() => ({ stdout: Buffer.from(lines.join('\n')), ok: true }));
+
+      await expect(
+        readClipboardMedia({ platform: 'darwin', clipboard: fakeClipboard({}), runCommand }),
+      ).resolves.toEqual({ kind: 'image', bytes: imageBytes, mimeType: 'image/png' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('pastes the picture when the copied file list cannot be read', async () => {
+    const clip = fakeClipboard({
+      availableFormats: vi.fn(() => ['text/uri-list', 'PNG']),
+      getText: vi.fn(async () => {
+        throw new Error('clipboard is busy');
+      }),
+      hasImage: vi.fn(() => true),
+      getImageBinary: vi.fn(async () => Array.from(png(5, 6))),
+    });
+
+    await expect(readClipboardMedia({ platform: 'win32', clipboard: clip })).resolves.toEqual({
+      kind: 'image',
+      bytes: png(5, 6),
+      mimeType: 'image/png',
+    });
+  });
+
+  it.each<{ failure: string; clip: Partial<ClipboardModule> }>([
+    {
+      failure: 'cannot be asked for a picture',
+      clip: {
+        hasImage: () => {
+          throw new Error('no clipboard owner');
+        },
+      },
+    },
+    {
+      failure: 'announces a picture it cannot hand over',
+      clip: {
+        hasImage: () => true,
+        getImageBinary: async () => {
+          throw new Error('unsupported bitmap');
+        },
+      },
+    },
+    { failure: 'hands over an empty picture', clip: { hasImage: () => true } },
+  ])('finds no picture, without failing the paste, when the clipboard $failure', async ({ clip }) => {
+    await expect(readClipboardMedia({ platform: 'win32', clipboard: fakeClipboard(clip) })).resolves.toBeNull();
+  });
+
   it('rejects pasted videos larger than 100 MB', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-code-clip-'));
     try {

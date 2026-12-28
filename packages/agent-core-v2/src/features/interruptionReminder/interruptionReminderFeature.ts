@@ -1,5 +1,4 @@
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import { IAgentInterruptionReminderService } from './interruptionReminder';
 import { AgentInterruptionReminderService } from './interruptionReminderService';
@@ -15,5 +14,3 @@ export class InterruptionReminderFeature extends Feature {
     );
   }
 }
-
-registerFeature(InterruptionReminderFeature);

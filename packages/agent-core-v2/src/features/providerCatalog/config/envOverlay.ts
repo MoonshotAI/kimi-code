@@ -1,14 +1,16 @@
-import { parseBooleanEnv } from '#/_base/utils/env';
+import { parseBooleanEnv, parseNumberEnv } from '#/_base/utils/env';
 import { Error2 } from '#/_base/errors/errors';
 
 import type { ConfigEffectiveOverlay } from '#/app/config/config';
 import { registerConfigOverlay } from '#/app/config/configOverlayContributions';
+import { transformPlainObject } from '#/app/config/toml';
 import { CONFIG_INVALID_ERROR_CODE } from '#/features/providerCatalog/catalog/errors';
 import { resolveProviderEndpoint } from '#/features/providerCatalog/catalog/provider/provider-definition';
 
 import { ENV_MODEL_PROVIDER_KEY } from './configSection';
 
 export const ENV_MODEL_ALIAS_KEY = '__kimi_env_model__';
+export const KIMI_CODE_MODEL_STREAM_ENV = 'KIMI_CODE_MODEL_STREAM';
 
 const DEFAULT_MAX_CONTEXT_SIZE = 262144;
 
@@ -96,15 +98,20 @@ export const kimiModelEnvOverlay: ConfigEffectiveOverlay = {
     const maxCompletionTokens =
       parseCompletionTokens(getEnv('KIMI_MODEL_MAX_COMPLETION_TOKENS')) ??
       parseCompletionTokens(getEnv('KIMI_MODEL_MAX_TOKENS'));
+    const stream = parseBooleanVar(
+      getEnv(KIMI_CODE_MODEL_STREAM_ENV),
+      KIMI_CODE_MODEL_STREAM_ENV,
+    );
 
     const changed: string[] = [];
 
     if (model === undefined) {
-      const modelOverrides = collectModelOverrides({
+      const modelOverrides = collectModelOverrides(effective['modelOverrides'], {
         temperature,
         topP,
         thinkingKeep,
         maxCompletionTokens,
+        stream,
       });
       if (modelOverrides !== undefined) {
         effective['modelOverrides'] = modelOverrides;
@@ -173,11 +180,12 @@ export const kimiModelEnvOverlay: ConfigEffectiveOverlay = {
     effective['defaultModel'] = ENV_MODEL_ALIAS_KEY;
     changed.push('defaultModel');
 
-    const modelOverrides = collectModelOverrides({
+    const modelOverrides = collectModelOverrides(effective['modelOverrides'], {
       temperature,
       topP,
       thinkingKeep,
       maxCompletionTokens,
+      stream,
     });
     if (modelOverrides !== undefined) {
       effective['modelOverrides'] = modelOverrides;
@@ -187,7 +195,7 @@ export const kimiModelEnvOverlay: ConfigEffectiveOverlay = {
     return changed;
   },
 
-  strip(domain, value, rawSnake) {
+  strip(domain, value, rawSnake, getEnv) {
     switch (domain) {
       case 'models':
         return withoutKey(value, ENV_MODEL_ALIAS_KEY);
@@ -195,7 +203,7 @@ export const kimiModelEnvOverlay: ConfigEffectiveOverlay = {
         if (value !== ENV_MODEL_ALIAS_KEY) return value;
         return typeof rawSnake['default_model'] === 'string' ? rawSnake['default_model'] : undefined;
       case 'modelOverrides':
-        return undefined;
+        return stripModelOverridesEnv(value, rawSnake, getEnv);
       default:
         return value;
     }
@@ -210,20 +218,68 @@ function envBagOf(
   });
 }
 
-function collectModelOverrides(input: {
-  readonly temperature: number | undefined;
-  readonly topP: number | undefined;
-  readonly thinkingKeep: string | undefined;
-  readonly maxCompletionTokens: number | undefined;
-}): Record<string, unknown> | undefined {
-  const modelOverrides: Record<string, unknown> = {};
-  if (input.temperature !== undefined) modelOverrides['temperature'] = input.temperature;
-  if (input.topP !== undefined) modelOverrides['topP'] = input.topP;
-  if (input.thinkingKeep !== undefined) modelOverrides['thinkingKeep'] = input.thinkingKeep;
+function collectModelOverrides(
+  base: unknown,
+  input: {
+    readonly temperature: number | undefined;
+    readonly topP: number | undefined;
+    readonly thinkingKeep: string | undefined;
+    readonly maxCompletionTokens: number | undefined;
+    readonly stream: boolean | undefined;
+  },
+): Record<string, unknown> | undefined {
+  const overrides: Record<string, unknown> = {};
+  if (input.temperature !== undefined) overrides['temperature'] = input.temperature;
+  if (input.topP !== undefined) overrides['topP'] = input.topP;
+  if (input.thinkingKeep !== undefined) overrides['thinkingKeep'] = input.thinkingKeep;
   if (input.maxCompletionTokens !== undefined) {
-    modelOverrides['maxCompletionTokens'] = input.maxCompletionTokens;
+    overrides['maxCompletionTokens'] = input.maxCompletionTokens;
   }
-  return Object.keys(modelOverrides).length > 0 ? modelOverrides : undefined;
+  if (input.stream !== undefined) overrides['stream'] = input.stream;
+  if (Object.keys(overrides).length === 0) return undefined;
+  return { ...asRecord(base), ...overrides };
+}
+
+function stripModelOverridesEnv(
+  value: unknown,
+  rawSnake: Record<string, unknown>,
+  getEnv?: (name: string) => string | undefined,
+): unknown {
+  if (getEnv === undefined) return value;
+  const record = asRecord(value);
+  if (record !== value) return value;
+  const envFields = activeModelOverrideEnvFields(getEnv);
+  if (envFields.length === 0) return value;
+  const rawTable = rawSnake['model_overrides'] ?? rawSnake['modelOverrides'];
+  const base = transformPlainObject(asRecord(rawTable));
+  const out: Record<string, unknown> = { ...record };
+  for (const field of envFields) {
+    if (base[field] !== undefined) {
+      out[field] = base[field];
+    } else {
+      delete out[field];
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function activeModelOverrideEnvFields(
+  getEnv: (name: string) => string | undefined,
+): readonly string[] {
+  const fields: string[] = [];
+  if (parseNumberEnv(getEnv('KIMI_MODEL_TEMPERATURE')) !== undefined) fields.push('temperature');
+  if (parseNumberEnv(getEnv('KIMI_MODEL_TOP_P')) !== undefined) fields.push('topP');
+  if (trimmed(getEnv('KIMI_MODEL_THINKING_KEEP')) !== undefined) fields.push('thinkingKeep');
+  if (
+    parseCompletionTokens(getEnv('KIMI_MODEL_MAX_COMPLETION_TOKENS')) !== undefined ||
+    parseCompletionTokens(getEnv('KIMI_MODEL_MAX_TOKENS')) !== undefined
+  ) {
+    fields.push('maxCompletionTokens');
+  }
+  if (parseBooleanEnv(trimmed(getEnv(KIMI_CODE_MODEL_STREAM_ENV))) !== undefined) {
+    fields.push('stream');
+  }
+  return fields;
 }
 
 registerConfigOverlay(kimiModelEnvOverlay);

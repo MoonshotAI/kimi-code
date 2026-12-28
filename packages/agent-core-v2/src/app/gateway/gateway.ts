@@ -1,5 +1,12 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
+export interface PromptSubmissionAck {
+  readonly promptId: string;
+  readonly submitted: true;
+  readonly acceptedAs: 'turn' | 'steer' | 'queue';
+  readonly steered?: boolean;
+}
+
 export interface IRestGateway {
   readonly _serviceBrand: undefined;
 
@@ -7,7 +14,7 @@ export interface IRestGateway {
     sessionId: string,
     agentId: string,
     input: string,
-  ): Promise<{ readonly turn_id: number } | undefined>;
+  ): Promise<PromptSubmissionAck>;
   cancel(sessionId: string, agentId: string, reason?: string): Promise<void>;
   getStatus(sessionId: string): Promise<unknown>;
   flushLogs(sessionId: string): Promise<void>;

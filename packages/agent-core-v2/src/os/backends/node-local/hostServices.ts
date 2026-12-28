@@ -1,14 +1,8 @@
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { ScopeActivation, registerScopedService, type ScopeSeed } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
-import { IHostClock } from '#/os/interface/hostClock';
+import { type ScopeSeed } from '#/_base/di/scope';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IHostProcessService } from '#/os/interface/hostProcess';
-
-import { HostClockService } from './hostClockService';
 import { HostEnvironmentService } from './hostEnvironmentService';
-import { HostFileSystem } from './hostFsService';
 import { HostProcessService } from './hostProcessService';
 
 export interface WindowsBashRuntimeEnv extends Readonly<Record<string, string>> {
@@ -31,8 +25,3 @@ export function windowsBashRuntimeSeed(env: WindowsBashRuntimeEnv): ScopeSeed {
     [IHostProcessService, processes],
   ];
 }
-
-registerScopedService(LifecycleScope.App, IHostClock, HostClockService, ScopeActivation.OnScopeCreated, 'hostClock');
-registerScopedService(LifecycleScope.App, IHostEnvironment, HostEnvironmentService, ScopeActivation.OnScopeCreated, 'hostEnvironment');
-registerScopedService(LifecycleScope.App, IHostFileSystem, HostFileSystem, ScopeActivation.OnScopeCreated, 'hostFs');
-registerScopedService(LifecycleScope.App, IHostProcessService, HostProcessService, ScopeActivation.OnScopeCreated, 'hostProcess');

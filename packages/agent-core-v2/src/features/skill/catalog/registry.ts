@@ -9,12 +9,11 @@ import type { SkillContribution } from './skillSource';
 import type {
   SkillCatalog,
   SkillDefinition,
-  SkillMetadata,
   SkillPluginContext,
   SkillSource,
   SkippedSkill,
 } from './types';
-import { isInlineSkillType, normalizeSkillName } from './types';
+import { isInlineSkillType, normalizeSkillName, skillArgumentNames } from './types';
 
 const LISTING_DESC_MAX = 250;
 
@@ -236,15 +235,22 @@ export class InMemorySkillCatalog implements SkillCatalog {
   }
 }
 
-function catalogVariant(skill: SkillDefinition): { key: string; skill: SkillDefinition } {
+export function skillCatalogKey(skill: Pick<SkillDefinition, 'name' | 'plugin'>): string {
   const plugin = skill.plugin;
-  if (plugin === undefined) return { key: normalizeSkillName(skill.name), skill };
+  if (plugin === undefined) return normalizeSkillName(skill.name);
   const prefix = `${plugin.id}:`;
   const bareName = skill.name.startsWith(prefix) ? skill.name.slice(prefix.length) : skill.name;
-  const qualifiedName = `${prefix}${bareName}`;
+  return normalizeSkillName(`${prefix}${bareName}`);
+}
+
+function catalogVariant(skill: SkillDefinition): { key: string; skill: SkillDefinition } {
+  const key = skillCatalogKey(skill);
+  if (skill.plugin === undefined) return { key, skill };
+  const prefix = `${skill.plugin.id}:`;
+  const bareName = skill.name.startsWith(prefix) ? skill.name.slice(prefix.length) : skill.name;
   return {
-    key: normalizeSkillName(qualifiedName),
-    skill: { ...skill, name: qualifiedName },
+    key,
+    skill: { ...skill, name: `${prefix}${bareName}` },
   };
 }
 
@@ -260,47 +266,42 @@ function expandSkillParameters(
   context: SkillExpandContext,
 ): string {
   const tokens = tokenizeArgs(rawArgs);
-  let content = body;
-
-  for (let index = 0; index < (context.argumentNames?.length ?? 0); index++) {
-    const name = context.argumentNames?.[index];
-    if (name === undefined) continue;
-    const escaped = escapeRegExp(name);
-    content = content.replaceAll(
-      new RegExp(`\\$${escaped}(?![\\[\\w])`, 'g'),
-      escapeXmlTags(tokens[index] ?? ''),
-    );
-  }
-
-  content = content
-    .replaceAll(/\$ARGUMENTS\[(\d+)\]/g, (_match, indexText: string) => {
-      const index = Number.parseInt(indexText, 10);
-      return escapeXmlTags(tokens[index] ?? '');
-    })
-    .replaceAll(/\$(\d+)(?!\w)/g, (_match, indexText: string) => {
-      const index = Number.parseInt(indexText, 10);
-      return escapeXmlTags(tokens[index] ?? '');
-    })
-    .replaceAll('$ARGUMENTS', escapeXmlTags(rawArgs));
-
-  const hasArgumentPlaceholder = content !== body;
-  content = content
-    .replaceAll('${KIMI_SKILL_DIR}', context.skillDir)
-    .replaceAll('${KIMI_SESSION_ID}', context.sessionId ?? '');
+  const names = context.argumentNames ?? [];
+  // Every placeholder is matched against the skill body in a single pass and
+  // filled in through a function. Text that came from the arguments is never
+  // scanned again, so `$5`, `$&` or `$ARGUMENTS` inside a value stays as typed.
+  // The alternatives keep the earlier precedence: declared names in order,
+  // then `$ARGUMENTS[n]`, `$n`, `$ARGUMENTS` and the context placeholders.
+  const placeholder = new RegExp(
+    [
+      ...names.map((name, index) => `(?<name${index}>\\$${escapeRegExp(name)}(?![\\[\\w]))`),
+      String.raw`\$ARGUMENTS\[(?<indexed>\d+)\]`,
+      String.raw`\$(?<positional>\d+)(?!\w)`,
+      String.raw`(?<raw>\$ARGUMENTS)`,
+      String.raw`(?<skillDir>\$\{KIMI_SKILL_DIR\})`,
+      String.raw`(?<sessionId>\$\{KIMI_SESSION_ID\})`,
+    ].join('|'),
+    'g',
+  );
+  let hasArgumentPlaceholder = false;
+  const content = body.replaceAll(placeholder, (...match) => {
+    const groups = match.at(-1) as Record<string, string | undefined>;
+    if (groups['skillDir'] !== undefined) return context.skillDir;
+    if (groups['sessionId'] !== undefined) return context.sessionId ?? '';
+    hasArgumentPlaceholder = true;
+    if (groups['raw'] !== undefined) return escapeXmlTags(rawArgs);
+    const indexText = groups['indexed'] ?? groups['positional'];
+    const index =
+      indexText === undefined
+        ? names.findIndex((_name, at) => groups[`name${at}`] !== undefined)
+        : Number.parseInt(indexText, 10);
+    return escapeXmlTags(tokens[index] ?? '');
+  });
 
   if (!hasArgumentPlaceholder && rawArgs.length > 0) {
     return `${content}\n\nARGUMENTS: ${escapeXmlTags(rawArgs)}`;
   }
   return content;
-}
-
-function skillArgumentNames(metadata: SkillMetadata): readonly string[] {
-  const value = metadata.arguments;
-  const isValidName = (name: string): boolean =>
-    name.trim() !== '' && !/^\d+$/.test(name);
-  if (typeof value === 'string') return value.split(/\s+/).filter(isValidName);
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is string => typeof item === 'string' && isValidName(item));
 }
 
 function pluginSkillKey(pluginId: string, skillName: string): string {
@@ -334,7 +335,7 @@ function formatFullSkill(skill: SkillDefinition): readonly string[] {
   return [`- ${skill.name}`, `  - Path: ${skill.path}`, `  - Description: ${skill.description}`];
 }
 
-function formatModelSkill(skill: SkillDefinition): readonly string[] {
+export function formatModelSkill(skill: SkillDefinition): readonly string[] {
   const lines = [`- ${skill.name}: ${truncate(skill.description, LISTING_DESC_MAX)}`];
   if (typeof skill.metadata.whenToUse === 'string' && skill.metadata.whenToUse.length > 0) {
     lines.push(`  When to use: ${skill.metadata.whenToUse}`);

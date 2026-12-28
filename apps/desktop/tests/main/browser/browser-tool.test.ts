@@ -14,7 +14,8 @@ const runBrowserAutomation = vi.hoisted(() =>
 
 vi.mock('../../../src/main/browser/browser-automation', () => ({ runBrowserAutomation, isAgentLocalFileAddress: () => false }));
 
-import { DESKTOP_BROWSER_BLOCKED_GUIDANCE, DESKTOP_BROWSER_DISABLED_ERROR, DESKTOP_BROWSER_RESTRICTED_GUIDANCE, DESKTOP_BROWSER_TOOL, runDesktopBrowserTool, type DesktopBrowserAccess } from '../../../src/main/browser/browser-tool';
+import { DESKTOP_BROWSER_BLOCKED_GUIDANCE, DESKTOP_BROWSER_DISABLED_ERROR, DESKTOP_BROWSER_RESTRICTED_GUIDANCE, DESKTOP_BROWSER_TOOL } from '../../../src/engine/browser/browser-tool-definition';
+import { runDesktopBrowserTool, type DesktopBrowserAccess } from '../../../src/main/browser/browser-tool';
 import { BROWSER_AUTOMATION_PROTOCOL } from '../../../src/shared/browser-automation';
 import type { BrowserSubagentRun } from '../../../src/shared/browser-run';
 import { setDesktopTrackImpl } from '../../../src/main/diagnostics/track';

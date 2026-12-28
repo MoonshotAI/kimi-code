@@ -52,8 +52,8 @@ import {
   EventBusService,
 } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import type { AgentActivitySnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { TaskStarted, TaskTerminatedNotice } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
-import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
+import { TaskStarted, TaskTerminatedNotice } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
+import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConversationTurn } from '../src/protocol/conversation';
@@ -614,7 +614,7 @@ function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: n
     agentId,
     event: kind === 'started'
       ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }
-      : { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+      : { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' } },
   });
 }
 
@@ -906,6 +906,49 @@ describe('SessionEventBroadcaster', () => {
       session: { id: 'cold-1', workspace_id: 'wd_cold_000000000000' },
     });
     expect(globalView.deliveries).toEqual(['immediate']);
+  });
+
+  it('fans out event.session.access_changed as a global frame for all connections and matches push schema without token', async () => {
+    const firstGlobal = collectingTarget();
+    const secondGlobal = collectingTarget();
+    bc.addGlobalTarget(firstGlobal.target);
+    bc.addGlobalTarget(secondGlobal.target);
+
+    eventBus.emit({
+      type: 'event.session.access_changed',
+      payload: {
+        sessionId: 'cold-takeover',
+        workspaceId: 'wd_cold_000000000000',
+        writable: false,
+        reason: 'takeover',
+        holder: {
+          pid: 4242,
+          hostname: 'host-a',
+          startedAt: 1_700_000_000_000,
+          clientIdentity: 'kimi_code_cli',
+          clientDisplayName: 'Kimi Code CLI',
+          token: 'must-never-leak',
+        },
+      },
+    } as never);
+
+    await vi.waitFor(() => expect(firstGlobal.envelopes).toHaveLength(1));
+    expect(secondGlobal.envelopes).toHaveLength(1);
+    const frame = firstGlobal.envelopes[0];
+    expect(frame).toMatchObject({
+      type: 'event.session.access_changed',
+      session_id: 'cold-takeover',
+      writable: false,
+      reason: 'takeover',
+      holder: {
+        pid: 4242,
+        client_identity: 'kimi_code_cli',
+        client_display_name: 'Kimi Code CLI',
+      },
+    });
+    expect(JSON.stringify(frame)).not.toContain('must-never-leak');
+    expect(JSON.stringify(frame)).not.toContain('liveness');
+    expect(sessionEventMessageSchema.safeParse(frame).success).toBe(true);
   });
 
   it('reports the archive in its frame when the session summary predates it', async () => {

@@ -15,8 +15,25 @@ const WIDE_MARKER = 'The marker between the wide lines.';
 const wideLines = (first: number, count: number): string[] => Array.from({ length: count }, (_, index) => `第 ${first + index} 行：这一行用中文写成，每个字占两格。`);
 const WIDE_ANSWER = [...wideLines(1, 1), WIDE_MARKER, ...wideLines(2, 10)].join('\n\n');
 
+const SESSION_LOAD_LAG_MS = 1_500;
+const LAG_ONLY_ON_WEB = 'Only the Web driver can postpone the session subscription after a reopen, the way a loaded machine answers it late.';
+
 selfTest('expectTranscript', {
   positive: {
+    'finds a prompt written by another terminal after reopening while the session loads late': selfTestCase({ sessionLoadLagMs: SESSION_LOAD_LAG_MS, onlyOn: ['web'], reason: LAG_ONLY_ON_WEB }, async ({ product, model, secondTerminal }) => {
+      model.script(say('Ready to build.'), held('build', say('Build finished.')));
+      const terminal = await secondTerminal();
+      await terminal.send('Get ready to build.');
+      await terminal.waitIdle();
+      await terminal.expectReply('Ready to build.');
+      await terminal.send('Start the long build.');
+      await model.hold('build').reached();
+      await product.restart();
+      await product.expectTranscript('Start the long build.');
+      model.hold('build').release();
+      await terminal.waitIdle();
+      await terminal.expectReply('Build finished.');
+    }),
     'finds a prompt and a reply from an earlier turn': {
       run: async ({ product, model }) => {
         model.script(say('An early answer.'), say('A later answer.'));
@@ -26,6 +43,7 @@ selfTest('expectTranscript', {
         await product.waitIdle();
         await product.expectTranscript('Ask early.');
         await product.expectTranscript('An early answer.');
+        await expect(product.expectTranscript('Ask early.', 0)).rejects.toMatchObject({ text: 'Ask early.', count: 1 });
         await product.expectReply('A later answer.');
       },
     },
@@ -90,6 +108,7 @@ selfTest('expectTranscript', {
         await product.send('Answer once.');
         await product.waitIdle();
         await expect(product.expectTranscript('An answer nobody gave.')).rejects.toThrow('did not find');
+        await product.expectTranscript('An answer nobody gave.', 0);
         await product.expectTranscript('Only this answer.');
       },
     },
@@ -101,6 +120,7 @@ selfTest('expectTranscript', {
         await product.send('Answer the second time.');
         await product.waitIdle();
         await expect(product.expectTranscript('A repeated answer.')).rejects.toThrow('2 times');
+        await expect(product.expectTranscript('A repeated answer.', 0)).rejects.toMatchObject({ text: 'A repeated answer.', count: 2 });
         await product.expectReply('A repeated answer.');
       },
     },

@@ -1,4 +1,4 @@
-import { openMenuCount } from '@moonshot-ai/app-ui';
+import { openMenuCount } from '../../src/renderer/ui';
 import type { BrowserOverlayAction, BrowserOverlayClosed, BrowserOverlayMenuRequest } from '../../src/shared/browser-overlay';
 import { effectScope } from 'vue';
 import { expect, it, vi } from 'vitest';

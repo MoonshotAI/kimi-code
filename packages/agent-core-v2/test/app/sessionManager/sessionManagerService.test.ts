@@ -19,6 +19,7 @@ import { ErrorCodes } from '#/errors';
 import { IAgentCronService } from '#/features/cron/cronService';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { Program } from '#/program/program';
 import type { ProgramSessionControllerInput } from '#/program/programDependencies';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -868,18 +869,19 @@ describe('SessionManager controller retirement', () => {
         getSkippedByPolicy: () => [],
         getSkillRoots: () => [],
       };
-      return {
-        id,
-        state: behavior,
-        dirs: behavior,
+      const root = {
         fs: behavior,
         watch: behavior,
         git: behavior,
-        instructions: { ...behavior, snapshot: {} },
-        mcp: { ...behavior, servers: () => ({}) },
-        trust: { ...behavior, isTrusted: () => false },
+        instructions: { ...behavior, snapshot: { agentsMdPaths: [] } },
         skills: { ...behavior, catalog },
         agentProfiles: behavior,
+      };
+      return {
+        id,
+        workdirs: { project: { state: behavior, dirs: behavior }, root, openedRoot: root },
+        mcp: { ...behavior, servers: () => ({}) },
+        trust: { ...behavior, isTrusted: () => false },
         userAgentProfiles: behavior,
         pluginAgentProfiles: behavior,
         explicitAgentProfiles: behavior,
@@ -909,6 +911,7 @@ describe('SessionManager controller retirement', () => {
     const first = fakeEnvironment('local', 'one');
     const registration = registry.register(first);
     await program.ready;
+    expect(program.snapshot().ready).toBe(true);
     const manager = managerFor(program, registry);
 
     const handleOne = await manager.create({ workDir: '/workspace' });
@@ -1318,10 +1321,12 @@ describe('reloadOnStale', () => {
         order.push('resume');
         return reloaded;
       },
+      get: () => reloaded,
     };
     const accessor = {
       get: (id: unknown) => {
         if (id === ISessionManager) return manager;
+        if (id === ISessionLockService) return new InMemorySessionLockService();
         throw new Error('unexpected service');
       },
     } as unknown as ServicesAccessor;

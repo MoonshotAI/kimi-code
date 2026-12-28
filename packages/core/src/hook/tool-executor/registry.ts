@@ -1,19 +1,19 @@
 import type {
-  AfterExecuteHookContext,
+  ToolCallRejection,
   ToolDecision,
   ToolExecutorHook,
   ToolResult,
-  ToolStartingDecision,
 } from '#/tool/types';
 import {
   createHookRegistry,
   type HookChainControl,
   type HookChains,
+  type HookImplementerRegistrar,
   type HookItem,
   type HookRegistrar,
   type HookRegistry,
 } from '#/hook/registry';
-import { isPromiseLike } from '#/hook/result';
+import { isPromiseLike } from '#/utils/promise';
 
 export type ToolExecutorHookMap<TContext = unknown, TPrepared = unknown> = Required<
   ToolExecutorHook<TContext, TPrepared>
@@ -21,10 +21,11 @@ export type ToolExecutorHookMap<TContext = unknown, TPrepared = unknown> = Requi
 
 export type ToolExecutorHookRegistry<TContext = unknown, TPrepared = unknown> = Omit<
   HookRegistry<ToolExecutorHookMap<TContext, TPrepared>>,
-  'add'
+  'add' | 'addImplementer'
 > & {
   readonly hook: ToolExecutorHook<TContext, TPrepared>;
   readonly addToolHook: HookRegistrar<ToolExecutorHookMap<TContext, TPrepared>, string>;
+  readonly addToolImplementer: HookImplementerRegistrar<ToolExecutorHookMap<TContext, TPrepared>, string>;
 };
 
 function rewriteDecisions(
@@ -49,45 +50,38 @@ function rewriteDecisions(
   return visit(0, context, false);
 }
 
+async function firstRejection(
+  items: readonly HookItem[],
+  context: unknown,
+  control: HookChainControl,
+): Promise<ToolCallRejection | void> {
+  for (const item of items) {
+    const decision = await control.invoke(item, [context]) as ToolCallRejection | void;
+    if (decision !== undefined) return decision;
+  }
+  return undefined;
+}
+
 function chains<TContext, TPrepared>(): HookChains<ToolExecutorHookMap<TContext, TPrepared>> {
   return {
     validating(items, [context], control) {
       return rewriteDecisions(items, context, control);
     },
-    async starting(items, [context], control) {
-      let current = context;
-      let rewritten = false;
-      for (const item of items) {
-        const decision = await control.invoke(item, [current]) as ToolStartingDecision | void;
-        if (decision === undefined) continue;
-        if ('reject' in decision) return decision;
-        if ('args' in decision) {
-          current = Object.assign({}, current, { args: decision.args });
-          rewritten = true;
-        }
-        if ('skipPermitting' in decision) {
-          return rewritten ? { skipPermitting: true, args: current.args } : { skipPermitting: true };
-        }
-      }
-      return rewritten ? { args: current.args } : undefined;
+    starting(items, [context], control) {
+      return firstRejection(items, context, control);
     },
-    async permitting(items, [context], control) {
-      return rewriteDecisions(items, context, control);
+    permitting(items, [context], control) {
+      return firstRejection(items, context, control);
     },
     async beforeExecute(items, [context], control) {
       for (const item of items) await control.invoke(item, [context]);
     },
     async afterExecute(items, [context], control) {
-      let current: AfterExecuteHookContext<unknown, TContext, TPrepared> = context;
-      let result: ToolResult = context.result;
       for (const item of items) {
-        const replaced = await control.invoke(item, [current]) as ToolResult | void;
-        if (replaced !== undefined) {
-          result = replaced;
-          current = Object.assign({}, current, { result });
-        }
+        const replaced = await control.invoke(item, [context]) as ToolResult | void;
+        if (replaced !== undefined) return replaced;
       }
-      return result;
+      return context.result;
     },
     observe(items, [event], control) {
       for (const item of items) {
@@ -106,6 +100,6 @@ export function createToolExecutorHookRegistry<TContext = unknown, TPrepared = u
   TPrepared
 > {
   const { hook, registry } = createHookRegistry(chains<TContext, TPrepared>());
-  const { add, ...rest } = registry;
-  return { ...rest, hook, addToolHook: add };
+  const { add, addImplementer, ...rest } = registry;
+  return { ...rest, hook, addToolHook: add, addToolImplementer: addImplementer };
 }

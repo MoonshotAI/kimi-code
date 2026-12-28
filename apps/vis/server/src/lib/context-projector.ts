@@ -1,9 +1,11 @@
 import {
   buildContextCompactionShape,
+  isCompactionSummaryMessage,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/compactionHandoff';
 import { readContextCompactionShapeInput } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextOps';
+import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { cutTurnUndo } from '@moonshot-ai/agent-core-v2/agent/undo/turnUndo';
-import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
+import type { WireRecord } from '@moonshot-ai/agent-core-v2';
 import { createLoopEventFold } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
@@ -279,10 +281,10 @@ export function projectContext(
             : rawSummary !== undefined
               ? contextMessageText(rawSummary)
               : (contextSummary ?? '');
-        const shape = buildContextCompactionShape(
-          historyEntries.map((message) => message.message),
-          compactionInput,
+        const coreHistory = historyFromContextPreservingToolNotes(
+          historyEntries.map((entry) => entry.message),
         );
+        const shape = buildContextCompactionShape(coreHistory, compactionInput);
         const compactedCount = shape.compactedCount;
         const summaryBubble: ProjectedMessage = {
           lineNo: entry.lineNo,
@@ -304,17 +306,20 @@ export function projectContext(
         const legacyTail = rec.legacyTail === true || rec.keptUserMessageCount === undefined;
         const summaryIndex = legacyTail
           ? 0
-          : shape.messages.findIndex((message) => message.origin?.kind === 'compaction_summary');
+          : shape.messages.findIndex(isCompactionSummaryMessage);
+        const summaryMessage = shape.messages[summaryIndex];
         const modelSummaryBubble: ProjectedMessage = {
           ...summaryBubble,
-          message: modelFacingMessage(shape.messages[summaryIndex] ?? summaryBubble.message),
+          message: modelFacingMessage(
+            summaryMessage === undefined ? summaryBubble.message : contextFromHistoryEntry(summaryMessage),
+          ),
         };
         const available = new Set(historyEntries);
         let syntheticOrdinal = 0;
         modelMessages = shape.messages.map((message, index) => {
           if (index === summaryIndex) return modelSummaryBubble;
           const original = historyEntries.find(
-            (candidate) => available.has(candidate) && candidate.message === message,
+            (candidate, index) => available.has(candidate) && coreHistory[index] === message,
           );
           if (original !== undefined) {
             available.delete(original);
@@ -325,7 +330,7 @@ export function projectContext(
             lineNo: entry.lineNo - 0.5 - syntheticOrdinal / 1000,
             time: rec.time,
             source: 'append_message',
-            message: modelFacingMessage(message),
+            message: modelFacingMessage(contextFromHistoryEntry(message)),
             toolStepUuids: [],
           };
         });
@@ -505,6 +510,8 @@ export function projectContext(
       case 'mcp.server_failure_resolved':
       case 'file_history.checkpoint':
       case 'file_history.tracked':
+      case 'auto_review.ancestry_recorded':
+      case 'auto_review.decision':
         break;
       default: {
         const _exhaustive: never = rec;

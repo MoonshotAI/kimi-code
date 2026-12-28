@@ -1,5 +1,7 @@
-import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
+import { TIMEOUTS, waitForEvent } from '@moonshot-ai/testkit/fixtures';
 import { call, type FakeModel, type ModelRequest, type ReplyStep, type Step, type StepFactory } from '@moonshot-ai/testkit/model';
+
+import { BrowserRun } from './browser-context';
 
 const BROWSER_TOOL = 'mcp__desktop_browser__run';
 
@@ -18,20 +20,45 @@ export function browse(operation: string, params: BrowserParams | ((request: Mod
   return call(BROWSER_TOOL, args);
 }
 
-export function checkBrowserToolResults(model: FakeModel, timeoutMs: number, run: () => Promise<void>): Promise<void> {
-  const scenario = run();
+export async function checkBrowserToolResults(
+  model: FakeModel,
+  timeoutMs: number,
+  run: (scope: BrowserRun) => Promise<void>,
+  drainTimeoutMs: number = TIMEOUTS.server,
+): Promise<void> {
+  const scope = new BrowserRun();
   let checked = 0;
-  let problem: string | undefined;
-  const watch = model.waitForRequest((request) => {
-    if (request.index < checked) return false;
+  let failure: Error | undefined;
+  const watch = model.waitForRequest(request => {
+    if (request.index < checked || failure) return false;
     checked = request.index + 1;
-    problem = browserToolProblem(model, request);
-    return problem !== undefined;
-  }, { timeoutMs }).then(
-    () => { throw new Error(problem); },
-    () => scenario,
-  );
-  return Promise.race([watch, scenario]);
+    const problem = browserToolProblem(model, request);
+    if (!problem) return false;
+    failure = new Error(problem);
+    scope.cancel(failure);
+    return true;
+  }, { timeoutMs });
+  const body = Promise.resolve().then(() => {
+    scope.signal.throwIfAborted();
+    return run(scope);
+  });
+  try {
+    await Promise.race([body, watch.catch(() => body)]);
+  } catch (cause) {
+    if (!failure) throw cause;
+  }
+  const original = failure;
+  if (!original) return;
+
+  try {
+    await waitForEvent<void>(settle => {
+      void scope.drained(body).then(settle);
+      return () => {};
+    }, { timeoutMs: drainTimeoutMs, describe: () => 'the cancelled browser scenario to finish' });
+  } catch {
+    original.message += '\nThe cancelled browser scenario did not finish before cleanup.';
+  }
+  throw original;
 }
 
 function browserToolProblem(model: FakeModel, request: ModelRequest): string | undefined {

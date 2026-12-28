@@ -5,7 +5,8 @@ import { createUserMessage, extractText, type ToolMessage } from '@moonshot-ai/c
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { batch, call, held, say, type Step } from '@moonshot-ai/testkit/model';
 import { testkitRequester, useTestkitModels } from '../../harness';
-import { textToolContent, type ToolReturn } from '#/tool/executor';
+import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import { executorFrom } from './core/executor';
 
 const newModel = useTestkitModels({ checkCalls: false });
@@ -246,7 +247,7 @@ describe('actor handler execution', () => {
       const appended: string[] = [];
       resetLoop.subscribe((event) => {
         if (event.type === 'tool.async_ended') asyncEvents.push(extractText(event.message));
-        if (event.type === 'message.appended' && event.source === 'notify') appended.push(extractText(event.message));
+        if (event.type === 'message.appended' && event.source === 'notify' && event.message !== undefined) appended.push(extractText(event.message));
       });
       const detachedReset = resetLoop.wait('tool.ended', { match: (event) => event.detached });
       expect((await resetLoop.runTurn(prompt())).type).toBe('done');

@@ -1,1 +1,1 @@
-export * from '@moonshot-ai/app-core/client/types';
+export * from './core/client/types';

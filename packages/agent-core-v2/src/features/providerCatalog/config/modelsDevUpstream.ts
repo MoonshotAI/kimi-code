@@ -122,14 +122,26 @@ function capabilityToStrings(capability: ModelsDevCapability): string[] | undefi
   return caps.length > 0 ? caps : undefined;
 }
 
-function toModelItem(model: ModelsDevModel): ModelsDevModelItem {
+function declaredCapabilities(model: ModelsDevModel): string[] | undefined {
   const caps = capabilityToStrings(model.capability);
+  return model.alwaysThinking === true
+    ? caps?.map((cap) => (cap === 'thinking' ? 'always_thinking' : cap))
+    : caps;
+}
+
+function toModelItem(model: ModelsDevModel): ModelsDevModelItem {
+  const caps = declaredCapabilities(model);
   return {
     ...(model.name !== undefined ? { name: model.name } : {}),
     ...(caps !== undefined ? { capabilities: caps } : {}),
     id: model.id,
     max_context_size: model.capability.max_context_tokens,
     reasoning: model.capability.thinking === true,
+    ...(model.maxOutputSize !== undefined && Number.isInteger(model.maxOutputSize)
+      ? { max_output_size: model.maxOutputSize }
+      : {}),
+    ...(model.supportEfforts !== undefined ? { support_efforts: [...model.supportEfforts] } : {}),
+    ...(model.offEffort !== undefined ? { off_effort: model.offEffort } : {}),
   };
 }
 
@@ -183,11 +195,7 @@ export function toModelsDevProviderItem(
 }
 
 export function modelsDevModelToRecord(providerId: string, model: ModelsDevModel): ModelRecord {
-  const caps = capabilityToStrings(model.capability);
-  const capabilities =
-    model.alwaysThinking === true
-      ? caps?.map((cap) => (cap === 'thinking' ? 'always_thinking' : cap))
-      : caps;
+  const capabilities = declaredCapabilities(model);
   const record: ModelRecord = {
     provider: providerId,
     model: model.id,

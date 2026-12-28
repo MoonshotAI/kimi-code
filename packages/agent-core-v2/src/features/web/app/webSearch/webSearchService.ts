@@ -1,9 +1,9 @@
 import {
-  apiKeyEnvMissingMessage,
   KIMI_CODE_PROVIDER_NAME,
   kimiCodeBaseUrl,
   type BearerTokenProvider,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
+import { apiKeyEnvMissingMessage } from '#/features/providerCatalog/config/provider-credential';
 import { Error2 } from '#/_base/errors/errors';
 import { IOAuthService } from '#/features/auth/auth';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
@@ -85,7 +85,13 @@ export class WebSearchProviderService implements IWebSearchProviderService {
     const resolved = this.modelSearchProvider(modelAlias);
     if (resolved === undefined) return undefined;
     const { modelId, model, providerName, provider, searchUrl } = resolved;
-    const auth = resolveModelAuthMaterial({ modelId, model, provider, providerName });
+    const auth = resolveModelAuthMaterial({
+      modelId,
+      model,
+      provider,
+      providerName,
+      registry: this.providerCatalog.getProviderRegistry(provider.registry),
+    });
     return new MoonshotWebSearchProvider({
       baseUrl: searchUrl,
       tokenProvider: this.providerTokenProvider(providerName, auth),

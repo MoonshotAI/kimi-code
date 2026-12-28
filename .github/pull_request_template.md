@@ -6,61 +6,41 @@ External PRs are accepted for approved bug fixes only: link an issue that a main
 See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 -->
 
-<!-- If the UI changes, start with a "Screenshots / Recordings" section here, above "Requirement or Bug",
-     with before/after images. -->
+<!-- 审阅者一分钟之内要能读完。只有“产品行为变更”和“公开 API 变更”没有内容时写“无”，其他不适用的节可以删掉。 -->
 
-## Requirement or Bug
+## 背景与目标
 
-<!-- If there's an issue, write Resolve #(issue_number) and add one sentence of context.
-     Otherwise, in 2–3 plain sentences: who hits what problem, and what this PR makes possible. -->
+<!-- 谁遇到了什么问题，合入之后会怎样。有 issue 就写 Resolve #编号。修 bug 时写清复现步骤和根因。 -->
 
-## Bug Reproduction Steps
+## 截图与录屏
 
-<!-- Required for bug PRs only; write N/A for feature PRs.
-     Prefer writing in the issue and linking here; if no issue exists, write directly. -->
+<!-- 改动涉及 Kimi Code 产品时，必须附上前后对比图：左边是改动前，右边是改动后，每个场景一行。有动态效果时用 GIF，需要时在图上标注。 -->
 
-## Root Cause
+## 主要改动
 
-<!-- Required for bug PRs only. Explain the root cause.
-     State whether this is a fundamental fix or a workaround. -->
+<!-- 用了什么办法，为什么。 -->
 
-## Tests
+## 产品行为变更
 
-<!-- Required for bug and feature PRs. Pick each layer with "测试放哪层" in tests/AGENTS.md.
-     One row per test or guard; for a bug, the primary guard first.
-     | Role (primary guard, extra guard, acceptance, variant) | Rule row (for example S3, L1, A1) | Where (test file and title, rule, or checklist entry) | Evidence |
-     Evidence for a bug guard: the command you ran with the fix reverted and the failing lines,
-     or why no runnable proof exists. Evidence for a feature test: the command you ran and its result. -->
+<!-- 之前怎样，现在怎样，影响谁，怎样恢复。 -->
 
-## Code Changes
+## 公开 API 变更
 
-<!-- Help the reviewer understand the change without reading the diff.
-     For changes that span modules, introduce new concepts, or replace an old path, start with the
-     core idea and a diagram of the resulting structure, then the key decisions and where to start reading.
-     Pair diagrams and tables with sentences that explain why. -->
+<!-- 按包写，pi-tui 和 kap-server 有变化时必须写。可以用 diff 或 ts 代码块。 -->
 
-## Behavior Changes and Affected Users
+## 测试与验证
 
-<!-- List every observable behavior this PR changes, one row each, including behavior you
-     consider "unchanged" whose branch conditions moved, and prompt-text edits sentence by sentence.
-     | Behavior | Before | After | Who relies on the old behavior | Escape hatch |
-     Name affected users concretely (client, provider dialect, platform, config state, data written
-     by older versions, external scripts); see contributing/skills/review-pr/surfaces.md.
-     Write "None" with evidence if nothing observable changes.
-     Then list affected modules and the test coverage for each row. -->
+<!-- 最多 4 行：验证了哪些场景，结果怎样，还有什么没验证。 -->
 
-## How This Was Verified
+## 核心设计
 
-<!-- List the commands you actually ran and what each reported (exit code, passed and failed counts).
-     For each check you did not run, write "Not verified" and why; never report an existing failure as a pass.
-     If the change touches paths, subprocesses, shells or terminal input, name the platforms you
-     checked and how. -->
+<!-- 可选。关键的算法逻辑、流程或结构，用中文的 Mermaid 图说明。 -->
 
-## Checklist
+## 检查清单
 
-- [ ] I have read the [CONTRIBUTING](https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md) document.
-- [ ] I have linked a related issue (external PRs: issue must have a maintainer's `/approve`).
-- [ ] I have added tests that prove my feature works.
-- [ ] The behavior-change table above is complete, and every removed behavior or flipped default is named in the changeset and either has an escape hatch or was explicitly approved by a maintainer in this PR.
-- [ ] Applied `contributing/skills/gen-changesets/SKILL.md`, or this PR needs no changeset.
-- [ ] Applied `contributing/skills/gen-docs/SKILL.md`, or this PR needs no doc update.
+- [ ] 我已阅读 [CONTRIBUTING](https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md)。
+- [ ] 已关联 issue（外部 PR 的 issue 需要维护者的 `/approve`）。
+- [ ] 已按 `tests/AGENTS.md` 加上测试，或者这个 PR 不需要测试。
+- [ ] 删除的行为和改变的默认值都写进了 changeset，并且用户有办法恢复，或者维护者在这个 PR 中明确同意。
+- [ ] 已按 `contributing/skills/gen-changesets/SKILL.md` 添加 changeset，或者不需要。
+- [ ] 已按 `contributing/skills/gen-docs/SKILL.md` 更新文档，或者不需要。

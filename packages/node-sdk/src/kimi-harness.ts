@@ -52,6 +52,8 @@ import type {
   GitStatusSummary,
   SuggestFilesInput,
   SuggestFilesResult,
+  SuggestFilesStreamEvent,
+  SuggestFilesStreamInput,
   TelemetryClient,
   TelemetryContextPatch,
   TelemetryProperties,
@@ -191,9 +193,7 @@ export class KimiHarness {
       ...resumeInput
     } = stripLegacyKaosOptions(input);
     if (active !== undefined && !active.isClosed) {
-      if (input.agentProfile !== undefined) {
-        await this.rpc.resumeSession({ ...resumeInput, id });
-      }
+      active.useSummary(await this.rpc.resumeSession({ ...resumeInput, id }));
       return active;
     }
 
@@ -367,6 +367,10 @@ export class KimiHarness {
    */
   async suggestFiles(workDir: string, input: SuggestFilesInput): Promise<SuggestFilesResult | undefined> {
     return this.rpc.suggestFiles(workDir, input);
+  }
+
+  suggestFilesStream(workDir: string, input: SuggestFilesStreamInput): AsyncIterable<SuggestFilesStreamEvent> {
+    return this.rpc.suggestFilesStream(workDir, input);
   }
 
   /**

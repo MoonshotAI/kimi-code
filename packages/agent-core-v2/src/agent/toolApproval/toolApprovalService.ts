@@ -2,22 +2,17 @@
 import { randomUUID } from 'node:crypto';
 
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { abortable, isUserCancellation } from '#/_base/utils/abort';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type {
   ApprovalResponse,
+  PermissionPolicyContext,
   PermissionPolicyResolution,
   PermissionPolicyResult,
+  ToolAuthorizationDecision,
 } from '#/agent/permissionPolicy/types';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
-import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { AgentEvent2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -28,12 +23,13 @@ import {
   INTERACTION_TAG_TURN_ID,
   type InteractionTags,
 } from '#/human/interaction/interaction';
+import type { ApprovalResult } from '#/features/interaction/approval';
 import { interactions } from '#/human/interaction/facade';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
-import { IAgentToolApprovalService } from './toolApproval';
+import { denyToolExecution, IAgentToolApprovalService } from './toolApproval';
 
 export interface PermissionApprovalRequestedPayload {
   readonly id?: string;
@@ -84,17 +80,18 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
 
   async resolvePermissionResolution(
     result: PermissionPolicyResolution,
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
     origin: string,
-  ): Promise<BeforeExecuteDecision | undefined> {
+  ): Promise<ToolAuthorizationDecision | undefined> {
     switch (result.kind) {
       case 'approve':
         return result.executionMetadata === undefined
           ? undefined
-          : { executionMetadata: result.executionMetadata };
+          : { kind: 'approve', executionMetadata: result.executionMetadata };
       case 'deny':
         return {
-          veto: denyToolExecution(
+          kind: 'deny',
+          result: denyToolExecution(
             this.formatDenyMessage(
               result.message ?? `Tool "${context.toolCall.name}" was denied by permission policy.`,
             ),
@@ -103,15 +100,15 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
       case 'ask':
         return this.requestToolApproval(context, result, origin);
       case 'result':
-        return { veto: result.result };
+        return { kind: 'deny', result: result.result };
     }
   }
 
   async requestToolApproval(
-    context: ResolvedToolExecutionHookContext,
+    context: PermissionPolicyContext,
     result: Extract<PermissionPolicyResult, { kind: 'ask' }>,
     origin: string,
-  ): Promise<BeforeExecuteDecision | undefined> {
+  ): Promise<ToolAuthorizationDecision | undefined> {
     const name = context.toolCall.name;
     if (this.bootstrap.args.nonInteractive === true) {
       return this.resolvePermissionResolution(
@@ -140,6 +137,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
       toolName: name,
       action,
       display,
+      approvalDetail: result.approvalDetail,
     };
     const approvalContext = {
       ...approvalRequest,
@@ -153,21 +151,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
       [INTERACTION_TAG_TURN_ID]: context.turnId,
       [INTERACTION_TAG_TOOL_CALL_ID]: context.toolCall.id,
     };
-    let response: ApprovalResponse;
-    void this.dispatcher.dispatch(new PermissionApprovalRequested(approvalContext));
-    try {
-      response = await abortable(
-        interactions.request<typeof approvalRequest, ApprovalResponse>({
-          id: approvalRequest.id,
-          kind: 'approval',
-          payload: approvalRequest,
-          tags,
-        }),
-        context.signal,
-      );
-      context.signal.throwIfAborted();
-    } catch (error) {
-      if (isUserCancellation(error)) throw error;
+    const recordError = (error: string): void => {
       this.telemetry.track2('permission_approval_result', {
         turn_id: context.turnId,
         tool_call_id: context.toolCall.id,
@@ -185,14 +169,38 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
         new PermissionApprovalResolved({
           ...approvalContext,
           decision: 'error',
-          error: error instanceof Error ? error.message : String(error),
+          error,
         }),
       );
-      const resolved = result.resolveError?.(error);
-      if (resolved !== undefined) {
-        return this.resolvePermissionResolution(resolved, context, origin);
-      }
+    };
+
+    let response: ApprovalResult;
+    void this.dispatcher.dispatch(new PermissionApprovalRequested(approvalContext));
+    try {
+      response = await abortable(
+        interactions.request<typeof approvalRequest, ApprovalResult>({
+          id: approvalRequest.id,
+          kind: 'approval',
+          payload: approvalRequest,
+          tags,
+        }),
+        context.signal,
+      );
+      context.signal.throwIfAborted();
+    } catch (error) {
+      if (isUserCancellation(error)) throw error;
+      recordError(error instanceof Error ? error.message : String(error));
       throw error;
+    }
+
+    // Only actual decisions may update permission rules or reach a policy's approval callback.
+    if (response.decision === 'error') {
+      recordError(response.error);
+      const message = `Tool "${name}" was not run because approval failed.`;
+      return {
+        kind: 'deny',
+        result: result.resolveApprovalError?.() ?? denyToolExecution(this.formatDenyMessage(message)),
+      };
     }
 
     const sessionApprovalRule =
@@ -237,7 +245,8 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
 
     if (response.decision === 'approved') return undefined;
     return {
-      veto: denyToolExecution(this.formatApprovalRejectionMessage(name, response)),
+      kind: 'deny',
+      result: denyToolExecution(this.formatApprovalRejectionMessage(name, response)),
     };
   }
 
@@ -270,11 +279,3 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
     return this.scopeContext.agentId !== 'main';
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolApprovalService,
-  AgentToolApprovalService,
-  ScopeActivation.OnScopeCreated,
-  'toolApproval',
-);

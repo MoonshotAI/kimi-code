@@ -1,7 +1,6 @@
 import { ITodoListTool } from '#/features/todo/tools/todo-list/todo-list';
 import { TodoListTool } from '#/features/todo/tools/todo-list/todoListTool';
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 import { AgentTodoService, IAgentTodoService } from '#/features/todo/todoService';
 
 export class TodoFeature extends Feature {
@@ -13,5 +12,3 @@ export class TodoFeature extends Feature {
     this.contributeTool(ITodoListTool, TodoListTool, { name: 'TodoList', domain: 'todo' });
   }
 }
-
-registerFeature(TodoFeature);

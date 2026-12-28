@@ -1,203 +1,53 @@
 // @vitest-environment jsdom
-import { computed, createApp, h, nextTick, ref, type App } from 'vue';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
-import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
-import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
-import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
-import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
-import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ref } from 'vue';
 
-const mocks = vi.hoisted(() => ({
-  client: null as unknown,
-  terminalToggle: null as unknown as ReturnType<typeof vi.fn>,
-}));
+const terminalToggle = vi.hoisted(() => ({ calls: [] as (string | undefined)[] }));
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
-  sessionObservationOptions: () => ({}),
-  turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => mocks.client,
-}));
-vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
-  registerBrowserOverlayMenu: () => ({ available: false, open: ref(false), close() {}, refresh() {}, toggle() {} }),
-}));
+vi.mock('../../src/renderer/markdown', () => import('./features/helpers/plainMarkdown'));
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
-  useNativeTerminal: () => ({ available: true, open: ref(false), toggle: mocks.terminalToggle }),
+  useNativeTerminal: () => ({ available: true, open: ref(false), toggle: (cwd?: string) => { terminalToggle.calls.push(cwd); } }),
 }));
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
-  ChatPane: { render: () => null },
-  Composer: { render: () => null },
-  ConversationToc: { render: () => null },
-  KimiMascotPeek: { render: () => null },
-  OpenInMenu: {
-    props: ['workDir'],
-    render(this: { workDir: string }) {
-      return h('div', { class: 'open-in', 'data-work-dir': this.workDir });
-    },
+
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import type { KimiWebApi } from '../../src/renderer/core/api';
+import { useActiveSession, useConversationStatus, useSessionNavigation, useSessionSelection, type PanelTab } from '../../src/renderer/client/composables';
+import { OpenInServiceKey } from '../../src/renderer/client/contracts';
+import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
+import { addSession, eventually, exchange, openConversation, restoreLayout, stubBrowser } from './features/helpers/conversationRig';
+import { cleanup, msg, screen, settle } from './features/helpers/dom';
+
+const openedIn: string[] = [];
+
+const project: Partial<KimiWebApi> = {
+  getMeta: async () => ({ ...(await createFakeKimiWebApi().getMeta()), experimentalFlags: { sidebar_multi_tab: true } }),
+  listWorkspaces: async () => [
+    { id: 'workspace-1', root: '/repo', name: 'repo', kind: 'managed', additionalDirs: ['/shared'], sessionCount: 2 },
+  ],
+};
+
+const openIn = {
+  catalog: async () => [{ id: 'finder', label: 'Finder' }],
+  open: async (_app: string, target: { path: string }) => {
+    openedIn.push(target.path);
+    return true;
   },
-  WorkspaceRecentSessions: { render: () => null },
-  WorkspaceTrustDialog: { render: () => null },
-}));
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
-  useComposerAutoFocus: vi.fn(),
-  useEscInterrupt: () => ({ armed: ref(false), reset: vi.fn() }),
-  useWorkspaceTrust: () => ({
-    trustDenied: ref(false),
-    trustReadPending: ref(false),
-    trustRejected: ref(false),
-    trustGateOpen: ref(false),
-    busy: ref(false),
-    trustWorkspace: vi.fn(),
-    rejectTrust: vi.fn(),
-    gateSubmitForTrust: () => true,
-  }),
-}));
-vi.mock('@moonshot-ai/app-ui', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-ui')>()),
-  Icon: { render: () => null },
-  IconButton: {
-    render(this: { $slots: { default?: () => ReturnType<typeof h>[] } }) {
-      return h('button', this.$slots.default?.());
-    },
-  },
-  Menu: { render: () => null },
-  MenuItem: { render: () => null },
-  Tooltip: {
-    render(this: { $slots: { default?: () => ReturnType<typeof h>[] } }) {
-      return h('span', this.$slots.default?.());
-    },
-  },
-}));
+  icon: () => '',
+};
 
 interface RootsSeen {
   fileTree: { root: string; cwd: string; roots: readonly string[] };
   diffPicker: { cwd: string; roots: readonly string[] };
-  terminal: unknown;
-  openIn: string | null | undefined;
-}
-
-const repo: AppWorkspace = {
-  id: 'wd_repo',
-  root: '/repo',
-  name: 'repo',
-  kind: 'implicit',
-  additionalDirs: ['/shared'],
-  sessionCount: 2,
-};
-
-function session(id: string, cwd: string): AppSession {
-  return { id, title: id, workspaceId: repo.id, cwd, createdAt: '', updatedAt: '' } as AppSession;
-}
-
-let app: App | null = null;
-let host: HTMLDivElement;
-
-function mountHeader(): void {
-  mocks.client = {
-    activeSessionId: computed(() => sessionsStore().activeSessionId ?? ''),
-    activeSessionArchived: ref(false),
-    activeSessionEnvironment: ref('local'),
-    visibleWorkspace: computed(() => workspacesStore().visibleWorkspace),
-  };
-  app = createApp({ render: () => h(ChatHeader) });
-  app.use(createKimiI18n({ locale: 'en' }));
-  app.provide(panelApiKey, undefined);
-  app.mount(host);
-}
-
-function mountEmptyConversation(): void {
-  const status = computed(() => ({
-    cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
-  }) as ConversationStatus);
-  mocks.client = {
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
-    turns: ref([]),
-    pendingApprovals: ref([]),
-    tasks: ref([]),
-    todos: ref([]),
-    goal: ref(null),
-    questions: ref([]),
-    turnActive: ref(false),
-    isStartingFirstPrompt: ref(false),
-    compaction: ref({ state: 'idle' }),
-    sessionLoading: ref(false),
-    hasMoreMessages: ref(false),
-    loadingMoreMessages: ref(false),
-    historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
-    sessionPlans: ref([]),
-    workspacesView: computed(() => workspacesStore().workspacesView),
-    activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
-    draftEntry: ref('workspace'),
-    draftEntryNonce: ref(0),
-    visibleWorkspace: computed(() => workspacesStore().visibleWorkspace),
-    status,
-    activeTurnError: ref(null),
-    activeTurnRetry: ref(null),
-    activeTurnEnd: ref(null),
-    recentSessionsForWorkspace: () => [],
-    activeSessionId: computed(() => sessionsStore().activeSessionId ?? ''),
-    sessionById: () => undefined,
-    loadOlderMessages: vi.fn(),
-    reorderQueuedPrompts: vi.fn(),
-    editQueuedPrompt: vi.fn(),
-    forkFromTurn: vi.fn(),
-  };
-  app = createApp({ render: () => h(ConversationPane, { status: status.value, supportsReplyFeedback: false }) });
-  app.use(createKimiI18n({ locale: 'en' }));
-  app.provide(panelApiKey, undefined);
-  app.provide(ModelDisplayKey, (alias: string | undefined) => alias);
-  app.provide(SubagentEffortKey, () => undefined);
-  app.mount(host);
-}
-
-interface EmptyConversationSeen {
-  paths: (string | null)[];
-  terminal: unknown;
-  openIn: string | null | undefined;
-}
-
-function emptyConversationSeen(): EmptyConversationSeen {
-  mocks.terminalToggle.mockClear();
-  host.querySelector<HTMLButtonElement>('.ws-home-action')!.click();
-  return {
-    paths: [...host.querySelectorAll('.ws-home-path')].map((path) => path.textContent),
-    terminal: mocks.terminalToggle.mock.lastCall?.[0],
-    openIn: host.querySelector('.ws-home .open-in')?.getAttribute('data-work-dir'),
-  };
+  terminal: string | undefined;
+  openIn: string | undefined;
 }
 
 function panelCtx(): PanelAdapterCtx {
+  const { activeSessionId } = useActiveSession();
+  const { status, changes, gitInfo } = useConversationStatus();
   return {
-    panel: {
-      panelTabs: ref([]),
-      detailDiffMode: ref('list'),
-      detailDiffPath: ref(null),
-    },
-    client: {
-      activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-      activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
-      status: computed(() => ({
-        cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
-      })),
-      changes: ref([]),
-      gitInfo: ref(null),
-      fileDiff: ref([]),
-      fileDiffTexts: ref(null),
-      fileDiffEmptyFile: ref(false),
-      selectedDiffPath: ref(null),
-      fileDiffLoading: ref(false),
-      fileDiffRefreshing: ref(false),
-    },
+    panel: { panelTabs: ref([]), detailDiffMode: ref('list'), detailDiffPath: ref(null) },
+    client: { activeSessionId, status, changes, gitInfo },
     filePreview: {
       previewFile: ref(null),
       previewLoading: ref(false),
@@ -212,24 +62,45 @@ function panelCtx(): PanelAdapterCtx {
     },
     previewStale: ref(false),
     diffStale: ref(false),
-    onOpenMedia: vi.fn(),
-    openFile: vi.fn(),
+    onOpenMedia: () => {},
+    openFile: () => {},
   } as unknown as PanelAdapterCtx;
 }
 
-function rootsSeen(): RootsSeen {
+function startTerminal(expectedButtons = 1): string | undefined {
+  const asked = terminalToggle.calls.length;
+  const buttons = screen.getAllByRole('button', { name: msg('terminal.open') });
+  expect(buttons).toHaveLength(expectedButtons);
+  for (const button of buttons) button.click();
+  const started = terminalToggle.calls.slice(asked);
+  expect(started).toHaveLength(expectedButtons);
+  expect(new Set(started).size, `every terminal button starts in the same folder: ${started.join(', ')}`).toBe(1);
+  return started[0];
+}
+
+async function openInFinder(): Promise<string | undefined> {
+  const opened = openedIn.length;
+  const buttons = await eventually(() => {
+    const found = screen.getAllByRole('button', { name: msg('header.openInApp', { app: 'Finder' }) });
+    expect(found.length).toBeGreaterThan(0);
+    return found;
+  });
+  buttons[0]!.click();
+  await eventually(() => { expect(openedIn.length).toBe(opened + 1); });
+  return openedIn.at(-1);
+}
+
+async function rootsSeen(terminalButtons = 1): Promise<RootsSeen> {
   const ctx = panelCtx();
   const fileTab = { id: 'file-1', type: 'file', payload: { path: 'README.md' } } as PanelTab;
   const diffTab = { id: 'diff-1', type: 'diff', payload: {} } as PanelTab;
   const { tree } = panelTabProps(fileTab, ctx) as { tree: RootsSeen['fileTree'] };
   const diff = panelTabProps(diffTab, ctx) as RootsSeen['diffPicker'];
-  mocks.terminalToggle.mockClear();
-  host.querySelector<HTMLButtonElement>('.ch-terminal')!.click();
   return {
     fileTree: { root: tree.root, cwd: tree.cwd, roots: tree.roots },
     diffPicker: { cwd: diff.cwd, roots: diff.roots },
-    terminal: mocks.terminalToggle.mock.lastCall?.[0],
-    openIn: host.querySelector('.open-in')?.getAttribute('data-work-dir'),
+    terminal: startTerminal(terminalButtons),
+    openIn: await openInFinder(),
   };
 }
 
@@ -242,68 +113,58 @@ function sameRootEverywhere(root: string, roots: readonly string[]): RootsSeen {
   };
 }
 
-beforeAll(() => {
-  useSidebarTabs().setSidebarTabs(true);
-});
+function shownDirs(): string[] {
+  return ['/repo-wt', '/repo', '/shared'].filter((dir) => screen.queryByText(dir) !== null);
+}
 
 beforeEach(() => {
-  vi.stubGlobal('WebSocket', undefined);
-  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
-  initClientApi(createFakeKimiWebApi());
-  setProductTracker(noopProductTracker);
-  mocks.terminalToggle = vi.fn();
-  host = document.createElement('div');
-  document.body.append(host);
-  workspacesStore().workspaces = [repo];
-  workspacesStore().hiddenWorkspaceIds = [];
-  workspacesStore().sessionsHasMoreByWorkspace = {};
-  sessionsStore().setSessions([session('wt', '/repo-wt'), session('main', '/repo')]);
-  workspacesStore().selectWorkspace(repo.id);
-  filesStore().fileTreeRootByWorkspace = {};
+  stubBrowser();
+  terminalToggle.calls.length = 0;
+  openedIn.length = 0;
 });
 
 afterEach(() => {
-  app?.unmount();
-  app = null;
-  host.remove();
-  sessionsStore().setActiveSessionId(undefined);
-  sessionsStore().setSessions([]);
-  workspacesStore().workspaces = [];
-  workspacesStore().storedActiveWorkspaceId = null;
-  filesStore().fileTreeRootByWorkspace = {};
-  resetClientApi();
+  cleanup();
+  vi.unstubAllGlobals();
+  restoreLayout();
 });
 
 describe('session panel roots', () => {
   it('gives the file tree, diff picker, terminal and Open In the same root for each session', async () => {
-    sessionsStore().setActiveSessionId('wt');
-    mountHeader();
-    await nextTick();
-    expect(rootsSeen()).toEqual(sameRootEverywhere('/repo-wt', ['/repo-wt', '/shared']));
+    const talk = [exchange(0, 'Where am I?', 'In the project.')];
+    const main = addSession(talk, { cwd: '/repo' });
+    await openConversation({ turns: talk, session: { cwd: '/repo-wt' }, api: project, provide: [[OpenInServiceKey as never, openIn]] });
+    expect(await rootsSeen()).toEqual(sameRootEverywhere('/repo-wt', ['/repo-wt', '/shared']));
 
-    sessionsStore().setActiveSessionId('main');
-    await nextTick();
-    expect(rootsSeen()).toEqual(sameRootEverywhere('/repo', ['/repo', '/shared']));
+    await useSessionSelection().selectSession(main);
+    await settle();
+    expect(await rootsSeen()).toEqual(sameRootEverywhere('/repo', ['/repo', '/shared']));
   });
 
-  it('shows the same root on the page of a session without turns', async () => {
-    sessionsStore().setActiveSessionId('wt');
-    mountEmptyConversation();
-    await nextTick();
-    expect(emptyConversationSeen()).toEqual({ paths: ['/repo-wt', '/shared'], terminal: '/repo-wt', openIn: '/repo-wt' });
+  it('shows the same root on the project page of a session without turns', async () => {
+    const main = addSession([], { cwd: '/repo' });
+    const { sessionId } = await openConversation({ turns: [], session: { cwd: '/repo-wt' }, api: project, provide: [[OpenInServiceKey as never, openIn]] });
+    useSessionNavigation().openDraft('workspace');
+    await useSessionSelection().selectSession(sessionId);
+    await settle();
+    expect(shownDirs()).toEqual(['/repo-wt', '/shared']);
+    expect({ terminal: startTerminal(2), openIn: await openInFinder() }).toEqual({ terminal: '/repo-wt', openIn: '/repo-wt' });
 
-    sessionsStore().setActiveSessionId('main');
-    await nextTick();
-    expect(emptyConversationSeen()).toEqual({ paths: ['/repo', '/shared'], terminal: '/repo', openIn: '/repo' });
+    await useSessionSelection().selectSession(main);
+    await settle();
+    expect(shownDirs()).toEqual(['/repo', '/shared']);
+    expect({ terminal: startTerminal(2), openIn: await openInFinder() }).toEqual({ terminal: '/repo', openIn: '/repo' });
 
-    sessionsStore().setActiveSessionId(undefined);
-    await nextTick();
-    expect(emptyConversationSeen()).toEqual({ paths: ['/repo', '/shared'], terminal: '/repo', openIn: '/repo' });
+    useSessionNavigation().openDraft('workspace');
+    await settle();
+    expect(shownDirs()).toEqual(['/repo', '/shared']);
+    expect({ terminal: startTerminal(2), openIn: await openInFinder() }).toEqual({ terminal: '/repo', openIn: '/repo' });
   });
 
-  it('gives every panel the project primary directory on the draft page', async () => {
-    mountHeader();
-    await nextTick();
-    expect(rootsSeen()).toEqual(sameRootEverywhere('/repo', ['/repo', '/shared']));
+  it('gives every panel the project primary directory on the project page before a session exists', async () => {
+    await openConversation({ turns: [], session: { cwd: '/repo-wt' }, api: project, provide: [[OpenInServiceKey as never, openIn]] });
+    useSessionNavigation().openDraft('workspace');
+    await settle();
+    expect(await rootsSeen(2)).toEqual(sameRootEverywhere('/repo', ['/repo', '/shared']));
   });
 });

@@ -25,6 +25,15 @@ export {
   type TurnPosition,
 } from './record';
 export { type LoopState, type LoopToolCall, type LoopTurn } from './state';
+export {
+  hasSettledToolResult,
+  settledToolIsError,
+  settledToolNote,
+  toolEventResult,
+  toolOutputContent,
+  type ToolOutputContent,
+  type ToolResultFields,
+} from './tool/outcome';
 export { createLoop, type Loop, type CreateLoopOptions } from './create-loop';
 export { createActorLoop } from './loop-actor';
 export * from './turn';

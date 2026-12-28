@@ -2,13 +2,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import {
-  createServerLogger,
-  KIMI_AGENT_PROTOCOL_VERSION,
-  startServer,
-  type IAuthTokenService,
-  type ServerLogger,
-} from '@moonshot-ai/kap-server';
+import type { IAuthTokenService, ServerLogger } from '@moonshot-ai/kap-server';
+import { KIMI_AGENT_PROTOCOL_VERSION } from '@moonshot-ai/kap-server/protocol-version';
 import { shutdownTelemetry, track } from '@moonshot-ai/kimi-telemetry';
 import chalk from 'chalk';
 import { type Command, Option } from 'commander';
@@ -135,11 +130,6 @@ export function buildWebCommand(
       `Server log level: ${VALID_LOG_LEVELS.join('|')}. Omit to keep logs off.`,
     )
     .option(
-      '--debug-endpoints',
-      'Mount /api/v1/debug/* routes for test introspection. OFF by default; production callers leave this unset.',
-      false,
-    )
-    .option(
       '--web-title <title>',
       'Set a custom browser tab title for this web UI instance (default: "<workspace dir> | Kimi Code").',
     );
@@ -232,9 +222,6 @@ export async function handleWebCommand(
   }
   if (jsonMode && parsed.socketPath !== undefined) {
     throw new Error('--json cannot be combined with --socket.');
-  }
-  if (jsonMode && parsed.debugEndpoints) {
-    throw new Error('--json cannot be combined with --debug-endpoints.');
   }
   if (jsonMode && parsed.allowRemoteShutdown) {
     throw new Error('--json cannot be combined with --allow-remote-shutdown.');
@@ -400,6 +387,7 @@ async function runServerInProcess(
     process.exit(failures.length === 0 ? 0 : 1);
   }
 
+  const { createServerLogger, startServer } = await import('@moonshot-ai/kap-server');
   const logger = createServerLogger({
     level: options.logLevel,
     stream: options.logToStderr === true ? process.stderr : undefined,
@@ -421,7 +409,6 @@ async function runServerInProcess(
     },
     logLevel: options.logLevel,
     logger,
-    debugEndpoints: options.debugEndpoints,
     insecureNoTls: options.insecureNoTls,
     allowRemoteShutdown: options.allowRemoteShutdown,
     allowedHosts: options.allowedHosts,

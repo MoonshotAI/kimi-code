@@ -1,34 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendContext } from '../../agent/contextMemory/stubs';
+import { appendContext, coreMessageFromContext } from '../../agent/contextMemory/stubs';
 
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { historyEntryFromContext } from '#/agent/loop/history';
+import { contextFromHistoryEntry } from '#/agent/loop/history';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
+import { createUserMessage, type Message, type UserMessage } from '@moonshot-ai/core/llm/message';
 import { createTestAgent, openTestAgent, type TestAgentContext } from '../../harness';
 import {
   runWillBeginStepHooks,
   type StubLoop,
 } from '../../agent/loop/stubs';
 
-function userMessage(text: string): ContextMessage {
-  return {
-    role: 'user',
-    content: [{ type: 'text', text }],
-    origin: { kind: 'user' },
-  };
+function userMessage(text: string): UserMessage {
+  return createUserMessage(text, { origin: { kind: 'user' } });
 }
 
-function compactionSummary(text: string): ContextMessage {
-  return {
-    role: 'user',
-    content: [{ type: 'text', text }],
-    origin: { kind: 'compaction_summary' },
-  };
+function compactionSummary(text: string): UserMessage {
+  return createUserMessage(text, { origin: { kind: 'compaction_summary' } });
 }
 
 function lastText(context: IAgentLoopService): string | undefined {
@@ -44,7 +37,7 @@ describe('AgentReminderService', () => {
   let loop: StubLoop;
 
   beforeEach(async () => {
-    ctx = createTestAgent();
+    ctx = createTestAgent({ enableSpContextReminders: true }, );
     await ctx.open();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService) as StubLoop;
@@ -66,15 +59,16 @@ describe('AgentReminderService', () => {
     inserted: readonly ContextMessage[],
   ): void {
     const loop = ctx.get(IAgentLoopService);
-    const backing = [...loop.history()];
-    backing.splice(start, deleteCount, ...inserted);
-    loop.replaceHistory(backing.map(historyEntryFromContext), inserted.some(isCompactionSummaryMessage) ? 'compaction' : 'fork');
+    const backing: Message[] = loop.history().map(coreMessageFromContext);
+    const spliced = inserted.map((message) => contextFromHistoryEntry(message));
+    backing.splice(start, deleteCount, ...spliced.map(coreMessageFromContext));
+    loop.replaceHistory(backing, spliced.some(isCompactionSummaryMessage) ? 'compaction' : 'fork');
     ctx.get(IEventBus).publish(
       new ContextSpliced({
         agentId: 'main',
         start,
         deleteCount,
-        messages: [...inserted],
+        messages: spliced,
       }),
       ctx.agentContext,
     );
@@ -316,6 +310,41 @@ describe('AgentReminderService', () => {
     ]);
   });
 
+  it('re-injects only the variant dropped by compaction while keeping the surviving variant single-copy', async () => {
+    const seenKept: Array<number | null> = [];
+    const seenDropped: Array<number | null> = [];
+    reminder.register('kept_variant', ({ lastInjectedAt }) => {
+      seenKept.push(lastInjectedAt);
+      return lastInjectedAt === null ? 'kept reminder' : undefined;
+    });
+    reminder.register('dropped_variant', ({ lastInjectedAt }) => {
+      seenDropped.push(lastInjectedAt);
+      return lastInjectedAt === null ? 'dropped reminder' : undefined;
+    });
+
+    const hasVariant = (message: ContextMessage, variant: string): boolean =>
+      message.origin?.kind === 'injection' && message.origin.variant === variant;
+
+    await runInjectionStep();
+    const keptMessage = context.history().find((message) => hasVariant(message, 'kept_variant'));
+    expect(keptMessage).toBeDefined();
+    spliceContext(0, context.history().length, [
+      compactionSummary('Compacted summary.'),
+      keptMessage!,
+    ]);
+    await runInjectionStep();
+
+    expect(seenKept).toEqual([null, 1]);
+    expect(seenDropped).toEqual([null, null]);
+    expect(context.history().map((message) => message.origin)).toEqual([
+      { kind: 'compaction_summary' },
+      { kind: 'injection', variant: 'kept_variant' },
+      { kind: 'injection', variant: 'dropped_variant' },
+    ]);
+    expect(context.history().filter((message) => hasVariant(message, 'kept_variant'))).toHaveLength(1);
+    expect(context.history().filter((message) => hasVariant(message, 'dropped_variant'))).toHaveLength(1);
+  });
+
   it('does not re-arm the new-turn flag for non-compaction splices', async () => {
     const seen: boolean[] = [];
     reminder.register('per_turn_test', ({ isNewTurn }) => {
@@ -330,20 +359,23 @@ describe('AgentReminderService', () => {
     expect(seen).toEqual([true, false]);
   });
 
-  it('re-reconciles within the same step when compaction lands inside the step hook chain', async () => {
+  it('keeps same-step reminders queued before a compaction splice without re-running the injector', async () => {
     const seen: boolean[] = [];
     reminder.register('per_turn_test', ({ isNewTurn }) => {
       seen.push(isNewTurn);
       return isNewTurn ? 'per-turn reminder' : undefined;
     });
-    loop.hooks.onWillBeginStep.register('test-compaction', async (_ctx, next) => {
-      spliceContext(0, 1, [compactionSummary('Compacted summary.')]);
-      await next();
+    loop.addLoopHook({
+      id: 'test-compaction',
+      point: 'step.starting',
+      hook: () => {
+        spliceContext(0, 1, [compactionSummary('Compacted summary.')]);
+      },
     });
 
     await runInjectionStep(true);
 
-    expect(seen).toEqual([true, true]);
+    expect(seen).toEqual([true]);
     expect(context.history().map((message) => message.origin)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'per_turn_test' },
@@ -416,7 +448,7 @@ describe('AgentReminderService', () => {
   });
 
   it('installs effects only after restore and only once', async () => {
-    const local = await openTestAgent();
+    const local = await openTestAgent({ enableSpContextReminders: true }, );
     const localLoop = local.get(IAgentLoopService) as StubLoop;
     const localReminder = local.get(IAgentReminderService);
     let calls = 0;

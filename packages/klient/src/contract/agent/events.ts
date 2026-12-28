@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { allowMissing } from '../helpers.js';
 import type { EventRegistration } from '../types.js';
 
 interface StreamEventRegistration {
@@ -15,7 +16,7 @@ export const turnStartedEventSchema = z.object({
   type: z.literal('turn.started'),
   time: z.number().optional(),
   turnId: z.number(),
-  origin: z.unknown(),
+  origin: allowMissing(z.unknown()),
   prompt: z.string().optional(),
   promptId: z.string().optional(),
 });
@@ -73,7 +74,7 @@ export const toolCallStartedEventSchema = z.object({
   turnId: z.number(),
   toolCallId: z.string(),
   name: z.string(),
-  args: z.unknown(),
+  args: allowMissing(z.unknown()),
   description: z.string().optional(),
   display: z.unknown().optional(),
 });
@@ -106,7 +107,7 @@ export const toolResultEventSchema = z.object({
   origin: z.enum(['loop', 'shellCommand']).default('loop'),
   turnId: z.number(),
   toolCallId: z.string(),
-  output: z.unknown(),
+  output: allowMissing(z.unknown()),
   isError: z.boolean().optional(),
   synthetic: z.boolean().optional(),
 });

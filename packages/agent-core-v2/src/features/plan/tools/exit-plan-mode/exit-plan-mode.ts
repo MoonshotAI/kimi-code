@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import type { AgentTool } from '#/tool/toolContract';
+import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 export const EXIT_PLAN_MODE_TOOL_NAME = 'ExitPlanMode';
 
@@ -54,7 +54,7 @@ export interface ExitPlanModePlanSource {
   path?: string | undefined;
 }
 
-export interface IExitPlanModeTool extends AgentTool<ExitPlanModeInput> {
+export interface IExitPlanModeTool extends NativeAgentTool<ExitPlanModeInput> {
   readonly _serviceBrand: undefined;
 }
 export const IExitPlanModeTool = createDecorator<IExitPlanModeTool>('exitPlanModeTool');

@@ -6,8 +6,6 @@ import { ILogService } from '#/_base/log/log';
 import { Service } from '#/_base/di/service';
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { type CollectionView } from '#/_base/di/collection';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { AgentSpaceImpl, type AgentSpaceHost } from '#/agent/agentContext/agentSpace';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -1041,11 +1039,3 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     await this.wire.flush();
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IEventDispatcher,
-  EventDispatcherService,
-  ScopeActivation.OnScopeCreated,
-  'state',
-);

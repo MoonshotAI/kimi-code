@@ -2,14 +2,13 @@ import { basename, dirname, isAbsolute, join, normalize } from 'pathe';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import type { AgentsMdReminderShownEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { WatchChange } from '#human/utils/watch';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { acquireEnvironmentLease } from '#/agent/permissionPolicy/policies/environment-lease';
@@ -34,14 +33,22 @@ import type {
   ContextInjectionContext,
   ContextInjectionResult,
 } from '#/features/reminder/types';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { legacyDidExecuteContext } from '#/agent/toolExecutor/legacyHooks';
-import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
+import {
+  IAgentToolExecutorService,
+  type AgentToolContext,
+  type AgentToolFields,
+} from '#/agent/toolExecutor/toolExecutor';
+import {
+  settledDidExecuteContextOf,
+  type ToolDidExecuteContext,
+} from '#/agent/toolExecutor/toolResult';
+import type { AgentToolPreparation } from '#/agent/toolExecutor/toolPrepared';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import type { ToolExecutionEvent } from '@moonshot-ai/core/tool/types';
 
 import { IAgentAgentsMdReminderService } from './agentsMdReminder';
+import { registerAgentsMdContextReminder } from './agentsMdContextReminder';
 import { extractBashTargetDirs } from './bashTargets';
 
 const AGENTS_MD_BASENAMES: ReadonlySet<string> = new Set<string>(AGENTS_MD_PLAIN_NAMES);
@@ -72,11 +79,11 @@ export class AgentAgentsMdReminderService
   private readonly remindQueue = new Set<string>();
   private readonly readRecently = new Set<string>();
   private readonly telemetryFired = new Set<string>();
+  private readonly pendingProbes = new Set<Promise<void>>();
 
   constructor(
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
-    @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
@@ -87,6 +94,8 @@ export class AgentAgentsMdReminderService
     @ISessionInstructionsProvider private readonly instructions: ISessionInstructionsProvider,
     @ILogService private readonly log: ILogService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
+    @IHostFileSystem localFs: IHostFileSystem,
+    @IHostEnvironment localEnvironment: IHostEnvironment,
   ) {
     super();
     this.states.contributeState(agentsMdReminderKnownKey);
@@ -96,6 +105,18 @@ export class AgentAgentsMdReminderService
       this.reminder.register<readonly string[]>(DISCOVERY_REMINDER_VARIANT, (context) =>
         this.injectReminder(context),
       ),
+    );
+    this._register(
+      registerAgentsMdContextReminder({
+        reminder: this.reminder,
+        environment: this.environment,
+        localFs,
+        localEnvironment,
+        bootstrap: this.bootstrap,
+        sessionContext: this.sessionContext,
+        seedKnownPaths: (paths, cwd) => this.seedInjected(paths, cwd),
+        instructionsOnDidChange: this.instructions.onDidChange,
+      }),
     );
     this._register(
       this.instructions.onDidChange((changes) => {
@@ -117,8 +138,21 @@ export class AgentAgentsMdReminderService
       }),
     );
     this._register(toolExecutor.registerHook({
-      afterExecute: async (context) => {
-        await this.probeAndRemind(legacyDidExecuteContext(context));
+      observe: (
+        event: Readonly<ToolExecutionEvent<AgentToolFields, AgentToolPreparation, AgentToolContext>>,
+      ) => {
+        if (event.type !== 'change') return;
+        const ctx = settledDidExecuteContextOf(
+          event.call,
+          event.context,
+          event.handler.snapshot(),
+          new AbortController().signal,
+        );
+        if (ctx === undefined) return;
+        const probe = this.probeAndRemind(ctx).finally(() => {
+          this.pendingProbes.delete(probe);
+        });
+        this.pendingProbes.add(probe);
       },
     }));
   }
@@ -157,9 +191,14 @@ export class AgentAgentsMdReminderService
     return this.states.get(agentsMdReminderCwdKey) ?? this.sessionContext.cwd;
   }
 
-  private injectReminder(
+  async settled(): Promise<void> {
+    if (this.pendingProbes.size > 0) await Promise.all(this.pendingProbes);
+  }
+
+  private async injectReminder(
     context: ContextInjectionContext<readonly string[]>,
-  ): ContextInjectionResult<readonly string[]> | undefined {
+  ): Promise<ContextInjectionResult<readonly string[]> | undefined> {
+    await this.settled();
     const readRecently = new Set(this.readRecently);
     this.readRecently.clear();
     const known = this.known;
@@ -375,11 +414,3 @@ function reminderText(paths: readonly string[]): string {
     '\nRead them before making changes in those directories.'
   );
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentAgentsMdReminderService,
-  AgentAgentsMdReminderService,
-  ScopeActivation.OnScopeCreated,
-  'agentsMdReminder',
-);

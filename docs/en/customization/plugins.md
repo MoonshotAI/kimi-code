@@ -33,7 +33,7 @@ You can also use slash commands directly:
 | --- | --- |
 | `/plugins` | Open the interactive plugin manager |
 | `/plugins list` | List installed plugins |
-| `/plugins install <path-or-url>` | Install from a local directory, zip URL, or GitHub repository URL |
+| `/plugins install <path-or-url>` | Install from a local directory, zip URL, GitHub or GitLab repository/subdirectory URL, or Git repository URL |
 | `/plugins marketplace [source]` | Browse the official marketplace, or pass a custom marketplace JSON path or URL |
 | `/plugins info <id>` | View plugin details and diagnostics |
 | `/plugins enable <id>` | Enable a plugin |
@@ -45,25 +45,36 @@ You can also use slash commands directly:
 
 ### Installing from GitHub
 
-Use `/plugins install <url>` to install directly from a GitHub repository. Four URL forms are supported:
+Use `/plugins install <url>` to install directly from a GitHub repository. Five URL forms are supported:
 
 - `https://github.com/<owner>/<repo>`: Install the latest release; falls back to the default branch if no release exists
 - `https://github.com/<owner>/<repo>/tree/<ref>`: Install a specific branch, tag, or short commit SHA
+- `https://github.com/<owner>/<repo>/tree/<ref>/<subpath>`: Install a plugin from a monorepo subdirectory on that branch, tag, or commit
 - `https://github.com/<owner>/<repo>/releases/tag/<tag>`: Pin to a specific tag
 - `https://github.com/<owner>/<repo>/commit/<sha>`: Pin to a specific commit
 
-Network requests only go through `github.com` redirects and `codeload.github.com` downloads; `api.github.com` is not called.
+Whole-repository GitHub URLs download archives through `github.com` redirects and `codeload.github.com` without calling `api.github.com`. Subdirectory tree URLs use shallow sparse Git checkouts via your local `git` executable.
+
+### Installing from Git repositories and monorepo subdirectories
+
+You can also install plugins from GitLab, self-hosted Git servers, or SSH remotes (requires `git` in `PATH`):
+
+- **GitLab tree URLs** (including nested groups and slash-containing branches or tags): `https://git.example.com/acme/team/plugins/-/tree/main/packages/board`
+- **HTTPS, SSH, or SCP Git URLs**: `https://git.example.com/acme/single-plugin`, `https://git.example.com/acme/single-plugin.git`, `ssh://git@git.example.com/acme/single-plugin.git`, or `git@git.example.com:acme/single-plugin.git`
+- **Explicit `#<ref>:<subpath>` fragments**: append `#<ref>` or `#<ref>:<subpath>` to a Git repository URL, for example `https://git.example.com/acme/plugins#main:packages/board` or `git@git.example.com:acme/plugins.git#v1.2.0:packages/board`
+
+Git checkouts run non-interactively (`GIT_TERMINAL_PROMPT=0` and SSH `BatchMode=yes`). When a clean `https://` Git or GitLab URL fails with an authentication error or an SSO login redirect (such as HTTP `401`, `403`, or `302`), Kimi Code CLI automatically retries over `git@<host>:<repo>.git` using your local SSH keys.
 
 ### Notes
 
 - Plugin changes apply after `/reload` or in new sessions. After installing, enabling/disabling, or removing a plugin, run `/reload` or `/new`; the current session will not update.
-- Local installations are copied to `$KIMI_CODE_HOME/plugins/managed/<id>/`, and the CLI always runs from this managed copy. Editing the original source directory after installation has no effect; you must reinstall.
+- Local installations are copied to `$KIMI_CODE_HOME/plugins/managed/<id>/`, and the CLI always runs from this managed copy. Editing the original source directory after installation has no effect; you must reinstall. On Windows, if a session is using the plugin during an update, the new version goes into a sibling `<id>~…` folder, and a later update or removal cleans up the old one.
 - Removing a plugin only deletes the installation record; the managed copy and original source files remain on disk.
 - Plugins are currently installed per-user and apply to all projects; project-level installation scope is not yet supported.
 
 ### Custom marketplace JSON
 
-Pass a custom marketplace JSON path or URL to `/plugins marketplace <source>`, or set [`KIMI_CODE_PLUGIN_MARKETPLACE_URL`](../configuration/env-vars.md) to override the default catalog. Each entry in the `plugins` array needs an `id` and a `source` (local path, zip URL, or GitHub URL):
+Pass a custom marketplace JSON path or URL to `/plugins marketplace <source>`, or set [`KIMI_CODE_PLUGIN_MARKETPLACE_URL`](../configuration/env-vars.md) to override the default catalog. Each entry in the `plugins` array needs an `id` and a `source` (local path, zip URL, GitHub or GitLab repository/subdirectory URL, or Git repository URL):
 
 ```json
 {
@@ -318,7 +329,7 @@ Use `systemPrompt` for a short inline instruction, or `systemPromptPath` to keep
 }
 ```
 
-The built-in agent prompt includes instructions from enabled plugins automatically. A custom `SYSTEM.md` or agent file owns its template, so include `${plugin_sections}` where plugin-contributed instructions should appear. If the custom template includes `${base_prompt}` and that effective default already contains the plugin block, do not add `${plugin_sections}` again. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agents-system-prompt-with-systemmd) for the complete variable table.
+Instructions from enabled plugins are delivered to the main agent as `<system-reminder>` messages, independently of the system prompt template. Custom `SYSTEM.md` and agent file templates only expand `${base_prompt}`; `${plugin_sections}` is not a template variable and stays literal text, so do not add it to custom prompts. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agents-system-prompt-with-systemmd) for the supported variable.
 
 ### Size limits
 

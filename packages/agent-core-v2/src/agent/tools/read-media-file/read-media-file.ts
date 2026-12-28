@@ -22,16 +22,16 @@ export const ReadMediaFileInputSchema = z.object({
     .optional()
     .describe(
       'Images only: view just this rectangle of the image (original-image pixel coordinates). ' +
-        'Use after a downsampled or re-encoded full view to inspect fine detail — a region within the size ' +
-        'limits is delivered at full fidelity.',
+        'Use after a downsampled or re-encoded full view to inspect fine detail; combine with ' +
+        'full_resolution: true to skip default fitting and guarantee native-resolution fidelity.',
     ),
   full_resolution: z
     .boolean()
     .optional()
     .describe(
       'Images only: skip the default downscaling and re-encoding and view the original image at native ' +
-        'resolution. Fails with an explicit error when the payload would exceed the per-image byte limit; ' +
-        'use region for files that large.',
+        'resolution. When sent inline, images over the provider byte limit are omitted with guidance to ' +
+        'read a smaller crop or copy.',
     ),
 });
 

@@ -15,6 +15,7 @@ import {
   ISessionContext,
   makeSessionContext,
 } from '#/session/sessionContext/sessionContext';
+import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
@@ -159,7 +160,13 @@ describe('ISessionWorkspaceContext scope resolution', () => {
   } as unknown as ISessionProjectInfo;
 
   it('resolves the session service at session scope and the binding-derived shadow at agent scope', () => {
-    const host = createScopedTestHost();
+    const host = createScopedTestHost([], {
+      session: (add) => {
+        add(ISessionStateService, SessionStateService);
+        add(ISessionWorkspaceContext, SessionWorkspaceContextService);
+      },
+      agent: (add) => add(ISessionWorkspaceContext, AgentWorkspaceContextService),
+    });
     try {
       const session = host.child(LifecycleScope.Session, 'session-1', [
         [ISessionContext, sessionContext],

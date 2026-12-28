@@ -1,8 +1,9 @@
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 import type { KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/tui/i18n';
 import { getCacheHintConfig, peekCacheHintConfig } from '#/utils/cache-hint-config';
-import { currentTuiConfig } from '../commands/config';
+import { savedTuiConfig } from '../commands/config';
 import {
   CacheHintDialogComponent,
   type CacheHintAction,
@@ -15,7 +16,7 @@ import { evaluateCacheHint } from '../utils/cache-hint';
 import { rebaseInlineSkillActivations } from '../utils/inline-skill-tokens';
 import { formatErrorMessage } from '../utils/event-payload';
 import {
-  makeSessionExtractionResendable,
+  makeExtractionResendable,
   type ExtractionResult,
 } from '../utils/image-placeholder';
 
@@ -220,9 +221,14 @@ export class CacheHintController {
         return;
       }
       try {
-        extraction = await makeSessionExtractionResendable(extraction, session);
+        extraction = makeExtractionResendable(extraction);
       } catch (error) {
-        this.host.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}. Paste the image again before retrying.`);
+        this.host.showError(
+          t({
+            en: `Failed to prepare media attachment: ${formatErrorMessage(error)}. Paste the image again before retrying.`,
+            zh: `处理媒体附件失败：${formatErrorMessage(error)}。重新粘贴图片后再试。`,
+          }),
+        );
         this.restoreStashedInput(stash);
         return;
       }
@@ -319,9 +325,11 @@ export class CacheHintController {
       case 'never':
         host.setAppState({ cacheExpiryHint: false });
         try {
-          await saveTuiConfig({ ...currentTuiConfig(host), cacheExpiryHint: false });
+          await saveTuiConfig({ ...(await savedTuiConfig(host)), cacheExpiryHint: false });
         } catch {
-          host.showError('Failed to save the tui.toml preference.');
+          host.showError(
+            t({ en: 'Failed to save the tui.toml preference.', zh: '保存到 tui.toml 失败。' }),
+          );
         }
         break;
       case 'compact': {
@@ -330,13 +338,23 @@ export class CacheHintController {
           try {
             await session.compact({});
           } catch (error) {
-            host.showError(`Compact failed: ${formatErrorMessage(error)}`);
+            host.showError(
+              t({
+                en: `Compact failed: ${formatErrorMessage(error)}`,
+                zh: `压缩失败：${formatErrorMessage(error)}`,
+              }),
+            );
             restoreInput();
             return;
           }
           if (stashed !== undefined) {
             if (!(await this.waitForCompactionStart())) {
-              host.showError('Compact did not start; message not sent.');
+              host.showError(
+                t({
+                  en: 'Compact did not start; message not sent.',
+                  zh: '压缩没有开始，消息未发送。',
+                }),
+              );
               restoreInput();
               return;
             }

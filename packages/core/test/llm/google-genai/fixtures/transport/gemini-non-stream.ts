@@ -7,6 +7,7 @@ export default {
   endpoint: { baseUrl: 'https://example.test/v1beta/', apiKey: 'test-key' },
   stream: false,
   response: {
+    headers: { 'x-request-id': 'req-gemini-non-stream-header', 'x-gemini-service-tier': 'standard' },
     json: {
       responseId: 'resp-gemini-non-stream',
       candidates: [{
@@ -25,6 +26,8 @@ export default {
     },
     outcome: {
       type: 'done',
+      requestId: 'req-gemini-non-stream-header',
+      headers: { 'x-request-id': 'req-gemini-non-stream-header', 'x-gemini-service-tier': 'standard' },
       message: {
         role: 'assistant',
         content: [{ type: 'text', text: '非流式 Gemini' }],

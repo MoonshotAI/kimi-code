@@ -28,6 +28,7 @@ export interface MoveManagedSessionOptions {
 export interface UnguardedSessionLifecycle {
   archive(): Promise<void>;
   restore(): Promise<ISessionScopeHandle | undefined>;
+  closeForHandoff(): Promise<void>;
 }
 
 export interface ISessionManager {

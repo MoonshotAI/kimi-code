@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Favicon, MetricBadge, Icon, IconButton, Kbd, MenuItem, ProgressBar, SegmentedControl } from '@moonshot-ai/app-ui';
+import { Favicon, MetricBadge, Icon, IconButton, Kbd, MenuItem, ProgressBar, SegmentedControl } from '../../ui';
 import type { BrowserOverlayMenuItem } from '../../../shared/browser-overlay';
 import BrowserOverlayNotice from './BrowserOverlayNotice.vue';
 import BrowserOverlayZoomItem from './BrowserOverlayZoomItem.vue';

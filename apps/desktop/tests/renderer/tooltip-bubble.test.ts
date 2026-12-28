@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../src/renderer/i18n';
 
-import IconButton from '../../../../packages/app-ui/src/components/ui/IconButton.vue';
-import TooltipBubble from '../../../../packages/app-ui/src/components/ui/TooltipBubble.vue';
-import { IconResolverKey } from '../../../../packages/app-ui/src/iconResolver';
+import IconButton from '../../src/renderer/ui/components/ui/IconButton.vue';
+import TooltipBubble from '../../src/renderer/ui/components/ui/TooltipBubble.vue';
+import { IconResolverKey } from '../../src/renderer/ui/iconResolver';
 
 const TEXT = '关闭右侧面板';
 const PREFERRED_WIDTH = 100;

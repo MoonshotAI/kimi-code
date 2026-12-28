@@ -19,20 +19,22 @@ scenario(
       held('lint reported', say('The lint helper reported no findings.')),
       held('audit reported', say('Both helpers are done: the audit wrote audit.txt and lint is clean.')),
     );
-    const auditLane = model.scriptFor(audit.prompt, bash({ command, description: 'Write the audit file' }), say('Audit report: wrote audit.txt.'));
+    const auditLane = model.scriptFor(audit.prompt, held('audit asking', bash({ command, description: 'Write the audit file' })), say('Audit report: wrote audit.txt.'));
     model.scriptFor(lint.prompt, held('lint working', say('Lint report: no findings.')));
 
     await product.send('Audit the workspace and lint it with two helpers.');
     await product.expectReply('Started two helpers.');
     await model.hold('lint working').reached();
-    await product.expectApproval({ name: 'Bash', target: command });
+    await model.hold('audit asking').reached();
+    model.hold('audit asking').release();
+    await product.expectApproval({ name: 'Bash', target: command, from: audit.description });
     await workspace.expectMissing('audit.txt');
 
     model.hold('lint working').release();
     const lintReported = await model.hold('lint reported').reached();
     model.hold('lint reported').release();
     await product.expectReply('The lint helper reported no findings.');
-    await product.expectApproval({ name: 'Bash', target: command });
+    await product.expectApproval({ name: 'Bash', target: command, from: audit.description });
 
     await product.approve();
     const auditReported = await model.hold('audit reported').reached();

@@ -11,6 +11,8 @@ import {
   emptyUsage,
   grandTotal,
   inputTotal,
+  isCacheReported,
+  mergeUsagePatch,
   usageSourceOf,
 } from '@moonshot-ai/core/llm/usage';
 
@@ -39,6 +41,49 @@ describe('TokenUsage aggregation', () => {
       inputCacheRead: 3,
       inputCacheCreation: 44,
     });
+  });
+
+  it('addUsage keeps cache read unknown when neither side reported it', () => {
+    const sum = addUsage(
+      { inputOther: 1, output: 2, inputCacheCreation: 4 },
+      { inputOther: 10, output: 20, inputCacheCreation: 40 },
+    );
+    expect(sum).toStrictEqual({ inputOther: 11, output: 22, inputCacheCreation: 44 });
+    expect(isCacheReported(sum)).toBe(false);
+
+    const total = [emptyUsage(), emptyUsage(), emptyUsage()].reduce(addUsage);
+    expect(total.inputCacheRead).toBeUndefined();
+    expect(isCacheReported(total)).toBe(false);
+  });
+
+  it('addUsage propagates explicit cacheReported flags and only reports when both sides did', () => {
+    const unreported = mergeUsagePatch(undefined, {
+      inputOther: 5,
+      output: 1,
+      inputCacheCreation: 0,
+      cacheReported: false,
+    });
+    const reported = mergeUsagePatch(undefined, {
+      inputOther: 5,
+      output: 1,
+      inputCacheRead: 7,
+      inputCacheCreation: 0,
+    });
+    expect(isCacheReported(unreported)).toBe(false);
+    expect(isCacheReported(reported)).toBe(true);
+
+    const bothUnreported = addUsage(unreported, unreported);
+    expect(bothUnreported.inputCacheRead).toBeUndefined();
+    expect(bothUnreported.cacheReported).toBe(false);
+    expect(isCacheReported(bothUnreported)).toBe(false);
+
+    const mixed = addUsage(unreported, reported);
+    expect(mixed.inputCacheRead).toBe(7);
+    expect(isCacheReported(mixed)).toBe(false);
+
+    const bothReported = addUsage(reported, reported);
+    expect(bothReported.inputCacheRead).toBe(14);
+    expect(isCacheReported(bothReported)).toBe(true);
   });
 
   it('inputTotal and grandTotal always return finite numbers even when cache read is unreported', () => {

@@ -4,7 +4,7 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'steers a message the user queued into the running turn, instead of running it after the turn',
-  { except: { acp: 'ACP has no way to send a message while a turn runs: the editor waits for the session/prompt answer before it sends the next one.' } },
+  { except: { acp: 'ACP has no way to queue a message for the next turn while one runs' } },
   async ({ product, model, workspace }) => {
     const command = "printf 'rea%s\\n' dy; while [ ! -f gate.txt ]; do sleep 0.1; done; printf 'buil%s\\n' t";
     const queued = 'Use the release profile.';

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Kbd } from '@moonshot-ai/app-ui';
-import { bindingKeyNames, formatShortcutText, hasDesktopBridge, isApplePlatform } from '@moonshot-ai/app-core/lib';
+import { Button, Icon, IconButton, Kbd } from '../../ui';
+import { bindingKeyNames, formatShortcutText, hasDesktopBridge, isApplePlatform } from '../../core/lib';
 import {
   bindingFromEvent,
   findConflict,
@@ -30,7 +30,7 @@ import {
   useShortcutOverrides,
 } from '../../composables/useShortcuts';
 import { track } from '../../lib/track';
-import { isDebugModeEnabled } from '@moonshot-ai/app-client/trace';
+import { isDebugModeEnabled } from '../../client/lib/trace';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 
 const { t } = useI18n();
@@ -277,7 +277,7 @@ onUnmounted(() => {
                 <Kbd v-if="liveKeys.length > 0" :keys="liveKeys" />
                 <span v-else>{{ t('shortcuts.recording') }}</span>
               </span>
-              <Button variant="ghost" size="xs" @click="stopRecording">
+              <Button variant="secondary" size="xs" @click="stopRecording">
                 {{ t('common.cancel') }}
               </Button>
             </template>
@@ -314,7 +314,7 @@ onUnmounted(() => {
     </section>
 
     <div class="sc-footer">
-      <Button variant="secondary" size="sm" :disabled="saving || recordingId !== null" @click="onResetAll">
+      <Button variant="secondary" :disabled="saving || recordingId !== null" @click="onResetAll">
         <Icon name="undo" size="sm" />
         <span>{{ t('shortcuts.resetAll') }}</span>
       </Button>
@@ -322,7 +322,7 @@ onUnmounted(() => {
   </div>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
 <style scoped>
 .sc-panel {

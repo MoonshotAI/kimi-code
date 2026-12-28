@@ -11,12 +11,14 @@ import {
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
+import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import {
   createInteractiveChildView,
   mouseTarget,
   OverflowScrollView,
 } from '#/tui/components/chrome/dock-section';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import { handleActionBarMouse, type MouseActionSpan } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
@@ -59,6 +61,7 @@ export class ScrollFrameBox extends Box {
       title: options.title,
       ...(paddingLeft > 0 ? { padding: { left: paddingLeft } } : {}),
     });
+    setLegacyUserSelect(this, 'contain');
     this.leftInset = 1 + paddingLeft;
     this.onPointerEnter = options.onPointerEnter;
     this.addChild(scrollView);
@@ -93,6 +96,14 @@ export interface ViewerFooterItem {
   readonly keys: string;
   readonly label: string;
   readonly onClick?: () => void;
+}
+
+export function scrollFooterItems(pageKeys = 'PgUp/PgDn'): ViewerFooterItem[] {
+  return [
+    { keys: '↑↓', label: t({ en: 'line', zh: '逐行' }) },
+    { keys: pageKeys, label: t({ en: 'page', zh: '翻页' }) },
+    { keys: 'g/G', label: t({ en: 'top/bot', zh: '顶部/底部' }) },
+  ];
 }
 
 export interface FramedScrollViewerOptions {

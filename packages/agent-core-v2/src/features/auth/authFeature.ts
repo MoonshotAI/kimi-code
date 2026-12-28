@@ -1,6 +1,5 @@
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import { IAuthSummaryService, IOAuthService, IOAuthToolkit } from './auth';
 import { IAuthLegacyService } from './authLegacy';
@@ -18,5 +17,3 @@ export class AuthFeature extends Feature {
     this.contributeService(LifecycleScope.App, IAuthLegacyService, AuthLegacyService);
   }
 }
-
-registerFeature(AuthFeature);

@@ -15,15 +15,19 @@ import { retryErrorFields } from '#/_base/utils/retry';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
 import type { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
+import {
+  isTurnStartingBlocked,
+  turnOutcomeReason,
+  turnStartingBlockedError,
+} from '#/wire/turnOutcome';
 
-import { CoreLoopEvent, coreTurnStart, turnOutcomeResult } from './coreLoopEvent';
+import { CoreLoopEvent, coreTurnStart } from './coreLoopEvent';
 import { isMaxStepsExceededError, type LoopSnapshot } from './loop';
 import {
   turnPromptAttachments,
   type AssistantDeltaPayload,
   type ThinkingDeltaPayload,
   type ToolCallDeltaPayload,
-  type TurnInterruptReason,
   type TurnStartedPayload,
   type TurnStepCompletedPayload,
   type TurnStepInterruptedPayload,
@@ -31,7 +35,7 @@ import {
   type TurnStepStartedPayload,
   type TurnStepStreamResetPayload,
 } from './turnEvents';
-import { turnInterruptReason, type TurnEndedPayload, type TurnPrompt } from './turnOps';
+import { turnInterruptReason, type TurnEndedPayload, type TurnInterruptReason, type TurnPrompt } from './turnOps';
 
 type Stamped<P, T extends string> = P & { readonly type: T; readonly time: number };
 
@@ -50,7 +54,6 @@ export type ProjectedTurnEvent =
 
 export interface LegacyTurnEventProjectorOptions {
   readonly agentId: string;
-  readonly fallbackMessage?: () => UserMessage | undefined;
   readonly isTurnEnding?: () => boolean;
   readonly snapshot?: () => LoopSnapshot | undefined;
   readonly onEvent: (event: ProjectedTurnEvent) => void;
@@ -59,7 +62,6 @@ export interface LegacyTurnEventProjectorOptions {
 interface StepStreamState {
   readonly number: number;
   readonly uuid?: string;
-  entry?: AssistantMessage;
   usage?: TokenUsage;
   timing?: LlmTiming;
   providerFinishReason?: FinishReason;
@@ -73,13 +75,16 @@ export function subscribeLegacyTurnEvents(
 ): IDisposable {
   const { agentId } = options;
   let activeTurnId: number | undefined;
+  let pendingTurnId: number | undefined;
   let turnMessage: UserMessage | undefined;
   let turnTrigger: TurnTrigger | undefined;
+  let turnOrigin: PromptOrigin | undefined;
+  let turnPromptId: string | undefined;
+  let promptOnlyPending = false;
   const stepIds = new Map<number, string>();
   let current: StepStreamState | undefined;
   let retryPending = false;
   let lastStep: { readonly number: number; readonly outcome: StepOutcome } | undefined;
-  const streamToolIds = new Map<number | string | undefined, string>();
 
   const initialTurn = options.snapshot?.()?.turn;
   if (initialTurn !== undefined) {
@@ -120,10 +125,16 @@ export function subscribeLegacyTurnEvents(
     });
   };
 
-  const emitStart = (envelope: CoreLoopEvent, turnId: number, message?: UserMessage): void => {
+  const emitStart = (
+    envelope: CoreLoopEvent,
+    turnId: number,
+    message?: UserMessage,
+    origin?: PromptOrigin,
+    promptId?: string,
+  ): void => {
     activeTurnId = turnId;
     lastStep = undefined;
-    const started = coreTurnStart(turnId, message);
+    const started = coreTurnStart(turnId, message, origin, promptId);
     const promptAttachments = message === undefined
       ? undefined
       : turnPromptAttachments(message.content, started.origin);
@@ -138,9 +149,6 @@ export function subscribeLegacyTurnEvents(
 
   const completeStep = (envelope: CoreLoopEvent, step: StepStreamState, finishReason: FinishReason): void => {
     if (activeTurnId === undefined || options.isTurnEnding?.() === true) return;
-    const normalized = finishReason === 'tool_calls' && step.entry?.toolCalls.length === 0
-      ? 'other'
-      : normalizeStepFinishReason(finishReason);
     options.onEvent({
       type: 'turn.step.completed',
       time: envelope.time,
@@ -149,7 +157,7 @@ export function subscribeLegacyTurnEvents(
       step: step.number,
       stepId: step.uuid,
       usage: step.usage ?? emptyUsage(),
-      finishReason: normalized,
+      finishReason,
       llmFirstTokenLatencyMs: step.timing?.firstTokenLatencyMs,
       llmStreamDurationMs: step.timing?.streamDurationMs,
       llmRequestBuildMs: step.timing?.requestBuildMs,
@@ -167,29 +175,38 @@ export function subscribeLegacyTurnEvents(
     const { event } = envelope;
     switch (event.type) {
       case 'turn.started': {
+        pendingTurnId = event.turnId;
         turnMessage = event.message;
         turnTrigger = event.trigger;
-        if (event.promptOnly !== true || activeTurnId === event.turnId) return;
-        emitPrompt(envelope, event.turnId, event.trigger, event.message);
-        emitStart(envelope, event.turnId, event.message);
+        turnOrigin = event.origin as PromptOrigin | undefined;
+        turnPromptId = event.promptId;
+        promptOnlyPending = event.promptOnly === true;
         return;
       }
       case 'turn.resumed': {
+        pendingTurnId = event.turnId;
+        turnMessage = event.message;
+        turnTrigger = event.trigger;
+        promptOnlyPending = false;
         if (activeTurnId === event.turnId) return;
-        emitStart(envelope, event.turnId, options.fallbackMessage?.());
+        emitStart(envelope, event.turnId, event.message);
         return;
       }
       case 'message.appended': {
         if (
           (event.source === 'normal' || event.source === 'notify') &&
-          event.message.role === 'user'
+          event.message?.role === 'user'
         ) {
           turnMessage = event.message;
+          if (activeTurnId !== undefined || !promptOnlyPending) return;
+          promptOnlyPending = false;
+          const trigger = turnTrigger ?? (event.source === 'notify' ? 'notify' : 'normal');
+          emitPrompt(envelope, event.turnId, trigger, turnMessage);
+          emitStart(envelope, event.turnId, turnMessage);
           return;
         }
         if (event.source !== 'llm' || activeTurnId !== event.turnId || current === undefined) return;
         const entry = event.message as AssistantMessage;
-        current.entry = entry;
         const attributes = entry.attributes;
         current.usage = attributes?.usage ?? current.usage;
         current.providerFinishReason = attributes?.finish?.finishReason ?? current.providerFinishReason;
@@ -207,8 +224,7 @@ export function subscribeLegacyTurnEvents(
         if (activeTurnId === undefined) {
           const trigger = turnTrigger ?? 'continue';
           emitPrompt(envelope, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
-          const message = trigger === 'continue' ? options.fallbackMessage?.() : turnMessage;
-          emitStart(envelope, event.turnId, message);
+          emitStart(envelope, event.turnId, turnMessage);
         }
         if (activeTurnId !== event.turnId) return;
         stepIds.set(event.step, event.stepId);
@@ -266,7 +282,6 @@ export function subscribeLegacyTurnEvents(
             });
             return;
           case 'function':
-            streamToolIds.set(part._streamIndex, part.id);
             options.onEvent({
               type: 'tool.call.delta',
               time: envelope.time,
@@ -278,7 +293,7 @@ export function subscribeLegacyTurnEvents(
             });
             return;
           case 'tool_call_part': {
-            const toolCallId = streamToolIds.get(part.index);
+            const toolCallId = part.toolCallId;
             if (toolCallId === undefined) return;
             options.onEvent({
               type: 'tool.call.delta',
@@ -317,7 +332,6 @@ export function subscribeLegacyTurnEvents(
         return;
       }
       case 'llm.retry': {
-        streamToolIds.clear();
         if (activeTurnId !== event.turnId) return;
         if (current?.uuid !== undefined) {
           options.onEvent({
@@ -358,7 +372,6 @@ export function subscribeLegacyTurnEvents(
         return;
       }
       case 'step.ended': {
-        streamToolIds.clear();
         retryPending = false;
         if (activeTurnId !== event.turnId) return;
         current = undefined;
@@ -377,13 +390,27 @@ export function subscribeLegacyTurnEvents(
         return;
       }
       case 'turn.ended': {
-        turnMessage = undefined;
-        turnTrigger = undefined;
-        streamToolIds.clear();
+        if (promptOnlyPending && pendingTurnId === event.turnId && activeTurnId === undefined) {
+          promptOnlyPending = false;
+          const trigger = turnTrigger ?? 'normal';
+          emitPrompt(envelope, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
+          emitStart(envelope, event.turnId, turnMessage);
+        }
+        if (pendingTurnId === event.turnId && activeTurnId === undefined && isTurnStartingBlocked(event.outcome)) {
+          emitStart(envelope, event.turnId, undefined, turnOrigin, turnPromptId);
+        }
+        if (pendingTurnId === event.turnId) {
+          pendingTurnId = undefined;
+          turnMessage = undefined;
+          turnTrigger = undefined;
+          turnOrigin = undefined;
+          turnPromptId = undefined;
+          promptOnlyPending = false;
+        }
+        if (activeTurnId !== event.turnId) return;
         retryPending = false;
         current = undefined;
         stepIds.clear();
-        if (activeTurnId !== event.turnId) return;
         activeTurnId = undefined;
         const step = lastStep;
         lastStep = undefined;
@@ -477,10 +504,15 @@ function fallbackTurnEnded(
       continuation: event.continuation,
     };
   }
-  const { reason, error } = turnOutcomeResult(outcome);
+  const reason = turnOutcomeReason(outcome);
+  const error = outcome.type === 'failed'
+    ? toKimiErrorPayload(outcome.error ?? new Error('Turn failed'))
+    : isTurnStartingBlocked(outcome)
+      ? toKimiErrorPayload(turnStartingBlockedError(outcome.cause))
+      : undefined;
   const interruptReason = outcome.type === 'aborted'
     ? turnInterruptReason({ type: 'cancelled', steps: 0, reason: outcome.reason })
-    : reason === 'failed'
+    : outcome.type === 'failed'
       ? turnInterruptReason({
           type: 'failed',
           steps: 0,
@@ -497,11 +529,4 @@ function fallbackTurnEnded(
     requestId: event.requestId,
     continuation: event.continuation,
   };
-}
-
-function normalizeStepFinishReason(reason: FinishReason): string {
-  if (reason === 'tool_calls') return 'tool_use';
-  if (reason === 'completed') return 'end_turn';
-  if (reason === 'truncated') return 'max_tokens';
-  return reason;
 }

@@ -1,10 +1,5 @@
-import { parse } from '@moonshot-ai/tree-sitter-bash';
-import type { SyntaxNode } from '@moonshot-ai/tree-sitter-bash';
-import { LifecycleScope } from '#/app/scopes';
-import { registerScopedService, ScopeActivation } from '#/_base/di/scope';
-
-import type { BashParseOptions, BashParseResult, BashSyntaxNode } from './bashParser';
-import { IBashParserService } from './bashParser';
+import { parse, type SyntaxNode } from '@moonshot-ai/tree-sitter-bash';
+import { type BashParseOptions, type BashParseResult, type BashSyntaxNode, IBashParserService } from './bashParser';
 
 interface MutableBashSyntaxNode {
   type: string;
@@ -52,11 +47,3 @@ export class BashParserService implements IBashParserService {
     return { ok: true, hasError: result.hasError, root: snapshot(result.rootNode) };
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IBashParserService,
-  BashParserService,
-  ScopeActivation.OnScopeCreated,
-  'bashParser',
-);

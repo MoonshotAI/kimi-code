@@ -1,5 +1,21 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { Event2 } from '#/app/event/event2';
+import type { PublicSessionLockHolder } from '#/persistence/interface/sessionLock';
+
+export interface SessionAccessChangedPayload {
+  readonly sessionId: string;
+  readonly workspaceId: string;
+  readonly writable: boolean;
+  readonly reason?: 'takeover' | 'released' | 'acquired';
+  readonly holder?: PublicSessionLockHolder;
+}
+
+export class SessionAccessChanged extends Event2<{ readonly payload: SessionAccessChangedPayload }> {
+  static override readonly type = 'event.session.access_changed';
+}
+export interface SessionAccessChanged {
+  readonly payload: SessionAccessChangedPayload;
+}
 
 export interface SessionArchivedPayload {
   readonly sessionId: string;

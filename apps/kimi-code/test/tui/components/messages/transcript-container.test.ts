@@ -1171,7 +1171,7 @@ describe('TranscriptGroupComponent', () => {
     ['FetchURL', { url: 'https://' }, 'Fetch'],
     ['TodoList', { todos: [{ title: '', status: 'in_progress' }] }, 'Update todos'],
     ['CustomTool', { input: '\nvalue' }, 'CustomTool'],
-  ])('titles a finished %s call with its item text', (name, args, expected) => {
+  ])('titles a finished %s call with its item text for %j', (name, args, expected) => {
     const { container } = makeContainer(options({ toolCallDensity: 'compact' }));
     container.addChild(runningTool(name, args));
 
@@ -1790,14 +1790,16 @@ describe('TranscriptRowComponent', () => {
     liveTurn(container);
 
     expect(plain(container.render(80)).split('\n')).toEqual(['', '● Bash npm install']);
+    expect(container.foldedBashHintAt()).toBeUndefined();
+    bash.markForegroundTaskRunning();
     vi.advanceTimersByTime(2_000);
     expect(plain(container.render(80)).split('\n')).toEqual(['', '● Bash npm install · 2s']);
     expect(container.foldedBashHintAt()).toBeDefined();
 
     click(container, 1);
     vi.advanceTimersByTime(FOREGROUND_BASH_HINT_DELAY_MS);
-    expect(plain(bash.render(80))).toContain(DETACH_HINT_TEXT);
-    expect(plain(container.render(80))).not.toContain(DETACH_HINT_TEXT);
+    expect(plain(bash.render(80))).toContain(DETACH_HINT_TEXT.en);
+    expect(plain(container.render(80))).not.toContain(DETACH_HINT_TEXT.en);
     expect(container.foldedBashHintAt()).toBeDefined();
     container.clear();
   });

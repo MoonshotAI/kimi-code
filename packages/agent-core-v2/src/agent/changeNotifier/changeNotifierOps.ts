@@ -2,12 +2,21 @@
 import { z } from 'zod';
 
 import { AgentEvent2 } from '#/app/event/event2';
-import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
+import { ContextAppendMessage, ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
 import { defineState } from '#/state/state';
 
 import type { SubagentModelPoolSnapshot } from './changeNotifier';
 
+const pendingChangeSchema = z.object({
+  id: z.string(),
+  variant: z.enum(['agents_md_change', 'subagents_change', 'workspace_dirs_change']),
+  content: z.string(),
+});
+
+export type PendingChange = z.infer<typeof pendingChangeSchema>;
+
 export interface ChangeNotifierSnapshotState {
+  readonly pendingChanges?: readonly PendingChange[];
   readonly agentsMdHash?: string;
   readonly agentsMdFiles?: Readonly<Record<string, string>>;
   readonly skillsHash?: string;
@@ -24,6 +33,8 @@ const subagentModelPoolSchema = z.object({
 
 const changeNotifierSnapshotSchema = z.object({
   agentId: z.string(),
+  pendingChange: pendingChangeSchema.optional(),
+  cancelChangeId: z.string().optional(),
   agentsMdHash: z.string().nullable(),
   agentsMdFiles: z.record(z.string(), z.string()).nullable().optional(),
   skillsHash: z.string().nullable(),
@@ -42,6 +53,8 @@ export class ChangeNotifierSnapshotEvent extends AgentEvent2<
 }
 export interface ChangeNotifierSnapshotEvent {
   readonly agentId: string;
+  readonly pendingChange?: PendingChange;
+  readonly cancelChangeId?: string;
   readonly agentsMdHash: string | null;
   readonly agentsMdFiles?: Record<string, string> | null;
   readonly skillsHash: string | null;
@@ -65,7 +78,20 @@ export const changeNotifierSnapshotKey = defineState(
     workspacePrimaryByWorkspace: s.workspacePrimaryByWorkspace,
     workspaceAdditionalDirs: s.workspaceAdditionalDirs,
   }))
-  .on(ChangeNotifierSnapshotEvent, (_s, e) => ({
+  .on(ContextAppendMessage, (s, e) => {
+    if (s.pendingChanges === undefined) return;
+    const origin = e.message.origin;
+    if (origin?.kind !== 'injection' || typeof origin.disclosure !== 'string') return;
+    const index = s.pendingChanges.findIndex((change) =>
+      change.id === origin.disclosure && change.variant === origin.variant,
+    );
+    if (index !== -1) s.pendingChanges.splice(index, 1);
+    if (s.pendingChanges.length === 0) delete s.pendingChanges;
+  })
+  .on(ChangeNotifierSnapshotEvent, (s, e) => ({
+    pendingChanges: e.pendingChange !== undefined
+      ? [...(s.pendingChanges ?? []), e.pendingChange]
+      : s.pendingChanges?.filter((change) => change.id !== e.cancelChangeId),
     agentsMdHash: e.agentsMdHash ?? undefined,
     agentsMdFiles: e.agentsMdFiles ?? undefined,
     skillsHash: e.skillsHash ?? undefined,

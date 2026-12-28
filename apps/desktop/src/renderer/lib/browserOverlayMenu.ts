@@ -1,9 +1,9 @@
 import { v4 as randomUUID } from 'uuid';
 import { createBrowserFocusRequest } from './browserFocusRequest';
 import { onScopeDispose, readonly, ref, watch, type Ref } from 'vue';
-import { openDialogCount, registerExternalMenuSurface } from '@moonshot-ai/app-ui';
-import type { AppModel } from '@moonshot-ai/app-core/api';
-import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
+import { openDialogCount, registerExternalMenuSurface } from '../ui';
+import type { AppModel } from '../core/api';
+import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '../core/modelSelectMenu';
 import type {
   BrowserOverlayAction,
   BrowserOverlayAnchor,
@@ -95,6 +95,12 @@ export function toPlainModelMenuPayload(payload: ModelSelectMenuPayload): ModelS
     ...(model.capabilities === undefined ? {} : { capabilities: [...model.capabilities] }),
     ...(model.supportEfforts === undefined ? {} : { supportEfforts: [...model.supportEfforts] }),
     ...(model.defaultEffort === undefined ? {} : { defaultEffort: model.defaultEffort }),
+    ...(model.upgrade === undefined ? {} : {
+      upgrade: {
+        model: model.upgrade.model,
+        ...(model.upgrade.retirementAt === undefined ? {} : { retirementAt: model.upgrade.retirementAt }),
+      },
+    }),
   });
   return {
     models: payload.models.map(copyModel),

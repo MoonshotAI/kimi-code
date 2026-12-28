@@ -1,12 +1,13 @@
 import { app } from 'electron';
 
 import { startCrashReporter } from '../diagnostics/crash-reporter';
-import { initMainLogging, log, logLaunchBanner } from '../diagnostics/log';
+import { initMainLogging, log, logLaunchBanner, onStartupStep } from '../diagnostics/log';
+import { enableMainCompileCache } from './compile-cache';
 import { e2eWindowMode } from './e2e-mode';
 import { registerAppSchemes } from './protocol';
 import { startShellEnvProbe } from '../system/shell-env';
 import { isCanaryVersion, isPreviewVersion } from '../release/release-channel';
-import { bootActivePrPreview, logPrPreviewBootOutcome } from '../release/pr-preview-boot';
+import { bootActivePrPreview, bootExtraPrPreviewWindow, logPrPreviewBootOutcome } from '../release/pr-preview-boot';
 import { consumePendingStableImport } from '../release/stable-settings-import';
 import {
   applyRuntimeEnvironmentOverrides,
@@ -36,14 +37,24 @@ if (isCanaryVersion(app.getVersion())) {
 if (e2eWindowMode() === 'quiet' && process.platform === 'darwin') app.setActivationPolicy('prohibited');
 
 if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-on-uninstall')) {
+  initMainLogging();
   void import('../system/uninstall-power-settings')
     .then(({ restorePowerSettingsForUninstall }) => restorePowerSettingsForUninstall())
-    .catch(() => app.exit(1));
+    .catch((error: unknown) => {
+      log.error('[uninstall] unexpected failure while restoring lid-close power settings', error);
+      app.exit(1);
+    });
 } else {
   captureOriginalRuntimeEnvironment();
-  if (!bootActivePrPreview()) {
+  if (!bootExtraPrPreviewWindow() && !bootActivePrPreview()) {
     applyRuntimeEnvironmentOverrides();
     initMainLogging();
+    enableMainCompileCache({
+      userDataDir: app.getPath('userData'),
+      version: app.getVersion(),
+      packaged: app.isPackaged,
+      log,
+    })?.flushSoonAfter(onStartupStep);
     logRuntimeEnvironmentBootIssue(log);
     logLaunchBanner();
     logPrPreviewBootOutcome(log);

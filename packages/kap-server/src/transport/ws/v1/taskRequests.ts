@@ -9,8 +9,8 @@ import {
   type IDisposable,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/handler';
-import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
+import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/handler';
+import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import { userCancellationReason } from '@moonshot-ai/agent-core-v2/_base/utils/abort';
 
 import { ErrorCode } from '../../../protocol/error-codes';

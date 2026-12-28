@@ -10,7 +10,7 @@
 |---|---|---|
 | TUI 交互用户 | `kimi` 默认入口 | `apps/kimi-code/src/tui/` |
 | print 模式用户 | `kimi -p`，含解析 `--output-format stream-json` 输出的脚本。脚本解析者算二等人群，但输出格式变化必须写进 changeset（#3146） | `apps/kimi-code/src/cli/options.ts` |
-| desktop 与 web 用户 | 桌面端与 Web 端共用 `apps/desktop/src/renderer`。改动 kap-server 的 `/api/v1` REST 或 `/api/v1/ws` 时，核对本仓 `packages/app-core/src/api/daemon` 的调用及受影响的界面 | `packages/kap-server/src/routes/`、`packages/kap-server/src/transport/ws/`、`packages/kap-server/docs/kap.md` |
+| desktop 与 web 用户 | 桌面端与 Web 端共用 `apps/desktop/src/renderer`。改动 kap-server 的 `/api/v1` REST 或 `/api/v1/ws` 时，核对本仓 `apps/desktop/src/renderer/core/api/daemon` 的调用及受影响的界面 | `packages/kap-server/src/routes/`、`packages/kap-server/src/transport/ws/`、`packages/kap-server/docs/kap.md` |
 | 通过 KAP 操控的外部 AI Agent 与轻量机器人/自定义界面 | 通过纯 HTTP（`kimi web --json` 或 `server.token` + `:wait` / `/interactions` / `/turns` / `/prompts` / `/steer`）或 `/api/v1/ws` 驱动会话；仅核心会话与对话流接口保持向后兼容并通过 `meta.capabilities` 探测增量能力，宿主管理接口不在此列 | `packages/kap-server/AGENTS.md`、`packages/kap-server/docs/kap.md`、`skills/use-kimi-code/SKILL.md`、`docs/{en,zh}/customization/other-agents.md` |
 | VS Code 扩展用户 | 走 SDK 事件适配层，webview 有自己的渲染契约（#3250：v2 不再发 `display` 字段导致卡片空白） | `apps/vscode/` |
 | ACP 客户端用户 | Zed 等，`kimi acp`。stdio MCP 是 ACP 的默认传输，客户端会无条件发（#3167）；能力矩阵是公开承诺（#3081） | `packages/acp-server/`、`docs/en/reference/kimi-acp.md` |
@@ -112,7 +112,7 @@ prompt 文本改动影响全体用户，且没有测试能证明"无影响"。�
 | `packages/agent-core-v2/src/app/git/`、`apps/kimi-code/src/utils/git/` | 后台 git 的调用方式、config 覆盖、超时 | 对照"git 仓库形态"人群逐行核：前置探针失败是否让整个后台 git 静默不可用；覆盖的 config 键是否有 `required`、`gpgSign`、`hooksPath` 这类会把"禁用"变成"失败"的键；Windows 用例是否全部 skip |
 | `packages/migration-legacy/`、任何读写 `~/.kimi-code/` 布局的代码 | 数据年代 | 老数据是否仍可读、可迁移 |
 | 任何环境变量读取点的新增、删除或语义变化，不限写法（`process.env.X`、`process.env['X']`、动态键、helper）也不限 `KIMI_` 前缀 | 环境变量 | 对照 `docs/en/configuration/env-vars.md` 的全部条目；TUI、print 模式、kap-server 三个入口是否一致 |
-| `packages/agent-core-v2/src/app/scopes.ts`、`packages/agent-core-v2/src/features/featureAssemblyService.ts`、config ready 相关 | 启动顺序与生命周期 | 谁依赖原来的顺序；#3471 在合入 34 分钟后被 #3486 整体 revert |
+| `packages/agent-core-v2/src/app/scopes.ts`、`packages/agent-core-v2/src/app/composition/`、config ready 相关 | 启动顺序与生命周期 | 谁依赖原来的顺序；#3471 在合入 34 分钟后被 #3486 整体 revert |
 | `docs/en/**`、`docs/zh/**` 的 reference、configuration、customization 页 | 公开承诺 | 改了行为没改文档，或改了文档没改行为，都要指出 |
 | 测试里把旧断言改成新行为 | 行为变化的直接证据 | 逐条对应到行为变化清单 |
 

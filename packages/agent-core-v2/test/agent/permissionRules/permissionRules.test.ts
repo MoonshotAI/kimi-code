@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IConfigService } from '#/app/config/config';
 import { IAgentPermissionRulesService, type ConfiguredPermissionRule, type PermissionApprovalResultRecord, type PermissionRule } from '#/agent/permissionRules/permissionRules';
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import { AgentPermissionRulesService } from '#/agent/permissionRules/permissionRulesService';
 import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
@@ -17,7 +19,6 @@ import {
 } from '#/agent/permissionRules/permissionConfig';
 import { permissionRulesKey } from '#/agent/permissionRules/permissionRulesOps';
 import { UserConfiguredDenyPermissionPolicyService } from '#/agent/permissionPolicy/policies/user-configured-deny';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -125,12 +126,13 @@ beforeEach(() => {
   disposables = new DisposableStore();
   ix = disposables.add(new TestInstantiationService());
   ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-  ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+  registerAppendLogStore(ix);
   config = new InMemoryConfigStub();
   project = stubProjectRules();
   ix.stub(IConfigService, config.asService());
   ix.stub(IProjectPermissionRulesService, project.service);
   ix.stub(ILogService, stubLog());
+  ix.set(IManagedPolicyService, stubManagedPolicyService());
   ix.set(IAgentPermissionRulesService, new SyncDescriptor(AgentPermissionRulesService));
   log = ix.get(IAppendLogStore);
   registerTestAgentWire(ix, testWireScope(SCOPE, KEY), { log });
@@ -403,7 +405,7 @@ describe('AgentPermissionRulesService (wire-backed)', () => {
 
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     const log2 = ix2.get(IAppendLogStore);
     registerTestAgentWire(ix2, testWireScope(SCOPE, 'permission-rules-replay'), {
       log: log2,

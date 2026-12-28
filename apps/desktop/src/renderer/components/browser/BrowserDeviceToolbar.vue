@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Input } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Input } from '../../ui';
 import {
   asBrowserDeviceModeRequest,
   BROWSER_DEVICE_DIMENSION_MAX,

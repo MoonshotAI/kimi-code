@@ -20,10 +20,12 @@ import {
   type ToolFolding,
   type TranscriptPresentationOptions,
 } from '#/tui/config';
+import { t } from '#/tui/i18n';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import { MCP_AUTHENTICATE_TOOL_SUFFIX } from '#/tui/constant/mcp';
 import { FOREGROUND_BASH_HINT_DELAY_MS } from '#/tui/constant/rendering';
 import { STREAMING_ARGS_PREVIEW_MAX_CHARS, UNNAMED_TOOL_CALL_NAME } from '#/tui/constant/streaming';
+import { isDetachableForegroundToolCall } from '#/tui/utils/foreground-task';
 import { decodeMcpToolName } from '#/tui/utils/mcp-tool-name';
 import { isToolCallId, type ToolCallId } from '#/tui/utils/turn-timeline';
 import { isReadonlyBash } from '#/utils/readonly-bash';
@@ -63,11 +65,19 @@ export type FoldTraits =
   | { readonly kind: 'command'; readonly argsComplete: boolean; readonly readonly: boolean }
   | { readonly kind: 'unnamed' };
 
+export interface SubjectRange {
+  readonly start: number;
+  readonly end: number;
+}
+
 export interface ItemLabel {
   readonly verb: string;
   readonly rowVerb: string;
   readonly subject?: string;
+  readonly target?: SubjectRange;
 }
+
+const NO_TARGET: SubjectRange = { start: 0, end: 0 };
 
 export type ItemStat =
   | { readonly kind: 'diff'; readonly added: number; readonly removed: number }
@@ -193,35 +203,23 @@ export function foregroundBashHintAt(
     const toolCall = child.toolCallView;
     if (
       toolCall.name !== 'Bash' ||
-      toolCall.args['run_in_background'] === true ||
-      toolCall.truncated === true ||
+      !isDetachableForegroundToolCall(toolCall) ||
       child.toolResultView !== undefined ||
       !isFolded(child)
     ) {
       continue;
     }
-    const hintAt = child.startedAtMs + FOREGROUND_BASH_HINT_DELAY_MS;
+    const startedAtMs = child.foregroundTaskStartedAtMs;
+    if (startedAtMs === undefined) continue;
+    const hintAt = startedAtMs + FOREGROUND_BASH_HINT_DELAY_MS;
     earliest = earliest === undefined ? hintAt : Math.min(earliest, hintAt);
   }
   return earliest;
 }
 
 export function transcriptProjectionVersion(component: Component): number {
-  if (
-    component instanceof ThinkingComponent ||
-    component instanceof ToolCallComponent ||
-    component instanceof AssistantMessageComponent
-  ) {
-    return component.transcriptProjectionVersion;
-  }
-  if (
-    component instanceof ReadGroupComponent ||
-    component instanceof AgentGroupComponent ||
-    component instanceof AgentSwarmProgressComponent
-  ) {
-    return component.transcriptProjectionVersion;
-  }
-  return 0;
+  const version = (component as { readonly transcriptProjectionVersion?: unknown }).transcriptProjectionVersion;
+  return typeof version === 'number' ? version : 0;
 }
 
 function transparent(component: Component, sourceIndex: number): TransparentTranscriptItem {
@@ -331,9 +329,12 @@ export class TranscriptItemInspector {
       current: elapsed === undefined,
       event: { kind: 'thought', durationMs },
       label: {
-        verb: 'Thought',
-        rowVerb: 'Thought',
-        subject: durationMs === undefined ? undefined : `for ${formatDuration(durationMs)}`,
+        verb: t({ en: 'Thought', zh: '已思考' }),
+        rowVerb: t({ en: 'Thought', zh: '已思考' }),
+        subject:
+          durationMs === undefined
+            ? undefined
+            : t({ en: `for ${formatDuration(durationMs)}`, zh: formatDuration(durationMs) }),
       },
       status: elapsed === undefined ? { kind: 'running' } : { kind: 'done' },
     };
@@ -383,7 +384,11 @@ export class TranscriptItemInspector {
       fold: { kind: 'explore' },
       current: running !== undefined,
       event: { kind: 'read', path, outcome },
-      label: { verb: 'Read', rowVerb: 'Read', subject: nonEmpty(path) },
+      label: {
+        verb: t({ en: 'Read', zh: '读取' }),
+        rowVerb: t({ en: 'Read', zh: '读取' }),
+        subject: nonEmpty(path),
+      },
       status: running === undefined ? finishedStatus(outcome, undefined) : { kind: 'running' },
     }];
   }
@@ -513,36 +518,64 @@ function toolLabel(component: ToolCallComponent): ItemLabel {
   const { name, args } = component.toolCallView;
   const path = nonEmpty(component.getReadSnapshot().filePath);
   const argument = (key: string): string | undefined => nonEmpty(args[key]);
-  const label = (verb: string, subject?: string): ItemLabel => ({ verb, rowVerb: verb, subject });
+  const label = (verb: string, subject?: string, target?: SubjectRange): ItemLabel => ({
+    verb,
+    rowVerb: verb,
+    subject,
+    target,
+  });
+  const framed = (verb: string, before: string, value: string, after = ''): ItemLabel =>
+    label(verb, `${before}${value}${after}`, { start: before.length, end: before.length + value.length });
   const taskId = argument('task_id');
   switch (name) {
-    case 'Read': return label('Read', path);
-    case 'ReadMediaFile': return label('View', path);
+    case 'Read':
+      return label(t({ en: 'Read', zh: '读取' }), path);
+    case 'ReadMediaFile':
+      return label(t({ en: 'View', zh: '查看' }), path);
     case 'Grep': {
+      const verb = t({ en: 'Search', zh: '搜索' });
       const pattern = argument('pattern');
-      if (pattern === undefined) return label('Search');
-      return label('Search', `"${pattern}"${path === undefined ? '' : ` in ${path}`}`);
+      if (pattern === undefined) return label(verb);
+      const scope = path === undefined ? '' : t({ en: ` in ${path}`, zh: `，范围 ${path}` });
+      return framed(verb, '"', pattern, `"${scope}`);
     }
-    case 'Glob': return label('Find', argument('pattern'));
+    case 'Glob': return label(t({ en: 'Find', zh: '查找' }), argument('pattern'));
     case 'Bash': return { verb: '$', rowVerb: 'Bash', subject: argument('command') };
-    case 'Edit': return label('Edit', path);
-    case 'Write': return label('Write', path);
+    case 'Edit': return label(t({ en: 'Edit', zh: '编辑' }), path);
+    case 'Write': return label(t({ en: 'Write', zh: '写入' }), path);
     case 'TodoList': {
+      const verb = t({ en: 'Update todos', zh: '更新待办' });
       const title = activeTodoTitle(args['todos']);
-      return label('Update todos', title === undefined ? undefined : `· ${title}`);
+      return title === undefined ? label(verb) : framed(verb, '· ', title);
     }
-    case 'Skill': return label('Load skill', argument('skill'));
+    case 'Skill':
+      return label(t({ en: 'Load skill', zh: '加载技能' }), argument('skill'));
     case 'WebSearch': {
+      const verb = t({ en: 'Search web', zh: '联网搜索' });
       const query = argument('query');
-      return label('Search web', query === undefined ? undefined : `"${query}"`);
+      return query === undefined ? label(verb) : framed(verb, '"', query, '"');
     }
-    case 'FetchURL': return label('Fetch', nonEmpty(argument('url')?.replace(/^[a-z][a-z\d+.-]*:\/\//i, '')));
-    case 'WaitFor': return label('Wait for', taskId ?? 'any task');
-    case 'TaskOutput': return label('Read output', taskId === undefined ? undefined : `of ${taskId}`);
-    case 'TaskList': return label('List tasks');
+    case 'FetchURL': {
+      const url = nonEmpty(argument('url')?.replace(/^[a-z][a-z\d+.-]*:\/\//i, ''));
+      return label(t({ en: 'Fetch', zh: '抓取' }), url);
+    }
+    case 'WaitFor': {
+      const verb = t({ en: 'Wait for', zh: '等待' });
+      return taskId === undefined
+        ? label(verb, t({ en: 'any task', zh: '任一任务' }), NO_TARGET)
+        : label(verb, taskId);
+    }
+    case 'TaskOutput': {
+      const verb = t({ en: 'Read output', zh: '读取输出' });
+      return taskId === undefined
+        ? label(verb)
+        : framed(verb, t({ en: 'of ', zh: '· 任务 ' }), taskId);
+    }
+    case 'TaskList':
+      return label(t({ en: 'List tasks', zh: '列出任务' }));
     default: {
       const decoded = decodeMcpToolName(name);
-      if (decoded !== null) return label(`${decoded.serverName}:`, decoded.toolName);
+      if (decoded !== null) return label(`${decoded.serverName}:`, decoded.toolName, NO_TARGET);
       return label(name, nonEmpty(extractKeyArgumentDetail(name, args)?.text));
     }
   }

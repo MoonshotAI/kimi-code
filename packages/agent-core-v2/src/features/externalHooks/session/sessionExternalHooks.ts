@@ -5,6 +5,7 @@ export interface ISessionExternalHooksService {
 
   takeSessionStartContext(): string | undefined;
   whenSessionStartSettled?(): Promise<void>;
+  notifyCwdChanged?(nextCwd: string): void;
 }
 
 export const ISessionExternalHooksService: ServiceIdentifier<ISessionExternalHooksService> =

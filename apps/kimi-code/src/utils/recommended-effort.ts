@@ -1,4 +1,4 @@
-import { isManagedKimiCodeBaseUrl } from '@moonshot-ai/kimi-code-oauth';
+import { isManagedKimiCodeBaseUrl } from '@moonshot-ai/kimi-code-account';
 import type { KimiConfig, KimiConfigPatch, ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 import type { TelemetryProperties } from '@moonshot-ai/kimi-telemetry';
 

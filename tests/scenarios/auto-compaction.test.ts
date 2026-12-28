@@ -2,13 +2,17 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { read, reply, say } from '@moonshot-ai/testkit/model';
-import { expect, test as base } from 'vitest';
+import { describe, expect, test as base } from 'vitest';
 
-import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
+import { scenarioFixtures, type ScenarioFixtures, type ScenarioOptions } from './support/scenario';
+
+const MODEL_CONFIG = {
+  models: { testkit: { provider: 'testkit', model: 'testkit-model', maxContextSize: 40_000 } },
+} as const;
 
 const test = base.extend<ScenarioFixtures>(scenarioFixtures({
   config: {
-    models: { testkit: { provider: 'testkit', model: 'testkit-model', maxContextSize: 40_000 } },
+    ...MODEL_CONFIG,
     loopControl: { compaction_trigger_ratio: 0.7 },
   },
 }));
@@ -16,7 +20,7 @@ const test = base.extend<ScenarioFixtures>(scenarioFixtures({
 const logLines = (count: number): string =>
   Array.from({ length: count }, (_, index) => `line ${index} ${'x'.repeat(30)}`).join('\n');
 
-test('applies an automatic compaction that starts below the block ratio before the next step', async ({ kap, model }) => {
+async function expectCompactionBelowBlockRatio({ kap, model }: Pick<ScenarioFixtures, 'kap' | 'model'>) {
   await writeFile(join(kap.home.workspace, 'a.log'), logLines(850));
   await writeFile(join(kap.home.workspace, 'b.log'), logLines(500));
   await writeFile(join(kap.home.workspace, 'c.log'), logLines(10));
@@ -45,4 +49,33 @@ test('applies an automatic compaction that starts below the block ratio before t
   const texts = afterCompaction[0]!.view.messages.map((message) => message.text);
   expect(texts).toEqual(expect.arrayContaining([expect.stringContaining('Summary: all three logs were read.')]));
   expect(texts.some((text) => text.includes('line 849'))).toBe(false);
+}
+
+test('applies an automatic compaction that starts below the block ratio before the next step', async ({ kap, model }) => {
+  await expectCompactionBelowBlockRatio({ kap, model });
+});
+
+const ENV_CASES: readonly { name: string; options: ScenarioOptions }[] = [
+  {
+    name: 'with KIMI_LOOP_COMPACTION_TRIGGER_RATIO=0.7 overriding config 0.9',
+    options: {
+      config: { ...MODEL_CONFIG, loopControl: { compaction_trigger_ratio: 0.9 } },
+      env: { KIMI_LOOP_COMPACTION_TRIGGER_RATIO: '0.7' },
+    },
+  },
+  {
+    name: 'with out-of-range KIMI_LOOP_COMPACTION_TRIGGER_RATIO=1 falling back to config 0.7',
+    options: {
+      config: { ...MODEL_CONFIG, loopControl: { compaction_trigger_ratio: 0.7 } },
+      env: { KIMI_LOOP_COMPACTION_TRIGGER_RATIO: '1' },
+    },
+  },
+];
+
+describe.each(ENV_CASES)('$name', ({ options }) => {
+  const envTest = base.extend<ScenarioFixtures>(scenarioFixtures(options));
+
+  envTest('compacts at the effective trigger ratio', async ({ kap, model }) => {
+    await expectCompactionBelowBlockRatio({ kap, model });
+  });
 });

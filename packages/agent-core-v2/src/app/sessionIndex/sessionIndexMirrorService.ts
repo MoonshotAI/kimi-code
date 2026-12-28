@@ -1,6 +1,4 @@
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -196,11 +194,3 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISessionIndexMirror,
-  SessionIndexMirror,
-  ScopeActivation.OnScopeCreated,
-  'sessionIndex',
-);

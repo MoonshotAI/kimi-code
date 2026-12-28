@@ -12,6 +12,7 @@ import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
 import {
   type ProviderConfig,
+  type ProviderRegistriesSection,
   type ProvidersSection,
 } from '#/features/providerCatalog/catalog/provider/provider';
 import {
@@ -67,6 +68,9 @@ function createHost(
     [IHostRequestHeaders, hostHeadersPort(hostHeaders)],
   ]);
   const providers = host.app.accessor.get(IProviderCatalogService);
+  providers.loadProviderRegistries(
+    (sections['providerRegistries'] ?? {}) as ProviderRegistriesSection,
+  );
   providers.loadProviderConfigs(
     (sections['providers'] ?? {}) as ProvidersSection,
     sections['defaultProvider'] as string | undefined,
@@ -162,10 +166,6 @@ describe('Model assembly (pure data)', () => {
       },
       models: { gpt: { provider: 'openai', model: 'gpt-5', maxContextSize: 128000 } },
     };
-    const OFFICIAL = {
-      providers: { kimi: { type: 'kimi', apiKey: 'sk', baseUrl: 'https://api.example.test/v1' } },
-      models: { k2: { provider: 'kimi', model: 'kimi-k2', maxContextSize: 200000 } },
-    };
 
     it('rewrites the User-Agent product token for third-party vendors', () => {
       const { host, catalog } = createHost(THIRD_PARTY, stubModelOAuthTokens(), {
@@ -191,13 +191,65 @@ describe('Model assembly (pure data)', () => {
       }
     });
 
-    it('leaves full-header vendor requests byte-for-byte unchanged', () => {
-      const { host, catalog } = createHost(OFFICIAL, stubModelOAuthTokens(), {
-        headers: HOST_HEADERS,
-        identitySlug: 'acme-dev',
+    it.each([
+      undefined,
+      'https://api.moonshot.ai/v1',
+      'https://api.moonshot.cn/v1',
+      'https://api.kimi.com/coding/v1',
+      'https://API.KIMI.AI:443/coding/v1/',
+    ])('keeps the full host headers for the official Kimi endpoint %s', (baseUrl) => {
+      const { host, catalog } = createHost(
+        { ...kimiSections, providers: { kimi: { type: 'kimi', apiKey: 'sk', baseUrl } } },
+        stubModelOAuthTokens(),
+        { headers: HOST_HEADERS, identitySlug: 'acme-dev' },
+      );
+      try {
+        expect(catalog.get('k1').endpoint.headers).toEqual(HOST_HEADERS);
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it.each([
+      ['kimi', 'https://api.example.test/v1'],
+      ['kimi', 'https://api.moonshot.ai.example.test/v1'],
+      ['kimi', 'http://api.moonshot.cn/v1'],
+      ['kimi', 'https://api.kimi.com:8443/coding/v1'],
+      ['openai', 'https://api.moonshot.ai/v1'],
+    ])('keeps configured headers but omits device identity for %s at %s', (type, baseUrl) => {
+      vi.stubEnv('KIMI_CODE_CUSTOM_HEADERS', 'X-Team: editor');
+      const { host, catalog } = createHost(
+        {
+          ...kimiSections,
+          providers: {
+            kimi: { type, apiKey: 'sk', baseUrl, customHeaders: { 'X-Project': 'demo' } },
+          },
+        },
+        stubModelOAuthTokens(),
+        { headers: HOST_HEADERS, identitySlug: 'acme-dev' },
+      );
+      try {
+        expect(catalog.get('k1').endpoint.headers).toEqual({
+          'User-Agent': 'acme-dev/1.0',
+          'X-Team': 'editor',
+          'X-Project': 'demo',
+        });
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it('uses the model address when it overrides the official Kimi provider address', () => {
+      const { host, catalog } = createHost({
+        ...kimiSections,
+        models: {
+          k1: { provider: 'kimi', model: 'kimi-k2', maxContextSize: 262144, baseUrl: 'https://gateway.example.test/v1' },
+        },
       });
       try {
-        expect(catalog.get('k2').endpoint.headers).toEqual(HOST_HEADERS);
+        const { endpoint } = catalog.get('k1');
+        expect(endpoint.baseUrl).toBe('https://gateway.example.test/v1');
+        expect(endpoint.headers).toEqual({ 'User-Agent': 'kimi-test/1.0' });
       } finally {
         host.dispose();
       }
@@ -306,6 +358,7 @@ describe('Model assembly (pure data)', () => {
     try {
       const kimi = catalog.get('k1');
       expect(kimi.endpoint.baseUrl).toBe('https://kimi-env.example.test/v1');
+      expect(kimi.endpoint.headers).toEqual({ 'User-Agent': 'kimi-test/1.0' });
       return expect(await kimi.endpoint.credentials?.resolve()).toEqual({ apiKey: 'env-token' });
     } finally {
       host.dispose();
@@ -539,6 +592,100 @@ describe('Model assembly (pure data)', () => {
     } finally {
       host.dispose();
     }
+  });
+
+  describe('for providers that belong to a provider registry', () => {
+    const registrySections = (registry: Record<string, unknown>): Record<string, unknown> => ({
+      providerRegistries: { corp: { url: 'https://corp.example.test/api.json', ...registry } },
+      providers: {
+        'corp-openai': { type: 'openai', baseUrl: 'https://corp.example.test/v1', registry: 'corp' },
+        'corp-claude': { type: 'anthropic', baseUrl: 'https://corp.example.test/anthropic', registry: 'corp' },
+      },
+      models: {
+        'corp-openai/gpt': { provider: 'corp-openai', model: 'gpt', maxContextSize: 1000 },
+        'corp-claude/claude': { provider: 'corp-claude', model: 'claude', maxContextSize: 1000 },
+      },
+    });
+
+    it('resolves every provider of the registry with the registry key', async () => {
+      const { host, catalog } = createHost(registrySections({ apiKey: 'sk-reg' }));
+      try {
+        expect(await catalog.get('corp-openai/gpt').endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-reg' });
+        expect(await catalog.get('corp-claude/claude').endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-reg' });
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it('resolves the registry api_key_env on every request', async () => {
+      vi.stubEnv('KIMI_TEST_CORP_KEY', 'sk-env');
+      const { host, catalog } = createHost(registrySections({ apiKeyEnv: 'KIMI_TEST_CORP_KEY' }));
+      try {
+        expect(await catalog.get('corp-openai/gpt').endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-env' });
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it('rebuilds cached models with the rotated key when the registry changes', async () => {
+      const { host, catalog } = createHost(registrySections({ apiKey: 'sk-old' }));
+      try {
+        const before = catalog.get('corp-openai/gpt');
+        expect(await before.endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-old' });
+
+        catalog.loadProviderRegistries({ corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-new' } });
+
+        const after = catalog.get('corp-openai/gpt');
+        expect(after).not.toBe(before);
+        expect(await after.endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-new' });
+        expect(await catalog.get('corp-claude/claude').endpoint.credentials?.resolve()).toEqual({
+          apiKey: 'sk-new',
+        });
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it('keeps cached models of providers outside the changed registry', () => {
+      const sections = registrySections({ apiKey: 'sk-old' });
+      (sections['providers'] as Record<string, unknown>)['acme'] = {
+        type: 'openai',
+        apiKey: 'sk-acme',
+        baseUrl: 'https://acme.example.test/v1',
+      };
+      (sections['models'] as Record<string, unknown>)['acme/m'] = { provider: 'acme', model: 'm', maxContextSize: 1000 };
+      const { host, catalog } = createHost(sections);
+      try {
+        const acme = catalog.get('acme/m');
+        catalog.loadProviderRegistries({ corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-new' } });
+        expect(catalog.get('acme/m')).toBe(acme);
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it('uses the registry key over a stale key copy on the provider', async () => {
+      const sections = registrySections({ apiKey: 'sk-reg' });
+      (sections['providers'] as Record<string, Record<string, unknown>>)['corp-openai']!['apiKey'] = 'sk-stale-copy';
+      const { host, catalog } = createHost(sections);
+      try {
+        expect(await catalog.get('corp-openai/gpt').endpoint.credentials?.resolve()).toEqual({ apiKey: 'sk-reg' });
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it('reports has_api_key from the registry', async () => {
+      const withKey = createHost(registrySections({ apiKey: 'sk-reg' }));
+      const withoutKey = createHost(registrySections({}));
+      try {
+        expect((await withKey.catalog.getProvider('corp-openai')).has_api_key).toBe(true);
+        expect((await withoutKey.catalog.getProvider('corp-openai')).has_api_key).toBe(false);
+      } finally {
+        withKey.host.dispose();
+        withoutKey.host.dispose();
+      }
+    });
   });
 });
 
@@ -1059,6 +1206,27 @@ describe('ProviderCatalogService enumeration', () => {
         support_efforts: ['low', 'high', 'max'],
         default_effort: 'max',
       });
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('drops a default effort the overridden effort list no longer offers and caps the input limit at the context size', async () => {
+    const sections = structuredClone(catalogSections);
+    (sections['models'] as Record<string, ModelRecord>)['k2'] = {
+      ...(catalogSections['models'] as Record<string, ModelRecord>)['k2'],
+      supportEfforts: ['low', 'high'],
+      defaultEffort: 'high',
+      maxContextSize: 1000,
+      overrides: { supportEfforts: ['low', 'max'], maxInputSize: 5000 },
+    };
+    const { host, catalog } = createHost(sections);
+    try {
+      const [k2] = await catalog.listModels();
+      expect(k2?.support_efforts).toEqual(['low', 'max']);
+      expect(k2?.default_effort).not.toBe('high');
+      const { spec } = catalog.get('k2');
+      expect([spec.maxInputSize, spec.maxContextSize]).toEqual([1000, 1000]);
     } finally {
       host.dispose();
     }

@@ -101,7 +101,12 @@ export function asBrowserVisibilityRequest(value: unknown): Static<typeof Browse
   return browserValidators.visibility.Parse(value);
 }
 
-export const BrowserOcclusionRequestSchema = Type.Object({ browserId: BrowserIdSchema, occluded: Type.Boolean() });
+export const BrowserOcclusionRequestSchema = Type.Object({
+  browserId: BrowserIdSchema,
+  occluded: Type.Boolean(),
+  preserveFocus: Type.Optional(Type.Boolean()),
+});
+export type BrowserSetOccluded = (browserId: BrowserId, occluded: boolean, preserveFocus?: boolean) => Promise<void>;
 export function asBrowserOcclusionRequest(value: unknown): Static<typeof BrowserOcclusionRequestSchema> | null {
   return browserValidators.occlusion.Parse(value);
 }

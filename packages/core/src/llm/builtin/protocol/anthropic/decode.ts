@@ -12,6 +12,7 @@ import {
   toLlmStreamErrorMessage,
   isUnreachableConnection,
   toLlmTransportErrorMessage,
+  toLlmUnparsedStatusErrorMessage,
 } from '#/llm/protocol/rules/status';
 import {
   type LlmRemoteErrorMessage,
@@ -201,7 +202,7 @@ export function createDecoder(sink: DecodeSink): Decoder<RawChunk> {
         return;
       }
       if (block.type === 'redacted_thinking' && typeof block.data === 'string' && block.data) {
-        sink.onDelta({ type: 'think', think: '', encrypted: block.data });
+        sink.onDelta({ type: 'think', think: '', encrypted: block.data, redacted: true });
         return;
       }
       if (block.type === 'text' && typeof block.text === 'string' && block.text) {
@@ -241,6 +242,8 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return { kind: 'connection', message: error.message, retryable: !isUnreachableConnection(error) };
   }
   if (error instanceof RawAnthropicSDKAPIError) {
+    const unparsed = source === 'stream' ? undefined : toLlmUnparsedStatusErrorMessage(error);
+    if (unparsed !== undefined) return unparsed;
     const body = error.error as
       | { error?: { type?: unknown; message?: unknown; code?: unknown } }
       | undefined;

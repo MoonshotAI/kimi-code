@@ -3,6 +3,13 @@ import { z } from 'zod';
 import { jsonSchema, openApiDocumentJsonSchema } from './schema';
 import { validateBody, validateParams, validateQuery } from './validate';
 
+const documentSchemaSource = Symbol('documentSchemaSource');
+
+export function documentRouteSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const source = (schema as { [documentSchemaSource]?: () => Record<string, unknown> })[documentSchemaSource];
+  return source === undefined ? schema : source();
+}
+
 function toFastifyPath(openApiPath: string): string {
   return openApiPath.replaceAll(/\{([^}]+)\}/g, ':$1');
 }
@@ -105,6 +112,7 @@ export interface DefineRouteOptions<
   operationId?: string;
   consumes?: string[];
   hide?: boolean;
+  deprecated?: boolean;
 }
 
 export interface RouteDefinition<
@@ -131,7 +139,7 @@ export interface RouteDefinition<
 
 type RouteMethod<Req> = (
   path: string,
-  options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
+  options: { preHandler: unknown[]; schema?: Record<string, unknown>; bodyLimit?: number } | undefined,
   handler: (req: Req, reply: { send(payload: unknown): unknown }) => Promise<void> | void,
 ) => unknown;
 
@@ -143,12 +151,38 @@ export interface PostRouteHost {
   post: RouteMethod<{ id: string; body: unknown; params: unknown; headers: Record<string, unknown> }>;
 }
 
+export interface PutRouteHost {
+  put: RouteMethod<{ id: string; body: unknown; params: unknown; headers: Record<string, unknown> }>;
+}
+
 export interface PatchRouteHost {
   patch: RouteMethod<{ id: string; body: unknown; params: unknown }>;
 }
 
 export interface DeleteRouteHost {
   delete: RouteMethod<{ id: string; params: unknown }>;
+}
+
+function generateDocumentSchema(
+  options: DefineRouteOptions<
+    z.ZodType | undefined,
+    z.ZodType | undefined,
+    z.ZodType | undefined,
+    z.ZodType | undefined
+  >,
+  schema: Record<string, unknown>,
+): Record<string, unknown> {
+  const document = { ...schema };
+  if (options.body) document['body'] = jsonSchema(options.body);
+  if (options.params) document['params'] = jsonSchema(options.params);
+  if (options.querystring) document['querystring'] = jsonSchema(options.querystring);
+  if ((options.success || options.errors) && options.rawResponse?.[200] === undefined) {
+    document['response'] = {
+      ...(schema['response'] as Record<string, unknown> | undefined),
+      '200': buildUnifiedResponseSchema(options.success?.data ?? z.null(), options.errors ?? {}),
+    };
+  }
+  return document;
 }
 
 export function defineRoute<
@@ -166,7 +200,7 @@ export function defineRoute<
     preHandler.push(validateParams(options.params, options.rawErrorStatus === true));
   }
   if (options.body) {
-    preHandler.push(validateBody(options.body));
+    preHandler.push(validateBody(options.body, options.rawErrorStatus === true));
   }
   if (options.querystring) {
     preHandler.push(validateQuery(options.querystring, options.rawErrorStatus === true));
@@ -175,13 +209,13 @@ export function defineRoute<
   const schema: Record<string, unknown> = {};
 
   if (options.body) {
-    schema['body'] = jsonSchema(options.body);
+    schema['body'] = {};
   }
   if (options.params) {
-    schema['params'] = jsonSchema(options.params);
+    schema['params'] = {};
   }
   if (options.querystring) {
-    schema['querystring'] = jsonSchema(options.querystring);
+    schema['querystring'] = {};
   }
 
   const hasResponse =
@@ -193,10 +227,7 @@ export function defineRoute<
     const responses: Record<string, unknown> = {};
 
     if (options.success || options.errors) {
-      responses['200'] = buildUnifiedResponseSchema(
-        options.success?.data ?? z.null(),
-        options.errors ?? {},
-      );
+      responses['200'] = {};
     }
 
     if (options.rawResponse) {
@@ -226,6 +257,11 @@ export function defineRoute<
   if (options.hide === true) {
     schema['hide'] = true;
   }
+  if (options.deprecated === true) {
+    schema['deprecated'] = true;
+  }
+
+  Object.assign(schema, { [documentSchemaSource]: () => generateDocumentSchema(options, schema) });
 
   return {
     method: options.method,

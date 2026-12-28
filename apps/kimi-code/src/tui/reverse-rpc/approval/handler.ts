@@ -3,9 +3,19 @@ import type { ApprovalHandler, ApprovalRequest, ApprovalResponse } from '@moonsh
 import { adaptApprovalRequest } from './adapter';
 import { MAIN_AGENT_ID } from '#/tui/constant/kimi-tui';
 import type { ProgramStatusInteractionTracker } from '#/tui/controllers/program-status';
+import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import { isToolCallId, type TurnTimeline } from '#/tui/utils/turn-timeline';
 
 import type { ApprovalController } from './controller';
+
+function subagentName(agentId: string, describe: ((agentId: string) => string | undefined) | undefined): string {
+  try {
+    const description = sanitizeShellOutput(describe?.(agentId) ?? '').replaceAll(/\s+/g, ' ').trim();
+    return description === '' ? agentId : description;
+  } catch {
+    return agentId;
+  }
+}
 
 export function createApprovalRequestHandler(
   controller: ApprovalController,
@@ -13,9 +23,11 @@ export function createApprovalRequestHandler(
   resolveEnvironment?: () => string | undefined,
   interactionTracker?: ProgramStatusInteractionTracker,
   timeline?: Pick<TurnTimeline, 'approvalRequested'>,
+  describeSubagent?: (agentId: string) => string | undefined,
 ): ApprovalHandler {
   return async (event: ApprovalRequest): Promise<ApprovalResponse> => {
-    if ((event.agentId ?? MAIN_AGENT_ID) === MAIN_AGENT_ID && isToolCallId(event.toolCallId)) {
+    const agentId = event.agentId ?? MAIN_AGENT_ID;
+    if (agentId === MAIN_AGENT_ID && isToolCallId(event.toolCallId)) {
       timeline?.approvalRequested(event.toolCallId, event.toolName);
     }
     const interaction = interactionTracker?.startInteraction({
@@ -30,9 +42,11 @@ export function createApprovalRequestHandler(
       } catch {
         environment = undefined;
       }
-      const response = await controller.show(
-        environment === undefined ? data : { ...data, environment },
-      );
+      const response = await controller.show({
+        ...data,
+        ...(environment === undefined ? {} : { environment }),
+        ...(agentId === MAIN_AGENT_ID ? {} : { subagent: subagentName(agentId, describeSubagent) }),
+      });
       onResponse?.(event, response);
       return response;
     } catch {

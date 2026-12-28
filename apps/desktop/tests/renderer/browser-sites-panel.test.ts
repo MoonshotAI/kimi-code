@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import BrowserSitesPanel from '../../src/renderer/components/browser/BrowserSitesPanel.vue';
 import type { NativeBrowserBridge } from '../../src/renderer/lib/nativeBrowser';
@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   bridge: {
     browserGetSites: vi.fn<NativeBrowserBridge['browserGetSites']>(),
     browserSetSitePermission: vi.fn<NativeBrowserBridge['browserSetSitePermission']>(),
+    browserSetSiteAutoplay: vi.fn<NativeBrowserBridge['browserSetSiteAutoplay']>(),
+    browserSetSiteSound: vi.fn<NativeBrowserBridge['browserSetSiteSound']>(),
+    browserClearSiteData: vi.fn<NativeBrowserBridge['browserClearSiteData']>(),
   },
 }));
 
@@ -166,4 +169,70 @@ it('shows a failed permission save and keeps the selected site settings', async 
   expect(permission('notifications').textContent?.trim()).toBe('browser.sites.states.allow');
   expect(permission('location').textContent?.trim()).toBe('browser.sites.states.block');
   expect(host.textContent).toContain('browser.sites.cookies:{"count":3}');
+});
+
+describe('settings of one site', () => {
+  const other: BrowserSiteInfo = { origin: 'https://other.test', lastVisitedAt: 0, permissions: {}, cookieCount: 5 };
+
+  beforeEach(async () => {
+    mocks.bridge.browserGetSites.mockResolvedValue([other, site]);
+    await mount();
+    siteEntry(site.origin).click();
+    await nextTick();
+  });
+
+  const setting = (name: 'autoplay' | 'sound'): HTMLButtonElement => {
+    const match = host.querySelector<HTMLButtonElement>(`[role="combobox"][aria-label="browser.sites.${name}"]`);
+    if (match === null) throw new Error(`Missing setting: ${name}`);
+    return match;
+  };
+  const choose = async (name: 'autoplay' | 'sound', option: string): Promise<void> => {
+    setting(name).click();
+    await nextTick();
+    button(option, document.querySelector('[role="listbox"]')!).click();
+    await nextTick();
+    await nextTick();
+  };
+
+  it('blocks autoplay for the opened site only', async () => {
+    mocks.bridge.browserSetSiteAutoplay.mockResolvedValue({ ...site, autoplay: 'block' });
+    await choose('autoplay', 'browser.sites.autoplayStates.block');
+
+    expect(mocks.bridge.browserSetSiteAutoplay).toHaveBeenCalledExactlyOnceWith(site.origin, 'block');
+    expect(setting('autoplay').textContent?.trim()).toBe('browser.sites.autoplayStates.block');
+  });
+
+  it('mutes the opened site and keeps the old setting when saving fails', async () => {
+    mocks.bridge.browserSetSiteSound.mockResolvedValueOnce({ ...site, sound: 'muted' });
+    await choose('sound', 'browser.sites.soundStates.muted');
+    expect(mocks.bridge.browserSetSiteSound).toHaveBeenCalledExactlyOnceWith(site.origin, 'muted');
+    expect(setting('sound').textContent?.trim()).toBe('browser.sites.soundStates.muted');
+
+    mocks.bridge.browserSetSiteSound.mockRejectedValueOnce(new Error('Not saved'));
+    await choose('sound', 'browser.sites.soundStates.on');
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('browser.sites.failed');
+    expect(setting('sound').textContent?.trim()).toBe('browser.sites.soundStates.muted');
+  });
+
+  it('deletes the data of the opened site only after the user confirms', async () => {
+    mocks.bridge.browserClearSiteData.mockResolvedValue({ ...site, cookieCount: 0 });
+
+    button('browser.sites.deleteData').click();
+    await nextTick();
+    expect(host.textContent).toContain(`browser.sites.clearMessage:${JSON.stringify({ origin: site.origin })}`);
+    button('common.cancel').click();
+    await nextTick();
+    expect(mocks.bridge.browserClearSiteData).not.toHaveBeenCalled();
+
+    button('browser.sites.deleteData').click();
+    await nextTick();
+    button('browser.sites.deleteData').click();
+    await vi.waitFor(() => expect(host.textContent).toContain('browser.sites.cookies:{"count":0}'));
+    expect(mocks.bridge.browserClearSiteData).toHaveBeenCalledExactlyOnceWith(site.origin);
+
+    button('browser.sites.backToList').click();
+    await nextTick();
+    expect(siteEntry(site.origin).textContent).toContain('{"count":0}');
+    expect(siteEntry(other.origin).textContent).toContain('{"count":5}');
+  });
 });

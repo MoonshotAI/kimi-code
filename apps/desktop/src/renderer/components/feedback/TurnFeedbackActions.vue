@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { IconButton } from '@moonshot-ai/app-ui';
+import { IconButton } from '../../ui';
 import { DesktopFeedbackKey, type TurnFeedbackTarget } from '../../composables/useDesktopFeedback';
 import TurnFeedbackPopover from './TurnFeedbackPopover.vue';
 

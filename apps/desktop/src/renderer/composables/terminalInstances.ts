@@ -46,3 +46,15 @@ export function releaseTerminalInstance(id: string, owner: symbol): boolean {
   instances.delete(id);
   return true;
 }
+
+const prepared = new Map<string, TerminalInstance>();
+
+export function prepareTerminalInstance(id: string, instance: TerminalInstance): void {
+  prepared.set(id, instance);
+}
+
+export function takePreparedTerminal(id: string): TerminalInstance | undefined {
+  const instance = prepared.get(id);
+  prepared.delete(id);
+  return instance;
+}

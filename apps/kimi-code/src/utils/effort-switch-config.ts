@@ -39,6 +39,7 @@ const effortSwitchRuleSchema = z.object({
   from: effortListSchema,
   to: effortListSchema,
   session_type: z.enum(['old', 'new', 'all']),
+  model_id: effortListSchema.optional(),
   hint: localizedStringSchema.optional(),
   warning: localizedStringSchema.optional(),
 });
@@ -151,8 +152,9 @@ export function matchEffortSwitchRule(
   fromEffort: string,
   toEffort: string,
   sessionType: Exclude<ModelSwitchSessionType, 'all'>,
+  modelId?: string,
 ): EffortSwitchRule | undefined {
-  return matchModelSwitchRule(config?.confirm, fromEffort, toEffort, sessionType);
+  return matchModelSwitchRule(config?.confirm, fromEffort, toEffort, sessionType, modelId);
 }
 
 export function resolveEffortDescription(

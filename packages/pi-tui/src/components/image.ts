@@ -7,38 +7,10 @@ import {
 	type ImageDimensions,
 	imageFallback,
 	renderImage,
+	transcodeToPng,
 } from "../terminal-image.ts";
 import type { Component } from "../tui.ts";
 import { truncateToWidth } from "../utils.ts";
-
-/**
- * Converts base64 image data to base64 PNG data, or returns null if it cannot.
- * Called synchronously during rendering.
- */
-export type ImageTranscoder = (base64Data: string, mimeType: string) => string | null;
-
-let imageTranscoder: ImageTranscoder | undefined;
-// Backstop for callers that recreate Image instances. Keyed by source data, least recently used first.
-const pngCache = new Map<string, string | null>();
-
-/**
- * Register the converter used for non-PNG images on Kitty-protocol terminals, which only accept PNG.
- * Without one, such images render as text fallbacks.
- */
-export function setImageTranscoder(transcoder: ImageTranscoder | undefined): void {
-	imageTranscoder = transcoder;
-	pngCache.clear();
-}
-
-function toPng(base64Data: string, mimeType: string): string | null {
-	if (!imageTranscoder) return null;
-	const cached = pngCache.get(base64Data);
-	const png = cached === undefined ? imageTranscoder(base64Data, mimeType) : cached;
-	pngCache.delete(base64Data);
-	pngCache.set(base64Data, png);
-	if (pngCache.size > 32) pngCache.delete(pngCache.keys().next().value!);
-	return png;
-}
 
 export interface ImageTheme {
 	fallbackColor: (str: string) => string;
@@ -104,7 +76,7 @@ export class Image implements Component {
 		let data: string | null = this.base64Data;
 		let dimensions = this.dimensions;
 		if (caps.images === "kitty" && this.mimeType !== "image/png") {
-			this.pngData ??= toPng(this.base64Data, this.mimeType) ?? undefined;
+			this.pngData ??= transcodeToPng(this.base64Data, this.mimeType) ?? undefined;
 			data = this.pngData ?? null;
 			// Conversion may apply EXIF rotation, so prefer the PNG's own dimensions.
 			if (data) dimensions = getPngDimensions(data) ?? dimensions;

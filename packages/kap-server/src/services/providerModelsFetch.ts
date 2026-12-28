@@ -1,5 +1,5 @@
 import { getLlmHeadersTimeoutDispatcher } from '@moonshot-ai/core/llm/transport/headers-timeout';
-import { parseKimiCodeCustomHeaders } from '@moonshot-ai/kimi-code-oauth';
+import { parseKimiCodeCustomHeaders } from '@moonshot-ai/kimi-code-account';
 import {
   buildModelsRequestHeaders,
   buildModelsUrlCandidates,

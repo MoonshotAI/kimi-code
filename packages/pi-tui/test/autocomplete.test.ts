@@ -55,6 +55,16 @@ const getSuggestions = (
 ) => provider.getSuggestions(lines, cursorLine, cursorCol, { signal: new AbortController().signal, force });
 
 describe("CombinedAutocompleteProvider", () => {
+	it("lists the home directory for ~\\ on Windows", { skip: sep !== "\\" }, async () => {
+		const provider = new CombinedAutocompleteProvider([], tmpdir());
+		const values = async (line: string) =>
+			(await getSuggestions(provider, [line], 0, line.length, true))?.items.map((item) => item.value);
+
+		const listed = await values("~\\");
+		assert.ok(listed && listed.length > 0);
+		assert.deepStrictEqual(listed, await values("~/"));
+	});
+
 	describe("extractPathPrefix", () => {
 		it("extracts / from 'hey /' when forced", async () => {
 			const provider = new CombinedAutocompleteProvider([], "/tmp");
@@ -323,6 +333,42 @@ describe("CombinedAutocompleteProvider", () => {
 
 			const values = result?.items.map((item) => item.value).sort();
 			assert.deepStrictEqual(values, ["@README.md"]);
+		});
+
+		test("opt-in ignoreCase matches mixed-case queries and prefers exact-case matches within the same tier", async () => {
+			setupFolder(baseDir, {
+				files: {
+					"addUser.ts": "export {};",
+					"AddUserService.java": "class AddUserService {}",
+					"UserController.java": "class UserController {}",
+					"UserAccount.ts": "export {};",
+					"userAccountHelper.ts": "export {};",
+				},
+			});
+
+			const defaultProvider = new CombinedAutocompleteProvider([], baseDir, requireFdPath());
+			const defaultAdd = await getSuggestions(defaultProvider, ["@Add"], 0, 4);
+			const defaultValues = defaultAdd?.items.map((item) => item.value) ?? [];
+			assert.ok(!defaultValues.includes("@addUser.ts"));
+
+			const provider = new CombinedAutocompleteProvider([], baseDir, requireFdPath(), [], {
+				ignoreCase: true,
+			});
+			const addResult = await getSuggestions(provider, ["@Add"], 0, 4);
+			const addValues = addResult?.items.map((item) => item.value) ?? [];
+			assert.ok(addValues.includes("@addUser.ts"));
+			assert.ok(addValues.includes("@AddUserService.java"));
+			assert.ok(addValues.indexOf("@AddUserService.java") < addValues.indexOf("@addUser.ts"));
+
+			const upperResult = await getSuggestions(provider, ["@User"], 0, 5);
+			const upperValues = upperResult?.items.map((item) => item.value) ?? [];
+			assert.ok(upperValues.includes("@UserAccount.ts"));
+			assert.ok(upperValues.includes("@userAccountHelper.ts"));
+			assert.ok(upperValues.indexOf("@UserAccount.ts") < upperValues.indexOf("@userAccountHelper.ts"));
+
+			const lowerResult = await getSuggestions(provider, ["@user"], 0, 5);
+			const lowerValues = lowerResult?.items.map((item) => item.value) ?? [];
+			assert.ok(lowerValues.indexOf("@userAccountHelper.ts") < lowerValues.indexOf("@UserAccount.ts"));
 		});
 
 		test("ranks directories before files", async () => {
@@ -726,10 +772,8 @@ describe("CombinedAutocompleteProvider", () => {
 				{ prefix: "文", value: "文档/" },
 				{ prefix: "文档/说", value: "文档/说明.md" },
 				{ prefix: "./文档/说", value: "./文档/说明.md" },
+				{ prefix: join(baseDir, "文档", "说"), value: `${baseDir.replace(/\\/g, "/")}/文档/说明.md` },
 			];
-			if (process.platform !== "win32") {
-				completions.push({ prefix: `${baseDir}/文档/说`, value: `${baseDir}/文档/说明.md` });
-			}
 			for (const separator of " \t\u3000\u00a0，：；。！？（「《") {
 				for (const { prefix, value } of completions) {
 					const before = `查看𠮷${separator}`;

@@ -13,7 +13,8 @@ import {
 } from '@moonshot-ai/core/loop/index';
 import { testkitRequester, useTestkitModels } from '../../../harness';
 import { createTestLoop as createLoop } from './factory';
-import { textToolContent, type ToolReturn } from '#/tool/executor';
+import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import { executorFrom, successfulExecutor } from './executor';
 
 const newModel = useTestkitModels({ checkCalls: false });

@@ -59,9 +59,18 @@ export interface Environment {
   dispose(): void | Promise<void>;
 }
 
+export interface TrackOptions {
+  /** End the processes this one leaves behind when the session closes or the host exits. */
+  readonly endLeftovers?: boolean;
+  /** Asked when the host exits: true leaves the process running instead of force-killing it. */
+  readonly keepOnExit?: () => boolean;
+  /** Fires when the answer of `keepOnExit` may have changed. */
+  readonly onDidChangeKeepOnExit?: Event<void>;
+}
+
 export interface EnvironmentLease {
   readonly environment: Environment;
-  track<T extends { dispose(): void | Promise<void> }>(resource: T, sessionId?: string): T;
+  track<T extends { dispose(): void | Promise<void> }>(resource: T, sessionId?: string, options?: TrackOptions): T;
   dispose(): void;
 }
 

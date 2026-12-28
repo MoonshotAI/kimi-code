@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 export interface WebSearchResult {
   title: string;
@@ -27,7 +27,7 @@ export const WebSearchInputSchema = z.object({
 
 export type WebSearchInput = z.infer<typeof WebSearchInputSchema>;
 
-export interface IWebSearchTool extends AgentTool<WebSearchInput> {
+export interface IWebSearchTool extends NativeAgentTool<WebSearchInput> {
   readonly _serviceBrand: undefined;
 }
 export const IWebSearchTool = createDecorator<IWebSearchTool>('webSearchTool');

@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
-import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
   createFakeModel,
@@ -15,6 +15,7 @@ import {
   type Hold,
   type BuiltInLaneName,
   type CacheBreakPart,
+  type PromptBoundary,
   type Lane,
   type ModelRequest,
   type RequestFacts,
@@ -28,10 +29,9 @@ import { appService, createCommandRunner, execEnvServices, mcpServices, MOCK_PRO
 import { RESUMED_AGENT_COMPACTED } from '../../../harness/resume-twin';
 import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/toolResultShapes';
 import type { RecordedEventEntry } from '../../../snapshot/events';
-import type { ContextMessage } from '#/agent/contextMemory/types';
-import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
-import { compactionSummaryPrefix, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
+import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
+import { planCompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/features/compaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -43,12 +43,13 @@ import { IHostClock } from '#/os/interface/hostClock';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { QuestionRequest, QuestionResult } from '#/features/interaction/question';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import type { WireRecord } from '#/wire/record';
 import { flattenChain } from '#/wire/tree/fork';
 
 import { breakpointFindings } from './anthropicBreakpoints';
+import { capturedTools, type CompactedTools } from './compactedTools';
 import { LIFECYCLE_HOOKS, TurnLedger, type LifecycleHook } from './lifecycle';
 import {
   KNOWN_BUGS,
@@ -78,8 +79,8 @@ const BACKGROUND_OUTPUT = 'counted 4 shapes\n';
 const KILLED_EXIT_CODE = 143;
 export const MCP_SERVER = 'docs';
 export const MCP_SEARCH = 'search';
-export const MAIN_MODEL = MOCK_PROVIDER.model;
-export const OTHER_MODEL = `${MOCK_PROVIDER.model}-b`;
+const SIGNATURE_CHECKED_MODELS = { main: 'gemini-3.6-flash', other: 'gemini-3.8-flash' };
+const MOCK_MODELS = { main: MOCK_PROVIDER.model, other: `${MOCK_PROVIDER.model}-b` };
 
 const HOOKED_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse', 'UserPromptSubmit']);
 const HOOK_FAILURE: HookResult = { action: 'allow', exitCode: 1, stderr: 'check-shapes.sh: line 3: jq: command not found' };
@@ -102,11 +103,11 @@ const MCP_RECONNECT_DELAYS = { reconnectInitialDelayMs: 10, reconnectMaxDelayMs:
 const LARGE_OUTPUT = Array.from({ length: 120 }, (_, index) => `line ${String(index + 1)}: the listing goes on, so the context fills up quickly.`).join('\n');
 
 export const BASIC_SHAPES = toolResultCombinations();
-export const LARGE_SHAPES: Readonly<Record<string, ExecutableToolResult>> = {
+export const LARGE_SHAPES: Readonly<Record<string, AgentToolResultData>> = {
   large: { output: LARGE_OUTPUT },
   'large+note': { output: LARGE_OUTPUT, note: WRITE_NOTE },
 };
-export const SHAPES: Readonly<Record<string, ExecutableToolResult>> = { ...BASIC_SHAPES, ...LARGE_SHAPES };
+export const SHAPES: Readonly<Record<string, AgentToolResultData>> = { ...BASIC_SHAPES, ...LARGE_SHAPES };
 
 interface PendingBreak {
   readonly reason: string;
@@ -131,6 +132,10 @@ export interface SequenceConfig {
   readonly smallWindow: boolean;
   readonly toolLoading: boolean;
   readonly hooks: boolean;
+}
+
+export function sequenceModels({ provider, images }: Pick<SequenceConfig, 'provider' | 'images'>): { readonly main: string; readonly other: string } {
+  return provider === 'google-genai' && !images ? SIGNATURE_CHECKED_MODELS : MOCK_MODELS;
 }
 
 export interface ConversationOptions {
@@ -423,7 +428,14 @@ function problemsOf(error: unknown): readonly string[] {
   return [error instanceof Error ? error.message : String(error)];
 }
 
-export async function checkSeed<S extends object>(seed: number, setup: SequenceSetup<S>, parameters: fc.Parameters<[Sequence<S>]>): Promise<SeedCheck<S>> {
+export async function checkSeed<S extends object>(
+  seed: number,
+  setup: SequenceSetup<S>,
+  parameters: fc.Parameters<[Sequence<S>]>,
+  onHistory?: (records: readonly WireRecord[], reminders: ReadonlyMap<number, string>) => void,
+): Promise<SeedCheck<S>> {
+  let history: readonly WireRecord[] | undefined;
+  let reminders = new Map<number, string>();
   let failure: FailedSequence<S> | undefined;
   let accepting = true;
   const running = new Map<Conversation, SequenceConfig>();
@@ -443,6 +455,12 @@ export async function checkSeed<S extends object>(seed: number, setup: SequenceS
       try {
         await fc.asyncModelRun(() => ({ model: setup.state(config), real: conversation }), commands);
         fc.pre(conversation.model.requests().length > 0);
+        // finish() sends comparison prompts. Take the prefix before them, and only
+        // release it after the original sequence (including its checks) succeeds.
+        if (onHistory) {
+          history = await conversation.agent.persistedWireRecords();
+          reminders = new Map(conversation.reportedLeftovers);
+        }
         await conversation.finish();
       } catch (error) {
         if (accepting && !fc.PreconditionFailure.isFailure(error)) {
@@ -473,6 +491,7 @@ export async function checkSeed<S extends object>(seed: number, setup: SequenceS
   } catch {
     notes.push(`${String(running.size)} sequence(s) that a time limit cut off were still running ${String(SEQUENCE_DRAIN_TIMEOUT_MS)} ms later`);
   }
+  if (!details.failed && history) onHistory?.(history, reminders);
   return failure === undefined ? { details, notes } : { details, failure, notes };
 }
 
@@ -545,10 +564,12 @@ export class Conversation {
   readonly log: string[] = [];
   readonly steps: string[] = [];
   readonly executed: unknown[] = [];
+  readonly compactedTools = new Map<number, CompactedTools>();
   private readonly answers: ApprovalAnswer[] = [];
+  private readonly endedTurns = new Set<number>();
   private readonly lanes = new Map<number, Lane>();
   private readonly keptReminders = new Set<string>();
-  private readonly reportedLeftovers = new Set<number>();
+  readonly reportedLeftovers = new Map<number, string>();
   private cursor = 0;
   private requestsChecked = 0;
   private breakpointsChecked = 0;
@@ -604,8 +625,9 @@ export class Conversation {
       dynamically_loaded_tools: config.toolLoading,
       ...(config.smallWindow ? { maxContextSize: SMALL_WINDOW } : {}),
     };
-    const provider = { ...MOCK_PROVIDER, type: config.provider };
-    agent.configureRuntimeModel({ ...provider, model: OTHER_MODEL }, modelCapabilities, true);
+    const models = sequenceModels(config);
+    const provider = { ...MOCK_PROVIDER, type: config.provider, model: models.main };
+    agent.configureRuntimeModel({ ...provider, model: models.other }, modelCapabilities, true);
     agent.configure({ provider, modelCapabilities });
     const loop = agent.get(IAgentLoopService);
     loop.update({ systemPrompt: loop.data().systemPrompt, environmentDisclosure: { cwd: agent.get(ISessionContext).cwd } });
@@ -634,10 +656,21 @@ export class Conversation {
     return this.model.requests(`turn ${String(turn)}`).filter((request) => request.index >= since);
   }
 
+  private requestTurn(facts: RequestFacts): number | undefined {
+    const marked = turnOfRequest(facts);
+    if (!isTurnRequest(facts) || !this.compactedTools.size) return marked;
+    const last = this.model.requests().at(-1);
+    const capture = last && this.compactedTools.get(last.index);
+    if (!capture) return marked;
+    const turn = Number(/^turn (\d+)$/.exec(capture.lane)?.[1]);
+    if ((this.lanes.get(turn)?.pending ?? 0) === 0 || (marked !== undefined && marked >= turn)) return marked;
+    return turn;
+  }
+
   laneOf(turn: number): Lane {
     let lane = this.lanes.get(turn);
     if (lane === undefined) {
-      lane = this.model.route(`turn ${String(turn)}`, (facts) => turnOfRequest(facts) === turn);
+      lane = this.model.route(`turn ${String(turn)}`, (facts) => this.requestTurn(facts) === turn);
       lane.unscripted({ reply: say(`Turn ${String(turn)} needs nothing more.`) });
       this.lanes.set(turn, lane);
     }
@@ -987,7 +1020,7 @@ export class Conversation {
     await Promise.all([...this.planFiles].map((file) => rm(file, { force: true })));
   }
 
-  private declarePendingBreaks(compaction?: { readonly prefix: readonly ContextMessage[]; readonly dropsOldest: boolean }): void {
+  private declarePendingBreaks(compaction?: { readonly prefix: readonly Message[]; readonly dropsOldest: boolean }): void {
     const dropsOldest = compaction?.dropsOldest ?? false;
     const model = this.loop().getModel();
     const baseline = this.lastMainRequest(model);
@@ -1040,51 +1073,56 @@ export class Conversation {
     return sent;
   }
 
-  private summaryPrefix(): readonly ContextMessage[] {
-    return compactionSummaryPrefix(this.loop().history());
+  private summaryPrefix(): readonly Message[] {
+    return planCompactionCut(this.loop().previewRequestContent().messages).summaryPrefix;
   }
 
   private observeAutomaticCompaction(): void {
-    this.agent.get(IAgentFullCompactionService).hooks.onWillCompact.register('sequence-cache-cutoff', async (task, next) => {
-      if (task.trigger === 'auto') {
-        const baseline = this.lastMainRequest(this.loop().getModel());
-        const kept = baseline === undefined ? undefined : this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
-        if (baseline !== undefined && kept !== undefined) {
-          const first = this.model.requests().length;
-          void task.promise.then(() => {
-            const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
-            if (entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
-              this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
-              this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
-            }
-          }, () => undefined);
+    this.agent.get(IAgentFullCompactionService).onWillCompact((task) => {
+      if (task.trigger !== 'auto') return;
+      const baseline = this.lastMainRequest(this.loop().getModel());
+      if (baseline === undefined) return;
+      const kept = this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
+      const capture = capturedTools(this.loop().previewRequestContent().messages, baseline.lane);
+      const first = this.model.requests().length;
+      void task.promise.then(() => {
+        const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
+        if (entry && capture) this.compactedTools.set(entry.request, capture);
+        if (kept !== undefined && entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
+          this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
+          this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
         }
-      }
-      await next();
+      }, () => undefined);
     });
   }
 
-  private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: string } | undefined {
+  private compactionCutoff(baseline: ModelRequest, prefix: readonly Message[]): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
     const last = prefix.at(-1);
-    if (last === undefined) return undefined;
+    if (last?.role !== 'assistant' && last?.role !== 'tool') return undefined;
     const messages = baseline.view.messages;
-    let index: number;
-    if (last.role === 'assistant') {
-      const text = last.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
-      const callIds = new Set(last.toolCalls.map((call) => call.id));
-      index = messages.findLastIndex((message) =>
-        message.role === 'assistant' &&
-        ((callIds.size > 0 && message.calls.some((call) => callIds.has(call.id))) ||
-          (callIds.size === 0 && text.length > 0 && message.text === text)),
-      );
-    } else if (last.role === 'tool') {
-      index = messages.findLastIndex((message) => message.role === 'tool' && message.callId === last.toolCallId);
+    const replies = prefix.filter((message) => message.role === 'assistant');
+    const anchor = replies.at(-1);
+    const sent = messages.filter((message) => message.role === 'assistant')[replies.length - 1];
+    if (anchor === undefined || sent === undefined) return undefined;
+    let position = messages.indexOf(sent) + 1;
+    if (anchor.toolCalls.length === 0) {
+      const text = anchor.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+      if (text === '' || sent.text !== text || sent.calls.length !== 0) return undefined;
     } else {
-      return undefined;
+      const ids = new Set(anchor.toolCalls.map((call) => call.rawId ?? call.id));
+      if (sent.calls.length !== ids.size || !sent.calls.every((call) => ids.has(call.id))) return undefined;
+      if (last.role === 'tool') {
+        while (ids.size > 0) {
+          const result = messages[position++];
+          if (result?.role !== 'tool' || result.callId === undefined || !ids.delete(result.callId)) return undefined;
+        }
+      }
     }
-    const position = index + 1;
     const omitted = messages[position];
-    if (index < 0 || omitted === undefined) return undefined;
+    if (omitted === undefined) return undefined;
+    if (omitted.role === 'tool' && omitted.callId && anchor.toolCalls.some(call => (call.rawId ?? call.id) === omitted.callId)) {
+      return { position, kept: { toolResultFor: omitted.callId } };
+    }
     for (const part of omitted.parts) {
       if (part.type === 'text' && part.text !== '' && !messages.some((message, offset) => offset !== position && message.text.includes(part.text))) {
         return { position, kept: part.text };
@@ -1149,6 +1187,7 @@ export class Conversation {
     if (entry === undefined) return false;
     this.cursor += 1;
     if (entry.type === '[wire]') this.trackSettledTools(entry.event);
+    if (entry.type === '[wire]' && entry.event === 'turn.ended') this.endedTurns.add((entry.args as { readonly turnId: number }).turnId);
     if (entry.type === '[rpc]' && entry.event === 'requestApproval') this.answerApproval(entry);
     if (entry.type === '[rpc]' && entry.event === 'requestQuestion') this.agent.snapshots.respond(entry, questionAnswer(entry.args as QuestionRequest));
     return true;
@@ -1162,6 +1201,11 @@ export class Conversation {
   }
 
   private answerApproval(entry: RecordedEventEntry): void {
+    const { turnId } = entry.args as { readonly turnId: number };
+    if (this.endedTurns.has(turnId)) {
+      this.log.push(`  turn ${String(turnId)} asked for an approval after it ended; no answer of a later prompt is spent on it`);
+      return;
+    }
     const answer = this.answers.shift() ?? 'approve';
     if (answer === 'stop') {
       this.stopAnswers += 1;
@@ -1214,7 +1258,7 @@ export class Conversation {
     const reminders = remindersIn(text);
     if (withoutReminders(text) !== '' || reminders.length === 0 || !reminders.every((reminder) => this.keptReminders.has(reminder))) return false;
     if (!this.reportedLeftovers.has(Number(at))) {
-      this.reportedLeftovers.add(Number(at));
+      this.reportedLeftovers.set(Number(at), text);
       this.log.push(`  request #${String(request.index)}: messages[${at}] repeats a reminder that undo left behind; not reported because of ${UNDO_KEEPS_TURN_REMINDERS.issue} ${UNDO_KEEPS_TURN_REMINDERS.title}`);
     }
     return true;

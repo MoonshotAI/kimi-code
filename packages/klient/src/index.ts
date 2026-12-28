@@ -71,6 +71,7 @@ export type {
   McpServerEntry,
   PlanData,
   PromptLaunchResult,
+  PromptSubmitAck,
   PromptWithSkillsInput,
   PromptWithSkillsResult,
   SetModelResult,
@@ -119,8 +120,8 @@ export type {
   PluginSummary,
   PluginUpdateStatus,
   ReloadSummary,
-} from '@moonshot-ai/agent-core-v2/app/plugin/types';
-export type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/types';
+export type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/features/plugin/app/plugin';
 export type {
   AgentMeta,
   SessionMeta,
@@ -150,6 +151,6 @@ export type {
   McpServerLocator,
   McpServerTestResult,
   McpServerTestTarget,
-} from '@moonshot-ai/agent-core-v2/app/mcpManagement/mcpManagement';
+} from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpManagement/mcpManagement';
 export type { ContentPart } from '@moonshot-ai/agent-core-v2/human/message';
 export type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';

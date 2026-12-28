@@ -39,6 +39,7 @@ function makeHost() {
       clearNotifyPanel: vi.fn(),
       markNotifyPanelEnded: vi.fn(),
       finalizeTurn: vi.fn(),
+      finalizeContinuation: vi.fn(),
       finalizeLiveTextBuffers: vi.fn(),
       completeToolResult: vi.fn(),
       getTurnContext: vi.fn(() => ({ turnId: '1', step: 0 })),
@@ -87,6 +88,7 @@ function turnEnded(): Event {
     type: 'turn.ended',
     turnId: 1,
     reason: 'completed',
+    continuation: 'none',
   } as unknown as Event;
 }
 

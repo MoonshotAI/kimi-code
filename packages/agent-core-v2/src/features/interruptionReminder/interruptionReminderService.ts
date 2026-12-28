@@ -1,7 +1,8 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { historyEntryFromContext } from '#/agent/loop/history';
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -52,14 +53,12 @@ export class AgentInterruptionReminderService
       ownerPromptId: snapshot.activePromptId,
     }));
     void this.dispatcher.dispatch(new InterruptionReminderRecorded({ agentId, turnId }));
-    this.context.remind(historyEntryFromContext({
-      role: 'user',
-      content: [{ type: 'text', text: wrapSystemReminder(INTERRUPTION_REMINDER) }],
+    this.context.remind(createUserMessage(wrapSystemReminder(INTERRUPTION_REMINDER), {
       origin: {
         kind: 'injection',
         variant: INTERRUPTION_REMINDER_VARIANT,
-        ownerPromptId: snapshot.activePromptId,
-      },
+        ...(snapshot.activePromptId === undefined ? {} : { ownerPromptId: snapshot.activePromptId }),
+      } as PromptOrigin,
     }));
   }
 }

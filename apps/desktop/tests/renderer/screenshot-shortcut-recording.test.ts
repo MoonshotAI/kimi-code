@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from 'vue-i18n';
 import { createApp, nextTick, type App } from 'vue';
-import shortcuts from '../../../../packages/app-i18n/src/locales/zh/shortcuts';
+import shortcuts from '../../src/renderer/i18n/locales/zh/shortcuts';
 import type { GlobalShortcutResult } from '../../src/shared/global-shortcut';
 
 vi.mock('../../src/renderer/lib/track', () => ({ track: vi.fn() }));

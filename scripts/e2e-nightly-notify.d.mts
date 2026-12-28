@@ -16,3 +16,7 @@ export interface NightlyCard {
 export function readResults(dir: string): readonly unknown[];
 
 export function failureCard(options: { readonly run: NightlyRun; readonly jobs: readonly unknown[]; readonly results: readonly unknown[] }): NightlyCard | undefined;
+
+export function briefFailureCard(options: { readonly run: NightlyRun; readonly jobs: readonly unknown[]; readonly results: readonly unknown[]; readonly triage?: string; readonly rehearsal?: boolean; readonly resultsDownloadFailed?: boolean }): NightlyCard | undefined;
+
+export function briefDaytimeFailureCard(options: { readonly run: NightlyRun; readonly jobs: readonly unknown[]; readonly results: readonly unknown[]; readonly resultsDownloadFailed?: boolean }): NightlyCard | undefined;

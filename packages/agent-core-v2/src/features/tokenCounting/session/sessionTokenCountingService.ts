@@ -6,12 +6,11 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IConfigService } from '#/app/config/config';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import {
+  estimateContextUsagePrefixTokens,
   estimateMessagesTokens,
   estimateMessageTokens,
   estimateTextTokens,
   estimateToolsTokens,
-  BASE_REQUEST_SCAFFOLD_TOKENS,
-  SYSTEM_MESSAGE_ENVELOPE_TOKENS,
 } from '@moonshot-ai/core/llm/context-usage';
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
@@ -83,21 +82,12 @@ export class SessionTokenCountingService extends Disposable implements ISessionT
     if (loop === undefined) return estimateMessagesTokens(history);
     const systemPrompt = loop.getSystemPrompt();
     const tools = loop.previewRequestContent().tools.filter((tool) => tool.deferred !== true);
-    return (
-      BASE_REQUEST_SCAFFOLD_TOKENS +
-      (systemPrompt.length > 0 ? SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(systemPrompt) : 0) +
-      estimateToolsTokens(tools) +
-      estimateMessagesTokens(history)
-    );
+    return estimateContextUsagePrefixTokens({ systemPrompt, tools }) + estimateMessagesTokens(history);
   }
 
   requestSize(request: TokenCountingRequest): number {
     return (
-      BASE_REQUEST_SCAFFOLD_TOKENS +
-      (request.systemPrompt.length > 0
-        ? SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(request.systemPrompt)
-        : 0) +
-      estimateToolsTokens(request.tools) +
+      estimateContextUsagePrefixTokens({ systemPrompt: request.systemPrompt, tools: request.tools }) +
       estimateMessagesTokens(request.messages)
     );
   }

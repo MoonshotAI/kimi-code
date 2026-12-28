@@ -464,7 +464,27 @@ export class SurveyController {
     const container = this.host.state.surveyContainer;
     container.clear();
     container.addChild(new Spacer(1));
-    container.addChild(new SurveyPanelComponent(this.view));
+    container.addChild(
+      new SurveyPanelComponent(this.view, {
+        choose: (index) => {
+          this.chooseOption(index);
+        },
+        undo: () => {
+          this.act('undo');
+        },
+      }),
+    );
+  }
+
+  private chooseOption(index: number): void {
+    if (this.ratingView.phase !== 'open') return;
+    if (this.inMountProtection() || this.tooNarrow() || this.tooShort()) return;
+    if (index === SURVEY_DISMISS_OPTION_INDEX) {
+      this.act('dismiss');
+      return;
+    }
+    const response = SURVEY_DIGIT_RESPONSES[String(index + 1)];
+    if (response !== undefined) this.select(response);
   }
 
   private chooseDigit(digit: string): void {

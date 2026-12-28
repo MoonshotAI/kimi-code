@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parse } from 'smol-toml';
 import { migrateConfigStep } from '../../src/steps/config.js';
 import { DEFAULT_CONFIG_FILE_TEXT } from '../../src/stub-detect.js';
 
@@ -611,5 +612,55 @@ describe('migrateConfigStep read-failure classification', () => {
     await mkdir(join(src, 'config.toml'), { recursive: true });
     const r = await migrateConfigStep({ sourceHome: src, targetHome: tgt });
     expect(r.sourceUnreadable).toBe(true);
+  });
+
+  it('leaves out settings the new version cannot read and names each of them', async () => {
+    await writeFile(
+      join(src, 'config.toml'),
+      `merge_all_available_skills = "yes"
+[providers]
+typo = "openai"
+[providers.wrong]
+type = "openai"
+base_url = 5
+[providers.good]
+type = "openai_legacy"
+base_url = "https://example.test/v1"
+[models]
+typo = "good"
+[models.wrong]
+provider = "good"
+model = "m"
+max_context_size = "large"
+[models.good]
+provider = "good"
+model = "m"
+max_context_size = 1000
+`,
+    );
+
+    const result = await migrateConfigStep({ sourceHome: src, targetHome: tgt });
+
+    expect(result).toMatchObject({
+      migrated: true,
+      droppedProviders: ['typo', 'wrong'],
+      droppedModels: ['typo', 'wrong'],
+      droppedKeys: ['merge_all_available_skills'],
+    });
+    expect(parse(await readFile(join(tgt, 'config.toml'), 'utf-8'))).toEqual({
+      providers: { good: { type: 'openai', base_url: 'https://example.test/v1' } },
+      models: { good: { provider: 'good', model: 'm', max_context_size: 1000 } },
+    });
+  });
+
+  it('keeps a tui.toml it cannot parse and saves the migrated one next to it', async () => {
+    await writeFile(join(src, 'config.toml'), 'theme = "dark"\n');
+    await writeFile(join(tgt, 'tui.toml'), 'theme = \n');
+
+    const result = await migrateConfigStep({ sourceHome: src, targetHome: tgt });
+
+    expect(result.wroteTuiSibling).toBe(true);
+    expect(await readFile(join(tgt, 'tui.toml'), 'utf-8')).toBe('theme = \n');
+    expect(await readFile(join(tgt, 'tui.migrated-from-kimi-cli.toml'), 'utf-8')).toContain('theme = "dark"');
   });
 });

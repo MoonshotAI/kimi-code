@@ -1,8 +1,11 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 
+import type { FirstSend } from './first-send';
+import { readRecordData, RECORD_DATA } from './record-data';
+import { caseId, recordStem } from './run-record';
 import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
 import { REBUILD_COVERAGE, rebuildCoverageLines, type RebuildCoverage } from './rebuilds';
-import { SURFACES, VARIANTS, type Surface, type Variant } from './verbs';
+import { ALL_SURFACES, VARIANTS, type Surface, type Variant } from './verbs';
 
 interface Annotation {
   readonly type: string;
@@ -31,6 +34,7 @@ interface ReportedAttachment {
 
 
 interface ReportedResult {
+  readonly retry: number;
   readonly status: TestStatus;
   readonly duration: number;
   readonly errors: readonly ReportedError[];
@@ -49,6 +53,10 @@ interface ReportedProject {
   readonly use: { readonly surface?: unknown; readonly variant?: unknown };
 }
 
+interface ReportedSuite {
+  allTests(): readonly ReportedTest[];
+}
+
 interface ReportedConfig {
   readonly shard: Shard | null;
   readonly projects: readonly ReportedProject[];
@@ -65,6 +73,7 @@ interface ReportedRun {
 }
 
 interface Outcome {
+  readonly firstSend?: (FirstSend & { readonly record: string }) | null;
   readonly surface: string;
   readonly file: string;
   readonly title: string;
@@ -97,6 +106,7 @@ interface FailedCase {
 }
 
 interface CaseRecord {
+  readonly firstSend?: (FirstSend & { readonly record: string }) | null;
   readonly projectName: string;
   readonly file: string;
   readonly title: string;
@@ -115,6 +125,10 @@ interface Environment {
 
 interface ResultsFile {
   readonly schema: 2;
+  readonly runId?: string;
+  readonly attempt?: number;
+  readonly shardSource?: string;
+  readonly commit: string | null;
   readonly platform: NodeJS.Platform;
   readonly shard: Shard | null;
   readonly repeatEach: number;
@@ -125,6 +139,8 @@ interface ResultsFile {
   readonly cases: readonly CaseRecord[];
 }
 
+const MOST_RUNNING = 4;
+const SUITE_TIMEOUT = /^Timed out waiting \S+ for the (?:teardown for )?test suite to run$/;
 const ANSI = /\u001b\[[0-9;]*m/g;
 const LONGEST_NOTE = 200;
 const NOT_APPLICABLE = /^not applicable on [^:]*: /;
@@ -144,13 +160,15 @@ const RUN_WORDS: Readonly<Record<RunStatus, string>> = {
   interrupted: '被中断',
 };
 
-const SURFACE_NAMES: Readonly<Record<Surface, string>> = { tui: 'TUI', acp: 'ACP', desktop: 'Desktop', web: 'Web' };
+const SURFACE_NAMES: Readonly<Record<Surface, string>> = { tui: 'TUI', acp: 'ACP', desktop: 'Desktop', web: 'Web', print: 'kimi -p' };
 
 const VARIANT_TITLES: Readonly<Record<Variant, string>> = {
   'kitty-keyboard': '终端支持 Kitty 键盘协议',
   regular: 'TUI 按普通模式运行',
+  dom: 'TUI 全屏模式用新渲染引擎',
   'bare-editor': '编辑器不声明 fs 和终端',
   'insecure-origin': '经局域网主机名的 HTTP 打开，页面不是安全上下文',
+  webkit: '浏览器换成 WebKit，和 Safari 同一个内核',
 };
 
 const FRAME_PLACES: Readonly<Record<Surface, string>> = {
@@ -158,14 +176,15 @@ const FRAME_PLACES: Readonly<Record<Surface, string>> = {
   acp: 'ACP 没有界面，每一步之后编辑器收到的内容在「Attachments」里',
   desktop: '每一步之后的截图在「Screenshots」里',
   web: '每一步之后的截图在「Screenshots」里',
+  print: '每一步之后的终端内容在「Attachments」里',
 };
 
 const ARTIFACT_PLATFORMS: Readonly<Partial<Record<NodeJS.Platform, string>>> = { win32: 'windows-', darwin: 'macos-' };
 
-const HAS_TRACE: Readonly<Record<Surface, boolean>> = { tui: false, acp: false, desktop: true, web: true };
+const HAS_TRACE: Readonly<Record<Surface, boolean>> = { tui: false, acp: false, desktop: true, web: true, print: false };
 
 function isSurface(name: unknown): name is Surface {
-  return (SURFACES as readonly unknown[]).includes(name);
+  return (ALL_SURFACES as readonly unknown[]).includes(name);
 }
 
 function isVariant(name: unknown): name is Variant {
@@ -204,6 +223,10 @@ function noteOf(test: ReportedTest, result: ReportedResult): string {
   return (skip?.description ?? '').replace(NOT_APPLICABLE, '');
 }
 
+function testKey(test: ReportedTest): string {
+  return [...test.titlePath(), String(test.repeatEachIndex)].join('\u0000');
+}
+
 function failed(outcome: Pick<Outcome, 'status'>): boolean {
   return outcome.status === 'failed' || outcome.status === 'timedOut' || outcome.status === 'interrupted';
 }
@@ -217,6 +240,19 @@ function environment(): Environment {
   return { node: process.version, arch: process.arch, image: image === '' ? null : image };
 }
 
+function firstSendOf(result: ReportedResult, project: string, file: string, title: string): Outcome['firstSend'] {
+  const body = result.attachments?.find(attachment => attachment.name === RECORD_DATA)?.body;
+  if (!body) return undefined;
+  try {
+    if (result.retry !== 0 || process.env['E2E_RERUN'] === '1') return undefined;
+    const value = readRecordData(body).firstSend;
+    if (!value) return value;
+    return { ...value, record: recordStem(project, caseId(file, title), 0, 0, false) };
+  } catch {
+    return undefined;
+  }
+}
+
 function caseRecord(outcome: Outcome): CaseRecord {
   return {
     projectName: outcome.surface,
@@ -225,6 +261,7 @@ function caseRecord(outcome: Outcome): CaseRecord {
     repeat: outcome.repeat,
     status: outcome.status,
     duration: Math.round(outcome.duration),
+    firstSend: outcome.firstSend,
     ...(outcome.status === 'passed' || outcome.note === '' ? {} : { note: outcome.note }),
     ...(outcome.metrics.length === 0 ? {} : { metrics: outcome.metrics }),
   };
@@ -279,7 +316,7 @@ function section(name: string, view: ProjectView, repeated: readonly Outcome[], 
     '|---|---|---|---|',
     ...scenarios.map((outcome) => `| ${cell(outcome.title)} | ${STATUS_WORDS[outcome.status]} | ${seconds(outcome.duration)} | ${cell(outcome.note)} |`),
     '',
-    `驱动自测：共 ${selfTests.length} 条，通过 ${selfTests.filter((outcome) => outcome.status === 'passed').length} 条，没通过 ${selfTests.filter(failed).length} 条，不适用 ${selfTests.filter((outcome) => outcome.status === 'skipped').length} 条。`,
+    process.env['E2E_SCENARIOS_ONLY'] === '1' ? '驱动自测：这次没有跑，留给夜跑。' : `驱动自测：共 ${selfTests.length} 条，通过 ${selfTests.filter((outcome) => outcome.status === 'passed').length} 条，没通过 ${selfTests.filter(failed).length} 条，不适用 ${selfTests.filter((outcome) => outcome.status === 'skipped').length} 条。`,
   ];
   const brokenSelfTests = selfTests.filter(failed);
   if (brokenSelfTests.length > 0) {
@@ -304,12 +341,15 @@ export default class RunSummary {
   private readonly errors: string[] = [];
   private shard: Shard | null = null;
   private projects: readonly ReportedProject[] = [];
+  private planned = 0;
+  private readonly running = new Map<string, string>();
 
   printsToStdio(): boolean {
     return false;
   }
 
-  onBegin(config: ReportedConfig): void {
+  onBegin(config: ReportedConfig, suite: ReportedSuite): void {
+    this.planned = suite.allTests().length;
     this.shard = config.shard === null || config.shard.total === 1 ? null : config.shard;
     this.projects = config.projects;
   }
@@ -318,11 +358,22 @@ export default class RunSummary {
     this.errors.push(headline(error));
   }
 
+  onTestBegin(test: ReportedTest): void {
+    this.running.set(testKey(test), test.title);
+  }
+
   onTestEnd(test: ReportedTest, result: ReportedResult): void {
     const [, surface = '', path = ''] = test.titlePath();
     const file = path.replaceAll('\\', '/');
-    const key = [...test.titlePath(), String(test.repeatEachIndex)].join('\u0000');
-    const outcome = { surface, file, title: test.title, repeat: test.repeatEachIndex, status: result.status, duration: result.duration, note: noteOf(test, result), metrics: this.metricsOf(result, `${surface} ${file} › ${test.title}`) };
+    const key = testKey(test);
+    this.running.delete(key);
+    const outcome = {
+      surface, file, title: test.title, repeat: test.repeatEachIndex, status: result.status,
+      duration: result.duration, note: noteOf(test, result),
+      metrics: this.metricsOf(result, `${surface} ${file} › ${test.title}`),
+      firstSend: file.startsWith('scenarios/') && result.status !== 'skipped' && test.repeatEachIndex === 0
+        ? firstSendOf(result, surface, file, test.title) : undefined,
+    };
     this.outcomes.set(key, outcome);
     const coverage = result.status === 'passed' && file.startsWith('scenarios/') ? coverageOf(result) : undefined;
     if (coverage !== undefined) this.coverages.set(test.titlePath().join('\u0000'), { surface, coverage });
@@ -344,12 +395,24 @@ export default class RunSummary {
 
   onEnd(run: ReportedRun): void {
     const outcomes = [...this.outcomes.values()];
+    if (run.status === 'timedout') this.explainTimeout(run, outcomes);
     const views = new Map(this.projects.map((project) => [project.name, projectView(project.name, project)]));
     const view = (name: string): ProjectView => views.get(name) ?? projectView(name, undefined);
     const summary = process.env['GITHUB_STEP_SUMMARY'];
     if (summary !== undefined && summary !== '') appendFileSync(summary, this.summary(run, outcomes, view));
     const results = process.env['E2E_RESULTS_FILE'];
     if (results !== undefined && results !== '') writeFileSync(results, this.results(run, outcomes, view));
+  }
+
+  private explainTimeout(run: ReportedRun, outcomes: readonly Outcome[]): void {
+    const others = this.errors.filter((error) => !SUITE_TIMEOUT.test(error));
+    const cutShort = outcomes.filter((outcome) => outcome.status === 'interrupted');
+    const running = [...cutShort.map((outcome) => outcome.title), ...this.running.values()];
+    const finished = outcomes.length - cutShort.length;
+    const listed = running.slice(0, MOST_RUNNING).join('、');
+    const stuck = running.length === 0 ? '' : `，停下时正在跑：${listed}${running.length > MOST_RUNNING ? ` 等 ${running.length} 条` : ''}`;
+    const unstarted = this.planned - finished - running.length;
+    this.errors.splice(0, this.errors.length, `跑了 ${(run.duration / 60_000).toFixed(1)} 分钟还没跑完，被整体时限停下：共 ${this.planned} 条，跑完 ${finished} 条，${unstarted} 条没开始${stuck}`, ...others);
   }
 
   private results(run: ReportedRun, outcomes: readonly Outcome[], view: (name: string) => ProjectView): string {
@@ -362,6 +425,12 @@ export default class RunSummary {
     });
     const file: ResultsFile = {
       schema: 2,
+      ...(process.env['E2E_PROGRESS_SOURCE'] && {
+        runId: process.env['GITHUB_RUN_ID'],
+        attempt: Number(process.env['GITHUB_RUN_ATTEMPT']),
+        shardSource: process.env['E2E_PROGRESS_SOURCE'],
+      }),
+      commit: process.env['E2E_COMMIT'] ?? process.env['GITHUB_SHA'] ?? null,
       platform: process.platform,
       shard: this.shard,
       repeatEach,

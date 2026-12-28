@@ -1,8 +1,6 @@
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -22,6 +20,7 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import {
   type AgentPermissionModeMember,
   ISessionPermissionModeCoordinator,
@@ -54,6 +53,7 @@ export class AgentPermissionModeService
     @ISessionPermissionModeCoordinator
     private readonly coordinator: ISessionPermissionModeCoordinator | undefined,
     @ref(IAgentLoopService) private readonly loopRef: LiveRef<IAgentLoopService>,
+    @ref(ISessionRunGate) private readonly runGate: LiveRef<ISessionRunGate>,
     @IConfigService private readonly configService: IConfigService | undefined,
     @IAgentReminderService reminder: IAgentReminderService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
@@ -129,7 +129,7 @@ export class AgentPermissionModeService
       return;
     }
     if (configuredDefault !== undefined && !this.agentState.get(permissionModeConfiguredKey)) {
-      this.setMode(configuredDefault);
+      this.applyMode(configuredDefault);
     }
   }
 
@@ -140,7 +140,7 @@ export class AgentPermissionModeService
       : (configuredDefault ?? this.agentState.get(permissionModeKey));
     const violation = permissionModePolicyViolation(this.policy, candidate, this.effectivePinnedMode);
     if (violation === undefined) {
-      if (!hasRestored && configuredDefault !== undefined) this.setMode(configuredDefault);
+      if (!hasRestored && configuredDefault !== undefined) this.applyMode(configuredDefault);
       return;
     }
     const fallback = this.fallbackMode();
@@ -157,6 +157,11 @@ export class AgentPermissionModeService
   }
 
   setMode(mode: PermissionMode): void {
+    this.runGate.current?.begin();
+    this.applyMode(mode);
+  }
+
+  private applyMode(mode: PermissionMode): void {
     const violation = permissionModePolicyViolation(this.policy, mode, this.effectivePinnedMode);
     if (violation !== undefined) {
       throw new Error2(
@@ -197,11 +202,3 @@ export class AgentPermissionModeService
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentPermissionModeService,
-  AgentPermissionModeService,
-  ScopeActivation.OnScopeCreated,
-  'permissionMode',
-);

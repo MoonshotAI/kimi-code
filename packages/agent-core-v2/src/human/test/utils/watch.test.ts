@@ -4,6 +4,9 @@ import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
+import { FSWatcher as ChokidarFSWatcher } from 'chokidar';
+
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { shortPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -16,6 +19,8 @@ import {
   type WatchHandle,
   type WatchRuntime,
 } from '#/utils/watch';
+
+useFileWatching();
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const longTempDir = (prefix: string): Promise<string> =>
@@ -737,6 +742,82 @@ describe('watch chokidar mode', () => {
     await wait(300);
 
     expect(events).toHaveLength(0);
+  });
+
+  it('unrefs chokidar throttle timers and clears active ones on dispose', async () => {
+    root = await mkdtemp(join(tmpdir(), 'watch-throttle-'));
+    const file = join(root, 'a.txt');
+    await writeFile(file, 'v1');
+    const rootName = basename(root);
+    const trackedTimers: ReturnType<typeof setTimeout>[] = [];
+    const clearedTimers = new Set<ReturnType<typeof setTimeout>>();
+    const watchers = new Set<ChokidarFSWatcher>();
+    const originalClearTimeout = globalThis.clearTimeout;
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((
+      id: Parameters<typeof clearTimeout>[0],
+    ) => {
+      if (id !== undefined) clearedTimers.add(id as ReturnType<typeof setTimeout>);
+      return originalClearTimeout(id);
+    }) as typeof clearTimeout);
+    const throttleHost = ChokidarFSWatcher.prototype as unknown as {
+      _throttle(
+        this: ChokidarFSWatcher,
+        actionType: string,
+        path: string,
+        timeout: number,
+      ): { timeoutObject?: ReturnType<typeof setTimeout> } | false;
+    };
+    const originalThrottle = throttleHost._throttle;
+    const throttleSpy = vi
+      .spyOn(throttleHost, '_throttle')
+      .mockImplementation(function (this: ChokidarFSWatcher, actionType, path, timeout) {
+        const result = originalThrottle.call(this, actionType, path, timeout);
+        if (typeof path === 'string' && path.includes(rootName)) {
+          watchers.add(this);
+          if (result !== false && result.timeoutObject !== undefined) {
+            trackedTimers.push(result.timeoutObject);
+          }
+        }
+        return result;
+      });
+    onTestFinished(() => {
+      throttleSpy.mockRestore();
+      clearSpy.mockRestore();
+    });
+
+    const events = await start();
+    await untilWatching(events, root);
+
+    const modified = Promise.withResolvers<void>();
+    handle?.onDidChange((event) => {
+      if (event.path === file && event.action === 'modified') {
+        modified.resolve();
+      }
+    });
+
+    await writeFile(file, 'v2-updated');
+    await modified.promise;
+
+    const activeAtDispose = trackedTimers.filter((timer) => !clearedTimers.has(timer));
+    const refStatesBeforeDispose = activeAtDispose.map((timer) => timer.hasRef());
+    handle?.dispose();
+    handle = undefined;
+    const clearedOnDispose = activeAtDispose.filter((timer) => clearedTimers.has(timer)).length;
+
+    expect(activeAtDispose.length).toBeGreaterThan(0);
+    expect(refStatesBeforeDispose).toEqual(activeAtDispose.map(() => false));
+    expect(clearedOnDispose).toBe(activeAtDispose.length);
+
+    const [watcherInstance] = watchers;
+    expect(watcherInstance).toBeDefined();
+    const timerCountAfterDispose = trackedTimers.length;
+    const postDisposeThrottle = (
+      watcherInstance as unknown as {
+        _throttle(actionType: string, path: string, timeout: number): unknown;
+      }
+    )._throttle('readdir', root, 1000);
+    expect(postDisposeThrottle).toBe(false);
+    expect(trackedTimers.length).toBe(timerCountAfterDispose);
   });
 
   it.skipIf(process.platform !== 'win32')(

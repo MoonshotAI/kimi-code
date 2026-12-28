@@ -12,7 +12,6 @@ import { EventBusService } from '#/app/event/eventBusService';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -23,6 +22,7 @@ import { WIRE_PROTOCOL_VERSION } from '#/wire/migration/migration';
 import { AGENT_WIRE_RECORD_KEY, type RecordDehydrator, type WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 
+import { registerAppendLogStore } from '../persistence/appendLog';
 import {
   recordingWireLog,
   registerTestAgentWire,
@@ -162,7 +162,7 @@ describe('restore from a corrupted journal', () => {
     const bus = ix.get(IEventBus);
     const storage = new InMemoryStorageService();
     ix.stub(IFileSystemStorageService, storage);
-    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix);
     const log = ix.get(IAppendLogStore);
     const scope = testWireScope(SCOPE, KEY);
     registerTestAgentWire(ix, scope, {

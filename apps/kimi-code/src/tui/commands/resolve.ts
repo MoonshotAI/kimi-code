@@ -1,5 +1,7 @@
 import type { TuiMode } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
+
 import {
   findVisibleBuiltInSlashCommand,
   resolveSlashCommandAvailability,
@@ -23,7 +25,6 @@ export type SlashCommandIntent =
       readonly command: BuiltinSlashCommand;
       readonly name: BuiltinSlashCommandName;
       readonly args: string;
-      readonly enqueue?: boolean;
     }
   | {
       readonly kind: 'skill';
@@ -77,7 +78,6 @@ export function resolveSlashCommandInput(options: ResolveSlashCommandInput): Sla
           command,
           name: command.name,
           args: parsed.args,
-          enqueue: true,
         };
       }
       return {
@@ -266,9 +266,15 @@ export function slashBusyMessage(
   reason: SlashCommandBusyReason,
 ): string {
   if (reason === 'streaming') {
-    return `Cannot /${commandName} while streaming — press Esc or Ctrl-C first.`;
+    return t({
+      en: `Cannot /${commandName} while streaming — press Esc or Ctrl-C first.`,
+      zh: `正在生成回复，无法运行 /${commandName}。先按 Esc 或 Ctrl-C 中断。`,
+    });
   }
-  return `Cannot /${commandName} while compacting — wait for compaction to finish first.`;
+  return t({
+    en: `Cannot /${commandName} while compacting — wait for compaction to finish first.`,
+    zh: `正在压缩上下文，无法运行 /${commandName}。等压缩完成后再试。`,
+  });
 }
 
 export function canRestoreSubmittedInput(host: { state: TUIState }): boolean {

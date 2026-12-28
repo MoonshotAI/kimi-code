@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 
-import { buildRegQueryCommand, createRegQuery, parseRegOutput } from '../../../src/main/system/win-registry';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { buildRegQueryCommand, createRegQuery, parseRegOutput, queryRegValue } from '../../../src/main/system/win-registry';
 
 describe('buildRegQueryCommand', () => {
   it('forces UTF-8 output and quotes arguments containing spaces', () => {
@@ -90,5 +93,27 @@ describe('createRegQuery', () => {
     expect(await query('HKCU\\Some\\Key', null)).toBe(null);
     expect(await query('HKCU\\Some\\Key', null)).toBe('C:\\Apps\\Code.exe');
     expect(run).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe.runIf(process.platform === 'win32')('queryRegValue against the real registry', () => {
+  let key: string;
+
+  beforeEach(() => {
+    key = `HKCU\\Software\\KimiCodeTest-${randomUUID()}`;
+  });
+
+  afterEach(() => {
+    execFileSync('reg.exe', ['delete', key, '/f'], { stdio: 'ignore', windowsHide: true });
+  });
+
+  it.each([
+    ['a plain key', 'GitForWindows', 'InstallPath'],
+    ['a key with a space, like App Paths', 'App Paths\\Code.exe', null],
+    ['a value name with a space', 'Editor', 'Install Location'],
+  ])('reads %s and keeps a path with spaces and Chinese characters', async (_label, name, valueName) => {
+    const installed = 'D:\\开发 工具\\Microsoft VS Code\\Code.exe';
+    execFileSync('reg.exe', ['add', `${key}\\${name}`, ...(valueName === null ? ['/ve'] : ['/v', valueName]), '/t', 'REG_SZ', '/d', installed, '/f'], { stdio: 'ignore', windowsHide: true });
+    expect(await queryRegValue(`${key}\\${name}`, valueName)).toBe(installed);
   });
 });

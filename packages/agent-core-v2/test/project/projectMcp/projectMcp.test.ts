@@ -1,7 +1,6 @@
 import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
-import type { AddressInfo as HttpAddress } from 'node:net';
+import { startMcpIssuer } from '@moonshot-ai/testkit/fixtures';
 import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
@@ -13,7 +12,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import { AsyncEmitter, Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import {
@@ -29,8 +28,8 @@ import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import { IProjectMcpService } from '#/project/projectMcp/projectMcp';
 import { ProjectMcpService } from '#/project/projectMcp/projectMcpService';
-import type { MergedMcpConnectionView } from '#/session/mcp/mergedConnectionView';
-import { SessionMcpService } from '#/session/mcp/sessionMcpService';
+import type { MergedMcpConnectionView } from '#/features/mcp/session/mergedConnectionView';
+import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import type { IConfigService } from '#/app/config/config';
 import {
@@ -48,6 +47,8 @@ import {
   hostPathClass,
   ManualMcpOAuthScheduler,
   mockStdioServer,
+  nextConnectOutcome,
+  TEST_STARTUP_TIMEOUT_MS,
   UNREACHABLE_SERVER_ORIGIN,
 } from '../../mcpCore/stubs';
 
@@ -253,21 +254,21 @@ describe('WorkspaceMcpService', () => {
   }, 20000);
 
   it('applies upserts and removals from config change events', async () => {
-    current = { alpha: stdioServer() };
+    const bounded = { ...stdioServer(), startupTimeoutMs: TEST_STARTUP_TIMEOUT_MS };
+    current = { alpha: bounded };
     const created = createService();
     await waitReady(created);
     expect(manager?.get('alpha')?.status).toBe('connected');
 
-    await fireChange({ upsert: { beta: stdioServer() }, remove: ['alpha'] });
-    await vi.waitFor(() => {
-      expect(manager?.get('beta')?.status).toBe('connected');
-    });
+    const beta = nextConnectOutcome(manager!, 'beta');
+    await fireChange({ upsert: { beta: bounded }, remove: ['alpha'] });
+    expect(await beta).toBe('connected');
 
     expect(
       created.sources().find((source) => source.id === 'workspace')?.view.get('alpha'),
     ).toBeUndefined();
     expect(manager?.get('alpha')?.status).toBe('removed');
-  }, 20000);
+  }, 40000);
 
   it('connects all current winners on session-less acquire after a config update and releases them', async () => {
     current = { alpha: stdioServer() };
@@ -361,25 +362,10 @@ describe('WorkspaceMcpService', () => {
 
   describe('credential events', () => {
     const SERVER_URL = `${UNREACHABLE_SERVER_ORIGIN}/mcp`;
-    let httpServers: HttpServer[] = [];
+    const httpServers: Array<{ close(): Promise<void> }> = [];
 
     afterEach(async () => {
-      const servers = httpServers;
-      httpServers = [];
-      await Promise.all(
-        servers.map(
-          (server) =>
-            new Promise<void>((resolve, reject) => {
-              server.close((err) => {
-                if (err) {
-                  reject(err);
-                  return;
-                }
-                resolve();
-              });
-            }),
-        ),
-      );
+      await Promise.all(httpServers.splice(0).map((server) => server.close()));
     });
 
     function mockManagerEntry(
@@ -402,20 +388,9 @@ describe('WorkspaceMcpService', () => {
       origin: string;
       counts: { refresh: number };
     }> {
-      const counts = { refresh: 0 };
-      const server: HttpServer = createHttpServer((req, res) => {
-        if (req.method === 'POST' && req.url === '/token') {
-          counts.refresh += 1;
-          res.writeHead(500, { 'content-type': 'text/plain' });
-          res.end('broken');
-          return;
-        }
-        res.writeHead(404).end();
-      });
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const server = await startMcpIssuer({ registration: false, refresh: 'unavailable' });
       httpServers.push(server);
-      const port = (server.address() as HttpAddress).port;
-      return { origin: `http://127.0.0.1:${port}`, counts };
+      return { origin: server.url, counts: server.counts };
     }
 
     async function seedOAuthServerState(authServerOrigin: string): Promise<void> {

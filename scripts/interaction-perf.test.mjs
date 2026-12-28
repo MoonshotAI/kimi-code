@@ -1,0 +1,196 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+import { parse } from 'yaml';
+
+import { scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { checkMeasurements, indicators, interactionJobs, interactionProblems, interactionSummary } from './interaction-evidence.mjs';
+
+await test('runs the daily comparison on every UTC day and covers all profiles in any week', () => {
+  const names = offset => Array.from({ length: 7 }, (_, index) => interactionJobs(offset + index));
+  for (const offset of [0, 1, 31]) {
+    const days = names(offset);
+    for (const day of days) assert.equal(day[0].name, 'daily');
+    assert.deepEqual(new Set(days.flat().map(job => job.name)), new Set(interactionJobs(0, 'all').map(job => job.name)));
+  }
+  assert.throws(() => interactionJobs(-1));
+  assert.throws(() => interactionJobs(9, 'bad'));
+});
+
+await test('updates only the Windows request comparison when subagents gain an environment message', () => {
+  const jobs = interactionJobs(0, 'all');
+  const windows = jobs.find(job => job.name === 'windows');
+  assert.equal(windows.reference, '885e1d565921212b10caebe41b8043c803e9d0e0');
+  assert.equal(windows.costReference, '2d85444334677e82ecf5dd7ae6a216e0bf38fa53');
+  assert.deepEqual(jobs.filter(job => job.costReference).map(job => job.name), ['windows']);
+  assert.deepEqual(new Set(jobs.filter(job => job !== windows).map(job => job.reference)),
+    new Set(['fba05fe11870560d3235453eb4bd5e4d0d66ae06']));
+  assert.deepEqual(interactionJobs(3).find(job => job.name === 'windows'), windows);
+  assert.deepEqual(interactionJobs(0, 'windows'), [windows]);
+});
+
+await test('passes each reference build to the right comparison', () => {
+  const source = readFileSync(new URL('../.github/workflows/interaction-performance.yml', import.meta.url), 'utf8');
+  const { steps } = parse(source).jobs.measure;
+  const build = key => steps.find(step => step.with?.commit === `\${{ matrix.${key} }}`);
+  const timing = build('reference');
+  const cost = build('costReference');
+  const env = steps.find(step => step.env?.PERF_MODE === 'compare').env;
+  assert.notEqual(timing.with.directory, cost.with.directory);
+  assert.notEqual(timing.id, cost.id);
+  assert.equal(env.PERF_REFERENCE_ENTRY, `\${{ steps.${timing.id}.outputs.entry }}`);
+  assert.equal(env.PERF_COST_REFERENCE_ENTRY, `\${{ steps.${cost.id}.outputs.entry }}`);
+});
+
+await test('rejects mixed Windows comparisons and invalid cost measurements even when every provider passed', () => {
+  const [plan] = interactionJobs(0, 'windows');
+  const results = {
+    suite: 'perf', platform: 'win32', status: 'passed',
+    files: ['cost', 'stream', 'continuation', 'first'].map(name => ({
+      file: name + '.perf.ts', project: 'interaction-perf-windows', passed: 1, failed: 0, skipped: 0,
+    })),
+  };
+  const inputs = { source: 'perf', platform: 'win32', commit: 'today' };
+  const timings = ['stream', 'continuation', 'first'].map(name => ({
+    ...inputs,
+    metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
+      name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
+      baseline: 10, value: 1,
+      labels: { mode: 'compare', profile: 'windows', pairs: '4', surface: 'web', reference: 'base', candidate: 'head' },
+    }))),
+  }));
+  const costs = ['kimi', 'openai', 'openai_responses', 'anthropic', 'google-genai'].map(type => ({
+    name: 'interaction.cost.bytes', value: 600, baseline: 600, kind: 'count', unit: 'bytes',
+    labels: { type, profile: 'windows', costReference: plan.costReference },
+  }));
+  const verify = () => checkMeasurements('windows', 'today', results,
+    { documents: [...timings, { ...inputs, metrics: costs }], problems: [] }, 'win32');
+  assert.doesNotThrow(verify);
+  for (const change of [{ kind: 'wallclock' }, { unit: 'ms' }, { value: 1.5 }, { baseline: 0.5 }]) {
+    const original = costs[0];
+    costs[0] = { ...original, ...change };
+    assert.throws(verify, /cost/);
+    costs[0] = original;
+  }
+  const timing = timings[0].metrics[1];
+  timing.labels.reference = 'other';
+  assert.throws(verify, /stream/);
+  timing.labels.reference = 'base';
+  for (const item of timings[1].metrics) item.labels.candidate = 'other';
+  assert.throws(verify, /continuation/);
+  for (const item of timings[1].metrics) item.labels.surface = 'desktop';
+  assert.throws(verify, /continuation/);
+  for (const item of timings[1].metrics) item.labels.surface = 'web';
+  for (const item of timings[1].metrics) item.labels.candidate = 'head';
+  assert.doesNotThrow(verify);
+  costs[0].labels.costReference = plan.reference;
+  assert.throws(verify, /cost/);
+  delete costs[0].labels.costReference;
+  assert.throws(verify, /cost/);
+});
+
+await test('measures the first prompt and the ability to type again on daily Web, Windows Web and Desktop', () => {
+  const jobs = interactionJobs(0, 'all').filter(job => job.files.split(' ').includes('first'));
+  assert.deepEqual(jobs.map(job => job.name).toSorted(), ['daily', 'desktop', 'windows']);
+  assert.deepEqual(indicators.first, ['echo', 'editable', 'draft', 'dispatch']);
+});
+
+await test('checks the coding task on everyday Web and in the desktop rotation', () => {
+  const jobs = interactionJobs(0, 'all').filter(job => job.files.split(' ').includes('coding'));
+  assert.deepEqual(jobs.map(job => job.name).toSorted(), ['daily', 'desktop']);
+  assert.deepEqual(indicators.coding, ['compose', 'mention', 'sent', 'dispatch', 'review', 'approve', 'changes', 'diff', 'resume', 'total']);
+});
+
+await test('requires unskipped results and current measurements even for a successful performance job', () => {
+  const results = {
+    suite: 'perf', platform: 'linux', status: 'passed',
+    files: ['stream', 'terminal', 'continuation', 'worktree', 'coding', 'first'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
+  };
+  const documents = ['stream', 'terminal', 'continuation', 'coding', 'first'].map(name => ({
+    source: 'perf', platform: 'linux', commit: 'today',
+    metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
+      name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
+      baseline: 10, value: suffix ? 1 : 11,
+      labels: { mode: 'compare', profile: 'daily', pairs: '4', surface: name === 'terminal' ? 'terminal' : 'web', reference: 'base', candidate: 'head' },
+    }))),
+  }));
+  const labels = { mode: 'budget', profile: 'daily', surface: 'web', samples: '4', candidate: 'head' };
+  const worktree = ['echo', 'dispatch'].flatMap(key => {
+    const name = 'interaction.worktree.' + key;
+    return [
+      { name, value: 90, kind: 'wallclock', unit: 'ms', baseline: key === 'echo' ? 500 : 1000, labels },
+      { name: name + '.over', value: 0, kind: 'count', unit: 'samples', labels },
+      { name: name + '.stalls', value: 0, kind: 'count', unit: 'samples', labels },
+    ];
+  });
+  documents.push({ source: 'perf', platform: 'linux', commit: 'today', metrics: worktree });
+  const verify = () => checkMeasurements('daily', 'today', results, { documents, problems: [] }, 'linux');
+  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length + 4 + indicators.coding.length + indicators.first.length);
+  const record = {
+    run: { sha: 'today' }, jobs: [{ name: 'Performance (interaction) / Performance (daily)', conclusion: 'success' }],
+    results: [{ ...results, source: 'e2e-results-interaction-daily' }],
+  };
+  assert.deepEqual(interactionProblems(record, documents), []);
+  assert.match(interactionProblems(record, documents.slice(1))[0], /stream/);
+  assert.match(interactionProblems({ ...record, results: [] }, documents)[0], /daily/);
+  const summary = interactionSummary(documents.flatMap(doc => doc.metrics)).join(' ');
+  assert.match(summary, /疑似回归 无/);
+  assert.match(summary, /stream.dispatch 1\/4/);
+  assert.match(summary, /first.editable 1\/4/);
+  assert.match(interactionProblems(record, documents.filter(d => d !== documents[4]))[0], /first/);
+  const firstDraft = documents[4].metrics.find(m => m.name === 'interaction.first.draft.stalls');
+  documents[4].metrics = documents[4].metrics.filter(m => m !== firstDraft);
+  assert.throws(verify, /first.draft/);
+  documents[4].metrics.push(firstDraft);
+  labels.candidate = 'other';
+  assert.throws(verify, /worktree/);
+  labels.candidate = 'head';
+  assert.match(summary, /worktree.echo 0\/4/);
+  assert.match(interactionProblems(record, documents.slice(0, -1))[0], /worktree/);
+  assert.match(interactionProblems(record, documents.filter((_, i) => i !== 2))[0], /continuation/);
+  assert.match(interactionProblems(record, documents.filter((_, i) => i !== 3))[0], /coding/);
+  const incomplete = documents[3].metrics.pop();
+  assert.throws(verify, /coding.total/);
+  documents[3].metrics.push(incomplete);
+  labels.samples = '3';
+  assert.throws(verify, /worktree/);
+  labels.samples = '4';
+  worktree[0].value = 500;
+  assert.throws(verify, /worktree.echo/);
+  worktree[0].value = 90;
+  worktree[2].value = 1;
+  assert.throws(verify, /worktree.echo/);
+  worktree[2].value = 0;
+  worktree[1].value = 3;
+  assert.throws(verify, /worktree.echo/);
+  worktree[1].value = 0;
+  const last = worktree.pop();
+  assert.throws(verify, /worktree/);
+  worktree.push(last);
+  const completed = {
+    ...record,
+    run: { ...record.run, id: 1, createdAt: '2026-12-19T20:07:00Z', url: 'https://example.org/1' },
+    results: record.results.map(row => ({ ...row, failures: [], errors: [] })),
+  };
+  const merged = scorecard({ record: completed, history: [], metricDocuments: documents });
+  assert.ok(!merged.problems.some(p => p.includes('交互性能')));
+  assert.match(scorecardMarkdown(merged), /交互性能/);
+  const missing = scorecard({ record: completed, history: [], metricDocuments: documents.slice(1) });
+  assert.ok(missing.problems.some(p => p.includes('证据不完整')));
+  assert.doesNotMatch(scorecardMarkdown(missing), /疑似回归 无/);
+  results.files[0].skipped++;
+  assert.throws(verify, /stream/);
+  results.files[0].skipped--;
+  documents[0].commit = 'yesterday';
+  assert.throws(verify, /stream/);
+  documents[0].commit = 'today';
+  const metric = documents[0].metrics[0];
+  documents[0].metrics.push(metric);
+  assert.throws(verify, /ready/);
+  documents[0].metrics.pop();
+  documents[0].metrics.splice(0, 5);
+  assert.throws(verify, /ready/);
+  documents.splice(1, 1);
+  assert.throws(verify, /terminal/);
+});

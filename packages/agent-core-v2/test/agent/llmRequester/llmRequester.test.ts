@@ -1,4 +1,4 @@
-import { call, httpError, networkError, say, withResponseId, withUsage, type ViewMessage } from '@moonshot-ai/testkit/model';
+import { call, httpError, networkError, rawResponse, say, withResponseId, withUsage, type ViewMessage } from '@moonshot-ai/testkit/model';
 import type {
   Message,
   StreamedMessagePart,
@@ -24,6 +24,7 @@ import {
   type TestAgentContext,
 } from '../../harness';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
+import { waitForPrompt } from '../loop/stubs';
 
 interface CapturedLogEntry {
   readonly level: 'error' | 'warn' | 'info' | 'debug';
@@ -283,7 +284,7 @@ describe('LLMRequester service migration coverage', () => {
           content: [{ type: 'text', text }],
           attributes: { origin: { kind: 'user' } },
         });
-        expect((await childLoop.waitPrompt(id, 'settled')).state).toBe('completed');
+        expect((await waitForPrompt(childLoop, id, 'settled')).state).toBe('completed');
       };
       await runChildTurn('child first turn');
       await runChildTurn('child second turn');
@@ -694,6 +695,15 @@ describe('LLMRequester service migration coverage', () => {
       {
         recovery: 'media-degraded',
         response: httpError(413, { message: 'Request Entity Too Large' }),
+        keptMedia: 2,
+      },
+      {
+        recovery: 'media-degraded after a gateway HTML page',
+        response: rawResponse({
+          status: 413,
+          headers: { 'content-type': 'text/html' },
+          chunks: ['<html><head><title>413 Request Entity Too Large</title></head><body>nginx</body></html>'],
+        }),
         keptMedia: 2,
       },
       {

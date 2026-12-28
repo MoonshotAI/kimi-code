@@ -4,7 +4,10 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { KimiRegion } from '@moonshot-ai/kimi-code-oauth';
+import {
+  kimiRegionProfile,
+  type KimiRegion,
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { z } from 'zod';
 
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
@@ -16,7 +19,7 @@ let cacheDir: string | undefined;
 
 const client = new ClientConfigClient({
   region: () => region,
-  baseUrlOverride: () => baseUrlOverride,
+  baseUrlFor: (key) => baseUrlOverride ?? kimiRegionProfile(key).baseUrl,
   cacheDir: () => cacheDir,
 });
 
@@ -98,6 +101,17 @@ describe('fetchClientConfig', () => {
         fetchImpl: fetchImpl as typeof fetch,
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it('tells a config that does not exist from a request that failed', async () => {
+    const lookup = (status: number) =>
+      client.lookup('estimated_cache_duration', configSchema, {
+        fetchImpl: (async () => jsonResponse(ENVELOPE, status)) as typeof fetch,
+      });
+
+    await expect(lookup(200)).resolves.toEqual({ status: 'found', config: CONFIG });
+    await expect(lookup(404)).resolves.toEqual({ status: 'missing' });
+    await expect(lookup(503)).resolves.toEqual({ status: 'failed' });
   });
 
   it('returns undefined when the payload fails the caller schema', async () => {
@@ -460,6 +474,35 @@ describe('region awareness', () => {
     expect(client.peek('estimated_cache_duration', configSchema)).toEqual(CONFIG);
     region = 'mainland-cn';
     expect(client.peek('estimated_cache_duration', configSchema)).toBeUndefined();
+  });
+
+  it('keeps the region read at the start of get() when the region switches mid-request', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'client-configs-'));
+    try {
+      let current: KimiRegion = 'global';
+      const switching = new ClientConfigClient({
+        region: () => {
+          const value = current;
+          current = 'mainland-cn';
+          return value;
+        },
+        baseUrlFor: (key) => kimiRegionProfile(key).baseUrl,
+        cacheDir: () => dir,
+      });
+      const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));
+
+      await switching.get('estimated_cache_duration', configSchema, { fetchImpl: fetchImpl as typeof fetch });
+
+      expect(fetchImpl).toHaveBeenCalledWith(
+        expect.stringContaining('https://api.kimi.ai/coding/v1/client_configs'),
+        expect.anything(),
+      );
+      expect(await readdir(dir)).toEqual([
+        `${encodeURIComponent('global:/client_configs:estimated_cache_duration')}.json`,
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('keeps honoring the KIMI_CODE_BASE_URL override ahead of the profile', async () => {

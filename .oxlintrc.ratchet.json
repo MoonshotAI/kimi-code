@@ -90,7 +90,21 @@
         "**/*.spec.ts",
         "**/*.spec.tsx",
         "**/test/**/*.ts",
-        "**/test/**/*.tsx"
+        "**/test/**/*.tsx",
+        "apps/desktop/tests/renderer/features/**/*.ts",
+        "apps/desktop/tests/renderer/features/**/*.tsx",
+        "apps/desktop/tests/renderer/client/**/*.ts",
+        "apps/desktop/tests/renderer/client/**/*.tsx",
+        "apps/desktop/tests/renderer/markdown/**/*.ts",
+        "apps/desktop/tests/renderer/markdown/**/*.tsx",
+        "apps/desktop/tests/renderer/editor/**/*.ts",
+        "apps/desktop/tests/renderer/editor/**/*.tsx",
+        "apps/desktop/tests/renderer/ui/**/*.ts",
+        "apps/desktop/tests/renderer/ui/**/*.tsx",
+        "apps/desktop/tests/renderer/i18n/**/*.ts",
+        "apps/desktop/tests/renderer/i18n/**/*.tsx",
+        "apps/desktop/tests/renderer/core/**/*.ts",
+        "apps/desktop/tests/renderer/core/**/*.tsx"
       ],
       "plugins": [
         "vitest"
@@ -122,7 +136,6 @@
     {
       "files": [
         "apps/desktop/**/*",
-        "packages/app-*/**/*",
         "scripts/**/*.mjs"
       ],
       "rules": {

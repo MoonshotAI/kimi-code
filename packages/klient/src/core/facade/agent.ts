@@ -1,13 +1,14 @@
 import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
-import type { IAgentMcpService } from '@moonshot-ai/agent-core-v2/agent/mcp/mcp';
+import type { IAgentMcpService } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcp';
 import type { IAgentEnvironmentBindingService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBinding';
+import type { IAgentFullCompactionService } from '@moonshot-ai/agent-core-v2/features/compaction/fullCompaction';
 
 import type { ISessionTokenCountingService } from '@moonshot-ai/agent-core-v2/features/tokenCounting/session/sessionTokenCounting';
 import type { IAgentPlanService } from '@moonshot-ai/agent-core-v2/features/plan/plan';
 import type { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import type { IAgentShellCommandService } from '@moonshot-ai/agent-core-v2/agent/shellCommand/shellCommand';
 import type { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/skill/skillService';
-import type { IAgentTaskService } from '@moonshot-ai/agent-core-v2/agent/task/task';
+import type { IAgentTaskService } from '@moonshot-ai/agent-core-v2/features/task/agent/task';
 import type { ISessionUsageService } from '@moonshot-ai/agent-core-v2/features/usage/session/sessionUsage';
 import {
   fromCoreMessage,
@@ -29,8 +30,14 @@ import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permission
 import type { ScopeRef } from '../channel.js';
 import type { ScopedCaller } from './session.js';
 
-export type PromptLaunchResult = import('@moonshot-ai/agent-core-v2/agent/loop/loop').PromptLaunchResult | undefined;
-export type SteerResult = import('@moonshot-ai/agent-core-v2/agent/loop/loop').SteerResult;
+export type PromptSubmitAck = {
+  readonly prompt_id: string;
+  readonly submitted: true;
+  readonly accepted_as: 'turn' | 'steer' | 'queue';
+  readonly steered?: boolean;
+};
+export type PromptLaunchResult = PromptSubmitAck;
+export type SteerResult = PromptWithSkillsResult;
 export type AgentSteerEntry = {
   readonly role: 'user';
   readonly content: readonly ContentPart[];
@@ -40,6 +47,7 @@ export type PromptWithSkillsInput = Omit<Parameters<IAgentSkillService['promptWi
   input: readonly ContentPart[];
 };
 export type PromptWithSkillsResult = Awaited<ReturnType<IAgentSkillService['promptWithSkills']>>;
+export type AgentCompactResult = ReturnType<IAgentFullCompactionService['submitManual']>;
 export type ShellCommandResult = Awaited<ReturnType<IAgentShellCommandService['run']>>;
 export type SetModelResult = Awaited<ReturnType<IAgentLoopService['setModel']>>;
 export type ThinkingLevel = ReturnType<IAgentLoopService['getEffectiveThinkingLevel']>;
@@ -78,10 +86,16 @@ export interface AgentFacade {
     input: readonly ContentPart[];
     promptId?: string;
     rejectIfBusy?: boolean;
-  }): Promise<PromptLaunchResult>;
+  }): Promise<PromptSubmitAck>;
   promptWithSkills(input: PromptWithSkillsInput): Promise<PromptWithSkillsResult>;
   steer(input: { input: readonly ContentPart[]; promptId?: string }): Promise<SteerResult>;
-  activateSkill(input: { name: string; path?: string; args?: string }): Promise<PromptLaunchResult>;
+  activateSkill(input: {
+    name: string;
+    path?: string;
+    args?: string;
+    content?: readonly ContentPart[];
+    promptId?: string;
+  }): Promise<PromptWithSkillsResult>;
   cancel(input?: { turnId?: number; promptId?: string }): Promise<void>;
   runShellCommand(input: { command: string; commandId?: string }): Promise<ShellCommandResult>;
   cancelShellCommand(input: { commandId: string }): Promise<void>;
@@ -103,13 +117,15 @@ export interface AgentFacade {
   stopTask(input: { taskId: string; reason?: string }): Promise<void>;
   getTaskOutput(input: { taskId: string; tail?: number }): Promise<string>;
   getMcpServers(): Promise<readonly McpServerEntry[]>;
-  compact(input?: { instruction?: string }): Promise<boolean>;
+  compact(input?: { promptId?: string; instruction?: string }): Promise<AgentCompactResult>;
+  cancelCompaction(): Promise<void>;
+  compactionSettled(): Promise<void>;
 }
 
 export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFacade {
   return {
     prompt: (input) =>
-      call(scope, 'agentLoopService', 'submit', [input]) as Promise<PromptLaunchResult>,
+      call(scope, 'agentLoopService', 'submit', [input]) as Promise<PromptSubmitAck>,
     promptWithSkills: (input) =>
       call(scope, 'agentSkillService', 'promptWithSkills', [input]) as Promise<PromptWithSkillsResult>,
     steer: (input) => {
@@ -124,7 +140,7 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
       return call(scope, 'agentLoopService', 'notifyClient', [entry]) as Promise<SteerResult>;
     },
     activateSkill: (input) =>
-      call(scope, 'agentSkillService', 'activate', [input]) as Promise<PromptLaunchResult>,
+      call(scope, 'agentSkillService', 'activate', [input]) as Promise<PromptWithSkillsResult>,
     cancel: (input) =>
       (input?.promptId === undefined
         ? call(scope, 'agentLoopService', 'cancelFromUser', input?.turnId === undefined ? [] : [input.turnId])
@@ -199,8 +215,12 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
     getMcpServers: () =>
       call(scope, 'agentMcpService', 'list', []) as Promise<readonly McpServerEntry[]>,
     compact: (input) =>
-      call(scope, 'agentFullCompactionService', 'begin', [
-        { source: 'manual', instruction: input?.instruction },
-      ]) as Promise<boolean>,
+      call(scope, 'agentFullCompactionService', 'submitManual', [
+        { promptId: input?.promptId, instruction: input?.instruction },
+      ]) as Promise<AgentCompactResult>,
+    cancelCompaction: () =>
+      call(scope, 'agentFullCompactionService', 'cancel', []) as Promise<void>,
+    compactionSettled: () =>
+      call(scope, 'agentFullCompactionService', 'settled', []) as Promise<void>,
   };
 }
