@@ -6,7 +6,15 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, ScrollView, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  eventMap,
+  ScrollView,
+  TextBlock,
+  themeColor,
+  TuiCustomEvent,
+  type ElementEventMap,
+} from '@moonshot-ai/pi-tui/dom';
 import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -15,19 +23,14 @@ import { currentTheme, type ColorToken } from '#/tui/theme';
 import { focusOnUnfocusedMouse, handleSelectableListMouse } from '#/tui/utils/mouse-hit-test';
 import { pageView, type PageView } from '#/tui/utils/paging';
 
+import { DialogTitleRow } from './choice-picker';
 import {
-  blankRow,
   choiceLine,
   type ChoiceLine,
   ElementDialog,
-  indented,
-  multiLine,
   ONE_ROW,
   PointerPressTracker,
-  ruledFrame,
   showChoice,
-  singleLine,
-  wrappedText,
 } from './dialog-elements';
 import { HintRow, hintRows, inlineHint, KeyHints } from './key-hints';
 
@@ -76,17 +79,200 @@ interface Paging {
   readonly page: PageView;
 }
 
+export interface TrustPromptLayoutState {
+  readonly canConfirm: boolean;
+  readonly availableRows: number;
+  readonly hintHeight: number | undefined;
+  readonly paged: boolean;
+  readonly pageSize: number | undefined;
+  readonly pageStart: number;
+  readonly spacerHeight: number;
+  readonly pageNoteText: string;
+  readonly selectedIndex: number;
+}
+
+export interface TrustPromptViewOptions {
+  projectRoot?: string;
+  disclosure?: readonly DisclosureRow[];
+  layoutState?: TrustPromptLayoutState;
+  focused?: boolean;
+  shownAt?: number;
+}
+
+export interface TrustPromptViewEventMap extends ElementEventMap {
+  optionselect: TuiCustomEvent<{ readonly index: number }>;
+  optionactivate: TuiCustomEvent<{ readonly index: number }>;
+}
+
+const DEFAULT_TRUST_LAYOUT: TrustPromptLayoutState = {
+  canConfirm: true,
+  availableRows: Infinity,
+  hintHeight: undefined,
+  paged: false,
+  pageSize: undefined,
+  pageStart: 0,
+  spacerHeight: 0,
+  pageNoteText: '',
+  selectedIndex: 0,
+};
+
+export class TrustPromptView extends Box {
+  declare readonly [eventMap]: TrustPromptViewEventMap;
+
+  readonly #title = new DialogTitleRow({ title: t(TITLE) });
+  readonly #enlarge = enlargeNotice();
+  readonly #full = new Box();
+  readonly #hint = new KeyHints('textMuted', { paddingLeft: 1 }, t(HINT)).element;
+  readonly #body = new ScrollView();
+  readonly #content = new Box();
+  readonly #spacer = new Box();
+  readonly #pageNote = new HintRow(
+    { ...ONE_ROW, color: themeColor('textMuted') },
+    { paddingLeft: 1 },
+  );
+  readonly #options: readonly ChoiceLine[];
+  readonly #press = new PointerPressTracker();
+  #projectRoot = '';
+  #disclosure: readonly DisclosureRow[] = [];
+  #layoutState: TrustPromptLayoutState = DEFAULT_TRUST_LAYOUT;
+  #focused = false;
+  #shownAt = 0;
+
+  constructor(options: TrustPromptViewOptions = {}) {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+    this.style.flexShrink = 0;
+
+    this.#title.style.userSelect = 'none';
+    this.#body.style.overflowY = 'hidden';
+    this.#body.append(this.#content, this.#spacer);
+
+    this.#options = OPTIONS.map(({ label }) => {
+      const option = choiceLine(t(label));
+      option.line.style.userSelect = 'none';
+      return option;
+    });
+
+    const topSpacer = new Box();
+    topSpacer.style.height = 1;
+    const footerSpacer = new Box();
+    footerSpacer.style.height = 1;
+    const footerNotes = FOOTER_NOTES.map((note) => {
+      const block = new TextBlock(t(note).trim().split(/\s+/).join(' '));
+      block.style.color = themeColor('textMuted');
+      const row = new Box();
+      row.style.paddingLeft = 1;
+      row.append(block);
+      return row;
+    });
+
+    this.#full.append(
+      this.#hint,
+      topSpacer,
+      this.#body,
+      this.#pageNote.element,
+      ...footerNotes,
+      footerSpacer,
+      ...this.#options.map(({ line }) => line),
+    );
+
+    this.append(this.#title, this.#enlarge, this.#full);
+    this.#press.watch(this);
+    this.#options.forEach((option, index) => {
+      this.#press.bind(option.line, {
+        active: () => this.#focused && !this.#full.hidden,
+        shownAt: this.#shownAt,
+        select: () => this.dispatchEvent(new TuiCustomEvent('optionselect', { detail: { index } })),
+        activate: () => this.dispatchEvent(new TuiCustomEvent('optionactivate', { detail: { index } })),
+      });
+    });
+
+    this.#shownAt = options.shownAt ?? Date.now();
+    this.#projectRoot = options.projectRoot ?? '';
+    this.#disclosure = options.disclosure ?? [];
+    this.#rebuildContent();
+    this.#focused = options.focused ?? false;
+    this.layoutState = options.layoutState ?? DEFAULT_TRUST_LAYOUT;
+  }
+
+  get projectRoot(): string {
+    return this.#projectRoot;
+  }
+
+  set projectRoot(value: string) {
+    this.#projectRoot = value;
+    this.#rebuildContent();
+  }
+
+  get disclosure(): readonly DisclosureRow[] {
+    return this.#disclosure;
+  }
+
+  set disclosure(value: readonly DisclosureRow[]) {
+    this.#disclosure = value;
+    this.#rebuildContent();
+  }
+
+  get layoutState(): TrustPromptLayoutState {
+    return this.#layoutState;
+  }
+
+  set layoutState(next: TrustPromptLayoutState) {
+    this.#layoutState = next;
+    const ruled = next.canConfirm ? 'solid' : 'none';
+    this.style.borderTopStyle = ruled;
+    this.style.borderBottomStyle = ruled;
+    this.#title.hidden = !next.canConfirm && next.availableRows < 1;
+    this.#enlarge.hidden = next.canConfirm || next.availableRows < 2;
+    this.#full.hidden = !next.canConfirm;
+    if (next.hintHeight !== undefined) this.#hint.style.height = next.hintHeight;
+    this.#pageNote.element.hidden = !next.paged;
+    this.#body.style.height = next.paged ? next.pageSize : undefined;
+    this.#spacer.style.height = next.paged ? next.spacerHeight : 0;
+    this.#body.scrollTop = next.paged ? next.pageStart : 0;
+    this.#pageNote.text = next.pageNoteText;
+    this.#options.forEach(({ pointer, label }, index) => {
+      showChoice(pointer, label, index === next.selectedIndex);
+    });
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+  }
+
+  get contentHeight(): number {
+    return this.#content.getBoundingClientRect().height;
+  }
+
+  get fullHidden(): boolean {
+    return this.#full.hidden;
+  }
+
+  #rebuildContent(): void {
+    const blank = (): Box => {
+      const box = new Box();
+      box.style.height = 1;
+      return box;
+    };
+    this.#content.replaceChildren(
+      paragraph(1, this.#projectRoot, 'textStrong'),
+      blank(),
+      ...this.#disclosure.map((row) =>
+        row === undefined ? blank() : paragraph(row.indent, row.text, row.tone),
+      ),
+    );
+  }
+}
+
 interface PromptElements {
-  readonly root: Box;
-  readonly title: Box;
-  readonly enlarge: Box;
-  readonly full: Box;
-  readonly hint: Box;
-  readonly body: ScrollView;
-  readonly content: Box;
-  readonly spacer: Box;
-  readonly pageNote: HintRow;
-  readonly options: readonly ChoiceLine[];
+  readonly root: TrustPromptView;
 }
 
 export class TrustPromptComponent extends ElementDialog<PromptElements> {
@@ -96,7 +282,6 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   private canConfirm = true;
   private optionRows: readonly number[] = [];
   private readonly shownAt = Date.now();
-  private readonly press = new PointerPressTracker();
   private laidOut: { readonly width: number; readonly rows: number; readonly bodyRows: number } | undefined;
 
   constructor(private readonly opts: TrustPromptOptions) {
@@ -110,7 +295,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const width = elements.root.getBoundingClientRect().width;
     const rows = this.availableRows();
     const bodyRows =
-      previous !== undefined && elements.full.hidden ? previous.bodyRows : elements.content.getBoundingClientRect().height;
+      previous !== undefined && elements.root.fullHidden ? previous.bodyRows : elements.root.contentHeight;
     if (width === previous?.width && rows === previous.rows && bodyRows === previous.bodyRows) return false;
     this.laidOut = { width, rows, bodyRows };
     this.updateElements();
@@ -353,92 +538,49 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   }
 
   protected createElements(): PromptElements {
-    const content = new Box();
-    content.append(
-      paragraph(1, this.opts.info.projectRoot, 'textStrong'),
-      blankRow(),
-      ...this.disclosure().map((row) => (row === undefined ? blankRow() : paragraph(row.indent, row.text, row.tone))),
-    );
-    const spacer = new Box();
-    const body = new ScrollView();
-    body.style.overflowY = 'hidden';
-    body.append(content, spacer);
-    const pageNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
-    const options = OPTIONS.map(({ label }) => choiceLine(t(label)));
-    for (const { line } of options) line.style.userSelect = 'none';
-    const title = indented(1, singleLine(t(TITLE), { color: themeColor('primary'), bold: true }));
-    title.style.userSelect = 'none';
-    const full = new Box();
-    const hint = new KeyHints('textMuted', { paddingLeft: 1 }, t(HINT)).element;
-    full.append(
-      hint,
-      blankRow(),
-      body,
-      pageNote.element,
-      ...FOOTER_NOTES.flatMap((note) => wrappedText(1, t(note), 'textMuted')),
-      blankRow(),
-      ...options.map(({ line }) => line),
-    );
-    const elements: PromptElements = {
-      root: ruledFrame(),
-      title,
-      enlarge: enlargeNotice(),
-      full,
-      hint,
-      body,
-      content,
-      spacer,
-      pageNote,
-      options,
-    };
-    elements.root.append(elements.title, elements.enlarge, full);
-    this.press.watch(elements.root);
-    options.forEach((option, index) => {
-      this.press.bind(option.line, {
-        active: () => this.focused && !elements.full.hidden,
-        shownAt: this.shownAt,
-        select: () => {
-          if (this.selectedIndex !== index) {
-            this.selectedIndex = index;
-            this.updateElements();
-          }
-        },
-        activate: () => {
-          if (this.confirmable()) this.opts.onSelect(OPTIONS[index]!.value);
-        },
-      });
+    const root = new TrustPromptView({
+      projectRoot: this.opts.info.projectRoot,
+      disclosure: this.disclosure(),
+      shownAt: this.shownAt,
     });
-    return elements;
+    root.addEventListener('optionselect', ({ detail }) => {
+      if (this.selectedIndex !== detail.index) {
+        this.selectedIndex = detail.index;
+        this.updateElements();
+      }
+    });
+    root.addEventListener('optionactivate', ({ detail }) => {
+      if (this.confirmable()) this.opts.onSelect(OPTIONS[detail.index]!.value);
+    });
+    return { root };
   }
 
-  protected syncElements(elements: PromptElements): void {
+  protected syncElements({ root }: PromptElements): void {
     const paging = this.shownPaging();
     const canConfirm = paging?.canConfirm ?? true;
-    const availableRows = this.availableRows();
-    const ruled = canConfirm ? 'solid' : 'none';
-    Object.assign(elements.root.style, { borderTopStyle: ruled, borderBottomStyle: ruled });
-    elements.title.hidden = !canConfirm && availableRows < 1;
-    elements.enlarge.hidden = canConfirm || availableRows < 2;
-    elements.full.hidden = !canConfirm;
     const paged = paging !== undefined && paging.page.pageCount > 1;
     if (paging !== undefined && canConfirm) {
-      elements.hint.style.height = paging.headerRows - HEADER_ROWS + 1;
       this.disclosureIndex = paging.page.start;
       this.disclosurePageSize = paging.pageSize;
     }
-    elements.pageNote.element.hidden = !paged;
-    elements.body.style.height = paged ? paging.pageSize : undefined;
-    elements.spacer.style.height = paged ? paging.pageSize * paging.page.pageCount - paging.bodyRows : 0;
-    elements.body.scrollTop = paged ? paging.page.start : 0;
-    elements.pageNote.text = paged
-      ? t({
-          en: `←→ page · ${paging.page.page + 1} / ${paging.page.pageCount}`,
-          zh: `←→ 翻页 · ${paging.page.page + 1} / ${paging.page.pageCount}`,
-        })
-      : '';
-    elements.options.forEach(({ pointer, label }, index) => {
-      showChoice(pointer, label, index === this.selectedIndex);
-    });
+    root.focused = this.focused;
+    root.layoutState = {
+      canConfirm,
+      availableRows: this.availableRows(),
+      hintHeight: paging !== undefined && canConfirm ? paging.headerRows - HEADER_ROWS + 1 : undefined,
+      paged,
+      pageSize: paging?.pageSize,
+      pageStart: paging?.page.start ?? 0,
+      spacerHeight:
+        paging === undefined ? 0 : paging.pageSize * paging.page.pageCount - paging.bodyRows,
+      pageNoteText: paged
+        ? t({
+            en: `←→ page · ${paging.page.page + 1} / ${paging.page.pageCount}`,
+            zh: `←→ 翻页 · ${paging.page.page + 1} / ${paging.page.pageCount}`,
+          })
+        : '',
+      selectedIndex: this.selectedIndex,
+    };
   }
 }
 
@@ -450,10 +592,16 @@ function wrap(text: string, indent: number, width: number, color: ColorToken): s
 
 function paragraph(indent: number, text: string, tone: ColorToken): Box {
   const shown = sanitizeForDisplay(text);
-  if (shown === '') return blankRow();
+  const row = new Box();
+  if (shown === '') {
+    row.style.height = 1;
+    return row;
+  }
   const block = new TextBlock(shown);
   block.style.color = themeColor(tone);
-  return indented(indent, block);
+  row.style.paddingLeft = indent;
+  row.append(block);
+  return row;
 }
 
 function relativize(projectRoot: string, path: string): string {
@@ -474,7 +622,10 @@ function sanitizeForDisplay(value: string): string {
 }
 
 function enlargeNotice(): Box {
-  const line = multiLine(t(ENLARGE_NOTICE));
+  const line = new TextBlock(t(ENLARGE_NOTICE));
   line.append(inlineHint(t(ENLARGE_KEY)));
-  return indented(1, line);
+  const row = new Box();
+  row.style.paddingLeft = 1;
+  row.append(line);
+  return row;
 }

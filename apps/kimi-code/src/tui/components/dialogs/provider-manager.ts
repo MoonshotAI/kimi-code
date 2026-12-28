@@ -11,7 +11,16 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  eventMap,
+  ScrollView,
+  Span,
+  TextBlock,
+  themeColor,
+  TuiCustomEvent,
+  type ElementEventMap,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '#/constant/app';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
@@ -21,22 +30,17 @@ import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { pageView, type PageView } from '#/tui/utils/paging';
 
+import { DialogTitleRow } from './choice-picker';
 import {
-  blankRow,
   choiceLine,
   ElementDialog,
-  indented,
   listView,
-  multiLine,
   ONE_ROW,
   PointerPressTracker,
   revealRow,
-  RULED_FRAME_STYLE,
   showChoice,
   showText,
-  singleLine,
 } from './dialog-elements';
-import { scrollingFrame } from './form-elements';
 import { HintRow, KeyHints } from './key-hints';
 import { providerDisplayName } from './model-selector';
 
@@ -155,13 +159,143 @@ interface RowElements {
   index: number;
 }
 
+export interface ProviderManagerViewState {
+  readonly rows: readonly Row[];
+  readonly pageStart: number;
+  readonly selectedIndex: number;
+  readonly confirmText: string | undefined;
+  readonly pageNote: string | undefined;
+}
+
+export interface ProviderManagerViewOptions {
+  state?: ProviderManagerViewState;
+  focused?: boolean;
+  shownAt?: number;
+}
+
+export interface ProviderManagerViewEventMap extends ElementEventMap {
+  itemselect: TuiCustomEvent<{ readonly index: number }>;
+  itemactivate: TuiCustomEvent<{ readonly index: number }>;
+}
+
+const EMPTY_PROVIDER_STATE: ProviderManagerViewState = {
+  rows: [],
+  pageStart: 0,
+  selectedIndex: 0,
+  confirmText: undefined,
+  pageNote: undefined,
+};
+
+export class ProviderManagerView extends ScrollView {
+  declare readonly [eventMap]: ProviderManagerViewEventMap;
+
+  readonly #rows = listView();
+  readonly #confirm = new TextBlock('');
+  readonly #confirmRow = new Box();
+  readonly #pageNote = new HintRow(
+    { ...ONE_ROW, color: themeColor('textMuted') },
+    { paddingLeft: 1 },
+  );
+  readonly #press = new PointerPressTracker();
+  #shown: RowElements[] = [];
+  #state: ProviderManagerViewState = EMPTY_PROVIDER_STATE;
+  #focused = false;
+  #shownAt = 0;
+
+  constructor(options: ProviderManagerViewOptions = {}) {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+
+    this.#confirm.style.color = themeColor('warning');
+    this.#confirm.style.bold = true;
+    this.#confirmRow.style.paddingLeft = 2;
+    this.#confirmRow.append(this.#confirm);
+
+    const topSpacer = new Box();
+    topSpacer.style.height = 1;
+    const bottomSpacer = new Box();
+    bottomSpacer.style.height = 1;
+
+    this.#press.watch(this);
+    this.append(
+      new DialogTitleRow({ title: t({ en: 'Providers', zh: '供应商' }) }),
+      new KeyHints('textMuted', { paddingLeft: 1 }, t(HEADER_HINT)).element,
+      topSpacer,
+      this.#rows,
+      bottomSpacer,
+      this.#confirmRow,
+      this.#pageNote.element,
+    );
+
+    this.#shownAt = options.shownAt ?? Date.now();
+    this.#focused = options.focused ?? false;
+    this.state = options.state ?? EMPTY_PROVIDER_STATE;
+  }
+
+  get state(): ProviderManagerViewState {
+    return this.#state;
+  }
+
+  set state(next: ProviderManagerViewState) {
+    this.#state = next;
+    const shown = next.rows;
+    if (
+      this.#shown.length !== shown.length ||
+      this.#shown.some((row, offset) => row.row !== shown[offset])
+    ) {
+      this.#shown = shown.map((item) => {
+        const created = rowElements(item);
+        this.#press.bind(created.element, {
+          active: () => this.#focused && this.#state.confirmText === undefined,
+          shownAt: this.#shownAt,
+          select: () => this.dispatchEvent(new TuiCustomEvent('itemselect', { detail: { index: created.index } })),
+          activate: () => this.dispatchEvent(new TuiCustomEvent('itemactivate', { detail: { index: created.index } })),
+        });
+        return created;
+      });
+      if (shown.length === 0) {
+        const empty = new TextBlock(t(NO_PROVIDERS));
+        empty.style.textWrap = 'nowrap';
+        empty.style.textOverflow = 'ellipsis';
+        empty.style.color = themeColor('textMuted');
+        const emptyRow = new Box();
+        emptyRow.style.paddingLeft = 2;
+        emptyRow.append(empty);
+        this.#rows.replaceChildren(emptyRow);
+      } else {
+        this.#rows.replaceChildren(...this.#shown.map((row) => row.element));
+      }
+    }
+    this.#shown.forEach((item, offset) => {
+      item.index = next.pageStart + offset;
+      showChoice(
+        item.pointer,
+        item.label,
+        item.index === next.selectedIndex,
+        item.row.kind === 'add' ? 'primary' : 'text',
+      );
+    });
+    revealRow(this.#shown[next.selectedIndex - next.pageStart]?.element);
+    this.#confirmRow.hidden = next.confirmText === undefined;
+    showText(this.#confirm, next.confirmText ?? '');
+    this.#pageNote.element.hidden = next.confirmText !== undefined || next.pageNote === undefined;
+    this.#pageNote.text = next.pageNote ?? '';
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+  }
+}
+
 interface ManagerElements {
-  readonly root: Box;
-  readonly rows: Box;
-  readonly confirmRow: Box;
-  readonly confirm: TextBlock;
-  readonly pageNote: HintRow;
-  shown: RowElements[];
+  readonly root: ProviderManagerView;
 }
 
 export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
@@ -170,7 +304,6 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
   private selectedIndex: number;
   private confirm: ConfirmState | undefined;
   private readonly shownAt = Date.now();
-  private readonly press = new PointerPressTracker();
 
   constructor(opts: ProviderManagerOptions) {
     super();
@@ -367,78 +500,32 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
   }
 
   protected createElements(): ManagerElements {
-    const confirm = multiLine('', { color: themeColor('warning'), bold: true });
-    const pageNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
-    const elements: ManagerElements = {
-      root: scrollingFrame(RULED_FRAME_STYLE),
-      rows: listView(),
-      confirmRow: indented(2, confirm),
-      confirm,
-      pageNote,
-      shown: [],
-    };
-    this.press.watch(elements.root);
-    elements.root.append(
-      indented(
-        1,
-        singleLine(t({ en: 'Providers', zh: '供应商' }), {
-          color: themeColor('primary'),
-          bold: true,
-        }),
-      ),
-      new KeyHints('textMuted', { paddingLeft: 1 }, t(HEADER_HINT)).element,
-      blankRow(),
-      elements.rows,
-      blankRow(),
-      elements.confirmRow,
-      elements.pageNote.element,
-    );
-    return elements;
+    const root = new ProviderManagerView({
+      shownAt: this.shownAt,
+    });
+    root.addEventListener('itemselect', ({ detail }) => {
+      if (this.selectedIndex !== detail.index) {
+        this.selectedIndex = detail.index;
+        this.updateElements();
+      }
+    });
+    root.addEventListener('itemactivate', ({ detail }) => {
+      if (this.rows[detail.index]?.kind === 'add') this.opts.onAdd();
+      this.updateElements();
+    });
+    return { root };
   }
 
-  protected syncElements(elements: ManagerElements): void {
+  protected syncElements({ root }: ManagerElements): void {
     const view = this.page();
-    const shown = this.rows.slice(view.start, view.end);
-    if (elements.shown.length !== shown.length || elements.shown.some((row, offset) => row.row !== shown[offset])) {
-      elements.shown = shown.map((item) => {
-        const created = rowElements(item);
-        this.press.bind(created.element, {
-          active: () => this.focused && this.confirm === undefined,
-          shownAt: this.shownAt,
-          select: () => {
-            if (this.selectedIndex !== created.index) {
-              this.selectedIndex = created.index;
-              this.updateElements();
-            }
-          },
-          activate: () => {
-            if (this.rows[created.index]?.kind === 'add') this.opts.onAdd();
-            this.updateElements();
-          },
-        });
-        return created;
-      });
-      elements.rows.replaceChildren(
-        ...(shown.length === 0
-          ? [indented(2, singleLine(t(NO_PROVIDERS), { color: themeColor('textMuted') }))]
-          : elements.shown.map((row) => row.element)),
-      );
-    }
-    elements.shown.forEach((item, offset) => {
-      item.index = view.start + offset;
-      showChoice(
-        item.pointer,
-        item.label,
-        item.index === this.selectedIndex,
-        item.row.kind === 'add' ? 'primary' : 'text',
-      );
-    });
-    revealRow(elements.shown[this.selectedIndex - view.start]?.element);
-    elements.confirmRow.hidden = this.confirm === undefined;
-    showText(elements.confirm, this.confirm === undefined ? '' : this.confirmText());
-    const pageNote = this.pageNote();
-    elements.pageNote.element.hidden = this.confirm !== undefined || pageNote === undefined;
-    elements.pageNote.text = pageNote ?? '';
+    root.state = {
+      rows: this.rows.slice(view.start, view.end),
+      pageStart: view.start,
+      selectedIndex: this.selectedIndex,
+      confirmText: this.confirm === undefined ? undefined : this.confirmText(),
+      pageNote: this.pageNote(),
+    };
+    root.focused = this.focused;
   }
 }
 
@@ -448,18 +535,25 @@ function rowElements(row: Row): RowElements {
   head.style.flexDirection = 'row';
   head.append(labelCell);
   if (row.kind === 'source' && row.hasActive) {
-    head.append(
-      singleLine(` ${t(CURRENT_MARK)}`, {
-        color: themeColor('success'),
-        flexShrink: 0,
-        userSelect: 'none',
-      }),
-    );
+    const mark = new TextBlock(` ${t(CURRENT_MARK)}`);
+    mark.style.textWrap = 'nowrap';
+    mark.style.textOverflow = 'ellipsis';
+    mark.style.color = themeColor('success');
+    mark.style.flexShrink = 0;
+    mark.style.userSelect = 'none';
+    head.append(mark);
   }
   const element = new Box();
   element.append(head);
   if (row.kind === 'source' && row.baseUrl !== undefined && row.baseUrl.length > 0) {
-    element.append(indented(6, singleLine(row.baseUrl, { color: themeColor('textMuted') })));
+    const url = new TextBlock(row.baseUrl);
+    url.style.textWrap = 'nowrap';
+    url.style.textOverflow = 'ellipsis';
+    url.style.color = themeColor('textMuted');
+    const urlRow = new Box();
+    urlRow.style.paddingLeft = 6;
+    urlRow.append(url);
+    element.append(urlRow);
   }
   return { row, element, pointer, label, index: 0 };
 }

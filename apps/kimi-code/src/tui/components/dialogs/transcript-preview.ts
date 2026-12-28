@@ -1,7 +1,14 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import type { Component } from '@moonshot-ai/pi-tui';
-import { spansFromAnsi, type Element, type Span, type SpanStyle } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  Span,
+  spansFromAnsi,
+  TextBlock,
+  type Element,
+  type SpanStyle,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
@@ -11,7 +18,7 @@ import { t } from '#/tui/i18n';
 import { currentTheme, type ColorPalette } from '#/tui/theme';
 import { hasDispose } from '#/tui/utils/component-capabilities';
 
-import { blankRow, DECORATION, indented, singleLine, span } from './dialog-elements';
+import { DECORATION } from './dialog-elements';
 
 const SAMPLE_FILE = 'src/app.ts';
 const sampleThinking = (): string => [
@@ -49,12 +56,18 @@ function sampleTranscript(): Component[] {
 export function cleanAnsiPreviewElement(line: string): Element {
   const plain = stripVTControlCharacters(line);
   const trimmed = plain.trimStart();
-  if (trimmed.length === 0) return blankRow();
+  if (trimmed.length === 0) {
+    const empty = new Box();
+    empty.style.height = 1;
+    return empty;
+  }
   const indent = plain.length - trimmed.length;
   const decoration = DECORATION_PREFIX.exec(trimmed)?.[0];
   const hint = HINT_LINE.exec(trimmed)?.[0];
   const unselectable: SpanStyle = decoration === undefined ? { userSelect: 'none' } : DECORATION;
-  const block = singleLine('');
+  const block = new TextBlock('');
+  block.style.textWrap = 'nowrap';
+  block.style.textOverflow = 'ellipsis';
   let remainingIndent = indent;
   let remainingDecoration = (decoration ?? hint ?? '').length;
   for (const part of spansFromAnsi(line)) {
@@ -78,17 +91,51 @@ export function cleanAnsiPreviewElement(line: string): Element {
       block.append(cloneWithStyle(part, rest));
     }
   }
-  return indent > 0 ? indented(indent, block) : block;
+  if (indent <= 0) return block;
+  const row = new Box();
+  row.style.paddingLeft = indent;
+  row.append(block);
+  return row;
 }
 
 function cloneWithStyle(source: Span | string, text: string, unselectable?: SpanStyle): Span | string {
   if (typeof source === 'string') {
-    return unselectable === undefined ? text : span(text, unselectable);
+    if (unselectable === undefined) return text;
+    const node = new Span(text);
+    node.style.userSelect = unselectable.userSelect;
+    node.style.pointerEvents = unselectable.pointerEvents;
+    return node;
   }
   const copy = new (source.constructor as typeof Span)(text);
-  Object.assign(copy.style, source.style, unselectable);
+  Object.assign(copy.style, source.style);
+  if (unselectable !== undefined) {
+    copy.style.userSelect = unselectable.userSelect;
+    copy.style.pointerEvents = unselectable.pointerEvents;
+  }
   if (source.href !== undefined) copy.href = source.href;
   return copy;
+}
+
+export interface TranscriptPreviewViewOptions {
+  lines?: readonly string[];
+}
+
+export class TranscriptPreviewView extends Box {
+  #lines: readonly string[] = [];
+
+  constructor(options: TranscriptPreviewViewOptions = {}) {
+    super();
+    this.lines = options.lines ?? [];
+  }
+
+  get lines(): readonly string[] {
+    return this.#lines;
+  }
+
+  set lines(value: readonly string[]) {
+    this.#lines = value;
+    this.replaceChildren(...value.map(cleanAnsiPreviewElement));
+  }
 }
 
 class SampleTranscript {

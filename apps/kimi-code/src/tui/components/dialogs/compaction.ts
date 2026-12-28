@@ -1,8 +1,14 @@
 import { Container, Text, Spacer } from '@moonshot-ai/pi-tui';
 import type { TUI } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, type Span, themeColor } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  DOM_ELEMENT,
+  Span,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
 
-import { indented, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { inlineHint } from '#/tui/components/dialogs/key-hints';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { t } from '#/tui/i18n';
@@ -47,8 +53,8 @@ export class CompactionComponent extends Box implements DomComponent {
   private summaryText: Text | undefined;
   private expanded = false;
   private readonly header: HeaderSpans;
-  private readonly summaryBlock = multiLine('', { dim: true });
-  private readonly summaryRow = indented(BODY_INDENT.length, this.summaryBlock);
+  private readonly summaryBlock = new TextBlock('');
+  private readonly summaryRow = new Box();
 
   constructor(ui?: TUI, instruction?: string, tip?: string) {
     super();
@@ -61,26 +67,46 @@ export class CompactionComponent extends Box implements DomComponent {
     this.lines.addChild(this.headerText);
     this.addInstructionChild();
 
-    this.header = {
-      marker: span('', {}),
-      label: span('', { bold: true }),
-      detail: span('', { dim: true }),
-      hint: inlineHint('', { dim: true }),
-      tip: inlineHint('', { color: themeColor('textDim') }),
-    };
-    const headerBlock = multiLine('', { userSelect: 'none' });
-    const { marker, label, detail, hint, tip: tipSpan } = this.header;
+    const marker = new Span('');
+    const label = new Span('');
+    label.style.bold = true;
+    const detail = new Span('');
+    detail.style.dim = true;
+    const hint = inlineHint('', { dim: true });
+    const tipSpan = inlineHint('', { color: themeColor('textDim') });
+    this.header = { marker, label, detail, hint, tip: tipSpan };
+
+    const headerBlock = new TextBlock('');
+    headerBlock.style.userSelect = 'none';
     headerBlock.append(marker, label, detail, hint, tipSpan);
+
+    this.summaryBlock.style.dim = true;
+    this.summaryRow.style.paddingLeft = BODY_INDENT.length;
+    this.summaryRow.append(this.summaryBlock);
+
     this.style.paddingTop = 1;
     this.append(headerBlock);
     if (instruction !== undefined) {
-      this.append(indented(BODY_INDENT.length, multiLine(instruction, { dim: true })));
+      const instructionBlock = new TextBlock(instruction);
+      instructionBlock.style.dim = true;
+      const instructionRow = new Box();
+      instructionRow.style.paddingLeft = BODY_INDENT.length;
+      instructionRow.append(instructionBlock);
+      this.append(instructionRow);
     }
     this.append(this.summaryRow);
     this.showHeader();
     this.showSummary();
 
     this.startBlink();
+  }
+
+  override connectedCallback(): void {
+    if (!this.done && !this.canceled) this.startBlink();
+  }
+
+  override disconnectedCallback(): void {
+    this.stopBlink();
   }
 
   private addInstructionChild(): void {
@@ -108,6 +134,7 @@ export class CompactionComponent extends Box implements DomComponent {
       this.addSummaryChild();
     }
     this.lines.invalidate();
+    this.showHeader();
   }
 
   render(width: number): readonly string[] {
@@ -271,12 +298,14 @@ export class CompactionComponent extends Box implements DomComponent {
   }
 
   private startBlink(): void {
+    if (this.blinkTimer !== null || this.done || this.canceled) return;
     this.blinkTimer = setInterval(() => {
       this.blinkOn = !this.blinkOn;
       this.headerText.setText(this.buildHeader());
       this.showHeader();
       this.ui?.requestRender();
     }, BLINK_INTERVAL);
+    this.blinkTimer.unref?.();
   }
 
   private stopBlink(): void {

@@ -6,7 +6,16 @@ import {
   truncateToWidth,
   visibleWidth,
 } from '@moonshot-ai/pi-tui';
-import { Box, ScrollView, themeColor } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  eventMap,
+  ScrollView,
+  Span,
+  TextBlock,
+  themeColor,
+  TuiCustomEvent,
+  type ElementEventMap,
+} from '@moonshot-ai/pi-tui/dom';
 import {
   DEFAULT_FOLLOW_UP_BEHAVIOR,
   FOLLOW_UP_KEYMAP,
@@ -17,18 +26,7 @@ import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import { padEndToWidth } from '#/tui/utils/text-width';
 
-import {
-  blankRow,
-  ElementDialog,
-  indented,
-  listView,
-  multiLine,
-  ONE_ROW,
-  RULED_FRAME_STYLE,
-  singleLine,
-  span,
-} from './dialog-elements';
-import { scrollingFrame } from './form-elements';
+import { ElementDialog, listView, ONE_ROW } from './dialog-elements';
 import { HintRow, KeyHints } from './key-hints';
 
 export interface KeyboardShortcut {
@@ -118,10 +116,178 @@ const CLOSE_HINT: LocalizedText = {
   zh: 'Esc / Enter / q 关闭 · ↑↓ 滚动',
 };
 
+export interface HelpPanelViewOptions {
+  shortcuts?: readonly KeyboardShortcut[];
+  commands?: readonly HelpPanelCommand[];
+  scrollTop?: number;
+  contentHeight?: number;
+  scrollNoteText?: string;
+  scrolls?: boolean;
+}
+
+export interface HelpPanelViewEventMap extends ElementEventMap {
+  scrollwheel: TuiCustomEvent<{ readonly deltaY: number }>;
+}
+
+export class HelpPanelView extends ScrollView {
+  declare readonly [eventMap]: HelpPanelViewEventMap;
+
+  readonly #content = listView();
+  readonly #scrollNote = new HintRow(
+    { ...ONE_ROW, color: themeColor('textMuted') },
+    { paddingLeft: 1 },
+  );
+  #shortcuts: readonly KeyboardShortcut[] = [];
+  #commands: readonly HelpPanelCommand[] = [];
+  #scrolls = false;
+
+  constructor(options: HelpPanelViewOptions = {}) {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+
+    this.#content.style.overflowY = 'hidden';
+    this.addEventListener('wheel', (event) => {
+      if (!this.#scrolls) return;
+      event.preventDefault();
+      if (event.deltaY === 0) return;
+      this.dispatchEvent(new TuiCustomEvent('scrollwheel', { detail: { deltaY: event.deltaY } }));
+    });
+    this.append(this.#content, this.#scrollNote.element);
+
+    this.#shortcuts = options.shortcuts ?? [];
+    this.#commands = options.commands ?? [];
+    this.#rebuildContent();
+    this.scrolls = options.scrolls ?? false;
+    this.contentHeight = options.contentHeight;
+    this.scrollTopOffset = options.scrollTop ?? 0;
+    this.scrollNoteText = options.scrollNoteText ?? '';
+  }
+
+  get shortcuts(): readonly KeyboardShortcut[] {
+    return this.#shortcuts;
+  }
+
+  set shortcuts(value: readonly KeyboardShortcut[]) {
+    this.#shortcuts = value;
+    this.#rebuildContent();
+  }
+
+  get commands(): readonly HelpPanelCommand[] {
+    return this.#commands;
+  }
+
+  set commands(value: readonly HelpPanelCommand[]) {
+    this.#commands = value;
+    this.#rebuildContent();
+  }
+
+  get scrolls(): boolean {
+    return this.#scrolls;
+  }
+
+  set scrolls(value: boolean) {
+    this.#scrolls = value;
+    this.#scrollNote.element.hidden = !value;
+  }
+
+  get contentHeight(): number | undefined {
+    return this.#content.style.height;
+  }
+
+  set contentHeight(value: number | undefined) {
+    this.#content.style.height = value;
+  }
+
+  get scrollTopOffset(): number {
+    return this.#content.scrollTop;
+  }
+
+  set scrollTopOffset(value: number) {
+    this.#content.scrollTop = value;
+  }
+
+  get scrollNoteText(): string {
+    return this.#scrollNote.text;
+  }
+
+  set scrollNoteText(value: string) {
+    this.#scrollNote.text = value;
+  }
+
+  get measuredScrollHeight(): number {
+    return this.#content.scrollHeight;
+  }
+
+  get measuredClientHeight(): number {
+    return this.#content.clientHeight;
+  }
+
+  #rebuildContent(): void {
+    const shortcuts = this.#shortcuts;
+    const commands = this.#commands;
+    const labels = commands.map(commandLabel);
+    const kbdWidth = Math.max(8, ...shortcuts.map((s) => visibleWidth(s.keys)));
+    const cmdWidth = Math.max(12, ...labels.map((l) => visibleWidth(l)));
+
+    const title = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 }, t(CLOSE_HINT));
+    const name = new TextBlock('');
+    name.style.textWrap = 'nowrap';
+    name.style.textOverflow = 'ellipsis';
+    name.style.color = themeColor('textMuted');
+    const helpSpan = new Span(t({ en: 'help', zh: '帮助' }));
+    helpSpan.style.color = themeColor('primary');
+    helpSpan.style.bold = true;
+    name.append(helpSpan, ' · ');
+    title.element.insertBefore(name, title.element.children[0] ?? null);
+
+    const greeting = new TextBlock(t(GREETING));
+    greeting.style.color = themeColor('textDim');
+    const greetingRow = new Box();
+    greetingRow.style.paddingLeft = 2;
+    greetingRow.append(greeting);
+
+    const shortcutsHeading = new TextBlock(t({ en: 'Keyboard shortcuts', zh: '快捷键' }));
+    shortcutsHeading.style.textWrap = 'nowrap';
+    shortcutsHeading.style.textOverflow = 'ellipsis';
+    shortcutsHeading.style.bold = true;
+    const shortcutsHeadingRow = new Box();
+    shortcutsHeadingRow.style.paddingLeft = 2;
+    shortcutsHeadingRow.append(shortcutsHeading);
+
+    const commandsHeading = new TextBlock(t({ en: 'Slash commands', zh: '斜杠命令' }));
+    commandsHeading.style.textWrap = 'nowrap';
+    commandsHeading.style.textOverflow = 'ellipsis';
+    commandsHeading.style.bold = true;
+    const commandsHeadingRow = new Box();
+    commandsHeadingRow.style.paddingLeft = 2;
+    commandsHeadingRow.append(commandsHeading);
+
+    const spacer = (): Box => {
+      const box = new Box();
+      box.style.height = 1;
+      return box;
+    };
+
+    this.#content.replaceChildren(
+      title.element,
+      spacer(),
+      greetingRow,
+      spacer(),
+      shortcutsHeadingRow,
+      ...shortcuts.map((s) => entryRow(s.keys, kbdWidth, 'warning', s.description)),
+      spacer(),
+      commandsHeadingRow,
+      ...commands.map((command, index) => entryRow(labels[index]!, cmdWidth, 'primary', command.description)),
+      spacer(),
+    );
+  }
+}
+
 interface HelpElements {
-  readonly root: Box;
-  readonly content: ScrollView;
-  readonly scrollNote: HintRow;
+  readonly root: HelpPanelView;
 }
 
 export class HelpPanelComponent extends ElementDialog<HelpElements> {
@@ -229,7 +395,8 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
   override consumeLayoutChange(): boolean {
     const { elements } = this;
     if (elements?.root.isConnected !== true) return false;
-    const { scrollHeight: contentRows, clientHeight: viewRows } = elements.content;
+    const contentRows = elements.root.measuredScrollHeight;
+    const viewRows = elements.root.measuredClientHeight;
     if (contentRows === this.laidOut?.contentRows && viewRows === this.laidOut.viewRows) return false;
     this.laidOut = { contentRows, viewRows };
     this.updateElements();
@@ -249,54 +416,26 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
   }
 
   protected createElements(): HelpElements {
-    const shortcuts = this.shortcuts();
-    const commands = this.sortedCommands();
-    const labels = commands.map(commandLabel);
-    const kbdWidth = Math.max(8, ...shortcuts.map((s) => visibleWidth(s.keys)));
-    const cmdWidth = Math.max(12, ...labels.map((l) => visibleWidth(l)));
-    const title = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 }, t(CLOSE_HINT));
-    const name = singleLine('', { color: themeColor('textMuted') });
-    name.append(
-      span(t({ en: 'help', zh: '帮助' }), { color: themeColor('primary'), bold: true }),
-      ' · ',
-    );
-    title.element.insertBefore(name, title.element.children[0] ?? null);
-    const content = listView();
-    content.style.overflowY = 'hidden';
-    content.append(
-      title.element,
-      blankRow(),
-      indented(2, multiLine(t(GREETING), { color: themeColor('textDim') })),
-      blankRow(),
-      indented(2, singleLine(t({ en: 'Keyboard shortcuts', zh: '快捷键' }), { bold: true })),
-      ...shortcuts.map((s) => entryRow(s.keys, kbdWidth, 'warning', s.description)),
-      blankRow(),
-      indented(2, singleLine(t({ en: 'Slash commands', zh: '斜杠命令' }), { bold: true })),
-      ...commands.map((command, index) => entryRow(labels[index]!, cmdWidth, 'primary', command.description)),
-      blankRow(),
-    );
-    const scrollNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
-    const elements: HelpElements = { root: scrollingFrame(RULED_FRAME_STYLE), content, scrollNote };
-    elements.root.addEventListener('wheel', (event) => {
-      if (!this.scrolls()) return;
-      event.preventDefault();
-      if (event.deltaY === 0) return;
-      this.scrollTop += event.deltaY;
+    const root = new HelpPanelView({
+      shortcuts: this.shortcuts(),
+      commands: this.sortedCommands(),
+    });
+    root.addEventListener('scrollwheel', ({ detail }) => {
+      this.scrollTop += detail.deltaY;
       this.updateElements();
     });
-    elements.root.append(content, elements.scrollNote.element);
-    return elements;
+    return { root };
   }
 
-  protected syncElements(elements: HelpElements): void {
+  protected syncElements({ root }: HelpElements): void {
     const rows = this.contentRows();
     const viewRows = this.viewRows();
     const scrolls = this.scrolls();
     this.scrollTop = scrolls ? Math.max(0, Math.min(this.scrollTop, rows - viewRows)) : 0;
-    elements.content.style.height = scrolls ? Math.min(rows, this.maxVisible()) : undefined;
-    elements.content.scrollTop = this.scrollTop;
-    elements.scrollNote.element.hidden = !scrolls;
-    elements.scrollNote.text = scrolls
+    root.scrolls = scrolls;
+    root.contentHeight = scrolls ? Math.min(rows, this.maxVisible()) : undefined;
+    root.scrollTopOffset = this.scrollTop;
+    root.scrollNoteText = scrolls
       ? t({
           en: `showing ${String(this.scrollTop + 1)}-${String(this.scrollTop + viewRows)} of ${String(rows)}`,
           zh: `第 ${String(this.scrollTop + 1)}-${String(this.scrollTop + viewRows)} 行，共 ${String(rows)} 行`,
@@ -311,12 +450,21 @@ function commandLabel(command: HelpPanelCommand): string {
 }
 
 function entryRow(label: string, labelWidth: number, tone: ColorToken, description: string): Box {
+  const labelBlock = new TextBlock(label);
+  labelBlock.style.textWrap = 'nowrap';
+  labelBlock.style.textOverflow = 'ellipsis';
+  labelBlock.style.color = themeColor(tone);
+  labelBlock.style.width = labelWidth;
+  labelBlock.style.flexShrink = 0;
+  const descBlock = new TextBlock(description);
+  descBlock.style.textWrap = 'nowrap';
+  descBlock.style.textOverflow = 'ellipsis';
+  descBlock.style.color = themeColor('textDim');
   const row = new Box();
-  Object.assign(row.style, { flexDirection: 'row', gap: 2, paddingLeft: 4 });
-  row.append(
-    singleLine(label, { color: themeColor(tone), width: labelWidth, flexShrink: 0 }),
-    singleLine(description, { color: themeColor('textDim') }),
-  );
+  row.style.flexDirection = 'row';
+  row.style.gap = 2;
+  row.style.paddingLeft = 4;
+  row.append(labelBlock, descBlock);
   return row;
 }
 

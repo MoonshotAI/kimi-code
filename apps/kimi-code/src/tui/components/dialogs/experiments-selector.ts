@@ -5,7 +5,15 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  eventMap,
+  Span,
+  TextBlock,
+  themeColor,
+  TuiCustomEvent,
+  type ElementEventMap,
+} from '@moonshot-ai/pi-tui/dom';
 import {
   BETA_MASTER_CONFIG_KEY,
   MASTER_ENV,
@@ -13,6 +21,7 @@ import {
   type ExperimentalFeatureState,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { CONTROL_ACTIVE_BG, CONTROL_HOVER_BG } from '#/tui/components/ui/styles';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { searchWords, t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
@@ -26,26 +35,17 @@ import {
 } from '#/tui/utils/searchable-list';
 import { wrapWords } from '#/tui/utils/text-width';
 
+import { DialogTitleRow, RuledScrollDialogView, SearchQueryRow } from './choice-picker';
 import {
-  blankRow,
   choiceLine,
   DECORATION,
   ElementDialog,
-  indented,
   listView,
-  multiLine,
   ONE_ROW,
-  PointerPressTracker,
   revealRow,
-  RULED_FRAME_STYLE,
   showChoice,
-  singleLine,
-  span,
-  wrapped,
 } from './dialog-elements';
-import { scrollingFrame } from './form-elements';
-import { HintRow, inlineHint, KeyHints } from './key-hints';
-import { ElementButtons } from './element-button';
+import { HintRow, KeyHints } from './key-hints';
 
 const ELLIPSIS = '…';
 const DEFAULT_BETA_STATE: BetaMasterSwitchState = {
@@ -94,11 +94,6 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   private readonly list: SearchableList<SelectorItem>;
   private readonly draft = new Map<string, boolean>();
   private readonly shownAt = Date.now();
-  private readonly buttons = new ElementButtons({
-    active: () => this.focused,
-    onAct: () => this.updateElements(),
-  });
-  private readonly press = new PointerPressTracker();
 
   constructor(opts: ExperimentsSelectorOptions) {
     super();
@@ -248,137 +243,66 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   }
 
   protected createElements(): LabElements {
-    const searchHint = inlineHint(t({ en: '  (type to search)', zh: '  （输入即可搜索）' }), {
-      color: themeColor('textMuted'),
+    const root = new ExperimentsSelectorView({
+      shownAt: this.shownAt,
     });
-    const title = singleLine('');
-    title.append(
-      span(t({ en: 'Lab', zh: '实验室' }), { color: themeColor('primary'), bold: true }),
-      searchHint,
-    );
-    const query = span('', { color: themeColor('text') });
-    const search = singleLine('');
-    search.append(
-      span(t({ en: 'Search: ', zh: '搜索：' }), { color: themeColor('primary') }),
-      query,
-    );
-    const applyButton = singleLine(
-      t({ en: '[ Apply changes and reload ]', zh: '[ 应用更改并重新加载 ]' }),
-      { flexShrink: 0, userSelect: 'none' },
-    );
-    const applyRow = new Box();
-    Object.assign(applyRow.style, { flexDirection: 'row', paddingLeft: 1 });
-    const summary = span('', {});
-    const summaryLine = singleLine('');
-    summaryLine.append(span('  ', DECORATION), summary);
-    applyRow.append(applyButton, summaryLine);
-    const elements: LabElements = {
-      root: scrollingFrame(RULED_FRAME_STYLE),
-      searchHint,
-      hint: new KeyHints('textMuted', { paddingLeft: 1 }),
-      search,
-      query,
-      noMatches: singleLine(t({ en: 'No matches', zh: '没有匹配项' }), {
-        color: themeColor('textMuted'),
-      }),
-      rows: listView(),
-      tally: new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 }),
-      applyButton,
-      summary,
-      items: [],
-    };
-    this.press.watch(elements.root);
-    elements.root.addEventListener('wheel', (event) => {
-      if (!this.focused) return;
-      event.preventDefault();
+    root.addEventListener('pagewheel', ({ detail }) => {
       const view = this.list.view();
-      if (view.page.pageCount > 1 && event.deltaY !== 0) {
+      if (view.page.pageCount > 1 && detail.deltaY !== 0) {
         const before = view.selectedIndex;
-        if (event.deltaY < 0) this.list.pageUp();
+        if (detail.deltaY < 0) this.list.pageUp();
         else this.list.pageDown();
         if (this.list.view().selectedIndex !== before) this.updateElements();
       }
     });
-    elements.root.append(
-      indented(1, title),
-      elements.hint.element,
-      blankRow(),
-      indented(1, search),
-      indented(3, elements.noMatches),
-      elements.rows,
-      blankRow(),
-      elements.tally.element,
-      applyRow,
-    );
-    this.buttons.set('apply', applyButton, () => {
+    root.addEventListener('itemselect', ({ detail }) => {
+      if (this.list.view().selectedIndex !== detail.index) {
+        this.list.moveTo(detail.index);
+        this.updateElements();
+      }
+    });
+    root.addEventListener('itemactivate', ({ detail }) => {
+      const item = this.list.view().items[detail.index];
+      if (item !== undefined) {
+        this.toggleDraft(item);
+        this.updateElements();
+      }
+    });
+    root.addEventListener('apply', () => {
       this.apply();
+      this.updateElements();
     });
-    return elements;
+    return { root };
   }
 
-  protected syncElements(elements: LabElements): void {
+  protected syncElements({ root }: LabElements): void {
     const view = this.list.view();
-    elements.hint.text = this.hint(view);
-    elements.searchHint.hidden = view.query.length > 0;
-    elements.search.hidden = view.query.length === 0;
-    elements.query.textContent = view.query;
-    elements.noMatches.hidden = view.items.length > 0;
-    elements.rows.hidden = !elements.noMatches.hidden;
     const shown = view.items.slice(view.page.start, view.page.end);
-    if (elements.items.length !== shown.length || elements.items.some((row, offset) => row.item !== shown[offset])) {
-      elements.items = shown.map((item) => this.itemRow(item));
-      elements.rows.replaceChildren(...groupedRows(elements.items));
-    }
-    elements.items.forEach((row, offset) => {
-      row.index = view.page.start + offset;
-      this.showItem(row, row.index === view.selectedIndex);
-    });
-    revealRow(elements.items[view.selectedIndex - view.page.start]?.element);
     const more = view.items.length - view.page.end;
-    elements.tally.element.hidden = view.query.length === 0 && more <= 0;
-    elements.tally.text =
-      view.query.length > 0
-        ? `${String(view.items.length)} / ${String(this.items.length)}`
-        : moreBelowLabel(more);
-    const count = this.draftChanges().length;
-    Object.assign(elements.applyButton.style, {
-      color: themeColor(count === 0 ? 'textDim' : 'primary'),
-      bold: count > 0,
-    });
-    this.buttons.get('apply')!.disabled = count === 0;
-    elements.summary.textContent = changeSummary(count);
-    elements.summary.style.color = themeColor(count === 0 ? 'textMuted' : 'success');
-  }
-
-  private itemRow(item: SelectorItem): LabItemRow {
-    const { line, pointer, label: title } = choiceLine(item.title);
-    const status = new Span('');
-    line.append('  ', status);
-    const detail = singleLine('', { color: themeColor('textMuted') });
-    const element = new Box();
-    element.append(line, indented(4, detail));
-    const description = wrapped(item.description, 'textMuted');
-    if (description !== undefined) element.append(indented(4, description));
-    const row: LabItemRow = { element, item, pointer, title, status, detail, index: 0 };
-    this.press.bindListItem(element, this.list, {
-      active: () => this.focused,
-      shownAt: this.shownAt,
-      index: () => row.index,
-      onChange: () => this.updateElements(),
-      activate: (chosen) => this.toggleDraft(chosen),
-    });
-    return row;
-  }
-
-  private showItem(row: LabItemRow, selected: boolean): void {
-    showChoice(row.pointer, row.title, selected);
-    const enabled = this.effectiveItemEnabled(row.item);
-    row.status.textContent = enabledLabel(enabled);
-    row.status.style.color = themeColor(enabled ? 'success' : 'textDim');
-    const detail = this.itemDetail(row.item);
-    row.detail.textContent = this.isDraftChanged(row.item)
-      ? t({ en: `${detail} · modified`, zh: `${detail} · 已修改` })
-      : detail;
+    root.focused = this.focused;
+    root.state = {
+      hint: this.hint(view),
+      query: view.query,
+      pageStart: view.page.start,
+      items: shown.map((item) => {
+        const baseDetail = this.itemDetail(item);
+        return {
+          item,
+          enabled: this.effectiveItemEnabled(item),
+          detail: this.isDraftChanged(item)
+            ? t({ en: `${baseDetail} · modified`, zh: `${baseDetail} · 已修改` })
+            : baseDetail,
+        };
+      }),
+      selectedIndex: view.selectedIndex,
+      tallyText:
+        view.query.length > 0
+          ? `${String(view.items.length)} / ${String(this.items.length)}`
+          : more > 0
+            ? moreBelowLabel(more)
+            : '',
+      changeCount: this.draftChanges().length,
+    };
   }
 
   private effectiveBetaMasterEnabled(): boolean {
@@ -512,18 +436,10 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   }
 }
 
-interface LabElements {
-  readonly root: Box;
-  readonly searchHint: Span;
-  readonly hint: KeyHints;
-  readonly search: TextBlock;
-  readonly query: Span;
-  readonly noMatches: TextBlock;
-  readonly rows: Box;
-  readonly tally: HintRow;
-  readonly applyButton: TextBlock;
-  readonly summary: Span;
-  items: LabItemRow[];
+interface LabRowData {
+  readonly item: SelectorItem;
+  readonly enabled: boolean;
+  readonly detail: string;
 }
 
 interface LabItemRow {
@@ -534,6 +450,229 @@ interface LabItemRow {
   readonly status: Span;
   readonly detail: TextBlock;
   index: number;
+}
+
+export interface ExperimentsSelectorViewState {
+  readonly hint: string;
+  readonly query: string;
+  readonly items: readonly LabRowData[];
+  readonly pageStart: number;
+  readonly selectedIndex: number;
+  readonly tallyText: string;
+  readonly changeCount: number;
+}
+
+export interface ExperimentsSelectorViewOptions {
+  state?: ExperimentsSelectorViewState;
+  focused?: boolean;
+  shownAt?: number;
+}
+
+export interface ExperimentsSelectorViewEventMap extends ElementEventMap {
+  itemselect: TuiCustomEvent<{ readonly index: number }>;
+  itemactivate: TuiCustomEvent<{ readonly index: number }>;
+  pagewheel: TuiCustomEvent<{ readonly deltaY: number }>;
+  apply: TuiCustomEvent<null>;
+}
+
+const EMPTY_LAB_STATE: ExperimentsSelectorViewState = {
+  hint: '',
+  query: '',
+  items: [],
+  pageStart: 0,
+  selectedIndex: 0,
+  tallyText: '',
+  changeCount: 0,
+};
+
+export class ExperimentsSelectorView extends RuledScrollDialogView {
+  declare readonly [eventMap]: ExperimentsSelectorViewEventMap;
+
+  readonly #titleRow = new DialogTitleRow({
+    title: t({ en: 'Lab', zh: '实验室' }),
+    searchable: true,
+  });
+  readonly #hint = new KeyHints('textMuted', { paddingLeft: 1 });
+  readonly #searchRow = new SearchQueryRow();
+  readonly #noMatches = new Box();
+  readonly #rows = listView();
+  readonly #tally = new HintRow(
+    { ...ONE_ROW, color: themeColor('textMuted') },
+    { paddingLeft: 1 },
+  );
+  readonly #applyButton = new TextBlock(
+    t({ en: '[ Apply changes and reload ]', zh: '[ 应用更改并重新加载 ]' }),
+  );
+  readonly #summary = new Span('');
+  #rowItems: LabItemRow[] = [];
+  #state: ExperimentsSelectorViewState = EMPTY_LAB_STATE;
+  #applyArmed = false;
+  #applyLeft = false;
+
+  constructor(options: ExperimentsSelectorViewOptions = {}) {
+    super({ focused: options.focused, shownAt: options.shownAt, fadeOnBlur: false });
+
+    const emptyText = new TextBlock(t({ en: 'No matches', zh: '没有匹配项' }));
+    emptyText.style.textWrap = 'nowrap';
+    emptyText.style.textOverflow = 'ellipsis';
+    emptyText.style.color = themeColor('textMuted');
+    this.#noMatches.style.paddingLeft = 3;
+    this.#noMatches.append(emptyText);
+
+    this.#applyButton.style.textWrap = 'nowrap';
+    this.#applyButton.style.textOverflow = 'ellipsis';
+    this.#applyButton.style.flexShrink = 0;
+    this.#applyButton.style.userSelect = 'none';
+    this.#applyButton.addEventListener('pointerenter', () => {
+      this.#applyLeft = false;
+      this.#syncApplyButton();
+    });
+    this.#applyButton.addEventListener('pointerleave', () => {
+      this.#applyLeft = true;
+      this.#syncApplyButton();
+    });
+    this.#applyButton.addEventListener('pointerdown', (event) => {
+      if (!this.#canApply() || event.button !== 'left') {
+        this.#applyArmed = false;
+        return;
+      }
+      this.#applyArmed = true;
+      this.#applyLeft = false;
+      event.preventDefault();
+    });
+    this.#applyButton.addEventListener('click', (event) => {
+      const armed = this.#applyArmed;
+      this.#applyArmed = false;
+      if (!armed || !this.#canApply() || event.button !== 'left') return;
+      event.preventDefault();
+      this.dispatchEvent(new TuiCustomEvent('apply', { detail: null }));
+    });
+
+    const summaryGap = new Span('  ');
+    summaryGap.style.userSelect = DECORATION.userSelect;
+    summaryGap.style.pointerEvents = DECORATION.pointerEvents;
+    const summaryLine = new TextBlock('');
+    summaryLine.style.textWrap = 'nowrap';
+    summaryLine.style.textOverflow = 'ellipsis';
+    summaryLine.append(summaryGap, this.#summary);
+    const applyRow = new Box();
+    applyRow.style.flexDirection = 'row';
+    applyRow.style.paddingLeft = 1;
+    applyRow.append(this.#applyButton, summaryLine);
+
+    const topSpacer = new Box();
+    topSpacer.style.height = 1;
+    const bottomSpacer = new Box();
+    bottomSpacer.style.height = 1;
+
+    this.forwardFocusedWheel((deltaY) => {
+      this.dispatchEvent(new TuiCustomEvent('pagewheel', { detail: { deltaY } }));
+    });
+    this.append(
+      this.#titleRow,
+      this.#hint.element,
+      topSpacer,
+      this.#searchRow,
+      this.#noMatches,
+      this.#rows,
+      bottomSpacer,
+      this.#tally.element,
+      applyRow,
+    );
+
+    this.state = options.state ?? EMPTY_LAB_STATE;
+  }
+
+  get state(): ExperimentsSelectorViewState {
+    return this.#state;
+  }
+
+  set state(next: ExperimentsSelectorViewState) {
+    this.#state = next;
+    this.#hint.text = next.hint;
+    this.#titleRow.hasQuery = next.query.length > 0;
+    this.#searchRow.query = next.query;
+    this.#noMatches.hidden = next.items.length > 0;
+    this.#rows.hidden = next.items.length === 0;
+    if (
+      this.#rowItems.length !== next.items.length ||
+      this.#rowItems.some((row, offset) => row.item !== next.items[offset]!.item)
+    ) {
+      this.#rowItems = next.items.map(({ item }) => this.#buildItemRow(item));
+      this.#rows.replaceChildren(...groupedRows(this.#rowItems));
+    }
+    this.#rowItems.forEach((row, offset) => {
+      const data = next.items[offset];
+      if (data === undefined) return;
+      row.index = next.pageStart + offset;
+      showChoice(row.pointer, row.title, row.index === next.selectedIndex);
+      row.status.textContent = enabledLabel(data.enabled);
+      row.status.style.color = themeColor(data.enabled ? 'success' : 'textDim');
+      row.detail.textContent = data.detail;
+    });
+    revealRow(this.#rowItems[next.selectedIndex - next.pageStart]?.element);
+    this.#tally.element.hidden = next.tallyText === '';
+    this.#tally.text = next.tallyText;
+    this.#syncApplyButton();
+  }
+
+  protected override onFocusChange(): void {
+    this.#syncApplyButton();
+  }
+
+  #canApply(): boolean {
+    return this.focused && this.#state.changeCount > 0;
+  }
+
+  #syncApplyButton(): void {
+    const count = this.#state.changeCount;
+    const interactive = this.#canApply();
+    this.#applyButton.style.color = themeColor(count === 0 ? 'textDim' : 'primary');
+    this.#applyButton.style.bold = count > 0;
+    this.#applyButton.style['&:hover'] = interactive
+      ? { backgroundColor: CONTROL_HOVER_BG }
+      : undefined;
+    this.#applyButton.style['&:active'] =
+      interactive && !this.#applyLeft ? { backgroundColor: CONTROL_ACTIVE_BG } : undefined;
+    if (!interactive) this.#applyArmed = false;
+    this.#summary.textContent = changeSummary(count);
+    this.#summary.style.color = themeColor(count === 0 ? 'textMuted' : 'success');
+  }
+
+  #buildItemRow(item: SelectorItem): LabItemRow {
+    const { line, pointer, label: title } = choiceLine(item.title);
+    const status = new Span('');
+    line.append('  ', status);
+    const detail = new TextBlock('');
+    detail.style.textWrap = 'nowrap';
+    detail.style.textOverflow = 'ellipsis';
+    detail.style.color = themeColor('textMuted');
+    const detailRow = new Box();
+    detailRow.style.paddingLeft = 4;
+    detailRow.append(detail);
+    const element = new Box();
+    element.append(line, detailRow);
+    const words = item.description.trim().split(/\s+/).join(' ');
+    if (words.length > 0) {
+      const description = new TextBlock(words);
+      description.style.color = themeColor('textMuted');
+      const descRow = new Box();
+      descRow.style.paddingLeft = 4;
+      descRow.append(description);
+      element.append(descRow);
+    }
+    const row: LabItemRow = { element, item, pointer, title, status, detail, index: 0 };
+    this.bindRow(
+      element,
+      () => this.dispatchEvent(new TuiCustomEvent('itemselect', { detail: { index: row.index } })),
+      () => this.dispatchEvent(new TuiCustomEvent('itemactivate', { detail: { index: row.index } })),
+    );
+    return row;
+  }
+}
+
+interface LabElements {
+  readonly root: ExperimentsSelectorView;
 }
 
 const groupHeadings = (): Readonly<Record<SelectorGroup, readonly [string, string]>> => ({
@@ -552,15 +691,24 @@ function groupedRows(rows: readonly LabItemRow[]): Box[] {
   let group: SelectorGroup | undefined;
   for (const row of rows) {
     if (row.item.group !== group) {
-      if (group !== undefined) out.push(blankRow());
+      if (group !== undefined) {
+        const spacer = new Box();
+        spacer.style.height = 1;
+        out.push(spacer);
+      }
       group = row.item.group;
       const [name, hint] = groupHeadings()[group];
-      const heading = multiLine('');
-      heading.append(
-        span(name, { color: themeColor('textStrong'), bold: true }),
-        span(hint, { color: themeColor('textMuted') }),
-      );
-      out.push(indented(1, heading));
+      const nameSpan = new Span(name);
+      nameSpan.style.color = themeColor('textStrong');
+      nameSpan.style.bold = true;
+      const hintSpan = new Span(hint);
+      hintSpan.style.color = themeColor('textMuted');
+      const heading = new TextBlock('');
+      heading.append(nameSpan, hintSpan);
+      const headingRow = new Box();
+      headingRow.style.paddingLeft = 1;
+      headingRow.append(heading);
+      out.push(headingRow);
     }
     out.push(row.element);
   }

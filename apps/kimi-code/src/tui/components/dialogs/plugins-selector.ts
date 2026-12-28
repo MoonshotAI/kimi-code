@@ -9,10 +9,14 @@ import {
 } from '@moonshot-ai/pi-tui';
 import {
   Box,
+  eventMap,
   Input as DomInput,
+  ScrollView,
   Span,
   TextBlock,
   themeColor,
+  TuiCustomEvent,
+  type ElementEventMap,
 } from '@moonshot-ai/pi-tui/dom';
 import {
   marketplaceEntryVisibleOnHost,
@@ -22,6 +26,7 @@ import {
   type PluginSummary,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { CONTROL_HOVER_BG } from '#/tui/components/ui/styles';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, fgHex, type ColorToken } from '#/tui/theme';
@@ -42,35 +47,26 @@ import { renderTabStrip } from '#/tui/utils/tab-strip';
 import { wrapWords } from '#/tui/utils/text-width';
 import { computeUpdateStatus, pluginMarketplaceCliDescription, type PluginMarketplaceEntry } from '#/utils/plugin-marketplace';
 
-import { ChoicePickerComponent } from './choice-picker';
+import { ChoicePickerComponent, DialogTitleRow, RuledScrollDialogView } from './choice-picker';
 import {
-  blankRow,
   choiceLine,
   ElementDialog,
-  indented,
   listView,
-  multiLine,
   ONE_ROW,
   PointerPressTracker,
   revealRow,
-  RULED_FRAME_STYLE,
   showChoice,
   showText,
-  singleLine,
-  span,
   textRows,
-  wrappedText,
 } from './dialog-elements';
 import { HintRow, hintRows, inlineHint, KeyHints } from './key-hints';
 import {
-  bindHoverBackground,
   bindPanelKeys,
   DomTabStrip,
   focusOnPress,
   FormDialogContainer,
   laidOutWidth,
   promptedRow,
-  scrollingFrame,
   syncControlFocus,
 } from './form-elements';
 import { legacyInput, TextField } from './text-field';
@@ -130,9 +126,113 @@ interface McpItemRow {
   readonly label: Span;
 }
 
+interface McpRowData {
+  readonly item: PluginsOverviewItem;
+  readonly serverHint?: string;
+}
+
+export interface PluginMcpSelectorViewOptions {
+  title?: string;
+  hint?: string;
+  serversLabel?: string;
+  items?: readonly McpRowData[];
+  selectedIndex?: number;
+  focused?: boolean;
+  shownAt?: number;
+}
+
+export interface PluginMcpSelectorViewEventMap extends ElementEventMap {
+  itemselect: TuiCustomEvent<{ readonly index: number }>;
+  itemactivate: TuiCustomEvent<{ readonly index: number }>;
+}
+
+export class PluginMcpSelectorView extends RuledScrollDialogView {
+  declare readonly [eventMap]: PluginMcpSelectorViewEventMap;
+
+  readonly #titleRow = new DialogTitleRow();
+  readonly #hint = new KeyHints('textMuted', { paddingLeft: 1 });
+  readonly #list = listView();
+  #rows: McpItemRow[] = [];
+  #serversLabel = '';
+  #items: readonly McpRowData[] = [];
+  #selectedIndex = 0;
+
+  constructor(options: PluginMcpSelectorViewOptions = {}) {
+    super({ focused: options.focused, shownAt: options.shownAt, fadeOnBlur: false });
+
+    const topSpacer = new Box();
+    topSpacer.style.height = 1;
+    const bottomSpacer = new Box();
+    bottomSpacer.style.height = 1;
+
+    this.append(this.#titleRow, this.#hint.element, topSpacer, this.#list, bottomSpacer);
+
+    this.#titleRow.title = options.title ?? '';
+    this.#hint.text = options.hint ?? '';
+    this.#serversLabel = options.serversLabel ?? '';
+    this.#items = options.items ?? [];
+    this.#selectedIndex = options.selectedIndex ?? 0;
+    this.#rebuildList();
+  }
+
+  get items(): readonly McpRowData[] {
+    return this.#items;
+  }
+
+  set items(value: readonly McpRowData[]) {
+    this.#items = value;
+    this.#rebuildList();
+  }
+
+  get selectedIndex(): number {
+    return this.#selectedIndex;
+  }
+
+  set selectedIndex(value: number) {
+    this.#selectedIndex = value;
+    this.#syncSelection();
+  }
+
+  #rebuildList(): void {
+    this.#rows = this.#items.map(({ item, serverHint }) => buildMcpItemRow(item, serverHint));
+    this.#rows.forEach((row, index) => {
+      this.bindRow(
+        row.element,
+        () => this.dispatchEvent(new TuiCustomEvent('itemselect', { detail: { index } })),
+        () => this.dispatchEvent(new TuiCustomEvent('itemactivate', { detail: { index } })),
+      );
+    });
+    const servers = this.#rows.filter((_, index) => this.#items[index]!.item.kind === 'plugin');
+    const actions = this.#rows.filter((_, index) => this.#items[index]!.item.kind === 'action');
+    const emptyText = new TextBlock(t(NO_MCP_SERVERS));
+    emptyText.style.textWrap = 'nowrap';
+    emptyText.style.textOverflow = 'ellipsis';
+    emptyText.style.color = themeColor('textMuted');
+    const emptyRow = new Box();
+    emptyRow.style.paddingLeft = 2;
+    emptyRow.append(emptyText);
+    const spacer = new Box();
+    spacer.style.height = 1;
+    this.#list.replaceChildren(
+      sectionElement(this.#serversLabel),
+      ...(servers.length === 0 ? [emptyRow] : servers.map((row) => row.element)),
+      spacer,
+      sectionElement(t({ en: 'Actions', zh: '操作' })),
+      ...actions.map((row) => row.element),
+    );
+    this.#syncSelection();
+  }
+
+  #syncSelection(): void {
+    this.#rows.forEach(({ pointer, label }, index) => {
+      showChoice(pointer, label, index === this.#selectedIndex);
+    });
+    revealRow(this.#rows[this.#selectedIndex]?.element);
+  }
+}
+
 interface McpSelectorElements {
-  readonly root: Box;
-  readonly rows: readonly McpItemRow[];
+  readonly root: PluginMcpSelectorView;
 }
 
 export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElements> {
@@ -140,7 +240,6 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
   private readonly items: readonly PluginsOverviewItem[];
   private selectedIndex = 0;
   private readonly shownAt = Date.now();
-  private readonly press = new PointerPressTracker();
 
   constructor(opts: PluginMcpSelectorOptions) {
     super();
@@ -279,76 +378,81 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
   }
 
   protected createElements(): McpSelectorElements {
-    const rows = this.items.map((item) => this.itemRow(item));
-    const servers = rows.filter((_, index) => this.items[index]!.kind === 'plugin');
-    const actions = rows.filter((_, index) => this.items[index]!.kind === 'action');
-    const root = scrollingFrame(RULED_FRAME_STYLE);
-    this.press.watch(root);
-    rows.forEach((row, index) => {
-      this.press.bind(row.element, {
-        active: () => this.focused,
-        shownAt: this.shownAt,
-        select: () => {
-          if (this.selectedIndex !== index) {
-            this.selectedIndex = index;
-            this.updateElements();
-          }
-        },
-        activate: () => {
-          this.activateSelected();
-          this.updateElements();
-        },
-      });
+    const root = new PluginMcpSelectorView({
+      title: this.title(),
+      hint: this.hint(),
+      serversLabel: this.serversLabel(),
+      items: this.items.map((item) => ({ item, serverHint: this.serverHint(item) })),
+      selectedIndex: this.selectedIndex,
+      focused: this.focused,
+      shownAt: this.shownAt,
     });
-    const list = listView();
-    list.append(
-      sectionElement(this.serversLabel()),
-      ...(servers.length === 0
-        ? [indented(2, singleLine(t(NO_MCP_SERVERS), { color: themeColor('textMuted') }))]
-        : servers.map((row) => row.element)),
-      blankRow(),
-      sectionElement(t({ en: 'Actions', zh: '操作' })),
-      ...actions.map((row) => row.element),
-    );
-    root.append(
-      indented(1, singleLine(this.title(), { color: themeColor('primary'), bold: true })),
-      new KeyHints('textMuted', { paddingLeft: 1 }, this.hint()).element,
-      blankRow(),
-      list,
-      blankRow(),
-    );
-    return { root, rows };
+    root.addEventListener('itemselect', ({ detail }) => {
+      if (this.selectedIndex !== detail.index) {
+        this.selectedIndex = detail.index;
+        this.updateElements();
+      }
+    });
+    root.addEventListener('itemactivate', () => {
+      this.activateSelected();
+      this.updateElements();
+    });
+    return { root };
   }
 
-  private itemRow(item: PluginsOverviewItem): McpItemRow {
-    const { line: head, pointer, label } = choiceLine(item.label);
-    if (item.status !== undefined) {
-      head.append(span(`  ${item.status.text}`, { color: themeColor(item.status.tone) }));
-    }
-    const hint = this.serverHint(item);
-    if (hint !== undefined) head.append(span(`  ${hint}`, { color: themeColor('warning') }));
-    const element = new Box();
-    element.append(head, ...descriptionRows(item));
-    return { element, pointer, label };
+  protected syncElements({ root }: McpSelectorElements): void {
+    root.selectedIndex = this.selectedIndex;
+    root.focused = this.focused;
   }
+}
 
-  protected syncElements(elements: McpSelectorElements): void {
-    elements.rows.forEach(({ pointer, label }, index) => {
-      showChoice(pointer, label, index === this.selectedIndex);
-    });
-    revealRow(elements.rows[this.selectedIndex]?.element);
+function buildMcpItemRow(item: PluginsOverviewItem, hint: string | undefined): McpItemRow {
+  const { line: head, pointer, label } = choiceLine(item.label);
+  if (item.status !== undefined) {
+    const status = new Span(`  ${item.status.text}`);
+    status.style.color = themeColor(item.status.tone);
+    head.append(status);
   }
+  if (hint !== undefined) {
+    const hintSpan = new Span(`  ${hint}`);
+    hintSpan.style.color = themeColor('warning');
+    head.append(hintSpan);
+  }
+  const element = new Box();
+  element.append(head, ...descriptionRows(item));
+  return { element, pointer, label };
 }
 
 function sectionElement(label: string): Box {
-  return indented(1, singleLine(label, { color: themeColor('textDim'), bold: true }));
+  const block = new TextBlock(label);
+  block.style.textWrap = 'nowrap';
+  block.style.textOverflow = 'ellipsis';
+  block.style.color = themeColor('textDim');
+  block.style.bold = true;
+  const row = new Box();
+  row.style.paddingLeft = 1;
+  row.append(block);
+  return row;
 }
 
 function descriptionRows({ key, description }: PluginsOverviewItem): Box[] {
-  if (key === undefined) return wrappedText(4, description, 'textMuted');
-  const block = multiLine('', { color: themeColor('textMuted') });
-  block.append(inlineHint(`${key} · `), description.trim().split(/\s+/).join(' '));
-  return [indented(4, block)];
+  const words = description.trim().split(/\s+/).join(' ');
+  if (key === undefined) {
+    if (words.length === 0) return [];
+    const block = new TextBlock(words);
+    block.style.color = themeColor('textMuted');
+    const row = new Box();
+    row.style.paddingLeft = 4;
+    row.append(block);
+    return [row];
+  }
+  const block = new TextBlock('');
+  block.style.color = themeColor('textMuted');
+  block.append(inlineHint(`${key} · `), words);
+  const row = new Box();
+  row.style.paddingLeft = 4;
+  row.append(block);
+  return [row];
 }
 
 export type PluginRemoveConfirmResult =
@@ -614,6 +718,15 @@ const PLUGINS_PANEL_EXTERNAL_LINES = 2;
 const PLUGINS_PANEL_FOOTER_AND_TRANSCRIPT_ROWS = 3;
 const PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS = 30;
 
+export class PluginsPanelView extends ScrollView {
+  constructor() {
+    super();
+    this.style.borderTopStyle = 'solid';
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+  }
+}
+
 interface PluginsListView {
   readonly listView: Box;
   readonly partnerBox: Box;
@@ -625,7 +738,7 @@ interface PluginsListView {
 }
 
 interface PluginsPanelDom extends PluginsListView {
-  readonly root: Box;
+  readonly root: PluginsPanelView;
   readonly installingBox: Box;
   readonly installingText: TextBlock;
   readonly mainBox: Box;
@@ -635,9 +748,9 @@ interface PluginsPanelDom extends PluginsListView {
   readonly spacer: Box;
   listKey: string;
   rowBindings: {
+    readonly element: Box;
     readonly pointer: Span;
     readonly label: Span;
-    readonly syncHover: () => void;
     readonly index: number;
   }[];
   laidOut:
@@ -646,18 +759,30 @@ interface PluginsPanelDom extends PluginsListView {
 }
 
 function buildListView(): PluginsListView {
+  const partnerText = new TextBlock(t(PARTNERS_NOTE));
+  partnerText.style.color = themeColor('textMuted');
+  const partnerRow = new Box();
+  partnerRow.style.paddingLeft = 1;
+  partnerRow.append(partnerText);
+  const partnerSpacer = new Box();
+  partnerSpacer.style.height = 1;
   const partnerBox = new Box();
-  partnerBox.append(
-    indented(1, multiLine(t(PARTNERS_NOTE), { color: themeColor('textMuted') })),
-    blankRow(),
-  );
+  partnerBox.append(partnerRow, partnerSpacer);
+
   const noticeBox = new Box();
   const rowsBox = new Box();
   const summary = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
-  const sourceText = singleLine('', { color: themeColor('textMuted') });
-  const sourceBox = indented(1, sourceText);
+  const sourceText = new TextBlock('');
+  sourceText.style.textWrap = 'nowrap';
+  sourceText.style.textOverflow = 'ellipsis';
+  sourceText.style.color = themeColor('textMuted');
+  const sourceBox = new Box();
+  sourceBox.style.paddingLeft = 1;
+  sourceBox.append(sourceText);
+  const listSpacer = new Box();
+  listSpacer.style.height = 1;
   const listView = new Box();
-  listView.append(partnerBox, noticeBox, rowsBox, blankRow(), summary.element, sourceBox);
+  listView.append(partnerBox, noticeBox, rowsBox, listSpacer, summary.element, sourceBox);
   return { listView, partnerBox, noticeBox, rowsBox, summary, sourceBox, sourceText };
 }
 
@@ -832,9 +957,9 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
 
   private selectTabIndex(nextIndex: number, moveFocus: boolean): void {
     const count = PLUGINS_PANEL_TABS.length;
-    const wrapped = ((nextIndex % count) + count) % count;
-    if (wrapped === this.activeTabIndex) return;
-    this.activeTabIndex = wrapped;
+    const targetIndex = ((nextIndex % count) + count) % count;
+    if (targetIndex === this.activeTabIndex) return;
+    this.activeTabIndex = targetIndex;
     this.selectedIndex = 0;
     this.listStart = 0;
     this.requestMarketplaceIfNeeded();
@@ -993,20 +1118,24 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
   }
 
   protected override createDom(): PluginsPanelDom {
-    const root = scrollingFrame(RULED_FRAME_STYLE);
+    const root = new PluginsPanelView();
     this.press.watch(root);
 
-    const installingText = multiLine('', { color: themeColor('textMuted') });
+    const makeTitle = (): DialogTitleRow =>
+      new DialogTitleRow({ title: t({ en: 'Plugins', zh: '插件' }) });
+    const makeSpacer = (): Box => {
+      const box = new Box();
+      box.style.height = 1;
+      return box;
+    };
+
+    const installingText = new TextBlock('');
+    installingText.style.color = themeColor('textMuted');
+    const installingRow = new Box();
+    installingRow.style.paddingLeft = 2;
+    installingRow.append(installingText);
     const installingBox = new Box();
-    installingBox.append(
-      indented(
-        1,
-        singleLine(t({ en: 'Plugins', zh: '插件' }), { color: themeColor('primary'), bold: true }),
-      ),
-      blankRow(),
-      indented(2, installingText),
-      blankRow(),
-    );
+    installingBox.append(makeTitle(), makeSpacer(), installingRow, makeSpacer());
 
     const hint = new KeyHints('textMuted', { paddingLeft: 1 });
     const tabs = new DomTabStrip({
@@ -1022,14 +1151,11 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     spacer.style.flexShrink = 1;
     const mainBox = new Box();
     mainBox.append(
-      indented(
-        1,
-        singleLine(t({ en: 'Plugins', zh: '插件' }), { color: themeColor('primary'), bold: true }),
-      ),
+      makeTitle(),
       hint.element,
-      blankRow(),
+      makeSpacer(),
       tabs.box,
-      blankRow(),
+      makeSpacer(),
       list.listView,
       customView,
     );
@@ -1061,28 +1187,25 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
   private buildCustomView(): Box {
     const source = this.source.element();
     const urlCard = new Box();
-    Object.assign(urlCard.style, {
-      borderStyle: 'rounded',
-      borderColor: themeColor('primary'),
-      paddingLeft: 2,
-    });
+    urlCard.style.borderStyle = 'rounded';
+    urlCard.style.borderColor = themeColor('primary');
+    urlCard.style.paddingLeft = 2;
     urlCard.append(promptedRow(source));
     focusOnPress(urlCard, source);
     const urlWrap = new Box();
-    Object.assign(urlWrap.style, { paddingLeft: 1, paddingRight: 1 });
+    urlWrap.style.paddingLeft = 1;
+    urlWrap.style.paddingRight = 1;
     urlWrap.append(urlCard);
 
+    const note = new TextBlock(t(INSTALL_NOTE));
+    note.style.color = themeColor('textMuted');
+    const noteRow = new Box();
+    noteRow.style.paddingLeft = 1;
+    noteRow.append(note);
+    const customSpacer = new Box();
+    customSpacer.style.height = 1;
     const customView = new Box();
-    customView.append(
-      indented(
-        1,
-        multiLine(t(INSTALL_NOTE), {
-          color: themeColor('textMuted'),
-        }),
-      ),
-      blankRow(),
-      urlWrap,
-    );
+    customView.append(noteRow, customSpacer, urlWrap);
     return customView;
   }
 
@@ -1191,7 +1314,14 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     const entries = tab === 'official' ? this.officialEntries : this.thirdPartyEntries;
     const notices = this.marketplaceNotices();
     dom.noticeBox.replaceChildren(
-      ...notices.map(({ text, tone }) => indented(2, multiLine(text, { color: themeColor(tone) }))),
+      ...notices.map(({ text, tone }) => {
+        const block = new TextBlock(text);
+        block.style.color = themeColor(tone);
+        const row = new Box();
+        row.style.paddingLeft = 2;
+        row.append(block);
+        return row;
+      }),
     );
     const noticeRows = notices.reduce((rows, { text }) => rows + textRows(text, width - 2), 0);
     dom.sourceBox.hidden = market.status !== 'loaded';
@@ -1271,11 +1401,18 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
       dom.listKey = key;
       dom.rowBindings = [];
       const rows = build();
-      dom.rowsBox.replaceChildren(
-        ...(rows.length > 0
-          ? rows
-          : [indented(2, singleLine(emptyText, { color: themeColor('textMuted') }))]),
-      );
+      if (rows.length > 0) {
+        dom.rowsBox.replaceChildren(...rows);
+      } else {
+        const empty = new TextBlock(emptyText);
+        empty.style.textWrap = 'nowrap';
+        empty.style.textOverflow = 'ellipsis';
+        empty.style.color = themeColor('textMuted');
+        const emptyRow = new Box();
+        emptyRow.style.paddingLeft = 2;
+        emptyRow.append(empty);
+        dom.rowsBox.replaceChildren(emptyRow);
+      }
     }
     this.paintDomSelection(dom);
   }
@@ -1288,7 +1425,6 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     index: number,
     onActivate: () => void,
   ): Box {
-    const syncHover = bindHoverBackground(element, () => this.isFocused);
     this.press.bind(element, {
       active: () => this.isFocused,
       shownAt: this.shownAt,
@@ -1303,23 +1439,38 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
         onActivate();
       },
     });
-    dom.rowBindings.push({ pointer, label, syncHover, index });
+    dom.rowBindings.push({ element, pointer, label, index });
     return element;
   }
 
   private buildInstalledRowDom(dom: PluginsPanelDom, plugin: PluginSummary, index: number): Box {
     const { line: head, pointer, label } = choiceLine(plugin.displayName);
     const status = pluginStatus(plugin);
-    head.append(span(`  ${status.text}`, { color: themeColor(status.tone) }));
+    const statusSpan = new Span(`  ${status.text}`);
+    statusSpan.style.color = themeColor(status.tone);
+    head.append(statusSpan);
     const update = this.installedUpdateStatus(plugin);
     if (update !== undefined) {
-      head.append(span(`  ${updateText(update)}`, { color: themeColor('warning') }));
+      const updateSpan = new Span(`  ${updateText(update)}`);
+      updateSpan.style.color = themeColor('warning');
+      head.append(updateSpan);
     }
     if (this.opts.pluginHint?.id === plugin.id) {
-      head.append(span(`  ${this.opts.pluginHint.text}`, { color: themeColor('warning') }));
+      const hintSpan = new Span(`  ${this.opts.pluginHint.text}`);
+      hintSpan.style.color = themeColor('warning');
+      head.append(hintSpan);
     }
     const element = new Box();
-    element.append(head, ...wrappedText(4, overviewPluginDescription(plugin), 'textMuted'));
+    element.append(head);
+    const descWords = overviewPluginDescription(plugin).trim().split(/\s+/).join(' ');
+    if (descWords.length > 0) {
+      const desc = new TextBlock(descWords);
+      desc.style.color = themeColor('textMuted');
+      const descRow = new Box();
+      descRow.style.paddingLeft = 4;
+      descRow.append(desc);
+      element.append(descRow);
+    }
     return this.bindPluginRowDom(dom, element, pointer, label, index, () => {
       const chosen = this.opts.installed[index];
       if (chosen === undefined) return;
@@ -1361,11 +1512,22 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
   ): Box {
     const { line: head, pointer, label } = choiceLine(entry.displayName);
     const status = this.marketplaceRowStatus(entry);
-    head.append(span(`  ${status.text}`, { color: themeColor(status.tone) }));
+    const statusSpan = new Span(`  ${status.text}`);
+    statusSpan.style.color = themeColor(status.tone);
+    head.append(statusSpan);
     const element = new Box();
     element.append(
       head,
-      ...descLines.map((line) => indented(4, singleLine(line, { color: themeColor('textMuted') }))),
+      ...descLines.map((line) => {
+        const block = new TextBlock(line);
+        block.style.textWrap = 'nowrap';
+        block.style.textOverflow = 'ellipsis';
+        block.style.color = themeColor('textMuted');
+        const row = new Box();
+        row.style.paddingLeft = 4;
+        row.append(block);
+        return row;
+      }),
     );
     return this.bindPluginRowDom(dom, element, pointer, label, index, () => {
       if (!marketplaceEntryIsCloudOnly(entry)) {
@@ -1375,9 +1537,10 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
   }
 
   private paintDomSelection(dom: PluginsPanelDom): void {
+    const hover = this.isFocused ? { backgroundColor: CONTROL_HOVER_BG } : undefined;
     for (const binding of dom.rowBindings) {
       showChoice(binding.pointer, binding.label, binding.index === this.selectedIndex);
-      binding.syncHover();
+      binding.element.style['&:hover'] = hover;
     }
   }
 

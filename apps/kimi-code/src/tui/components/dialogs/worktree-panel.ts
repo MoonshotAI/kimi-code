@@ -7,7 +7,17 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { AnsiComponentElement, Box, themeColor, type Span, type TextBlock } from '@moonshot-ai/pi-tui/dom';
+import {
+  AnsiComponentElement,
+  Box,
+  eventMap,
+  Span,
+  TextBlock,
+  themeColor,
+  TuiCustomEvent,
+  type Element,
+  type ElementEventMap,
+} from '@moonshot-ai/pi-tui/dom';
 import type { KimiWorktree } from '@moonshot-ai/kimi-code-sdk';
 
 import { WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
@@ -28,21 +38,15 @@ import {
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { abbreviateHome } from '#/utils/paths';
 
+import { DialogTitleRow, SearchQueryRow } from './choice-picker';
 import {
-  blankRow,
   choiceLine,
   DECORATION,
   fadeUnlessFocused,
-  indented,
-  multiLine,
   ONE_ROW,
   PointerPressTracker,
-  ruledFoot,
-  ruledHead,
   showChoice,
   showText,
-  singleLine,
-  span,
 } from './dialog-elements';
 import { HintRow, inlineHint, KeyHints } from './key-hints';
 import { truncatePathLeft } from './session-picker';
@@ -120,22 +124,6 @@ export function suggestWorktreeName(query: string): string | undefined {
   return sanitized;
 }
 
-interface HeadElements {
-  readonly box: Box;
-  readonly searchHint: Span;
-  readonly hint: KeyHints;
-  readonly notice: Box;
-  readonly search: Box;
-  readonly query: Span;
-  shownNotice: WorktreePanelNotice | undefined;
-}
-
-interface FootElements {
-  readonly box: Box;
-  readonly status: Box;
-  readonly count: HintRow;
-}
-
 interface BodyRowElements {
   readonly element: Box;
   readonly nameCell: TextBlock;
@@ -147,29 +135,327 @@ interface BodyRowElements {
   index: number;
 }
 
-interface BodyElements {
-  readonly box: Box;
-  readonly emptyNodes: readonly Box[];
-  readonly emptyHeading: TextBlock;
-  readonly createCta: Span;
-  readonly rows: BodyRowElements[];
-  mode: 'none' | 'empty' | 'rows';
-  shownCount: number;
+export class WorktreeHeadView extends Box {
+  readonly #titleRow = new DialogTitleRow({
+    title: t({ en: 'Worktrees', zh: '工作树' }),
+    searchable: true,
+  });
+  readonly #hint = new KeyHints('textMuted', { paddingLeft: 1 });
+  readonly #notice = new Box();
+  readonly #searchRow = new SearchQueryRow();
+  #shownNotice: WorktreePanelNotice | undefined;
+  #focused = false;
+
+  constructor(options: { repoName?: string } = {}) {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+
+    const spacer = new Box();
+    spacer.style.height = 1;
+
+    this.append(this.#titleRow, this.#hint.element, this.#notice, spacer, this.#searchRow);
+    this.repoName = options.repoName ?? '';
+  }
+
+  get repoName(): string {
+    return this.#titleRow.note ?? '';
+  }
+
+  set repoName(value: string) {
+    this.#titleRow.note = value;
+  }
+
+  get query(): string {
+    return this.#searchRow.query;
+  }
+
+  set query(value: string) {
+    this.#titleRow.hasQuery = value.length > 0;
+    this.#searchRow.query = value;
+  }
+
+  get hint(): string {
+    return this.#hint.text;
+  }
+
+  set hint(value: string) {
+    this.#hint.text = value;
+  }
+
+  get notice(): WorktreePanelNotice | undefined {
+    return this.#shownNotice;
+  }
+
+  set notice(value: WorktreePanelNotice | undefined) {
+    if (this.#shownNotice === value) return;
+    this.#shownNotice = value;
+    this.#notice.replaceChildren(...noticeRows(value));
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+    fadeUnlessFocused(this, value);
+  }
+}
+
+export interface WorktreeBodyViewEventMap extends ElementEventMap {
+  itemselect: TuiCustomEvent<{ readonly index: number }>;
+  itemactivate: TuiCustomEvent<{ readonly index: number }>;
+  createactivate: TuiCustomEvent<null>;
+}
+
+export class WorktreeBodyView extends Box {
+  declare readonly [eventMap]: WorktreeBodyViewEventMap;
+
+  readonly #emptyNodes: readonly Box[];
+  readonly #emptyHeading = new TextBlock('');
+  readonly #createCta = new Span('');
+  readonly #rows: BodyRowElements[] = [];
+  readonly #press = new PointerPressTracker();
+  #mode: 'none' | 'empty' | 'rows' = 'none';
+  #shownCount = 0;
+  #focused = false;
+  #shownAt = 0;
+  #measuredWidth = 0;
+
+  constructor(options: { shownAt?: number } = {}) {
+    super();
+
+    this.#press.watch(this);
+
+    this.#emptyHeading.style.textWrap = 'nowrap';
+    this.#emptyHeading.style.textOverflow = 'ellipsis';
+    this.#emptyHeading.style.color = themeColor('textMuted');
+    const emptyHeadingRow = new Box();
+    emptyHeadingRow.style.paddingLeft = 2;
+    emptyHeadingRow.append(this.#emptyHeading);
+
+    const pointerSpan = new Span(`  ${SELECT_POINTER} `);
+    pointerSpan.style.color = themeColor('primary');
+    pointerSpan.style.userSelect = DECORATION.userSelect;
+    pointerSpan.style.pointerEvents = DECORATION.pointerEvents;
+    this.#createCta.style.color = themeColor('primary');
+    this.#createCta.style.bold = true;
+    const fromHead = new Span(t({ en: '  from HEAD', zh: '  基于 HEAD' }));
+    fromHead.style.color = themeColor('textMuted');
+    const createRow = new TextBlock('');
+    createRow.style.textWrap = 'nowrap';
+    createRow.style.textOverflow = 'ellipsis';
+    createRow.append(pointerSpan, this.#createCta, fromHead);
+
+    this.#shownAt = options.shownAt ?? Date.now();
+    this.#press.bind(createRow, {
+      active: () => this.#focused,
+      selectOnHover: () => false,
+      shownAt: this.#shownAt,
+      select: () => {},
+      activate: () => {
+        this.dispatchEvent(new TuiCustomEvent('createactivate', { detail: null }));
+      },
+    });
+    const createBox = new Box();
+    createBox.append(createRow);
+    const emptySpacer = new Box();
+    emptySpacer.style.height = 1;
+    this.#emptyNodes = [emptyHeadingRow, emptySpacer, createBox];
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+    fadeUnlessFocused(this, value);
+  }
+
+  get measuredWidth(): number {
+    return this.#measuredWidth;
+  }
+
+  set measuredWidth(value: number) {
+    this.#measuredWidth = value;
+  }
+
+  clearWheelSync(): void {
+    this.#press.clearWheelSync();
+  }
+
+  rowElementForIndex(selected: number): Element | undefined {
+    if (this.#mode !== 'rows') return undefined;
+    return this.#rows.slice(0, this.#shownCount).find((entry) => entry.index === selected)?.element;
+  }
+
+  showRows(
+    rows: readonly WorktreePanelRow[],
+    repoName: string,
+    startIndex: number,
+    selectedIndex: number,
+    query: string,
+  ): void {
+    if (rows.length === 0) {
+      showText(
+        this.#emptyHeading,
+        query.trim().length > 0
+          ? t({ en: 'No matches', zh: '没有匹配项' })
+          : t({ en: 'No worktrees yet.', zh: '还没有工作树。' }),
+      );
+      const suggested = suggestWorktreeName(query);
+      showText(
+        this.#createCta,
+        suggested === undefined
+          ? t({ en: '+ Create new worktree', zh: '+ 新建工作树' })
+          : t({ en: `+ Create "${suggested}"`, zh: `+ 新建「${suggested}」` }),
+      );
+      if (this.#mode !== 'empty') {
+        this.#mode = 'empty';
+        this.#shownCount = 0;
+        this.replaceChildren(...this.#emptyNodes);
+      }
+      return;
+    }
+
+    while (this.#rows.length < rows.length) this.#rows.push(this.#createBodyRow());
+    const measuredWidth =
+      this.#measuredWidth > 0 ? this.#measuredWidth : this.getBoundingClientRect().width;
+    const nameWidth = measureNameWidth(
+      rows,
+      repoName,
+      measuredWidth > 0 ? measuredWidth : Number.MAX_SAFE_INTEGER,
+    );
+    rows.forEach((row, offset) => {
+      const item = this.#rows[offset]!;
+      const index = startIndex + offset;
+      const selected = index === selectedIndex;
+      item.index = index;
+      item.nameCell.style.width = 4 + nameWidth;
+      showText(item.label, rowName(row, repoName));
+      showChoice(item.pointer, item.label, selected);
+      const tag = rowSideTag(row);
+      showText(item.tagSpan, tag?.text ?? '');
+      if (tag !== undefined) item.tagSpan.style.color = themeColor(tag.tone);
+      showText(
+        item.currentSpan,
+        row.current ? (tag === undefined ? t(CURRENT_MARK) : ` ${t(CURRENT_MARK)}`) : '',
+      );
+      item.sideCell.hidden = tag === undefined && !row.current;
+      item.sideCell.style.userSelect = tag === undefined ? 'none' : undefined;
+    });
+    if (this.#mode !== 'rows' || this.#shownCount !== rows.length) {
+      this.#mode = 'rows';
+      this.#shownCount = rows.length;
+      this.replaceChildren(...this.#rows.slice(0, rows.length).map((item) => item.element));
+    }
+  }
+
+  #createBodyRow(): BodyRowElements {
+    const { line: nameCell, pointer, label } = choiceLine('');
+    nameCell.style.flexShrink = 0;
+    const tagSpan = new Span('');
+    const currentSpan = new Span('');
+    currentSpan.style.color = themeColor('success');
+    currentSpan.style.userSelect = 'none';
+    const sideCell = new TextBlock('');
+    sideCell.style.textWrap = 'nowrap';
+    sideCell.style.textOverflow = 'ellipsis';
+    sideCell.style.flexBasis = 0;
+    sideCell.style.flexGrow = 1;
+    sideCell.append(tagSpan, currentSpan);
+    const element = new Box();
+    element.style.flexDirection = 'row';
+    element.style.gap = 2;
+    element.append(nameCell, sideCell);
+    const item: BodyRowElements = {
+      element,
+      nameCell,
+      pointer,
+      label,
+      sideCell,
+      tagSpan,
+      currentSpan,
+      index: 0,
+    };
+    this.#press.bind(element, {
+      active: () => this.#focused,
+      shownAt: this.#shownAt,
+      select: () => {
+        this.dispatchEvent(new TuiCustomEvent('itemselect', { detail: { index: item.index } }));
+      },
+      activate: () => {
+        this.dispatchEvent(new TuiCustomEvent('itemactivate', { detail: { index: item.index } }));
+      },
+    });
+    return item;
+  }
+}
+
+export class WorktreeFootView extends Box {
+  readonly #status = new Box();
+  readonly #pathSlot = new Box();
+  readonly #count = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { flexShrink: 0 });
+  #focused = false;
+
+  constructor() {
+    super();
+
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+
+    this.#pathSlot.style.flexBasis = 0;
+    this.#pathSlot.style.flexGrow = 1;
+    this.#status.style.flexDirection = 'row';
+    this.#status.style.gap = 2;
+    this.#status.style.paddingLeft = 1;
+    this.#status.style.paddingRight = 1;
+    this.#status.append(this.#pathSlot, this.#count.element);
+
+    const spacer = new Box();
+    spacer.style.height = 1;
+    this.append(spacer, this.#status);
+  }
+
+  get pathNode(): Element | undefined {
+    return this.#pathSlot.children[0];
+  }
+
+  set pathNode(value: Element | undefined) {
+    if (value === undefined) this.#pathSlot.replaceChildren();
+    else this.#pathSlot.replaceChildren(value);
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+    fadeUnlessFocused(this, value);
+  }
+
+  syncStatus(count: string, hasSelection: boolean): void {
+    this.#count.text = count;
+    this.#count.element.hidden = count === '';
+    this.#status.hidden = count === '' && !hasSelection;
+  }
 }
 
 export class WorktreePanelComponent extends DockSection implements Focusable {
   private readonly list: SearchableList<WorktreePanelRow>;
   private readonly shownAt = Date.now();
-  private readonly press = new PointerPressTracker();
   private totalRows: number;
   private notice: WorktreePanelNotice | undefined;
   private rowRegions: readonly MouseRowRegion[] = [];
   private emptyCreateRow: MouseRowRegion | undefined;
   private isFocused = false;
-  private head: HeadElements | undefined;
-  private body: BodyElements | undefined;
-  private bodyWidth = 0;
-  private foot: FootElements | undefined;
+  private head: WorktreeHeadView | undefined;
+  private body: WorktreeBodyView | undefined;
+  private foot: WorktreeFootView | undefined;
 
   constructor(private readonly opts: WorktreePanelOptions) {
     super(opts.layout);
@@ -204,7 +490,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
   }
 
   handleInput(data: string): void {
-    this.press.clearWheelSync();
+    this.body?.clearWheelSync();
     this.applyInput(data);
     this.updateParts();
   }
@@ -270,9 +556,9 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
 
   override consumeOverflowChange(): boolean {
     let changed = super.consumeOverflowChange();
-    const width = this.body?.box.getBoundingClientRect().width ?? 0;
-    if (width > 0 && width !== this.bodyWidth) {
-      this.bodyWidth = width;
+    const width = this.body?.getBoundingClientRect().width ?? 0;
+    if (this.body !== undefined && width > 0 && width !== this.body.measuredWidth) {
+      this.body.measuredWidth = width;
       this.updateParts();
       changed = true;
     }
@@ -293,7 +579,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
 
   private partMouse(part: DockPart, event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (!this.focused) return focusOnUnfocusedMouse(event);
-    if (this.body?.box.isConnected === true) return undefined;
+    if (this.body?.isConnected === true) return undefined;
     if (part !== 'body') return undefined;
     if (this.emptyCreateRow !== undefined) {
       return handleSelectableListMouse({
@@ -320,118 +606,44 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     });
   }
 
-  private headElement(): Box {
-    const searchHint = inlineHint(t(SEARCH_HINT), { color: themeColor('textMuted') });
-    const title = singleLine('');
-    title.append(
-      span(t({ en: 'Worktrees', zh: '工作树' }), {
-        color: themeColor('primary'),
-        bold: true,
-      }),
-      span(`  ${this.opts.repoName}`, { color: themeColor('textMuted') }),
-      searchHint,
-    );
-    const hint = new KeyHints('textMuted', { paddingLeft: 1 });
-    const query = span('', { color: themeColor('text') });
-    const searchLine = singleLine('');
-    searchLine.append(span(t(SEARCH_LABEL), { color: themeColor('primary') }), query);
-    const search = indented(1, searchLine);
-    const notice = new Box();
-    const box = ruledHead();
-    box.append(indented(1, title), hint.element, notice, blankRow(), search);
-    this.head = { box, searchHint, hint, notice, search, query, shownNotice: undefined };
+  private headElement(): WorktreeHeadView {
+    const head = new WorktreeHeadView({ repoName: this.opts.repoName });
+    this.head = head;
     this.updateParts();
-    return box;
+    return head;
   }
 
-  private bodyElement(): Box {
-    const box = new Box();
-    this.press.watch(box);
-    const emptyHeading = singleLine('', { color: themeColor('textMuted') });
-    const createCta = span('', { color: themeColor('primary'), bold: true });
-    const createRow = singleLine('');
-    createRow.append(
-      span(`  ${SELECT_POINTER} `, { color: themeColor('primary'), ...DECORATION }),
-      createCta,
-      span(t({ en: '  from HEAD', zh: '  基于 HEAD' }), { color: themeColor('textMuted') }),
-    );
-    this.press.bind(createRow, {
-      active: () => this.focused,
-      selectOnHover: () => false,
-      shownAt: this.shownAt,
-      select: () => {},
-      activate: () => {
-        this.opts.onNew(suggestWorktreeName(this.list.view().query));
+  private bodyElement(): WorktreeBodyView {
+    const body = new WorktreeBodyView({ shownAt: this.shownAt });
+    body.addEventListener('itemselect', ({ detail }) => {
+      if (this.selectIndex(detail.index)) this.updateParts();
+    });
+    body.addEventListener('itemactivate', ({ detail }) => {
+      const row = this.list.view().items[detail.index];
+      if (row !== undefined) {
+        this.open(row);
         this.updateParts();
-      },
+      }
     });
-    const createBox = new Box();
-    createBox.append(createRow);
-    this.body = {
-      box,
-      emptyNodes: [indented(2, emptyHeading), blankRow(), createBox],
-      emptyHeading,
-      createCta,
-      rows: [],
-      mode: 'none',
-      shownCount: 0,
-    };
+    body.addEventListener('createactivate', () => {
+      this.opts.onNew(suggestWorktreeName(this.list.view().query));
+      this.updateParts();
+    });
+    this.body = body;
     this.updateParts();
-    return box;
+    return body;
   }
 
-  private createBodyRow(): BodyRowElements {
-    const { line: nameCell, pointer, label } = choiceLine('');
-    nameCell.style.flexShrink = 0;
-    const tagSpan = span('', {});
-    const currentSpan = span('', { color: themeColor('success'), userSelect: 'none' });
-    const sideCell = singleLine('', { flexBasis: 0, flexGrow: 1 });
-    sideCell.append(tagSpan, currentSpan);
-    const element = new Box();
-    Object.assign(element.style, { flexDirection: 'row', gap: 2 });
-    element.append(nameCell, sideCell);
-    const item: BodyRowElements = {
-      element,
-      nameCell,
-      pointer,
-      label,
-      sideCell,
-      tagSpan,
-      currentSpan,
-      index: 0,
-    };
-    this.press.bind(element, {
-      active: () => this.focused,
-      shownAt: this.shownAt,
-      select: () => {
-        if (this.selectIndex(item.index)) this.updateParts();
-      },
-      activate: () => {
-        const row = this.list.view().items[item.index];
-        if (row !== undefined) {
-          this.open(row);
-          this.updateParts();
-        }
-      },
-    });
-    return item;
-  }
-
-  private footElement(): Box {
+  private footElement(): WorktreeFootView {
+    const foot = new WorktreeFootView();
     const path = new AnsiComponentElement({
       render: (width) => [this.selectedPathLine(width)],
       invalidate: () => {},
     });
-    Object.assign(path.style, { flexBasis: 0, flexGrow: 1 });
-    const count = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { flexShrink: 0 });
-    const status = new Box();
-    Object.assign(status.style, { flexDirection: 'row', gap: 2, paddingLeft: 1, paddingRight: 1 });
-    status.append(path, count.element);
-    const box = ruledFoot();
-    box.append(blankRow(), status);
-    this.foot = { box, status, count };
+    foot.pathNode = path;
+    this.foot = foot;
     this.updateParts();
-    return box;
+    return foot;
   }
 
   private updateParts(): void {
@@ -439,88 +651,22 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     if (head === undefined && body === undefined && foot === undefined) return;
     const view = this.list.view();
     if (head !== undefined) {
-      head.searchHint.hidden = view.query.length > 0;
-      head.hint.text = hintText(view.query);
-      head.search.hidden = view.query.length === 0;
-      head.query.textContent = view.query;
-      if (head.shownNotice !== this.notice) {
-        head.shownNotice = this.notice;
-        head.notice.replaceChildren(...noticeRows(this.notice));
-      }
-      fadeUnlessFocused(head.box, this.focused);
+      head.query = view.query;
+      head.hint = hintText(view.query);
+      head.notice = this.notice;
+      head.focused = this.focused;
     }
     if (body !== undefined) {
-      this.syncBody(body, view);
+      const startIndex = this.layout === undefined ? view.page.start : 0;
+      const rows =
+        this.layout === undefined ? view.items.slice(view.page.start, view.page.end) : view.items;
+      body.showRows(rows, this.opts.repoName, startIndex, view.selectedIndex, view.query);
+      body.focused = this.focused;
     }
     if (foot !== undefined) {
-      const count = this.counterText(view);
-      foot.count.text = count;
-      foot.count.element.hidden = count === '';
-      foot.status.hidden = count === '' && view.items[view.selectedIndex] === undefined;
-      fadeUnlessFocused(foot.box, this.focused);
+      foot.syncStatus(this.counterText(view), view.items[view.selectedIndex] !== undefined);
+      foot.focused = this.focused;
     }
-  }
-
-  private syncBody(
-    body: BodyElements,
-    view: ReturnType<SearchableList<WorktreePanelRow>['view']>,
-  ): void {
-    const startIndex = this.layout === undefined ? view.page.start : 0;
-    const rows =
-      this.layout === undefined ? view.items.slice(view.page.start, view.page.end) : view.items;
-    if (rows.length === 0) {
-      showText(
-        body.emptyHeading,
-        view.query.trim().length > 0
-          ? t({ en: 'No matches', zh: '没有匹配项' })
-          : t({ en: 'No worktrees yet.', zh: '还没有工作树。' }),
-      );
-      const suggested = suggestWorktreeName(view.query);
-      showText(
-        body.createCta,
-        suggested === undefined
-          ? t({ en: '+ Create new worktree', zh: '+ 新建工作树' })
-          : t({ en: `+ Create "${suggested}"`, zh: `+ 新建「${suggested}」` }),
-      );
-      if (body.mode !== 'empty') {
-        body.mode = 'empty';
-        body.shownCount = 0;
-        body.box.replaceChildren(...body.emptyNodes);
-      }
-      fadeUnlessFocused(body.box, this.focused);
-      return;
-    }
-    while (body.rows.length < rows.length) body.rows.push(this.createBodyRow());
-    const measuredWidth = this.bodyWidth > 0 ? this.bodyWidth : body.box.getBoundingClientRect().width;
-    const nameWidth = measureNameWidth(
-      rows,
-      this.opts.repoName,
-      measuredWidth > 0 ? measuredWidth : Number.MAX_SAFE_INTEGER,
-    );
-    rows.forEach((row, offset) => {
-      const item = body.rows[offset]!;
-      const index = startIndex + offset;
-      const selected = index === view.selectedIndex;
-      item.index = index;
-      item.nameCell.style.width = 4 + nameWidth;
-      showText(item.label, rowName(row, this.opts.repoName));
-      showChoice(item.pointer, item.label, selected);
-      const tag = rowSideTag(row);
-      showText(item.tagSpan, tag?.text ?? '');
-      if (tag !== undefined) item.tagSpan.style.color = themeColor(tag.tone);
-      showText(
-        item.currentSpan,
-        row.current ? (tag === undefined ? t(CURRENT_MARK) : ` ${t(CURRENT_MARK)}`) : '',
-      );
-      item.sideCell.hidden = tag === undefined && !row.current;
-      item.sideCell.style.userSelect = tag === undefined ? 'none' : undefined;
-    });
-    if (body.mode !== 'rows' || body.shownCount !== rows.length) {
-      body.mode = 'rows';
-      body.shownCount = rows.length;
-      body.box.replaceChildren(...body.rows.slice(0, rows.length).map((item) => item.element));
-    }
-    fadeUnlessFocused(body.box, this.focused);
   }
 
   private selectedPathLine(width: number): string {
@@ -648,16 +794,12 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
   private ensureSelectedVisible(): void {
     if (this.layout === undefined) return;
     const selected = this.list.view().selectedIndex;
-    if (this.body?.box.isConnected === true) {
+    if (this.body?.isConnected === true) {
       this.updateParts();
-      if (this.body.mode === 'rows') {
-        const item = this.body.rows
-          .slice(0, this.body.shownCount)
-          .find((entry) => entry.index === selected);
-        if (item !== undefined) {
-          this.ensureBodyElementVisible(item.element);
-          return;
-        }
+      const item = this.body.rowElementForIndex(selected);
+      if (item !== undefined) {
+        this.ensureBodyElementVisible(item);
+        return;
       }
     }
     const region = this.rowRegions.find((item) => item.index === selected);
@@ -706,11 +848,19 @@ function noticeRows(notice: WorktreePanelNotice | undefined): Box[] {
   if (notice === undefined) return [];
   const lines = notice.text.split('\n');
   return lines.map((line, index) => {
-    if (line === '') return blankRow();
-    const block = multiLine(line, { color: themeColor(notice.tone) });
-    if (notice.hint === undefined || index < lines.length - 1) return indented(1, block);
-    block.append(inlineHint(notice.hint));
-    return indented(1, block);
+    const row = new Box();
+    if (line === '') {
+      row.style.height = 1;
+      return row;
+    }
+    const block = new TextBlock(line);
+    block.style.color = themeColor(notice.tone);
+    if (notice.hint !== undefined && index === lines.length - 1) {
+      block.append(inlineHint(notice.hint));
+    }
+    row.style.paddingLeft = 1;
+    row.append(block);
+    return row;
   });
 }
 

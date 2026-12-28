@@ -1,10 +1,9 @@
 import type { ExperimentalFeatureState, ManagedWorkspace, ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
 import { visibleWidth, type TUI } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
+import { Box, DOM_ELEMENT, TextBlock } from '@moonshot-ai/pi-tui/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
-import { blankRow, singleLine } from '#/tui/components/dialogs/dialog-elements';
 import { ExperimentsSelectorComponent } from '#/tui/components/dialogs/experiments-selector';
 import { HintRow, hintRows, inlineHint, KeyHints } from '#/tui/components/dialogs/key-hints';
 import { ProviderManagerComponent } from '#/tui/components/dialogs/provider-manager';
@@ -465,11 +464,17 @@ describe('key hints, which no drag selects', () => {
   });
 
   it('leaves out a hint made the usual way, which takes no option to be selected', async () => {
-    const title = singleLine('Pick a file');
+    const title = new TextBlock('Pick a file');
+    title.style.textWrap = 'nowrap';
+    title.style.textOverflow = 'ellipsis';
     title.append(inlineHint('  (ctrl+o)'));
-    const end = singleLine('The end.');
+    const end = new TextBlock('The end.');
+    end.style.textWrap = 'nowrap';
+    end.style.textOverflow = 'ellipsis';
     // @ts-expect-error an inline hint has no userSelect to set
     end.append(inlineHint('  (esc)', { userSelect: 'text' }));
+    const spacer = new Box();
+    spacer.style.height = 1;
     const root = new Box();
     root.append(
       title,
@@ -480,7 +485,7 @@ describe('key hints, which no drag selects', () => {
       // @ts-expect-error a hint row has no userSelect to set
       new HintRow({ userSelect: 'text' }, { userSelect: 'text' }, '… 4 more lines').element,
       end,
-      blankRow(),
+      spacer,
     );
     const screen = await show(() => ({ [DOM_ELEMENT]: () => root, render: () => [], invalidate: () => {}, focused: false }), 60);
 

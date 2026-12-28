@@ -9,14 +9,17 @@ import {
 import {
   Box,
   DOM_ELEMENT,
+  eventMap,
   renderElementToAnsiLines,
+  ScrollView,
   Span,
   spansFromAnsi,
   TextBlock,
   themeColor,
+  TuiCustomEvent,
   type DomComponent,
   type Element,
-  type SpanStyle,
+  type ElementEventMap,
   type TuiWheelEvent,
 } from '@moonshot-ai/pi-tui/dom';
 import {
@@ -43,23 +46,14 @@ import { SearchableList } from '#/tui/utils/searchable-list';
 import { wrapWords } from '#/tui/utils/text-width';
 
 import {
-  blankRow,
   choiceLine,
   fadeUnlessFocused,
-  indented,
-  indentedLine,
   listView,
   ONE_ROW,
   PointerPressTracker,
   revealRow,
-  RULED_FRAME_STYLE,
   showPointer,
-  singleLine,
-  span,
-  wrapped,
-  wrappedText,
 } from './dialog-elements';
-import { scrollingFrame } from './form-elements';
 import { HintRow, inlineHint, KeyHints } from './key-hints';
 
 export interface ChoiceOption {
@@ -107,10 +101,12 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   private readonly opts: ChoicePickerOptions;
   private readonly list: SearchableList<ChoiceOption>;
   private readonly shownAt = Date.now();
-  private readonly pressTracker = new PointerPressTracker();
   private choiceRegions: readonly MouseRowRegion[] = [];
   private isFocused = false;
-  private elements: PickerElements | undefined;
+  private view: ChoicePickerView | undefined;
+  private headPart: ChoicePickerHeadView | undefined;
+  private footPart: ChoicePickerFootView | undefined;
+  private hintSuffix = '';
 
   constructor(
     opts: ChoicePickerOptions,
@@ -139,9 +135,8 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   invalidate(): void {
-    if (this.elements === undefined) return;
-    this.elements.hint = undefined;
-    this.elements.notice.replaceChildren(...this.noticeElements());
+    this.view?.refreshNotice();
+    this.headPart?.refreshNotice();
     this.updateElements();
   }
 
@@ -200,7 +195,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (!this.focused) return focusOnUnfocusedMouse(event);
-    if (this.elements?.origin?.isConnected === true) return undefined;
+    if (this.view?.isConnected === true || this.headPart?.isConnected === true) return undefined;
     const result =
       event.type === 'wheel'
         ? handleSearchableListWheel(this.list, event)
@@ -246,8 +241,8 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       const noticeWidth = Math.max(1, width - 1);
       lines.push('');
       for (const noticeLine of notice.lines) {
-        for (const wrapped of wrapWords(noticeLine.text, noticeWidth)) {
-          lines.push(currentTheme.fg(noticeLine.tone, ` ${wrapped}`));
+        for (const line of wrapWords(noticeLine.text, noticeWidth)) {
+          lines.push(currentTheme.fg(noticeLine.tone, ` ${line}`));
         }
       }
     } else if (typeof notice === 'object') {
@@ -266,8 +261,8 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       const noticeWidth = Math.max(1, width - 1);
       lines.push('');
       for (const noticeLine of notice.split(/\r?\n/)) {
-        for (const wrapped of wrapWords(noticeLine, noticeWidth)) {
-          lines.push(currentTheme.fg(tone, ` ${wrapped}`));
+        for (const line of wrapWords(noticeLine, noticeWidth)) {
+          lines.push(currentTheme.fg(tone, ` ${line}`));
         }
       }
     }
@@ -335,35 +330,53 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     return (this.opts.hint ?? navParts.join(' · ')) + hintSuffix;
   }
 
-  [DOM_ELEMENT](): Box {
-    const elements = this.ensureElements();
-    if (elements.root === undefined) {
-      const root = scrollingFrame(RULED_FRAME_STYLE);
-      root.append(...elements.head.children, ...elements.foot.children);
-      this.pressTracker.watch(root);
-      root.addEventListener('wheel', (event) => this.onDomWheel(event));
-      elements.root = root;
-      elements.origin = root;
+  [DOM_ELEMENT](): ChoicePickerView {
+    if (this.view === undefined) {
+      this.view = new ChoicePickerView({
+        title: this.opts.title,
+        searchable: this.opts.searchable === true,
+        notice: this.opts.notice,
+        noticeTone: this.opts.noticeTone,
+        currentValue: this.opts.currentValue,
+        shownAt: this.shownAt,
+      });
+      this.bindViewEvents(this.view);
       this.updateElements();
     }
-    return elements.root;
+    return this.view;
   }
 
-  headElement(origin: Box): Box {
-    const elements = this.ensureElements();
-    elements.origin = origin;
-    return elements.head;
+  headElement(): ChoicePickerHeadView {
+    if (this.headPart === undefined) {
+      this.headPart = new ChoicePickerHeadView({
+        title: this.opts.title,
+        searchable: this.opts.searchable === true,
+        notice: this.opts.notice,
+        noticeTone: this.opts.noticeTone,
+        currentValue: this.opts.currentValue,
+        shownAt: this.shownAt,
+      });
+      this.bindViewEvents(this.headPart);
+      this.updateElements();
+    }
+    return this.headPart;
   }
 
-  footElement(): Box {
-    return this.ensureElements().foot;
+  footElement(): ChoicePickerFootView {
+    if (this.footPart === undefined) {
+      this.footPart = new ChoicePickerFootView();
+      this.footPart.addEventListener('pagewheel', ({ detail }) => {
+        this.turnWheel(detail.deltaY);
+      });
+      this.updateElements();
+    }
+    return this.footPart;
   }
 
   private connectedSynced = false;
 
   consumeLayoutChange(): boolean {
-    const elements = this.elements;
-    const connected = elements?.root?.isConnected === true || elements?.head.isConnected === true;
+    const connected = this.view?.isConnected === true || this.headPart?.isConnected === true;
     if (!connected) {
       this.connectedSynced = false;
       return false;
@@ -375,176 +388,274 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   setHintSuffix(hintSuffix: string): void {
-    const elements = this.ensureElements();
-    if (elements.hintSuffix === hintSuffix) return;
-    elements.hintSuffix = hintSuffix;
+    if (this.hintSuffix === hintSuffix) return;
+    this.hintSuffix = hintSuffix;
     this.updateElements();
   }
 
-  private onDomWheel(event: TuiWheelEvent): void {
-    if (event.defaultPrevented || !this.isFocused || event.deltaY === 0) return;
-    event.preventDefault();
-    this.turnWheel(event.deltaY);
-  }
-
-  private ensureElements(): PickerElements {
-    if (this.elements !== undefined) return this.elements;
-    const searchHint = inlineHint(t(SEARCH_HINT), { color: themeColor('textMuted') });
-    const title = singleLine('');
-    title.append(span(this.opts.title, { color: themeColor('primary'), bold: true }), searchHint);
-    const query = span('', { color: themeColor('text') });
-    const search = singleLine('');
-    search.append(span(t(SEARCH_LABEL), { color: themeColor('primary') }), query);
-    const elements: PickerElements = {
-      head: new Box(),
-      foot: new Box(),
-      hints: new Box(),
-      notice: new Box(),
-      rows: listView(),
-      searchHint,
-      search,
-      query,
-      noMatches: singleLine(t(NO_MATCHES), { color: themeColor('textMuted') }),
-      page: new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 }),
-      options: [],
-      root: undefined,
-      origin: undefined,
-      hint: undefined,
-      hintSuffix: '',
-      firstRow: 0,
-    };
-    this.pressTracker.watch(elements.head);
-    const onWheel = (event: TuiWheelEvent): void => this.onDomWheel(event);
-    elements.head.addEventListener('wheel', onWheel);
-    elements.foot.addEventListener('wheel', onWheel);
-    elements.notice.append(...this.noticeElements());
-    elements.head.append(
-      indented(1, title),
-      elements.hints,
-      elements.notice,
-      blankRow(),
-      indented(1, search),
-      indented(3, elements.noMatches),
-      elements.rows,
-      blankRow(),
-    );
-    elements.foot.append(elements.page.element);
-    this.elements = elements;
-    this.updateElements();
-    return elements;
+  private bindViewEvents(target: ChoicePickerView | ChoicePickerHeadView): void {
+    target.addEventListener('itemselect', ({ detail }) => {
+      if (this.list.view().selectedIndex === detail.index) return;
+      const before = this.selectedValue();
+      this.list.moveTo(detail.index);
+      if (this.selectedValue() !== before) this.onSelectionChange?.();
+      this.updateElements();
+    });
+    target.addEventListener('itemactivate', ({ detail }) => {
+      this.opts.onSelect(detail.value);
+    });
+    target.addEventListener('pagewheel', ({ detail }) => {
+      this.turnWheel(detail.deltaY);
+    });
   }
 
   private updateElements(): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
+    if (this.view === undefined && this.headPart === undefined && this.footPart === undefined) return;
     const { items, page, selectedIndex, query } = this.list.view();
-    const searchable = this.opts.searchable === true;
-    const hint = this.hintText(page.pageCount, elements.hintSuffix);
-    if (hint !== elements.hint) {
-      elements.hint = hint;
-      elements.hints.replaceChildren(...this.hintElements(hint));
+    const state: ChoicePickerViewState = {
+      hint: this.hintText(page.pageCount, this.hintSuffix),
+      query,
+      items: items.slice(page.start, page.end),
+      pageStart: page.start,
+      selectedIndex,
+      pageText: page.pageCount > 1 ? pageLabel(page) : '',
+    };
+    if (this.view !== undefined) {
+      this.view.state = state;
+      this.view.focused = this.isFocused;
     }
-    elements.searchHint.hidden = !searchable || query.length > 0;
-    elements.search.hidden = !searchable || query.length === 0;
-    elements.query.textContent = query;
-    elements.noMatches.hidden = items.length > 0;
-    elements.rows.hidden = !elements.noMatches.hidden;
-    const shown = items.slice(page.start, page.end);
-    if (elements.options.length !== shown.length || elements.options.some((row, offset) => row.option !== shown[offset])) {
-      elements.options = shown.map((option) => this.optionRow(option));
-      elements.rows.replaceChildren(...elements.options.map((row) => row.element));
+    if (this.headPart !== undefined) {
+      this.headPart.state = state;
+      this.headPart.focused = this.isFocused;
     }
-    elements.options.forEach((row, offset) => showSelected(row, page.start + offset === selectedIndex));
-    revealRow(elements.options[selectedIndex - page.start]?.element);
-    elements.firstRow = page.start;
-    elements.page.element.hidden = page.pageCount <= 1;
-    elements.page.text = pageLabel(page);
-    if (elements.root !== undefined) fadeUnlessFocused(elements.root, this.isFocused);
+    if (this.footPart !== undefined) {
+      this.footPart.pageText = state.pageText ?? '';
+      this.footPart.focused = this.isFocused;
+    }
+  }
+}
+
+export interface DialogTitleRowOptions {
+  title?: string;
+  note?: string;
+  searchable?: boolean;
+  hasQuery?: boolean;
+  indent?: number;
+}
+
+export class DialogTitleRow extends Box {
+  readonly #title = new Span('');
+  readonly #note = new Span('');
+  readonly #searchHint = inlineHint(t(SEARCH_HINT), { color: themeColor('textMuted') });
+  #searchable = false;
+  #hasQuery = false;
+
+  constructor(options: DialogTitleRowOptions = {}) {
+    super();
+
+    this.#title.style.color = themeColor('primary');
+    this.#title.style.bold = true;
+    this.#note.style.color = themeColor('textMuted');
+
+    const line = new TextBlock('');
+    line.style.textWrap = 'nowrap';
+    line.style.textOverflow = 'ellipsis';
+    line.append(this.#title, this.#note, this.#searchHint);
+    this.append(line);
+
+    this.indent = options.indent ?? 1;
+    this.title = options.title ?? '';
+    this.note = options.note;
+    this.#searchable = options.searchable ?? false;
+    this.#hasQuery = options.hasQuery ?? false;
+    this.#syncHint();
   }
 
-  private hintElements(hint: string): Box[] {
-    return hint.split(/\r?\n/).map((line) => new KeyHints('textMuted', { paddingLeft: 1 }, line).element);
+  get indent(): number {
+    return this.style.paddingLeft ?? 0;
   }
 
-  private noticeElements(): Box[] {
-    const notice = this.opts.notice;
-    if (notice === undefined) return [];
-    if (typeof notice === 'object' && 'lines' in notice) {
-      return [blankRow(), ...notice.lines.flatMap((line) => wrappedText(1, line.text, line.tone))];
-    }
-    if (typeof notice === 'object') {
-      const markdown = new Markdown(
-        notice.markdown,
-        0,
-        0,
-        createMarkdownTheme(),
-        undefined,
-        createMarkdownOptions(),
-      );
-      const box = new Box();
-      box.style.paddingLeft = 1;
-      box.append(markdown[DOM_ELEMENT]());
-      return [blankRow(), box];
-    }
-    const tone = this.opts.noticeTone ?? 'success';
-    return [blankRow(), ...notice.split(/\r?\n/).flatMap((line) => wrappedText(1, line, tone))];
+  set indent(value: number) {
+    this.style.paddingLeft = value > 0 ? value : undefined;
   }
 
-  private selectOptionRow(row: OptionRow): void {
-    const elements = this.elements;
-    if (elements === undefined) return;
-    const offset = elements.options.indexOf(row);
-    if (offset < 0) return;
-    const index = elements.firstRow + offset;
-    if (this.list.view().selectedIndex === index) return;
-    const before = this.selectedValue();
-    this.list.moveTo(index);
-    if (this.selectedValue() !== before) this.onSelectionChange?.();
-    this.updateElements();
+  get title(): string {
+    return this.#title.textContent;
   }
 
-  private optionRow(option: ChoiceOption): OptionRow {
-    const { line, pointer, label } = choiceLine(option.label);
-    if (option.value === this.opts.currentValue) {
-      line.append(
-        span(` ${t(CURRENT_MARK)}`, { color: themeColor('success'), userSelect: 'none' }),
-      );
-    }
-    const element = new Box();
-    element.append(line);
-    const description = wrapped(option.description ?? '', 'textMuted');
-    if (description !== undefined) element.append(indented(4, description));
-    const row: OptionRow = { element, option, pointer, label, description };
-    this.pressTracker.bind(element, {
-      active: () => this.isFocused,
-      shownAt: this.shownAt,
-      select: () => this.selectOptionRow(row),
-      activate: () => {
-        this.opts.onSelect(option.value);
-      },
+  set title(value: string) {
+    this.#title.textContent = value;
+  }
+
+  get note(): string | undefined {
+    return this.#note.hidden ? undefined : this.#note.textContent.slice(2);
+  }
+
+  set note(value: string | undefined) {
+    this.#note.textContent = value === undefined ? '' : `  ${value}`;
+    this.#note.hidden = value === undefined;
+  }
+
+  get searchable(): boolean {
+    return this.#searchable;
+  }
+
+  set searchable(value: boolean) {
+    this.#searchable = value;
+    this.#syncHint();
+  }
+
+  get hasQuery(): boolean {
+    return this.#hasQuery;
+  }
+
+  set hasQuery(value: boolean) {
+    this.#hasQuery = value;
+    this.#syncHint();
+  }
+
+  #syncHint(): void {
+    const show = this.#searchable && !this.#hasQuery;
+    this.#searchHint.textContent = show ? t(SEARCH_HINT) : '';
+    this.#searchHint.hidden = !show;
+  }
+}
+
+export interface RuledScrollDialogViewOptions {
+  focused?: boolean;
+  shownAt?: number;
+  fadeOnBlur?: boolean;
+}
+
+export class RuledScrollDialogView extends ScrollView {
+  protected readonly press = new PointerPressTracker();
+  #focused = false;
+  readonly #shownAt: number;
+  readonly #fadeOnBlur: boolean;
+
+  constructor(options: RuledScrollDialogViewOptions = {}) {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+
+    this.#shownAt = options.shownAt ?? Date.now();
+    this.#fadeOnBlur = options.fadeOnBlur ?? true;
+    this.#focused = options.focused ?? false;
+    this.press.watch(this);
+    if (this.#fadeOnBlur) fadeUnlessFocused(this, this.#focused);
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    if (value === this.#focused) return;
+    this.#focused = value;
+    if (this.#fadeOnBlur) fadeUnlessFocused(this, value);
+    this.onFocusChange(value);
+  }
+
+  protected onFocusChange(_focused: boolean): void {}
+
+  protected bindRow(element: Element, select: () => void, activate: () => void): void {
+    this.press.bind(element, {
+      active: () => this.#focused,
+      shownAt: this.#shownAt,
+      select,
+      activate,
     });
-    return row;
+  }
+
+  protected forwardFocusedWheel(handler: (deltaY: number) => void): void {
+    this.addEventListener('wheel', (event: TuiWheelEvent) => {
+      if (!this.#focused) return;
+      event.preventDefault();
+      handler(event.deltaY);
+    });
   }
 }
 
-interface PickerElements {
-  readonly head: Box;
-  readonly foot: Box;
-  readonly hints: Box;
-  readonly notice: Box;
-  readonly rows: Box;
-  readonly searchHint: Span;
-  readonly search: TextBlock;
-  readonly query: Span;
-  readonly noMatches: TextBlock;
-  readonly page: HintRow;
-  options: OptionRow[];
-  root: Box | undefined;
-  origin: Box | undefined;
-  hint: string | undefined;
-  hintSuffix: string;
-  firstRow: number;
+export interface SearchQueryRowOptions {
+  query?: string;
+  indent?: number;
 }
+
+export class SearchQueryRow extends Box {
+  readonly #query = new Span('');
+  #value = '';
+
+  constructor(options: SearchQueryRowOptions = {}) {
+    super();
+
+    const label = new Span(t(SEARCH_LABEL));
+    label.style.color = themeColor('primary');
+    this.#query.style.color = themeColor('text');
+    const line = new TextBlock('');
+    line.style.textWrap = 'nowrap';
+    line.style.textOverflow = 'ellipsis';
+    line.append(label, this.#query);
+    this.append(line);
+
+    this.indent = options.indent ?? 1;
+    this.query = options.query ?? '';
+  }
+
+  get indent(): number {
+    return this.style.paddingLeft ?? 0;
+  }
+
+  set indent(value: number) {
+    this.style.paddingLeft = value > 0 ? value : undefined;
+  }
+
+  get query(): string {
+    return this.#value;
+  }
+
+  set query(value: string) {
+    this.#value = value;
+    this.hidden = value.length === 0;
+    this.#query.textContent = value;
+  }
+}
+
+export interface ChoicePickerViewState {
+  readonly hint: string;
+  readonly query: string;
+  readonly items: readonly ChoiceOption[];
+  readonly pageStart: number;
+  readonly selectedIndex: number;
+  readonly pageText?: string;
+}
+
+export interface ChoicePickerViewOptions {
+  title?: string;
+  searchable?: boolean;
+  notice?: ChoicePickerOptions['notice'];
+  noticeTone?: ChoicePickerOptions['noticeTone'];
+  currentValue?: string;
+  state?: ChoicePickerViewState;
+  focused?: boolean;
+  shownAt?: number;
+}
+
+export interface ChoicePickerViewEventMap extends ElementEventMap {
+  itemselect: TuiCustomEvent<{ readonly index: number }>;
+  itemactivate: TuiCustomEvent<{ readonly value: string }>;
+  pagewheel: TuiCustomEvent<{ readonly deltaY: number }>;
+}
+
+const EMPTY_PICKER_STATE: ChoicePickerViewState = {
+  hint: '',
+  query: '',
+  items: [],
+  pageStart: 0,
+  selectedIndex: 0,
+  pageText: '',
+};
 
 interface OptionRow {
   readonly element: Box;
@@ -554,18 +665,322 @@ interface OptionRow {
   readonly description: TextBlock | undefined;
 }
 
+class ChoicePickerSection {
+  readonly #titleRow: DialogTitleRow;
+  readonly #hints = new Box();
+  readonly #notice = new Box();
+  readonly #searchRow = new SearchQueryRow();
+  readonly #noMatches = new Box();
+  readonly #rows = listView();
+  readonly #press = new PointerPressTracker();
+  #options: OptionRow[] = [];
+  #searchable: boolean;
+  #noticeData: ChoicePickerOptions['notice'];
+  #noticeTone: ChoicePickerOptions['noticeTone'];
+  #currentValue: string | undefined;
+  #shownHint: string | undefined;
+  #state: ChoicePickerViewState = EMPTY_PICKER_STATE;
+  #focused: boolean;
+  #shownAt: number;
+
+  constructor(
+    private readonly host: ChoicePickerView | ChoicePickerHeadView,
+    options: ChoicePickerViewOptions,
+  ) {
+    this.#searchable = options.searchable ?? false;
+    this.#noticeData = options.notice;
+    this.#noticeTone = options.noticeTone;
+    this.#currentValue = options.currentValue;
+    this.#focused = options.focused ?? false;
+    this.#shownAt = options.shownAt ?? Date.now();
+    this.#titleRow = new DialogTitleRow({
+      title: options.title ?? '',
+      searchable: this.#searchable,
+    });
+
+    const emptyText = new TextBlock(t(NO_MATCHES));
+    emptyText.style.textWrap = 'nowrap';
+    emptyText.style.textOverflow = 'ellipsis';
+    emptyText.style.color = themeColor('textMuted');
+    this.#noMatches.style.paddingLeft = 3;
+    this.#noMatches.append(emptyText);
+
+    const beforeRowsSpacer = new Box();
+    beforeRowsSpacer.style.height = 1;
+    const afterRowsSpacer = new Box();
+    afterRowsSpacer.style.height = 1;
+
+    this.#press.watch(host);
+    host.addEventListener('wheel', (event: TuiWheelEvent) => {
+      if (event.defaultPrevented || !this.#focused || event.deltaY === 0) return;
+      event.preventDefault();
+      host.dispatchEvent(new TuiCustomEvent('pagewheel', { detail: { deltaY: event.deltaY } }));
+    });
+    host.append(
+      this.#titleRow,
+      this.#hints,
+      this.#notice,
+      beforeRowsSpacer,
+      this.#searchRow,
+      this.#noMatches,
+      this.#rows,
+      afterRowsSpacer,
+    );
+
+    this.refreshNotice();
+    this.state = options.state ?? EMPTY_PICKER_STATE;
+  }
+
+  get state(): ChoicePickerViewState {
+    return this.#state;
+  }
+
+  set state(next: ChoicePickerViewState) {
+    this.#state = next;
+    if (next.hint !== this.#shownHint) {
+      this.#shownHint = next.hint;
+      this.#hints.replaceChildren(
+        ...next.hint
+          .split(/\r?\n/)
+          .map((line) => new KeyHints('textMuted', { paddingLeft: 1 }, line).element),
+      );
+    }
+    this.#titleRow.hasQuery = next.query.length > 0;
+    this.#searchRow.query = this.#searchable ? next.query : '';
+    this.#noMatches.hidden = next.items.length > 0;
+    this.#rows.hidden = next.items.length === 0;
+    if (
+      this.#options.length !== next.items.length ||
+      this.#options.some((row, offset) => row.option !== next.items[offset])
+    ) {
+      this.#options = next.items.map((option) => this.#buildOptionRow(option));
+      this.#rows.replaceChildren(...this.#options.map((row) => row.element));
+    }
+    this.#options.forEach((row, offset) => {
+      showSelected(row, next.pageStart + offset === next.selectedIndex);
+    });
+    revealRow(this.#options[next.selectedIndex - next.pageStart]?.element);
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+  }
+
+  refreshNotice(): void {
+    this.#shownHint = undefined;
+    this.#notice.replaceChildren(...buildNoticeElements(this.#noticeData, this.#noticeTone));
+  }
+
+  #buildOptionRow(option: ChoiceOption): OptionRow {
+    const { line, pointer, label } = choiceLine(option.label);
+    if (option.value === this.#currentValue) {
+      const mark = new Span(` ${t(CURRENT_MARK)}`);
+      mark.style.color = themeColor('success');
+      mark.style.userSelect = 'none';
+      line.append(mark);
+    }
+    const element = new Box();
+    element.append(line);
+    const words = (option.description ?? '').trim().split(/\s+/).join(' ');
+    let description: TextBlock | undefined;
+    if (words.length > 0) {
+      description = new TextBlock(words);
+      description.style.color = themeColor('textMuted');
+      const descRow = new Box();
+      descRow.style.paddingLeft = 4;
+      descRow.append(description);
+      element.append(descRow);
+    }
+    const row: OptionRow = { element, option, pointer, label, description };
+    this.#press.bind(element, {
+      active: () => this.#focused,
+      shownAt: this.#shownAt,
+      select: () => {
+        const offset = this.#options.indexOf(row);
+        if (offset < 0) return;
+        this.host.dispatchEvent(
+          new TuiCustomEvent('itemselect', { detail: { index: this.#state.pageStart + offset } }),
+        );
+      },
+      activate: () => {
+        this.host.dispatchEvent(
+          new TuiCustomEvent('itemactivate', { detail: { value: option.value } }),
+        );
+      },
+    });
+    return row;
+  }
+}
+
+export class ChoicePickerView extends ScrollView {
+  declare readonly [eventMap]: ChoicePickerViewEventMap;
+
+  readonly #section: ChoicePickerSection;
+  readonly #page = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
+
+  constructor(options: ChoicePickerViewOptions = {}) {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+
+    this.#section = new ChoicePickerSection(this, options);
+    this.append(this.#page.element);
+    this.#syncPage(this.#section.state.pageText ?? '');
+    fadeUnlessFocused(this, this.#section.focused);
+  }
+
+  get state(): ChoicePickerViewState {
+    return this.#section.state;
+  }
+
+  set state(value: ChoicePickerViewState) {
+    this.#section.state = value;
+    this.#syncPage(value.pageText ?? '');
+  }
+
+  get focused(): boolean {
+    return this.#section.focused;
+  }
+
+  set focused(value: boolean) {
+    this.#section.focused = value;
+    fadeUnlessFocused(this, value);
+  }
+
+  refreshNotice(): void {
+    this.#section.refreshNotice();
+  }
+
+  #syncPage(text: string): void {
+    this.#page.element.hidden = text === '';
+    this.#page.text = text;
+  }
+}
+
+export class ChoicePickerHeadView extends Box {
+  declare readonly [eventMap]: ChoicePickerViewEventMap;
+
+  readonly #section: ChoicePickerSection;
+
+  constructor(options: ChoicePickerViewOptions = {}) {
+    super();
+    this.#section = new ChoicePickerSection(this, options);
+  }
+
+  get state(): ChoicePickerViewState {
+    return this.#section.state;
+  }
+
+  set state(value: ChoicePickerViewState) {
+    this.#section.state = value;
+  }
+
+  get focused(): boolean {
+    return this.#section.focused;
+  }
+
+  set focused(value: boolean) {
+    this.#section.focused = value;
+  }
+
+  refreshNotice(): void {
+    this.#section.refreshNotice();
+  }
+}
+
+export interface ChoicePickerFootViewEventMap extends ElementEventMap {
+  pagewheel: TuiCustomEvent<{ readonly deltaY: number }>;
+}
+
+export class ChoicePickerFootView extends Box {
+  declare readonly [eventMap]: ChoicePickerFootViewEventMap;
+
+  readonly #page = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
+  #focused = false;
+
+  constructor(options: { pageText?: string; focused?: boolean } = {}) {
+    super();
+    this.append(this.#page.element);
+    this.addEventListener('wheel', (event: TuiWheelEvent) => {
+      if (event.defaultPrevented || !this.#focused || event.deltaY === 0) return;
+      event.preventDefault();
+      this.dispatchEvent(new TuiCustomEvent('pagewheel', { detail: { deltaY: event.deltaY } }));
+    });
+    this.pageText = options.pageText ?? '';
+    this.#focused = options.focused ?? false;
+  }
+
+  get pageText(): string {
+    return this.#page.text;
+  }
+
+  set pageText(value: string) {
+    this.#page.element.hidden = value === '';
+    this.#page.text = value;
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+  }
+}
+
+function buildWrappedLine(text: string, tone: ColorToken): Box[] {
+  const words = text.trim().split(/\s+/).join(' ');
+  if (words.length === 0) return [];
+  const block = new TextBlock(words);
+  block.style.color = themeColor(tone);
+  const row = new Box();
+  row.style.paddingLeft = 1;
+  row.append(block);
+  return [row];
+}
+
+function buildNoticeElements(
+  notice: ChoicePickerOptions['notice'],
+  noticeTone: ChoicePickerOptions['noticeTone'],
+): Box[] {
+  if (notice === undefined) return [];
+  const spacer = new Box();
+  spacer.style.height = 1;
+  if (typeof notice === 'object' && 'lines' in notice) {
+    return [spacer, ...notice.lines.flatMap((line) => buildWrappedLine(line.text, line.tone))];
+  }
+  if (typeof notice === 'object') {
+    const markdown = new Markdown(
+      notice.markdown,
+      0,
+      0,
+      createMarkdownTheme(),
+      undefined,
+      createMarkdownOptions(),
+    );
+    const box = new Box();
+    box.style.paddingLeft = 1;
+    box.append(markdown[DOM_ELEMENT]());
+    return [spacer, box];
+  }
+  const tone = noticeTone ?? 'success';
+  return [spacer, ...notice.split(/\r?\n/).flatMap((line) => buildWrappedLine(line, tone))];
+}
+
 function showSelected({ option, pointer, label, description }: OptionRow, selected: boolean): void {
   showPointer(pointer, selected);
-  Object.assign(label.style, optionLabelSpanStyle(option, selected));
+  label.style.color = themeColor(option.tone === 'danger' ? 'error' : selected ? 'primary' : 'text');
+  label.style.bold = selected;
   if (description !== undefined) {
     const tone = selected && option.descriptionTone !== undefined ? option.descriptionTone : 'textMuted';
     description.style.color = themeColor(tone);
   }
-}
-
-function optionLabelSpanStyle(option: ChoiceOption, selected: boolean): SpanStyle {
-  const color = themeColor(option.tone === 'danger' ? 'error' : selected ? 'primary' : 'text');
-  return { color, bold: selected };
 }
 
 export interface ChoicePreview {
@@ -695,12 +1110,20 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
 
   private headPartElement(): Box {
     const part = new Box();
-    Object.assign(part.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
-    part.append(
-      this.picker.headElement(part),
-      indentedLine(this.opts.previewLabel ?? t(PREVIEW_LABEL), { color: themeColor('textMuted') }),
-      blankRow(),
-    );
+    part.style.borderTopStyle = 'solid';
+    part.style.borderColor = themeColor('primary');
+    const labelText = this.opts.previewLabel ?? t(PREVIEW_LABEL);
+    const shownLabel = labelText.trimStart();
+    const labelBlock = new TextBlock(shownLabel);
+    labelBlock.style.textWrap = 'nowrap';
+    labelBlock.style.textOverflow = 'ellipsis';
+    labelBlock.style.color = themeColor('textMuted');
+    const labelRow = new Box();
+    labelRow.style.paddingLeft = labelText.length - shownLabel.length;
+    labelRow.append(labelBlock);
+    const spacer = new Box();
+    spacer.style.height = 1;
+    part.append(this.picker.headElement(), labelRow, spacer);
     part.addEventListener('wheel', (event) => {
       if (event.defaultPrevented || !this.focused || event.deltaY === 0) return;
       event.preventDefault();
@@ -724,7 +1147,8 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
 
   private footPartElement(): Box {
     const part = new Box();
-    Object.assign(part.style, { borderBottomStyle: 'solid', borderColor: themeColor('primary') });
+    part.style.borderBottomStyle = 'solid';
+    part.style.borderColor = themeColor('primary');
     part.append(this.picker.footElement());
     this.footPart = part;
     this.fadeParts();
@@ -826,8 +1250,14 @@ function renderPreviewElements(
 }
 
 function fallbackPreviewLineElement(line: string): Element {
-  if (line.length === 0) return blankRow();
-  const block = singleLine('');
+  if (line.length === 0) {
+    const empty = new Box();
+    empty.style.height = 1;
+    return empty;
+  }
+  const block = new TextBlock('');
+  block.style.textWrap = 'nowrap';
+  block.style.textOverflow = 'ellipsis';
   block.append(...spansFromAnsi(line));
   return block;
 }

@@ -5,23 +5,26 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  eventMap,
+  Span,
+  TextBlock,
+  themeColor,
+  TuiCustomEvent,
+  type ElementEventMap,
+} from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
+import { DialogTitleRow } from '#/tui/components/dialogs/choice-picker';
 import {
-  blankRow,
   choiceLine,
   DECORATION,
   ElementDialog,
-  indented,
-  indentedLine,
   PointerPressTracker,
-  ruledFrame,
   showChoice,
   showSpinner,
   showText,
-  singleLine,
-  span,
   spinnerLine,
   type ChoiceLine,
   type SpinnerLine,
@@ -29,6 +32,7 @@ import {
 import type { ColorPalette } from '#/tui/theme/colors';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
+import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 import {
   resolveMigrationScope,
   runMigration as realRunMigration,
@@ -43,10 +47,6 @@ import {
 } from '@moonshot-ai/migration-legacy';
 
 type Phase = 'ask1' | 'ask2' | 'progress' | 'result';
-
-const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const;
-
-const SPINNER_INTERVAL_MS = 80;
 
 const CONTINUE_HINT = ' ⏎ continue to kimi-code';
 
@@ -94,9 +94,223 @@ interface ProgressElements {
 }
 
 interface ScreenElements {
-  readonly root: Box;
-  phase: Phase | undefined;
-  body: AskElements | ProgressElements | undefined;
+  readonly root: MigrationScreenView;
+}
+
+export interface MigrationScreenViewState {
+  readonly phase: Phase;
+  readonly planSummary: string;
+  readonly stepTitle: string;
+  readonly stepOptions: readonly string[];
+  readonly askHint: string;
+  readonly selectedIndex: number;
+  readonly progressDone: number;
+  readonly progressTotal: number;
+  readonly stepStatus: ReadonlyMap<string, 'pending' | 'done'>;
+  readonly resultRows: readonly ScreenRow[];
+  readonly spinning: boolean;
+}
+
+export interface MigrationScreenViewOptions {
+  state?: MigrationScreenViewState;
+  focused?: boolean;
+  shownAt?: number;
+}
+
+export interface MigrationScreenViewEventMap extends ElementEventMap {
+  optionselect: TuiCustomEvent<{ readonly index: number }>;
+  optionactivate: TuiCustomEvent<{ readonly index: number }>;
+  spinnertick: TuiCustomEvent<null>;
+}
+
+const DEFAULT_MIGRATION_STATE: MigrationScreenViewState = {
+  phase: 'ask1',
+  planSummary: '',
+  stepTitle: '',
+  stepOptions: [],
+  askHint: '',
+  selectedIndex: 0,
+  progressDone: 0,
+  progressTotal: 0,
+  stepStatus: new Map(),
+  resultRows: [],
+  spinning: false,
+};
+
+export class MigrationScreenView extends Box {
+  declare readonly [eventMap]: MigrationScreenViewEventMap;
+
+  readonly #press = new PointerPressTracker();
+  readonly #ticker: SpinnerTicker;
+  #state: MigrationScreenViewState = DEFAULT_MIGRATION_STATE;
+  #builtPhase: Phase | undefined;
+  #body: AskElements | ProgressElements | undefined;
+  #focused = false;
+  #shownAt = 0;
+
+  constructor(options: MigrationScreenViewOptions = {}) {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+    this.style.flexShrink = 0;
+    this.#press.watch(this);
+    this.#ticker = new SpinnerTicker(() => {
+      if (this.#body?.kind === 'progress') this.#paintSpinner(this.#body);
+      this.dispatchEvent(new TuiCustomEvent('spinnertick', { detail: null }));
+    });
+
+    this.#shownAt = options.shownAt ?? Date.now();
+    this.#focused = options.focused ?? false;
+    this.#state = options.state ?? DEFAULT_MIGRATION_STATE;
+  }
+
+  override connectedCallback(): void {
+    if (this.#state.spinning) this.#ticker.start();
+  }
+
+  override disconnectedCallback(): void {
+    this.#ticker.stop();
+  }
+
+  get state(): MigrationScreenViewState {
+    return this.#state;
+  }
+
+  set state(next: MigrationScreenViewState) {
+    const wasSpinning = this.#state.spinning;
+    this.#state = next;
+    if (next.spinning !== wasSpinning) {
+      if (next.spinning && this.isConnected) this.#ticker.start();
+      else this.#ticker.stop();
+    }
+    if (this.#builtPhase !== next.phase) {
+      this.#builtPhase = next.phase;
+      this.#body = this.#buildPhase(next);
+    }
+    const body = this.#body;
+    if (body?.kind === 'ask') {
+      body.options.forEach(({ pointer, label }, index) => {
+        showChoice(pointer, label, index === next.selectedIndex);
+      });
+    } else if (body?.kind === 'progress') {
+      body.counterRows.hidden = next.progressTotal <= 0;
+      this.#paintSpinner(body);
+      for (const [key, mark] of body.marks) {
+        const done = next.stepStatus.get(key) === 'done';
+        showText(mark, done ? '✓ ' : '◐ ');
+        mark.style.color = themeColor(done ? 'success' : 'textDim');
+      }
+    }
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+  }
+
+  invalidatePhase(): void {
+    this.#builtPhase = undefined;
+  }
+
+  #paintSpinner(body: ProgressElements): void {
+    showSpinner(
+      body.counter,
+      this.#ticker.current,
+      `Translating sessions…  ${this.#state.progressDone} / ${this.#state.progressTotal}`,
+    );
+  }
+
+  #buildPhase(next: MigrationScreenViewState): AskElements | ProgressElements | undefined {
+    const spacer = (): Box => {
+      const box = new Box();
+      box.style.height = 1;
+      return box;
+    };
+    const lineRow = (indent: number, text: string, tone: ColorToken, bold = false): Box => {
+      const block = new TextBlock(text);
+      block.style.textWrap = 'nowrap';
+      block.style.textOverflow = 'ellipsis';
+      block.style.color = themeColor(tone);
+      if (bold) block.style.bold = true;
+      const row = new Box();
+      row.style.paddingLeft = indent;
+      row.append(block);
+      return row;
+    };
+
+    if (next.phase === 'ask1' || next.phase === 'ask2') {
+      const options = next.stepOptions.map((label, index) => {
+        const row = choiceLine(label);
+        this.#press.bind(row.line, {
+          active: () => this.#focused && (this.#state.phase === 'ask1' || this.#state.phase === 'ask2'),
+          shownAt: this.#shownAt,
+          select: () => this.dispatchEvent(new TuiCustomEvent('optionselect', { detail: { index } })),
+          activate: () => this.dispatchEvent(new TuiCustomEvent('optionactivate', { detail: { index } })),
+        });
+        return row;
+      });
+      this.replaceChildren(
+        new DialogTitleRow({ title: 'Migrate from kimi-cli' }),
+        spacer(),
+        ...(next.phase === 'ask1'
+          ? [
+              lineRow(1, 'Found an existing kimi-cli installation:', 'text'),
+              lineRow(3, next.planSummary, 'textMuted'),
+              spacer(),
+            ]
+          : []),
+        lineRow(1, next.stepTitle, 'text'),
+        spacer(),
+        ...options.map((option) => option.line),
+        spacer(),
+        lineRow(1, next.askHint, 'textMuted'),
+      );
+      return { kind: 'ask', options };
+    }
+    if (next.phase === 'progress') {
+      const counter = spinnerLine();
+      const counterRows = new Box();
+      counterRows.append(counter.line, spacer());
+      const marks = new Map<string, Span>();
+      const steps = STEP_LABELS.map(([key, label]) => {
+        const mark = new Span('');
+        mark.style.userSelect = DECORATION.userSelect;
+        mark.style.pointerEvents = DECORATION.pointerEvents;
+        marks.set(key, mark);
+        const labelSpan = new Span(label);
+        labelSpan.style.color = themeColor('text');
+        const line = new TextBlock('');
+        line.style.textWrap = 'nowrap';
+        line.style.textOverflow = 'ellipsis';
+        line.append(mark, labelSpan);
+        const row = new Box();
+        row.style.paddingLeft = 2;
+        row.append(line);
+        return row;
+      });
+      this.replaceChildren(
+        new DialogTitleRow({ title: 'Migrating from kimi-cli' }),
+        spacer(),
+        counterRows,
+        ...steps,
+        spacer(),
+      );
+      return { kind: 'progress', counterRows, counter, marks };
+    }
+    this.replaceChildren(
+      ...next.resultRows.map((row) => {
+        if (row === undefined) return spacer();
+        const shown = row.text.trimStart();
+        return lineRow(row.text.length - shown.length, shown, row.tone, row.bold === true);
+      }),
+    );
+    return undefined;
+  }
 }
 
 export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
@@ -112,17 +326,19 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
     ['user-history', 'pending'],
     ['sessions', 'pending'],
   ]);
-  private spinnerFrame = 0;
-  private spinnerTimer: ReturnType<typeof setInterval> | undefined;
+  private spinnerRunning = false;
+  private readonly legacySpinner: SpinnerTicker;
   private report: MigrationReport | undefined;
   private migrationFailed = false;
   private migrationFailureReason: string | undefined;
   private readonly shownAt = Date.now();
-  private readonly press = new PointerPressTracker();
 
   constructor(opts: MigrationScreenOptions) {
     super();
     this.opts = opts;
+    this.legacySpinner = new SpinnerTicker(() => {
+      this.opts.requestRender?.();
+    });
     if (opts.skipDecisionStep === true) {
       this.phase = 'ask2';
       this.choices.push('now');
@@ -132,7 +348,7 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
   showResult(report: MigrationReport): void {
     this.report = report;
     this.phase = 'result';
-    this.stopSpinner();
+    this.setSpinnerRunning(false);
     this.rebuildElements();
   }
 
@@ -140,7 +356,7 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
     this.migrationFailed = true;
     this.migrationFailureReason = formatMigrationFailureReason(error);
     this.phase = 'result';
-    this.stopSpinner();
+    this.setSpinnerRunning(false);
     this.rebuildElements();
   }
 
@@ -161,21 +377,11 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
     this.updateElements();
   }
 
-  private startSpinner(): void {
-    this.stopSpinner();
-    this.spinnerTimer = setInterval(() => {
-      this.spinnerFrame = (this.spinnerFrame + 1) % SPINNER_FRAMES.length;
-      this.updateElements();
-      this.opts.requestRender?.();
-    }, SPINNER_INTERVAL_MS);
-    this.spinnerTimer.unref();
-  }
-
-  private stopSpinner(): void {
-    if (this.spinnerTimer !== undefined) {
-      clearInterval(this.spinnerTimer);
-      this.spinnerTimer = undefined;
-    }
+  private setSpinnerRunning(running: boolean): void {
+    this.spinnerRunning = running;
+    if (running && this.elements === undefined) this.legacySpinner.start();
+    else this.legacySpinner.stop();
+    this.updateElements();
   }
 
   _testEnterProgress(): void {
@@ -259,7 +465,7 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
       return;
     }
     this.enterProgress();
-    this.startSpinner();
+    this.setSpinnerRunning(true);
     this.opts.requestRender?.();
     const run = this.opts.runMigration ?? realRunMigration;
     void run({
@@ -415,7 +621,7 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
 
   private renderProgress(width: number): string[] {
     const colors = this.opts.colors ?? currentTheme.palette;
-    const spinner = SPINNER_FRAMES[this.spinnerFrame] ?? SPINNER_FRAMES[0];
+    const spinner = this.legacySpinner.current;
     const lines: string[] = [
       chalk.hex(colors.primary)('─'.repeat(width)),
       chalk.hex(colors.primary).bold(' Migrating from kimi-cli'),
@@ -479,113 +685,51 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
   }
 
   protected createElements(): ScreenElements {
-    const root = ruledFrame();
-    this.press.watch(root);
-    return { root, phase: undefined, body: undefined };
+    this.legacySpinner.stop();
+    const root = new MigrationScreenView({ shownAt: this.shownAt });
+    root.addEventListener('optionselect', ({ detail }) => {
+      if (this.selectedIndex !== detail.index) {
+        this.selectedIndex = detail.index;
+        this.updateElements();
+        this.opts.requestRender?.();
+      }
+    });
+    root.addEventListener('optionactivate', ({ detail }) => {
+      const chosen = this.currentStep().options[detail.index];
+      if (chosen !== undefined) {
+        this.advance(chosen.value);
+        this.updateElements();
+        this.opts.requestRender?.();
+      }
+    });
+    root.addEventListener('spinnertick', () => {
+      this.opts.requestRender?.();
+    });
+    return { root };
   }
 
   private rebuildElements(): void {
-    if (this.elements !== undefined) this.elements.phase = undefined;
+    this.elements?.root.invalidatePhase();
     this.updateElements();
   }
 
-  protected syncElements(elements: ScreenElements): void {
-    if (elements.phase !== this.phase) {
-      elements.phase = this.phase;
-      elements.body = this.buildPhase(elements.root);
-    }
-    const body = elements.body;
-    if (body?.kind === 'ask') {
-      body.options.forEach(({ pointer, label }, index) => {
-        showChoice(pointer, label, index === this.selectedIndex);
-      });
-    } else if (body?.kind === 'progress') {
-      body.counterRows.hidden = this.progressTotal <= 0;
-      showSpinner(
-        body.counter,
-        SPINNER_FRAMES[this.spinnerFrame] ?? SPINNER_FRAMES[0],
-        `Translating sessions…  ${this.progressDone} / ${this.progressTotal}`,
-      );
-      for (const [key, mark] of body.marks) {
-        const done = this.stepStatus.get(key) === 'done';
-        showText(mark, done ? '✓ ' : '◐ ');
-        mark.style.color = themeColor(done ? 'success' : 'textDim');
-      }
-    }
+  protected syncElements({ root }: ScreenElements): void {
+    const step = this.currentStep();
+    root.focused = this.focused;
+    root.state = {
+      phase: this.phase,
+      planSummary: summarizePlan(this.opts.plan),
+      stepTitle: step.title,
+      stepOptions: step.options.map((option) => option.label),
+      askHint: this.askHint(),
+      selectedIndex: this.selectedIndex,
+      progressDone: this.progressDone,
+      progressTotal: this.progressTotal,
+      stepStatus: this.stepStatus,
+      resultRows: this.phase === 'result' ? this.resultRows() : [],
+      spinning: this.spinnerRunning,
+    };
   }
-
-  private buildPhase(root: Box): AskElements | ProgressElements | undefined {
-    if (this.phase === 'ask1' || this.phase === 'ask2') {
-      const step = this.currentStep();
-      const options = step.options.map((option, index) => {
-        const row = choiceLine(option.label);
-        this.press.bind(row.line, {
-          active: () => this.focused && (this.phase === 'ask1' || this.phase === 'ask2'),
-          shownAt: this.shownAt,
-          select: () => {
-            if (this.selectedIndex !== index) {
-              this.selectedIndex = index;
-              this.updateElements();
-              this.opts.requestRender?.();
-            }
-          },
-          activate: () => {
-            const chosen = this.currentStep().options[index];
-            if (chosen !== undefined) {
-              this.advance(chosen.value);
-              this.updateElements();
-              this.opts.requestRender?.();
-            }
-          },
-        });
-        return row;
-      });
-      root.replaceChildren(
-        titleRow('Migrate from kimi-cli', 'primary'),
-        blankRow(),
-        ...(this.phase === 'ask1'
-          ? [
-              indented(1, singleLine('Found an existing kimi-cli installation:', { color: themeColor('text') })),
-              indented(3, singleLine(summarizePlan(this.opts.plan), { color: themeColor('textMuted') })),
-              blankRow(),
-            ]
-          : []),
-        indented(1, singleLine(step.title, { color: themeColor('text') })),
-        blankRow(),
-        ...options.map((option) => option.line),
-        blankRow(),
-        indented(1, singleLine(this.askHint(), { color: themeColor('textMuted') })),
-      );
-      return { kind: 'ask', options };
-    }
-    if (this.phase === 'progress') {
-      const counter = spinnerLine();
-      const counterRows = new Box();
-      counterRows.append(counter.line, blankRow());
-      const marks = new Map<string, Span>();
-      const steps = STEP_LABELS.map(([key, label]) => {
-        const mark = span('', DECORATION);
-        marks.set(key, mark);
-        const line = singleLine('');
-        line.append(mark, span(label, { color: themeColor('text') }));
-        return indented(2, line);
-      });
-      root.replaceChildren(titleRow('Migrating from kimi-cli', 'primary'), blankRow(), counterRows, ...steps, blankRow());
-      return { kind: 'progress', counterRows, counter, marks };
-    }
-    root.replaceChildren(
-      ...this.resultRows().map((row) =>
-        row === undefined
-          ? blankRow()
-          : indentedLine(row.text, { color: themeColor(row.tone), bold: row.bold === true }),
-      ),
-    );
-    return undefined;
-  }
-}
-
-function titleRow(text: string, tone: ColorToken): Box {
-  return indented(1, singleLine(text, { color: themeColor(tone), bold: true }));
 }
 
 function paintRow(row: ScreenRow, colors: ColorPalette): string {

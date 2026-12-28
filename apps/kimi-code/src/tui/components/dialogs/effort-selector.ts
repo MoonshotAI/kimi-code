@@ -5,7 +5,15 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Span, themeColor, type Box, type TextBlock } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  eventMap,
+  Span,
+  TextBlock,
+  themeColor,
+  TuiCustomEvent,
+  type ElementEventMap,
+} from '@moonshot-ai/pi-tui/dom';
 
 import type { ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
@@ -20,19 +28,12 @@ import {
 
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
+import { DialogTitleRow } from './choice-picker';
 import {
-  blankRow,
-  DECORATION,
   ElementDialog,
   fadeUnlessFocused,
-  indented,
   PointerPressTracker,
-  ruledFrame,
   showText,
-  singleLine,
-  span,
-  wrappedText,
-  wrappingRow,
 } from './dialog-elements';
 import { KeyHints } from './key-hints';
 import { effortLabel } from './model-selector';
@@ -54,17 +55,209 @@ interface Segment {
   readonly close: Span;
 }
 
+export interface EffortSelectorViewOptions {
+  title?: string;
+  hint?: string;
+  warning?: string;
+  efforts?: readonly ThinkingEffort[];
+  activeIndex?: number;
+  description?: string;
+  hasDescriptions?: boolean;
+  focused?: boolean;
+  shownAt?: number;
+}
+
+export interface EffortSelectorViewEventMap extends ElementEventMap {
+  effortchange: TuiCustomEvent<{ readonly index: number }>;
+  effortactivate: TuiCustomEvent<{ readonly index: number; readonly altKey: boolean }>;
+}
+
+export class EffortSelectorView extends Box {
+  declare readonly [eventMap]: EffortSelectorViewEventMap;
+
+  readonly #titleRow = new DialogTitleRow();
+  readonly #hint = new KeyHints('textMuted', { paddingLeft: 1 });
+  readonly #warningBox = new Box();
+  readonly #segmentsRow = new Box();
+  readonly #description = new TextBlock('');
+  readonly #descriptionRow = new Box();
+  readonly #press = new PointerPressTracker();
+  #segments: Segment[] = [];
+  #efforts: readonly ThinkingEffort[] = [];
+  #activeIndex = 0;
+  #warning: string | undefined;
+  #hasDescriptions = false;
+  #focused = false;
+  #shownAt = 0;
+
+  constructor(options: EffortSelectorViewOptions = {}) {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+    this.style.flexShrink = 0;
+
+    this.#segmentsRow.style.flexDirection = 'row';
+    this.#segmentsRow.style.flexWrap = 'wrap';
+    this.#segmentsRow.style.paddingLeft = 2;
+
+    this.#description.style.textWrap = 'nowrap';
+    this.#description.style.textOverflow = 'ellipsis';
+    this.#description.style.color = themeColor('textMuted');
+    this.#description.style.height = 1;
+    this.#descriptionRow.style.paddingLeft = 1;
+    this.#descriptionRow.append(this.#description);
+
+    const topSpacer = new Box();
+    topSpacer.style.height = 1;
+    const bottomSpacer = new Box();
+    bottomSpacer.style.height = 1;
+
+    this.#press.watch(this);
+    this.#segmentsRow.addEventListener('pointermove', (event) => {
+      if (event.buttons !== 0 || !this.#focused) return;
+      const index = segmentAt(this.#segments, event);
+      if (index !== undefined && this.#activeIndex !== index) {
+        this.dispatchEvent(new TuiCustomEvent('effortchange', { detail: { index } }));
+      }
+    });
+    this.#segmentsRow.addEventListener('click', (event) => {
+      if (!this.#focused || !this.#press.isPlainClick(event)) return;
+      const index = segmentAt(this.#segments, { x: this.#press.pressedX() ?? event.x, y: event.y });
+      if (index === undefined) return;
+      event.preventDefault();
+      if (isSettlingClick(this.#shownAt)) return;
+      this.dispatchEvent(
+        new TuiCustomEvent('effortactivate', { detail: { index, altKey: event.altKey } }),
+      );
+    });
+
+    this.append(
+      this.#titleRow,
+      this.#hint.element,
+      this.#warningBox,
+      topSpacer,
+      this.#segmentsRow,
+      this.#descriptionRow,
+      bottomSpacer,
+    );
+
+    this.#shownAt = options.shownAt ?? Date.now();
+    this.#titleRow.title = options.title ?? '';
+    this.#hint.text = options.hint ?? '';
+    this.warning = options.warning;
+    this.hasDescriptions = options.hasDescriptions ?? false;
+    this.description = options.description ?? '';
+    this.efforts = options.efforts ?? [];
+    this.activeIndex = options.activeIndex ?? 0;
+    this.focused = options.focused ?? false;
+  }
+
+  get warning(): string | undefined {
+    return this.#warning;
+  }
+
+  set warning(value: string | undefined) {
+    this.#warning = value;
+    const words = (value ?? '').trim().split(/\s+/).join(' ');
+    if (words.length === 0) {
+      this.#warningBox.replaceChildren();
+      this.#warningBox.hidden = true;
+      return;
+    }
+    const block = new TextBlock(words);
+    block.style.color = themeColor('warning');
+    const row = new Box();
+    row.style.paddingLeft = 1;
+    row.append(block);
+    this.#warningBox.replaceChildren(row);
+    this.#warningBox.hidden = false;
+  }
+
+  get efforts(): readonly ThinkingEffort[] {
+    return this.#efforts;
+  }
+
+  set efforts(value: readonly ThinkingEffort[]) {
+    this.#efforts = value;
+    this.#segments = value.map((effort) => {
+      const open = new Span('');
+      open.style.userSelect = 'none';
+      open.style.pointerEvents = 'none';
+      const close = new Span('');
+      close.style.userSelect = 'none';
+      close.style.pointerEvents = 'none';
+      const whole = new Span();
+      whole.append(open, effortLabel(effort), close);
+      return { whole, open, close };
+    });
+    this.#segmentsRow.replaceChildren(
+      ...this.#segments.map(({ whole }, index) => {
+        const block = new TextBlock('');
+        block.style.textWrap = 'nowrap';
+        block.style.textOverflow = 'ellipsis';
+        block.append(whole, index < this.#segments.length - 1 ? '  ' : '');
+        return block;
+      }),
+    );
+    this.#syncSegments();
+  }
+
+  get activeIndex(): number {
+    return this.#activeIndex;
+  }
+
+  set activeIndex(value: number) {
+    this.#activeIndex = value;
+    this.#syncSegments();
+  }
+
+  get hasDescriptions(): boolean {
+    return this.#hasDescriptions;
+  }
+
+  set hasDescriptions(value: boolean) {
+    this.#hasDescriptions = value;
+    this.#descriptionRow.hidden = !value;
+  }
+
+  get description(): string {
+    return this.#description.textContent;
+  }
+
+  set description(value: string) {
+    showText(this.#description, value);
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+    fadeUnlessFocused(this, value);
+  }
+
+  #syncSegments(): void {
+    this.#segments.forEach((segment, index) => {
+      const active = index === this.#activeIndex;
+      showText(segment.open, active ? '[ ' : '  ');
+      showText(segment.close, active ? ' ]' : '  ');
+      segment.whole.style.color = themeColor(active ? 'primary' : 'text');
+      segment.whole.style.bold = active;
+    });
+  }
+}
+
 interface EffortElements {
-  readonly root: Box;
-  readonly segments: readonly Segment[];
-  readonly description: TextBlock | undefined;
+  readonly root: EffortSelectorView;
 }
 
 export class EffortSelectorComponent extends ElementDialog<EffortElements> {
   private readonly opts: EffortSelectorOptions;
   private activeIndex: number;
   private readonly shownAt = Date.now();
-  private readonly press = new PointerPressTracker();
   private segmentRow = -1;
   private segmentRegions: readonly MouseColRegion[] = [];
 
@@ -190,65 +383,35 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
   }
 
   protected createElements(): EffortElements {
-    const segments = this.opts.efforts.map((effort) => {
-      const open = span('', DECORATION);
-      const close = span('', DECORATION);
-      const whole = new Span();
-      whole.append(open, effortLabel(effort), close);
-      return { whole, open, close };
+    const root = new EffortSelectorView({
+      title: this.title(),
+      hint: this.hint(),
+      warning: this.opts.warning,
+      efforts: this.opts.efforts,
+      activeIndex: this.activeIndex,
+      hasDescriptions: this.hasDescriptions(),
+      description: this.description(),
+      focused: this.focused,
+      shownAt: this.shownAt,
     });
-    const row = wrappingRow(
-      { paddingLeft: 2 },
-      ...segments.map(({ whole }, index) => {
-        const block = singleLine('');
-        block.append(whole, index < segments.length - 1 ? '  ' : '');
-        return block;
-      }),
-    );
-    const description = this.hasDescriptions()
-      ? singleLine('', { color: themeColor('textMuted'), height: 1 })
-      : undefined;
-    const root = ruledFrame();
-    this.press.watch(root);
-    row.addEventListener('pointermove', (event) => {
-      if (event.buttons !== 0 || !this.focused) return;
-      const index = segmentAt(segments, event);
-      if (index !== undefined && this.activeIndex !== index) {
-        this.activeIndex = index;
+    root.addEventListener('effortchange', ({ detail }) => {
+      if (this.activeIndex !== detail.index) {
+        this.activeIndex = detail.index;
         this.updateElements();
       }
     });
-    row.addEventListener('click', (event) => {
-      if (!this.focused || !this.press.isPlainClick(event)) return;
-      const index = segmentAt(segments, { x: this.press.pressedX() ?? event.x, y: event.y });
-      if (index === undefined) return;
-      event.preventDefault();
-      if (isSettlingClick(this.shownAt)) return;
-      this.activeIndex = index;
-      this.activateEffort(index, event.altKey);
+    root.addEventListener('effortactivate', ({ detail }) => {
+      this.activeIndex = detail.index;
+      this.activateEffort(detail.index, detail.altKey);
       this.updateElements();
     });
-    root.append(
-      indented(1, singleLine(this.title(), { color: themeColor('primary'), bold: true })),
-      new KeyHints('textMuted', { paddingLeft: 1 }, this.hint()).element,
-      ...wrappedText(1, this.opts.warning ?? '', 'warning'),
-      blankRow(),
-      row,
-      ...(description === undefined ? [] : [indented(1, description)]),
-      blankRow(),
-    );
-    return { root, segments, description };
+    return { root };
   }
 
-  protected syncElements(elements: EffortElements): void {
-    elements.segments.forEach((segment, index) => {
-      const active = index === this.activeIndex;
-      showText(segment.open, active ? '[ ' : '  ');
-      showText(segment.close, active ? ' ]' : '  ');
-      Object.assign(segment.whole.style, { color: themeColor(active ? 'primary' : 'text'), bold: active });
-    });
-    if (elements.description !== undefined) showText(elements.description, this.description());
-    fadeUnlessFocused(elements.root, this.focused);
+  protected syncElements({ root }: EffortElements): void {
+    root.activeIndex = this.activeIndex;
+    if (this.hasDescriptions()) root.description = this.description();
+    root.focused = this.focused;
   }
 }
 

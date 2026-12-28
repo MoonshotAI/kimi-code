@@ -6,7 +6,17 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { AnsiComponentElement, Box, TextBlock, themeColor, type Span } from '@moonshot-ai/pi-tui/dom';
+import {
+  AnsiComponentElement,
+  Box,
+  eventMap,
+  Span,
+  TextBlock,
+  themeColor,
+  TuiCustomEvent,
+  type Element,
+  type ElementEventMap,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -16,17 +26,8 @@ import { PERMISSION_MODE_DISPLAY_NAMES } from '#/tui/utils/permission-mode';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 import { wrapWords } from '#/tui/utils/text-width';
 
-import {
-  blankRow,
-  indented,
-  PointerPressTracker,
-  pointerSpan,
-  ruledFoot,
-  ruledHead,
-  showPointer,
-  singleLine,
-  span,
-} from './dialog-elements';
+import { DialogTitleRow } from './choice-picker';
+import { PointerPressTracker, pointerSpan, showPointer } from './dialog-elements';
 import { KeyHints } from './key-hints';
 import { paintHoverRow } from './hover-row';
 
@@ -70,25 +71,218 @@ interface OptionElements {
   readonly words: readonly { readonly span: Span; readonly modeName: boolean }[];
 }
 
-interface FootElements {
-  readonly box: Box;
-  readonly options: readonly OptionElements[];
-  readonly hint: KeyHints;
+export class StartPermissionHeadView extends Box {
+  readonly #titleRow = new DialogTitleRow();
+
+  constructor(options: { title?: string } = {}) {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+
+    const spacer = new Box();
+    spacer.style.height = 1;
+    this.append(this.#titleRow, spacer);
+    this.title = options.title ?? '';
+  }
+
+  get title(): string {
+    return this.#titleRow.title;
+  }
+
+  set title(value: string) {
+    this.#titleRow.title = value;
+  }
+}
+
+export class StartPermissionBodyView extends Box {
+  #noticeLines: readonly string[] = [];
+
+  constructor(options: { noticeLines?: readonly string[] } = {}) {
+    super();
+
+    this.style.paddingLeft = 1;
+    this.style.paddingRight = 1;
+    this.noticeLines = options.noticeLines ?? [];
+  }
+
+  get noticeLines(): readonly string[] {
+    return this.#noticeLines;
+  }
+
+  set noticeLines(value: readonly string[]) {
+    this.#noticeLines = value;
+    const nodes: Element[] = [];
+    for (const paragraph of value) {
+      const block = new TextBlock('');
+      for (const { text, modeName } of splitModeNames(paragraph)) {
+        const node = new Span(text);
+        if (modeName) {
+          node.style.color = themeColor('textStrong');
+          node.style.bold = true;
+        } else {
+          node.style.color = themeColor('textMuted');
+        }
+        block.append(node);
+      }
+      const spacer = new Box();
+      spacer.style.height = 1;
+      nodes.push(block, spacer);
+    }
+    this.replaceChildren(...nodes);
+  }
+}
+
+export interface StartPermissionFootViewEventMap extends ElementEventMap {
+  optionselect: TuiCustomEvent<{ readonly index: number }>;
+  optionactivate: TuiCustomEvent<{ readonly index: number }>;
+}
+
+export class StartPermissionFootView extends Box {
+  declare readonly [eventMap]: StartPermissionFootViewEventMap;
+
+  readonly #optionsBox = new Box();
+  readonly #areaSpacer = new Box();
+  readonly #area = new Box();
+  readonly #hint = new KeyHints('textMuted', { paddingLeft: 1 }, footHint(false));
+  readonly #press = new PointerPressTracker();
+  #optionRows: OptionElements[] = [];
+  #labels: readonly string[] = [];
+  #selectedIndex = 0;
+  #focused = false;
+  #shownAt = 0;
+
+  constructor(
+    options: {
+      labels?: readonly string[];
+      hasDescription?: boolean;
+      selectedIndex?: number;
+      focused?: boolean;
+      shownAt?: number;
+      hint?: string;
+    } = {},
+  ) {
+    super();
+
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+
+    this.#areaSpacer.style.height = 1;
+    this.#area.style.paddingLeft = 4;
+    const bottomSpacer = new Box();
+    bottomSpacer.style.height = 1;
+
+    this.#press.watch(this);
+    this.append(this.#optionsBox, this.#areaSpacer, this.#area, bottomSpacer, this.#hint.element);
+
+    this.#shownAt = options.shownAt ?? Date.now();
+    this.#selectedIndex = options.selectedIndex ?? 0;
+    this.#focused = options.focused ?? false;
+    this.hasDescription = options.hasDescription ?? false;
+    this.hint = options.hint ?? footHint(false);
+    this.labels = options.labels ?? [];
+  }
+
+  get labels(): readonly string[] {
+    return this.#labels;
+  }
+
+  set labels(value: readonly string[]) {
+    this.#labels = value;
+    this.#optionRows = value.map((label) => optionElements(label));
+    this.#optionRows.forEach((option, index) => {
+      this.#press.bind(option.row, {
+        active: () => this.#focused,
+        clickActive: () => true,
+        shownAt: this.#shownAt,
+        select: () => {
+          this.dispatchEvent(new TuiCustomEvent('optionselect', { detail: { index } }));
+        },
+        activate: () => {
+          this.dispatchEvent(new TuiCustomEvent('optionactivate', { detail: { index } }));
+        },
+      });
+    });
+    this.#optionsBox.replaceChildren(...this.#optionRows.map((option) => option.row));
+    this.#syncSelected();
+  }
+
+  get hasDescription(): boolean {
+    return !this.#area.hidden;
+  }
+
+  set hasDescription(value: boolean) {
+    this.#areaSpacer.hidden = !value;
+    this.#area.hidden = !value;
+  }
+
+  get descriptionNode(): Element | undefined {
+    return this.#area.children[0];
+  }
+
+  set descriptionNode(value: Element | undefined) {
+    if (value === undefined) this.#area.replaceChildren();
+    else this.#area.replaceChildren(value);
+  }
+
+  get selectedIndex(): number {
+    return this.#selectedIndex;
+  }
+
+  set selectedIndex(value: number) {
+    this.#selectedIndex = value;
+    this.#syncSelected();
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+  }
+
+  get hint(): string {
+    return this.#hint.text;
+  }
+
+  set hint(value: string) {
+    this.#hint.text = value;
+  }
+
+  #syncSelected(): void {
+    this.#optionRows.forEach((option, index) => {
+      const selected = index === this.#selectedIndex;
+      showPointer(option.pointer, selected);
+      for (const { span: word, modeName } of option.words) {
+        word.style.color = themeColor(selected ? 'primary' : modeName ? 'textStrong' : 'text');
+        word.style.bold = selected || modeName;
+      }
+    });
+  }
 }
 
 export class StartPermissionPromptComponent<
   TChoice extends StartPermissionChoice = StartPermissionChoice,
 > extends DockSection implements Focusable {
-  focused = false;
+  private isFocused = false;
   private selectedIndex = 0;
   private choiceRows: readonly number[] = [];
   private hoverIndex: number | undefined;
   private readonly shownAt = Date.now();
-  private readonly press = new PointerPressTracker();
-  private foot: FootElements | undefined;
+  private foot: StartPermissionFootView | undefined;
 
   constructor(private readonly opts: StartPermissionPromptOptions<TChoice>) {
     super(opts.layout);
+  }
+
+  get focused(): boolean {
+    return this.isFocused;
+  }
+
+  set focused(focused: boolean) {
+    this.isFocused = focused;
+    if (this.foot !== undefined) this.foot.focused = focused;
   }
 
   handleInput(data: string): void {
@@ -99,8 +293,8 @@ export class StartPermissionPromptComponent<
   override consumeOverflowChange(): boolean {
     const changed = super.consumeOverflowChange();
     const foot = this.foot;
-    if (changed && foot?.box.isConnected === true) {
-      foot.hint.text = footHint(this.bodyOverflows(foot.box.getBoundingClientRect().width));
+    if (changed && foot?.isConnected === true) {
+      foot.hint = footHint(this.bodyOverflows(foot.getBoundingClientRect().width));
     }
     return changed;
   }
@@ -219,83 +413,50 @@ export class StartPermissionPromptComponent<
     return () => this.footElement();
   }
 
-  private headElement(): Box {
-    const head = ruledHead();
-    head.append(indented(1, singleLine(this.opts.title, { color: themeColor('primary'), bold: true })), blankRow());
-    return head;
+  private headElement(): StartPermissionHeadView {
+    return new StartPermissionHeadView({ title: this.opts.title });
   }
 
-  private bodyElement(): Box {
-    const body = new Box();
-    Object.assign(body.style, { paddingLeft: 1, paddingRight: 1 });
-    for (const paragraph of this.opts.noticeLines) {
-      const block = new TextBlock('');
-      for (const { text, modeName } of splitModeNames(paragraph)) {
-        block.append(
-          modeName
-            ? span(text, { color: themeColor('textStrong'), bold: true })
-            : span(text, { color: themeColor('textMuted') }),
-        );
-      }
-      body.append(block, blankRow());
-    }
-    return body;
+  private bodyElement(): StartPermissionBodyView {
+    return new StartPermissionBodyView({ noticeLines: this.opts.noticeLines });
   }
 
-  private footElement(): Box {
-    const options = this.opts.options.map((option) => optionElements(option.label));
-    const area = new Box();
-    area.style.paddingLeft = 4;
-    area.append(
-      new AnsiComponentElement({
-        render: (width) => this.descriptionArea(width, this.selectedIndex).map((line) => truncateToWidth(line, width)),
-        invalidate: () => {},
-      }),
-    );
-    const hint = new KeyHints('textMuted', { paddingLeft: 1 }, footHint(false));
-    const hasArea = this.opts.options.some((option) => option.description.trim() !== '');
-    const box = ruledFoot();
-    this.press.watch(box);
-    options.forEach((option, index) => {
-      this.press.bind(option.row, {
-        active: () => this.focused,
-        clickActive: () => true,
-        shownAt: this.shownAt,
-        select: () => {
-          if (this.selectedIndex !== index) {
-            this.selectedIndex = index;
-            this.showSelected();
-          }
-        },
-        activate: () => {
-          this.opts.onSelect(this.opts.options[index]!.value);
-        },
-      });
+  private footElement(): StartPermissionFootView {
+    const foot = new StartPermissionFootView({
+      labels: this.opts.options.map((option) => option.label),
+      hasDescription: this.opts.options.some((option) => option.description.trim() !== ''),
+      selectedIndex: this.selectedIndex,
+      focused: this.isFocused,
+      shownAt: this.shownAt,
+      hint: footHint(false),
     });
-    box.append(...options.map((option) => option.row), ...(hasArea ? [blankRow(), area] : []), blankRow(), hint.element);
-    this.foot = { box, options, hint };
-    this.showSelected();
-    return box;
+    foot.descriptionNode = new AnsiComponentElement({
+      render: (width) =>
+        this.descriptionArea(width, this.selectedIndex).map((line) => truncateToWidth(line, width)),
+      invalidate: () => {},
+    });
+    foot.addEventListener('optionselect', ({ detail }) => {
+      if (this.selectedIndex !== detail.index) {
+        this.selectedIndex = detail.index;
+        this.showSelected();
+      }
+    });
+    foot.addEventListener('optionactivate', ({ detail }) => {
+      this.opts.onSelect(this.opts.options[detail.index]!.value);
+    });
+    this.foot = foot;
+    return foot;
   }
 
   private showSelected(): void {
-    this.foot?.options.forEach((option, index) => {
-      const selected = index === this.selectedIndex;
-      showPointer(option.pointer, selected);
-      for (const { span: word, modeName } of option.words) {
-        Object.assign(word.style, {
-          color: themeColor(selected ? 'primary' : modeName ? 'textStrong' : 'text'),
-          bold: selected || modeName,
-        });
-      }
-    });
+    if (this.foot !== undefined) this.foot.selectedIndex = this.selectedIndex;
   }
 
   protected override handlePartMouse(
     part: DockPart,
     event: TuiMouseEvent,
   ): TuiMouseEventResult | undefined {
-    if (this.foot?.box.isConnected === true) return undefined;
+    if (this.foot?.isConnected === true) return undefined;
     if (this.layout === undefined) return undefined;
     const index = part === 'foot' ? this.choiceRows.indexOf(event.y) : -1;
     if (event.type === 'move') {
@@ -319,10 +480,12 @@ function footHint(bodyOverflows: boolean): string {
 function optionElements(label: string): OptionElements {
   const pointer = pointerSpan();
   const words = splitModeNames(label).map(({ text, modeName }) => ({
-    span: span(text, {}),
+    span: new Span(text),
     modeName,
   }));
-  const row = singleLine('');
+  const row = new TextBlock('');
+  row.style.textWrap = 'nowrap';
+  row.style.textOverflow = 'ellipsis';
   row.append(pointer, ...words.map((word) => word.span));
   return { row, pointer, words };
 }

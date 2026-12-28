@@ -7,21 +7,25 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, Span, themeColor, type TextBlock } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  eventMap,
+  Span,
+  TextBlock,
+  themeColor,
+  TuiCustomEvent,
+  type ElementEventMap,
+} from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
+import { DialogTitleRow } from '#/tui/components/dialogs/choice-picker';
 import {
-  blankRow,
   choiceLine,
   ElementDialog,
-  indented,
-  indentedLine,
   PointerPressTracker,
-  ruledFrame,
   showChoice,
   showSpinner,
   showText,
-  singleLine,
   spinnerLine,
   type SpinnerLine,
 } from '#/tui/components/dialogs/dialog-elements';
@@ -29,6 +33,7 @@ import { t } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
+import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 import { padEndToWidth } from '#/tui/utils/text-width';
 
 import {
@@ -43,8 +48,6 @@ import {
 
 type Phase = 'scanning' | 'choose' | 'importing' | 'done' | 'failed';
 
-const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const;
-const SPINNER_INTERVAL_MS = 80;
 const SOURCE_LABELS = { 'claude-code': 'Claude Code', codex: 'Codex' } as const;
 const MAX_LISTED_FAILURES = 3;
 const LONGEST_WINDOW_DAYS = Math.max(...IMPORT_WINDOW_DAYS);
@@ -80,12 +83,204 @@ interface ChooseElements {
   readonly choices: ReadonlyArray<{ readonly row: Box; readonly pointer: Span; readonly label: Span }>;
 }
 
+interface ChoiceItemViewData {
+  readonly label: string;
+  readonly count: string | undefined;
+}
+
+export interface ImportSessionsViewState {
+  readonly title: string;
+  readonly phase: Phase;
+  readonly busyText: string;
+  readonly busyNote: string;
+  readonly chooseIntro: string;
+  readonly choices: readonly ChoiceItemViewData[];
+  readonly chooseFooter: readonly string[];
+  readonly selectedIndex: number;
+  readonly resultRows: readonly ScreenRow[];
+  readonly spinning: boolean;
+}
+
+export interface ImportSessionsScreenViewOptions {
+  state?: ImportSessionsViewState;
+  focused?: boolean;
+  shownAt?: number;
+}
+
+export interface ImportSessionsScreenViewEventMap extends ElementEventMap {
+  choiceselect: TuiCustomEvent<{ readonly index: number }>;
+  choiceactivate: TuiCustomEvent<{ readonly index: number }>;
+  spinnertick: TuiCustomEvent<null>;
+}
+
+const DEFAULT_IMPORT_STATE: ImportSessionsViewState = {
+  title: '',
+  phase: 'scanning',
+  busyText: '',
+  busyNote: '',
+  chooseIntro: '',
+  choices: [],
+  chooseFooter: [],
+  selectedIndex: 0,
+  resultRows: [],
+  spinning: false,
+};
+
+export class ImportSessionsScreenView extends Box {
+  declare readonly [eventMap]: ImportSessionsScreenViewEventMap;
+
+  readonly #titleRow = new DialogTitleRow();
+  readonly #body = new Box();
+  readonly #press = new PointerPressTracker();
+  readonly #ticker: SpinnerTicker;
+  #state: ImportSessionsViewState = DEFAULT_IMPORT_STATE;
+  #builtPhase: Phase | undefined;
+  #shown: BusyElements | ChooseElements | undefined;
+  #focused = false;
+  #shownAt = 0;
+
+  constructor(options: ImportSessionsScreenViewOptions = {}) {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+    this.style.flexShrink = 0;
+
+    const spacer = new Box();
+    spacer.style.height = 1;
+    this.#press.watch(this);
+    this.append(this.#titleRow, spacer, this.#body);
+
+    this.#ticker = new SpinnerTicker(() => {
+      if (this.#shown?.kind === 'busy') {
+        showSpinner(this.#shown.busy, this.#ticker.current, this.#state.busyText);
+      }
+      this.dispatchEvent(new TuiCustomEvent('spinnertick', { detail: null }));
+    });
+
+    this.#shownAt = options.shownAt ?? Date.now();
+    this.#focused = options.focused ?? false;
+    this.#state = options.state ?? DEFAULT_IMPORT_STATE;
+  }
+
+  override connectedCallback(): void {
+    if (this.#state.spinning) this.#ticker.start();
+  }
+
+  override disconnectedCallback(): void {
+    this.#ticker.stop();
+  }
+
+  get state(): ImportSessionsViewState {
+    return this.#state;
+  }
+
+  set state(next: ImportSessionsViewState) {
+    const wasSpinning = this.#state.spinning;
+    this.#state = next;
+    if (next.spinning !== wasSpinning) {
+      if (next.spinning && this.isConnected) this.#ticker.start();
+      else this.#ticker.stop();
+    }
+    this.#titleRow.title = next.title;
+    if (this.#builtPhase !== next.phase) {
+      this.#builtPhase = next.phase;
+      this.#shown = this.#buildPhase(next);
+    }
+    const shown = this.#shown;
+    if (shown?.kind === 'busy') {
+      showSpinner(shown.busy, this.#ticker.current, next.busyText);
+      showText(shown.note, next.busyNote);
+    } else if (shown?.kind === 'choose') {
+      shown.choices.forEach(({ pointer, label }, index) => {
+        showChoice(pointer, label, index === next.selectedIndex);
+      });
+    }
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+  }
+
+  #buildPhase(next: ImportSessionsViewState): BusyElements | ChooseElements | undefined {
+    const spacer = (): Box => {
+      const box = new Box();
+      box.style.height = 1;
+      return box;
+    };
+    const lineRow = (indent: number, text: string, tone: ColorToken): Box => {
+      const block = new TextBlock(text);
+      block.style.textWrap = 'nowrap';
+      block.style.textOverflow = 'ellipsis';
+      block.style.color = themeColor(tone);
+      const row = new Box();
+      row.style.paddingLeft = indent;
+      row.append(block);
+      return row;
+    };
+
+    if (next.phase === 'scanning' || next.phase === 'importing') {
+      const busy = spinnerLine();
+      const note = new TextBlock('');
+      note.style.textWrap = 'nowrap';
+      note.style.textOverflow = 'ellipsis';
+      note.style.color = themeColor('textMuted');
+      const noteRow = new Box();
+      noteRow.style.paddingLeft = 1;
+      noteRow.append(note);
+      this.#body.replaceChildren(busy.line, spacer(), noteRow);
+      return { kind: 'busy', busy, note };
+    }
+    if (next.phase === 'choose') {
+      const choices = next.choices.map((choice, index) => {
+        const { line: labelCell, pointer, label } = choiceLine(choice.label);
+        labelCell.style.width = 4 + CHOICE_LABEL_WIDTH;
+        labelCell.style.flexShrink = 0;
+        const row = new Box();
+        row.style.flexDirection = 'row';
+        row.append(labelCell);
+        if (choice.count !== undefined) {
+          const countBlock = new TextBlock(choice.count);
+          countBlock.style.textWrap = 'nowrap';
+          countBlock.style.textOverflow = 'ellipsis';
+          countBlock.style.color = themeColor('textMuted');
+          row.append(countBlock);
+        }
+        this.#press.bind(row, {
+          active: () => this.#focused && this.#state.phase === 'choose',
+          shownAt: this.#shownAt,
+          select: () => this.dispatchEvent(new TuiCustomEvent('choiceselect', { detail: { index } })),
+          activate: () => this.dispatchEvent(new TuiCustomEvent('choiceactivate', { detail: { index } })),
+        });
+        return { row, pointer, label };
+      });
+      this.#body.replaceChildren(
+        lineRow(1, next.chooseIntro, 'text'),
+        spacer(),
+        ...choices.map((choice) => choice.row),
+        spacer(),
+        ...next.chooseFooter.map((line) => lineRow(1, line, 'textMuted')),
+      );
+      return { kind: 'choose', choices };
+    }
+    this.#body.replaceChildren(
+      ...next.resultRows.map((row) => {
+        if (row === undefined) return spacer();
+        const shown = row.text.trimStart();
+        return lineRow(row.text.length - shown.length, shown, row.tone);
+      }),
+    );
+    return undefined;
+  }
+}
+
 interface ScreenElements {
-  readonly root: Box;
-  readonly title: TextBlock;
-  readonly body: Box;
-  phase: Phase | undefined;
-  shown: BusyElements | ChooseElements | undefined;
+  readonly root: ImportSessionsScreenView;
 }
 
 function sessions(count: number): string {
@@ -108,16 +303,18 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
   private stopRequested = false;
   private report: ImportReport | undefined;
   private failure: string | undefined;
-  private spinnerFrame = 0;
-  private spinnerTimer: ReturnType<typeof setInterval> | undefined;
+  private spinnerRunning = false;
+  private readonly legacySpinner: SpinnerTicker;
   private closed = false;
   private readonly shownAt = Date.now();
-  private readonly press = new PointerPressTracker();
 
   constructor(options: ImportSessionsScreenOptions) {
     super();
     this.options = options;
-    this.startSpinner();
+    this.legacySpinner = new SpinnerTicker(() => {
+      this.requestRender();
+    });
+    this.setSpinnerRunning(true);
     void options.scan().then(
       (scan) => {
         this.scan = scan;
@@ -197,7 +394,7 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
   private body(colors: ColorPalette): string[] {
     const text = chalk.hex(colors.text);
     const muted = chalk.hex(colors.textMuted);
-    const spinner = chalk.hex(colors.accent)(SPINNER_FRAMES[this.spinnerFrame] ?? SPINNER_FRAMES[0]);
+    const spinner = chalk.hex(colors.accent)(this.legacySpinner.current);
     switch (this.phase) {
       case 'scanning':
       case 'importing':
@@ -417,79 +614,43 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
   }
 
   protected createElements(): ScreenElements {
-    const title = singleLine('', { color: themeColor('primary'), bold: true });
-    const body = new Box();
-    const root = ruledFrame();
-    this.press.watch(root);
-    root.append(indented(1, title), blankRow(), body);
-    return { root, title, body, phase: undefined, shown: undefined };
+    this.legacySpinner.stop();
+    const root = new ImportSessionsScreenView({ shownAt: this.shownAt });
+    root.addEventListener('choiceselect', ({ detail }) => {
+      if (this.selectedIndex !== detail.index) {
+        this.selectedIndex = detail.index;
+        this.requestRender();
+      }
+    });
+    root.addEventListener('choiceactivate', ({ detail }) => {
+      this.pick(detail.index);
+    });
+    root.addEventListener('spinnertick', () => {
+      this.options.requestRender?.();
+    });
+    return { root };
   }
 
-  protected syncElements(elements: ScreenElements): void {
-    showText(elements.title, this.title());
-    if (elements.phase !== this.phase) {
-      elements.phase = this.phase;
-      elements.shown = this.buildPhase(elements.body);
-    }
-    const shown = elements.shown;
-    if (shown?.kind === 'busy') {
-      showSpinner(
-        shown.busy,
-        SPINNER_FRAMES[this.spinnerFrame] ?? SPINNER_FRAMES[0],
-        this.busyText(),
-      );
-      showText(shown.note, this.busyNote());
-    } else if (shown?.kind === 'choose') {
-      shown.choices.forEach(({ pointer, label }, index) => {
-        showChoice(pointer, label, index === this.selectedIndex);
-      });
-    }
-  }
-
-  private buildPhase(body: Box): BusyElements | ChooseElements | undefined {
-    if (this.phase === 'scanning' || this.phase === 'importing') {
-      const busy = spinnerLine();
-      const note = singleLine('', { color: themeColor('textMuted') });
-      body.replaceChildren(busy.line, blankRow(), indented(1, note));
-      return { kind: 'busy', busy, note };
-    }
-    if (this.phase === 'choose') {
-      const choices = this.choices().map((choice, index) => {
-        const { line: labelCell, pointer, label } = choiceLine(choice.label);
-        Object.assign(labelCell.style, { width: 4 + CHOICE_LABEL_WIDTH, flexShrink: 0 });
-        const row = new Box();
-        row.style.flexDirection = 'row';
-        row.append(labelCell);
-        const count = this.choiceCount(choice);
-        if (count !== undefined) row.append(singleLine(count, { color: themeColor('textMuted') }));
-        this.press.bind(row, {
-          active: () => this.focused && this.phase === 'choose',
-          shownAt: this.shownAt,
-          select: () => {
-            if (this.selectedIndex !== index) {
-              this.selectedIndex = index;
-              this.requestRender();
-            }
-          },
-          activate: () => this.pick(index),
-        });
-        return { row, pointer, label };
-      });
-      body.replaceChildren(
-        indented(1, singleLine(this.chooseIntro(), { color: themeColor('text') })),
-        blankRow(),
-        ...choices.map((choice) => choice.row),
-        blankRow(),
-        ...this.chooseFooter().map((line) => indented(1, singleLine(line, { color: themeColor('textMuted') }))),
-      );
-      return { kind: 'choose', choices };
-    }
-    body.replaceChildren(
-      ...this.resultRows().map((row) =>
-        row === undefined ? blankRow() : indentedLine(row.text, { color: themeColor(row.tone) }),
-      ),
-    );
-    return undefined;
+  protected syncElements({ root }: ScreenElements): void {
+    root.focused = this.focused;
+    root.state = {
+      title: this.title(),
+      phase: this.phase,
+      busyText: this.phase === 'scanning' || this.phase === 'importing' ? this.busyText() : '',
+      busyNote: this.phase === 'scanning' || this.phase === 'importing' ? this.busyNote() : '',
+      chooseIntro: this.phase === 'choose' ? this.chooseIntro() : '',
+      choices:
+        this.phase === 'choose'
+          ? this.choices().map((choice) => ({
+              label: choice.label,
+              count: this.choiceCount(choice),
+            }))
+          : [],
+      chooseFooter: this.phase === 'choose' ? this.chooseFooter() : [],
+      selectedIndex: this.selectedIndex,
+      resultRows: this.phase === 'done' || this.phase === 'failed' ? this.resultRows() : [],
+      spinning: this.spinnerRunning,
+    };
   }
 
   private choices(): Choice[] {
@@ -516,7 +677,7 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
   private start(days: number): void {
     const candidates = candidatesWithin(this.scan!, days, this.options.now);
     this.phase = 'importing';
-    this.startSpinner();
+    this.setSpinnerRunning(true);
     this.requestRender();
     void this.options
       .run(candidates, {
@@ -542,30 +703,22 @@ export class ImportSessionsScreenComponent extends ElementDialog<ScreenElements>
   }
 
   private settle(): void {
-    this.stopSpinner();
+    this.setSpinnerRunning(false);
     this.requestRender();
   }
 
   private close(): void {
     if (this.closed) return;
     this.closed = true;
-    this.stopSpinner();
+    this.setSpinnerRunning(false);
     this.options.onClose(this.report);
   }
 
-  private startSpinner(): void {
-    if (this.spinnerTimer !== undefined) return;
-    this.spinnerTimer = setInterval(() => {
-      this.spinnerFrame = (this.spinnerFrame + 1) % SPINNER_FRAMES.length;
-      this.requestRender();
-    }, SPINNER_INTERVAL_MS);
-    this.spinnerTimer.unref();
-  }
-
-  private stopSpinner(): void {
-    if (this.spinnerTimer === undefined) return;
-    clearInterval(this.spinnerTimer);
-    this.spinnerTimer = undefined;
+  private setSpinnerRunning(running: boolean): void {
+    this.spinnerRunning = running;
+    if (running && this.elements === undefined) this.legacySpinner.start();
+    else this.legacySpinner.stop();
+    this.updateElements();
   }
 
   private requestRender(): void {
