@@ -5781,8 +5781,9 @@ describe('FullCompaction degenerate summary validation and recovery', () => {
   );
 
   it.each([
-    ['unclosed <summary> tag', '<summary>\nStarted writing summary without closing tag'],
     ['empty <summary> block', '<summary>   \n  </summary>'],
+    ['empty unclosed <summary> tag', '<summary>   \n'],
+    ['empty unclosed <summary> tag after preamble', 'Preamble\n<summary>   \n'],
   ] as const)('rejects an %s and retries once with a corrective user message', async (_label, badReply) => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
@@ -5851,4 +5852,45 @@ describe('FullCompaction degenerate summary validation and recovery', () => {
     ]);
     await ctx.expectResumeMatches();
   });
+
+  it.each([
+    ['leading <summary> tag', '<summary>\nStarted writing summary without closing tag'],
+    [
+      'preamble before standalone <summary> tag',
+      'Here is the summary:\n\n<summary>\nStarted writing summary without closing tag',
+    ],
+  ] as const)(
+    'accepts a clean-stop summary with an unclosed %s without retrying',
+    async (_label, unclosedReply) => {
+      const ctx = await openTestAgent({ model: model() });
+      ctx.configure({
+        provider: CATALOGUED_PROVIDER,
+        modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+        tools: ['Read'],
+      });
+      await ctx.restorePersisted();
+
+      model().script(withUsage({ input: 10_000, output: 80 }, say('initial reply')));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'initial question' }] });
+      await ctx.untilTurnEnd();
+
+      model().lane('compaction').script(say(unclosedReply));
+      const compacted = ctx.once('compaction.completed');
+      await ctx.rpc.beginCompaction({});
+      await compacted;
+
+      expect(model().requests('compaction')).toHaveLength(1);
+      const summaryEntry = ctx.context.history().find((entry) => entry.origin?.kind === 'compaction_summary');
+      const summaryText = summaryEntry?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
+      expect(summaryText).toContain('Started writing summary without closing tag');
+      expect(summaryText).not.toContain('Here is the summary:');
+      expect(summaryText).not.toContain('<summary>');
+
+      model().script(withUsage({ input: 8_000, output: 50 }, say('continued after unclosed summary')));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
+      await ctx.untilTurnEnd();
+      expect(model().promptCacheProblems()).toEqual([]);
+      await ctx.expectResumeMatches();
+    },
+  );
 });
