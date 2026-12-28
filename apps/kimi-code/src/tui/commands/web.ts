@@ -1,5 +1,3 @@
-import chalk from 'chalk';
-
 import { splitTokenFragment } from '#/cli/sub/web/access-urls';
 import { getVersion } from '#/cli/version';
 import { CLI_MSH_PLATFORM, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
@@ -22,6 +20,7 @@ import { generateRemoteControlQr } from '#/utils/remote-control-qr';
 
 import { NO_ACTIVE_SESSION_MESSAGE } from '../constant/kimi-tui';
 import { darkColors } from '../theme/colors';
+import { fgHex } from '../theme/theme';
 import { formatErrorMessage } from '../utils/event-payload';
 import type { SlashCommandHost } from './dispatch';
 
@@ -168,9 +167,9 @@ function startNewServerAfterExit(host: SlashCommandHost, sessionId: string): voi
 }
 
 function sessionLine(url: string, labelText = 'Session:  '): string {
-  const label = (text: string): string => chalk.bold.hex(darkColors.textDim)(text);
-  const accent = (text: string): string => chalk.hex(darkColors.accent)(text);
-  const dim = (text: string): string => chalk.hex(darkColors.textDim)(text);
+  const label = (text: string): string => fgHex(darkColors.textDim).bold(text);
+  const accent = (text: string): string => fgHex(darkColors.accent)(text);
+  const dim = (text: string): string => fgHex(darkColors.textDim)(text);
   const [base, frag] = splitTokenFragment(url);
   return `${label(labelText)}${accent(base)}${frag === '' ? '' : dim(frag)}`;
 }

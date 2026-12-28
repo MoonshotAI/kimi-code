@@ -1,6 +1,5 @@
 import { parseColor, visibleWidth } from '@moonshot-ai/pi-tui';
 import { colorMix, type StyleColor, themeColor } from '@moonshot-ai/pi-tui/dom';
-import chalk from 'chalk';
 
 import {
   TRANSCRIPT_GROUP_FADE_HALF_LIFE_MS,
@@ -13,7 +12,7 @@ import {
   TRANSCRIPT_GROUP_SWEEP_START_DELAY_MS,
   TRANSCRIPT_GROUP_TAIL_ELAPSED_MS,
 } from '#/tui/constant/rendering';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, fgHex } from '#/tui/theme';
 import { contrastRatio, mixColors } from '#/tui/theme/color-mix';
 
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -88,14 +87,14 @@ export class TitleSweep {
     const peak = currentTheme.color('text');
     const rest = currentTheme.isLight() ? lightRest(currentTheme.terminalBackground(), peak) : dim;
     const base = mixColors(dim, rest, this.level);
-    if (band === undefined) return chalk.hex(base)(text);
+    if (band === undefined) return fgHex(base)(text);
     let column = offset;
     let painted = '';
     for (const { segment } of graphemeSegmenter.segment(text)) {
       const width = visibleWidth(segment);
       const center = column + width / 2;
       column += width;
-      painted += chalk.hex(mixColors(base, peak, bandWeight(center, band) * this.level))(segment);
+      painted += fgHex(mixColors(base, peak, bandWeight(center, band) * this.level))(segment);
     }
     return painted;
   }

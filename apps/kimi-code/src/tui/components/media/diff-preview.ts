@@ -1,7 +1,5 @@
-import chalk from 'chalk';
-
 import { t } from '#/tui/i18n';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, fgHex } from '#/tui/theme';
 
 import { buildDeletionTable } from './diff-alignment';
 
@@ -19,12 +17,12 @@ interface DiffStyles {
 function makeDiffStyles(): DiffStyles {
   const palette = currentTheme.palette;
   return {
-    add: (s) => chalk.hex(palette.diffAdded)(s),
-    del: (s) => chalk.hex(palette.diffRemoved)(s),
-    addBold: (s) => chalk.bold.hex(palette.diffAddedStrong)(s),
-    delBold: (s) => chalk.bold.hex(palette.diffRemovedStrong)(s),
-    gutter: (s) => chalk.hex(palette.diffGutter)(s),
-    meta: (s) => chalk.hex(palette.diffMeta)(s),
+    add: (s) => fgHex(palette.diffAdded)(s),
+    del: (s) => fgHex(palette.diffRemoved)(s),
+    addBold: (s) => fgHex(palette.diffAddedStrong).bold(s),
+    delBold: (s) => fgHex(palette.diffRemovedStrong).bold(s),
+    gutter: (s) => fgHex(palette.diffGutter)(s),
+    meta: (s) => fgHex(palette.diffMeta)(s),
   };
 }
 

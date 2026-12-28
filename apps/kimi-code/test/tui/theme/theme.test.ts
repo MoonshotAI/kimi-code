@@ -54,13 +54,11 @@ describe('Theme perceptual color degradation and WCAG 2.2 floors', () => {
     const darkTheme = new Theme(darkColors);
     for (const [token, hex] of Object.entries(darkColors) as [ColorToken, string][]) {
       const originalContrast = contrastRatio(hex, '#000000');
+      if (originalContrast < 3.0) continue;
+      const minContrast = originalContrast >= 4.5 ? 4.5 : 3.0;
       const index = extract256Index(darkTheme.fg(token, 'x'), '38');
       const mappedHex = colorToHex(indexedColor(index));
-      if (originalContrast >= 4.5) {
-        expect(contrastRatio(mappedHex, '#000000'), `dark.${token} ${hex} -> idx ${index} (${mappedHex})`).toBeGreaterThanOrEqual(4.5);
-      } else if (originalContrast >= 3.0) {
-        expect(contrastRatio(mappedHex, '#000000'), `dark.${token} ${hex} -> idx ${index} (${mappedHex})`).toBeGreaterThanOrEqual(3.0);
-      }
+      expect(contrastRatio(mappedHex, '#000000'), `dark.${token} ${hex} -> idx ${index} (${mappedHex})`).toBeGreaterThanOrEqual(minContrast);
     }
   });
 

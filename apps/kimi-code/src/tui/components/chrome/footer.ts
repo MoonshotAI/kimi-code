@@ -13,7 +13,6 @@ import {
   type DomComponent,
   type ThemeColor,
 } from '@moonshot-ai/pi-tui/dom';
-import chalk from 'chalk';
 import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { bindPointerLook, POINTER_BACKGROUNDS } from '#/tui/components/messages/truncated-header-line';
@@ -26,7 +25,7 @@ import {
   renderDanceFooterModel,
 } from '#/tui/easter-eggs/dance';
 import { t, type LocalizedText } from '#/tui/i18n';
-import { currentTheme, type ColorToken } from '#/tui/theme';
+import { currentTheme, fgHex, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import type { PointerLook } from '#/tui/theme/theme';
 import type { AppState, EnvironmentSlotState } from '#/tui/types';
@@ -314,13 +313,13 @@ function renderSegmentAnsi(segment: FooterSegment, colors: ColorPalette): string
     case 'plain':
       return segment.text;
     case 'styled': {
-      const styled = chalk.hex(colors[segment.color]);
+      const styled = fgHex(colors[segment.color]);
       return segment.bold === true ? styled.bold(segment.text) : styled(segment.text);
     }
     case 'ansi':
       return segment.ansi;
     case 'pr-link':
-      return chalk.hex(colors.primary)(
+      return fgHex(colors.primary)(
         formatPullRequestBadge(segment.pullRequest, { linkPullRequest: true }),
       );
   }
@@ -703,7 +702,7 @@ export class FooterComponent implements Component, DomComponent {
 
     let line1: string;
     if (plan.kind === 'custom') {
-      line1 = chalk.hex(colors.text)(plan.text);
+      line1 = fgHex(colors.text)(plan.text);
     } else if (plan.right.length > 0) {
       const leftLine = segmentsToAnsi(lineSegments(plan.left), colors);
       const rightText = segmentsToAnsi(plan.right, colors);
@@ -730,17 +729,17 @@ export class FooterComponent implements Component, DomComponent {
       const hintWidth = visibleWidth(shownHint);
       const pad = Math.max(0, width - hintWidth - contextWidth);
       line2 =
-        chalk.hex(colors.warning).bold(shownHint) +
+        fgHex(colors.warning).bold(shownHint) +
         ' '.repeat(pad) +
-        chalk.hex(colors.text)(contextText);
+        fgHex(colors.text)(contextText);
     } else {
       const shortcut = customLine !== null ? this.expandShortcut() : null;
       const left =
         shortcut !== null && visibleWidth(shortcut) + 1 + contextWidth <= width
-          ? chalk.hex(colors.textDim)(shortcut)
+          ? fgHex(colors.textDim)(shortcut)
           : '';
       const leftPad = Math.max(0, width - visibleWidth(left) - contextWidth);
-      line2 = left + ' '.repeat(leftPad) + chalk.hex(colors.text)(contextText);
+      line2 = left + ' '.repeat(leftPad) + fgHex(colors.text)(contextText);
     }
 
     return [truncateToWidth(line1, width), truncateToWidth(line2, width)];

@@ -1,6 +1,5 @@
 import { parseColor, truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, type Span, type TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
-import chalk from 'chalk';
 
 import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 
@@ -15,7 +14,7 @@ import { WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { danceWelcomeColors, isRainbowDancing, renderDanceWelcomeHeader } from '#/tui/easter-eggs/dance';
 import { t, type LocalizedText } from '#/tui/i18n';
 import type { AppState } from '#/tui/types';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, fgHex } from '#/tui/theme';
 import { sessionWorkDir, sessionWorktree } from '#/tui/utils/session-work-dir';
 import { padEndToWidth } from '#/tui/utils/text-width';
 import { abbreviateHome } from '#/utils/paths';
@@ -200,15 +199,15 @@ export class WelcomeComponent extends Box implements DomComponent {
 
   render(width: number): string[] {
     const safeWidth = Math.max(0, width);
-    const primary = (s: string): string => chalk.hex(currentTheme.palette.primary)(s);
+    const primary = (s: string): string => fgHex(currentTheme.palette.primary)(s);
     const view = welcomeView(this.state);
-    const warn = chalk.hex(currentTheme.palette.warning);
+    const warn = fgHex(currentTheme.palette.warning);
 
     if (safeWidth < BOXED_MIN_WIDTH) {
-      const title = chalk.bold.hex(currentTheme.palette.primary)(t(TITLE));
+      const title = fgHex(currentTheme.palette.primary).bold(t(TITLE));
       const prompt = view.loggedOut
         ? warn(view.prompt)
-        : chalk.hex(currentTheme.palette.textDim)(view.prompt);
+        : fgHex(currentTheme.palette.textDim)(view.prompt);
       const model = view.loggedOut ? warn(view.model) : view.model;
       return ['', title, prompt, `${t(COMPACT_MODEL_LABEL)}${model}`].map((line) =>
         truncateToWidth(line, safeWidth, '…'),
@@ -223,12 +222,12 @@ export class WelcomeComponent extends Box implements DomComponent {
     const textWidth = Math.max(4, innerWidth - logoWidth - gap.length);
 
     const rightRow0 = truncateToWidth(
-      chalk.bold.hex(currentTheme.palette.primary)(t(TITLE)),
+      fgHex(currentTheme.palette.primary).bold(t(TITLE)),
       textWidth,
       '…',
     );
-    const dim = chalk.hex(currentTheme.palette.textDim);
-    const labelStyle = chalk.bold.hex(currentTheme.palette.textDim);
+    const dim = fgHex(currentTheme.palette.textDim);
+    const labelStyle = (s: string): string => fgHex(currentTheme.palette.textDim).bold(s);
     const rightRow1 = truncateToWidth(dim(view.prompt), textWidth, '…');
 
     let renderedHeaderLines = [

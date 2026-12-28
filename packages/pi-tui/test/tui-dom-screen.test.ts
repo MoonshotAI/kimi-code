@@ -493,6 +493,36 @@ describe("TuiDomScreen frames in flight", () => {
 		tui.stop();
 	});
 
+	it("keeps a late reply after an unheld timeout from releasing subsequent frames early", async (t) => {
+		const { tui, canvas } = await shown("one");
+		tui.terminal.sendInput(STATUS_OK);
+		const clock = simulateTime(t);
+		const draw = (text: string) => {
+			canvas.lines = () => [text];
+			tui.host.renderNow();
+		};
+		draw("two");
+		await clock.advance(250);
+		draw("three");
+		draw("four");
+		const written = frames(tui).length;
+		tui.terminal.sendInput(STATUS_OK);
+		await clock.advance(1);
+		assert.strictEqual(frames(tui).length, written);
+		tui.terminal.sendInput(STATUS_OK);
+		await clock.advance(1);
+		assert.strictEqual(frames(tui).length, written + 1);
+		assert.ok(frames(tui).at(-1)!.includes("four"));
+		await clock.advance(1250);
+		draw("five");
+		draw("six");
+		const afterPause = frames(tui).length;
+		tui.terminal.sendInput(STATUS_OK);
+		await clock.advance(1);
+		assert.strictEqual(frames(tui).length, afterPause + 1);
+		tui.stop();
+	});
+
 	it("keeps the replies from components and input listeners", async () => {
 		const { tui, show } = await shown("one");
 		const heard: string[] = [];

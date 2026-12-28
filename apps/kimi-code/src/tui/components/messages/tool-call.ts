@@ -1,7 +1,5 @@
 import { isAbsolute, relative, sep } from 'node:path';
 
-import chalk from 'chalk';
-
 import {
   Container,
   Spacer,
@@ -49,7 +47,7 @@ import {
   SUCCESS_MARK,
 } from '#/tui/constant/symbols';
 import { t, type LocalizedText } from '#/tui/i18n';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, fgHex } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import type { PointerLook } from '#/tui/theme/theme';
 import type { Elapsed, ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
@@ -662,7 +660,7 @@ function notifyUserPrefix(fullscreen: boolean): string {
   if (fullscreen) return currentTheme.fg('primary', STATUS_BULLET);
   return `${currentTheme.bg(
     'primary',
-    chalk.hex(NOTIFY_USER_MARK_FOREGROUND)(t(NOTIFY_USER_MARK)),
+    fgHex(NOTIFY_USER_MARK_FOREGROUND)(t(NOTIFY_USER_MARK)),
   )} `;
 }
 

@@ -19,7 +19,6 @@ import {
   type ResizeObserverEntry,
   type StyleColor,
 } from '@moonshot-ai/pi-tui/dom';
-import chalk from 'chalk';
 
 import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import {
@@ -34,7 +33,7 @@ import {
 } from '#/tui/constant/rendering';
 import { FAILURE_MARK, SUCCESS_MARK } from '#/tui/constant/symbols';
 import { t, type LocalizedText } from '#/tui/i18n';
-import { currentTheme, type ColorToken } from '#/tui/theme';
+import { currentTheme, fgHex, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { gradientText } from '#/tui/theme/gradient-text';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
@@ -679,24 +678,24 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
   }
 
   private renderHeader(width: number, _summary: AgentSwarmSummary | undefined): string {
-    if (width <= 3) return chalk.hex(this.colors.primary)(HEADER_RULE.repeat(width));
+    if (width <= 3) return fgHex(this.colors.primary)(HEADER_RULE.repeat(width));
 
     const title = gradientText(AGENT_SWARM_TITLE, this.colors.primary, this.colors.accent, AGENT_SWARM_TITLE_ACCENT_BIAS);
     const description =
       this.description.length > 0
-        ? chalk.hex(this.colors.primary)(HEADER_SEPARATOR) + chalk.hex(this.colors.text)(this.description)
+        ? fgHex(this.colors.primary)(HEADER_SEPARATOR) + fgHex(this.colors.text)(this.description)
         : '';
     const modelText = this.modelText();
     const model =
       modelText.length > 0
-        ? chalk.hex(this.colors.primary)(HEADER_SEPARATOR) + chalk.hex(this.colors.textDim)(modelText)
+        ? fgHex(this.colors.primary)(HEADER_SEPARATOR) + fgHex(this.colors.textDim)(modelText)
         : '';
     const prefixText = HEADER_LEAD;
     const labelWidth = Math.max(1, width - visibleWidth(prefixText) - 1);
     const label = truncateToWidth(title + description + model, labelWidth);
     const suffixWidth = Math.max(0, width - visibleWidth(prefixText) - visibleWidth(label));
     const suffix = suffixWidth === 0 ? '' : ` ${HEADER_RULE.repeat(Math.max(0, suffixWidth - 1))}`;
-    return chalk.hex(this.colors.primary)(prefixText) + label + chalk.hex(this.colors.primary)(suffix);
+    return fgHex(this.colors.primary)(prefixText) + label + fgHex(this.colors.primary)(suffix);
   }
 
   private modelText(): string {
@@ -770,7 +769,7 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
     const separator = visibleWidth(promptTemplate) <= availablePromptWidth - 1 ? ' ' : '  ';
     const promptWidth = Math.max(0, availablePromptWidth - visibleWidth(separator));
     if (promptWidth <= 0) return truncateToWidth(label, width);
-    const prompt = chalk.hex(this.colors.textDim)(truncateStartToWidth(promptTemplate, promptWidth));
+    const prompt = fgHex(this.colors.textDim)(truncateStartToWidth(promptTemplate, promptWidth));
     return truncateToWidth(`${label}${separator}${prompt}`, width);
   }
 
@@ -870,9 +869,9 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
     layout: AgentSwarmGridLayout,
   ): string {
     const colors = this.colors;
-    const id = chalk.hex(colors.primary)(member.id);
+    const id = fgHex(colors.primary)(member.id);
     if (view.kind === 'compact') {
-      const mark = view.mark === undefined ? '' : chalk.hex(hexOf(view.mark.paint, colors))(view.mark.char);
+      const mark = view.mark === undefined ? '' : fgHex(hexOf(view.mark.paint, colors))(view.mark.char);
       return `${id} ${bracketBar(chalkRuns(view.bar, colors), colors)}${mark}`;
     }
     const prefix = view.kind === 'text' ? `${id} ${bracketBar(chalkRuns(view.bar, colors), colors)} ` : `${id} `;
@@ -1805,7 +1804,7 @@ function brailleCells(
 }
 
 function bracketBar(content: string, colors: ColorPalette): string {
-  const bracket = chalk.hex(colors.textMuted);
+  const bracket = fgHex(colors.textMuted);
   return bracket('[') + content + bracket(']');
 }
 
@@ -1833,7 +1832,7 @@ function renderStatusPipBar(
   colors: ColorPalette,
 ): string {
   return statusBarSegments(members, width)
-    .map((segment) => chalk.hex(colors[segment.paint])(STATUS_BAR_CHAR.repeat(segment.width)))
+    .map((segment) => fgHex(colors[segment.paint])(STATUS_BAR_CHAR.repeat(segment.width)))
     .join('');
 }
 
@@ -1850,13 +1849,13 @@ function statusBarSegments(members: readonly AgentSwarmMember[], width: number):
 }
 
 function renderStatusLabel(label: string, color: string): string {
-  return ` ${chalk.hex(color)(label)}`;
+  return ` ${fgHex(color)(label)}`;
 }
 
 function activityPrefixForTotalStatus(status: TotalStatus, colors: ColorPalette): string {
   const mark = TOTAL_STATUS_MARKS[status];
   return mark.length > 0
-    ? ` ${chalk.hex(colors[totalStatusColor(status)])(mark)}`
+    ? ` ${fgHex(colors[totalStatusColor(status)])(mark)}`
     : ACTIVITY_SPINNER_PLACEHOLDER;
 }
 
@@ -2043,11 +2042,11 @@ function shownText(text: CellText): string {
 }
 
 function renderCellLabel(label: CellLabel, width: number, colors: ColorPalette): string {
-  const style = chalk.hex(hexOf(label.paint, colors));
+  const style = fgHex(hexOf(label.paint, colors));
   const labelText = shownText(label.text);
   const text = label.markPaint === undefined
     ? style(label.mark + labelText)
-    : chalk.hex(hexOf(label.markPaint, colors))(label.mark) + style(labelText);
+    : fgHex(hexOf(label.markPaint, colors))(label.mark) + style(labelText);
   return truncateToWidth(text, width, style('…'));
 }
 
@@ -2285,7 +2284,7 @@ function chalkRuns(glyphs: readonly Glyph[], colors: ColorPalette): string {
     if (last?.color === color) last.text += glyph.char;
     else runs.push({ color, text: glyph.char });
   }
-  return runs.map((run) => chalk.hex(run.color)(run.text)).join('');
+  return runs.map((run) => fgHex(run.color)(run.text)).join('');
 }
 
 function snapshotOf(member: AgentSwarmMember, nowMs: number): AgentSwarmSnapshot {

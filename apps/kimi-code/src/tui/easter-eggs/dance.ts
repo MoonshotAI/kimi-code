@@ -1,10 +1,9 @@
-import chalk from 'chalk';
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 
 import type { SlashCommandHost } from '../commands/dispatch';
 import type { ParsedSlashInput } from '../commands/types';
 import { t } from '../i18n';
-import { currentTheme } from '../theme';
+import { currentTheme, fgHex } from '../theme';
 
 export const DANCE_FRAME_MS = 110;
 export const DANCE_FLOW_MS = 3000;
@@ -61,7 +60,7 @@ export function rainbowText(
     .map((color, index) => {
       const char = chars[index]!;
       if (color === undefined) return char;
-      const style = chalk.hex(color);
+      const style = fgHex(color);
       return bold ? style.bold(char) : style(char);
     })
     .join('');
