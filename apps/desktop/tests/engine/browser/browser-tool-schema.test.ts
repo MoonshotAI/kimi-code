@@ -172,4 +172,13 @@ describe('Advertised browser run tool schema', () => {
     expect(validate(request).valid).toBe(true);
     expect(asBrowserRunRequest(request)).toBeNull();
   });
+
+  it('states cursor continuation source and conflicting parameters in field descriptions', () => {
+    expect(description('cursor')).toContain('nextCursor');
+    expect(description('cursor')).toContain('pass cursor from nextCursor without scope or maxChars');
+    expect(description('cursor')).toContain('pass cursor from nextCursor without scope, filter, limit or maxChars');
+    for (const field of ['scope', 'maxChars', 'filter', 'limit']) {
+      expect(description(field)).toContain(`omit ${field} when passing cursor`);
+    }
+  });
 });
