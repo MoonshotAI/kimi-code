@@ -4,9 +4,11 @@ import { useKimiI18n } from '../../../i18n';
 
 withDefaults(defineProps<{
   size?: 'xs' | 'sm' | 'md' | 'lg';
+  variant?: 'ring' | 'arc';
   label?: string;
 }>(), {
   size: 'md',
+  variant: 'ring',
 });
 
 const { t } = useKimiI18n();
@@ -48,8 +50,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span ref="boxRef" class="ui-spinner" :class="`ui-spinner--${size}`" role="status" :aria-label="label ?? t('common.loading')">
-    <span class="ui-spinner__ring" aria-hidden="true" />
+  <span
+    ref="boxRef"
+    class="ui-spinner"
+    :class="[`ui-spinner--${size}`, `ui-spinner--${variant}`]"
+    role="status"
+    :aria-label="label ?? t('common.loading')"
+  >
+    <svg v-if="variant === 'arc'" class="ui-spinner__svg" viewBox="0 0 24 24" aria-hidden="true">
+      <circle class="ui-spinner__track" cx="12" cy="12" r="9" />
+      <circle class="ui-spinner__arc" cx="12" cy="12" r="9" />
+    </svg>
+    <span v-else class="ui-spinner__ring" aria-hidden="true" />
   </span>
 </template>
 
@@ -74,5 +86,17 @@ onBeforeUnmount(() => {
   );
   -webkit-mask: var(--spinner-mask);
   mask: var(--spinner-mask);
+}
+
+.ui-spinner--arc { color: var(--color-accent); }
+.ui-spinner--arc > .ui-spinner__svg { display: block; width: 100%; height: 100%; }
+.ui-spinner__track { fill: none; stroke: var(--color-line); stroke-width: 2.2; }
+.ui-spinner__arc {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-dasharray: 56 56;
+  stroke-dashoffset: 38;
 }
 </style>
