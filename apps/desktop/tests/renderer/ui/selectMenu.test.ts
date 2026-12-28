@@ -120,6 +120,18 @@ describe('computeSelectMenuLayout', () => {
     });
     expect(tinyViewport.style.width).toBe('284px');
   });
+
+  it('widens a hug-content trigger menu to fit its widest option', () => {
+    const { style } = computeSelectMenuLayout({
+      anchor: { top: 100, bottom: 132, left: 800, width: 89 },
+      menuHeight: 160,
+      contentWidth: 148,
+      align: 'end',
+      ...VIEWPORT,
+    });
+    expect(style.width).toBe('148px');
+    expect(style.left).toBe('741px');
+  });
 });
 
 describe('shouldBlockBehindScroll', () => {

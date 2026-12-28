@@ -140,6 +140,9 @@ function positionMenu(): void {
   const menu = menuRef.value;
   if (!trigger || !menu) return;
   menu.style.maxHeight = '';
+  menu.style.width = 'max-content';
+  const contentWidth = menu.offsetWidth;
+  menu.style.width = menuStyle.value.width ?? '';
   const rect = trigger.getBoundingClientRect();
   menuStyle.value = computeSelectMenuLayout({
     anchor: rect,
@@ -149,6 +152,7 @@ function positionMenu(): void {
     gap: menuGap,
     margin: viewportMargin,
     minWidth: props.menuMinWidth ?? (hasDescriptions.value ? 360 : 0),
+    contentWidth,
     align: props.menuAlign,
   }).style;
 }
@@ -573,6 +577,7 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   padding: var(--space-1);
 }
