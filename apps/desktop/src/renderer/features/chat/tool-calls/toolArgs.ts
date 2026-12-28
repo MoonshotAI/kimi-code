@@ -138,17 +138,13 @@ export interface SwarmInput {
 }
 
 export function parseSwarmInput(arg: string): SwarmInput {
-  if (!arg) return {};
-  try {
-    const obj = JSON.parse(arg) as Record<string, unknown>;
-    const items = Array.isArray(obj['items']) ? obj['items'] : undefined;
-    return {
-      description: typeof obj['description'] === 'string' ? obj['description'] : undefined,
-      itemCount: items?.length,
-    };
-  } catch {
-    return {};
-  }
+  const obj = parseArgRecord(arg);
+  if (!obj) return {};
+  const items = Array.isArray(obj['items']) ? obj['items'] : undefined;
+  return {
+    description: str(obj['description']),
+    itemCount: items?.length,
+  };
 }
 
 export type SwarmRowStatus = 'running' | 'queued' | 'suspended' | 'error' | 'cancelled' | 'finished';
