@@ -27,6 +27,7 @@ export { default as RadioCardGroup } from './components/ui/RadioCardGroup.vue';
 export { default as ScrollArea } from './components/ui/ScrollArea.vue';
 export { default as SegmentedControl } from './components/ui/SegmentedControl.vue';
 export { default as Select } from './components/ui/Select.vue';
+export { default as SendButton } from './components/ui/SendButton.vue';
 export { default as Skeleton } from './components/ui/Skeleton.vue';
 export { default as ProgressBar } from './components/ui/ProgressBar.vue';
 export { default as RefreshIconButton } from './components/ui/RefreshIconButton.vue';

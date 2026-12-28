@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { titled } from '../titleSpacing';
-import { Button, Icon, Input, Spinner, Textarea, isImeKeyEvent } from '../../../ui';
+import { Button, Icon, Input, SendButton, Spinner, Textarea, Tooltip, isImeKeyEvent } from '../../../ui';
 import type { AppProjectMemoryEntry } from '../../../core/api';
 import { useCoordinatorRequest } from '../../../client/composables';
 import { projectsStore } from '../../../client/stores';
@@ -351,23 +351,22 @@ defineExpose({
         <template v-else>{{ coordinator === undefined ? t('projectSettings.memory.noCoordinator') : askStatus }}</template>
       </p>
       <div class="ask-box">
-        <input
+        <Input
           v-model="ask"
+          embedded
           :disabled="coordinator === undefined"
           :aria-label="t('projectSettings.memory.ask')"
           :placeholder="t('projectSettings.memory.ask')"
           @keydown.enter="onEnter"
         />
-        <button
-          type="button"
-          class="send"
-          :aria-label="t('projectSettings.memory.send')"
-          :data-hint="t('projectSettings.memory.send')"
-          :disabled="ask.trim() === '' || asking || coordinator === undefined"
-          @click="send"
-        >
-          <Icon name="tower-ask-coordinator" size="lg" />
-        </button>
+        <Tooltip :text="t('projectSettings.memory.send')">
+          <SendButton
+            :label="t('projectSettings.memory.send')"
+            :busy="asking"
+            :disabled="ask.trim() === '' || asking || coordinator === undefined"
+            @click="send"
+          />
+        </Tooltip>
       </div>
     </div>
   </Teleport>
@@ -401,10 +400,6 @@ defineExpose({
 .ask p { display: flex; align-items: center; gap: var(--space-2); min-height: 18px; margin: 0 0 var(--space-2) 2px; }
 .ask-box { display: flex; align-items: center; gap: var(--space-2); height: 46px; padding: 0 7px 0 14px; border: var(--p-hairline) solid var(--color-composer-line); border-radius: 14px; background: var(--color-composer-bg); box-shadow: var(--shadow-input); }
 .ask-box:focus-within { border-color: var(--color-composer-focus-line); }
-.ask-box input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--color-text); font: inherit; font-size: var(--text-base); }
-.ask-box input::placeholder { color: var(--color-text-faint); }
-.send { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--color-send-bg); color: var(--color-send-icon); cursor: pointer; }
-.send:disabled { background: var(--color-send-bg-disabled); color: var(--color-send-icon-disabled); cursor: default; }
-.send:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
-.send :deep(svg) { width: var(--composer-send-icon-size); height: var(--composer-send-icon-size); }
+.ask-box .ui-input { flex: 1; min-width: 0; }
+.ask-box .ui-input.is-embedded { background: transparent; }
 </style>

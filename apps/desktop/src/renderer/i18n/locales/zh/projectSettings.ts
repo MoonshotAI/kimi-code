@@ -101,7 +101,7 @@ export default {
     deleteText: '子会话将无法再读取这篇笔记。此操作无法撤销。',
     deleteNote: '删除笔记',
     ask: '用提示词修改',
-    send: '发送',
+    send: '发送给协调者',
     askPrompt: '修改项目的记忆笔记：{text}',
     asking: '协调者正在修改笔记',
     nothingChanged: '协调者已结束，没有修改笔记',

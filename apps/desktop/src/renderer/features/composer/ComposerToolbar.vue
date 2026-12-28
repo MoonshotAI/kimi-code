@@ -35,7 +35,7 @@ import {
   IconButton,
   Menu,
   MenuItem,
-  Spinner,
+  SendButton,
   Tooltip,
   trackMenuSurface,
 } from '../../ui';
@@ -1123,16 +1123,14 @@ defineExpose({
         </button>
       </Tooltip>
       <Tooltip :text="sendLabel">
-      <button
+      <SendButton
         class="send"
         :class="{ 'is-starting': starting }"
-        :aria-label="sendLabel"
+        :label="sendLabel"
+        :busy="starting"
         :disabled="starting || !canSend"
         @click="emit('send')"
-      >
-        <Spinner v-if="starting" size="sm" />
-        <Icon v-else name="send" size="sm" />
-      </button>
+      />
       </Tooltip>
     </div>
 
@@ -1173,61 +1171,6 @@ defineExpose({
   flex: none;
 }
 
-.send {
-  width: var(--composer-send-size);
-  height: var(--composer-send-size);
-  border-radius: var(--radius-full);
-  background: var(--color-send-bg);
-  color: var(--color-send-icon);
-  border: none;
-  box-shadow: var(--shadow-send);
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--duration-slow) var(--ease-out), transform var(--duration-fast) var(--ease-out), box-shadow var(--duration-slow) var(--ease-out);
-  position: relative;
-}
-
-.send:hover:not(:disabled) {
-  background: var(--color-send-bg-hover);
-  box-shadow: var(--shadow-send-hover);
-}
-
-.send:active {
-  transform: scale(0.92);
-}
-
-.send:disabled {
-  cursor: not-allowed;
-  background: var(--color-send-bg-disabled);
-  color: var(--color-send-icon-disabled);
-  opacity: var(--opacity-send-disabled);
-}
-
-.send:disabled:active {
-  transform: none;
-}
-
-.send.is-starting:disabled {
-  background: var(--color-send-bg);
-  color: var(--color-send-icon);
-}
-.send.is-starting :deep(.ui-spinner) {
-  color: var(--color-send-icon);
-}
-
-.send.is-starting :deep(.ui-spinner__track) {
-  stroke: color-mix(in srgb, var(--color-send-icon) 32%, transparent);
-}
-
-.send svg {
-  flex: none;
-  width: var(--composer-send-icon-size);
-  height: var(--composer-send-icon-size);
-}
 
 .stop {
   width: var(--composer-send-size);
