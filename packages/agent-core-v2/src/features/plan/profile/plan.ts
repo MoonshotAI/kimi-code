@@ -1,4 +1,4 @@
-import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
+import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import {
   renderSystemPromptResult,
   TASK_AGENT_ROLE_PREFIX,
@@ -23,7 +23,7 @@ const PLAN_ROLE =
   'You are read-only: do not run commands or modify files, even when general instructions say to make changes. ' +
   'Return the plan as your final message.';
 
-registerAgentProfile({
+export const PLAN_AGENT_PROFILE: AgentProfile = {
   name: 'plan',
   description: 'Read-only implementation planning and architecture design.',
   whenToUse:
@@ -31,4 +31,4 @@ registerAgentProfile({
   tools: PLAN_TOOLS,
   renderSystemPrompt: (context) =>
     renderSystemPromptResult(PLAN_ROLE, context, { readOnly: true }),
-});
+};

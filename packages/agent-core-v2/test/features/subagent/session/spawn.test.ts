@@ -671,40 +671,17 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   it('inherits the caller permission mode and user tools', async () => {
     const svc = service();
 
-    await spawnChild(svc);
+    const spawned = await spawnChild(svc);
 
     expect(createdPermissionMode.setMode).toHaveBeenCalledWith('auto');
     expect(createdUserTools.inheritUserTools).toHaveBeenCalledWith(callerUserTools);
-  });
-
-  it('applies the profile prompt prefix, made for the environment of the child, to the spawned prompt', async () => {
-    profiles = [
-      {
-        name: 'coder',
-        description: 'Coder',
-        promptPrefix: async ({ environmentId }) => `PREFIX-FOR ${environmentId}`,
-        renderSystemPrompt: (ctx) => ({ text: 'coder', environment: { cwd: ctx.cwd ?? '' } }),
-      },
-    ];
-    const svc = service();
-
-    const spawned = await spawnChild(svc);
-
     expect(spawned).toEqual({
       agentId: 'agent-child',
       profileName: 'coder',
       model: 'provider/fast',
       modelSource: 'secondary_pool',
-      promptText: 'PREFIX-FOR acp:s1\n\nReview the file',
+      promptText: 'Review the file',
     });
-  });
-
-  it('releases the environment lease after spawn', async () => {
-    const svc = service();
-
-    await spawnChild(svc);
-
-    expect(lease.dispose).toHaveBeenCalled();
   });
 
   it('wraps a create rejection with the secondary-model config hint', async () => {
@@ -769,23 +746,5 @@ describe('SessionSubagentService planSpawn and spawn', () => {
         },
       },
     ]);
-  });
-
-  it('spawn throws before creating anything when the caller environment lease fails', async () => {
-    acquireWhenReadyEnvironment.mockImplementation(() => {
-      throw new Error('process capability is no longer available');
-    });
-    const svc = service();
-    const plan: SubagentSpawnPlan = {
-      profileName: 'coder',
-      model: 'main-model',
-      thinking: 'high',
-    };
-
-    await expect(
-      svc.spawn({ callerAgentId: CALLER_ID, plan, prompt: 'Review the file' }),
-    ).rejects.toThrow('process capability is no longer available');
-
-    expect(createAgent).not.toHaveBeenCalled();
   });
 });

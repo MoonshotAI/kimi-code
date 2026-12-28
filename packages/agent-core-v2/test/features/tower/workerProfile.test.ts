@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { getAgentProfileContributions } from '#/app/agentProfileCatalog/contribution';
 import { isToolActive } from '#/agent/toolPolicy/evaluate';
 import {
   intersectTowerWorkerToolPolicy,
   TOWER_WORKER_PROFILE_DEF,
 } from '#/features/tower/workerProfile';
 import { TOWER_WORKER_EXECUTION_TOOL_NAMES } from '#/features/tower/tower';
-import '#/session/agentLifecycle/profile/profiles';
+import { BUILTIN_AGENT_PROFILES } from '#/session/agentLifecycle/profile/profiles';
 
 function builtinProfile(name: string) {
-  const found = getAgentProfileContributions().find((p) => p.name === name);
+  const found = BUILTIN_AGENT_PROFILES.find((p) => p.name === name);
   expect(found, `builtin profile "${name}" is registered`).toBeDefined();
   return found!;
 }

@@ -328,7 +328,6 @@ function regenerateEntry() {
 const REGISTER_NAMES = new Set([
   'registerErrorDomain',
   'registerConfigSection',
-  'registerAgentProfile',
   'registerFlagDefinition',
 ]);
 
