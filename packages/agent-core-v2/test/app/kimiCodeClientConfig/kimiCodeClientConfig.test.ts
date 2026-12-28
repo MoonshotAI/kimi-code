@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setImmediate } from 'node:timers/promises';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -192,26 +191,28 @@ describe('KimiCodeClientConfigService', () => {
   });
 
   it('bounds background retries after a missing config and refreshes immediately on login', async () => {
-    services.clientConfig(NAME, serviceError(404));
-    const config = create({ minRefreshIntervalMs: 60_000 });
-    await config.ready;
-    config.refreshInBackground();
-    await setImmediate();
-    expect(getAccessToken).toHaveBeenCalledTimes(1);
-
-    services.clientConfig(NAME, 'V1');
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    vi.useFakeTimers();
     try {
+      services.clientConfig(NAME, serviceError(404));
+      const config = create({ minRefreshIntervalMs: 60_000 });
+      await config.ready;
+      config.refreshInBackground();
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(getAccessToken).toHaveBeenCalledTimes(1);
+
+      services.clientConfig(NAME, 'V1');
+      await vi.advanceTimersByTimeAsync(1);
       config.refreshInBackground();
       await vi.waitFor(() => expect(config.peek()?.config).toBe('V1'));
       config.refreshInBackground();
-      await setImmediate();
+      await vi.advanceTimersByTimeAsync(59_999);
       expect(getAccessToken).toHaveBeenCalledTimes(2);
+
       services.clientConfig(NAME, 'V2');
       identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
       await vi.waitFor(() => expect(config.peek()?.config).toBe('V2'));
     } finally {
-      clock.mockRestore();
+      vi.useRealTimers();
     }
   });
 
