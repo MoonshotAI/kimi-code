@@ -115,7 +115,6 @@ prompt 文本改动影响全体用户，且没有测试能证明"无影响"。�
 | `packages/agent-core-v2/src/app/scopes.ts`、`packages/agent-core-v2/src/app/composition/`、config ready 相关 | 启动顺序与生命周期 | 谁依赖原来的顺序；#3471 在合入 34 分钟后被 #3486 整体 revert |
 | `docs/en/**`、`docs/zh/**` 的 reference、configuration、customization 页 | 公开承诺 | 改了行为没改文档，或改了文档没改行为，都要指出 |
 | 测试里把旧断言改成新行为 | 行为变化的直接证据 | 逐条对应到行为变化清单 |
-| `apps/desktop/src/renderer/features/composer/ComposerMediaRail.vue`（缩略图合成层、`will-change`、`transform` 过渡、尺寸或层叠关系） | 粘贴图片后打字时缩略图闪烁、拖拽排序位移过渡 | 在真实桌面窗口里往输入框粘贴图片并立刻连续输入复测：缩略图不在两版纹理间闪烁，拖拽/键盘排序位移正常；GPU 局部重光栅竞态无法在 jsdom 确定性复现，属于 S2 |
 
 ## 三、历史案例：用来校准等级
 
