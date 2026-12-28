@@ -264,6 +264,10 @@ describe('Google requests', () => {
       problems: expect.arrayContaining([expect.stringContaining('answers function calls without following the turn that makes them'), expect.stringContaining('ends with text after its function responses')]),
     });
     expect(await send('gemini-3.7-flash', [], [toolResult, { text: 'reminder' }])).toEqual({ status: 200, problems: [] });
+    expect(acceptanceProblems('google', { contents: [opening, call, { parts: [toolResult, { text: 'reminder' }] }] }, { model: 'gemini-4-neon' })).toEqual([
+      expect.stringContaining('ends with text after its function responses, which Gemini rejects'),
+    ]);
+    expect(acceptanceProblems('google', { contents: [opening, call, { role: 'user', parts: [toolResult] }, { role: 'user', parts: [{ text: 'reminder' }] }] }, { model: 'gemini-4-neon' })).toEqual([]);
   });
 
   it('accepts dots and colons in function names and a null parameters field next to parametersJsonSchema', () => {

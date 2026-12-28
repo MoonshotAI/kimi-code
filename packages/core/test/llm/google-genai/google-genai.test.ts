@@ -11,6 +11,7 @@ import {
   runEncodeFixtures,
   runGenerate,
   runTransportFixtures,
+  TEST_MODEL,
   testModule,
   useAimockServer,
 } from '../harness';
@@ -24,6 +25,35 @@ describe('Google GenAI encode fixtures', () => {
     tools: request.params.config?.tools,
     systemInstruction: request.params.config?.systemInstruction,
   }));
+
+  it('produces gemini-4-neon requests accepted by the Google model-scoped acceptance rules', () => {
+    const request = googleGenAIProtocol.encode(testModule({
+      model: {
+        ...TEST_MODEL,
+        spec: { ...TEST_MODEL.spec, provider: 'google', name: 'gemini-4-neon' },
+      },
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'Run the Skill tool.' }] },
+        {
+          role: 'assistant',
+          content: [],
+          toolCalls: [
+            { type: 'function', id: 'call_one', name: 'Skill', arguments: '{"name":"ticket-to-pr"}', extras: { thought_signature_b64: 'sig-1' } },
+            { type: 'function', id: 'call_two', name: 'Read', arguments: '{"path":"AGENTS.md"}' },
+          ],
+        },
+        { role: 'tool', toolCallId: 'call_one', content: [{ type: 'text', text: 'skill body' }] },
+        { role: 'tool', toolCallId: 'call_two', content: [{ type: 'text', text: 'agents body' }] },
+        { role: 'user', content: [{ type: 'text', text: '<system-reminder>Skill tool loaded instructions</system-reminder>' }] },
+        { role: 'user', content: [{ type: 'text', text: 'Continue to the next phase.' }] },
+      ],
+    }));
+    expect(acceptanceProblems('google', {
+      contents: request.params.contents,
+      tools: request.params.config?.tools,
+      systemInstruction: request.params.config?.systemInstruction,
+    }, { model: request.params.model })).toEqual([]);
+  });
 });
 
 describe('Google GenAI decode fixtures', () => {
