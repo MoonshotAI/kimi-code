@@ -1,4 +1,4 @@
-import { foregroundAnsi, rgbColor } from '@moonshot-ai/pi-tui';
+import { rgbToAnsi16, rgbToAnsi256 } from '@moonshot-ai/pi-tui';
 import chalk, { type ChalkInstance } from 'chalk';
 
 import { SGR_FAINT, SGR_NORMAL_INTENSITY, SGR_SEQUENCE } from '#/tui/constant/terminal';
@@ -154,41 +154,27 @@ const CHALK_ANSI16_BG = [
   'bgWhiteBright',
 ] as const;
 
-function ansi256Index(hex: string): number | undefined {
+function resolveHexStyle(hex: string, background: boolean): ChalkInstance {
   const rgb = parseHexColor(hex);
-  if (rgb === undefined) return undefined;
-  const ansi = foregroundAnsi(rgbColor(rgb.red, rgb.green, rgb.blue), '256color');
-  return Number(ansi.slice(7, -1));
-}
-
-function ansi16Index(hex: string): number | undefined {
-  const rgb = parseHexColor(hex);
-  if (rgb === undefined) return undefined;
-  const ansi = foregroundAnsi(rgbColor(rgb.red, rgb.green, rgb.blue), '16color');
-  const code = Number(ansi.slice(2, -1));
-  return code >= 90 ? code - 90 + 8 : code - 30;
+  if (rgb !== undefined) {
+    if (chalk.level === 2) {
+      const index = rgbToAnsi256(rgb.red, rgb.green, rgb.blue);
+      return background ? chalk.bgAnsi256(index) : chalk.ansi256(index);
+    }
+    if (chalk.level === 1) {
+      const index = rgbToAnsi16(rgb.red, rgb.green, rgb.blue);
+      return background ? chalk[CHALK_ANSI16_BG[index]!] : chalk[CHALK_ANSI16_FG[index]!];
+    }
+  }
+  return background ? chalk.bgHex(hex) : chalk.hex(hex);
 }
 
 function fgStyle(hex: string): ChalkInstance {
-  if (chalk.level === 2) {
-    const index = ansi256Index(hex);
-    if (index !== undefined) return chalk.ansi256(index);
-  } else if (chalk.level === 1) {
-    const index = ansi16Index(hex);
-    if (index !== undefined) return chalk[CHALK_ANSI16_FG[index]!];
-  }
-  return chalk.hex(hex);
+  return resolveHexStyle(hex, false);
 }
 
 function bgStyle(hex: string): ChalkInstance {
-  if (chalk.level === 2) {
-    const index = ansi256Index(hex);
-    if (index !== undefined) return chalk.bgAnsi256(index);
-  } else if (chalk.level === 1) {
-    const index = ansi16Index(hex);
-    if (index !== undefined) return chalk[CHALK_ANSI16_BG[index]!];
-  }
-  return chalk.bgHex(hex);
+  return resolveHexStyle(hex, true);
 }
 
 function endsFaint(params: string): boolean {

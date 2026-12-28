@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Chalk } from "chalk";
-import { ansi256ToAnsi16, rgbToAnsi256, type TerminalColorMode } from "../src/colors.ts";
+import { rgbToAnsi16, rgbToAnsi256, type TerminalColorMode } from "../src/colors.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { FramePresenter } from "../src/dom/frame-presenter.ts";
@@ -219,11 +219,13 @@ describe("FramePresenter", () => {
 		const fgB = rgbToAnsi256(200, 30, 30);
 		const bgC = rgbToAnsi256(230, 230, 230);
 		const expected256 = `\x1b[38;5;${fgA};48;5;${bgA}ma\x1b[0;1;38;5;${fgB}mb\x1b[0;48;5;${bgC}mc\x1b[0m`;
-		const expected16 = `\x1b[${basicCode(ansi256ToAnsi16(fgA), 30)};${basicCode(ansi256ToAnsi16(bgA), 40)}ma\x1b[0;1;${basicCode(ansi256ToAnsi16(fgB), 30)}mb\x1b[0;${basicCode(ansi256ToAnsi16(bgC), 40)}mc\x1b[0m`;
+		const expected16 = `\x1b[${basicCode(rgbToAnsi16(104, 168, 255), 30)};${basicCode(rgbToAnsi16(30, 30, 30), 40)}ma\x1b[0;1;${basicCode(rgbToAnsi16(200, 30, 30), 30)}mb\x1b[0;${basicCode(rgbToAnsi16(230, 230, 230), 40)}mc\x1b[0m`;
 
 		assert.deepStrictEqual(await cells(present("truecolor", line)), await cells(line), "truecolor");
 		assert.deepStrictEqual(await cells(present("256color", line)), await cells(expected256), "256color");
 		assert.deepStrictEqual(await cells(present("16color", line)), await cells(expected16), "16color");
+		assert.ok(present("16color", "\x1b[38;2;14;122;56mx").includes("\x1b[32mx"));
+		assert.ok(!present("16color", "\x1b[38;2;0;34;51mx").includes("\x1b[30mx"));
 		assert.ok(present("16color", "\x1b[38;5;196mx").includes("\x1b[91mx"));
 		assert.strictEqual(present("none", line), `${BEGIN}\x1b[2J\x1b[1;1H\x1b[2Ka\x1b[1mb\x1b[0mc\x1b[?25l${END}`);
 	});

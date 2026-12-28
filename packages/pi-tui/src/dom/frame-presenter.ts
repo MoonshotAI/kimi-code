@@ -7,12 +7,9 @@ const BEGIN_SYNCHRONIZED_OUTPUT = "\x1b[?2026h";
 const END_SYNCHRONIZED_OUTPUT = "\x1b[?2026l";
 const CLEAR_SCREEN = "\x1b[2J";
 const CLEAR_LINE = "\x1b[2K";
-/** About the characters it takes to move the cursor to a cell. */
 const CURSOR_MOVE_LENGTH = 8;
 const MIN_SCROLLED_ROWS = 4;
-/** A row that differs by no more cells than this from one that moved is that row, with its scroll bar repainted. */
 const SCROLLED_ROW_DIFFERENCES = 2;
-/** What redrawing a row counts at most, so that comparing two rows that have little in common stops early. */
 const MAX_ROW_COST = 64;
 const UNCERTAIN_WIDTH = /[\p{Extended_Pictographic}\p{Mark}\p{Private_Use}\p{Unassigned}]/u;
 
@@ -32,7 +29,6 @@ export interface PresentOptions {
 	readonly showHardwareCursor: boolean;
 }
 
-/** Rows from `top` to `bottom` whose content moved up by `rows`, or down when that is negative. */
 interface ScrolledRows {
 	readonly top: number;
 	readonly bottom: number;
@@ -41,22 +37,18 @@ interface ScrolledRows {
 
 export class FramePresenter {
 	private previous: CellBuffer | null = null;
-	/** The cursor sequence of the last frame, or undefined once something else may have moved or hidden the cursor. */
 	private cursor: string | undefined;
 	private showsImages = false;
 	private readonly colorMode: TerminalColorMode;
 
-	/** Writes frames for a terminal that shows colors as `colorMode` says. */
 	constructor(colorMode: TerminalColorMode = "truecolor") {
 		this.colorMode = colorMode;
 	}
 
-	/** Has the next frame place the cursor again, though it may be where the last frame left it. */
 	forgetCursor(): void {
 		this.cursor = undefined;
 	}
 
-	/** What to write to show the frame, or an empty string when the terminal shows it already. */
 	present(next: CellBuffer, options: PresentOptions): string {
 		const previous = this.previousFrameFor(next, options.fullRedraw);
 		const incremental = !options.fullRedraw && !options.rewriteRows;
@@ -134,17 +126,17 @@ function moveTo(row: number, column: number): string {
 	return `\x1b[${row + 1};${column + 1}H`;
 }
 
-function shorter(a: string, b: string): string {
-	return Buffer.byteLength(a) < Buffer.byteLength(b) ? a : b;
+function shorter(first: string, second: string): string {
+	return Buffer.byteLength(first) < Buffer.byteLength(second) ? first : second;
 }
 
-function sameCell(a: CellBuffer, aIndex: number, b: CellBuffer, bIndex: number): boolean {
+function sameCell(first: CellBuffer, firstIndex: number, second: CellBuffer, secondIndex: number): boolean {
 	return (
-		a.chars[aIndex] === b.chars[bIndex] &&
-		a.fg[aIndex] === b.fg[bIndex] &&
-		a.bg[aIndex] === b.bg[bIndex] &&
-		a.attrs[aIndex] === b.attrs[bIndex] &&
-		a.links[aIndex] === b.links[bIndex]
+		first.chars[firstIndex] === second.chars[secondIndex] &&
+		first.fg[firstIndex] === second.fg[secondIndex] &&
+		first.bg[firstIndex] === second.bg[secondIndex] &&
+		first.attrs[firstIndex] === second.attrs[secondIndex] &&
+		first.links[firstIndex] === second.links[secondIndex]
 	);
 }
 
@@ -214,12 +206,11 @@ function hasCertainWidths(buffer: CellBuffer, y: number): boolean {
 	return true;
 }
 
-/** About what it takes to turn row `aRow` of `a` into row `bRow` of `b`. */
-function rowCost(a: CellBuffer, aRow: number, b: CellBuffer, bRow: number): number {
-	const { width } = b;
+function rowCost(first: CellBuffer, firstRow: number, second: CellBuffer, secondRow: number): number {
+	const { width } = second;
 	let cost = 0;
 	for (let column = 0; column < width && cost < MAX_ROW_COST; column++) {
-		if (sameCell(a, aRow * width + column, b, bRow * width + column)) continue;
+		if (sameCell(first, firstRow * width + column, second, secondRow * width + column)) continue;
 		cost += cost === 0 ? CURSOR_MOVE_LENGTH + 1 : 1;
 	}
 	return cost;

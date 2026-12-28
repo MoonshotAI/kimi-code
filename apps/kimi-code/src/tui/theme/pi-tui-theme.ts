@@ -17,16 +17,16 @@ export function createMarkdownTheme(options?: { transient?: boolean }): KimiMark
 
   return {
     transient,
-    heading: (text) => chalk.bold.hex(currentTheme.color('text'))(stripHash(text)),
-    link: (text) => chalk.hex(currentTheme.color('primary'))(text),
-    linkUrl: (text) => chalk.hex(currentTheme.color('textMuted'))(text),
-    code: (text) => chalk.hex(currentTheme.color('primary'))(text),
+    heading: (text) => currentTheme.boldFg('text', stripHash(text)),
+    link: (text) => currentTheme.fg('primary', text),
+    linkUrl: (text) => currentTheme.fg('textMuted', text),
+    code: (text) => currentTheme.fg('primary', text),
     codeBlock: (text) => text,
-    codeBlockBorder: (text) => chalk.hex(currentTheme.color('textMuted'))(text),
-    quote: (text) => chalk.hex(currentTheme.color('textDim'))(text),
-    quoteBorder: (text) => chalk.hex(currentTheme.color('textDim'))(text),
-    hr: (text) => chalk.hex(currentTheme.color('border'))(text),
-    listBullet: (text) => chalk.hex(currentTheme.color('text'))(text.replace(/^-/, '•')),
+    codeBlockBorder: (text) => currentTheme.fg('textMuted', text),
+    quote: (text) => currentTheme.fg('textDim', text),
+    quoteBorder: (text) => currentTheme.fg('textDim', text),
+    hr: (text) => currentTheme.fg('border', text),
+    listBullet: (text) => currentTheme.fg('text', text.replace(/^-/, '•')),
     bold: (text) => chalk.bold(text),
     italic: (text) => chalk.italic(text),
     strikethrough: (text) => chalk.strikethrough(text),
@@ -40,13 +40,13 @@ export function createMarkdownTheme(options?: { transient?: boolean }): KimiMark
 
 export function createEditorTheme(): EditorTheme {
   return {
-    borderColor: (s) => chalk.hex(currentTheme.color('border'))(s),
+    borderColor: (s) => currentTheme.fg('border', s),
     selectList: {
-      selectedPrefix: (s) => chalk.hex(currentTheme.color('primary'))(s),
-      selectedText: (s) => chalk.hex(currentTheme.color('primary'))(s),
-      description: (s) => chalk.hex(currentTheme.color('textMuted'))(s),
-      scrollInfo: (s) => chalk.hex(currentTheme.color('textMuted'))(s),
-      noMatch: (s) => chalk.hex(currentTheme.color('textMuted'))(s),
+      selectedPrefix: (s) => currentTheme.fg('primary', s),
+      selectedText: (s) => currentTheme.fg('primary', s),
+      description: (s) => currentTheme.fg('textMuted', s),
+      scrollInfo: (s) => currentTheme.fg('textMuted', s),
+      noMatch: (s) => currentTheme.fg('textMuted', s),
     },
   };
 }

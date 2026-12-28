@@ -1512,8 +1512,10 @@ export abstract class Element {
 				break;
 			}
 			if (parent instanceof ScrollView) {
-				x -= parent.scrollLeft;
-				y -= parent.scrollTop;
+				const maxLeft = parent.scrollWidth - parent.clientWidth;
+				const maxTop = parent.scrollHeight - parent.clientHeight;
+				x -= parent.scrollLeft > 0 ? Math.min(parent.scrollLeft, Math.max(0, maxLeft)) : 0;
+				y -= parent.scrollTop > 0 ? Math.min(parent.scrollTop, Math.max(0, maxTop)) : 0;
 			}
 			element = parent;
 		}
@@ -1758,14 +1760,15 @@ export class ScrollView extends Box {
 		metrics.contentWidth = right + insets.right;
 		metrics.viewportWidth = this.contentWidth(node.rect.width);
 		const maxScrollLeft = metrics.contentWidth - metrics.viewportWidth;
-		this.currentScrollLeft = Math.max(0, Math.min(this.currentScrollLeft, maxScrollLeft));
+		this.currentScrollLeft = this.currentScrollLeft > 0 ? Math.min(this.currentScrollLeft, Math.max(0, maxScrollLeft)) : 0;
 	}
 
 	protected afterLayout(contentHeight: number, viewportHeight: number): void {
 		const metrics = this[scrollMetricsSymbol];
 		metrics.contentHeight = contentHeight;
 		metrics.viewportHeight = viewportHeight;
-		this.currentScrollTop = Math.max(0, Math.min(this.currentScrollTop, contentHeight - viewportHeight));
+		const maxScrollTop = contentHeight - viewportHeight;
+		this.currentScrollTop = this.currentScrollTop > 0 ? Math.min(this.currentScrollTop, Math.max(0, maxScrollTop)) : 0;
 	}
 }
 

@@ -39,6 +39,8 @@ export {
 	parseColor,
 	type RgbColorValue,
 	rgbColor,
+	rgbToAnsi16,
+	rgbToAnsi256,
 	styleText,
 	styleTextWithAnsi,
 	type TerminalColorMode,
