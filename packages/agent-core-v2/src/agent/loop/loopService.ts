@@ -17,6 +17,8 @@ import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { createSubagentRestrictionResolver } from './subagentRestrictionPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
+import { isMergedToolSet } from '#/agent/media/readMediaMode';
+import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
@@ -463,9 +465,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const builtins = new Set(
       this.toolReferences().filter((entry) => entry.source === 'builtin').map((entry) => entry.name),
     );
+    const readMerged = isMergedToolSet(tools);
     return tools.map((tool) => {
       if (tool.deferred || !builtins.has(tool.name)) return tool;
-      const description = descriptions.get(tool.name);
+      if (tool.name === READ_TOOL_NAME && !readMerged) return tool;
+      const description = descriptions.get(tool.name)?.trimEnd();
       return description === undefined ? tool : { ...tool, description };
     });
   }
@@ -755,12 +759,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         systemPrompt: this.getSystemPrompt(),
         tools: [...tools],
       });
+      if (initialTools !== undefined || descriptions !== undefined) this.journal.settleTools(tools);
       this.startupGate?.dispose();
       this.startupGate = undefined;
       for (const completion of completions) loop.recordNotification(completion);
       if (loop.state.status === 'interrupted') loop.resume();
       else if (loop.state.inbox.normal.length > 0 || loop.state.inbox.notify.length > 0) loop.start();
-      if (initialTools !== undefined || descriptions !== undefined) this.journal.settleTools(tools);
       await this.taskReconciliation;
     } finally {
       lease?.release();

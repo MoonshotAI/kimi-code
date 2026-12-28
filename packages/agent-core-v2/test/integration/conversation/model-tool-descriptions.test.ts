@@ -22,8 +22,9 @@ const cloud = appService(IModelSystemPromptService, {
   resolveForModel: async (model) => ({
     configVersion: 7,
     toolDescriptions: new Map([
-      ['Bash', `Shell guidance for ${model.spec.name}`],
-      ['Agent', 'Cloud delegation guidance.'],
+      ['Bash', `Shell guidance for ${model.spec.name}\r\n`],
+      ['Read', 'Cloud merged Read guidance.\n'],
+      ['Agent', 'Cloud delegation guidance.\n'],
       ['Lookup', 'Should not replace a user tool.'],
       ['mcp__docs__search', 'Should not replace an MCP tool.'],
       ['Deferred', 'Should not replace a deferred tool.'],
@@ -60,6 +61,7 @@ test('freezes only inline built-in descriptions at first bind and keeps model-sp
   await loop.ready();
   expect(loop.baselineTools()).toEqual(original.map((tool) => {
     if (tool.name === 'Bash') return { ...tool, description: 'Shell guidance for k3.2-flash' };
+    if (tool.name === 'Read') return { ...tool, description: 'Cloud merged Read guidance.' };
     if (tool.name === 'Agent') return { ...tool, description: 'Cloud delegation guidance.' };
     return tool;
   }));
@@ -68,6 +70,7 @@ test('freezes only inline built-in descriptions at first bind and keeps model-sp
   const first = model.requests('main')[0]!.view;
   expect(first.system).toContain('# Tool use');
   expect(first.tools.find((tool) => tool.name === 'Bash')?.description).toBe('Shell guidance for k3.2-flash');
+  expect(first.tools.find((tool) => tool.name === 'Read')?.description).toBe('Cloud merged Read guidance.');
   expect(first.tools.find((tool) => tool.name === 'Agent')?.description).toBe('Cloud delegation guidance.');
   for (const name of localNames) {
     expect(first.tools.find((tool) => tool.name === name)?.description, name).toBe('Local lookup.');
@@ -125,4 +128,19 @@ test('keeps a separately bound subagent on its local descriptions', async ({ age
   const child = model.requests('subagent')[0]!.view;
   expect(main.tools.find((tool) => tool.name === 'Bash')?.description).toMatch(/^Shell guidance for /);
   expect(child.tools.find((tool) => tool.name === 'Bash')?.description).toContain('Execute a');
+});
+
+test('keeps Read on its local text-only description when ReadMediaFile is disabled', async ({ agent, model }) => {
+  const loop = agent.get(IAgentLoopService);
+  await loop.setModel('fast');
+  loop.update({ disallowedTools: ['ReadMediaFile'] });
+  model.script(say('Text only.'));
+  await turn(agent);
+  const request = model.requests('main')[0]!.view;
+  expect(request.tools.find((tool) => tool.name === 'Bash')?.description).toBe('Shell guidance for k3.2-flash');
+  expect(request.tools.find((tool) => tool.name === 'Read')?.description)
+    .toContain('Read a UTF-8 or UTF-16 text file');
+  const records = (await agent.persistedWireRecords()).map((record) => record.type);
+  expect(records.indexOf('tools.settled')).toBeGreaterThan(-1);
+  expect(records.indexOf('tools.settled')).toBeLessThan(records.indexOf('turn.prompt'));
 });

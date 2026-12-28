@@ -43,7 +43,7 @@ function withToolRestriction(
       ...tool,
       description: hasAnchor
         ? tool.description.replace(anchor, () => `${anchor}${SUBAGENT_TOOL_RESTRICTION}\n\n`)
-        : `${tool.description}\n\n${SUBAGENT_TOOL_RESTRICTION}`,
+        : `${tool.description.trimEnd()}\n\n${SUBAGENT_TOOL_RESTRICTION}`,
     };
   });
   return changed ? nextTools : tools;
