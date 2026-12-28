@@ -304,7 +304,6 @@ function tokenLabel(id: BrowserTabTitleToken): string {
 
 .bt-sep {
   color: var(--color-text-faint);
-  font-weight: 600;
   user-select: none;
 }
 
@@ -329,29 +328,35 @@ function tokenLabel(id: BrowserTabTitleToken): string {
     color var(--duration-base) var(--ease-out),
     box-shadow var(--duration-base) var(--ease-out);
 }
+.bt-chip:hover {
+  border-color: var(--color-text-faint);
+  color: var(--color-text-muted);
+}
 .bt-chip:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
 
 .bt-chip.on {
-  border-style: solid;
-  border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-line));
-  background: var(--color-surface-raised);
+  border-color: transparent;
+  background: var(--color-fill-1);
   color: var(--color-text);
-  box-shadow: var(--shadow-xs);
+}
+.bt-chip.on:hover {
+  border-color: transparent;
+  background: var(--color-fill-2);
+  color: var(--color-text);
 }
 
 .bt-chip.is-dragging {
   z-index: 2;
   cursor: grabbing;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md);
 }
 
 .bt-grip {
   display: inline-flex;
   color: var(--color-text-faint);
-  opacity: 0.7;
 }
 .bt-grip :deep(.kw-icon) {
   width: 12px;
@@ -364,7 +369,7 @@ function tokenLabel(id: BrowserTabTitleToken): string {
   height: 13px;
   align-items: center;
   justify-content: center;
-  color: var(--color-accent);
+  color: var(--color-text-muted);
 }
 .bt-chip-check :deep(.kw-icon) {
   width: 13px;
