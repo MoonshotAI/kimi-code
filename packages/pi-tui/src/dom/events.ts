@@ -347,8 +347,10 @@ export function dispatch(
 		for (let index = path.length - 1; index > 0 && !stopped(event, PROPAGATION_STOPPED); index--) {
 			invoke(path[index]!, event, listenersOf(path[index]!), true);
 		}
-		if (!stopped(event, PROPAGATION_STOPPED)) invoke(target, event, listenersOf(target), true);
-		if (!stopped(event, PROPAGATION_STOPPED)) invoke(target, event, listenersOf(target), false);
+		if (!stopped(event, PROPAGATION_STOPPED)) {
+			invoke(target, event, listenersOf(target), true);
+			if (!stopped(event, IMMEDIATE_STOPPED)) invoke(target, event, listenersOf(target), false);
+		}
 		for (let index = 1; bubbles && index < path.length && !stopped(event, PROPAGATION_STOPPED); index++) {
 			invoke(path[index]!, event, listenersOf(path[index]!), false);
 		}
@@ -363,7 +365,7 @@ export function dispatchToDocument(
 ): boolean {
 	return sending(event, document, () => {
 		invoke(document, event, listeners, true);
-		if (!stopped(event, PROPAGATION_STOPPED)) invoke(document, event, listeners, false);
+		if (!stopped(event, IMMEDIATE_STOPPED)) invoke(document, event, listeners, false);
 	});
 }
 

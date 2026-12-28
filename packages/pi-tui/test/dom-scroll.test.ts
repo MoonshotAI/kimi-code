@@ -597,6 +597,8 @@ describe("Text that does not wrap in a ScrollView whose overflowX is auto", () =
 		for (const data of ["\x1b[<0;24;2M", "\x1b[<32;30;3M", "\x1b[<0;30;3m"]) tui.terminal.sendInput(data);
 		await tui.draw();
 		assert.deepStrictEqual(copied, [`${LINE.slice(58)}\n${LINE}`]);
+		view.hidden = true;
+		assert.deepStrictEqual([view.clientWidth, view.clientHeight, view.scrollWidth, view.scrollHeight], [0, 0, 0, 0]);
 		tui.stop();
 	});
 });
