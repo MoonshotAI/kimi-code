@@ -1,6 +1,7 @@
 import { parse as parseTomlValue, stringify as stringifyToml } from 'smol-toml';
 import { type AST, parseTOML, traverseNodes } from 'toml-eslint-parser';
 
+import { withoutByteOrderMark } from '../../_base/text/encoding';
 import { describeTomlSyntaxError } from './toml';
 import { enclosingKeyPath } from './tomlWriteback';
 
@@ -19,11 +20,21 @@ interface SecretSpan {
   readonly priority: number;
 }
 
+interface StringLeaf {
+  readonly start: number;
+  readonly end: number;
+  readonly whole: boolean;
+  readonly raw: string;
+  readonly value: string;
+}
+
 export interface MaskedConfigSecrets {
   readonly maskedText: string;
   readonly tokenValues: ReadonlyMap<string, string>;
+  readonly tokenLiterals: ReadonlyMap<string, string>;
   readonly placeholderCount: number;
   readonly nonce: string;
+  readonly originalText: string;
 }
 
 export type RestoreConfigSecretsResult =
@@ -31,6 +42,7 @@ export type RestoreConfigSecretsResult =
   | { readonly ok: false; readonly error: string };
 
 const EXEMPT_KEY_WORDS = new Set(['env', 'file', 'path', 'dir', 'sock', 'socket']);
+const HEADER_CONTAINERS = new Set(['custom_headers', 'customheaders', 'headers']);
 const KEY_PREV_WORDS = new Set([
   'private',
   'signing',
@@ -61,7 +73,7 @@ const CONTENT_RULES: readonly {
   },
   {
     priority: 2,
-    regex: /([?&](?:api[-_]?key|key|token|access[-_]?token|auth[-_]?token|secret|password|passwd|sig|signature|credential)=)([^&#\s]*)/gi,
+    regex: /([?&#](?:api[-_]?key|key|token|access[-_]?token|auth[-_]?token|secret|password|passwd|sig|signature|credential)=)([^&#\s]*)/gi,
     span: prefixedSecretSpan,
   },
   {
@@ -71,46 +83,51 @@ const CONTENT_RULES: readonly {
   },
   {
     priority: 4,
-    regex: /(\bBearer\s+)([A-Za-z0-9._~+/=-]{6,})/gi,
+    regex: /((?:^|[\s"'])--?(?:api[-_]?key|auth[-_]?token|access[-_]?token|token|password|passwd|secret)[\t ]+)([A-Za-z0-9._~+/][A-Za-z0-9._~+/=-]{5,})/g,
     span: prefixedSecretSpan,
   },
   {
     priority: 5,
+    regex: /(\bBearer\s+)([A-Za-z0-9._~+/=-]{6,})/gi,
+    span: prefixedSecretSpan,
+  },
+  {
+    priority: 6,
     regex: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
     span: wholeMatchSpan,
   },
   {
-    priority: 6,
+    priority: 7,
     regex: /\bsk-[A-Za-z0-9_-]{12,}\b/g,
     span: wholeMatchSpan,
   },
   {
-    priority: 7,
+    priority: 8,
     regex: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
     span: wholeMatchSpan,
   },
   {
-    priority: 8,
+    priority: 9,
     regex: /\bgithub_pat_[A-Za-z0-9_]{22,}\b/g,
     span: wholeMatchSpan,
   },
   {
-    priority: 9,
+    priority: 10,
     regex: /\bglpat-[A-Za-z0-9_-]{15,}\b/g,
     span: wholeMatchSpan,
   },
   {
-    priority: 10,
+    priority: 11,
     regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
     span: wholeMatchSpan,
   },
   {
-    priority: 11,
+    priority: 12,
     regex: /\bAKIA[0-9A-Z]{16}\b/g,
     span: wholeMatchSpan,
   },
   {
-    priority: 12,
+    priority: 13,
     regex: /\bAIza[0-9A-Za-z_-]{35}\b/g,
     span: wholeMatchSpan,
   },
@@ -149,9 +166,10 @@ export function formatConfigTomlParseError(error: unknown): string {
 }
 
 export function maskConfigSecrets(
-  text: string,
+  rawText: string,
   options?: { readonly nonce?: string },
 ): MaskedConfigSecrets {
+  const text = withoutByteOrderMark(rawText);
   const baseNonce = options?.nonce ?? 'local';
   let nonce = baseNonce;
   let suffix = 0;
@@ -162,8 +180,8 @@ export function maskConfigSecrets(
   const prefix = noncePrefix(nonce);
   const byValue = new Map<string, string>();
   const tokenValues = new Map<string, string>();
+  const tokenLiterals = new Map<string, string>();
   let nextTokenId = 1;
-  let placeholderCount = 0;
 
   const tokenFor = (secret: string): string => {
     const existing = byValue.get(secret);
@@ -176,83 +194,160 @@ export function maskConfigSecrets(
   };
 
   if (text.trim().length === 0) {
-    return { maskedText: text, tokenValues, placeholderCount: 0, nonce };
+    return { maskedText: text, tokenValues, tokenLiterals, placeholderCount: 0, nonce, originalText: text };
   }
 
-  const ast = parseTOML(text, { tomlVersion: '1.0' });
-  const edits: TextEdit[] = [];
-
+  const ast = parseTOML(text, { tomlVersion: '1.1' });
+  const leaves: StringLeaf[] = [];
   traverseNodes(ast, {
     enterNode(node) {
       if (node.type !== 'TOMLValue' || node.kind !== 'string') return;
-      const value = decodeTomlStringText(text.slice(node.range[0], node.range[1]), node.value);
-      if (value.length === 0) return;
       const keyPath = enclosingKeyPath(node.parent);
-      let replacement: string | undefined;
-      if (shouldMaskWholeValue(keyPath)) {
-        replacement = serializeTomlString(tokenFor(value));
-      } else {
-        const masked = maskContentSubstrings(value, tokenFor);
-        if (masked !== value) replacement = serializeTomlString(masked);
-      }
-      if (replacement !== undefined) {
-        edits.push({ start: node.range[0], end: node.range[1], text: replacement });
-        placeholderCount += 1;
-      }
+      leaves.push({
+        start: node.range[0],
+        end: node.range[1],
+        whole: shouldMaskWholeValue(keyPath),
+        raw: text.slice(node.range[0], node.range[1]),
+        value: decodeTomlStringText(text.slice(node.range[0], node.range[1]), node.value),
+      });
     },
     leaveNode() {},
   });
 
+  for (const leaf of leaves) {
+    if (leaf.value.length > 0 && leaf.whole) {
+      const token = tokenFor(leaf.value);
+      if (!tokenLiterals.has(token)) tokenLiterals.set(token, leaf.raw);
+    }
+  }
+
+  const knownSecrets = [...tokenValues.values()]
+    .filter((secret) => secret.length >= 4)
+    .toSorted((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+  const knownSpans = (value: string): SecretSpan[] => findKnownSecretSpans(value, knownSecrets);
+
+  const edits: TextEdit[] = [];
+  let placeholderCount = 0;
+  for (const leaf of leaves) {
+    if (leaf.value.length === 0) continue;
+    if (leaf.whole) {
+      const token = tokenFor(leaf.value);
+      edits.push({ start: leaf.start, end: leaf.end, text: serializeTomlString(token) });
+      placeholderCount += 1;
+      continue;
+    }
+    const masked = maskContentSubstrings(leaf.value, tokenFor, knownSpans(leaf.value));
+    if (masked.text !== leaf.value) {
+      edits.push({ start: leaf.start, end: leaf.end, text: serializeTomlString(masked.text) });
+      placeholderCount += masked.count;
+    }
+  }
+
+  for (const comment of ast.comments) {
+    const raw = text.slice(comment.range[0], comment.range[1]);
+    const masked = maskContentSubstrings(raw, tokenFor, knownSpans(raw));
+    if (masked.text !== raw) {
+      edits.push({ start: comment.range[0], end: comment.range[1], text: masked.text });
+      placeholderCount += masked.count;
+    }
+  }
+
   return {
     maskedText: applyTextEdits(text, edits),
     tokenValues,
+    tokenLiterals,
     placeholderCount,
     nonce,
+    originalText: text,
   };
 }
 
 export function restoreConfigSecrets(
-  draftText: string,
-  tokenValues: ReadonlyMap<string, string>,
-  nonce = 'local',
+  rawDraftText: string,
+  source: Pick<MaskedConfigSecrets, 'tokenValues' | 'tokenLiterals' | 'nonce' | 'originalText'>,
 ): RestoreConfigSecretsResult {
+  const prefix = noncePrefix(source.nonce);
+  for (const token of source.tokenValues.keys()) {
+    if (!token.startsWith(prefix)) {
+      return { ok: false, error: 'Secret placeholder values do not match the draft nonce.' };
+    }
+  }
+  for (const token of source.tokenLiterals.keys()) {
+    if (!source.tokenValues.has(token)) {
+      return { ok: false, error: 'Secret placeholder literals do not match placeholder values.' };
+    }
+  }
+
+  const draftText = withoutByteOrderMark(rawDraftText);
   let ast: AST.TOMLProgram;
   try {
-    ast = parseTOML(draftText, { tomlVersion: '1.0' });
+    ast = parseTOML(draftText, { tomlVersion: '1.1' });
   } catch (error) {
     return { ok: false, error: `Candidate is not valid TOML: ${formatConfigTomlParseError(error)}` };
   }
 
-  const tokenSource = `${escapeRegExp(noncePrefix(nonce))}\\d+__`;
-  for (const match of draftText.matchAll(new RegExp(tokenSource, 'g'))) {
-    if (!tokenValues.has(match[0])) {
-      return {
-        ok: false,
-        error: `Unknown secret placeholder ${match[0]} in candidate. Re-run the draft command and keep its placeholders unchanged.`,
-      };
-    }
-  }
-
+  const tokenPattern = `${escapeRegExp(prefix)}\\d+__`;
   const edits: TextEdit[] = [];
   let resolvedCount = 0;
 
   traverseNodes(ast, {
     enterNode(node) {
       if (node.type !== 'TOMLValue' || node.kind !== 'string') return;
-      const value = decodeTomlStringText(draftText.slice(node.range[0], node.range[1]), node.value);
-      const tokens = value.match(new RegExp(tokenSource, 'g'));
+      const raw = draftText.slice(node.range[0], node.range[1]);
+      const value = decodeTomlStringText(raw, node.value);
+      const literal = source.tokenLiterals.get(value);
+      if (literal !== undefined) {
+        resolvedCount += 1;
+        edits.push({ start: node.range[0], end: node.range[1], text: literal });
+        return;
+      }
+      const tokens = value.match(new RegExp(tokenPattern, 'g'));
       if (tokens === null || tokens.length === 0) return;
       resolvedCount += tokens.length;
       const next = value.replaceAll(
-        new RegExp(tokenSource, 'g'),
-        (token) => tokenValues.get(token) ?? token,
+        new RegExp(tokenPattern, 'g'),
+        (token) => source.tokenValues.get(token) ?? token,
       );
       edits.push({ start: node.range[0], end: node.range[1], text: serializeTomlString(next) });
     },
     leaveNode() {},
   });
 
-  return { ok: true, text: applyTextEdits(draftText, edits), resolvedCount };
+  for (const comment of ast.comments) {
+    const raw = draftText.slice(comment.range[0], comment.range[1]);
+    const tokens = raw.match(new RegExp(tokenPattern, 'g'));
+    if (tokens === null || tokens.length === 0) continue;
+    resolvedCount += tokens.length;
+    const next = raw.replaceAll(
+      new RegExp(tokenPattern, 'g'),
+      (token) => source.tokenValues.get(token) ?? token,
+    );
+    edits.push({ start: comment.range[0], end: comment.range[1], text: next });
+  }
+
+  const restoredText = applyTextEdits(draftText, edits);
+  const allowedOriginalLiterals = new Set(
+    source.originalText.match(/__KIMI_SECRET_[A-Za-z0-9_]+_\d+__/g) ?? [],
+  );
+  for (const match of restoredText.matchAll(/__KIMI_SECRET_[A-Za-z0-9_]+_\d+__/g)) {
+    if (!allowedOriginalLiterals.has(match[0])) {
+      return {
+        ok: false,
+        error: `Unresolved or unknown secret placeholder ${match[0]} in candidate. Re-run the draft command and apply your edits without placeholders from older drafts.`,
+      };
+    }
+  }
+
+  try {
+    parseTOML(restoredText, { tomlVersion: '1.1' });
+  } catch (error) {
+    return {
+      ok: false,
+      error: `Restored candidate is not valid TOML: ${formatConfigTomlParseError(error)}`,
+    };
+  }
+
+  return { ok: true, text: restoredText, resolvedCount };
 }
 
 export function redactSecretValues(text: string, secrets: Iterable<string>): string {
@@ -264,6 +359,15 @@ export function redactSecretValues(text: string, secrets: Iterable<string>): str
     out = out.replaceAll(secret, '[redacted]');
   }
   return out;
+}
+
+export function formatSecretPreview(secret: string): string {
+  const chars = Array.from(secret);
+  const sepIndex = chars.findIndex((ch) => ch === '-' || ch === '_');
+  const prefix = sepIndex >= 1 && sepIndex <= 3 ? chars.slice(0, sepIndex + 1).join('') : '';
+  const hiddenCount = chars.length - Array.from(prefix).length - 4;
+  if (hiddenCount < 8) return '********';
+  return `${prefix}...${chars.slice(-4).join('')}`;
 }
 
 function noncePrefix(nonce: string): string {
@@ -281,10 +385,18 @@ function shouldMaskWholeValue(keyPath: readonly PathSegment[]): boolean {
   const words = keyWords(key);
   if (words.length === 0 || words.some((word) => EXEMPT_KEY_WORDS.has(word))) return false;
 
+  const parent = stringKeys.length >= 2 ? stringKeys.at(-2)!.toLowerCase() : '';
+  if (HEADER_CONTAINERS.has(parent) && (words.includes('auth') || words.at(-1) === 'key')) {
+    return true;
+  }
+
+  const compact = words.join('');
   if (
-    words.includes('password') ||
-    words.includes('passwd') ||
-    words.includes('passphrase') ||
+    compact.includes('password') ||
+    compact.includes('passwd') ||
+    compact.includes('passphrase') ||
+    compact.endsWith('pwd') ||
+    compact === 'pgpass' ||
     words.includes('secret') ||
     words.includes('authorization') ||
     words.includes('cookie') ||
@@ -294,11 +406,9 @@ function shouldMaskWholeValue(keyPath: readonly PathSegment[]): boolean {
   ) {
     return true;
   }
-  if (words.at(-1) === 'token') return true;
-  for (let i = 0; i < words.length - 1; i++) {
-    if (words[i] === 'api' && words[i + 1] === 'key') return true;
-  }
   const last = words.at(-1);
+  if (last === 'token' || last === 'pass') return true;
+  if (compact.includes('apikey')) return true;
   const prev = words.at(-2);
   return last === 'key' && prev !== undefined && KEY_PREV_WORDS.has(prev);
 }
@@ -311,8 +421,26 @@ function keyWords(key: string): string[] {
     .filter((word) => word.length > 0);
 }
 
-function maskContentSubstrings(value: string, tokenFor: (secret: string) => string): string {
-  const candidates: SecretSpan[] = [];
+function findKnownSecretSpans(value: string, knownSecrets: readonly string[]): SecretSpan[] {
+  const spans: SecretSpan[] = [];
+  for (const secret of knownSecrets) {
+    let from = 0;
+    for (;;) {
+      const index = value.indexOf(secret, from);
+      if (index === -1) break;
+      spans.push({ start: index, end: index + secret.length, secret, priority: -1 });
+      from = index + secret.length;
+    }
+  }
+  return spans;
+}
+
+function maskContentSubstrings(
+  value: string,
+  tokenFor: (secret: string) => string,
+  extraSpans: readonly SecretSpan[],
+): { text: string; count: number } {
+  const candidates: SecretSpan[] = [...extraSpans];
   for (const rule of CONTENT_RULES) {
     for (const match of value.matchAll(rule.regex)) {
       const span = rule.span(match);
@@ -330,7 +458,7 @@ function maskContentSubstrings(value: string, tokenFor: (secret: string) => stri
     accepted.push(candidate);
     cursor = candidate.end;
   }
-  if (accepted.length === 0) return value;
+  if (accepted.length === 0) return { text: value, count: 0 };
 
   let out = '';
   let pos = 0;
@@ -338,16 +466,7 @@ function maskContentSubstrings(value: string, tokenFor: (secret: string) => stri
     out += value.slice(pos, span.start) + tokenFor(span.secret);
     pos = span.end;
   }
-  return out + value.slice(pos);
-}
-
-export function formatSecretPreview(secret: string): string {
-  const chars = Array.from(secret);
-  const sepIndex = chars.findIndex((ch) => ch === '-' || ch === '_');
-  const prefix = sepIndex >= 1 && sepIndex <= 3 ? chars.slice(0, sepIndex + 1).join('') : '';
-  const hiddenCount = chars.length - Array.from(prefix).length - 4;
-  if (hiddenCount < 8) return '********';
-  return `${prefix}...${chars.slice(-4).join('')}`;
+  return { text: out + value.slice(pos), count: accepted.length };
 }
 
 function decodeTomlStringText(raw: string, fallback: string): string {

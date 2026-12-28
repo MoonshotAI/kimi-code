@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code": minor
 ---
 
-Mask secret values in `/update-config` by replacing direct raw-config editing with `kimi config draft` masked candidates and local `kimi config apply` restoration, and add those CLI commands. Run `/update-config` for the guided flow, or `kimi config draft --print` to view masked config without writing files.
+Add kimi config draft and kimi config apply to inspect and edit configuration through local masked candidates with local secret restoration, and switch /update-config to use them so stored API keys stay out of model context while kept keys are preserved on apply. Run /update-config for the guided flow, or kimi config draft --print to view masked config without writing files.

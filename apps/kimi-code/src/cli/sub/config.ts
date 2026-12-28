@@ -1,14 +1,15 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, statSync, type Stats } from 'node:fs';
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
-import { resolveConfigPath } from '@moonshot-ai/kimi-code-sdk/lite';
 import type { Command } from 'commander';
 import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 
 import { getTuiConfigPath, parseTuiConfig } from '#/tui/config';
+import { getDataDir } from '#/utils/paths';
 
 import type { DoctorDeps } from './doctor';
 
@@ -17,6 +18,8 @@ export type ConfigTarget = 'config' | 'tui';
 export interface ConfigToolDeps extends DoctorDeps {
   readonly now?: () => Date;
   readonly nonce?: () => string;
+  readonly homeDir?: () => string;
+  readonly cliCommand?: () => string;
   readonly validateTuiToml?: (text: string, path: string) => string | void | Promise<string | void>;
 }
 
@@ -39,9 +42,22 @@ interface MaskMetadata {
   readonly version: 1;
   readonly target: ConfigTarget;
   readonly sourcePath: string;
+  readonly realSourcePath: string;
   readonly sourceExisted: boolean;
   readonly sourceSha256: string;
   readonly nonce: string;
+}
+
+interface SourceState {
+  readonly sourceExisted: boolean;
+  readonly realSourcePath: string;
+  readonly text: string;
+}
+
+interface ConfigPaths {
+  readonly target: ConfigTarget;
+  readonly sourcePath: string;
+  readonly candidatePath: string;
 }
 
 interface DiffEntry {
@@ -56,19 +72,16 @@ export async function handleConfigDraft(
   options: ConfigDraftOptions = {},
 ): Promise<number> {
   const deps = resolveDeps(depsInput);
-  const paths = await resolveConfigPaths(deps, options);
+  const paths = await resolveConfigPaths(deps, options, { forWrite: options.print !== true });
   if (paths === undefined) return 1;
   const { target, sourcePath, candidatePath } = paths;
 
-  let originalText = '';
-  let sourceExisted = false;
-  try {
-    sourceExisted = deps.fileExists(sourcePath);
-    originalText = sourceExisted ? await deps.readTextFile(sourcePath) : '';
-  } catch (error) {
-    deps.stderr.write(`Cannot read ${sourcePath}: ${errorMessage(error)}\n`);
+  const initial = await readSourceState(deps, sourcePath);
+  if (!initial.ok) {
+    deps.stderr.write(initial.error);
     return 1;
   }
+  const { sourceExisted, realSourcePath, text: originalText } = initial.state;
 
   const masker = await import('@moonshot-ai/agent-core-v2');
   let masked: ReturnType<typeof masker.maskConfigSecrets>;
@@ -81,12 +94,10 @@ export async function handleConfigDraft(
     return 1;
   }
 
+  const previewOf = (secret: string): string => masker.formatSecretPreview(secret);
+
   if (options.print === true) {
-    if (!sourceExisted) {
-      deps.stdout.write(`# ${sourcePath} does not exist; built-in defaults apply (no file written).\n`);
-      return 0;
-    }
-    deps.stdout.write(masked.maskedText);
+    deps.stdout.write(formatPrintableMasked(sourcePath, sourceExisted, masked.maskedText, masked.tokenValues, previewOf));
     return 0;
   }
 
@@ -94,17 +105,17 @@ export async function handleConfigDraft(
     version: 1,
     target,
     sourcePath: resolve(sourcePath),
+    realSourcePath,
     sourceExisted,
     sourceSha256: sha256Hex(originalText),
     nonce: masked.nonce,
   };
-  const metaPath = metadataPath(candidatePath);
   const candidateText =
     originalText.trim().length === 0 ? `# ${candidatePath}\n` : masked.maskedText;
 
   try {
     await writeFileAtomic(candidatePath, candidateText, 0o600);
-    await writeFileAtomic(metaPath, `${JSON.stringify(metadata, null, 2)}\n`, 0o600);
+    await writeFileAtomic(metadataPath(candidatePath), `${JSON.stringify(metadata, null, 2)}\n`, 0o600);
   } catch (error) {
     deps.stderr.write(`Failed to write masked draft files: ${errorMessage(error)}\n`);
     return 1;
@@ -116,8 +127,10 @@ export async function handleConfigDraft(
       sourcePath,
       sourceExisted,
       candidatePath,
-      masked,
-      (secret) => masker.formatSecretPreview(secret),
+      masked.tokenValues,
+      masked.placeholderCount,
+      previewOf,
+      deps.cliCommand(),
     ),
   );
   return 0;
@@ -128,13 +141,18 @@ export async function handleConfigApply(
   options: ConfigApplyOptions = {},
 ): Promise<number> {
   const deps = resolveDeps(depsInput);
-  const paths = await resolveConfigPaths(deps, options);
+  const paths = await resolveConfigPaths(deps, options, { forWrite: true });
   if (paths === undefined) return 1;
   const { target, sourcePath, candidatePath } = paths;
 
-  if (!deps.fileExists(candidatePath)) {
+  let draftText = '';
+  try {
+    draftText = await deps.readTextFile(candidatePath);
+  } catch (error) {
     deps.stderr.write(
-      `Candidate file not found: ${candidatePath}. Run "kimi config draft ${target}" first.\n`,
+      isNodeErrorCode(error, 'ENOENT')
+        ? `Candidate file not found: ${candidatePath}. Run draft first to create a masked candidate.\n`
+        : `Cannot read candidate ${candidatePath}: ${errorMessage(error)}\n`,
     );
     return 1;
   }
@@ -145,41 +163,31 @@ export async function handleConfigApply(
     metadata = parseMetadata(await deps.readTextFile(metaPath));
   } catch {
     deps.stderr.write(
-      `Mask metadata missing or invalid for ${candidatePath}. Re-run "kimi config draft ${target}" and re-apply your edits.\n`,
+      `Mask metadata missing or invalid for ${candidatePath}. Re-run draft for this target and re-apply your edits.\n`,
     );
     return 1;
   }
 
-  if (metadata.target !== target || !pathsEqual(metadata.sourcePath, sourcePath)) {
+  if (metadata.target !== target || canonicalPath(metadata.sourcePath) !== canonicalPath(sourcePath)) {
     deps.stderr.write(
-      'Candidate mask metadata does not match the requested target or source path. Re-run "kimi config draft" for this target.\n',
+      'Candidate mask metadata does not match the requested target or source path. Re-run draft for this target.\n',
     );
     return 1;
   }
 
-  let sourceNowExists = false;
-  let currentSourceText = '';
-  let draftText = '';
-  try {
-    sourceNowExists = deps.fileExists(sourcePath);
-    currentSourceText = sourceNowExists ? await deps.readTextFile(sourcePath) : '';
-    draftText = await deps.readTextFile(candidatePath);
-  } catch (error) {
-    deps.stderr.write(`Failed to read source or candidate file: ${errorMessage(error)}\n`);
+  const initial = await readSourceState(deps, sourcePath);
+  if (!initial.ok) {
+    deps.stderr.write(initial.error);
     return 1;
   }
-
-  if (sourceNowExists !== metadata.sourceExisted || sha256Hex(currentSourceText) !== metadata.sourceSha256) {
-    deps.stderr.write(
-      `Source file ${sourcePath} changed on disk since the draft was created. Re-run "kimi config draft ${target}" and re-apply your edits; source file was left untouched.\n`,
-    );
-    return 1;
+  if (!sourceMatchesMetadata(initial.state, metadata)) {
+    return reportSourceConflict(deps, target, sourcePath, candidatePath);
   }
 
   const masker = await import('@moonshot-ai/agent-core-v2');
-  const { tokenValues } = masker.maskConfigSecrets(currentSourceText, { nonce: metadata.nonce });
-  const secrets = [...tokenValues.values()];
-  const restored = masker.restoreConfigSecrets(draftText, tokenValues, metadata.nonce);
+  const maskedSource = masker.maskConfigSecrets(initial.state.text, { nonce: metadata.nonce });
+  const secrets = [...maskedSource.tokenValues.values()];
+  const restored = masker.restoreConfigSecrets(draftText, maskedSource);
   if (!restored.ok) {
     deps.stderr.write(
       `${masker.redactSecretValues(restored.error, secrets)}\nSource file was not modified; candidate kept at ${candidatePath}.\n`,
@@ -191,8 +199,8 @@ export async function handleConfigApply(
   try {
     const warning =
       target === 'config'
-        ? await deps.validateConfigToml(restored.text, sourcePath)
-        : await deps.validateTuiToml(restored.text, sourcePath);
+        ? await deps.validateConfigToml(restored.text, metadata.realSourcePath)
+        : await deps.validateTuiToml(restored.text, metadata.realSourcePath);
     warnings = warning === undefined ? undefined : warning;
   } catch (error) {
     const details = masker.redactSecretValues(formatValidationError(error), secrets);
@@ -202,20 +210,55 @@ export async function handleConfigApply(
     return 1;
   }
 
+  const rechecked = await readSourceState(deps, sourcePath);
+  if (!rechecked.ok) {
+    deps.stderr.write(rechecked.error);
+    return 1;
+  }
+  if (!sourceMatchesMetadata(rechecked.state, metadata)) {
+    return reportSourceConflict(deps, target, sourcePath, candidatePath);
+  }
+
+  const mode = rechecked.state.sourceExisted
+    ? statSync(rechecked.state.realSourcePath).mode & 0o777
+    : 0o600;
+  const tempPath = `${metadata.realSourcePath}.${String(process.pid)}.${randomBytes(4).toString('hex')}.tmp`;
   let backupPath: string | undefined;
   try {
-    const mode = sourceNowExists ? statSync(sourcePath).mode & 0o777 : 0o600;
-    if (sourceNowExists) {
-      backupPath = await writeBackup(sourcePath, mode, deps.now());
+    await mkdir(dirname(metadata.realSourcePath), { recursive: true });
+    await writeFile(tempPath, restored.text, { encoding: 'utf-8', mode });
+    await chmod(tempPath, mode);
+
+    if (rechecked.state.sourceExisted) {
+      backupPath = await writeBackupBytes(
+        sourcePath,
+        Buffer.from(rechecked.state.text, 'utf-8'),
+        mode,
+        deps.now(),
+      );
     }
-    await writeFileAtomic(sourcePath, restored.text, mode);
+
+    const beforeRename = await readSourceState(deps, sourcePath);
+    if (!beforeRename.ok || !sourceMatchesMetadata(beforeRename.state, metadata)) {
+      if (backupPath !== undefined) await rm(backupPath, { force: true }).catch(() => undefined);
+      return reportSourceConflict(deps, target, sourcePath, candidatePath);
+    }
+
+    await rename(tempPath, metadata.realSourcePath);
   } catch (error) {
     deps.stderr.write(`Failed to write ${sourcePath}: ${errorMessage(error)}\n`);
     return 1;
+  } finally {
+    await rm(tempPath, { force: true }).catch(() => undefined);
   }
 
+  const leftoverDraftFiles: string[] = [];
   for (const path of [candidatePath, metaPath]) {
-    await rm(path, { force: true }).catch(() => undefined);
+    try {
+      await rm(path, { force: true });
+    } catch {
+      leftoverDraftFiles.push(path);
+    }
   }
 
   deps.stdout.write(
@@ -224,11 +267,17 @@ export async function handleConfigApply(
       sourcePath,
       backupPath,
       resolvedCount: restored.resolvedCount,
-      originalText: currentSourceText,
+      originalText: rechecked.state.text,
       nextText: restored.text,
       warnings: warnings === undefined ? undefined : masker.redactSecretValues(warnings, secrets),
+      leftoverDraftFiles,
     }),
   );
+  if (leftoverDraftFiles.length > 0) {
+    deps.stderr.write(
+      `Warning: source was updated, but draft cleanup failed for: ${leftoverDraftFiles.join(', ')}. Remove them manually and do not re-run apply on them.\n`,
+    );
+  }
   return 0;
 }
 
@@ -241,9 +290,9 @@ export function registerConfigCommand(parent: Command, deps?: Partial<ConfigTool
     .command('draft')
     .description('Create a masked candidate TOML file to Read and Edit, leaving the original untouched.')
     .argument('[target]', 'Config target: config or tui.', 'config')
-    .option('--path <path>', 'Source TOML path. Defaults to the active config.toml or tui.toml.')
+    .option('--path <path>', 'Source TOML path with the same schema as the target (not project local.toml).')
     .option('--candidate <path>', 'Candidate TOML path. Defaults to <name>-new.toml next to the source.')
-    .option('--print', 'Print masked TOML to stdout without writing any files.', false)
+    .option('--print', 'Print masked TOML and preview comments to stdout without writing files.', false)
     .action(async (target: string, options: Omit<ConfigDraftOptions, 'target'>) => {
       await runConfigDraftCommand(deps, { ...options, target });
     });
@@ -286,6 +335,8 @@ function resolveDeps(deps: Partial<ConfigToolDeps> | undefined): ResolvedConfigT
   return {
     now: deps?.now ?? (() => new Date()),
     nonce: deps?.nonce ?? (() => randomBytes(6).toString('hex')),
+    homeDir: deps?.homeDir ?? homedir,
+    cliCommand: deps?.cliCommand ?? defaultCliCommand,
     validateTuiToml:
       deps?.validateTuiToml ??
       ((text) => {
@@ -297,21 +348,28 @@ function resolveDeps(deps: Partial<ConfigToolDeps> | undefined): ResolvedConfigT
     cwd: deps?.cwd ?? (() => process.cwd()),
     fileExists: deps?.fileExists ?? existsSync,
     readTextFile: deps?.readTextFile ?? ((path) => readFile(path, 'utf-8')),
-    defaultConfigPath: deps?.defaultConfigPath ?? (() => resolveConfigPath({})),
+    defaultConfigPath: deps?.defaultConfigPath ?? (() => join(getDataDir(), 'config.toml')),
     defaultTuiConfigPath: deps?.defaultTuiConfigPath ?? getTuiConfigPath,
     validateConfigToml: deps?.validateConfigToml ?? defaultValidateConfigToml,
   };
 }
 
-interface ConfigPaths {
-  readonly target: ConfigTarget;
-  readonly sourcePath: string;
-  readonly candidatePath: string;
+function defaultCliCommand(): string {
+  const entry = process.argv[1];
+  const exeBase = basename(process.execPath).toLowerCase();
+  if (exeBase === 'node' || exeBase === 'node.exe') {
+    if (entry !== undefined && /\.(?:mjs|cjs)$/i.test(entry)) {
+      return `${quoteShellArg(process.execPath)} ${quoteShellArg(resolve(entry))}`;
+    }
+    return 'kimi';
+  }
+  return quoteShellArg(process.execPath);
 }
 
 async function resolveConfigPaths(
   deps: ResolvedConfigToolDeps,
   options: { readonly target?: string; readonly path?: string; readonly candidate?: string },
+  mode: { readonly forWrite: boolean },
 ): Promise<ConfigPaths | undefined> {
   const rawTarget = options.target ?? 'config';
   if (rawTarget !== 'config' && rawTarget !== 'tui') {
@@ -319,44 +377,159 @@ async function resolveConfigPaths(
     return undefined;
   }
   const target: ConfigTarget = rawTarget;
-  const sourcePath = await resolveSourcePath(deps, target, options.path);
-  const candidatePath = resolveCandidatePath(deps, sourcePath, options.candidate);
-  if (pathsEqual(sourcePath, candidatePath)) {
-    deps.stderr.write('Candidate path must differ from the source config path.\n');
+  const defaultPath = target === 'config' ? await deps.defaultConfigPath() : deps.defaultTuiConfigPath();
+  const sourcePath =
+    options.path !== undefined
+      ? resolveInputPath(options.path, deps.cwd(), deps.homeDir())
+      : resolveInputPath(defaultPath, deps.cwd(), deps.homeDir());
+  const stem = basename(sourcePath).replace(/\.toml$/i, '');
+  const candidatePath =
+    options.candidate !== undefined
+      ? resolveInputPath(options.candidate, deps.cwd(), deps.homeDir())
+      : join(dirname(sourcePath), `${stem}-new.toml`);
+
+  const defaultConfigResolved = resolveInputPath(await deps.defaultConfigPath(), deps.cwd(), deps.homeDir());
+  const defaultTuiResolved = resolveInputPath(deps.defaultTuiConfigPath(), deps.cwd(), deps.homeDir());
+  const cCandidate = canonicalPath(candidatePath);
+  const reserved = [
+    canonicalPath(sourcePath),
+    canonicalPath(defaultConfigResolved),
+    canonicalPath(defaultTuiResolved),
+  ];
+  if (reserved.some((item) => item === cCandidate)) {
+    deps.stderr.write(
+      'Candidate path must differ from the source config and active config.toml / tui.toml files.\n',
+    );
     return undefined;
   }
+
+  if (mode.forWrite) {
+    const ownershipError = await checkCandidateOwnershipError(deps, candidatePath, target, sourcePath);
+    if (ownershipError !== undefined) {
+      deps.stderr.write(ownershipError);
+      return undefined;
+    }
+  }
+
   return { target, sourcePath, candidatePath };
 }
 
-async function resolveSourcePath(
+async function checkCandidateOwnershipError(
   deps: ResolvedConfigToolDeps,
+  candidatePath: string,
   target: ConfigTarget,
-  input: string | undefined,
-): Promise<string> {
-  if (input !== undefined) return resolveInputPath(input, deps.cwd());
-  return target === 'config' ? deps.defaultConfigPath() : deps.defaultTuiConfigPath();
+  sourcePath: string,
+): Promise<string | undefined> {
+  let stats: Stats | undefined;
+  try {
+    stats = lstatOrUndefined(candidatePath);
+  } catch (error) {
+    return `Cannot inspect candidate path ${candidatePath}: ${errorMessage(error)}\n`;
+  }
+  if (stats === undefined) return undefined;
+  if (stats.isSymbolicLink()) {
+    return `Candidate path is a symbolic link; choose another --candidate path: ${candidatePath}\n`;
+  }
+  try {
+    const existingMeta = parseMetadata(await deps.readTextFile(metadataPath(candidatePath)));
+    if (
+      existingMeta.target !== target ||
+      canonicalPath(existingMeta.sourcePath) !== canonicalPath(sourcePath)
+    ) {
+      return `Candidate file belongs to a different draft target or source: ${candidatePath}. Choose another --candidate path.\n`;
+    }
+  } catch {
+    return `Candidate file already exists and was not created by draft here: ${candidatePath}. Choose another --candidate path, or remove it after checking its contents.\n`;
+  }
+  return undefined;
 }
 
-function resolveCandidatePath(
+async function readSourceState(
   deps: ResolvedConfigToolDeps,
   sourcePath: string,
-  input: string | undefined,
-): string {
-  if (input !== undefined) return resolveInputPath(input, deps.cwd());
-  const stem = basename(sourcePath).replace(/\.toml$/i, '');
-  return join(dirname(sourcePath), `${stem}-new.toml`);
+): Promise<{ ok: true; state: SourceState } | { ok: false; error: string }> {
+  let stats: Stats | undefined;
+  try {
+    stats = lstatOrUndefined(sourcePath);
+  } catch (error) {
+    return { ok: false, error: `Cannot access ${sourcePath}: ${errorMessage(error)}\n` };
+  }
+  let realSourcePath = sourcePath;
+  if (stats !== undefined && stats.isSymbolicLink()) {
+    try {
+      realSourcePath = realpathSync(sourcePath);
+    } catch (error) {
+      return {
+        ok: false,
+        error: `Symbolic link ${sourcePath} points to an unreadable or missing target: ${errorMessage(error)}\n`,
+      };
+    }
+  }
+  realSourcePath = resolve(realSourcePath);
+  try {
+    const text = await deps.readTextFile(realSourcePath);
+    return { ok: true, state: { sourceExisted: true, realSourcePath, text } };
+  } catch (error) {
+    if (isNodeErrorCode(error, 'ENOENT')) {
+      if (stats !== undefined && stats.isSymbolicLink()) {
+        return { ok: false, error: `Symbolic link target of ${sourcePath} does not exist.\n` };
+      }
+      return { ok: true, state: { sourceExisted: false, realSourcePath, text: '' } };
+    }
+    return { ok: false, error: `Cannot read ${sourcePath}: ${errorMessage(error)}\n` };
+  }
 }
 
-function resolveInputPath(input: string, cwd: string): string {
-  return isAbsolute(input) ? input : resolve(cwd, input);
+function sourceMatchesMetadata(state: SourceState, metadata: MaskMetadata): boolean {
+  return (
+    state.sourceExisted === metadata.sourceExisted &&
+    canonicalPath(state.realSourcePath) === canonicalPath(metadata.realSourcePath) &&
+    sha256Hex(state.text) === metadata.sourceSha256
+  );
 }
 
-function pathsEqual(a: string, b: string): boolean {
-  const left = resolve(a);
-  const right = resolve(b);
-  return process.platform === 'win32'
-    ? left.toLowerCase() === right.toLowerCase()
-    : left === right;
+function reportSourceConflict(
+  deps: ResolvedConfigToolDeps,
+  target: ConfigTarget,
+  sourcePath: string,
+  candidatePath: string,
+): number {
+  deps.stderr.write(
+    `Source file ${sourcePath} changed on disk since the draft was created. Nothing was overwritten by apply. Your candidate is kept at ${candidatePath} for reference. Re-running draft creates a fresh candidate from the current source and starts with a new placeholder set, so copy or re-apply your intended edits (without reusing old placeholders) after running "draft ${target}".\n`,
+  );
+  return 1;
+}
+
+function resolveInputPath(input: string, cwd: string, home: string): string {
+  let expanded = input;
+  if (input === '~') expanded = home;
+  else if (input.startsWith('~/') || (process.platform === 'win32' && input.startsWith('~\\'))) {
+    expanded = join(home, input.slice(2));
+  }
+  return isAbsolute(expanded) ? resolve(expanded) : resolve(cwd, expanded);
+}
+
+function canonicalPath(p: string): string {
+  try {
+    return normalizeCase(realpathSync(p));
+  } catch {
+    const parent = dirname(p);
+    if (parent === p) return normalizeCase(resolve(p));
+    return normalizeCase(join(canonicalPath(parent), basename(p)));
+  }
+}
+
+function normalizeCase(p: string): string {
+  return process.platform === 'win32' ? p.toLowerCase() : p;
+}
+
+function lstatOrUndefined(path: string): Stats | undefined {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (isNodeErrorCode(error, 'ENOENT')) return undefined;
+    throw error;
+  }
 }
 
 function metadataPath(candidatePath: string): string {
@@ -371,6 +544,7 @@ function parseMetadata(text: string): MaskMetadata {
     value.version !== 1 ||
     (value.target !== 'config' && value.target !== 'tui') ||
     typeof value.sourcePath !== 'string' ||
+    typeof value.realSourcePath !== 'string' ||
     typeof value.sourceExisted !== 'boolean' ||
     typeof value.sourceSha256 !== 'string' ||
     typeof value.nonce !== 'string'
@@ -393,8 +567,12 @@ async function writeFileAtomic(filePath: string, content: string, mode: number):
   }
 }
 
-async function writeBackup(sourcePath: string, mode: number, now: Date): Promise<string> {
-  const bytes = await readFile(sourcePath);
+async function writeBackupBytes(
+  sourcePath: string,
+  bytes: Uint8Array,
+  mode: number,
+  now: Date,
+): Promise<string> {
   const base = `${sourcePath}.${formatTimestamp(now)}.bak`;
   let candidate = base;
   let attempt = 0;
@@ -423,34 +601,55 @@ function sha256Hex(text: string): string {
   return createHash('sha256').update(text, 'utf-8').digest('hex');
 }
 
+function formatPreviewLines(
+  tokenValues: ReadonlyMap<string, string>,
+  previewOf: (secret: string) => string,
+): string[] {
+  if (tokenValues.size === 0) return [];
+  const lines = ['Placeholder previews (hints only; never write these previews into files):'];
+  for (const [token, secret] of tokenValues) {
+    lines.push(`  ${token} -> ${previewOf(secret)}`);
+  }
+  return lines;
+}
+
+function formatPrintableMasked(
+  sourcePath: string,
+  sourceExisted: boolean,
+  maskedText: string,
+  tokenValues: ReadonlyMap<string, string>,
+  previewOf: (secret: string) => string,
+): string {
+  if (!sourceExisted) {
+    return `# ${sourcePath} does not exist; built-in defaults apply (no file written).\n`;
+  }
+  const header = [
+    `# Masked view of ${sourcePath} (valid TOML; hints are comments only, never write previews into files):`,
+    ...formatPreviewLines(tokenValues, previewOf).map((line) => `# ${line}`),
+  ];
+  return `${header.join('\n')}\n${maskedText}`;
+}
+
 function formatDraftSummary(
   target: ConfigTarget,
   sourcePath: string,
   sourceExisted: boolean,
   candidatePath: string,
-  masked: {
-    readonly tokenValues: ReadonlyMap<string, string>;
-    readonly placeholderCount: number;
-  },
+  tokenValues: ReadonlyMap<string, string>,
+  placeholderCount: number,
   previewOf: (secret: string) => string,
+  cliCommand: string,
 ): string {
   const lines = [
     `Masked draft: ${candidatePath}`,
     `Source (do not edit or Read raw): ${sourcePath} (${sourceExisted ? 'exists' : 'missing; new file on apply'})`,
-    `Secret placeholders: ${String(masked.placeholderCount)} occurrence(s), ${String(masked.tokenValues.size)} distinct value(s)`,
-  ];
-  if (masked.tokenValues.size > 0) {
-    lines.push('Placeholder previews (hints only; never write these previews into files):');
-    for (const [token, secret] of masked.tokenValues) {
-      lines.push(`  ${token} -> ${previewOf(secret)}`);
-    }
-  }
-  lines.push(
+    `Secret placeholders: ${String(placeholderCount)} occurrence(s), ${String(tokenValues.size)} distinct value(s)`,
+    ...formatPreviewLines(tokenValues, previewOf),
     'Rules: Read and Edit only the draft file. Keep tokens unchanged to preserve a secret; reuse a token to share that secret; replace a token with a user-provided value to rotate it. api_key_env and oauth references are already visible.',
-    `Validate: kimi doctor ${target} ${quoteShellArg(candidatePath)}`,
-    `Apply:    kimi config apply ${target} --path ${quoteShellArg(sourcePath)} --candidate ${quoteShellArg(candidatePath)}`,
+    `Validate: ${cliCommand} doctor ${target} ${quoteShellArg(candidatePath)}`,
+    `Apply:    ${cliCommand} config apply ${target} --path ${quoteShellArg(sourcePath)} --candidate ${quoteShellArg(candidatePath)}`,
     '',
-  );
+  ];
   return lines.join('\n');
 }
 
@@ -462,14 +661,22 @@ function formatApplySummary(input: {
   readonly originalText: string;
   readonly nextText: string;
   readonly warnings: string | undefined;
+  readonly leftoverDraftFiles: readonly string[];
 }): string {
   const changes = diffKeyPaths(input.originalText, input.nextText);
   const lines = [
     `Updated ${input.sourcePath}`,
     `Backup: ${input.backupPath ?? 'none (new file)'}`,
+  ];
+  if (input.backupPath !== undefined) {
+    lines.push(
+      `Restore from backup (local byte copy, secrets stay out of output): cp ${quoteShellArg(input.backupPath)} ${quoteShellArg(input.sourcePath)}`,
+    );
+  }
+  lines.push(
     `Secret placeholders resolved locally: ${String(input.resolvedCount)}`,
     'Changes (key paths only, values omitted):',
-  ];
+  );
   if (changes.length === 0) {
     lines.push('  (no key changes)');
   } else {
@@ -484,6 +691,11 @@ function formatApplySummary(input: {
     lines.push('Warnings:');
     for (const line of input.warnings.split('\n')) lines.push(`  ${line}`);
   }
+  if (input.leftoverDraftFiles.length > 0) {
+    lines.push(
+      `Cleanup warning: draft files were not removed (${input.leftoverDraftFiles.join(', ')}); remove them manually, do not re-run apply on them.`,
+    );
+  }
   lines.push(
     input.target === 'config'
       ? 'Reload: run /reload in the TUI (only while idle), or start a new session.'
@@ -495,12 +707,15 @@ function formatApplySummary(input: {
 
 function diffKeyPaths(originalText: string, nextText: string): DiffEntry[] {
   try {
-    const before = originalText.trim().length === 0 ? {} : (parseToml(originalText) as unknown);
-    const after = nextText.trim().length === 0 ? {} : (parseToml(nextText) as unknown);
+    const cleanBefore = originalText.replace(/^\uFEFF/, '');
+    const cleanNext = nextText.replace(/^\uFEFF/, '');
+    const before = cleanBefore.trim().length === 0 ? {} : (parseToml(cleanBefore) as unknown);
+    const after = cleanNext.trim().length === 0 ? {} : (parseToml(cleanNext) as unknown);
     const entries: DiffEntry[] = [];
     walkDiff(before, after, [], entries);
-    entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.kind.localeCompare(b.kind)));
-    return entries;
+    return entries.toSorted((a, b) =>
+      a.path < b.path ? -1 : a.path > b.path ? 1 : a.kind.localeCompare(b.kind),
+    );
   } catch {
     return [];
   }

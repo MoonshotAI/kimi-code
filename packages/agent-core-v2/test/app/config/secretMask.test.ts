@@ -100,12 +100,26 @@ describe('maskConfigSecrets', () => {
 
   it('restores masked text losslessly so parsed TOML equals the original', () => {
     const masked = maskConfigSecrets(RICH_CONFIG);
-    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked.tokenValues, masked.nonce));
+    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked));
 
     expect(parseToml(restored.text)).toEqual(parseToml(RICH_CONFIG));
     expect(restored.text).toContain('# top comment — keep exact formatting');
     expect(restored.text).toContain('base_url   =   ');
-    expect(restored.text).toContain('\r\n');
+  });
+
+  it('returns byte-identical text when whole-value secrets and adjacent lines are unedited', () => {
+    const text = [
+      '# keep my comment',
+      'api_key = \'sk-literal-1234567890\'',
+      'display_name = "plain"',
+      '',
+      '[providers.b]',
+      'api_key = "sk-double-1234567890"',
+      '',
+    ].join('\r\n');
+    const masked = maskConfigSecrets(text);
+    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked));
+    expect(restored.text).toBe(text);
   });
 
   it('is deterministic and reuses one token per identical secret value', () => {
@@ -126,16 +140,67 @@ describe('maskConfigSecrets', () => {
 
   it.each([
     { input: 'api_key = "abc123"\napi_key_env = "OPENAI_API_KEY"\n', hidden: ['abc123'], visible: ['OPENAI_API_KEY'] },
-    { input: 'apiKey = "camel-secret"\nAPI_KEY = "upper-secret"\n', hidden: ['camel-secret', 'upper-secret'], visible: [] },
-    { input: 'token_type = "Bearer"\nauth = "oauth"\nauthor = "somebody"\nmax_tokens_note = "2048"\n', hidden: [], visible: ['"Bearer"', '"oauth"', '"somebody"', '"2048"'] },
+    { input: 'apiKey = "camel-secret"\nAPI_KEY = "upper-secret"\nAPIKEY = "opaqueupperkey1234567"\n', hidden: ['camel-secret', 'upper-secret', 'opaqueupperkey1234567'], visible: [] },
+    { input: 'token_type = "Bearer"\nauth = "oauth"\nauthor = "somebody"\nmax_tokens_note = "2048"\npass_mode = "strict"\n', hidden: [], visible: ['"Bearer"', '"oauth"', '"somebody"', '"2048"', '"strict"'] },
     { input: '[oauth]\nkey = "keyring-item-id"\nstorage = "keyring"\n', hidden: [], visible: ['keyring-item-id', 'keyring'] },
     { input: 'base_url = "https://api.example.com/v1?key=googlekey123&ok=1"\n', hidden: ['googlekey123'], visible: ['https://api.example.com/v1', 'ok=1'] },
-    { input: 'command = "deploy --api-key=plainflagkey99 --env prod"\n', hidden: ['plainflagkey99'], visible: ['deploy', '--env prod'] },
+    { input: 'url = "https://cb.example.com/#access_token=fragtoken123456789"\n', hidden: ['fragtoken123456789'], visible: ['https://cb.example.com/#access_token='] },
+    { input: 'command = "deploy --api-key=plainflagkey99 --token tokopaque987654321 --password pwopaque12345678 --env prod"\n', hidden: ['plainflagkey99', 'tokopaque987654321', 'pwopaque12345678'], visible: ['deploy', '--env prod'] },
+    { input: 'command = "run --token --verbose"\n', hidden: [], visible: ['--verbose'] },
     { input: 'headers = { "X-Auth-Token" = "tok-abcdefgh", Accept = "application/json" }\n', hidden: ['tok-abcdefgh'], visible: ['application/json'] },
+    { input: '[providers.p]\ncustom_headers = { "X-Custom-Auth" = "authtokenopaque998877", "X-Org" = "acme" }\n', hidden: ['authtokenopaque998877'], visible: ['"X-Org" = "acme"'] },
+    { input: '[environments.e]\nenv = { MYSQL_PWD = "pwsecretvalue9876", PGPASS = "pgpassvalue123456", APIKEY_ENV = "MY_ENV_VAR" }\n', hidden: ['pwsecretvalue9876', 'pgpassvalue123456'], visible: ['MY_ENV_VAR'] },
   ])('applies key and content rules to %j', ({ input, hidden, visible }) => {
     const result = maskConfigSecrets(input);
     for (const item of hidden) expect(result.maskedText).not.toContain(item);
     for (const item of visible) expect(result.maskedText).toContain(item);
+    const restored = mustRestoreOk(restoreConfigSecrets(result.maskedText, result));
+    expect(parseToml(restored.text)).toEqual(parseToml(input));
+  });
+
+  it('masks secrets in comments and repeated known key values and restores both', () => {
+    const secret = 'opaque-custom-secret-123456';
+    const text = [
+      `# old ${secret} note`,
+      '[providers.a]',
+      `api_key = "${secret}"`,
+      'note = "remember this key"',
+      'desc = "same value used here too"',
+      '',
+    ].join('\n').replace('same value used here too', secret);
+
+    const masked = maskConfigSecrets(text);
+    expect(masked.maskedText).not.toContain(secret);
+    expect(masked.maskedText).toContain('# old __KIMI_SECRET_local_1__ note');
+
+    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked));
+    expect(restored.text).toBe(text);
+    expect(parseToml(restored.text)).toEqual(parseToml(text));
+  });
+
+  it('handles TOML 1.1 syntax accepted by smol-toml and doctor', () => {
+    const text = [
+      '[providers.demo]',
+      'display_name = "\\x41cme"',
+      'custom_headers = {',
+      '  "X-Region" = "eu",',
+      '}',
+      '',
+    ].join('\n');
+    const masked = maskConfigSecrets(text);
+    expect(masked.maskedText).toContain('"X-Region" = "eu"');
+    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked));
+    expect(parseToml(restored.text)).toEqual(parseToml(text));
+  });
+
+  it('accepts and strips UTF-8 BOM without corrupting values or offsets', () => {
+    const text = '\uFEFFapi_key = "sk-bom-secret-123456789"\r\nkeep = "yes"\r\n';
+    const masked = maskConfigSecrets(text);
+    expect(masked.maskedText.startsWith('﻿')).toBe(false);
+    expect(masked.maskedText).not.toContain('sk-bom-secret-123456789');
+    const restored = mustRestoreOk(restoreConfigSecrets(`\uFEFF${masked.maskedText}`, masked));
+    expect(restored.text).not.toContain('\uFEFF');
+    expect(parseToml(restored.text)).toEqual(parseToml(text.replace(/^\uFEFF/, '')));
   });
 
   it('rejects malformed source TOML by throwing', () => {
@@ -148,8 +213,8 @@ describe('maskConfigSecrets', () => {
 
     expect(masked.tokenValues.get('__KIMI_SECRET_fixednonce_1__')).toBe('sk-real-api-key-123456');
     expect(masked.maskedText).toContain('note = "__KIMI_SECRET_local_1__"');
-    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked.tokenValues, masked.nonce));
-    expect(parseToml(restored.text)).toEqual(parseToml(text));
+    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked));
+    expect(restored.text).toBe(text);
   });
 
   it('supports keeping, rotating, moving, and reusing tokens during edits', () => {
@@ -181,7 +246,7 @@ describe('maskConfigSecrets', () => {
       .join('\n')
       .replace('"__REPLACED__"', `"${tokenB}"`);
 
-    const restored = mustRestoreOk(restoreConfigSecrets(edited, masked.tokenValues, masked.nonce));
+    const restored = mustRestoreOk(restoreConfigSecrets(edited, masked));
     expect(restored.resolvedCount).toBe(3);
     expect(parseToml(restored.text)).toEqual({
       providers: {
@@ -197,7 +262,7 @@ describe('maskConfigSecrets', () => {
     const masked = maskConfigSecrets('[providers.a]\napi_key = "sk-part\\"quote-12345"\n');
     const token = [...masked.tokenValues.keys()][0]!;
     const draft = `[providers.a]\nbase_url = "https://x.test/api?token=${token}"\n`;
-    const restored = mustRestoreOk(restoreConfigSecrets(draft, masked.tokenValues, masked.nonce));
+    const restored = mustRestoreOk(restoreConfigSecrets(draft, masked));
     expect(parseToml(restored.text)).toEqual({
       providers: { a: { base_url: 'https://x.test/api?token=sk-part"quote-12345' } },
     });
@@ -209,7 +274,7 @@ describe('maskConfigSecrets', () => {
     expect(masked.maskedText).not.toContain(secret);
     expect(masked.maskedText).toContain("curl -H 'Authorization: Bearer __KIMI_SECRET_local_1__' https://api.example.com");
 
-    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked.tokenValues, masked.nonce));
+    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked));
     expect(restored.text).toContain(secret);
   });
 
@@ -227,15 +292,35 @@ describe('maskConfigSecrets', () => {
   ])('refuses $name without leaking real secrets', ({ draft, expectedError }) => {
     const realSecret = 'sk-ultra-secret-value-123';
     const masked = maskConfigSecrets(`api_key = "${realSecret}"\n`);
-    const error = mustRestoreError(restoreConfigSecrets(draft, masked.tokenValues, masked.nonce));
+    const error = mustRestoreError(restoreConfigSecrets(draft, masked));
     expect(error).toContain(expectedError);
     expect(error).not.toContain(realSecret);
+  });
+
+  it('refuses tokens from an older draft nonce instead of writing them into real config', () => {
+    const source = 'api_key = "sk-real-old-draft-123456"\n';
+    const first = maskConfigSecrets(source, { nonce: 'oldnonce' });
+    const second = maskConfigSecrets(source, { nonce: 'newnonce' });
+
+    const error = mustRestoreError(restoreConfigSecrets(first.maskedText, second));
+    const oldTokenMatch = first.maskedText.match(/__KIMI_SECRET_[^"\s]+/);
+    expect(oldTokenMatch).not.toBeNull();
+    expect(error).toContain(oldTokenMatch![0]);
+    expect(error).not.toContain('sk-real-old-draft-123456');
+  });
+
+  it('rejects a tokenValues map that does not match the passed nonce', () => {
+    const masked = maskConfigSecrets('api_key = "sk-nonce-mismatch-1234"\n', { nonce: 'aaa' });
+    const error = mustRestoreError(
+      restoreConfigSecrets(masked.maskedText, { ...masked, nonce: 'bbb' }),
+    );
+    expect(error).toContain('do not match');
   });
 
   it('refuses invalid TOML candidates without leaking secrets from the draft', () => {
     const realSecret = 'sk-broken-line-secret-998877';
     const masked = maskConfigSecrets(`api_key = "${realSecret}"\n`);
-    const error = mustRestoreError(restoreConfigSecrets(`[providers\napi_key = "${realSecret}"\n`, masked.tokenValues, masked.nonce));
+    const error = mustRestoreError(restoreConfigSecrets(`[providers\napi_key = "${realSecret}"\n`, masked));
     expect(error).toContain('Candidate is not valid TOML');
     expect(error).not.toContain(realSecret);
   });
@@ -246,8 +331,8 @@ describe('maskConfigSecrets', () => {
     const token = [...masked.tokenValues.keys()][0]!;
     expect(token).not.toBe('__KIMI_SECRET_local_1__');
     expect(masked.tokenValues.get(token)).toBe('__KIMI_SECRET_local_1__');
-    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked.tokenValues, masked.nonce));
-    expect(parseToml(restored.text)).toEqual(parseToml(text));
+    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked));
+    expect(restored.text).toBe(text);
   });
 });
 
@@ -267,12 +352,11 @@ describe('multiline and preview edge cases', () => {
     ].join('\r\n');
     const masked = maskConfigSecrets(withCr);
     expect(masked.maskedText.split(/\r?\n/).length).toBeGreaterThanOrEqual(7);
-    expect(masked.maskedText).toContain('"""\n');
     expect(masked.maskedText).toContain('note = "unchanged"');
     expect(masked.maskedText).toContain('echo "hello ');
     expect(masked.maskedText).not.toContain('pem-body-123456');
 
-    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked.tokenValues, masked.nonce));
+    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked));
     expect(parseToml(restored.text)).toEqual(parseToml(withCr));
   });
 
@@ -281,7 +365,7 @@ describe('multiline and preview edge cases', () => {
     const text = 'api_key = "sk-ctrl-\\u007f-\\u0001-1234567890"\n';
     const masked = maskConfigSecrets(text);
     expect(masked.maskedText).not.toContain(value);
-    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked.tokenValues, masked.nonce));
+    const restored = mustRestoreOk(restoreConfigSecrets(masked.maskedText, masked));
     expect(parseToml(restored.text)).toEqual({ api_key: value });
   });
 

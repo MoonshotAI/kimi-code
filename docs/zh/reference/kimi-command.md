@@ -198,7 +198,7 @@ kimi -S "$SID" -p "运行单测，如果有失败请一并修掉"
 
 ## 子命令
 
-`kimi` 提供以下子命令：`login`（非交互式登录）、`acp`（ACP IDE 模式）、`web`（前台运行本地 REST/WebSocket/web 服务并打开 web UI）、`doctor`（校验配置文件）、`export`（导出会话）、`migrate`（迁移旧版数据）、`import-sessions`（导入 Claude Code 和 Codex 会话）、`upgrade`（检查更新）、`provider`（管理供应商）。
+`kimi` 提供以下子命令：`login`（非交互式登录）、`acp`（ACP IDE 模式）、`web`（前台运行本地 REST/WebSocket/web 服务并打开 web UI）、`doctor`（校验配置文件）、`config`（在密钥对模型脱敏的前提下查看或编辑配置）、`export`（导出会话）、`migrate`（迁移旧版数据）、`import-sessions`（导入 Claude Code 和 Codex 会话）、`upgrade`（检查更新）、`provider`（管理供应商）。
 
 ### `kimi login`
 
@@ -315,45 +315,47 @@ kimi doctor tui ./tui.toml
 
 ### `kimi config`
 
-在把 `config.toml` 和 `tui.toml` 交给模型查看或编辑之前，先将密钥值脱敏。这是 `/update-config` 斜杠命令底层使用的命令组，运行时不会启动 TUI。默认路径遵循 `KIMI_CODE_HOME`（未设置时为 `~/.kimi-code`），与 [`kimi doctor`](#kimi-doctor) 一致。
+在文本交给模型之前，把 `config.toml` 和 `tui.toml` 中的密钥值脱敏。这是 `/update-config` 斜杠命令底层调用的 CLI 工具组，运行时不会启动 TUI。默认路径遵循非空的 `KIMI_CODE_HOME`（否则为 `~/.kimi-code`），与 `kimi doctor` 对两个文件的处理一致。
 
-`draft` 会把密钥值替换为占位符 token（如 `"__KIMI_SECRET_a1b2c3_1__"`），覆盖范围包括：`api_key` 字段、敏感请求头（`Authorization`、`X-Api-Key` 等）、`env` 中的敏感环境变量值、URL 密码和敏感查询参数，以及字符串中常见的 token 或私钥格式。非密钥设置、注释、模型名、`api_key_env`（环境变量名）、`oauth` 引用和非敏感请求头保持可见，方便正常修改配置。
+`draft` 会把密钥值替换为带编号的占位符 token（如 `"__KIMI_SECRET_a1b2c3_1__"`），覆盖范围包括：`api_key` 值、敏感请求头（`Authorization`、`X-Api-Key`，以及请求头表内键名含 `*Auth*` / `*Key*` 的值）、`env` 中的敏感值（键名含 `password`/`passwd`/`pwd`/`pass`、`secret`、`token`、`apikey` 等）、URL 密码和敏感查询或片段参数，以及常见的 token、私钥和 `Bearer` 格式。已在其它字段识别出的密钥值若在其他字符串或注释中重复出现，也会被一并替换。非密钥设置、`api_key_env`（环境变量名）、`oauth` 引用和非敏感请求头保持可见。该识别基于规则：不匹配上述键名或值特征的其他自定义字符串，不保证一定能识别出来。
 
 | 命令 | 说明 |
 | --- | --- |
-| `kimi config draft [target]` | 在源文件旁写入脱敏候选 TOML 文件和本地非密钥元数据，不改动源文件 |
-| `kimi config draft [target] --print` | 将脱敏后的 TOML 输出到标准输出（stdout，程序的标准文本输出通道），不在磁盘写入任何文件 |
-| `kimi config apply [target]` | 在内存中本地回填占位符、校验、备份并原子替换源文件 |
+| `kimi config draft [target]` | 在源文件旁写入脱敏候选 TOML 文件（权限 `0600`）和不含密钥值的本地元数据，不改动源文件 |
+| `kimi config draft [target] --print` | 向标准输出（stdout）打印合法的脱敏 TOML，顶部带 `#` 注释形式的预览提示，不写任何文件 |
+| `kimi config apply [target]` | 在本地内存中回填占位符、校验、备份并原子替换源文件 |
 
-`[target]` 为 `config`（默认）或 `tui`。
+`[target]` 为 `config`（默认）或 `tui`。`config` 对应模型、供应商、权限、hooks 与运行时设置；`tui` 对应主题、语言、编辑器、通知与自动更新。
 
 | 选项 | 所属子命令 | 说明 |
 | --- | --- | --- |
-| `--path <path>` | `draft`、`apply` | 源 TOML 路径，默认为当前的 `config.toml` 或 `tui.toml` |
-| `--candidate <path>` | `draft`、`apply` | 候选文件路径，默认为源文件旁的 `<name>-new.toml`（如 `config-new.toml`） |
-| `--print` | `draft` | 将脱敏 TOML 输出到标准输出，不写文件 |
+| `--path <path>` | `draft`、`apply` | 与目标用户级 schema（`config.toml` 或 `tui.toml`）相同的其它源文件路径；支持相对路径和 `~/` 展开，默认路径解析为绝对路径 |
+| `--candidate <path>` | `draft`、`apply` | 候选文件路径，默认为源文件旁的 `<name>-new.toml` |
+| `--print` | `draft` | 输出带预览注释的只读视图，不写文件 |
 
-`/update-config` 斜杠命令会自动按下面的流程处理。手动执行时，只编辑 `draft` 生成的候选文件，不要直接改原始 `config.toml`：
+`--path` 使用的校验与 `kimi doctor config [path]` 或 `kimi doctor tui [path]` 相同。它不能用于项目级 `.kimi-code/local.toml`（schema 不同，见[配置文件](../configuration/config-files.md)）、`mcp.json`（请用 `/mcp-config`）或管理策略文件（`policy.toml`、`config.d/*.toml`，属于只读管理策略）。企业下发管理策略时，即使文件写入成功，运行时生效值仍以管理策略为准。
 
-1. 运行 `kimi config draft` 生成 `<dir>/config-new.toml`。`draft` 会打印候选文件路径、用于辨认是哪把密钥的非密钥预览（如 `sk-...wxyz`，短密钥显示为 `********`），以及下一步要执行的 `kimi doctor` 和 `kimi config apply` 完整命令。
-2. 编辑候选文件：想保留的现有密钥对应的 `__KIMI_SECRET_...__` 占位符保持原样不动。复用同一个占位符可以让多处共用同一把密钥；把占位符替换成新值则是轮换密钥。切勿把 `sk-...wxyz` 这类预览文本写进文件。
-3. 用 `kimi doctor config <candidate>`（或 `kimi doctor tui <candidate>`）校验候选文件，再运行 `draft` 打印的 `kimi config apply ...` 命令。
+手动在终端中操作时按以下步骤进行：
 
-`apply` 在本地执行以下安全规则，且绝不向标准输出或标准错误打印密钥值：
+1. 运行 `kimi config draft config`（或 `kimi config draft tui`）。`draft` 会打印 `Masked draft:` 和 `Source:` 的绝对路径、用于辨认密钥的非密钥预览（如 `sk-...wxyz`，短密钥为 `********`），以及可直接复制的 `Validate:` 和 `Apply:` 完整命令行（已带上当前可执行文件前缀和加引号的绝对路径）。
+2. 只编辑候选文件，然后运行打印出来的 `Validate:` 行（即对候选文件执行 `doctor`）。想保留的现有密钥对应的 `__KIMI_SECRET_...__` token 保持不动；在本次草稿内复用 token 可让多处共用同一把密钥；把 token 换成新值则是轮换密钥。切勿把预览文本（`sk-...wxyz`）写进文件、编造 token 编号，或混入旧草稿的 token。
+3. 运行打印出来的 `Apply:` 行。`apply` 会打印只含键路径的变更摘要（`+`、`-`、`~`，不含值）、备份路径、用于本地恢复的 `Restore from backup:` `cp` 命令，以及重载命令（`config` 用 `/reload`，`tui` 用 `/reload-tui`）。
 
-- 要求存在 `draft` 写入的本地 `.mask.json` 元数据，并核对源文件的 SHA-256 哈希自 `draft` 运行以来未变化；若源文件被外部改过，会拒绝执行而不是覆盖外部修改。
-- 拒绝未知占位符、非法 TOML 或不满足 schema 的值（使用与 `kimi doctor` 相同的校验），并对错误信息里可能带出的密钥值做脱敏。失败时源文件和候选文件都保持原样，退出码为 `1`。
-- 成功时先写入唯一的时间戳备份（`config.toml.YYYYMMDD-HHMMSS.bak`，重名时追加 `.bak.1` 等；从不覆盖旧备份；仅当源文件原本不存在时跳过备份），保留原文件权限（新文件为 `0600`），原子写入目标文件，删除候选文件和 `.mask.json`，并以 `0` 退出。
-- 只打印发生变化的键路径摘要（`+`、`-`、`~`，不含具体值）以及重载命令：`config.toml` 用 `/reload`，`tui.toml` 用 `/reload-tui`。
+安全行为：
+
+- 源文件 TOML 解析失败时，`draft` 拒绝执行且不修改任何文件。如果候选路径已存在、但不是 `draft` 为同一目标和源文件生成的有效草稿（缺少有效元数据或元数据不匹配），`draft` 也会拒绝覆盖。候选路径是符号链接、或与源文件/当前 `config.toml`/`tui.toml` 相同（含软链接或目录别名指向同一文件）时同样拒绝。遇到拒绝时请换一个新的 `--candidate` 路径，不要直接删除用户的文件。
+- `apply` 要求存在 `draft` 写入的 `.mask.json` 元数据，并在改动源文件前拒绝未知 token、旧草稿 token、留在注释里的 token、非法 TOML 或不符合 schema 的还原结果。错误信息会对已知密钥值做脱敏。
+- `apply` 开始时会检查源文件哈希，在替换文件前还会再次重读并核对源文件哈希。若源文件中途被外部修改，退出码为 `1`，不会覆盖外部修改，并保留候选文件供参考（重新运行 `draft` 会基于当前源文件和全新 token 集合生成候选，应把旧的非密钥修改在新候选上重做，不要复用旧占位符）。
+- 备份使用排他创建（`config.toml.YYYYMMDD-HHMMSS.bak`，重名追加 `.bak.1` 等），从不覆盖旧备份。原文件权限保持不变（新文件为 `0600`）。若源路径是符号链接，`apply` 原子更新其指向的目标文件并保留链接本身。
+- 成功后的候选文件与 `.mask.json` 清理按尽力而为处理：删除失败时，`apply` 会在输出中给出 `Cleanup warning` 并在标准错误里列出残留路径，不会静默吞掉。如果应用后发现误删（例如摘要里出现了意料之外的 `-`），可在本地运行打印出的 `Restore from backup:` `cp` 命令恢复——它只复制文件字节，不会把密钥打印到对话里。
+
+CLI 工具可达性与 `/update-config`：`/update-config` 需要会话的 shell 环境能调用带 `kimi config` 子命令的 `kimi` CLI（在 `PATH` 上，或位于 `$HOME/.kimi-code/bin/kimi`）。部分内嵌宿主环境（例如 `PATH` 上没有 `kimi` 的 VS Code 或 ACP shell）或远端 shell 可能没有它。此时 `/update-config` 会停下且不会读取原始 `config.toml`，改为建议交互式命令或手动修改方式，不会退回去读取明文密钥。在远程环境中，shell 命令在远端主机执行，`/update-config` 会先与你确认要改哪台主机的配置。
 
 ```sh
-# 只读查看脱敏配置，不写任何文件
+# 只读查看：脱敏 TOML 加 # 预览注释，不写文件
 kimi config draft --print
 
-# 生成脱敏草稿并校验，随后运行打印出来的 apply 命令
-kimi config draft config
-kimi doctor config ~/.kimi-code/config-new.toml
-kimi config apply config
+# 在会话里运行 /update-config 走引导流程：自动定位 CLI 工具并在全流程保持密钥脱敏，完成后按提示执行 /reload
 ```
 
 ### `kimi export`
