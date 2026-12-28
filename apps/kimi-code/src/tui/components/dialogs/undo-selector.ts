@@ -39,7 +39,7 @@ import {
   choiceLine,
   type ChoiceLine,
   fadeUnlessFocused,
-  PointerPressTracker,
+  FocusedPressBox,
   showChoice,
   showText,
 } from './dialog-elements';
@@ -130,20 +130,17 @@ export interface UndoSelectorBodyViewEventMap extends ElementEventMap {
   itemactivate: TuiCustomEvent<{ readonly index: number }>;
 }
 
-export class UndoSelectorBodyView extends Box {
+export class UndoSelectorBodyView extends FocusedPressBox {
   declare readonly [eventMap]: UndoSelectorBodyViewEventMap;
 
   readonly #empty = new Box();
   readonly #rows: BodyRow[] = [];
-  readonly #press = new PointerPressTracker();
   #mode: 'none' | 'empty' | 'rows' = 'none';
   #shownCount = 0;
-  #focused = false;
   #submitted = false;
-  #shownAt = 0;
 
   constructor(options: { focused?: boolean; shownAt?: number } = {}) {
-    super();
+    super(options);
 
     const emptyText = new TextBlock(t({ en: 'No messages', zh: '没有消息' }));
     emptyText.style.textWrap = 'nowrap';
@@ -151,19 +148,6 @@ export class UndoSelectorBodyView extends Box {
     emptyText.style.color = themeColor('textMuted');
     this.#empty.style.paddingLeft = 3;
     this.#empty.append(emptyText);
-
-    this.#press.watch(this);
-    this.#shownAt = options.shownAt ?? Date.now();
-    this.focused = options.focused ?? false;
-  }
-
-  get focused(): boolean {
-    return this.#focused;
-  }
-
-  set focused(value: boolean) {
-    this.#focused = value;
-    fadeUnlessFocused(this, value);
   }
 
   get submitted(): boolean {
@@ -172,10 +156,6 @@ export class UndoSelectorBodyView extends Box {
 
   set submitted(value: boolean) {
     this.#submitted = value;
-  }
-
-  clearWheelSync(): void {
-    this.#press.clearWheelSync();
   }
 
   rowElementForIndex(selectedIdx: number): Element | undefined {
@@ -200,9 +180,9 @@ export class UndoSelectorBodyView extends Box {
     const count = end - start;
     while (this.#rows.length < count) {
       const created: BodyRow = { ...choiceLine(''), index: 0 };
-      this.#press.bind(created.line, {
-        active: () => this.#focused && !this.#submitted,
-        shownAt: this.#shownAt,
+      this.press.bind(created.line, {
+        active: () => this.focused && !this.#submitted,
+        shownAt: () => this.shownAt,
         select: () => {
           this.dispatchEvent(new TuiCustomEvent('itemselect', { detail: { index: created.index } }));
         },

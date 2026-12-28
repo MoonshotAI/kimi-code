@@ -30,6 +30,11 @@ export class SpinnerTicker {
     this.frame = 0;
   }
 
+  sync(running: boolean): void {
+    if (running) this.start();
+    else this.stop();
+  }
+
   dispose(): void {
     this.stop();
   }

@@ -16,12 +16,11 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
-import { DialogTitleRow } from '#/tui/components/dialogs/choice-picker';
+import { DialogTitleRow, RuledScrollDialogView } from '#/tui/components/dialogs/choice-picker';
 import {
   choiceLine,
   DECORATION,
   ElementDialog,
-  PointerPressTracker,
   showChoice,
   showSpinner,
   showText,
@@ -137,37 +136,28 @@ const DEFAULT_MIGRATION_STATE: MigrationScreenViewState = {
   spinning: false,
 };
 
-export class MigrationScreenView extends Box {
+export class MigrationScreenView extends RuledScrollDialogView {
   declare readonly [eventMap]: MigrationScreenViewEventMap;
 
-  readonly #press = new PointerPressTracker();
   readonly #ticker: SpinnerTicker;
   #state: MigrationScreenViewState = DEFAULT_MIGRATION_STATE;
-  #builtPhase: Phase | undefined;
+  #builtKey: string | undefined;
   #body: AskElements | ProgressElements | undefined;
-  #focused = false;
-  #shownAt = 0;
 
   constructor(options: MigrationScreenViewOptions = {}) {
-    super();
+    super({ focused: options.focused, shownAt: options.shownAt, fadeOnBlur: false });
 
-    this.style.borderTopStyle = 'solid';
-    this.style.borderBottomStyle = 'solid';
-    this.style.borderColor = themeColor('primary');
     this.style.flexShrink = 0;
-    this.#press.watch(this);
     this.#ticker = new SpinnerTicker(() => {
       if (this.#body?.kind === 'progress') this.#paintSpinner(this.#body);
       this.dispatchEvent(new TuiCustomEvent('spinnertick', { detail: null }));
     });
 
-    this.#shownAt = options.shownAt ?? Date.now();
-    this.#focused = options.focused ?? false;
-    this.#state = options.state ?? DEFAULT_MIGRATION_STATE;
+    this.state = options.state ?? DEFAULT_MIGRATION_STATE;
   }
 
   override connectedCallback(): void {
-    if (this.#state.spinning) this.#ticker.start();
+    this.#ticker.sync(this.#state.spinning);
   }
 
   override disconnectedCallback(): void {
@@ -179,14 +169,11 @@ export class MigrationScreenView extends Box {
   }
 
   set state(next: MigrationScreenViewState) {
-    const wasSpinning = this.#state.spinning;
     this.#state = next;
-    if (next.spinning !== wasSpinning) {
-      if (next.spinning && this.isConnected) this.#ticker.start();
-      else this.#ticker.stop();
-    }
-    if (this.#builtPhase !== next.phase) {
-      this.#builtPhase = next.phase;
+    this.#ticker.sync(next.spinning && this.isConnected);
+    const key = this.#phaseKey(next);
+    if (this.#builtKey !== key) {
+      this.#builtKey = key;
       this.#body = this.#buildPhase(next);
     }
     const body = this.#body;
@@ -205,16 +192,18 @@ export class MigrationScreenView extends Box {
     }
   }
 
-  get focused(): boolean {
-    return this.#focused;
-  }
-
-  set focused(value: boolean) {
-    this.#focused = value;
-  }
-
-  invalidatePhase(): void {
-    this.#builtPhase = undefined;
+  #phaseKey(next: MigrationScreenViewState): string {
+    if (next.phase === 'ask1' || next.phase === 'ask2') {
+      return JSON.stringify([
+        next.phase,
+        next.planSummary,
+        next.stepTitle,
+        next.stepOptions,
+        next.askHint,
+      ]);
+    }
+    if (next.phase === 'progress') return 'progress';
+    return JSON.stringify([next.phase, next.resultRows]);
   }
 
   #paintSpinner(body: ProgressElements): void {
@@ -246,9 +235,9 @@ export class MigrationScreenView extends Box {
     if (next.phase === 'ask1' || next.phase === 'ask2') {
       const options = next.stepOptions.map((label, index) => {
         const row = choiceLine(label);
-        this.#press.bind(row.line, {
-          active: () => this.#focused && (this.#state.phase === 'ask1' || this.#state.phase === 'ask2'),
-          shownAt: this.#shownAt,
+        this.press.bind(row.line, {
+          active: () => this.focused && (this.#state.phase === 'ask1' || this.#state.phase === 'ask2'),
+          shownAt: () => this.shownAt,
           select: () => this.dispatchEvent(new TuiCustomEvent('optionselect', { detail: { index } })),
           activate: () => this.dispatchEvent(new TuiCustomEvent('optionactivate', { detail: { index } })),
         });
@@ -349,7 +338,7 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
     this.report = report;
     this.phase = 'result';
     this.setSpinnerRunning(false);
-    this.rebuildElements();
+    this.updateElements();
   }
 
   showFailure(error?: unknown): void {
@@ -357,7 +346,7 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
     this.migrationFailureReason = formatMigrationFailureReason(error);
     this.phase = 'result';
     this.setSpinnerRunning(false);
-    this.rebuildElements();
+    this.updateElements();
   }
 
   enterProgress(): void {
@@ -706,11 +695,6 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
       this.opts.requestRender?.();
     });
     return { root };
-  }
-
-  private rebuildElements(): void {
-    this.elements?.root.invalidatePhase();
-    this.updateElements();
   }
 
   protected syncElements({ root }: ScreenElements): void {

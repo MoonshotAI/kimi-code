@@ -175,12 +175,20 @@ export class StartPermissionFootView extends Box {
     this.#press.watch(this);
     this.append(this.#optionsBox, this.#areaSpacer, this.#area, bottomSpacer, this.#hint.element);
 
-    this.#shownAt = options.shownAt ?? Date.now();
+    this.shownAt = options.shownAt ?? Date.now();
     this.#selectedIndex = options.selectedIndex ?? 0;
     this.#focused = options.focused ?? false;
     this.hasDescription = options.hasDescription ?? false;
     this.hint = options.hint ?? footHint(false);
     this.labels = options.labels ?? [];
+  }
+
+  get shownAt(): number {
+    return this.#shownAt;
+  }
+
+  set shownAt(value: number) {
+    this.#shownAt = value;
   }
 
   get labels(): readonly string[] {
@@ -194,7 +202,7 @@ export class StartPermissionFootView extends Box {
       this.#press.bind(option.row, {
         active: () => this.#focused,
         clickActive: () => true,
-        shownAt: this.#shownAt,
+        shownAt: () => this.#shownAt,
         select: () => {
           this.dispatchEvent(new TuiCustomEvent('optionselect', { detail: { index } }));
         },

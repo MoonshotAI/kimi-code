@@ -181,21 +181,29 @@ export class TrustPromptView extends Box {
 
     this.append(this.#title, this.#enlarge, this.#full);
     this.#press.watch(this);
+    this.shownAt = options.shownAt ?? Date.now();
     this.#options.forEach((option, index) => {
       this.#press.bind(option.line, {
         active: () => this.#focused && !this.#full.hidden,
-        shownAt: this.#shownAt,
+        shownAt: () => this.#shownAt,
         select: () => this.dispatchEvent(new TuiCustomEvent('optionselect', { detail: { index } })),
         activate: () => this.dispatchEvent(new TuiCustomEvent('optionactivate', { detail: { index } })),
       });
     });
 
-    this.#shownAt = options.shownAt ?? Date.now();
     this.#projectRoot = options.projectRoot ?? '';
     this.#disclosure = options.disclosure ?? [];
     this.#rebuildContent();
-    this.#focused = options.focused ?? false;
+    this.focused = options.focused ?? false;
     this.layoutState = options.layoutState ?? DEFAULT_TRUST_LAYOUT;
+  }
+
+  get shownAt(): number {
+    return this.#shownAt;
+  }
+
+  set shownAt(value: number) {
+    this.#shownAt = value;
   }
 
   get projectRoot(): string {

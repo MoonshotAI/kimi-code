@@ -94,10 +94,12 @@ function activePillText(label: string): string {
 }
 
 class SessionPill extends TextBlock {
-  constructor(
-    readonly choice: WorktreeSessionAction,
-    readonly label: string,
-  ) {
+  #choice: WorktreeSessionAction = 'new';
+  #label = '';
+  #selected = false;
+  #rowActive = false;
+
+  constructor(options: { choice?: WorktreeSessionAction; label?: string } = {}) {
     super();
     this.style.textWrap = 'nowrap';
     this.style.textOverflow = 'ellipsis';
@@ -105,12 +107,37 @@ class SessionPill extends TextBlock {
     this.style.userSelect = 'none';
     this.style['&:hover'] = { backgroundColor: HOVER_BG };
     this.style['&:active'] = { backgroundColor: PRESS_BG };
+    this.choice = options.choice ?? 'new';
+    this.label = options.label ?? '';
+  }
+
+  get choice(): WorktreeSessionAction {
+    return this.#choice;
+  }
+
+  set choice(value: WorktreeSessionAction) {
+    this.#choice = value;
+  }
+
+  get label(): string {
+    return this.#label;
+  }
+
+  set label(value: string) {
+    this.#label = value;
+    this.#paint();
   }
 
   show(selected: boolean, rowActive: boolean): void {
-    showText(this, selected ? activePillText(this.label) : this.label);
-    this.style.color = themeColor(!selected ? 'textMuted' : rowActive ? 'accent' : 'text');
-    this.style.bold = selected && rowActive;
+    this.#selected = selected;
+    this.#rowActive = rowActive;
+    this.#paint();
+  }
+
+  #paint(): void {
+    showText(this, this.#selected ? activePillText(this.#label) : this.#label);
+    this.style.color = themeColor(!this.#selected ? 'textMuted' : this.#rowActive ? 'accent' : 'text');
+    this.style.bold = this.#selected && this.#rowActive;
   }
 }
 
@@ -119,6 +146,21 @@ interface WorktreeFormViewState {
   readonly sessionAction: WorktreeSessionAction;
   readonly focused: boolean;
   readonly error: string | undefined;
+}
+
+const DEFAULT_WORKTREE_FORM_STATE: WorktreeFormViewState = {
+  field: 'name',
+  sessionAction: 'new',
+  focused: false,
+  error: undefined,
+};
+
+interface WorktreeFormViewOptions {
+  nameControl?: DomInput;
+  baseControl?: DomInput;
+  labelWidth?: number;
+  canMove?: boolean;
+  state?: WorktreeFormViewState;
 }
 
 interface WorktreeFormViewEventMap extends ElementEventMap {
@@ -130,37 +172,38 @@ interface WorktreeFormViewEventMap extends ElementEventMap {
 class WorktreeFormView extends ScrollView {
   declare readonly [eventMap]: WorktreeFormViewEventMap;
 
-  readonly sessionRow = new Box();
+  readonly #sessionRow = new Box();
+  readonly #card = new Box();
   readonly #labels = new Map<WorktreeFormField, FieldLabel>();
   readonly #pills = [
-    new SessionPill('move', t(MOVE_LABEL)),
-    new SessionPill('new', t(NEW_LABEL)),
+    new SessionPill({ choice: 'move', label: t(MOVE_LABEL) }),
+    new SessionPill({ choice: 'new', label: t(NEW_LABEL) }),
   ] as const;
   readonly #hint = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 });
   readonly #status = new TextBlock();
+  #nameControl: DomInput = new DomInput();
+  #baseControl: DomInput = new DomInput();
+  #labelWidth = LABEL_GAP;
+  #canMove = false;
+  #state: WorktreeFormViewState = DEFAULT_WORKTREE_FORM_STATE;
 
-  constructor(options: {
-    readonly name: DomInput;
-    readonly base: DomInput;
-    readonly labelWidth: number;
-    readonly canMove: boolean;
-  }) {
+  constructor(options: WorktreeFormViewOptions = {}) {
     super();
 
-    const { name, base, labelWidth, canMove } = options;
-    const card = new Box();
-    card.style.borderStyle = 'rounded';
-    card.style.borderColor = themeColor('primary');
-    card.style.paddingLeft = 1;
-    card.style.paddingRight = 1;
-    for (const { id, label } of canMove ? MOVE_FIELDS : BASE_FIELDS) {
-      const row = id === 'session' ? this.sessionRow : new Box();
-      const textWidth = id === 'session' ? labelWidth : labelWidth - LABEL_GAP;
-      row.style.flexDirection = 'row';
-      row.append(this.#createLabel(id, padEndToWidth(t(label), textWidth)));
-      if (id === 'session') this.#appendPills(row);
-      else row.append(id === 'name' ? name : base);
-      card.append(row);
+    this.#card.style.borderStyle = 'rounded';
+    this.#card.style.borderColor = themeColor('primary');
+    this.#card.style.paddingLeft = 1;
+    this.#card.style.paddingRight = 1;
+    this.#sessionRow.style.flexDirection = 'row';
+    this.#sessionRow.focusable = true;
+    for (const pill of this.#pills) {
+      pill.addEventListener('pointerdown', (event) => {
+        if (event.button !== 'left') return;
+        this.dispatchEvent(new TuiCustomEvent('choicepress', { detail: { choice: pill.choice } }));
+      });
+      pill.addEventListener('click', () => {
+        this.dispatchEvent(new TuiCustomEvent('choiceclick', { detail: { choice: pill.choice } }));
+      });
     }
 
     const title = new TextBlock(` ${t(TITLE)} `);
@@ -173,14 +216,96 @@ class WorktreeFormView extends ScrollView {
     title.style.bold = true;
     title.style.userSelect = 'none';
     const titledCard = new Box();
-    titledCard.append(card, title);
+    titledCard.append(this.#card, title);
     const statusRow = new Box();
     statusRow.style.paddingLeft = 1;
     statusRow.append(this.#status);
     this.append(titledCard, this.#hint.element, statusRow);
+
+    this.#nameControl = options.nameControl ?? this.#nameControl;
+    this.#baseControl = options.baseControl ?? this.#baseControl;
+    this.#labelWidth = options.labelWidth ?? LABEL_GAP;
+    this.#canMove = options.canMove ?? false;
+    this.#rebuildFields();
+    this.state = options.state ?? DEFAULT_WORKTREE_FORM_STATE;
   }
 
-  show({ field, sessionAction, focused, error }: WorktreeFormViewState): void {
+  get sessionRow(): Box {
+    return this.#sessionRow;
+  }
+
+  get nameControl(): DomInput {
+    return this.#nameControl;
+  }
+
+  set nameControl(value: DomInput) {
+    this.#nameControl = value;
+    this.#rebuildFields();
+  }
+
+  get baseControl(): DomInput {
+    return this.#baseControl;
+  }
+
+  set baseControl(value: DomInput) {
+    this.#baseControl = value;
+    this.#rebuildFields();
+  }
+
+  get labelWidth(): number {
+    return this.#labelWidth;
+  }
+
+  set labelWidth(value: number) {
+    this.#labelWidth = value;
+    this.#rebuildFields();
+  }
+
+  get canMove(): boolean {
+    return this.#canMove;
+  }
+
+  set canMove(value: boolean) {
+    this.#canMove = value;
+    this.#rebuildFields();
+  }
+
+  get state(): WorktreeFormViewState {
+    return this.#state;
+  }
+
+  set state(value: WorktreeFormViewState) {
+    this.#state = value;
+    this.#syncState();
+  }
+
+  #rebuildFields(): void {
+    this.#labels.clear();
+    const rows: Box[] = [];
+    for (const { id, label } of this.#canMove ? MOVE_FIELDS : BASE_FIELDS) {
+      const row = id === 'session' ? this.#sessionRow : new Box();
+      const textWidth = Math.max(0, id === 'session' ? this.#labelWidth : this.#labelWidth - LABEL_GAP);
+      row.style.flexDirection = 'row';
+      const fieldLabel = this.#createLabel(id, padEndToWidth(t(label), textWidth));
+      if (id === 'session') {
+        const gap = new TextBlock(OPTION_GAP);
+        gap.style.textWrap = 'nowrap';
+        gap.style.textOverflow = 'ellipsis';
+        gap.style.flexShrink = 0;
+        gap.style.userSelect = 'none';
+        gap.style.pointerEvents = 'none';
+        row.replaceChildren(fieldLabel, this.#pills[0], gap, this.#pills[1]);
+      } else {
+        row.replaceChildren(fieldLabel, id === 'name' ? this.#nameControl : this.#baseControl);
+      }
+      rows.push(row);
+    }
+    this.#card.replaceChildren(...rows);
+    this.#syncState();
+  }
+
+  #syncState(): void {
+    const { field, sessionAction, focused, error } = this.#state;
     for (const [id, label] of this.#labels) {
       label.active = id === field;
       label.hoverable = focused && id !== field;
@@ -202,27 +327,6 @@ class WorktreeFormView extends ScrollView {
     });
     this.#labels.set(field, label);
     return label;
-  }
-
-  #appendPills(row: Box): void {
-    row.focusable = true;
-    for (const pill of this.#pills) {
-      const { choice } = pill;
-      pill.addEventListener('pointerdown', (event) => {
-        if (event.button !== 'left') return;
-        this.dispatchEvent(new TuiCustomEvent('choicepress', { detail: { choice } }));
-      });
-      pill.addEventListener('click', () => {
-        this.dispatchEvent(new TuiCustomEvent('choiceclick', { detail: { choice } }));
-      });
-    }
-    const gap = new TextBlock(OPTION_GAP);
-    gap.style.textWrap = 'nowrap';
-    gap.style.textOverflow = 'ellipsis';
-    gap.style.flexShrink = 0;
-    gap.style.userSelect = 'none';
-    gap.style.pointerEvents = 'none';
-    row.append(this.#pills[0], gap, this.#pills[1]);
   }
 }
 
@@ -400,8 +504,8 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
 
   private createView(): WorktreeFormView {
     const view = new WorktreeFormView({
-      name: this.texts.name.element(),
-      base: this.texts.base.element(),
+      nameControl: this.texts.name.element(),
+      baseControl: this.texts.base.element(),
       labelWidth: this.labelWidth,
       canMove: this.canMove,
     });
@@ -444,7 +548,7 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
   private syncDom(moveFocus: boolean): void {
     const { view, field, sessionAction, error } = this;
     if (view === undefined) return;
-    view.show({ field, sessionAction, error, focused: this.isFocused });
+    view.state = { field, sessionAction, error, focused: this.isFocused };
     syncControlFocus(
       [
         { element: this.texts.name.element(), active: field === 'name' },

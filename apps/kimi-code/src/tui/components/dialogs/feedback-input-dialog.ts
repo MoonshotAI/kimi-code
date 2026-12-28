@@ -43,7 +43,6 @@ import { KeyHints } from './key-hints';
 import {
   bindPanelKeys,
   FieldLabel,
-  focusOnPress,
   HOVER_BG,
   isCancelKey,
   isMultilineSubmitKey,
@@ -153,19 +152,38 @@ class FeedbackField extends Editor implements LegacyTextInput {
 
 class FieldFrame extends Box {
   readonly #frame = new Box();
+  #control: TextArea | DomInput | undefined;
   #tone: ColorToken = 'textDim';
 
-  constructor(control: TextArea | DomInput) {
+  constructor(options: { control?: TextArea | DomInput; tone?: ColorToken } = {}) {
     super();
 
     this.style.paddingLeft = 1;
     this.style.paddingRight = 1;
-    control.style.paddingLeft = 1;
-    control.style.paddingRight = 1;
     this.#frame.style.borderStyle = 'rounded';
-    this.#frame.append(control);
-    focusOnPress(this.#frame, control);
+    this.#frame.addEventListener('pointerdown', (event) => {
+      if (event.button === 'left' && this.#control !== undefined && event.target !== this.#control) {
+        this.#control.focus();
+      }
+    });
     this.append(this.#frame);
+    this.control = options.control;
+    this.tone = options.tone ?? 'textDim';
+  }
+
+  get control(): TextArea | DomInput | undefined {
+    return this.#control;
+  }
+
+  set control(value: TextArea | DomInput | undefined) {
+    this.#control = value;
+    if (value === undefined) {
+      this.#frame.replaceChildren();
+      return;
+    }
+    value.style.paddingLeft = 1;
+    value.style.paddingRight = 1;
+    this.#frame.replaceChildren(value);
   }
 
   get tone(): ColorToken {
@@ -185,6 +203,19 @@ interface FeedbackViewState {
   readonly contactError: string | undefined;
 }
 
+const DEFAULT_FEEDBACK_VIEW_STATE: FeedbackViewState = {
+  activeField: 'content',
+  hoverable: false,
+  emptyHinted: false,
+  contactError: undefined,
+};
+
+interface FeedbackViewOptions {
+  contentControl?: TextArea;
+  contactControl?: DomInput;
+  state?: FeedbackViewState;
+}
+
 interface FeedbackViewEventMap extends ElementEventMap {
   fieldpress: TuiCustomEvent<{ readonly field: FeedbackDialogField }>;
 }
@@ -194,13 +225,14 @@ class FeedbackView extends ScrollView {
 
   readonly #hint = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 });
   readonly #subtitle = new TextBlock();
-  readonly #contentFrame: FieldFrame;
+  readonly #contentFrame = new FieldFrame();
   readonly #contactLabel = new FieldLabel({ text: t(CONTACT_LABEL), activeTone: 'primary' });
-  readonly #contactFrame: FieldFrame;
+  readonly #contactFrame = new FieldFrame();
   readonly #contactError = new TextBlock();
   readonly #contactErrorRow: Box;
+  #state: FeedbackViewState = DEFAULT_FEEDBACK_VIEW_STATE;
 
-  constructor(content: TextArea, contact: DomInput) {
+  constructor(options: FeedbackViewOptions = {}) {
     super();
 
     this.style.borderTopStyle = 'solid';
@@ -209,10 +241,8 @@ class FeedbackView extends ScrollView {
 
     this.#subtitle.style.userSelect = 'none';
     this.#contactError.style.color = themeColor('error');
-    this.#contentFrame = new FieldFrame(content);
     this.#contentFrame.style.flexShrink = 1;
     this.#contentFrame.style.minHeight = MIN_FIELD_LINES + 2;
-    this.#contactFrame = new FieldFrame(contact);
     this.#contactErrorRow = this.#createFieldRow('contact', this.#contactError);
     const gap1 = new Box();
     gap1.style.height = 1;
@@ -232,9 +262,35 @@ class FeedbackView extends ScrollView {
       this.#contactErrorRow,
       gap3,
     );
+
+    this.contentControl = options.contentControl;
+    this.contactControl = options.contactControl;
+    this.state = options.state ?? DEFAULT_FEEDBACK_VIEW_STATE;
   }
 
-  show({ activeField, hoverable, emptyHinted, contactError }: FeedbackViewState): void {
+  get contentControl(): TextArea | undefined {
+    return this.#contentFrame.control instanceof TextArea ? this.#contentFrame.control : undefined;
+  }
+
+  set contentControl(value: TextArea | undefined) {
+    this.#contentFrame.control = value;
+  }
+
+  get contactControl(): DomInput | undefined {
+    return this.#contactFrame.control instanceof DomInput ? this.#contactFrame.control : undefined;
+  }
+
+  set contactControl(value: DomInput | undefined) {
+    this.#contactFrame.control = value;
+  }
+
+  get state(): FeedbackViewState {
+    return this.#state;
+  }
+
+  set state(value: FeedbackViewState) {
+    this.#state = value;
+    const { activeField, hoverable, emptyHinted, contactError } = value;
     const onContact = activeField === 'contact';
     this.#hint.text = `${t(onContact ? FOOTER_CONTACT_PRIMARY : FOOTER_CONTENT_PRIMARY)} · ${t(FOOTER_SECONDARY)}`;
 
@@ -457,7 +513,10 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
   }
 
   private createView(): FeedbackView {
-    const view = new FeedbackView(this.content.element(), this.contact.element());
+    const view = new FeedbackView({
+      contentControl: this.content.element(),
+      contactControl: this.contact.element(),
+    });
     view.addEventListener('fieldpress', ({ detail }) => {
       this.activeField = detail.field;
       this.syncDom(true);
@@ -473,12 +532,12 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
   private syncDom(moveFocus: boolean): void {
     const { view, activeField } = this;
     if (view === undefined) return;
-    view.show({
+    view.state = {
       activeField,
       hoverable: this.isFocused && !this.done,
       emptyHinted: this.emptyHinted,
       contactError: this.contactError,
-    });
+    };
     syncControlFocus(
       [
         { element: this.content.element(), active: !this.done && activeField === 'content' },

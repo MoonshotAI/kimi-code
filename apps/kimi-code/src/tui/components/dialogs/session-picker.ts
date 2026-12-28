@@ -970,9 +970,26 @@ class SessionTabChip extends TextBlock {
       this.dispatchEvent(new TuiCustomEvent('tabactivate', { detail: { scope: this.#scope } }));
     });
 
-    this.#scope = options.scope;
-    this.#active = options.active ?? false;
-    this.#disabled = options.disabled ?? false;
+    this.scope = options.scope;
+    this.active = options.active ?? false;
+    this.disabled = options.disabled ?? false;
+  }
+
+  get scope(): SessionsScope | undefined {
+    return this.#scope;
+  }
+
+  set scope(value: SessionsScope | undefined) {
+    this.#scope = value;
+    this.#syncState();
+  }
+
+  get active(): boolean {
+    return this.#active;
+  }
+
+  set active(value: boolean) {
+    this.#active = value;
     this.#syncState();
   }
 
@@ -981,7 +998,6 @@ class SessionTabChip extends TextBlock {
   }
 
   set disabled(value: boolean) {
-    if (value === this.#disabled) return;
     this.#disabled = value;
     this.#syncState();
   }
@@ -1046,7 +1062,7 @@ export class SessionPickerHeadView extends Box {
       this.#gap,
       this.#searchRow,
     );
-    this.#shownAt = options.shownAt ?? Date.now();
+    this.shownAt = options.shownAt ?? Date.now();
   }
 
   override connectedCallback(): void {
@@ -1055,6 +1071,14 @@ export class SessionPickerHeadView extends Box {
 
   override disconnectedCallback(): void {
     this.dispatchEvent(new TuiCustomEvent('connectionchange', { detail: { connected: false } }));
+  }
+
+  get shownAt(): number {
+    return this.#shownAt;
+  }
+
+  set shownAt(value: number) {
+    this.#shownAt = value;
   }
 
   get title(): string {
@@ -1232,7 +1256,15 @@ export class SessionPickerBodyView extends Box {
     this.#message.style.textOverflow = 'ellipsis';
     this.#message.style.color = themeColor('textMuted');
     this.#press.watch(this);
-    this.#shownAt = options.shownAt ?? Date.now();
+    this.shownAt = options.shownAt ?? Date.now();
+  }
+
+  get shownAt(): number {
+    return this.#shownAt;
+  }
+
+  set shownAt(value: number) {
+    this.#shownAt = value;
   }
 
   get measuredWidth(): number {
@@ -1465,7 +1497,7 @@ export class SessionPickerBodyView extends Box {
     };
     this.#press.bind(box, {
       active: () => this.#interactive,
-      shownAt: this.#shownAt,
+      shownAt: () => this.#shownAt,
       select: () => {
         this.dispatchEvent(new TuiCustomEvent('cardselect', { detail: { index: card.index } }));
       },

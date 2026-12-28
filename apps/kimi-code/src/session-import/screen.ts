@@ -18,11 +18,10 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
-import { DialogTitleRow } from '#/tui/components/dialogs/choice-picker';
+import { DialogTitleRow, RuledScrollDialogView } from '#/tui/components/dialogs/choice-picker';
 import {
   choiceLine,
   ElementDialog,
-  PointerPressTracker,
   showChoice,
   showSpinner,
   showText,
@@ -126,30 +125,23 @@ const DEFAULT_IMPORT_STATE: ImportSessionsViewState = {
   spinning: false,
 };
 
-export class ImportSessionsScreenView extends Box {
+export class ImportSessionsScreenView extends RuledScrollDialogView {
   declare readonly [eventMap]: ImportSessionsScreenViewEventMap;
 
   readonly #titleRow = new DialogTitleRow();
   readonly #body = new Box();
-  readonly #press = new PointerPressTracker();
   readonly #ticker: SpinnerTicker;
   #state: ImportSessionsViewState = DEFAULT_IMPORT_STATE;
-  #builtPhase: Phase | undefined;
+  #builtKey: string | undefined;
   #shown: BusyElements | ChooseElements | undefined;
-  #focused = false;
-  #shownAt = 0;
 
   constructor(options: ImportSessionsScreenViewOptions = {}) {
-    super();
+    super({ focused: options.focused, shownAt: options.shownAt, fadeOnBlur: false });
 
-    this.style.borderTopStyle = 'solid';
-    this.style.borderBottomStyle = 'solid';
-    this.style.borderColor = themeColor('primary');
     this.style.flexShrink = 0;
 
     const spacer = new Box();
     spacer.style.height = 1;
-    this.#press.watch(this);
     this.append(this.#titleRow, spacer, this.#body);
 
     this.#ticker = new SpinnerTicker(() => {
@@ -159,13 +151,11 @@ export class ImportSessionsScreenView extends Box {
       this.dispatchEvent(new TuiCustomEvent('spinnertick', { detail: null }));
     });
 
-    this.#shownAt = options.shownAt ?? Date.now();
-    this.#focused = options.focused ?? false;
-    this.#state = options.state ?? DEFAULT_IMPORT_STATE;
+    this.state = options.state ?? DEFAULT_IMPORT_STATE;
   }
 
   override connectedCallback(): void {
-    if (this.#state.spinning) this.#ticker.start();
+    this.#ticker.sync(this.#state.spinning);
   }
 
   override disconnectedCallback(): void {
@@ -177,15 +167,12 @@ export class ImportSessionsScreenView extends Box {
   }
 
   set state(next: ImportSessionsViewState) {
-    const wasSpinning = this.#state.spinning;
     this.#state = next;
-    if (next.spinning !== wasSpinning) {
-      if (next.spinning && this.isConnected) this.#ticker.start();
-      else this.#ticker.stop();
-    }
+    this.#ticker.sync(next.spinning && this.isConnected);
     this.#titleRow.title = next.title;
-    if (this.#builtPhase !== next.phase) {
-      this.#builtPhase = next.phase;
+    const key = this.#phaseKey(next);
+    if (this.#builtKey !== key) {
+      this.#builtKey = key;
       this.#shown = this.#buildPhase(next);
     }
     const shown = this.#shown;
@@ -199,12 +186,12 @@ export class ImportSessionsScreenView extends Box {
     }
   }
 
-  get focused(): boolean {
-    return this.#focused;
-  }
-
-  set focused(value: boolean) {
-    this.#focused = value;
+  #phaseKey(next: ImportSessionsViewState): string {
+    if (next.phase === 'scanning' || next.phase === 'importing') return 'busy';
+    if (next.phase === 'choose') {
+      return JSON.stringify([next.phase, next.chooseIntro, next.choices, next.chooseFooter]);
+    }
+    return JSON.stringify([next.phase, next.resultRows]);
   }
 
   #buildPhase(next: ImportSessionsViewState): BusyElements | ChooseElements | undefined {
@@ -251,9 +238,9 @@ export class ImportSessionsScreenView extends Box {
           countBlock.style.color = themeColor('textMuted');
           row.append(countBlock);
         }
-        this.#press.bind(row, {
-          active: () => this.#focused && this.#state.phase === 'choose',
-          shownAt: this.#shownAt,
+        this.press.bind(row, {
+          active: () => this.focused && this.#state.phase === 'choose',
+          shownAt: () => this.shownAt,
           select: () => this.dispatchEvent(new TuiCustomEvent('choiceselect', { detail: { index } })),
           activate: () => this.dispatchEvent(new TuiCustomEvent('choiceactivate', { detail: { index } })),
         });

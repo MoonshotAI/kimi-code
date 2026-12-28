@@ -48,6 +48,8 @@ import { wrapWords } from '#/tui/utils/text-width';
 import {
   choiceLine,
   fadeUnlessFocused,
+  FocusedPressBox,
+  type FocusedPressBoxOptions,
   listView,
   ONE_ROW,
   PointerPressTracker,
@@ -521,49 +523,21 @@ export class DialogTitleRow extends Box {
   }
 }
 
-export interface RuledScrollDialogViewOptions {
-  focused?: boolean;
-  shownAt?: number;
-  fadeOnBlur?: boolean;
-}
+export type RuledScrollDialogViewOptions = FocusedPressBoxOptions;
 
-export class RuledScrollDialogView extends ScrollView {
-  protected readonly press = new PointerPressTracker();
-  #focused = false;
-  readonly #shownAt: number;
-  readonly #fadeOnBlur: boolean;
-
+export class RuledScrollDialogView extends FocusedPressBox {
   constructor(options: RuledScrollDialogViewOptions = {}) {
-    super();
+    super(options);
 
     this.style.borderTopStyle = 'solid';
     this.style.borderBottomStyle = 'solid';
     this.style.borderColor = themeColor('primary');
-
-    this.#shownAt = options.shownAt ?? Date.now();
-    this.#fadeOnBlur = options.fadeOnBlur ?? true;
-    this.#focused = options.focused ?? false;
-    this.press.watch(this);
-    if (this.#fadeOnBlur) fadeUnlessFocused(this, this.#focused);
   }
-
-  get focused(): boolean {
-    return this.#focused;
-  }
-
-  set focused(value: boolean) {
-    if (value === this.#focused) return;
-    this.#focused = value;
-    if (this.#fadeOnBlur) fadeUnlessFocused(this, value);
-    this.onFocusChange(value);
-  }
-
-  protected onFocusChange(_focused: boolean): void {}
 
   protected bindRow(element: Element, select: () => void, activate: () => void): void {
     this.press.bind(element, {
-      active: () => this.#focused,
-      shownAt: this.#shownAt,
+      active: () => this.focused,
+      shownAt: () => this.shownAt,
       select,
       activate,
     });
@@ -571,10 +545,42 @@ export class RuledScrollDialogView extends ScrollView {
 
   protected forwardFocusedWheel(handler: (deltaY: number) => void): void {
     this.addEventListener('wheel', (event: TuiWheelEvent) => {
-      if (!this.#focused) return;
+      if (event.defaultPrevented || !this.focused || event.deltaY === 0) return;
       event.preventDefault();
       handler(event.deltaY);
     });
+  }
+}
+
+export interface TitledRuledDialogViewOptions extends RuledScrollDialogViewOptions {
+  title?: string;
+  hint?: string;
+}
+
+export class TitledRuledDialogView extends RuledScrollDialogView {
+  protected readonly titleRow = new DialogTitleRow();
+  protected readonly hintRow = new KeyHints('textMuted', { paddingLeft: 1 });
+
+  constructor(options: TitledRuledDialogViewOptions = {}) {
+    super(options);
+    this.title = options.title ?? '';
+    this.hint = options.hint ?? '';
+  }
+
+  get title(): string {
+    return this.titleRow.title;
+  }
+
+  set title(value: string) {
+    this.titleRow.title = value;
+  }
+
+  get hint(): string {
+    return this.hintRow.text;
+  }
+
+  set hint(value: string) {
+    this.hintRow.text = value;
   }
 }
 
@@ -684,7 +690,7 @@ class ChoicePickerSection {
   #shownAt: number;
 
   constructor(
-    private readonly host: ChoicePickerView | ChoicePickerHeadView,
+    private readonly host: ChoicePickerHeadView,
     options: ChoicePickerViewOptions,
   ) {
     this.#searchable = options.searchable ?? false;
@@ -753,13 +759,69 @@ class ChoicePickerSection {
       this.#options.length !== next.items.length ||
       this.#options.some((row, offset) => row.option !== next.items[offset])
     ) {
-      this.#options = next.items.map((option) => this.#buildOptionRow(option));
-      this.#rows.replaceChildren(...this.#options.map((row) => row.element));
+      this.#rebuildOptions();
     }
     this.#options.forEach((row, offset) => {
       showSelected(row, next.pageStart + offset === next.selectedIndex);
     });
     revealRow(this.#options[next.selectedIndex - next.pageStart]?.element);
+  }
+
+  get title(): string {
+    return this.#titleRow.title;
+  }
+
+  set title(value: string) {
+    this.#titleRow.title = value;
+  }
+
+  get searchable(): boolean {
+    return this.#searchable;
+  }
+
+  set searchable(value: boolean) {
+    this.#searchable = value;
+    this.#titleRow.searchable = value;
+    this.#searchRow.query = value ? this.#state.query : '';
+  }
+
+  get notice(): ChoicePickerOptions['notice'] {
+    return this.#noticeData;
+  }
+
+  set notice(value: ChoicePickerOptions['notice']) {
+    this.#noticeData = value;
+    this.refreshNotice();
+  }
+
+  get noticeTone(): ChoicePickerOptions['noticeTone'] {
+    return this.#noticeTone;
+  }
+
+  set noticeTone(value: ChoicePickerOptions['noticeTone']) {
+    this.#noticeTone = value;
+    this.refreshNotice();
+  }
+
+  get currentValue(): string | undefined {
+    return this.#currentValue;
+  }
+
+  set currentValue(value: string | undefined) {
+    if (value === this.#currentValue) return;
+    this.#currentValue = value;
+    this.#rebuildOptions();
+    this.#options.forEach((row, offset) => {
+      showSelected(row, this.#state.pageStart + offset === this.#state.selectedIndex);
+    });
+  }
+
+  get shownAt(): number {
+    return this.#shownAt;
+  }
+
+  set shownAt(value: number) {
+    this.#shownAt = value;
   }
 
   get focused(): boolean {
@@ -773,6 +835,11 @@ class ChoicePickerSection {
   refreshNotice(): void {
     this.#shownHint = undefined;
     this.#notice.replaceChildren(...buildNoticeElements(this.#noticeData, this.#noticeTone));
+  }
+
+  #rebuildOptions(): void {
+    this.#options = this.#state.items.map((option) => this.#buildOptionRow(option));
+    this.#rows.replaceChildren(...this.#options.map((row) => row.element));
   }
 
   #buildOptionRow(option: ChoiceOption): OptionRow {
@@ -798,7 +865,7 @@ class ChoicePickerSection {
     const row: OptionRow = { element, option, pointer, label, description };
     this.#press.bind(element, {
       active: () => this.#focused,
-      shownAt: this.#shownAt,
+      shownAt: () => this.#shownAt,
       select: () => {
         const offset = this.#options.indexOf(row);
         if (offset < 0) return;
@@ -816,81 +883,121 @@ class ChoicePickerSection {
   }
 }
 
-export class ChoicePickerView extends ScrollView {
+export class ChoicePickerHeadView extends ScrollView {
   declare readonly [eventMap]: ChoicePickerViewEventMap;
 
-  readonly #section: ChoicePickerSection;
-  readonly #page = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
+  protected readonly section: ChoicePickerSection;
 
   constructor(options: ChoicePickerViewOptions = {}) {
     super();
+    this.section = new ChoicePickerSection(this, options);
+  }
+
+  get title(): string {
+    return this.section.title;
+  }
+
+  set title(value: string) {
+    this.section.title = value;
+  }
+
+  get searchable(): boolean {
+    return this.section.searchable;
+  }
+
+  set searchable(value: boolean) {
+    this.section.searchable = value;
+  }
+
+  get notice(): ChoicePickerOptions['notice'] {
+    return this.section.notice;
+  }
+
+  set notice(value: ChoicePickerOptions['notice']) {
+    this.section.notice = value;
+  }
+
+  get noticeTone(): ChoicePickerOptions['noticeTone'] {
+    return this.section.noticeTone;
+  }
+
+  set noticeTone(value: ChoicePickerOptions['noticeTone']) {
+    this.section.noticeTone = value;
+  }
+
+  get currentValue(): string | undefined {
+    return this.section.currentValue;
+  }
+
+  set currentValue(value: string | undefined) {
+    this.section.currentValue = value;
+  }
+
+  get shownAt(): number {
+    return this.section.shownAt;
+  }
+
+  set shownAt(value: number) {
+    this.section.shownAt = value;
+  }
+
+  get state(): ChoicePickerViewState {
+    return this.section.state;
+  }
+
+  set state(value: ChoicePickerViewState) {
+    this.section.state = value;
+  }
+
+  get focused(): boolean {
+    return this.section.focused;
+  }
+
+  set focused(value: boolean) {
+    this.section.focused = value;
+  }
+
+  refreshNotice(): void {
+    this.section.refreshNotice();
+  }
+}
+
+export class ChoicePickerView extends ChoicePickerHeadView {
+  readonly #page = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
+
+  constructor(options: ChoicePickerViewOptions = {}) {
+    super(options);
 
     this.style.borderTopStyle = 'solid';
     this.style.borderBottomStyle = 'solid';
     this.style.borderColor = themeColor('primary');
 
-    this.#section = new ChoicePickerSection(this, options);
     this.append(this.#page.element);
-    this.#syncPage(this.#section.state.pageText ?? '');
-    fadeUnlessFocused(this, this.#section.focused);
+    this.#syncPage(this.section.state.pageText ?? '');
+    fadeUnlessFocused(this, this.section.focused);
   }
 
-  get state(): ChoicePickerViewState {
-    return this.#section.state;
+  override get state(): ChoicePickerViewState {
+    return super.state;
   }
 
-  set state(value: ChoicePickerViewState) {
-    this.#section.state = value;
+  override set state(value: ChoicePickerViewState) {
+    super.state = value;
     this.#syncPage(value.pageText ?? '');
   }
 
-  get focused(): boolean {
-    return this.#section.focused;
+  override get focused(): boolean {
+    return super.focused;
   }
 
-  set focused(value: boolean) {
-    this.#section.focused = value;
+  override set focused(value: boolean) {
+    super.focused = value;
     fadeUnlessFocused(this, value);
-  }
-
-  refreshNotice(): void {
-    this.#section.refreshNotice();
   }
 
   #syncPage(text: string): void {
     this.#page.element.hidden = text === '';
     this.#page.text = text;
-  }
-}
-
-export class ChoicePickerHeadView extends Box {
-  declare readonly [eventMap]: ChoicePickerViewEventMap;
-
-  readonly #section: ChoicePickerSection;
-
-  constructor(options: ChoicePickerViewOptions = {}) {
-    super();
-    this.#section = new ChoicePickerSection(this, options);
-  }
-
-  get state(): ChoicePickerViewState {
-    return this.#section.state;
-  }
-
-  set state(value: ChoicePickerViewState) {
-    this.#section.state = value;
-  }
-
-  get focused(): boolean {
-    return this.#section.focused;
-  }
-
-  set focused(value: boolean) {
-    this.#section.focused = value;
-  }
-
-  refreshNotice(): void {
-    this.#section.refreshNotice();
   }
 }
 

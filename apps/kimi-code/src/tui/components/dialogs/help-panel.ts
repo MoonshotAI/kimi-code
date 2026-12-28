@@ -162,7 +162,7 @@ export class HelpPanelView extends ScrollView {
     this.#rebuildContent();
     this.scrolls = options.scrolls ?? false;
     this.contentHeight = options.contentHeight;
-    this.scrollTopOffset = options.scrollTop ?? 0;
+    this.scrollTop = options.scrollTop ?? 0;
     this.scrollNoteText = options.scrollNoteText ?? '';
   }
 
@@ -201,11 +201,11 @@ export class HelpPanelView extends ScrollView {
     this.#content.style.height = value;
   }
 
-  get scrollTopOffset(): number {
+  override get scrollTop(): number {
     return this.#content.scrollTop;
   }
 
-  set scrollTopOffset(value: number) {
+  override set scrollTop(value: number) {
     this.#content.scrollTop = value;
   }
 
@@ -434,7 +434,7 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     this.scrollTop = scrolls ? Math.max(0, Math.min(this.scrollTop, rows - viewRows)) : 0;
     root.scrolls = scrolls;
     root.contentHeight = scrolls ? Math.min(rows, this.maxVisible()) : undefined;
-    root.scrollTopOffset = this.scrollTop;
+    root.scrollTop = this.scrollTop;
     root.scrollNoteText = scrolls
       ? t({
           en: `showing ${String(this.scrollTop + 1)}-${String(this.scrollTop + viewRows)} of ${String(rows)}`,

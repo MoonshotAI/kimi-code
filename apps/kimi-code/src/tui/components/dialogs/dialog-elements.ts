@@ -131,7 +131,7 @@ export interface SelectableItemBinding {
   readonly active?: () => boolean;
   readonly clickActive?: () => boolean;
   readonly selectOnHover?: () => boolean;
-  readonly shownAt: number;
+  readonly shownAt: number | (() => number);
   readonly select: () => void;
   readonly activate: (event: TuiPointerEvent) => void;
 }
@@ -277,7 +277,8 @@ export class PointerPressTracker {
       options.clickActive !== undefined ? options.clickActive() : (options.active?.() ?? true);
     if (!canClick) return;
     event.preventDefault();
-    if (isSettlingClick(options.shownAt)) return;
+    const shownAt = typeof options.shownAt === 'function' ? options.shownAt() : options.shownAt;
+    if (isSettlingClick(shownAt)) return;
     options.select();
     options.activate(event);
   }
@@ -287,7 +288,7 @@ export class PointerPressTracker {
     list: SearchableList<TItem>,
     options: {
       readonly active: () => boolean;
-      readonly shownAt: number;
+      readonly shownAt: number | (() => number);
       readonly index: () => number;
       readonly onChange: () => void;
       readonly activate: (item: TItem) => void;
@@ -311,6 +312,67 @@ export class PointerPressTracker {
         }
       },
     });
+  }
+}
+
+export interface FocusedPressBoxOptions {
+  focused?: boolean;
+  shownAt?: number;
+  fadeOnBlur?: boolean;
+}
+
+export class FocusedPressBox extends ScrollView {
+  protected readonly press = new PointerPressTracker();
+  #focused = false;
+  #shownAt = 0;
+  #fadeOnBlur = true;
+
+  constructor(options: FocusedPressBoxOptions = {}) {
+    super();
+    this.press.watch(this);
+    this.#shownAt = options.shownAt ?? Date.now();
+    this.#fadeOnBlur = options.fadeOnBlur ?? true;
+    this.#focused = options.focused ?? false;
+    this.#syncFade();
+  }
+
+  get shownAt(): number {
+    return this.#shownAt;
+  }
+
+  set shownAt(value: number) {
+    this.#shownAt = value;
+  }
+
+  get fadeOnBlur(): boolean {
+    return this.#fadeOnBlur;
+  }
+
+  set fadeOnBlur(value: boolean) {
+    this.#fadeOnBlur = value;
+    this.#syncFade();
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    if (value === this.#focused) return;
+    this.#focused = value;
+    this.#syncFade();
+    this.onFocusChange(value);
+  }
+
+  clearWheelSync(): void {
+    this.press.clearWheelSync();
+  }
+
+  protected onFocusChange(_focused: boolean): void {}
+
+  #syncFade(): void {
+    if (this.#fadeOnBlur) fadeUnlessFocused(this, this.#focused);
+    else this.style.opacity = undefined;
   }
 }
 

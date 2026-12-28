@@ -401,4 +401,8 @@ describe('TrustPromptComponent on the new host', () => {
       screen.state.ui.stop();
     }
   });
+
+  it('ignores settling clicks on options before the click guard window elapses', async () => {
+    expect(await expectSameAsLines(MIXED, [click('Trust and continue')])).toEqual([]);
+  });
 });

@@ -47,7 +47,7 @@ import { renderTabStrip } from '#/tui/utils/tab-strip';
 import { wrapWords } from '#/tui/utils/text-width';
 import { computeUpdateStatus, pluginMarketplaceCliDescription, type PluginMarketplaceEntry } from '#/utils/plugin-marketplace';
 
-import { ChoicePickerComponent, DialogTitleRow, RuledScrollDialogView } from './choice-picker';
+import { ChoicePickerComponent, DialogTitleRow, TitledRuledDialogView } from './choice-picker';
 import {
   choiceLine,
   ElementDialog,
@@ -146,11 +146,9 @@ export interface PluginMcpSelectorViewEventMap extends ElementEventMap {
   itemactivate: TuiCustomEvent<{ readonly index: number }>;
 }
 
-export class PluginMcpSelectorView extends RuledScrollDialogView {
+export class PluginMcpSelectorView extends TitledRuledDialogView {
   declare readonly [eventMap]: PluginMcpSelectorViewEventMap;
 
-  readonly #titleRow = new DialogTitleRow();
-  readonly #hint = new KeyHints('textMuted', { paddingLeft: 1 });
   readonly #list = listView();
   #rows: McpItemRow[] = [];
   #serversLabel = '';
@@ -158,20 +156,34 @@ export class PluginMcpSelectorView extends RuledScrollDialogView {
   #selectedIndex = 0;
 
   constructor(options: PluginMcpSelectorViewOptions = {}) {
-    super({ focused: options.focused, shownAt: options.shownAt, fadeOnBlur: false });
+    super({
+      title: options.title,
+      hint: options.hint,
+      focused: options.focused,
+      shownAt: options.shownAt,
+      fadeOnBlur: false,
+    });
 
     const topSpacer = new Box();
     topSpacer.style.height = 1;
     const bottomSpacer = new Box();
     bottomSpacer.style.height = 1;
 
-    this.append(this.#titleRow, this.#hint.element, topSpacer, this.#list, bottomSpacer);
+    this.append(this.titleRow, this.hintRow.element, topSpacer, this.#list, bottomSpacer);
 
-    this.#titleRow.title = options.title ?? '';
-    this.#hint.text = options.hint ?? '';
     this.#serversLabel = options.serversLabel ?? '';
     this.#items = options.items ?? [];
     this.#selectedIndex = options.selectedIndex ?? 0;
+    this.#rebuildList();
+  }
+
+  get serversLabel(): string {
+    return this.#serversLabel;
+  }
+
+  set serversLabel(value: string) {
+    if (value === this.#serversLabel) return;
+    this.#serversLabel = value;
     this.#rebuildList();
   }
 

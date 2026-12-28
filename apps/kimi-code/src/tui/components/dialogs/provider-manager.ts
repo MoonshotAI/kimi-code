@@ -197,7 +197,7 @@ export class ProviderManagerView extends ScrollView {
     { paddingLeft: 1 },
   );
   readonly #press = new PointerPressTracker();
-  #shown: RowElements[] = [];
+  #shown: RowElements[] | undefined;
   #state: ProviderManagerViewState = EMPTY_PROVIDER_STATE;
   #focused = false;
   #shownAt = 0;
@@ -230,9 +230,17 @@ export class ProviderManagerView extends ScrollView {
       this.#pageNote.element,
     );
 
-    this.#shownAt = options.shownAt ?? Date.now();
-    this.#focused = options.focused ?? false;
+    this.shownAt = options.shownAt ?? Date.now();
+    this.focused = options.focused ?? false;
     this.state = options.state ?? EMPTY_PROVIDER_STATE;
+  }
+
+  get shownAt(): number {
+    return this.#shownAt;
+  }
+
+  set shownAt(value: number) {
+    this.#shownAt = value;
   }
 
   get state(): ProviderManagerViewState {
@@ -243,6 +251,7 @@ export class ProviderManagerView extends ScrollView {
     this.#state = next;
     const shown = next.rows;
     if (
+      this.#shown === undefined ||
       this.#shown.length !== shown.length ||
       this.#shown.some((row, offset) => row.row !== shown[offset])
     ) {
@@ -250,7 +259,7 @@ export class ProviderManagerView extends ScrollView {
         const created = rowElements(item);
         this.#press.bind(created.element, {
           active: () => this.#focused && this.#state.confirmText === undefined,
-          shownAt: this.#shownAt,
+          shownAt: () => this.#shownAt,
           select: () => this.dispatchEvent(new TuiCustomEvent('itemselect', { detail: { index: created.index } })),
           activate: () => this.dispatchEvent(new TuiCustomEvent('itemactivate', { detail: { index: created.index } })),
         });

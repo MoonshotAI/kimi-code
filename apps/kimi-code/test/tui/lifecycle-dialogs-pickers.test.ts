@@ -10,10 +10,7 @@ import { ImportSessionsScreenComponent } from '#/session-import/screen';
 import { CompactionComponent } from '#/tui/components/dialogs/compaction';
 import { SessionPickerComponent } from '#/tui/components/dialogs/session-picker';
 import { StartPermissionPromptComponent } from '#/tui/components/dialogs/start-permission-prompt';
-import {
-  TranscriptPreview,
-  TranscriptPreviewView,
-} from '#/tui/components/dialogs/transcript-preview';
+import { TranscriptPreview } from '#/tui/components/dialogs/transcript-preview';
 import { currentTheme } from '#/tui/theme';
 import { documentTheme } from '#/tui/theme/dom-color';
 
@@ -153,17 +150,6 @@ describe('dialogs, pickers and screens mount and unmount', () => {
         ),
     },
     { name: 'GoalStartPermissionPromptComponent', create: () => elementOf(goalStart()) },
-    {
-      name: 'TranscriptPreviewView',
-      create: () => {
-        const preview = new TranscriptPreview(
-          new Map([['compact', { toolCallDensity: 'compact', thinking: 'grouped' }]]),
-        );
-        const view = new TranscriptPreviewView({ lines: preview.render('compact', 80) });
-        preview.dispose();
-        return view;
-      },
-    },
     {
       name: 'TranscriptPreview elements',
       create: () => {

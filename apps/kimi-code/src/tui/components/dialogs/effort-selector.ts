@@ -28,14 +28,8 @@ import {
 
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
-import { DialogTitleRow } from './choice-picker';
-import {
-  ElementDialog,
-  fadeUnlessFocused,
-  PointerPressTracker,
-  showText,
-} from './dialog-elements';
-import { KeyHints } from './key-hints';
+import { TitledRuledDialogView } from './choice-picker';
+import { ElementDialog, showText } from './dialog-elements';
 import { effortLabel } from './model-selector';
 
 export interface EffortSelectorOptions {
@@ -72,30 +66,27 @@ export interface EffortSelectorViewEventMap extends ElementEventMap {
   effortactivate: TuiCustomEvent<{ readonly index: number; readonly altKey: boolean }>;
 }
 
-export class EffortSelectorView extends Box {
+export class EffortSelectorView extends TitledRuledDialogView {
   declare readonly [eventMap]: EffortSelectorViewEventMap;
 
-  readonly #titleRow = new DialogTitleRow();
-  readonly #hint = new KeyHints('textMuted', { paddingLeft: 1 });
   readonly #warningBox = new Box();
   readonly #segmentsRow = new Box();
   readonly #description = new TextBlock('');
   readonly #descriptionRow = new Box();
-  readonly #press = new PointerPressTracker();
   #segments: Segment[] = [];
   #efforts: readonly ThinkingEffort[] = [];
   #activeIndex = 0;
   #warning: string | undefined;
   #hasDescriptions = false;
-  #focused = false;
-  #shownAt = 0;
 
   constructor(options: EffortSelectorViewOptions = {}) {
-    super();
+    super({
+      title: options.title,
+      hint: options.hint,
+      focused: options.focused,
+      shownAt: options.shownAt,
+    });
 
-    this.style.borderTopStyle = 'solid';
-    this.style.borderBottomStyle = 'solid';
-    this.style.borderColor = themeColor('primary');
     this.style.flexShrink = 0;
 
     this.#segmentsRow.style.flexDirection = 'row';
@@ -114,28 +105,27 @@ export class EffortSelectorView extends Box {
     const bottomSpacer = new Box();
     bottomSpacer.style.height = 1;
 
-    this.#press.watch(this);
     this.#segmentsRow.addEventListener('pointermove', (event) => {
-      if (event.buttons !== 0 || !this.#focused) return;
+      if (event.buttons !== 0 || !this.focused) return;
       const index = segmentAt(this.#segments, event);
       if (index !== undefined && this.#activeIndex !== index) {
         this.dispatchEvent(new TuiCustomEvent('effortchange', { detail: { index } }));
       }
     });
     this.#segmentsRow.addEventListener('click', (event) => {
-      if (!this.#focused || !this.#press.isPlainClick(event)) return;
-      const index = segmentAt(this.#segments, { x: this.#press.pressedX() ?? event.x, y: event.y });
+      if (!this.focused || !this.press.isPlainClick(event)) return;
+      const index = segmentAt(this.#segments, { x: this.press.pressedX() ?? event.x, y: event.y });
       if (index === undefined) return;
       event.preventDefault();
-      if (isSettlingClick(this.#shownAt)) return;
+      if (isSettlingClick(this.shownAt)) return;
       this.dispatchEvent(
         new TuiCustomEvent('effortactivate', { detail: { index, altKey: event.altKey } }),
       );
     });
 
     this.append(
-      this.#titleRow,
-      this.#hint.element,
+      this.titleRow,
+      this.hintRow.element,
       this.#warningBox,
       topSpacer,
       this.#segmentsRow,
@@ -143,15 +133,11 @@ export class EffortSelectorView extends Box {
       bottomSpacer,
     );
 
-    this.#shownAt = options.shownAt ?? Date.now();
-    this.#titleRow.title = options.title ?? '';
-    this.#hint.text = options.hint ?? '';
     this.warning = options.warning;
     this.hasDescriptions = options.hasDescriptions ?? false;
     this.description = options.description ?? '';
     this.efforts = options.efforts ?? [];
     this.activeIndex = options.activeIndex ?? 0;
-    this.focused = options.focused ?? false;
   }
 
   get warning(): string | undefined {
@@ -228,15 +214,6 @@ export class EffortSelectorView extends Box {
 
   set description(value: string) {
     showText(this.#description, value);
-  }
-
-  get focused(): boolean {
-    return this.#focused;
-  }
-
-  set focused(value: boolean) {
-    this.#focused = value;
-    fadeUnlessFocused(this, value);
   }
 
   #syncSegments(): void {

@@ -390,8 +390,9 @@ class ModelRow extends Box {
   readonly #label = new Box();
   readonly #current = new TextBlock();
   readonly #provider = new TextBlock();
+  #entry: ListEntry = { kind: 'less' };
 
-  constructor(readonly entry: ListEntry) {
+  constructor(options: { entry?: ListEntry } = {}) {
     super();
 
     this.style.flexDirection = 'row';
@@ -400,12 +401,6 @@ class ModelRow extends Box {
     this.style.flexShrink = 0;
 
     this.#marker.style.color = themeColor('primary');
-    this.#name.textContent =
-      entry.kind === 'model'
-        ? entry.item.name
-        : entry.kind === 'more'
-          ? moreModelsLabel(entry.count)
-          : lessModelsLabel();
     const nameLine = new TextBlock();
     nameLine.style.textWrap = 'nowrap';
     nameLine.style.textOverflow = 'ellipsis';
@@ -426,16 +421,31 @@ class ModelRow extends Box {
     this.#provider.style.textOverflow = 'ellipsis';
     this.#provider.style.flexShrink = 1;
     this.#provider.style.minWidth = 0;
-    if (entry.kind === 'model') this.#provider.textContent = `  ${entry.item.providerLabel}`;
 
     const gutter = new Box();
     gutter.style.width = 2;
     gutter.style.flexShrink = 0;
     this.append(this.#label, this.#provider, gutter);
+    this.entry = options.entry ?? { kind: 'less' };
+  }
+
+  get entry(): ListEntry {
+    return this.#entry;
+  }
+
+  set entry(value: ListEntry) {
+    this.#entry = value;
+    this.#name.textContent =
+      value.kind === 'model'
+        ? value.item.name
+        : value.kind === 'more'
+          ? moreModelsLabel(value.count)
+          : lessModelsLabel();
+    this.#provider.textContent = value.kind === 'model' ? `  ${value.item.providerLabel}` : '';
   }
 
   show(selected: boolean, { currentAlias, showProvider }: ListContext): void {
-    const { entry } = this;
+    const entry = this.#entry;
     const current = entry.kind === 'model' && entry.item.alias === currentAlias;
 
     this.style.backgroundColor = selected ? SELECT_ROW_BG : undefined;
@@ -505,9 +515,9 @@ class ModelList extends ScrollView {
 
   showEntries(entries: readonly ListEntry[], context: ListContext): void {
     this.#rows = entries.map((entry, index) => {
-      const row = new ModelRow(entry);
+      const row = new ModelRow({ entry });
       row.addEventListener('click', (event) => {
-        this.#request('rowselect', index);
+        this.dispatchEvent(new TuiCustomEvent('rowselect', { detail: { index } }));
         if (event.detail >= 2) {
           this.dispatchEvent(
             new TuiCustomEvent('rowcommit', { detail: { index, altKey: event.altKey } }),
@@ -545,11 +555,9 @@ class ModelList extends ScrollView {
     if (clientHeight <= 0 || last < 0) return;
     const first = Math.min(last, scrollTop);
     const shown = Math.max(first, Math.min(this.#selectedIndex, Math.min(last, scrollTop + clientHeight - 1)));
-    if (shown !== this.#selectedIndex) this.#request('rowselect', shown);
-  }
-
-  #request(type: 'rowselect', index: number): void {
-    this.dispatchEvent(new TuiCustomEvent(type, { detail: { index } }));
+    if (shown !== this.#selectedIndex) {
+      this.dispatchEvent(new TuiCustomEvent('rowselect', { detail: { index: shown } }));
+    }
   }
 }
 

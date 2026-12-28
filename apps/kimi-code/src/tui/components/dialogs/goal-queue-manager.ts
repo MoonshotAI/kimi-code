@@ -83,21 +83,30 @@ const MOVING_STATE: LocalizedText = { en: '  selected', zh: '  已选中' };
 
 class GoalRow extends Box {
   readonly #pointer = pointerSpan();
+  readonly #number = new Span();
+  readonly #objective = new Span();
   readonly #text = new Span();
   readonly #state = new TextBlock(t(MOVING_STATE));
+  #goal: UpcomingGoal | undefined;
+  #index = 0;
+  #selected = false;
+  #moving = false;
 
   constructor(
-    readonly goal: UpcomingGoal,
-    index: number,
+    options: {
+      goal?: UpcomingGoal;
+      index?: number;
+      selected?: boolean;
+      moving?: boolean;
+    } = {},
   ) {
     super();
 
     this.style.flexDirection = 'row';
     this.style.paddingRight = 1;
-    const number = new Span(`${String(index + 1)}. `);
-    number.style.userSelect = 'none';
-    number.style.pointerEvents = 'none';
-    this.#text.append(number, formatListObjective(goal.objective));
+    this.#number.style.userSelect = 'none';
+    this.#number.style.pointerEvents = 'none';
+    this.#text.append(this.#number, this.#objective);
     const label = new TextBlock();
     label.style.textWrap = 'nowrap';
     label.style.textOverflow = 'ellipsis';
@@ -108,11 +117,47 @@ class GoalRow extends Box {
     this.#state.style.flexShrink = 0;
     this.#state.style.userSelect = 'none';
     this.append(label, this.#state);
+
+    this.goal = options.goal;
+    this.index = options.index ?? 0;
+    this.selected = options.selected ?? false;
+    this.moving = options.moving ?? false;
   }
 
-  show(selected: boolean, moving: boolean): void {
-    showChoice(this.#pointer, this.#text, selected);
-    this.#state.hidden = !moving;
+  get goal(): UpcomingGoal | undefined {
+    return this.#goal;
+  }
+
+  set goal(value: UpcomingGoal | undefined) {
+    this.#goal = value;
+    this.#objective.textContent = formatListObjective(value?.objective ?? '');
+  }
+
+  get index(): number {
+    return this.#index;
+  }
+
+  set index(value: number) {
+    this.#index = value;
+    this.#number.textContent = `${String(value + 1)}. `;
+  }
+
+  get selected(): boolean {
+    return this.#selected;
+  }
+
+  set selected(value: boolean) {
+    this.#selected = value;
+    showChoice(this.#pointer, this.#text, value);
+  }
+
+  get moving(): boolean {
+    return this.#moving;
+  }
+
+  set moving(value: boolean) {
+    this.#moving = value;
+    this.#state.hidden = !value;
   }
 }
 
@@ -334,14 +379,15 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
       root.rows = shown.map((goal, offset) => this.createRow(goal, start + offset));
     }
     root.rows?.forEach((row, offset) => {
-      row.show(start + offset === view.selectedIndex, row.goal.id === this.movingGoalId);
+      row.selected = start + offset === view.selectedIndex;
+      row.moving = row.goal !== undefined && row.goal.id === this.movingGoalId;
     });
     revealRow(root.rows?.[view.selectedIndex - start]);
     root.showGoalsBelow(this.goals.length === 0 ? 0 : view.items.length - end);
   }
 
   private createRow(goal: UpcomingGoal, index: number): GoalRow {
-    const row = new GoalRow(goal, index);
+    const row = new GoalRow({ goal, index });
     this.press.bind(row, {
       active: () => this.focused && !this.busy,
       selectOnHover: () => this.movingGoalId === undefined,

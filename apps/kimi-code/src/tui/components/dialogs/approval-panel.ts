@@ -45,7 +45,6 @@ import { HintRow, KeyHints } from './key-hints';
 import {
   bindPanelKeys,
   DockInputSection,
-  focusOnPress,
   handleDockKey,
   HOVER_BG,
   laidOutWidth,
@@ -519,50 +518,137 @@ interface ApprovalChoiceState {
   readonly hoverable: boolean;
 }
 
+const DEFAULT_APPROVAL_CHOICE_STATE: ApprovalChoiceState = {
+  selected: false,
+  typing: false,
+  described: false,
+  hoverable: false,
+};
+
+interface ApprovalChoiceRowOptions {
+  choice?: ApprovalPanelChoice;
+  index?: number;
+  feedbackControl?: DomInput;
+  state?: ApprovalChoiceState;
+}
+
 class ApprovalChoiceRow extends Box {
-  readonly normalRow = new Box();
+  readonly #normalRow = new Box();
   readonly #line = new TextBlock();
   readonly #pointer = new Span();
-  readonly #label: Span;
+  readonly #label = new Span();
   readonly #description = new Box();
+  readonly #descriptionLine = wrappedLine('', 'textDim');
   readonly #feedbackRow = new Box();
+  readonly #typedLabel = cutLine('', 'accent');
+  #choice: ApprovalPanelChoice | undefined;
+  #index = 0;
+  #feedbackControl: DomInput | undefined;
+  #state: ApprovalChoiceState = DEFAULT_APPROVAL_CHOICE_STATE;
 
-  constructor(
-    readonly choice: ApprovalPanelChoice,
-    index: number,
-    private readonly feedback: DomInput,
-  ) {
+  constructor(options: ApprovalChoiceRowOptions = {}) {
     super();
 
-    this.normalRow.style.paddingLeft = 2;
+    this.#normalRow.style.paddingLeft = 2;
     this.#line.style.textWrap = 'nowrap';
     this.#line.style.textOverflow = 'ellipsis';
     this.#description.style.paddingLeft = 7;
     this.#feedbackRow.style.paddingLeft = 2;
-    const text = `${String(index + 1)}. ${choice.label}`;
-    this.#label = new Span(text);
     this.#pointer.style.color = themeColor('accent');
     this.#pointer.style.bold = true;
     this.#line.append(this.#pointer, this.#label);
-    this.normalRow.append(this.#line);
+    this.#normalRow.append(this.#line);
 
-    this.#description.append(wrappedLine(choice.description ?? '', 'textDim'));
+    this.#description.append(this.#descriptionLine);
 
-    const typedLabel = cutLine(`▶ ${text}`, 'accent');
-    typedLabel.style.bold = true;
-    typedLabel.style.flexShrink = 0;
+    this.#typedLabel.style.bold = true;
+    this.#typedLabel.style.flexShrink = 0;
     this.#feedbackRow.style.flexDirection = 'row';
-    this.#feedbackRow.append(typedLabel);
-    focusOnPress(this.#feedbackRow, feedback);
-    this.append(this.normalRow, this.#description, this.#feedbackRow);
+    this.#feedbackRow.append(this.#typedLabel);
+    this.#feedbackRow.addEventListener('pointerdown', (event) => {
+      if (
+        event.button === 'left' &&
+        this.#feedbackControl !== undefined &&
+        event.target !== this.#feedbackControl
+      ) {
+        this.#feedbackControl.focus();
+      }
+    });
+    this.append(this.#normalRow, this.#description, this.#feedbackRow);
+
+    this.#choice = options.choice;
+    this.#index = options.index ?? 0;
+    this.#feedbackControl = options.feedbackControl;
+    this.#syncChoiceText();
+    this.state = options.state ?? DEFAULT_APPROVAL_CHOICE_STATE;
   }
 
-  show({ selected, typing, described, hoverable }: ApprovalChoiceState): void {
-    this.normalRow.hidden = typing;
+  get normalRow(): Box {
+    return this.#normalRow;
+  }
+
+  get choice(): ApprovalPanelChoice | undefined {
+    return this.#choice;
+  }
+
+  set choice(value: ApprovalPanelChoice | undefined) {
+    this.#choice = value;
+    this.#syncChoiceText();
+    this.#syncState();
+  }
+
+  get index(): number {
+    return this.#index;
+  }
+
+  set index(value: number) {
+    this.#index = value;
+    this.#syncChoiceText();
+  }
+
+  get feedbackControl(): DomInput | undefined {
+    return this.#feedbackControl;
+  }
+
+  set feedbackControl(value: DomInput | undefined) {
+    if (this.#feedbackControl !== undefined && this.#feedbackControl !== value) {
+      if (this.#feedbackControl.parentElement === this.#feedbackRow) {
+        this.#feedbackControl.remove();
+      }
+    }
+    this.#feedbackControl = value;
+    this.#syncState();
+  }
+
+  get state(): ApprovalChoiceState {
+    return this.#state;
+  }
+
+  set state(value: ApprovalChoiceState) {
+    this.#state = value;
+    this.#syncState();
+  }
+
+  #syncChoiceText(): void {
+    const text = `${String(this.#index + 1)}. ${this.#choice?.label ?? ''}`;
+    showText(this.#label, text);
+    showText(this.#typedLabel, `▶ ${text}`);
+    showText(this.#descriptionLine, this.#choice?.description ?? '');
+  }
+
+  #syncState(): void {
+    const { selected, typing, described, hoverable } = this.#state;
+    this.#normalRow.hidden = typing;
     this.#feedbackRow.hidden = !typing;
-    this.#description.hidden = !described || typing || !hasText(this.choice.description);
+    this.#description.hidden = !described || typing || !hasText(this.#choice?.description);
     if (typing) {
-      if (this.feedback.parentElement !== this.#feedbackRow) this.#feedbackRow.append(this.feedback);
+      this.#line.style['&:hover'] = undefined;
+      if (
+        this.#feedbackControl !== undefined &&
+        this.#feedbackControl.parentElement !== this.#feedbackRow
+      ) {
+        this.#feedbackRow.append(this.#feedbackControl);
+      }
       return;
     }
     showText(this.#pointer, selected ? '▶ ' : '  ');
@@ -693,7 +779,11 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
     foot.style.borderBottomStyle = 'solid';
     this.press.watch(foot);
     const rows = this.request.data.choices.map((choice, index) => {
-      const row = new ApprovalChoiceRow(choice, index, this.feedback.element());
+      const row = new ApprovalChoiceRow({
+        choice,
+        index,
+        feedbackControl: this.feedback.element(),
+      });
       this.bindChoicePointer(row.normalRow, index);
       return row;
     });
@@ -838,12 +928,12 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
     const hoverable = this.hoveredChoice() !== undefined;
     for (const [index, row] of dom.rows.entries()) {
       const selected = index === this.selectedIndex;
-      row.show({
+      row.state = {
         selected,
         typing: selected && this.feedbackMode,
         described: this.layout === undefined,
         hoverable,
-      });
+      };
     }
   }
 

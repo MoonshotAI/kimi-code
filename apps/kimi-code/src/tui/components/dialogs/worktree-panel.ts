@@ -43,8 +43,8 @@ import {
   choiceLine,
   DECORATION,
   fadeUnlessFocused,
+  FocusedPressBox,
   ONE_ROW,
-  PointerPressTracker,
   showChoice,
   showText,
 } from './dialog-elements';
@@ -210,24 +210,19 @@ export interface WorktreeBodyViewEventMap extends ElementEventMap {
   createactivate: TuiCustomEvent<null>;
 }
 
-export class WorktreeBodyView extends Box {
+export class WorktreeBodyView extends FocusedPressBox {
   declare readonly [eventMap]: WorktreeBodyViewEventMap;
 
   readonly #emptyNodes: readonly Box[];
   readonly #emptyHeading = new TextBlock('');
   readonly #createCta = new Span('');
   readonly #rows: BodyRowElements[] = [];
-  readonly #press = new PointerPressTracker();
   #mode: 'none' | 'empty' | 'rows' = 'none';
   #shownCount = 0;
-  #focused = false;
-  #shownAt = 0;
   #measuredWidth = 0;
 
   constructor(options: { shownAt?: number } = {}) {
-    super();
-
-    this.#press.watch(this);
+    super(options);
 
     this.#emptyHeading.style.textWrap = 'nowrap';
     this.#emptyHeading.style.textOverflow = 'ellipsis';
@@ -249,11 +244,10 @@ export class WorktreeBodyView extends Box {
     createRow.style.textOverflow = 'ellipsis';
     createRow.append(pointerSpan, this.#createCta, fromHead);
 
-    this.#shownAt = options.shownAt ?? Date.now();
-    this.#press.bind(createRow, {
-      active: () => this.#focused,
+    this.press.bind(createRow, {
+      active: () => this.focused,
       selectOnHover: () => false,
-      shownAt: this.#shownAt,
+      shownAt: () => this.shownAt,
       select: () => {},
       activate: () => {
         this.dispatchEvent(new TuiCustomEvent('createactivate', { detail: null }));
@@ -266,25 +260,12 @@ export class WorktreeBodyView extends Box {
     this.#emptyNodes = [emptyHeadingRow, emptySpacer, createBox];
   }
 
-  get focused(): boolean {
-    return this.#focused;
-  }
-
-  set focused(value: boolean) {
-    this.#focused = value;
-    fadeUnlessFocused(this, value);
-  }
-
   get measuredWidth(): number {
     return this.#measuredWidth;
   }
 
   set measuredWidth(value: number) {
     this.#measuredWidth = value;
-  }
-
-  clearWheelSync(): void {
-    this.#press.clearWheelSync();
   }
 
   rowElementForIndex(selected: number): Element | undefined {
@@ -381,9 +362,9 @@ export class WorktreeBodyView extends Box {
       currentSpan,
       index: 0,
     };
-    this.#press.bind(element, {
-      active: () => this.#focused,
-      shownAt: this.#shownAt,
+    this.press.bind(element, {
+      active: () => this.focused,
+      shownAt: () => this.shownAt,
       select: () => {
         this.dispatchEvent(new TuiCustomEvent('itemselect', { detail: { index: item.index } }));
       },

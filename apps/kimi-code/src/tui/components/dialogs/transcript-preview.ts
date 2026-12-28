@@ -116,28 +116,6 @@ function cloneWithStyle(source: Span | string, text: string, unselectable?: Span
   return copy;
 }
 
-export interface TranscriptPreviewViewOptions {
-  lines?: readonly string[];
-}
-
-export class TranscriptPreviewView extends Box {
-  #lines: readonly string[] = [];
-
-  constructor(options: TranscriptPreviewViewOptions = {}) {
-    super();
-    this.lines = options.lines ?? [];
-  }
-
-  get lines(): readonly string[] {
-    return this.#lines;
-  }
-
-  set lines(value: readonly string[]) {
-    this.#lines = value;
-    this.replaceChildren(...value.map(cleanAnsiPreviewElement));
-  }
-}
-
 class SampleTranscript {
   private readonly children = sampleTranscript();
   private readonly container = new TranscriptContainer(1, 1, {
