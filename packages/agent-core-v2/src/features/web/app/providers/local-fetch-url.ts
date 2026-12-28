@@ -153,12 +153,11 @@ export class LocalFetchURLProvider implements UrlFetcher {
       const chunks: Uint8Array[] = [];
       let total = 0;
       try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value !== undefined && value.byteLength > 0) {
-            chunks.push(value);
-            total += value.byteLength;
+        let result = await reader.read();
+        while (!result.done) {
+          const chunkBytes = result.value;
+          if (chunkBytes.byteLength > 0) {
+            total += chunkBytes.byteLength;
             if (total > this.maxBytes) {
               await reader.cancel().catch(() => {});
               throw new Error2(
@@ -167,7 +166,9 @@ export class LocalFetchURLProvider implements UrlFetcher {
                 { details: { bytes: total, maxBytes: this.maxBytes } },
               );
             }
+            chunks.push(chunkBytes);
           }
+          result = await reader.read();
         }
       } finally {
         reader.releaseLock();
