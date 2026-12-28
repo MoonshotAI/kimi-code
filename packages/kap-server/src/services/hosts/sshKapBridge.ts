@@ -49,11 +49,8 @@ const DEFAULT_REMOTE_BIN = '~/.kimi-code/bin/kimi';
 const DISCOVERY_BIN_TAG = '__KAP_CAND__';
 const DISCOVERY_CODE_TAG = '__KAP_END__';
 const REMOTE_BIN_DISCOVERY = [
-  'seen=" "',
   'for p in "$HOME/.kimi-code/bin/kimi" "$(command -v kimi 2>/dev/null)" "$HOME/.local/bin/kimi" /usr/local/bin/kimi /opt/homebrew/bin/kimi "$HOME/.local/share/pnpm/kimi" "$HOME/Library/pnpm/kimi" "$HOME/.bun/bin/kimi"; do',
   '  [ -n "$p" ] && [ -f "$p" ] && [ -x "$p" ] || continue',
-  '  case "$seen" in *" $p "*) continue ;; esac',
-  '  seen="$seen$p "',
   `  printf '${DISCOVERY_BIN_TAG}%s\\n' "$p"`,
   '  "$p" server ensure-daemon --probe 2>&1',
   '  c=$?',
@@ -197,10 +194,12 @@ interface ProbedBin {
 
 function parseProbedBins(stdout: string): ProbedBin[] {
   const probed: ProbedBin[] = [];
+  const seen = new Set<string>();
   let bin: string | undefined;
   let lines: string[] = [];
   const flush = (code?: number): void => {
-    if (bin === undefined) return;
+    if (bin === undefined || seen.has(bin)) return;
+    seen.add(bin);
     probed.push(code === undefined ? { bin, stdout: lines.join('\n') } : { bin, stdout: lines.join('\n'), code });
   };
   for (const line of stdout.split('\n')) {
@@ -335,6 +334,7 @@ export class SshKapBridge {
   private probing: Promise<void> | undefined;
   private resolvedRemoteBin: string | undefined;
   private resolvingBin: Promise<string> | undefined;
+  private freshProbeResult: { bin: string; stdout: string } | undefined;
   private readonly children = new Set<ChildProcess>();
   private disposed = false;
   private reconnectAbort: AbortController | undefined;
@@ -438,6 +438,9 @@ export class SshKapBridge {
 
   async probe(): Promise<void> {
     const bin = await this.remoteBinToUse();
+    const fresh = this.freshProbeResult;
+    this.freshProbeResult = undefined;
+    if (fresh?.bin === bin && checkBootstrapOutput(fresh.stdout, bin)) return;
     const result = await this.collect(
       [
         ...baseSshArgs(this.entry, this.platform),
@@ -480,9 +483,15 @@ export class SshKapBridge {
       try {
         if (checkBootstrapOutput(stdout, bin)) {
           this.resolvedRemoteBin = bin;
+          this.freshProbeResult = { bin, stdout };
           return bin;
         }
-        if (probeCode === 127) continue;
+        const failure = classifySshFailure(stdout, probeCode ?? null);
+        if (failure === 'executor_not_found') continue;
+        if (failure !== 'executor_outdated') {
+          fallbackBin ??= bin;
+          continue;
+        }
         error = new HostConnectError('executor_outdated', '', readVersionLine(stdout));
       } catch (caught) {
         if (!(caught instanceof HostConnectError)) throw caught;
@@ -570,6 +579,7 @@ export class SshKapBridge {
         lastError = error;
         if (this.disposed || this.entry.remoteBin || !(error instanceof HostConnectError) || error.failure !== 'executor_not_found') throw error;
         this.resolvedRemoteBin = undefined;
+        this.freshProbeResult = undefined;
       }
     }
     throw lastError;

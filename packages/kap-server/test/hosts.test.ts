@@ -1108,6 +1108,110 @@ process.exitCode = 255;
       }
     }),
   );
+
+  it.skipIf(process.platform === 'win32')('lists only genuinely outdated binaries when another candidate crashes without a marker', () =>
+    withShellDiscoveryHost(async ({ ssh, home, pathKimi, binLog, env, commands }) => {
+      const crashBin = join(home, '.kimi-code/bin/kimi');
+      mkdirSync(dirname(crashBin), { recursive: true });
+      writeFileSync(crashBin, ['#!/bin/sh', "echo 'garbage crash output'", 'exit 139', ''].join('\n'));
+      chmodSync(crashBin, 0o755);
+      remoteKimiFixture(pathKimi, '2.4.0', 'cmd-v', binLog, HOST_PROTOCOL_VERSION - 1);
+
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+      try {
+        const error = await bridge.connect().catch((caught: unknown) => caught);
+        expect(error).toMatchObject({ failure: 'executor_outdated', remoteVersion: '2.4.0' });
+        const message = (error as Error).message;
+        expect(message).toContain(pathKimi);
+        expect(message).toContain('2.4.0');
+        expect(message).not.toContain(crashBin);
+        expect(commands()).toHaveLength(1);
+      } finally {
+        bridge.dispose();
+      }
+    }),
+  );
+
+  it.skipIf(process.platform === 'win32')('does not report a lone crashing binary without a marker as executor_outdated', () =>
+    withShellDiscoveryHost(async ({ ssh, home, env, commands }) => {
+      for (const exitCode of [1, 139]) {
+        const crashBin = join(home, '.kimi-code/bin/kimi');
+        mkdirSync(dirname(crashBin), { recursive: true });
+        writeFileSync(crashBin, ['#!/bin/sh', "echo 'garbage crash output'", `exit ${String(exitCode)}`, ''].join('\n'));
+        chmodSync(crashBin, 0o755);
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+        try {
+          const error = await bridge.probe().catch((caught: unknown) => caught);
+          expect(error).toBeInstanceOf(HostConnectError);
+          expect((error as HostConnectError).failure).not.toBe('executor_outdated');
+          expect(commands().filter((cmd) => cmd.includes('--version'))).toEqual([]);
+        } finally {
+          bridge.dispose();
+        }
+      }
+    }),
+  );
+
+  it.skipIf(process.platform === 'win32')('reuses the fresh discovery probe once and actively probes on subsequent calls', () =>
+    withShellDiscoveryHost(async ({ ssh, home, pathKimi, binLog, env, commands }) => {
+      const defaultBin = join(home, '.kimi-code/bin/kimi');
+      remoteKimiFixture(defaultBin, '2.6.0', 'default', binLog);
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, env });
+      try {
+        await bridge.probe();
+        expect(commands()).toHaveLength(1);
+        expect(commands()[0]).toContain('__KAP_CAND__');
+        expect(readFileSync(binLog, 'utf8').trim().split('\n')).toEqual(['default']);
+
+        await bridge.probe();
+        expect(commands()).toHaveLength(2);
+        expect(commands()[1]).toBe(`${remoteBinCommand(defaultBin)} server ensure-daemon --probe`);
+        expect(readFileSync(binLog, 'utf8').trim().split('\n')).toEqual(['default', 'default']);
+      } finally {
+        bridge.dispose();
+      }
+
+      remoteKimiFixture(pathKimi, '2.6.0', 'explicit', binLog);
+      const explicit = new SshKapBridge({ host: 'dev', remoteBin: pathKimi }, { sshProgram: ssh, env });
+      try {
+        await explicit.probe();
+        expect(commands()).toHaveLength(3);
+        expect(commands()[2]).toBe(`${remoteBinCommand(pathKimi)} server ensure-daemon --probe`);
+      } finally {
+        explicit.dispose();
+      }
+    }),
+  );
+
+  it('keeps space-colliding candidate strings distinct and lists each probed path once', () =>
+    withFakeSsh(
+      `
+const block = (bin, version, protocol) => [
+  '__KAP_CAND__' + bin,
+  '__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol, api_level: ${String(HOST_API_LEVEL)}, version }),
+  '__KAP_END__0',
+].join('\\n');
+process.stdout.write([
+  block('/opt/my kimi', '2.1.0', ${String(HOST_PROTOCOL_VERSION - 1)}),
+  block('kimi', '2.2.0', ${String(HOST_PROTOCOL_VERSION - 1)}),
+  block('/opt/my kimi', '2.1.0', ${String(HOST_PROTOCOL_VERSION - 1)}),
+].join('\\n') + '\\n');
+`,
+      async (ssh) => {
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          const error = await bridge.probe().catch((caught: unknown) => caught);
+          expect(error).toMatchObject({ failure: 'executor_outdated', remoteVersion: '2.2.0' });
+          const message = (error as Error).message;
+          expect(message).toContain('/opt/my kimi (2.1.0)');
+          expect(message).toContain('kimi (2.2.0)');
+          expect(message.split('/opt/my kimi (').length - 1).toBe(1);
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
 });
 
 describe('host auto-connect', () => {
