@@ -1,13 +1,22 @@
 import { annotateBundledSkillParts, type UserPromptOrigin } from '#/llm/origin';
-import type { Message, ToolCall, ToolMessage, UserMessage } from '#/llm/message';
+import type { Message, PromptOrigin, ToolCall, ToolMessage, UserMessage } from '#/llm/message';
 import type { LoopHoldKind } from './contract/hold';
-import type { Inbox } from './contract/inbox';
+import type { Inbox, QueuedItem } from './contract/inbox';
 import type { LoopProfile } from './contract/profile';
 import type { LoopRecordState } from './record';
 import type { TurnState } from './turn';
 import type { LiveTool } from './live';
 
-export type LoopTurn = Pick<TurnState, 'id' | 'trigger' | 'step' | 'bypassMaxSteps'>;
+export interface LoopTurn extends Pick<TurnState, 'id' | 'kind' | 'trigger' | 'step' | 'bypassMaxSteps' | 'promptOnly'> {
+  readonly pending: readonly QueuedItem[];
+  readonly announced: boolean;
+  readonly startBlocked: boolean;
+  readonly gatePassed: boolean;
+  readonly promptIds: readonly string[];
+  readonly headPromptId?: string;
+  readonly origin?: PromptOrigin;
+  readonly message?: UserMessage;
+}
 
 export type LoopToolCall = Pick<LiveTool, 'toolCall' | 'turnId' | 'detached'>;
 
@@ -24,6 +33,7 @@ export interface LoopState {
   readonly messages: readonly Message[];
   readonly nextTurnId: number;
   readonly turn?: LoopTurn;
+  readonly lastTurn?: LoopTurn;
   readonly calls: readonly LoopToolCall[];
   readonly completionPending: boolean;
   readonly danglingToolCallIds: ReadonlySet<string>;

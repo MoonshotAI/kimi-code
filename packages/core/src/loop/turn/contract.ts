@@ -67,6 +67,7 @@ type TurnOnlyEvent = {
     | 'prompt.canceled'
     | 'turn.started'
     | 'turn.resumed'
+    | 'turn.retracted'
     | 'tool.async_ended';
 };
 

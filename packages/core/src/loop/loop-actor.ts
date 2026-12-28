@@ -1,5 +1,5 @@
 import { createActor, type Actor, type ActorControl } from '#/actor/index';
-import type { Message, ToolCall, ToolDescription, UserMessage,
+import type { Message, PromptOrigin, ToolCall, ToolDescription, UserMessage,
 } from '#/llm/message';
 import { createPolicyRegistry, type PolicyRegistry } from '#/llm/policy/registry';
 import { parseToolCallArguments } from '#/tool/args';
@@ -44,6 +44,7 @@ import {
   normalizeUserMessage,
   trailingCalls,
   type LoopState,
+  type LoopTurn,
 } from './state';
 import type { LiveTool } from './live';
 import {
@@ -378,6 +379,11 @@ type LoopActorState =
       readonly machine: Turn;
       pending: TurnMessage[];
       announced: boolean;
+      startBlocked: boolean;
+      inputsAppended: boolean;
+      stepStarted: boolean;
+      announcedPromptIds: string[];
+      appendedNotifyIds: string[];
       readonly completion?: Deferred<TurnOutcome>;
       abortListener?: Disposable;
       continueAfterAbort?: boolean;
@@ -386,6 +392,15 @@ type LoopActorState =
 
 type RunningTurn = Extract<LoopActorState, { status: 'running' }>;
 type LoopControl = ActorControl<LoopActorState, LoopEmitted>;
+
+function toQueuedItem(item: TurnMessage): QueuedItem {
+  if (item.kind === 'remind') return { kind: 'remind', message: item.message };
+  return { kind: item.kind, message: item.message };
+}
+
+function promptIdOf(item: TurnMessage): string | undefined {
+  return item.kind === 'remind' ? undefined : item.message.attributes?.promptId;
+}
 
 const DEFAULT_QUIESCE_CLOSE_TIMEOUT_MS = 3_000;
 
@@ -411,6 +426,7 @@ class LoopActor implements Loop {
   private readonly projection = loopProjection();
   private readonly actor: Actor<LoopActorState, LoopEmitted>;
   private mailbox: LoopMailbox;
+  private lastTurn: LoopTurn | undefined;
   private readonly toolContext?: CreateLoopOptions['toolContext'];
   private readonly llmObserver?: LoopLlmRunObserver;
   private readonly completionFactory?: CreateLoopOptions['completionMessage'];
@@ -450,9 +466,7 @@ class LoopActor implements Loop {
       nextTurnId: Math.max(input.nextTurnId ?? 0, unfinished === undefined ? 0 : unfinished.turnId + 1),
       ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
     };
-    this.mailbox = new LoopMailbox(input.inbox, (event) => {
-      this.record(event);
-    }, () => this.scheduleQueueChanged());
+    this.mailbox = new LoopMailbox(input.inbox, (event) => this.recordMailboxEvent(event), () => this.scheduleQueueChanged());
     this.requesterTemplate = options.requester;
     this.executor = options.executor;
     this.toolContext = options.toolContext;
@@ -518,21 +532,29 @@ class LoopActor implements Loop {
       extensions: this.hook,
       read: () => ({ messages: this.durable.messages, profile: this.durable.profile }),
       emit: (event) => {
-        if (event.type === 'turn.ended' && this.turn?.machine.id === event.turnId) {
-          const turn = this.turn;
-          const stateOutcome = turn.machine.state.outcome;
-          const outcome: TurnOutcome = event.outcome.type !== 'aborted' && stateOutcome?.type === 'aborted'
-            ? stateOutcome
-            : event.outcome;
-          if (this.retractTurn(turn, outcome)) return;
-          const continuation = this.postTurnContinuation(turn, outcome);
-          this.record({
-            ...event,
-            outcome,
-            ...(continuation === undefined ? {} : { continuation }),
-          });
-          this.finishTurn(turn, outcome);
-          return;
+        const live = this.turn;
+        if (live !== undefined && 'turnId' in event && live.machine.id === event.turnId) {
+          if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
+            live.inputsAppended = true;
+            if (event.source === 'notify' && event.promptId !== undefined) live.appendedNotifyIds.push(event.promptId);
+          } else if (event.type === 'step.started') {
+            live.stepStarted = true;
+          } else if (event.type === 'turn.ended') {
+            const stateOutcome = live.machine.state.outcome;
+            const outcome: TurnOutcome = event.outcome.type !== 'aborted' && stateOutcome?.type === 'aborted'
+              ? stateOutcome
+              : event.outcome;
+            if (this.retractTurn(live, outcome)) return;
+            const continuation = this.postTurnContinuation(live, outcome);
+            this.lastTurn = this.turnSnapshot(live);
+            this.record({
+              ...event,
+              outcome,
+              ...(continuation === undefined ? {} : { continuation }),
+            });
+            this.finishTurn(live, outcome);
+            return;
+          }
         }
         this.record(event);
       },
@@ -573,25 +595,72 @@ class LoopActor implements Loop {
     return this.actor.state.status === 'resetting';
   }
 
+  private recordMailboxEvent(event: LoopEmitted): void {
+    if (event.type === 'prompt.steered') {
+      const activeTurnId = this.turn?.announced === true ? this.turn.machine.id : undefined;
+      this.record(activeTurnId === undefined ? event : { ...event, activeTurnId });
+      return;
+    }
+    this.record(event);
+  }
+
+  private turnSnapshot(turn: RunningTurn): LoopTurn {
+    const state = turn.machine.state;
+    const startBlocked = turn.startBlocked;
+    const gatePassed = turn.announced && !startBlocked && (
+      state.kind === 'resume' || turn.inputsAppended || turn.stepStarted || state.promptOnly
+    );
+    const opening = state.kind === 'resume'
+      ? this.durable.messages.findLast((message): message is UserMessage => message.role === 'user')
+      : state.kind === 'continue'
+        ? undefined
+        : state.initialPending.find((item) => item.kind !== 'remind')?.message as UserMessage | undefined;
+    const promptIds = [...turn.announcedPromptIds];
+    for (const id of turn.appendedNotifyIds) {
+      if (!promptIds.includes(id)) promptIds.push(id);
+    }
+    const headPromptId = opening?.attributes?.promptId ?? promptIds[0];
+    const origin: PromptOrigin | undefined = state.kind === 'continue' ? undefined : opening?.attributes?.origin;
+    return {
+      id: state.id,
+      kind: state.kind,
+      trigger: state.trigger,
+      step: state.step,
+      bypassMaxSteps: state.bypassMaxSteps,
+      promptOnly: state.promptOnly,
+      pending: turn.pending.map(toQueuedItem),
+      announced: turn.announced,
+      startBlocked,
+      gatePassed,
+      promptIds,
+      ...(headPromptId === undefined ? {} : { headPromptId }),
+      ...(origin === undefined ? {} : { origin }),
+      ...(opening === undefined ? {} : { message: opening }),
+    };
+  }
+
   get state(): LoopState {
     const { profile, messages, nextTurnId, unfinished, danglingToolCallIds } = this.durable;
     const live = this.turn;
-    const current = live !== undefined
-      ? {
-          id: live.machine.id,
-          trigger: live.machine.state.trigger,
-          step: live.machine.state.step,
-          bypassMaxSteps: live.machine.state.bypassMaxSteps,
-        }
+    const current: LoopTurn | undefined = live !== undefined
+      ? this.turnSnapshot(live)
       : unfinished === undefined ? undefined : {
           id: unfinished.turnId,
+          kind: 'resume',
           trigger: unfinished.trigger,
           step: unfinished.step,
           bypassMaxSteps: false,
+          promptOnly: false,
+          pending: [],
+          announced: false,
+          startBlocked: false,
+          gatePassed: false,
+          promptIds: [],
         };
     return {
       status: this.phase === 'running' ? 'running' : unfinished !== undefined ? 'interrupted' : 'idle',
       held: this.held,
+      ...(this.lastTurn === undefined ? {} : { lastTurn: this.lastTurn }),
       resetting: this.resetting,
       hold: this.activeHold?.kind,
       gated: this.gates.size > 0,
@@ -736,6 +805,11 @@ class LoopActor implements Loop {
       machine,
       pending: [...input.initialPending],
       announced: false,
+      startBlocked: false,
+      inputsAppended: false,
+      stepStarted: false,
+      announcedPromptIds: [],
+      appendedNotifyIds: [],
       completion,
     };
     this.held = false;
@@ -896,6 +970,7 @@ class LoopActor implements Loop {
       turn.pending = turn.pending.filter(
         (item) => item.kind === 'remind' || item.message.attributes?.promptId !== promptId,
       );
+      turn.announcedPromptIds = turn.announcedPromptIds.filter((id) => id !== promptId);
       const ack: LoopAck<'prompt.canceled'> = {
         type: 'prompt.canceled',
         promptId,
@@ -923,6 +998,7 @@ class LoopActor implements Loop {
         continue;
       }
       withdrew = true;
+      turn.announcedPromptIds = turn.announcedPromptIds.filter((id) => id !== promptId);
       this.record({
         type: 'prompt.canceled',
         promptId,
@@ -1043,9 +1119,8 @@ class LoopActor implements Loop {
           ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
         };
         this.revision = revision;
-        this.mailbox = new LoopMailbox({ normal, notify, remind }, (event) => {
-          this.record(event);
-        }, () => this.scheduleQueueChanged());
+        this.lastTurn = undefined;
+        this.mailbox = new LoopMailbox({ normal, notify, remind }, (event) => this.recordMailboxEvent(event), () => this.scheduleQueueChanged());
         this.scheduleQueueChanged();
         this.toolBatch = undefined;
         this.completedToolBatch = undefined;
@@ -1289,25 +1364,31 @@ class LoopActor implements Loop {
   private announceTurn(turn: RunningTurn, blocked = false): void {
     if (turn.announced) return;
     turn.announced = true;
-    if (turn.machine.state.kind === 'resume') {
+    turn.startBlocked = blocked;
+    const state = turn.machine.state;
+    if (state.kind === 'resume') {
+      const lastUser = this.durable.messages.findLast((message): message is UserMessage => message.role === 'user');
+      const promptId = lastUser?.attributes?.promptId;
+      turn.announcedPromptIds = promptId === undefined ? [] : [promptId];
       this.record({
         type: 'turn.resumed',
         turnId: turn.machine.id,
-        step: turn.machine.state.step,
-        trigger: turn.machine.state.trigger,
+        step: state.step,
+        trigger: state.trigger,
         promptIds: [],
       });
       return;
     }
-    const promptIds = turn.pending.flatMap((item) =>
-      item.kind !== 'remind' && item.message.attributes?.promptId !== undefined
-        ? [item.message.attributes.promptId]
-        : []);
+    const promptIds = turn.pending.flatMap((item) => {
+      const id = promptIdOf(item);
+      return id === undefined ? [] : [id];
+    });
+    turn.announcedPromptIds = [...promptIds];
     this.record({
       type: 'turn.started',
       turnId: turn.machine.id,
-      trigger: turn.machine.state.trigger,
-      ...(turn.machine.state.promptOnly ? { promptOnly: true as const } : {}),
+      trigger: state.trigger,
+      ...(state.promptOnly ? { promptOnly: true as const } : {}),
       ...(blocked ? { startBlocked: true as const } : {}),
       promptIds,
     });
@@ -1531,7 +1612,9 @@ class LoopActor implements Loop {
 
   private retractTurn(turn: RunningTurn, outcome: TurnOutcome): boolean {
     if (turn.announced || turn.machine.state.kind === 'resume') return false;
+    const pending = turn.pending.map(toQueuedItem);
     this.finishTurn(turn, outcome);
+    this.record({ type: 'turn.retracted', turnId: turn.machine.id, pending });
     return true;
   }
 
