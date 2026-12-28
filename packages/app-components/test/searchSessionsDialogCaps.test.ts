@@ -132,3 +132,24 @@ describe('SearchSessionsDialog type filter', () => {
     expect(document.querySelector('.sd-count')?.textContent).toBe('1 results');
   });
 });
+
+describe('SearchSessionsDialog content matches', () => {
+  it('narrows the title and starts the snippet just before the match only when the title does not match', async () => {
+    const lastPrompt = 'rebuild every state of the inspector panel from code';
+    const sessions = [
+      { ...session(1), title: 'layout review', lastPrompt },
+      { ...session(2), title: 'inspector review', lastPrompt },
+    ];
+    app = createApp({ render: () => h(SearchSessionsDialog, { sessions, workspaces: [], activeId: '' }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+
+    await search('inspector');
+    const [content, title] = document.querySelectorAll('.sd-row');
+    expect(content?.querySelector('.sd-title--narrow')).not.toBeNull();
+    expect(content?.querySelector('.sd-meta-snippet')?.textContent).toBe('…f the inspector panel from code');
+    expect(title?.querySelector('.sd-title--narrow')).toBeNull();
+    expect(title?.querySelector('.sd-meta-snippet')?.textContent).toBe(lastPrompt);
+  });
+});

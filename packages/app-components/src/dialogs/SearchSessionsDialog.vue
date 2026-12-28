@@ -29,6 +29,8 @@ interface Hit {
   session: Session;
   inTitle: boolean;
   inWorkspace: boolean;
+  /** Only the conversation text matched, so the title yields width to the snippet. */
+  contentOnly: boolean;
   snippetText: string;
 }
 
@@ -50,6 +52,8 @@ type Item =
 const RESULT_CAP = 200;
 const EMPTY_QUERY_WORKSPACE_CAP = 3;
 const WORKSPACE_RESULT_CAP = 50;
+const SNIPPET_RADIUS = 40;
+const CONTENT_ONLY_SNIPPET_LEAD = 6;
 
 type Filter = 'all' | 'workspace' | 'session';
 const FILTERS: Filter[] = ['all', 'workspace', 'session'];
@@ -94,6 +98,7 @@ const items = computed<Item[]>(() => {
     const inLast = q.length > 0 && last.toLowerCase().includes(q);
     const inWorkspace = q.length > 0 && ws.toLowerCase().includes(q);
     if (q.length > 0 && !inTitle && !inLast && !inWorkspace) continue;
+    const contentOnly = inLast && !inTitle;
     sessions.push({
       kind: 'session',
       key: `s:${s.id}`,
@@ -101,7 +106,8 @@ const items = computed<Item[]>(() => {
         session: s,
         inTitle,
         inWorkspace,
-        snippetText: last ? snippet(last, query.value) : '',
+        contentOnly,
+        snippetText: last ? snippet(last, query.value, SNIPPET_RADIUS, contentOnly ? CONTENT_ONLY_SNIPPET_LEAD : SNIPPET_RADIUS) : '',
       },
     });
     if (sessions.length >= RESULT_CAP) break;
@@ -323,18 +329,13 @@ onMounted(() => {
               @mousemove="selectedIndex = i"
             >
               <Icon class="sd-icon" name="folder-closed" />
-              <span class="sd-text">
-                <span class="sd-line1">
-                  <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
-                  <span class="sd-title sd-ws-name" v-html="highlightHtml(item.hit.workspace.name, item.hit.inName ? query : '')"></span>
-                </span>
-                <span class="sd-line2 sd-ws-path">
-                  <!-- eslint-disable vue/no-v-html -- pathParts escapes the source before injecting <mark>. -->
-                  <span class="sd-path-head" v-html="pathParts(item.hit.workspace.shortPath, item.hit.inPath ? query : '').head"></span>
-                  <span class="sd-path-tail" v-html="pathParts(item.hit.workspace.shortPath, item.hit.inPath ? query : '').tail"></span>
-                  <!-- eslint-enable vue/no-v-html -->
-                </span>
+              <!-- eslint-disable vue/no-v-html -- highlightHtml / pathParts escape the source before injecting <mark>. -->
+              <span class="sd-title sd-ws-name" v-html="highlightHtml(item.hit.workspace.name, item.hit.inName ? query : '')"></span>
+              <span class="sd-sub sd-ws-path">
+                <span class="sd-path-head" v-html="pathParts(item.hit.workspace.shortPath, item.hit.inPath ? query : '').head"></span>
+                <span class="sd-path-tail" v-html="pathParts(item.hit.workspace.shortPath, item.hit.inPath ? query : '').tail"></span>
               </span>
+              <!-- eslint-enable vue/no-v-html -->
             </button>
             <button
               v-else
@@ -346,25 +347,24 @@ onMounted(() => {
               @mousemove="selectedIndex = i"
             >
               <Icon class="sd-icon" name="message" />
-              <span class="sd-text">
-                <span class="sd-line1">
-                  <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
-                  <span class="sd-title" v-html="highlightHtml(item.hit.session.title, item.hit.inTitle ? query : '')"></span>
-                  <span class="sd-time">{{ item.hit.session.time }}</span>
-                </span>
-                <span class="sd-line2">
-                  <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
-                  <span
-                    class="sd-meta-ws"
-                    v-html="highlightHtml(item.hit.session.workspaceName ?? item.hit.session.workspaceId ?? '', item.hit.inWorkspace ? query : '')"
-                  ></span>
-                  <template v-if="item.hit.snippetText">
-                    <span class="sd-meta-sep" aria-hidden="true">｜</span>
-                    <!-- eslint-disable-next-line vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
-                    <span class="sd-meta-snippet" v-html="highlightHtml(item.hit.snippetText, query)"></span>
-                  </template>
-                </span>
+              <!-- eslint-disable vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
+              <span
+                class="sd-title"
+                :class="{ 'sd-title--narrow': item.hit.contentOnly }"
+                v-html="highlightHtml(item.hit.session.title, item.hit.inTitle ? query : '')"
+              ></span>
+              <span class="sd-sub">
+                <span
+                  class="sd-meta-ws"
+                  v-html="highlightHtml(item.hit.session.workspaceName ?? item.hit.session.workspaceId ?? '', item.hit.inWorkspace ? query : '')"
+                ></span>
+                <template v-if="item.hit.snippetText">
+                  <span class="sd-meta-sep" aria-hidden="true">｜</span>
+                  <span class="sd-meta-snippet" v-html="highlightHtml(item.hit.snippetText, query)"></span>
+                </template>
               </span>
+              <!-- eslint-enable vue/no-v-html -->
+              <span class="sd-time">{{ item.hit.session.time }}</span>
             </button>
           </template>
         </template>
@@ -407,7 +407,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  /* Dialog grows with its content up to 520 (about 7.5 rows), then only the list scrolls. */
+  /* Dialog grows with its content up to 520 (about 12 rows), then only the list scrolls. */
   max-height: calc(min(520px, 100vh - var(--space-8) * 2) - 1px);
   font-family: var(--font-ui);
 }
@@ -440,9 +440,9 @@ onMounted(() => {
 }
 .sd-tab {
   flex: none;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-1) calc(var(--space-2) + var(--space-05));
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-full);
   background: none;
   cursor: pointer;
   font-family: var(--font-ui);
@@ -453,8 +453,9 @@ onMounted(() => {
 }
 .sd-tab:hover { background: var(--color-hover); }
 .sd-tab.on {
-  background: var(--color-fill-2);
+  background: var(--color-fill-1);
   color: var(--color-text);
+  font-weight: var(--weight-medium);
 }
 .sd-count {
   flex: none;
@@ -497,7 +498,6 @@ onMounted(() => {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
   padding: var(--space-2);
 }
 .sd-section {
@@ -512,8 +512,9 @@ onMounted(() => {
 }
 .sd-section-label { flex: 1; min-width: 0; }
 .sd-section-count { flex: none; }
-/* Groups sit 8 apart: 2 (row gap) + 6. */
-.sd-section:not(:first-child) { margin-top: var(--space-1-5); }
+/* Groups sit 8 apart; rows 1 apart, with no gap under a group label. */
+.sd-section:not(:first-child) { margin-top: var(--space-2); }
+.sd-row + .sd-row { margin-top: 1px; }
 
 .sd-row {
   flex: none;
@@ -542,37 +543,33 @@ onMounted(() => {
   height: var(--sd-ic);
   color: var(--color-text);
 }
-.sd-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.sd-line1,
-.sd-line2 {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  white-space: nowrap;
-}
+/* One line: title, then path or "project｜snippet" 8 after it, time at the right edge. */
 .sd-title {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 360px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--text-base);
   line-height: var(--sd-lh-b2);
   color: var(--color-text);
 }
-.sd-time {
-  flex: none;
+.sd-title--narrow { max-width: 200px; }
+.sd-sub {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  margin-left: var(--space-05);
+  white-space: nowrap;
   font-size: var(--text-xs);
   line-height: var(--sd-lh-c1);
   color: var(--color-text-faint);
 }
-.sd-line2 {
-  gap: 0;
+.sd-time {
+  flex: none;
+  margin-left: var(--space-05);
   font-size: var(--text-xs);
   line-height: var(--sd-lh-c1);
   color: var(--color-text-faint);
