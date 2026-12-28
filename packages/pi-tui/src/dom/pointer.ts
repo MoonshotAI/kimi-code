@@ -12,11 +12,13 @@ import {
 	layoutSymbol,
 	nearestTopLayerOf,
 	type Rect,
+	rendered,
 	ScrollView,
 	scrollMetricsSymbol,
 	takeSelection,
 	takesPointer,
 } from "./element.ts";
+import { WHEEL_GESTURE_MS } from "../tui.ts";
 import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEvent, TuiWheelEvent } from "./events.ts";
 import { Dialog } from "./dialog.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
@@ -53,6 +55,8 @@ export interface PointerInput {
 	readonly wheelDelta?: number;
 	/** Columns to scroll for a wheel event; negative scrolls left. */
 	readonly wheelDeltaX?: number;
+	/** Whether a wheel event goes on with a scroll of one of the host's own views, so no view of the document takes it. */
+	readonly hostScrolls?: boolean;
 }
 
 /**
@@ -149,6 +153,17 @@ function contains(rect: Rect, x: number, y: number): boolean {
  */
 export type PointerCover = (x: number, y: number) => Element | undefined;
 
+/** The view that the last turn of the wheel scrolled, which keeps the turns that go on with it. */
+interface WheelGesture {
+	readonly view: Element;
+	readonly layer: Element | undefined;
+	readonly x: number;
+	readonly y: number;
+	readonly directionX: number;
+	readonly directionY: number;
+	readonly time: number;
+}
+
 /** Counts the presses or clicks that follow each other on an element at one place: 1, 2, 3 and then 1 again. */
 class ClickCounter {
 	private last:
@@ -230,6 +245,7 @@ export class DocumentPointer {
 	private readonly presses = new ClickCounter();
 	private readonly clicks = new ClickCounter();
 	private cancelledClick = false;
+	private wheelGesture: WheelGesture | undefined;
 
 	/** `cover` tells what the host draws over the rest of the document, which takes the pointer there first. */
 	constructor(document: TuiDocument, cover?: PointerCover) {
@@ -334,20 +350,47 @@ export class DocumentPointer {
 				const deltaX = input.wheelDeltaX ?? 0;
 				const deltaY = input.wheelDelta ?? 0;
 				const wheel = new TuiWheelEvent({ ...init, deltaX, deltaY });
-				if (!dispatchEvent(target, wheel, true)) route = "document";
-				// The host scrolls the rest of the document up and down, by its legacy scroll views, which do not scroll
-				// sideways; the views of the document do.
-				else if (layer || deltaX !== 0) {
-					scrollByWheel(this.document, target, layer, deltaX, deltaY);
+				if (!dispatchEvent(target, wheel, true)) {
+					this.wheelGesture = undefined;
 					route = "document";
-				} else if (scrollNativeVerticalInFlow(this.document, target, deltaY)) {
-					route = "document";
-				}
+				} else if (this.takeTurn(input, target, layer, deltaX, deltaY)) route = "document";
 				break;
 			}
 		}
 		this.updateHover();
 		return route;
+	}
+
+	/**
+	 * Scrolls by a turn of the wheel, and returns whether the document took it rather than the host. As in a browser, the
+	 * view that one turn scrolled keeps the next ones while the wheel goes on that way with the pointer at rest, though
+	 * another view slid under the pointer, until it is at its end.
+	 */
+	private takeTurn(
+		input: PointerInput,
+		target: Element,
+		layer: Element | undefined,
+		deltaX: number,
+		deltaY: number,
+	): boolean {
+		const { x, y } = input;
+		const turn = { layer, x, y, directionX: Math.sign(deltaX), directionY: Math.sign(deltaY), time: performance.now() };
+		const last = this.wheelGesture;
+		this.wheelGesture = undefined;
+		const scrolled = (view: Element): void => {
+			this.wheelGesture = { ...turn, view };
+		};
+		if (last && goesOn(last, turn) && rendered(last.view) && turnView(last.view, deltaX, deltaY)) {
+			scrolled(last.view);
+			return true;
+		}
+		// The host scrolls the rest of the document up and down, by its legacy scroll views, which do not scroll sideways;
+		// the views of the document do.
+		if (layer || deltaX !== 0) {
+			scrollByWheel(this.document, target, layer, deltaX, deltaY, scrolled);
+			return true;
+		}
+		return !input.hostScrolls && scrollNativeVerticalInFlow(this.document, target, deltaY, scrolled);
 	}
 
 	/** The pointer shape at the pointer's position, or undefined while the pointer is not over the terminal. */
@@ -602,7 +645,7 @@ function commonAncestor(a: Element, b: Element): Element | undefined {
  * at are those up to `layer`, the element of the top layer the target is in, or up to the root when it is undefined. A
  * view whose overscrollBehavior is "contain", or a legacy one whose overscroll is, keeps the turn though it cannot
  * scroll by it. A turn no view takes scrolls the document's scrolling element, unless it was one of the views or a
- * modal dialog is open.
+ * modal dialog is open. `scrolled` is called with the view that scrolled.
  */
 export function scrollByWheel(
 	document: TuiDocument,
@@ -610,14 +653,20 @@ export function scrollByWheel(
 	layer: Element | undefined,
 	deltaX: number,
 	deltaY: number,
+	scrolled?: (view: Element) => void,
 ): boolean {
+	const scrolls = (view: Element): boolean => {
+		if (!turnView(view, deltaX, deltaY)) return false;
+		scrolled?.(view);
+		return true;
+	};
 	const page = document.scrollingElement;
 	for (let element: Element | null = target; element; element = element.parent) {
 		if (element instanceof TextArea) {
-			if (deltaX === 0 && element[wheelScrollSymbol](deltaY)) return true;
+			if (scrolls(element)) return true;
 			if (element.style.overscrollBehavior === "contain") return false;
 		} else if (element instanceof ScrollView) {
-			if (scrollOnce(element, deltaX, deltaY)) return true;
+			if (scrolls(element)) return true;
 			if (element === page) return false;
 			const contains = element.style.overscrollBehavior === "contain";
 			if (contains || scrollViewComponentOf(element)?.overscroll === "contain") return false;
@@ -627,25 +676,53 @@ export function scrollByWheel(
 	// While a modal dialog is open, the wheel scrolls nothing under it, so the faded content under the backdrop stays
 	// still, even from a popover shown over the dialog.
 	if (!page || topLayerRects(document).some((rect) => rect.modal)) return false;
-	return scrollOnce(page, deltaX, deltaY);
+	return scrolls(page);
+}
+
+/** Whether `turn` is part of the gesture that `last` was: the wheel goes on the same way, soon after, at the same cell. */
+function goesOn(last: WheelGesture, turn: Omit<WheelGesture, "view">): boolean {
+	return (
+		turn.time - last.time <= WHEEL_GESTURE_MS &&
+		turn.x === last.x &&
+		turn.y === last.y &&
+		turn.directionX === last.directionX &&
+		turn.directionY === last.directionY &&
+		turn.layer === last.layer
+	);
+}
+
+/** Scrolls a view by as much of a turn of the wheel as it can, and returns whether it scrolled. */
+function turnView(view: Element, deltaX: number, deltaY: number): boolean {
+	if (view instanceof TextArea) return deltaX === 0 && view[wheelScrollSymbol](deltaY);
+	return view instanceof ScrollView && scrollOnce(view, deltaX, deltaY);
 }
 
 /** Handles vertical wheel over native TextArea or non-bridged DOM ScrollViews outside the top layer. */
-function scrollNativeVerticalInFlow(document: TuiDocument, target: Element, deltaY: number): boolean {
+function scrollNativeVerticalInFlow(
+	document: TuiDocument,
+	target: Element,
+	deltaY: number,
+	scrolled: (view: Element) => void,
+): boolean {
+	const scrolls = (view: Element): boolean => {
+		if (!turnView(view, 0, deltaY)) return false;
+		scrolled(view);
+		return true;
+	};
 	const page = document.scrollingElement;
 	for (let element: Element | null = target; element; element = element.parent) {
 		if (element instanceof TextArea) {
-			if (element[wheelScrollSymbol](deltaY)) return true;
+			if (scrolls(element)) return true;
 			if (element.style.overscrollBehavior === "contain") return true;
 		} else if (element instanceof ScrollView && !scrollViewComponentOf(element)) {
-			if (scrollOnce(element, 0, deltaY)) return true;
+			if (scrolls(element)) return true;
 			if (element === page || element.style.overscrollBehavior === "contain") return true;
 		} else if (element === page) {
 			return false;
 		}
 	}
 	if (!page || scrollViewComponentOf(page) || topLayerRects(document).some((rect) => rect.modal)) return false;
-	return scrollOnce(page, 0, deltaY);
+	return scrolls(page);
 }
 
 /** Scrolls the view by as much of a turn of the wheel as it can, and returns whether it scrolled. */

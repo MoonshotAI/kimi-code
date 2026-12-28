@@ -492,6 +492,13 @@ export class Container implements Component {
  * TUI - Main class for managing terminal UI with differential rendering
  */
 export const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";
+/**
+ * Erases from the cursor to the end of the row, in the current background color. Written after a row, and only after one
+ * that ends before the last column: past a full row the cursor stays on the last cell, which this would erase.
+ */
+export const CLEAR_TO_LINE_END = "\x1b[K";
+/** Turns of the wheel no further apart than this are one gesture, which keeps scrolling the view it scrolled first. */
+export const WHEEL_GESTURE_MS = 200;
 
 export function withLineReset(line: string): string {
 	return normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + SEGMENT_RESET;
@@ -705,6 +712,14 @@ export abstract class TuiBase extends Container implements TUI {
 	private clearOnShrink = false;
 	protected fullRedrawCount = 0;
 	protected stopped = false;
+	private observedColumns = 0;
+	private observedRows = 0;
+	/**
+	 * Whether the terminal changed its width, or its height, since the last frame. A terminal that is back at the size of
+	 * that frame has cut or reflowed its rows all the same.
+	 */
+	protected sawWidthResize = false;
+	protected sawHeightResize = false;
 	/**
 	 * Color queries waiting for their DA1 reply, oldest first. Terminals answer in order, so a color
 	 * reply belongs to the oldest query that does not have that color yet. Queries stay here after a
@@ -1053,8 +1068,11 @@ export abstract class TuiBase extends Container implements TUI {
 		this.requestRender();
 	}
 
-	/** Hide the cursor while running. After stop(), the shell owns the cursor and it must stay visible. */
-	private hideTerminalCursor(): void {
+	/**
+	 * Hide the cursor while running. After stop(), the shell owns the cursor and it must stay visible. A renderer that
+	 * skips frames without changes forgets here where its last frame left the cursor.
+	 */
+	protected hideTerminalCursor(): void {
 		if (!this.stopped) this.terminal.hideCursor();
 	}
 
@@ -1142,19 +1160,36 @@ export abstract class TuiBase extends Container implements TUI {
 		process.on("exit", this.exitRestoreHandler);
 		this.ownsTerminal = true;
 		this.updateSuspendSignalListener();
+		this.observedColumns = this.terminal.columns;
+		this.observedRows = this.terminal.rows;
 		this.beforeTerminalStart();
 		this.terminal.start(
 			(data) => this.handleTerminalInput(data),
-			() => this.requestRender(),
+			() => this.handleTerminalResize(),
 		);
 		this.afterTerminalStart();
-		this.terminal.hideCursor();
+		this.hideTerminalCursor();
 		if (this.terminalColorSchemeNotificationsEnabled) {
 			this.terminal.write("\x1b[?2031h");
 		}
 		this.queryCellSize();
 		this.animationFrames.resume();
 		this.requestRender();
+	}
+
+	private handleTerminalResize(): void {
+		const { columns, rows } = this.terminal;
+		if (columns !== this.observedColumns) this.sawWidthResize = true;
+		if (rows !== this.observedRows) this.sawHeightResize = true;
+		this.observedColumns = columns;
+		this.observedRows = rows;
+		this.requestRender();
+	}
+
+	/** Called once a frame is drawn, which shows the size the terminal has now. */
+	protected forgetResizes(): void {
+		this.sawWidthResize = false;
+		this.sawHeightResize = false;
 	}
 
 	addInputListener(listener: TuiInputListener): () => void {
@@ -1274,6 +1309,11 @@ export abstract class TuiBase extends Container implements TUI {
 
 	protected requestImmediateRender(): void {
 		this.contentChanged = true;
+		this.requestImmediateViewRender();
+	}
+
+	/** Request an unthrottled frame for a change that leaves component output unchanged. */
+	protected requestImmediateViewRender(): void {
 		this.cancelRenderTimer();
 		this.renderRequested = true;
 		if (this.immediateRenderScheduled) return;
@@ -1316,7 +1356,15 @@ export abstract class TuiBase extends Container implements TUI {
 		}, delay);
 	}
 
+	/** Takes a reply of the terminal to something this renderer asked it, before anything reads it as input. */
+	protected consumeTerminalReply(_data: string): boolean {
+		return false;
+	}
+
 	private handleTerminalInput(data: string): void {
+		if (this.consumeTerminalReply(data)) {
+			return;
+		}
 		if (this.consumeTerminalColorResponse(data)) {
 			return;
 		}

@@ -844,6 +844,37 @@ describe("TUI resize handling", () => {
 		});
 	});
 
+	it("draws every line again when the terminal was another size for a moment", async () => {
+		const redrawsAfter = async (env: Record<string, string | undefined>, sizes: readonly (readonly [number, number])[]) => {
+			let redraws = 0;
+			await withEnv({ TERMUX_VERSION: undefined, ...env }, async () => {
+				const terminal = new VirtualTerminal(40, 12);
+				const tui: TUI = new TuiMainScreen(terminal);
+				const component = new TestComponent();
+				tui.addChild(component);
+				component.lines = ["Line 0", "Line 1", "Line 2"];
+				tui.start();
+				await terminal.waitForRender();
+				const initial = tui.fullRedraws;
+				for (const [columns, rows] of sizes) terminal.resize(columns, rows);
+				await terminal.waitForRender();
+				redraws = tui.fullRedraws - initial;
+				assert.deepStrictEqual(terminal.getViewport().slice(0, 3), ["Line 0", "Line 1", "Line 2"]);
+				tui.requestRender();
+				await terminal.waitForRender();
+				assert.strictEqual(tui.fullRedraws, initial + redraws);
+				tui.stop();
+			});
+			return redraws;
+		};
+		const narrower = [[20, 12], [40, 12]] as const;
+		const lower = [[40, 8], [40, 12]] as const;
+		assert.strictEqual(await redrawsAfter({}, narrower), 1);
+		assert.strictEqual(await redrawsAfter({}, lower), 1);
+		assert.strictEqual(await redrawsAfter({ TERMUX_VERSION: "1" }, narrower), 1);
+		assert.strictEqual(await redrawsAfter({ TERMUX_VERSION: "1" }, lower), 0);
+	});
+
 	it("triggers full re-render when terminal width changes", async () => {
 		const terminal = new VirtualTerminal(40, 10);
 		const tui: TUI = new TuiMainScreen(terminal);
@@ -1522,5 +1553,64 @@ describe("TUI fake cursor", () => {
 			assert.ok(writes.endsWith("\x1b[4G"));
 			tui.stop();
 		}
+	});
+});
+
+describe("TuiMainScreen changed lines", () => {
+	it("writes over a changed line, and erases only past its end", async () => {
+		const terminal = new LoggingVirtualTerminal(10, 5);
+		const tui: TUI = new TuiMainScreen(terminal);
+		const component = new TestComponent();
+		tui.addChild(component);
+		component.lines = ["0123456789", "a longer", "end"];
+		tui.start();
+		await terminal.waitForRender();
+		terminal.clearWrites();
+
+		component.lines = ["9876543210", "\x1b[44mshort", "end"];
+		tui.requestRender();
+		await terminal.waitForRender();
+		const writes = terminal.getWrites();
+		assert.ok(!writes.includes("\x1b[2K"), JSON.stringify(writes));
+		assert.strictEqual(writes.split("\x1b[K").length, 2);
+		assert.ok(writes.includes("short\x1b[0m\x1b]8;;\x07\x1b[K"));
+		assert.deepStrictEqual(terminal.getViewport().slice(0, 3), ["9876543210", "short", "end"]);
+		tui.stop();
+	});
+
+	it("writes nothing for a frame without changes, and the cursor alone when only that moved", async () => {
+		class CountingTerminal extends LoggingVirtualTerminal {
+			cursorCalls = 0;
+			override hideCursor(): void {
+				this.cursorCalls++;
+				super.hideCursor();
+			}
+			override showCursor(): void {
+				this.cursorCalls++;
+				super.showCursor();
+			}
+		}
+		const terminal = new CountingTerminal(20, 5);
+		const tui: TUI = new TuiMainScreen(terminal, true);
+		const component = new TestComponent();
+		tui.addChild(component);
+		const draw = async (line: string) => {
+			terminal.clearWrites();
+			terminal.cursorCalls = 0;
+			component.lines = [line];
+			tui.requestRender();
+			await terminal.waitForRender();
+			return [terminal.getWrites(), terminal.cursorCalls];
+		};
+		component.lines = [`ab${CURSOR_MARKER}cd`];
+		tui.start();
+		await terminal.waitForRender();
+
+		assert.deepStrictEqual(await draw(`ab${CURSOR_MARKER}cd`), ["", 0]);
+		assert.deepStrictEqual(await draw(`abc${CURSOR_MARKER}d`), ["\x1b[4G", 1]);
+		assert.deepStrictEqual(await draw(`abc${CURSOR_MARKER}d`), ["", 0]);
+		assert.deepStrictEqual(await draw("abcd"), ["", 1]);
+		assert.deepStrictEqual(await draw("abcd"), ["", 0]);
+		tui.stop();
 	});
 });
