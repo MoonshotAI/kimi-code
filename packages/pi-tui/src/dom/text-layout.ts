@@ -1,4 +1,11 @@
-import { cjkBreakRegex, getGraphemeSegmenter, graphemeWidth } from "../utils.ts";
+import {
+	classifyWrapGrapheme,
+	getGraphemeSegmenter,
+	graphemeWidth,
+	shouldJoinWrapToken,
+	WRAP_KIND_SPACE,
+	WRAP_KIND_WORD,
+} from "../utils.ts";
 
 /** One row of laid-out text. Offsets are UTF-16 indices into the text. */
 export interface VisualLine {
@@ -22,26 +29,23 @@ interface MutableLine {
 	hardBreak: boolean;
 }
 
-const WORD = 0;
-const SPACE = 1;
-const CJK = 2;
-const NEWLINE = 3;
-const KIND = 3;
-const WHITESPACE = 4;
-const WIDTH_SHIFT = 3;
+const NEWLINE = 5;
+const KIND = 7;
+const WHITESPACE = 8;
+const WIDTH_SHIFT = 4;
 
 const ALL_WHITESPACE = /^\s+$/;
 
 /**
- * Line-breaking class and width of a grapheme, mirroring splitIntoTokensWithAnsi: a lone space is a space,
- * a grapheme matching cjkBreakRegex is a token of its own, anything else is part of a word. A tab is laid out
- * as the three spaces the text components replace it with before wrapping.
+ * Line-breaking class and width of a grapheme, mirroring splitIntoTokensWithAnsi: spaces, CJK characters,
+ * UAX #14 kinsoku opening/closing punctuation, and words share the same classification and join rules.
+ * A tab is laid out as the three spaces the text components replace it with before wrapping.
  */
 function classify(segment: string): number {
-	if (segment === " ") return SPACE | WHITESPACE | (1 << WIDTH_SHIFT);
-	if (segment === "\t") return SPACE | WHITESPACE | (3 << WIDTH_SHIFT);
+	if (segment === " ") return WRAP_KIND_SPACE | WHITESPACE | (1 << WIDTH_SHIFT);
+	if (segment === "\t") return WRAP_KIND_SPACE | WHITESPACE | (3 << WIDTH_SHIFT);
 	if (segment === "\n" || segment === "\r" || segment === "\r\n") return NEWLINE;
-	const kind = cjkBreakRegex.test(segment) ? CJK : WORD;
+	const kind = classifyWrapGrapheme(segment);
 	const whitespace = ALL_WHITESPACE.test(segment) ? WHITESPACE : 0;
 	return kind | whitespace | (graphemeWidth(segment) << WIDTH_SHIFT);
 }
@@ -100,7 +104,7 @@ function freshState(): WrapState {
 		pendingStart: 0,
 		pendingWidth: 0,
 		tokenStart: -1,
-		tokenKind: WORD,
+		tokenKind: WRAP_KIND_WORD,
 		tokenWidth: 0,
 		tokenHasText: false,
 		breaking: false,
@@ -356,7 +360,8 @@ export class TextLayout {
 			const info = classes[index]!;
 			const kind = info & KIND;
 			const width = info >>> WIDTH_SHIFT;
-			if (state.tokenStart >= 0 && kind === state.tokenKind && kind !== CJK) {
+			if (state.tokenStart >= 0 && shouldJoinWrapToken(state.tokenKind, kind)) {
+				state.tokenKind = kind;
 				if (state.breaking) {
 					if (state.pendingWidth + width > maxWidth) {
 						this.emit(state.pendingStart, index, state.pendingWidth);
