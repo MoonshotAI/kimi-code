@@ -233,7 +233,6 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
     Object.assign(area.style, {
       minHeight: MIN_FIELD_LINES,
       maxHeight: MAX_FIELD_LINES,
-      scrollbarWidth: 'thin',
       color: themeColor('text'),
     });
     area.addEventListener('focus', () => {

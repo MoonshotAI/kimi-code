@@ -103,42 +103,12 @@ export function ruledFrame(): Box {
 
 export function listView(): ScrollView {
   const view = new ScrollView();
-  Object.assign(view.style, { flexShrink: 1, minHeight: 1, scrollbarWidth: 'thin' });
+  Object.assign(view.style, { flexShrink: 1, minHeight: 1 });
   return view;
 }
 
-const SETTLING = 'settling';
-const columnKeptAt = new WeakMap<ScrollView, string>();
-
-function sizeOf(view: ScrollView): string {
-  const { width } = view.getBoundingClientRect();
-  return `${String(width)}x${String(view.clientHeight)} of ${String(view.scrollHeight)}`;
-}
-
-function borderlessThinViews(root: Element): ScrollView[] {
-  const views = root.children.flatMap(borderlessThinViews);
-  const isOne =
-    root instanceof ScrollView &&
-    root.style.scrollbarWidth === 'thin' &&
-    root.style.borderStyle === undefined;
-  return isOne ? [root, ...views] : views;
-}
-
-function syncScrollbarColumn(view: ScrollView): boolean {
-  const hasColumn = view.style.paddingRight === 1;
-  if (view.scrollHeight > view.clientHeight === hasColumn) return false;
-  const keptAt = columnKeptAt.get(view);
-  if (hasColumn && (keptAt === SETTLING || keptAt === sizeOf(view))) return false;
-  if (!hasColumn) columnKeptAt.set(view, SETTLING);
-  view.style.paddingRight = hasColumn ? 0 : 1;
-  return true;
-}
-
-export function keepScrollbarOffText(root: Element): boolean {
-  const views = borderlessThinViews(root);
-  const changed = views.filter(syncScrollbarColumn).length > 0;
-  if (!changed) for (const view of views) columnKeptAt.set(view, sizeOf(view));
-  return changed;
+export function keepScrollbarOffText(_root: Element): boolean {
+  return false;
 }
 
 export function revealRow(row: Element | undefined): void {
@@ -242,7 +212,7 @@ export interface SelectableItemBinding {
 const WHEEL_HOVER_SYNC_MS = 250;
 
 function ancestorScrollView(element: Element): ScrollView | undefined {
-  for (let current: Element | null = element; current !== null; current = current.parent) {
+  for (let current: Element | null = element; current !== null; current = current.parentElement) {
     if (current instanceof ScrollView) return current;
   }
   return undefined;

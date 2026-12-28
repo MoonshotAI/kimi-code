@@ -359,7 +359,7 @@ describe('transcript elements on the DOM host', () => {
     const contentRow = (component: DomComponent): number => {
       const element = box.children.find((child) => child === component[DOM_ELEMENT]());
       if (element === undefined) throw new Error('message element missing');
-      return element.getBoundingClientRect().y - box.parent!.getBoundingClientRect().y;
+      return element.getBoundingClientRect().y - box.parentElement!.getBoundingClientRect().y;
     };
 
     vt.sendInput('\u001B[1;6A');

@@ -332,7 +332,7 @@ function targetsOf({ state }: Driver, type: 'pointermove' | 'pointerdown' | 'cli
 
 function ancestry(element: Element): Element[] {
   const chain: Element[] = [];
-  for (let at: Element | null = element; at !== null; at = at.parent) chain.push(at);
+  for (let at: Element | null = element; at !== null; at = at.parentElement) chain.push(at);
   return chain;
 }
 

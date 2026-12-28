@@ -294,7 +294,7 @@ export class MermaidBlock extends Box implements DomComponent {
     this.domPressed = true;
     this.hovered = true;
     let root: Element = button;
-    while (root.parent !== null) root = root.parent;
+    while (root.parentElement !== null) root = root.parentElement;
     const onRelease = (): void => {
       this.endDomPress();
     };

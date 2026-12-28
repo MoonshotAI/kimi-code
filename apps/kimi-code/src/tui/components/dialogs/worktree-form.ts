@@ -428,7 +428,7 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
         this.isFocused && this.field === 'session' && this.sessionAction === choice;
       this.armedSubmitChoice = wasArmed ? choice : undefined;
       this.selectTarget('session', choice);
-      if (sessionRow.isConnected && !sessionRow.isFocused) sessionRow.focus();
+      if (sessionRow.isConnected && sessionRow.ownerDocument?.activeElement !== sessionRow) sessionRow.focus();
       this.syncDom(false);
     });
     element.addEventListener('pointerup', () => {

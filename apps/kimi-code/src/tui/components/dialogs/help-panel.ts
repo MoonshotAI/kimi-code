@@ -262,7 +262,7 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     );
     title.element.insertBefore(name, title.element.children[0] ?? null);
     const content = listView();
-    content.style.scrollbarWidth = 'none';
+    content.style.overflowY = 'hidden';
     content.append(
       title.element,
       blankRow(),

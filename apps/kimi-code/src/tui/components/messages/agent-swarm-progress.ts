@@ -2311,7 +2311,7 @@ function titleGlyphs(): Span[] {
 }
 
 function scrollViewAround(element: Element): ScrollView | undefined {
-  for (let at = element.parent; at !== null; at = at.parent) {
+  for (let at = element.parentElement; at !== null; at = at.parentElement) {
     if (at instanceof ScrollView) return at;
   }
   return undefined;

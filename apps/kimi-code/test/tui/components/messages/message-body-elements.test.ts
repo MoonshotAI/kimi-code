@@ -265,7 +265,7 @@ describe('message bodies on TuiDomScreen', () => {
     const { screen, paint } = await mount(assistant, 60);
     try {
       const shown = await paint();
-      const parent = assistant.parent as Box;
+      const parent = assistant.parentElement as Box;
       assistant.remove();
       expect(linesOf(assistant, 60)).toEqual(expected);
       parent.append(assistant);

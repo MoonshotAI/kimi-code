@@ -891,7 +891,7 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
         option.inlineDesc.hidden = this.layout !== undefined || typing;
       }
       if (typing) {
-        if (input.parent !== option.feedbackRow) option.feedbackRow.append(input);
+        if (input.parentElement !== option.feedbackRow) option.feedbackRow.append(input);
         return;
       }
       showText(option.pointer, isSelected ? '▶ ' : '  ');

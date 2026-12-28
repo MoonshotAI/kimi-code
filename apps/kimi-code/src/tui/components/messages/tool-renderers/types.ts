@@ -51,7 +51,7 @@ export function domElementForDetail(child: Component): Element {
   if (hasCloneableDomElement(child)) return child.createDomElement();
   if (DOM_ELEMENT in child) {
     const el = (child as DomComponent)[DOM_ELEMENT]();
-    if (el.parent === undefined) return el;
+    if (el.parentElement === undefined) return el;
   }
   return new AnsiComponentElement(child);
 }
@@ -133,10 +133,10 @@ export abstract class WidthAwareDomBox implements Component, CloneableDomCompone
   abstract render(width: number): readonly string[];
 
   private pruneDetachedDetailBoxes(dropAllUnmounted = false): void {
-    const keepUnmounted = !dropAllUnmounted && !this.detailBoxes.some((entry) => entry.box.parent !== null);
+    const keepUnmounted = !dropAllUnmounted && !this.detailBoxes.some((entry) => entry.box.parentElement !== null);
     if (keepUnmounted) return;
     for (let index = this.detailBoxes.length - 1; index >= 0; index -= 1) {
-      if (this.detailBoxes[index]!.box.parent === null) {
+      if (this.detailBoxes[index]!.box.parentElement === null) {
         this.detailBoxes.splice(index, 1);
       }
     }

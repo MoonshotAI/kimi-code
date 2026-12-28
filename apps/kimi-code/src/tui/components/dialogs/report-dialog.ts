@@ -124,7 +124,6 @@ export class ReportDialog {
       paddingRight: PADDING_X,
       paddingBottom: PADDING_Y,
       paddingLeft: PADDING_X,
-      scrollbarWidth: 'thin',
       overscrollBehavior: 'contain',
     });
     Object.assign(this.heading.style, {

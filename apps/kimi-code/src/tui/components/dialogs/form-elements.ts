@@ -164,11 +164,11 @@ export function syncControlFocus(
   if (!moveDomFocus) return;
   const target = entries.find((entry) => entry.active)?.element;
   if (target !== undefined) {
-    if (target.isConnected && !target.isFocused) target.focus();
+    if (target.isConnected && target.ownerDocument?.activeElement !== target) target.focus();
     return;
   }
   for (const entry of entries) {
-    if (entry.element.isFocused) entry.element.blur();
+    if (entry.element.ownerDocument?.activeElement === entry.element) entry.element.blur();
   }
 }
 
@@ -274,7 +274,7 @@ export function promptedRow(control: DomInput | TextArea): Box {
 
 export function scrollingFrame(style: ScrollStyle): ScrollView {
   const frame = new ScrollView();
-  Object.assign(frame.style, { scrollbarWidth: 'thin', ...style });
+  Object.assign(frame.style, style);
   return frame;
 }
 
@@ -447,7 +447,7 @@ export interface DomTabStripOptions {
 }
 
 function isInOverflowingView(element: Element): boolean {
-  for (let around = element.parent; around !== null; around = around.parent) {
+  for (let around = element.parentElement; around !== null; around = around.parentElement) {
     if (around instanceof ScrollView && around.scrollHeight > around.clientHeight) return true;
   }
   return false;
