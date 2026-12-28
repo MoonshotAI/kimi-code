@@ -25,7 +25,7 @@ import DebugMenu from './DebugMenu.vue';
 import UserMenu from './UserMenu.vue';
 import HistoryNavButtons from './window/HistoryNavButtons.vue';
 import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu, useSidebarHighlight } from '../features';
-import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '../core/lib';
+import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, sortWorkspacesByRecent } from '../core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
 import { resolvePluginIcon, useFailedIconUrls } from '../composables/usePluginIcons';
@@ -132,7 +132,7 @@ const {
   pinnedSessions,
   workspaceGroups,
 } = useSessionViews();
-const { activeWorkspaceId } = useWorkspaceViews();
+const { activeWorkspaceId, workspaceRecencyKeys } = useWorkspaceViews();
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
 const { activeSessionId: highlightedSessionId } = useSidebarHighlight();
 
@@ -173,7 +173,10 @@ function onExtensionsClick(): void {
   openExtensions();
 }
 
-const searchWorkspaces = computed(() => workspaceGroups.value.map((g) => g.workspace));
+// Search always lists the most recently used projects first, even when the sidebar is sorted by hand.
+const searchWorkspaces = computed(() =>
+  sortWorkspacesByRecent(workspaceGroups.value.map((g) => g.workspace), workspaceRecencyKeys.value),
+);
 
 function onSearchSelectSession(sessionId: string): void {
   closePluginPage({ syncUrl: false });

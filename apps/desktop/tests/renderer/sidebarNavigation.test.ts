@@ -118,6 +118,17 @@ describe('searching sessions and projects', () => {
     expect(login.id).not.toBe(cache.id);
   });
 
+  it('lists the four most recently used projects first even when the sidebar is sorted by hand', async () => {
+    const names = ['p1', 'p2', 'p3', 'p4', 'p5'];
+    const workspaces = names.map((name) => project(name));
+    const sessions = workspaces.map((workspace) => chat(`Chat in ${workspace.name}`, workspace));
+    await openSidebar({ workspaces, sessions, sort: 'manual', projectOrder: workspaces.map((w) => w.id).toReversed() });
+    await openSearch();
+
+    const rows = within(screen.getByRole('dialog')).getAllByRole('option').map((option) => option.textContent!.trim());
+    expect(rows.slice(0, 5).map((row) => names.find((name) => row.startsWith(name)) ?? 'session')).toEqual(['p1', 'p2', 'p3', 'p4', 'session']);
+  });
+
   it('says when nothing matches and starts over when the text is cleared', async () => {
     const { emitted } = await openSidebar(scene());
     const field = await openSearch();

@@ -50,7 +50,7 @@ type Item =
   | { kind: 'session'; key: string; section?: SectionHead; hit: Hit };
 
 const RESULT_CAP = 200;
-const EMPTY_QUERY_WORKSPACE_CAP = 3;
+const EMPTY_QUERY_WORKSPACE_CAP = 4;
 const WORKSPACE_RESULT_CAP = 50;
 const SNIPPET_RADIUS = 40;
 const CONTENT_ONLY_SNIPPET_LEAD = 6;
@@ -392,7 +392,13 @@ onMounted(() => {
                 </template>
               </span>
               <!-- eslint-enable vue/no-v-html -->
-              <span v-if="item.hit.session.pullRequest" class="sd-pr">PR #{{ item.hit.session.pullRequest.number }}</span>
+              <span class="sd-tail">
+                <template v-if="item.hit.session.pullRequest">
+                  <span class="sd-pr">PR #{{ item.hit.session.pullRequest.number }}</span>
+                  <span aria-hidden="true">｜</span>
+                </template>
+                <span class="sd-time">{{ item.hit.session.time }}</span>
+              </span>
             </button>
           </template>
         </template>
@@ -613,9 +619,9 @@ onMounted(() => {
   .sd-dot--running::after { animation: none; }
 }
 /*
- * One line: title, then path or "project｜snippet" 8 after it, PR number at the
+ * One line: title, then path or "project｜snippet" 8 after it, "PR｜time" at the
  * right edge. When space runs out the snippet gives way first, then the project
- * name, then the title; the PR number is always shown in full.
+ * name, then the title; the PR number and time are always shown in full.
  */
 .sd-title {
   flex: 0 1 auto;
@@ -640,8 +646,9 @@ onMounted(() => {
   line-height: var(--sd-lh-c1);
   color: var(--color-text-faint);
 }
-.sd-pr {
+.sd-tail {
   flex: none;
+  display: flex;
   /* With the row's 6 gap: 16 clear of a truncated project name. */
   margin-left: 10px;
   white-space: nowrap;

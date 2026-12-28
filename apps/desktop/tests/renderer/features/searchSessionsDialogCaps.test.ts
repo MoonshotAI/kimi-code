@@ -86,7 +86,7 @@ describe('SearchSessionsDialog workspace paths', () => {
 describe('SearchSessionsDialog result caps', () => {
   it('shows only the first few workspaces before a query is typed', async () => {
     await mountDialog(300);
-    expect(workspaceRows()).toBe(3);
+    expect(workspaceRows()).toBe(4);
   });
 
   it('caps workspace matches for a broad query', async () => {
@@ -111,7 +111,7 @@ describe('SearchSessionsDialog type filter', () => {
 
   it('lists every project under the project filter and only sessions under the session filter', async () => {
     await mountDialog(10, 4);
-    expect(workspaceRows()).toBe(3);
+    expect(workspaceRows()).toBe(4);
     key('ArrowRight');
     await nextTick();
     expect(workspaceRows()).toBe(10);
@@ -178,16 +178,15 @@ describe('SearchSessionsDialog session row metadata', () => {
     await nextTick();
   }
 
-  it('ends a row with its pull request number, before and after a query, and never the time', async () => {
+  it('ends a row with its pull request number and time, or just the time, before and after a query', async () => {
     await mountSessions([
       { ...session(1), pullRequest: { number: 7378, state: 'open', url: 'https://example.test/pull/7378' } },
       { ...session(2), pullRequest: null },
     ]);
-    const labels = () => [...document.querySelectorAll('.sd-row')].map((row) => row.querySelector('.sd-pr')?.textContent ?? null);
-    expect(labels()).toEqual(['PR #7378', null]);
-    expect(document.querySelector('.sd-list')?.textContent).not.toContain('1m');
+    const tails = () => [...document.querySelectorAll('.sd-tail')].map((tail) => tail.textContent?.replaceAll(/\s/g, ''));
+    expect(tails()).toEqual(['PR#7378｜1m', '1m']);
     await search('project');
-    expect(labels()).toEqual(['PR #7378', null]);
+    expect(tails()).toEqual(['PR#7378｜1m', '1m']);
   });
 
   it('caps the project name only while a snippet needs the room', async () => {
