@@ -64,7 +64,7 @@ onUnmounted(() => {
       <InlineNotice v-if="reason" tone="danger" class="etr-reason">{{ reason }}</InlineNotice>
       <p v-if="hint || command" class="etr-solution">
         <span v-if="hint" class="etr-hint">{{ hint }}</span><Tooltip v-if="command" :text="command"><Link
-          variant="muted"
+          underline
           class="etr-action etr-command"
           :class="failure === 'executor_not_found' ? 'etr-install-command' : 'etr-update-command'"
           @click.stop="copyCommand"
@@ -85,7 +85,6 @@ onUnmounted(() => {
 .etr-failure { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); width: 100%; min-width: 0; }
 .etr-solution { margin: 0; min-width: 0; }
 .etr-hint { color: var(--color-text-muted); }
-.etr-action:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
-.etr-command { display: inline; vertical-align: baseline; white-space: nowrap; }
-.etr-hint + .etr-command { margin-inline-start: var(--space-1-5); }
+.etr-command { display: inline; margin-inline-start: var(--space-2); color: var(--color-link); vertical-align: baseline; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.etr-command:hover { color: var(--color-link-hover); }
 </style>
