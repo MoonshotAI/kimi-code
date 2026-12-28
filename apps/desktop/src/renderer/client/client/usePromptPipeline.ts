@@ -893,12 +893,12 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       sessionViewsStore().clearUnread(sid);
       return 'queued';
     }
-    return submitPromptInternal(sid, prompt, { delivery: 'steer', editText });
+    return submitPromptInternal(sid, prompt, { delivery: isCompacting?.(sid) === true ? 'queue' : 'steer', editText });
   }
 
   async function steerQueued(promptId: string): Promise<'ok' | 'rejected'> {
     const sid = sessionsStore().activeSessionId;
-    if (sid === undefined) return 'rejected';
+    if (sid === undefined || isCompacting?.(sid) === true) return 'rejected';
     const localEntries = promptStore().queuedBySession[sid] ?? [];
     const localIndex = localEntries.findIndex((entry) => entry.id === promptId);
     if (localIndex >= 0) {
