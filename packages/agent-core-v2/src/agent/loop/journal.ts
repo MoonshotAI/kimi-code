@@ -140,7 +140,7 @@ export class LoopJournal implements IDisposable {
         interruptReason: result.type === 'completed' ? undefined : turnInterruptReason(result),
         stopReason: result.type === 'completed' ? result.stopReason : undefined,
         requestId,
-        replyModel: modelSteps !== undefined && replyModel?.requestId === requestId ? replyModel?.model : undefined,
+        replyModel: result.type !== 'cancelled' && modelSteps !== undefined && replyModel?.requestId === requestId ? replyModel?.model : undefined,
         modelSteps,
         continuation: event.continuation,
       ...(promptIds === undefined ? {} : { promptIds }),

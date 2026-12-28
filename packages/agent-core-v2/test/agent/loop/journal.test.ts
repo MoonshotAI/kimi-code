@@ -802,7 +802,7 @@ describe('loop journal terminal records', () => {
     expect(stepEnds.map((event) => event.thinkingEffort)).toEqual(['high', 'off', undefined, undefined]);
   });
 
-  it('commits TurnEnded through the dispatcher and publishes AgentLoopEvent after wire enqueue before drain and flush', async () => {
+  it('commits TurnEnded through the dispatcher without publishing AgentLoopEvent before drain and flush', async () => {
     const persisted: WireRecord[] = [];
     const sessionBus = new EventBusService();
     const ix = new TestInstantiationService();
