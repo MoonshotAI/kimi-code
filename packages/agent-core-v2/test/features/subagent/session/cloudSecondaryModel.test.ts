@@ -245,6 +245,28 @@ describe('CloudSecondaryModelService (effective secondary_model overlay)', () =>
     expect(config.get(SECONDARY_MODEL_SECTION)).toEqual(remaining);
   });
 
+  it('rebases a pending cloud edit on a newer local pool saved by another process', async () => {
+    const { config, storage } = await setup({
+      cloudValue: { version: 1, models: { k3: 'cloud' }, rule: 'cloud rule' },
+    });
+    const otherPool = '[secondary_model.models]\n"kimi-code/fast" = "other process"\n';
+    await storage.write('', 'config.toml', new TextEncoder().encode(otherPool));
+    await config.set(SECONDARY_MODEL_SECTION, { models: { 'kimi-code/k3': 'edited' } });
+    expect(config.inspect(SECONDARY_MODEL_SECTION).userValue).toEqual({
+      models: { 'kimi-code/fast': 'other process', 'kimi-code/k3': 'edited' },
+    });
+  });
+
+  it('does not dismiss a cloud version when a reset fails to persist', async () => {
+    const { config, storage, setCloud } = await setup({
+      cloudValue: { version: 1, models: { k3: 'deep' } },
+    });
+    await storage.write('', 'config.toml', new TextEncoder().encode('['));
+    await expect(config.set(SECONDARY_MODEL_SECTION, null)).rejects.toThrow();
+    setCloud({ version: 1, models: { k3: 'updated' } });
+    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({ models: { 'kimi-code/k3': 'updated' } });
+  });
+
   it('rejects a malformed edit without treating it as a reset', async () => {
     const { config, readDiskToml } = await setup({
       cloudValue: { version: 1, models: { k3: 'deep' } },

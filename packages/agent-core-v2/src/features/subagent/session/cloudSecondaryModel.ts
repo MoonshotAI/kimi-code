@@ -28,7 +28,11 @@ import {
   type SecondaryModelConfig,
 } from './configSection';
 import { SecondaryModelDismissals } from './secondaryModelDismissals';
-import { serializeSecondaryModelEntry, type SecondaryModelEntry } from './secondaryModelSchema';
+import {
+  hasSecondaryModelPool,
+  serializeSecondaryModelEntry,
+  type SecondaryModelEntry,
+} from './secondaryModelSchema';
 
 export interface ICloudSecondaryModelService {
   readonly _serviceBrand: undefined;
@@ -39,13 +43,9 @@ export interface ICloudSecondaryModelService {
 export const ICloudSecondaryModelService: ServiceIdentifier<ICloudSecondaryModelService> =
   createDecorator<ICloudSecondaryModelService>('cloudSecondaryModelService');
 
-function hasPool(section: SecondaryModelConfig | undefined): boolean {
-  return Object.keys(section?.models ?? {}).length > 0 || (section?.providers?.length ?? 0) > 0;
-}
-
 function hasLocalConfig(section: SecondaryModelConfig | undefined): boolean {
   return (
-    hasPool(section) ||
+    hasSecondaryModelPool(section) ||
     section?.followMain !== undefined ||
     (typeof section?.rule === 'string' && section.rule.trim().length > 0)
   );
@@ -91,11 +91,6 @@ export class CloudSecondaryModelService
     const fallback = this._register(
       config.registerSectionFallback<SecondaryModelConfig>(SECONDARY_MODEL_SECTION, {
         provide: (local) => hasLocalConfig(local) ? undefined : this.section,
-        toUserValue: (edited) => {
-          if (hasPool(edited)) return edited;
-          const rule = edited.rule?.trim();
-          return rule && rule !== this.section?.rule ? edited : undefined;
-        },
         onDidPersist: (value) => {
           this.dismissals.record(this.tracked.peek(), value === undefined);
           this.section = this.resolveSection();

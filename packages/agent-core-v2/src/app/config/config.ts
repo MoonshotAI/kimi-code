@@ -8,7 +8,7 @@ export interface ConfigSchema<T> {
   parse(value: unknown): T;
 }
 
-export type ConfigMerge<T> = (base: T | undefined, patch: unknown) => T | undefined;
+export type ConfigMerge<T> = (base: T | undefined, patch: unknown, fallback?: T) => T | undefined;
 
 export type EnvBinding =
   | string
@@ -141,7 +141,7 @@ export interface IConfigRegistry {
   registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): void;
   listEffectiveOverlays(): readonly ConfigEffectiveOverlay[];
   validate<T>(domain: string, value: unknown): T;
-  merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined;
+  merge<T>(domain: string, base: T | undefined, patch: unknown, fallback?: T): T | undefined;
   defaultValue<T>(domain: string): T | undefined;
 }
 
@@ -208,8 +208,7 @@ export interface ConfigReplaceSectionsOptions {
 
 export interface ConfigSectionFallback<T = unknown> {
   provide(local: T | undefined): T | undefined;
-  toUserValue(merged: T): T | undefined;
-  onDidPersist(value: T | undefined): void;
+  onDidPersist?(value: T | undefined): void;
 }
 
 export interface IConfigService {

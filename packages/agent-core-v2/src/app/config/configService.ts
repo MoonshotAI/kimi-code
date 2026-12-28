@@ -331,9 +331,9 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
     return (schema === undefined ? value : schema.parse(value)) as T;
   }
 
-  merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined {
-    const merge = this.sections.get(domain)?.merge ?? deepMerge;
-    return merge(base, patch) as T | undefined;
+  merge<T>(domain: string, base: T | undefined, patch: unknown, fallback?: T): T | undefined {
+    const merge: ConfigMerge<unknown> = this.sections.get(domain)?.merge ?? deepMerge;
+    return merge(base, patch, fallback) as T | undefined;
   }
 
   defaultValue<T>(domain: string): T | undefined {
@@ -568,13 +568,10 @@ export class ConfigService extends Disposable implements IConfigService {
     await this.enqueueStateTransition(async () => {
       this.assertPersistable();
       await this.persist(domain, (stagedRaw, stagedRawSnake) => {
-        const fallback = this.sectionFallbacks.get(domain);
-        const provided = fallback?.provide(stagedRaw[domain]);
-        const next = this.registry.merge(domain, provided ?? stagedRaw[domain], patch);
-        let validated = next === undefined ? undefined : this.registry.validate(domain, next);
-        if (fallback && provided !== undefined && validated !== undefined) {
-          validated = fallback.toUserValue(validated);
-        }
+        const local = stagedRaw[domain];
+        const fallback = this.sectionFallbacks.get(domain)?.provide(local);
+        const next = this.registry.merge(domain, local, patch, fallback);
+        const validated = next === undefined ? undefined : this.registry.validate(domain, next);
         const stripped = this.stripEnv(domain, validated, stagedRaw, stagedRawSnake);
         if (stripped === undefined) {
           delete stagedRaw[domain];
@@ -1122,7 +1119,7 @@ export class ConfigService extends Disposable implements IConfigService {
     }
     this.rawSnake = stagedRawSnake;
     this.raw = stagedRaw;
-    for (const domain of domains) this.sectionFallbacks.get(domain)?.onDidPersist(stagedRaw[domain]);
+    for (const domain of domains) this.sectionFallbacks.get(domain)?.onDidPersist?.(stagedRaw[domain]);
     this.diagnosticsList.length = 0;
     this.collectRawDiagnostics(stagedRawSnake);
   }
