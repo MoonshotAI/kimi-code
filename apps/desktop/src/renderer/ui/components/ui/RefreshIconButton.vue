@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, toRef } from 'vue';
-import { useSpinCycle } from '../../composables/useSpinCycle';
+import { computed, ref } from 'vue';
 import Icon from './Icon.vue';
 import IconButton from './IconButton.vue';
+import Spinner from './Spinner.vue';
 
 const props = withDefaults(defineProps<{
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'inline';
@@ -27,9 +27,16 @@ const emit = defineEmits<{
   click: [event: MouseEvent];
 }>();
 
+const SPINNER_SIZE = {
+  xs: 'xs',
+  sm: 'xs',
+  md: 'sm',
+  lg: 'md',
+  inline: 'xs',
+} as const;
+
 const buttonRef = ref<InstanceType<typeof IconButton>>();
-const glyphRef = ref<HTMLElement | null>(null);
-const { spinning } = useSpinCycle(toRef(props, 'loading'), glyphRef);
+const spinnerSize = computed(() => SPINNER_SIZE[props.size]);
 
 function onClick(event: MouseEvent): void {
   if (props.disabled || props.loading) {
@@ -42,7 +49,6 @@ function onClick(event: MouseEvent): void {
 
 defineExpose({
   el: computed(() => buttonRef.value?.el),
-  spinning,
 });
 </script>
 
@@ -61,22 +67,7 @@ defineExpose({
     :aria-disabled="disabled || loading || undefined"
     @click="onClick"
   >
-    <span ref="glyphRef" class="ui-refresh-icon-button__glyph" :data-spinning="spinning ? '' : undefined">
-      <Icon name="refresh" />
-    </span>
+    <Spinner v-if="loading" :size="spinnerSize" />
+    <Icon v-else name="refresh" />
   </IconButton>
 </template>
-
-<style scoped>
-.ui-refresh-icon-button__glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  transform-origin: center;
-}
-
-.ui-refresh-icon-button__glyph :deep(svg) {
-  display: block;
-}
-</style>

@@ -135,53 +135,24 @@ describe('RefreshIconButton', () => {
     expect(onClick).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
-    { elapsed: 0, expectedTurns: 1 },
-    { elapsed: 150, expectedTurns: 1 },
-    { elapsed: 700, expectedTurns: 1 },
-    { elapsed: 950, expectedTurns: 2 },
-  ])(
-    'completes turn $expectedTurns when loading settles at $elapsed ms and resumes if reloaded mid-turn',
-    async ({ elapsed, expectedTurns }) => {
-      const updateTiming = vi.fn();
-      const fakeAnimation = {
-        currentTime: elapsed,
-        effect: { updateTiming },
-        onfinish: null as (() => void) | null,
-        oncancel: null as (() => void) | null,
-        cancel: vi.fn(),
-      };
+  it('swaps the refresh glyph for the shared spinner while loading', async () => {
+    const loading = ref(false);
+    const el = mount({
+      setup: () => () => h(RefreshIconButton, { label: '刷新', size: 'sm', loading: loading.value }),
+    });
+    await nextTick();
+    expect(el.querySelector('svg')).not.toBeNull();
+    expect(el.querySelector('.ui-spinner')).toBeNull();
 
-      const loading = ref(false);
-      const el = mount({
-        setup: () => () => h(RefreshIconButton, { label: '刷新', loading: loading.value }),
-      });
-      await nextTick();
-      const glyph = el.querySelector('.ui-refresh-icon-button__glyph') as HTMLElement;
-      const animateSpy = vi.fn(() => fakeAnimation as unknown as Animation);
-      glyph.animate = animateSpy;
+    loading.value = true;
+    await nextTick();
+    const spinner = el.querySelector('.ui-spinner');
+    expect(spinner?.classList.contains('ui-spinner--xs')).toBe(true);
+    expect(el.querySelector('svg')).toBeNull();
 
-      loading.value = true;
-      await nextTick();
-      expect(animateSpy).toHaveBeenCalledOnce();
-      expect(glyph.hasAttribute('data-spinning')).toBe(true);
-
-      loading.value = false;
-      await nextTick();
-      expect(updateTiming).toHaveBeenLastCalledWith({ iterations: expectedTurns });
-      expect(glyph.hasAttribute('data-spinning')).toBe(true);
-
-      loading.value = true;
-      await nextTick();
-      expect(updateTiming).toHaveBeenLastCalledWith({ iterations: Infinity });
-
-      loading.value = false;
-      await nextTick();
-      expect(updateTiming).toHaveBeenLastCalledWith({ iterations: expectedTurns });
-
-      fakeAnimation.onfinish?.();
-      await nextTick();
-      expect(glyph.hasAttribute('data-spinning')).toBe(false);
-    },
-  );
+    loading.value = false;
+    await nextTick();
+    expect(el.querySelector('svg')).not.toBeNull();
+    expect(el.querySelector('.ui-spinner')).toBeNull();
+  });
 });

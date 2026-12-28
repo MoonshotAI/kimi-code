@@ -76,7 +76,6 @@ export {
   type OverlayScrollbarThumb,
   type UseOverlayScrollbar,
 } from './composables/useOverlayScrollbar';
-export { useSpinCycle } from './composables/useSpinCycle';
 export { IconResolverKey, SIZE_PX, type IconSize } from './iconResolver';
 
 export { default as MetricBadge } from './components/ui/MetricBadge.vue';
