@@ -479,7 +479,6 @@ export default {
   secondaryModelSection: 'Subagents',
   secondaryModelCandidates: 'Available models',
   followMainModel: 'Follow main model',
-  secondaryModelFollowPlus: 'Follow main model +{n}',
   secondaryModelFollowRowHint: 'Inherits the current model and live thinking effort',
   secondaryModelAllProviderModels: 'All models',
   secondaryModelAllProviderModelsHint: 'Updates automatically with the model list',

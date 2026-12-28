@@ -479,7 +479,6 @@ export default {
   secondaryModelSection: '子智能体',
   secondaryModelCandidates: '可选模型',
   followMainModel: '跟随主模型',
-  secondaryModelFollowPlus: '跟随主模型 +{n}',
   secondaryModelFollowRowHint: '沿用当前模型与实时思考强度',
   secondaryModelAllProviderModels: '全部模型',
   secondaryModelAllProviderModelsHint: '随模型列表自动更新',

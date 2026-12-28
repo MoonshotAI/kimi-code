@@ -124,11 +124,7 @@ const summaryText = computed(() => {
       ? `${t('settings.followMainModel')} · ${emptySummary}`
       : emptySummary;
   }
-  if (followMain.value) {
-    return items.value.length === 0
-      ? t('settings.followMainModel')
-      : t('settings.secondaryModelFollowPlus', { n: items.value.length });
-  }
+  if (followMain.value && items.value.length === 0) return t('settings.followMainModel');
   return t('settings.secondaryModelSelectedCount', { n: items.value.length }, items.value.length);
 });
 
