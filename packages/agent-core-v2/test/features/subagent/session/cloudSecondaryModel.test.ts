@@ -175,6 +175,7 @@ describe('CloudSecondaryModelService (effective secondary_model overlay)', () =>
     let parseSchema: ((value: unknown) => unknown) | undefined;
     const clientConfigs: IKimiCodeClientConfigService = {
       _serviceBrand: undefined,
+      fetch: async () => { throw new Error('Cloud model defaults require a tracked identity'); },
       track: <T,>(opts: KimiCodeClientConfigOptions<T>): KimiCodeClientConfig<T> => {
         minRefreshIntervalMs = opts.minRefreshIntervalMs;
         parseSchema = (raw) => opts.schema.parse(raw);

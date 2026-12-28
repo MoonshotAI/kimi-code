@@ -1,7 +1,9 @@
 import {
+  type ClientConfigRequestResult,
   KIMI_CODE_PROVIDER_NAME,
   OAuthUnauthorizedError,
   requestClientConfigs,
+  resolveClientConfigsBaseUrl,
   resolveKimiCodeRuntimeAuth,
   tokenIdentity,
   workspaceKindOf,
@@ -41,7 +43,7 @@ interface Dependencies {
   readonly log: ILogService;
 }
 
-export interface ManagedKimiCodeAuth {
+interface ManagedKimiCodeAuth {
   readonly baseUrl: string;
   readonly oauthRef: OAuthRef;
   readonly slotKey: string;
@@ -66,6 +68,24 @@ export class KimiCodeClientConfigService implements IKimiCodeClientConfigService
     @ILogService log: ILogService,
   ) {
     this.deps = { bootstrap, config, oauth, toolkit, providers, telemetry, log };
+  }
+
+  async fetch(names: readonly string[]): Promise<ClientConfigRequestResult> {
+    const { bootstrap, oauth } = this.deps;
+    const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+    const auth = resolveManagedKimiCodeAuth(this.deps);
+    const baseUrl = auth?.baseUrl ?? resolveClientConfigsBaseUrl(
+      KIMI_REGION_PROFILES[oauth.getRegion()].baseUrl,
+      kimiRegionEnv(bootstrap)['KIMI_CODE_BASE_URL'],
+    );
+    const provider = auth && oauth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);
+    const token = provider && await abortable(provider.getAccessToken(), signal).catch(() => undefined);
+    return requestClientConfigs(baseUrl, names, {
+      accessToken: token?.trim() ? token : undefined,
+      headers: bootstrap.args.requestHeaders,
+      signal,
+      timeoutMs: FETCH_TIMEOUT_MS,
+    });
   }
 
   track<T>(options: KimiCodeClientConfigOptions<T>): KimiCodeClientConfig<T> {
@@ -221,11 +241,11 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
   }
 }
 
-export function resolveManagedKimiCodeAuth({
+function resolveManagedKimiCodeAuth({
   bootstrap,
   oauth,
   providers,
-}: Pick<Dependencies, 'bootstrap' | 'oauth' | 'providers'>): ManagedKimiCodeAuth | undefined {
+}: Dependencies): ManagedKimiCodeAuth | undefined {
   const provider = providers.getProviderConfig(KIMI_CODE_PROVIDER_NAME);
   if (
     provider === undefined ||

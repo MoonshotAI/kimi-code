@@ -1,3 +1,4 @@
+import type { ClientConfigRequestResult } from '@moonshot-ai/kimi-code-account';
 import type { z } from 'zod';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
@@ -30,6 +31,9 @@ export interface KimiCodeClientConfig<T> extends IDisposable {
 
 export interface IKimiCodeClientConfigService {
   readonly _serviceBrand: undefined;
+
+  /** Fetches once without caching. A missing OAuth token permits an anonymous request. */
+  fetch(names: readonly string[]): Promise<ClientConfigRequestResult>;
 
   /**
    * Starts keeping one `client_configs` entry fetched with the signed-in Kimi Code OAuth identity,
