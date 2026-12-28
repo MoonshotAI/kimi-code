@@ -36,7 +36,6 @@ import {
 } from '../../core/lib';
 import { Badge, Banner, Button, Dialog, IconButton, Input, Select, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
-import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
 import SettingsSubpage from './SettingsSubpage.vue';
 import { BlockState, ExpandToggle } from './ui';
@@ -151,19 +150,13 @@ const form = reactive<ProviderFormState>({
 
 const contentTouched = ref(false);
 const nameEdited = ref(false);
-const idEdited = ref(false);
 
 const existingProvider = computed(() => {
   const id = form.id.trim();
   return providers.value.find((p) => p.id === id);
 });
 
-function onIdEdited(): void {
-  idEdited.value = true;
-}
-
 function onIdCancel(): void {
-  idEdited.value = false;
   if (validationError.value === 'idRequired' || validationError.value === 'idInvalid') {
     validationError.value = null;
   }
@@ -181,7 +174,7 @@ function onIdCancel(): void {
 
 function onNameInput(): void {
   nameEdited.value = true;
-  if (props.mode === 'add' && !idEdited.value) {
+  if (props.mode === 'add') {
     form.id = providerIdFromName(
       form.displayName ?? '',
       new Set(providers.value.map((p) => p.id)),
@@ -226,7 +219,6 @@ function fill(): void {
   }
   contentTouched.value = false;
   nameEdited.value = false;
-  idEdited.value = false;
 }
 
 watch(
@@ -237,11 +229,11 @@ watch(
 );
 
 watch(catalogEntry, (entry, prev) => {
-  if (entry === undefined || entry === prev || props.mode !== 'preset' || contentTouched.value || idEdited.value) return;
+  if (entry === undefined || entry === prev || props.mode !== 'preset' || contentTouched.value) return;
   const p = preset.value;
   if (p === undefined) return;
   const override = kimiCodingProviderFor(p.catalogId);
-  if (form.id === p.catalogId && !idEdited.value) form.id = presetProviderId(p, entry);
+  if (form.id === p.catalogId) form.id = presetProviderId(p, entry);
   if (!nameEdited.value) form.displayName = presetName.value;
   form.type = override?.type ?? entry.wireType ?? 'openai';
   form.baseUrl = override?.baseUrl ?? entry.baseUrl ?? '';
@@ -407,7 +399,7 @@ function showValidationError(code: ProviderFormError): void {
   validationError.value = code;
   void nextTick(() =>
     formRoot.value
-      ?.querySelector<HTMLElement>('.provider-form__error, .pid-error, .pmt-error, [aria-invalid="true"]')
+      ?.querySelector<HTMLElement>('.provider-form__error, .pmt-error, [aria-invalid="true"]')
       ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
   );
 }
@@ -436,11 +428,12 @@ const modelTableError = computed(() => {
   };
 });
 
-const idError = computed(() =>
-  validationError.value === 'idRequired' || validationError.value === 'idInvalid'
-    ? t(`providers.error.${validationError.value}`)
-    : '',
-);
+const nameError = computed(() => {
+  const code = validationError.value;
+  return code === 'nameRequired' || code === 'idRequired' || code === 'idInvalid'
+    ? t(`providers.error.${code}`)
+    : '';
+});
 
 const apiKeyPlaceholder = computed(() => {
   if (managed.value) return t('providers.apiKeyManaged');
@@ -464,7 +457,7 @@ async function submit(): Promise<void> {
       const p = preset.value;
       if (p === undefined) return;
       const id = form.id.trim();
-      if (!contentTouched.value && !idEdited.value && kimiCodingProviderFor(p.catalogId) === null) {
+      if (!contentTouched.value && kimiCodingProviderFor(p.catalogId) === null) {
         const displayName = importedProviderDisplayName(form.displayName ?? '', id, {
           existing: existingProvider.value !== undefined,
           nameEdited: nameEdited.value,
@@ -647,20 +640,12 @@ const editTitle = computed(() =>
           size="sm"
           placeholder="My OpenAI"
           :disabled="managed"
-          :error="validationError === 'nameRequired'"
+          :error="nameError !== ''"
           autocomplete="off"
           spellcheck="false"
           @input="onNameInput"
         />
-        <p v-if="validationError === 'nameRequired'" class="provider-form__error">{{ t('providers.error.nameRequired') }}</p>
-        <ProviderIdField
-          v-if="!managed && props.mode !== 'edit'"
-          v-model="form.id"
-          :editable="props.mode !== 'edit'"
-          :error="idError"
-          @edited="onIdEdited"
-          @cancel="onIdCancel"
-        />
+        <p v-if="nameError !== ''" class="provider-form__error">{{ nameError }}</p>
       </div>
 
       <div class="provider-form__field">

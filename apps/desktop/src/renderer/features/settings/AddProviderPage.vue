@@ -24,7 +24,6 @@ import { splitSearchMatches } from '../../lib/highlightMatch';
 import { Button, Icon, IconButton, Input, isImeKeyEvent, Link, SearchField, Select } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
-import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
 import { BackLink, BlockState, InlineNotice, SettingsRow, SettingsSection } from './ui';
 import { SettingsSubpageDepthKey } from './useSettingsSubpage';
@@ -206,12 +205,6 @@ function selectEntry(entry: AppCatalogProvider): void {
 function backToCatalog(): void {
   selected.value = null;
   importError.value = '';
-}
-
-function resetImportId(): void {
-  const entry = selected.value;
-  if (entry === null) return;
-  importForm.value.id = catalogNameToProviderId(entry.name, entry.id);
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -569,7 +562,6 @@ async function submitRegistry(): Promise<void> {
           spellcheck="false"
           @input="nameEdited = true"
         />
-        <ProviderIdField v-model="importForm.id" editable @cancel="resetImportId" />
         <InlineNotice v-if="overwritten !== undefined" tone="warning">
           {{ t('providers.catalog.overwriteWarning', { name: providerDisplayName(overwritten.id, t, [overwritten]) }) }}
         </InlineNotice>

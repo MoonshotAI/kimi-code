@@ -29,9 +29,6 @@ export default {
   sourceGroupPreset: 'Preset providers',
   sourceGroupOther: 'Other ways',
   fieldId: 'Name',
-  fieldProviderId: 'ID',
-  editProviderId: 'Edit',
-  providerIdHint: 'Stored in config.toml and used as the prefix of model keys (for example kimi -m DeepSeek/deepseek-v4-pro); it cannot be changed after the provider is created',
   fieldType: 'API Protocol',
   types: {
     kimi: 'Kimi',

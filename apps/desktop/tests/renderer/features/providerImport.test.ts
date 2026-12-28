@@ -46,7 +46,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => ({
 
 import AddProviderPage from '../../../src/renderer/features/settings/AddProviderPage.vue';
 import ProviderForm from '../../../src/renderer/features/settings/ProviderForm.vue';
-import { cleanup, containing, getByRole, getByText, isHidden, msg, press, queryAllByText, render, settle, typeInto } from './helpers/dom';
+import { cleanup, containing, getByRole, getByText, isHidden, msg, queryAllByText, render, settle, typeInto } from './helpers/dom';
 
 const acme: AppCatalogProvider = {
   id: 'acme',
@@ -113,12 +113,6 @@ const chooseSource = async (label: string): Promise<void> => {
   getByRole(document.body, 'option', { name: label }).click();
   await settle();
 };
-const idInput = (): HTMLInputElement => {
-  const found = visible<HTMLInputElement>('.pid input');
-  if (found.length !== 1) throw new Error(`Found ${found.length} provider ID inputs`);
-  return found[0]!;
-};
-const idValue = (): string | null | undefined => visible<HTMLElement>('.pid-value')[0]?.textContent;
 
 beforeEach(() => {
   added.mockReset();
@@ -210,28 +204,6 @@ describe('moving between the directory and the import form', () => {
     getByRole(host, 'button', { name: containing('Acme AI') });
   });
 
-  it('restores the directory ID when the ID edit is cancelled or escaped', async () => {
-    getByRole(host, 'button', { name: containing('Acme AI') }).click();
-    await settle();
-    expect(idValue()).toBe('Acme AI');
-
-    await click(msg('providers.editProviderId'));
-    typeInto(idInput(), 'acme-edited');
-    await nextTick();
-    await click(msg('common.cancel'));
-    expect(visible('.pid input')).toEqual([]);
-    expect(idValue()).toBe('Acme AI');
-
-    await click(msg('providers.editProviderId'));
-    typeInto(idInput(), 'acme-escaped');
-    await nextTick();
-    press(idInput(), 'Escape');
-    await settle();
-    expect(visible('.pid input')).toEqual([]);
-    expect(idValue()).toBe('Acme AI');
-    getByRole(host, 'button', { name: msg('providers.catalog.importAction') });
-    expect(cancel).not.toHaveBeenCalled();
-  });
 });
 
 describe('adding providers from an api.json address', () => {

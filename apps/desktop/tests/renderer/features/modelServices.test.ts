@@ -155,12 +155,6 @@ async function sourceOptions(): Promise<string[]> {
   await settle();
   return labels;
 }
-const idInput = (): HTMLInputElement => visibleForm().querySelector<HTMLInputElement>('.pid input')!;
-const idValue = (): string | null | undefined => visibleForm().querySelector('.pid-value')?.textContent;
-async function cancelIdEdit(): Promise<void> {
-  getByRole(visibleForm().querySelector('.pid')!, 'button', { name: msg('common.cancel') }).click();
-  await settle();
-}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -205,7 +199,6 @@ describe('adding a model service by hand', () => {
     };
     await save('nameRequired');
     await fill(field('providers.fieldId'), 'My gateway!');
-    getByText(host, 'My gateway-2');
     await save('apiKeyRequired');
     await fill(field('providers.fieldApiKey'), ' sk-1 ');
     await save('baseUrlRequired');
@@ -235,67 +228,13 @@ describe('adding a model service by hand', () => {
         models: [expect.objectContaining({ model: 'gate-1', maxContextSize: 12000, capabilities: ['tool_use', 'thinking'] })],
       },
     ]);
+    expect(addProvider.mock.calls[0]?.[0].id).toBe('My gateway-2');
     expect(notices()).toEqual([['success', msg('providers.added'), undefined]]);
     expect(listed()).toEqual([listRow('My gateway', 'openai', 0), listRow('My gateway!', 'openai', 1)]);
   });
 
-  it('keeps an ID the user typed when the name changes, and refuses one with a slash', async () => {
-    await fill(field('providers.fieldId'), 'Team');
-    await click(msg('providers.editProviderId'));
-    const id = [...host.querySelectorAll('input')].find((input) => !isHidden(input) && input.value === 'Team' && input.placeholder === '')!;
-    await fill(id, 'team/one');
-    await fill(field('providers.fieldId'), 'Team two');
-    expect(id.value).toBe('team/one');
-    await click(msg('providers.save'));
-    expect(queryAllByText(host, msg('providers.error.idInvalid'))).toHaveLength(1);
-    await fill(id, 'team-one');
-    await fill(field('providers.fieldApiKey'), 'sk-1');
-    await fill(field('providers.fieldBaseUrl'), 'https://gate.example.test');
-    await fill(inputs(msg('providers.modelIdPlaceholder'))[0]!, 'gate-1');
-    await fill(inputs(msg('providers.modelContextPlaceholder'))[0]!, '9');
-    await click(msg('providers.save'));
-    expect(addProvider.mock.calls.map(([input]) => [input.id, input.displayName])).toEqual([['team-one', 'Team two']]);
-  });
 
-  it('restores the generated ID on Cancel or Escape and follows the name again', async () => {
-    await fill(field('providers.fieldId'), 'Team');
-    expect(idValue()).toBe('Team');
 
-    await click(msg('providers.editProviderId'));
-    await fill(idInput(), 'team-custom');
-    await fill(field('providers.fieldId'), 'Team two');
-    expect(idInput().value).toBe('team-custom');
-    await cancelIdEdit();
-    expect(visibleForm().querySelector('.pid input')).toBeNull();
-    expect(idValue()).toBe('Team two');
-
-    await fill(field('providers.fieldId'), 'Team three');
-    expect(idValue()).toBe('Team three');
-
-    await click(msg('providers.editProviderId'));
-    await fill(idInput(), 'team-escaped');
-    press(idInput(), 'Escape');
-    await settle();
-    expect(visibleForm().querySelector('.pid input')).toBeNull();
-    expect(idValue()).toBe('Team three');
-
-    await fill(field('providers.fieldId'), 'Team four');
-    expect(idValue()).toBe('Team four');
-    expect(addProvider).not.toHaveBeenCalled();
-  });
-
-  it('puts an invalid ID error under the ID input and clears it when the edit is cancelled', async () => {
-    await fill(field('providers.fieldId'), 'Team');
-    await click(msg('providers.editProviderId'));
-    await fill(idInput(), '-team');
-    await click(msg('providers.save'));
-
-    const inline = visibleForm().querySelector('.pid-edit-field .pid-error');
-    expect(inline?.textContent).toBe(msg('providers.error.idInvalid'));
-    await cancelIdEdit();
-    expect(idValue()).toBe('Team');
-    expect(queryAllByText(host, msg('providers.error.idInvalid'))).toEqual([]);
-  });
 
   it('drops the /v1 of the address for Anthropic and cannot list the models of Vertex AI', async () => {
     expect(button(msg('providers.fetchModels.button')).disabled).toBe(true);
@@ -398,7 +337,6 @@ describe('adding a well-known model service', () => {
     await chooseSource('MiniMax Token Plan (minimax.io)');
     expect(field('providers.fieldId').value).toBe('MiniMax Token Plan (minimax.io)');
     expect(modelIds()).toEqual(['minimax-coding-plan-large', 'minimax-coding-plan-small']);
-    getByText(host, 'MiniMax Token Plan');
     importCatalogProvider.mockRejectedValueOnce(new Error('No access to this plan'));
     await fill(field('providers.fieldApiKey'), 'sk-mm');
     await click(msg('providers.save'));
@@ -471,7 +409,9 @@ describe('adding a well-known model service', () => {
     arrive([catalogEntry('minimax-coding-plan', 'MiniMax Token Plan (minimax.io)')]);
     await settle(8);
     expect(field('providers.fieldId').value).toBe('MiniMax Token Plan (minimax.io)');
-    getByText(host, 'MiniMax Token Plan');
+    await fill(field('providers.fieldApiKey'), 'sk-mm');
+    await click(msg('providers.save'));
+    expect(importCatalogProvider.mock.calls.at(-1)?.[0].id).toBe('MiniMax Token Plan');
   });
 
   it('leaves the form alone when the directory arrives after the user typed an address', async () => {
@@ -505,14 +445,6 @@ describe('adding a well-known model service', () => {
 
   it.each<[string, () => Promise<unknown>, object]>([
     ['type', () => chooseType('providers.types.openai_responses'), { type: 'openai_responses' }],
-    [
-      'ID',
-      async () => {
-        await click(msg('providers.editProviderId'));
-        await fill([...host.querySelectorAll('input')].filter((input) => input.value === 'DeepSeek')[1]!, 'deepseek-work');
-      },
-      { id: 'deepseek-work' },
-    ],
     [
       'context size of a model',
       () => fill(inputs(msg('providers.modelContextPlaceholder'))[0]!, '64000'),
@@ -600,7 +532,7 @@ describe('importing from the directory', () => {
       catalogEntry('odd', 'Odd Cloud', { rejected: true, rejectReason: 'a-new-reason' }),
       catalogEntry('silent', 'Silent Cloud', { rejected: true }),
     ]);
-    providers = [saved('acme', { displayName: 'My Acme' })];
+    providers = [saved('Acme AI', { displayName: 'My Acme' })];
     await open();
     await click(msg('providers.addProvider'));
     await chooseSource(msg('providers.catalog.sourceCatalog'));
@@ -644,13 +576,8 @@ describe('importing from the directory', () => {
   it('warns before replacing a service with the same ID and asks for the address it needs', async () => {
     row('Acme AI').click();
     await settle();
-    expect(queryByText(host, containing('already uses this ID'))).toBeNull();
-    await click(msg('providers.editProviderId'));
-    const id = [...host.querySelectorAll('input')].filter((input) => !isHidden(input) && input.value === 'Acme AI')[1]!;
-    await fill(id, 'acme');
     const warning = getByText(host, msg('providers.catalog.overwriteWarning', { name: 'My Acme' }));
     expect(warning.closest('.inline-notice--warning')).not.toBeNull();
-    expect(warning.closest('.ap-field')).toBe(id.closest('.ap-field'));
     await fill(field('providers.fieldApiKey'), 'sk-acme');
     expect(field('providers.fieldApiKey').type).toBe('password');
     await click(msg('providers.showApiKey'));
@@ -662,9 +589,9 @@ describe('importing from the directory', () => {
     await fill(field('providers.fieldBaseUrl'), 'https://acme.example.test');
     await click(msg('providers.catalog.importAction'));
     expect(importCatalogProvider.mock.calls).toEqual([
-      [{ catalogId: 'acme', apiKey: 'sk-acme', baseUrl: 'https://acme.example.test' }],
+      [{ catalogId: 'acme', apiKey: 'sk-acme', id: 'Acme AI', baseUrl: 'https://acme.example.test' }],
     ]);
-    expect(listed()).toEqual([listRow('acme', 'openai', 0)]);
+    expect(listed()).toEqual([listRow('Acme AI', 'openai', 0)]);
   });
 
   it('goes back to the list without importing', async () => {
@@ -758,7 +685,7 @@ describe('changing a saved model service', () => {
     row('Alpha Cloud').click();
     await settle();
     expect(modelIds()).toEqual(['a1', 'a2']);
-    expect(queryByRole(host, 'button', { name: msg('providers.editProviderId') })).toBeNull();
+    expect(visibleForm().querySelector('.pid')).toBeNull();
     const key = field('providers.fieldApiKey');
     expect([key.value, key.type]).toEqual(['key-of-alpha', 'password']);
     await click(msg('providers.showApiKey'));

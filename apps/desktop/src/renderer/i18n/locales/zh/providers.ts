@@ -29,9 +29,6 @@ export default {
   sourceGroupPreset: '预设供应商',
   sourceGroupOther: '其他方式',
   fieldId: '名称',
-  fieldProviderId: 'ID',
-  editProviderId: '修改',
-  providerIdHint: 'ID 写在 config.toml 里，也是模型键的前缀（如 kimi -m DeepSeek/deepseek-v4-pro），创建后不能修改',
   fieldType: 'API 协议',
   types: {
     kimi: 'Kimi',
