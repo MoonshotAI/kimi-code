@@ -12,11 +12,10 @@ import { Badge, Button, Icon, IconButton, Menu, MenuItem, Spinner, Tooltip } fro
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import AddProviderPage from './AddProviderPage.vue';
 import ManagedProviderView from './ManagedProviderView.vue';
-import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
 import ProviderListRow from './ProviderListRow.vue';
 import SettingsPageAction, { SettingsPageActionsKey } from './SettingsPageAction.vue';
-import { SettingsRow, SettingsSection } from './ui';
+import { SettingsSection, StatusLabel } from './ui';
 
 const emit = defineEmits<{
   login: [];
@@ -234,25 +233,22 @@ function onManagedRow(): void {
 
       <template v-else>
         <SettingsSection :title="t('providers.groupManaged')">
-          <SettingsRow class="pp-row" interactive @click="onManagedRow">
-            <template #lead>
-              <ProviderBrandIcon :id="MANAGED_KIMI_CODE_PROVIDER_ID" size="sm" />
-            </template>
-            <span class="pp-name">
-              <span class="pp-id">{{ t('providers.kimiSubscription') }}</span>
+          <ProviderListRow
+            :icon-id="MANAGED_KIMI_CODE_PROVIDER_ID"
+            :name="t('providers.kimiSubscription')"
+            :model-count="signedIn ? managedModelCount : undefined"
+            @open="onManagedRow"
+          >
+            <template #badges>
               <Badge size="sm">{{ t('providers.managedBuiltin') }}</Badge>
               <Badge v-if="signedIn" size="sm">{{ t('providers.managedBadge') }}</Badge>
-            </span>
-            <template #trail>
-              <template v-if="signedIn">
-                <span class="pp-count">{{ t('providers.modelCount', { count: managedModelCount }) }}</span>
-                <Icon name="chevron-right" size="sm" class="pp-chev" />
-              </template>
-              <Button v-else variant="secondary" size="xs" @click.stop="emit('login')">
+            </template>
+            <template v-if="!signedIn" #trail>
+              <Button variant="secondary" size="xs" @click.stop="emit('login')">
                 {{ t('providers.loginAction') }}
               </Button>
             </template>
-          </SettingsRow>
+          </ProviderListRow>
         </SettingsSection>
 
         <SettingsSection v-if="showCustomSection" :title="t('providers.groupCustom')">
@@ -263,12 +259,18 @@ function onManagedRow(): void {
           <ProviderListRow
             v-for="p in manualProviders"
             :key="p.id"
-            :provider="p"
+            :icon-id="p.id"
+            :base-url="p.baseUrl"
             :name="providerDisplayName(p.id, t, [p])"
-            :model-count="modelCountFor(p)"
+            :model-count="p.hasApiKey ? modelCountFor(p) : undefined"
             :flash="flashId === p.id"
             @open="navigate({ kind: 'edit', provider: p })"
-          />
+          >
+            <template #badges>
+              <Badge size="sm">{{ p.type }}</Badge>
+              <StatusLabel v-if="!p.hasApiKey" status="pending" :label="t('providers.pendingConfig')" />
+            </template>
+          </ProviderListRow>
         </SettingsSection>
 
         <section v-for="group in registryGroups" :key="group.id" class="pp-source">
@@ -296,12 +298,18 @@ function onManagedRow(): void {
             <ProviderListRow
               v-for="p in group.providers"
               :key="p.id"
-              :provider="p"
+              :icon-id="p.id"
+              :base-url="p.baseUrl"
               :name="providerDisplayName(p.id, t, [p])"
-              :model-count="modelCountFor(p)"
+              :model-count="p.hasApiKey ? modelCountFor(p) : undefined"
               :flash="flashId === p.id"
               @open="navigate({ kind: 'edit', provider: p })"
-            />
+            >
+              <template #badges>
+                <Badge size="sm">{{ p.type }}</Badge>
+                <StatusLabel v-if="!p.hasApiKey" status="pending" :label="t('providers.pendingConfig')" />
+              </template>
+            </ProviderListRow>
           </div>
         </section>
 

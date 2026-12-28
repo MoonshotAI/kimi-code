@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import type { AppProvider } from '../../core/api';
-import { Badge, Icon } from '../../ui';
+import { Icon } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
-import { SettingsRow, StatusLabel } from './ui';
+import { SettingsRow } from './ui';
 
 defineProps<{
-  provider: AppProvider;
+  iconId: string;
+  baseUrl?: string;
   name: string;
-  modelCount: number;
+  modelCount?: number;
   flash?: boolean;
 }>();
 
@@ -19,18 +19,19 @@ const { t } = useI18n();
 <template>
   <SettingsRow class="pp-row" :class="{ flash }" interactive @click="emit('open')">
     <template #lead>
-      <ProviderBrandIcon :id="provider.id" :base-url="provider.baseUrl" size="sm" />
+      <ProviderBrandIcon :id="iconId" :base-url="baseUrl" size="sm" />
     </template>
     <span class="pp-name">
       <span class="pp-id">{{ name }}</span>
-      <Badge size="sm">{{ provider.type }}</Badge>
-      <StatusLabel v-if="!provider.hasApiKey" status="pending" :label="t('providers.pendingConfig')" />
+      <slot name="badges" />
     </span>
     <template #trail>
-      <span v-if="provider.hasApiKey" class="pp-count">
-        {{ t('providers.modelCount', { count: modelCount }) }}
-      </span>
-      <Icon name="chevron-right" size="sm" class="pp-chev" />
+      <slot name="trail">
+        <span v-if="modelCount !== undefined" class="pp-count">
+          {{ t('providers.modelCount', { count: modelCount }) }}
+        </span>
+        <Icon name="chevron-right" size="sm" class="pp-chev" />
+      </slot>
     </template>
   </SettingsRow>
 </template>
