@@ -33,7 +33,7 @@ export const darkColors: ColorPalette = {
   text: '#E0E0E0',
   textStrong: '#F5F5F5',
   textDim: '#888888',
-  textMuted: '#6B6B6B',
+  textMuted: '#767676',
 
   border: '#5A5A5A',
   borderFocus: '#E8A838',
@@ -46,7 +46,7 @@ export const darkColors: ColorPalette = {
   diffRemoved: '#E85454',
   diffAddedStrong: '#7AD99B',
   diffRemovedStrong: '#F08585',
-  diffGutter: '#6B6B6B',
+  diffGutter: '#767676',
   diffMeta: '#888888',
 
   roleUser: '#FFCB6B',

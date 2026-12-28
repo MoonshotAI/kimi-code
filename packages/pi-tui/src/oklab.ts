@@ -78,7 +78,8 @@ const okhslToOklabLightness = (x: number): number => (x * x + K1 * x) / (K3 * (x
 const linearToSrgb = (value: number): number =>
 	value > 0.0031308 ? 1.055 * value ** (1 / 2.4) - 0.055 : 12.92 * value;
 /** Inverse sRGB transfer function: encoded to linear channel, both 0-1. */
-const srgbToLinear = (value: number): number => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+export const srgbToLinear = (value: number): number =>
+	value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 
 /** Oklab [L, a, b] to linear sRGB [r, g, b] (0-1, may leave the gamut). */
 export function oklabToLinearSrgb(lab: Vector): Vector {
@@ -86,7 +87,7 @@ export function oklabToLinearSrgb(lab: Vector): Vector {
 }
 
 /** Linear sRGB [r, g, b] (0-1) to Oklab [L, a, b]. */
-function linearSrgbToOklab(rgb: Vector): Vector {
+export function linearSrgbToOklab(rgb: Vector): Vector {
 	return multiply(LMS_TO_LAB, multiply(LINEAR_SRGB_TO_LMS, rgb).map(Math.cbrt) as Vector);
 }
 
