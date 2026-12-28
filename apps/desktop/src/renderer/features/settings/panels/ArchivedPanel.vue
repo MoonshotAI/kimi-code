@@ -159,7 +159,7 @@ function archiveTime(iso: string): string {
           @update:model-value="archiveWsFilter = $event as string"
         >
           <template #option-icon="{ option }">
-            <Icon v-if="option.value !== 'all'" name="folder-closed" size="sm" />
+            <Icon :name="option.value === 'all' ? 'folder-tree' : 'folder-closed'" size="sm" />
           </template>
         </Select>
       </div>
