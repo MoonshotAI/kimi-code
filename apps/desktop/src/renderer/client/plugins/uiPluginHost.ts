@@ -1575,7 +1575,9 @@ function releaseWatchedSession(instance: PluginSandboxInstance, binding: PortBin
     globalWatchedSessionRefs.delete(sessionId);
     globalWatchedSessionVersion.value += 1;
     forgetPluginStreamSession(sessionId);
-    if (sessionsStore().activeSessionId !== sessionId) getEventConn()?.unsubscribeConversation(sessionId, ['main']);
+    if (useMainConversation().mainConversationOf(sessionId) === undefined) {
+      getEventConn()?.unsubscribeConversation(sessionId, ['main']);
+    }
   } else {
     globalWatchedSessionRefs.set(sessionId, next);
   }
