@@ -104,6 +104,11 @@ const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
 const RESET_POINTER_CURSOR = "\x1b]22;\x1b\\";
 const EXIT_RESET_POINTER_CURSOR = "\x1b]22;text\x1b\\\x1b]22;\x1b\\";
+/** Asks the terminal for its status, which it answers with STATUS_OK once it has read all that was written before. */
+const STATUS_QUERY = "\x1b[5n";
+const STATUS_OK = "\x1b[0n";
+/** How long to wait for the terminal to read a frame before the next one is written anyway, as a reply can get lost. */
+const FRAME_REPLY_TIMEOUT_MS = 250;
 const TMUX_PASTED_NEWLINE_RE = /\x1b\[(?:13(?:;1)?(?::1)?u|27;1;13~)/g;
 
 class StyleCodes {
@@ -222,6 +227,15 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private readonly pointer: DocumentPointer;
 	private emittedCursor: ConcreteCursor | undefined = undefined;
 	private cursorTouched = false;
+	/** Whether the terminal answers STATUS_QUERY; until it did once, frames neither ask nor wait. */
+	private dsrSupported = false;
+	/** Whether a frame was written that the terminal has not reported to have read. */
+	private frameInFlight = false;
+	/** The replies still to come. They come in order, so the last one is for the frame in flight. */
+	private repliesDue = 0;
+	private frameReplyTimer: NodeJS.Timeout | undefined;
+	/** Whether a frame was held back while another was in flight. */
+	private frameHeld = false;
 	protected override readonly textSelection: PageSelection;
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
@@ -565,7 +579,12 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				shift: event.shift,
 				alt: event.alt,
 				ctrl: event.ctrl,
-				...(event.wheelDelta === undefined ? {} : { wheelDelta: event.wheelDelta }),
+				...(event.wheelDelta === undefined
+					? {}
+					: {
+							wheelDelta: event.wheelDelta,
+							hostScrolls: this.latchedScrollView(event.screenX, event.screenY, event.wheelDelta) !== undefined,
+						}),
 			},
 			hostBusy,
 		);
@@ -674,6 +693,52 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	protected override afterTerminalStart(): void {
 		super.afterTerminalStart();
 		this.queryDocumentColors();
+		this.terminal.write(STATUS_QUERY);
+	}
+
+	protected override hideTerminalCursor(): void {
+		super.hideTerminalCursor();
+		this.presenter.forgetCursor();
+	}
+
+	protected override consumeTerminalReply(data: string): boolean {
+		if (data !== STATUS_OK) return false;
+		this.dsrSupported = true;
+		if (this.repliesDue > 0 && --this.repliesDue === 0) this.releaseHeldFrame();
+		return true;
+	}
+
+	/**
+	 * Writes a frame. Where the terminal answers, the next one waits until it has read this one, so that on a slow link
+	 * one frame at most is on its way, and what shows next is the latest state rather than every state before it.
+	 */
+	private writeFrame(frame: string): void {
+		if (!this.dsrSupported) {
+			this.terminal.write(frame);
+			return;
+		}
+		this.terminal.write(frame + STATUS_QUERY);
+		this.frameInFlight = true;
+		this.repliesDue++;
+		this.frameReplyTimer = setTimeout(() => this.releaseHeldFrame(), FRAME_REPLY_TIMEOUT_MS);
+		this.frameReplyTimer.unref();
+	}
+
+	private stopWaitingForReply(): void {
+		clearTimeout(this.frameReplyTimer);
+		this.frameReplyTimer = undefined;
+		this.frameInFlight = false;
+	}
+
+	private releaseHeldFrame(): void {
+		this.stopWaitingForReply();
+		if (!this.frameHeld) {
+			// A reply that got lost is not to delay the frames after a pause.
+			this.repliesDue = 0;
+			return;
+		}
+		this.frameHeld = false;
+		this.requestImmediateViewRender();
 	}
 
 	protected override async copyTextToClipboard(text: string): Promise<boolean> {
@@ -692,6 +757,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.focusedBox = undefined;
 		this.inDomPaste = false;
 		this.domPasteBuffer = "";
+		this.stopWaitingForReply();
+		this.repliesDue = 0;
+		this.frameHeld = false;
+		this.dsrSupported = false;
 		if (this.cursorTouched) {
 			this.terminal.write(EXIT_RESET_POINTER_CURSOR);
 			this.emittedCursor = undefined;
@@ -814,8 +883,16 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	protected override drawFrame(frame: ScreenFrame): void {
+		if (this.frameInFlight) {
+			this.frameHeld = true;
+			return;
+		}
 		const { width, height, contentOffset } = frame;
-		const fullRedraw = width !== this.presentedWidth || height !== this.presentedHeight;
+		const fullRedraw =
+			width !== this.presentedWidth ||
+			height !== this.presentedHeight ||
+			this.sawWidthResize ||
+			this.sawHeightResize;
 		if (fullRedraw) this.fullRedrawCount += 1;
 		if (width !== this.presentedWidth) this.contentRows = new FrameCache((line) => parseAnsiLine(line, width));
 		const buffer = this.nextBuffer(width, height);
@@ -885,19 +962,19 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			fullRedraw,
 			this.imagesNeedRedraw(images, buffer),
 		);
-		this.terminal.write(
-			this.presenter.present(buffer, {
-				fullRedraw,
-				rewriteRows: imageFrame.rewriteRows,
-				before: imageFrame.before,
-				images: imageFrame.rewriteRows
-					? images.map(({ row, column }, index) => ({ row, column, sequence: imageFrame.lines[index]! }))
-					: [],
-				imagesLast: imageFrame.drawImagesLast,
-				cursor,
-				showHardwareCursor: this.getShowHardwareCursor(),
-			}),
-		);
+		const output = this.presenter.present(buffer, {
+			fullRedraw,
+			rewriteRows: imageFrame.rewriteRows,
+			before: imageFrame.before,
+			images: imageFrame.rewriteRows
+				? images.map(({ row, column }, index) => ({ row, column, sequence: imageFrame.lines[index]! }))
+				: [],
+			imagesLast: imageFrame.drawImagesLast,
+			cursor,
+			showHardwareCursor: this.getShowHardwareCursor(),
+		});
+		if (output !== "") this.writeFrame(output);
+		this.forgetResizes();
 		this.presentedWidth = width;
 		this.presentedHeight = height;
 		this.images = images;

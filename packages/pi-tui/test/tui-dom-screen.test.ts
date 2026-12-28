@@ -1,8 +1,11 @@
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Input } from "../src/components/input.ts";
+import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
+import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { rgbColor } from "../src/colors.ts";
 import { withAlpha } from "../src/dom/color.ts";
@@ -18,6 +21,9 @@ import { TestTui } from "./test-tui.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
 const BEGIN_FRAME = "\x1b[?2026h";
+/** Asks the terminal for its status, which it reports once it has read all that was written before. */
+const STATUS_QUERY = "\x1b[5n";
+const STATUS_OK = "\x1b[0n";
 /** The query for the default colors and the 16 palette colors, ended by a device attributes request. */
 const COLOR_QUERY = /\x1b\]10;\?\x07\x1b\]11;\?\x07(?:\x1b\]4;\d+;\?\x07){16}\x1b\[c/g;
 const END_FRAME = "\x1b[?2026l";
@@ -136,11 +142,15 @@ describe("TuiDomScreen lifecycle", () => {
 				lifecycleOutput((terminal) => new TuiDomScreen(terminal)),
 			]);
 			assert.deepStrictEqual(
-				dom.map((step) => step.filter((write) => !write.match(COLOR_QUERY))),
+				dom.map((step) => step.filter((write) => !write.match(COLOR_QUERY) && write !== STATUS_QUERY)),
 				alt,
 			);
 			assert.deepStrictEqual(
 				dom.map((step) => step.filter((write) => write.match(COLOR_QUERY)).length),
+				[1, 0, 1, 0],
+			);
+			assert.deepStrictEqual(
+				dom.map((step) => step.filter((write) => write === STATUS_QUERY).length),
 				[1, 0, 1, 0],
 			);
 			const [start, stop] = dom;
@@ -160,7 +170,8 @@ describe("TuiDomScreen lifecycle", () => {
 		for (const mode of ["exit", "stop"] as const) {
 			const output = exitOutput(mode, "dom");
 			assert.strictEqual(output.match(COLOR_QUERY)?.length, 1, mode);
-			assert.strictEqual(output.replace(COLOR_QUERY, ""), exitOutput(mode, "alt"), mode);
+			assert.strictEqual(output.split(STATUS_QUERY).length, 2, mode);
+			assert.strictEqual(output.replace(COLOR_QUERY, "").replace(STATUS_QUERY, ""), exitOutput(mode, "alt"), mode);
 			assert.ok(output.includes("\x1b[?1049h"), mode);
 		}
 	});
@@ -333,5 +344,219 @@ describe("TuiDomScreen layout effects", () => {
 		dispose();
 		tui.host.renderNow();
 		tui.stop();
+	});
+});
+
+/**
+ * Has timers and performance.now() go on only as `advance` says, a millisecond at a time. The timers of node:test do
+ * not serve here: clearing one that ran already can drop another one that did not.
+ */
+function simulateTime(t: TestContext): { advance(ms: number): Promise<void> } {
+	let now = performance.now();
+	const timers = new Map<unknown, { readonly at: number; readonly run: () => void }>();
+	t.mock.method(performance, "now", () => now);
+	t.mock.method(globalThis, "setTimeout", (run: () => void, delay = 0) => {
+		const timer = { unref: () => timer };
+		timers.set(timer, { at: now + Math.max(1, delay), run });
+		return timer;
+	});
+	t.mock.method(globalThis, "clearTimeout", (timer: unknown) => timers.delete(timer));
+	return {
+		async advance(ms) {
+			for (let step = 0; step < ms; step++) {
+				now++;
+				const due = [...timers].filter(([, { at }]) => at <= now).toSorted(([, a], [, b]) => a.at - b.at);
+				for (const [timer, { run }] of due) {
+					if (timers.delete(timer)) run();
+				}
+				await new Promise<void>((resolve) => process.nextTick(resolve));
+			}
+		},
+	};
+}
+
+/** A terminal at the end of a link that carries `bytesPerMs`, and takes `delay` milliseconds each way. */
+class SlowTerminal extends VirtualTerminal {
+	private readonly bytesPerMs: number;
+	private readonly delay: number;
+	private linkFreeAt = 0;
+
+	constructor(columns: number, rows: number, bytesPerMs: number, delay: number) {
+		super(columns, rows, { matchVisibleWidth: true });
+		this.bytesPerMs = bytesPerMs;
+		this.delay = delay;
+		this.onReply((data) => {
+			if (data === STATUS_OK) this.type(data);
+		});
+	}
+
+	override write(data: string): void {
+		this.linkFreeAt = Math.max(performance.now(), this.linkFreeAt) + Buffer.byteLength(data) / this.bytesPerMs;
+		setTimeout(() => super.write(data), this.linkFreeAt + this.delay - performance.now());
+	}
+
+	type(data: string): void {
+		setTimeout(() => this.sendInput(data), this.delay);
+	}
+}
+
+describe("TuiDomScreen frames in flight", () => {
+	const lines = (text: string) => new LinesCanvas(() => [text]);
+	const frames = (tui: TestTui) => tui.writes.filter((data) => data.startsWith(BEGIN_FRAME));
+
+	async function shown(text: string): Promise<{ tui: TestTui; canvas: LinesCanvas; show(text: string): Promise<void> }> {
+		const tui = new TestTui(20, 3);
+		const canvas = lines(text);
+		tui.document.root.append(canvas);
+		await tui.start();
+		return {
+			tui,
+			canvas,
+			async show(next) {
+				canvas.lines = () => [next];
+				tui.host.requestRender();
+				await tui.flush();
+			},
+		};
+	}
+
+	it("asks once at the start, and neither asks nor waits again while the terminal does not answer", async () => {
+		const { tui, show } = await shown("one");
+		for (const text of ["two", "three"]) {
+			await show(text);
+			assert.strictEqual(tui.screen()[0], text);
+		}
+		assert.strictEqual(tui.writes.join("").split(STATUS_QUERY).length - 1, 1);
+		tui.stop();
+	});
+
+	it("holds frames back until the terminal has read the last one, then draws the latest", async () => {
+		const { tui, show } = await shown("one");
+		tui.terminal.sendInput(STATUS_OK);
+		await show("two");
+		assert.ok(frames(tui).at(-1)!.endsWith(END_FRAME + STATUS_QUERY));
+		const written = frames(tui).length;
+		await show("three");
+		await show("four");
+		assert.strictEqual(frames(tui).length, written);
+
+		tui.terminal.sendInput(STATUS_OK);
+		await tui.flush();
+		assert.strictEqual(frames(tui).length, written + 1);
+		assert.strictEqual(tui.screen()[0], "four");
+		tui.stop();
+	});
+
+	it("draws a frame it held back when no reply comes, and nothing after stop()", async (t) => {
+		const { tui, canvas } = await shown("one");
+		tui.terminal.sendInput(STATUS_OK);
+		const clock = simulateTime(t);
+		const draw = (text: string) => {
+			canvas.lines = () => [text];
+			tui.host.renderNow();
+			return frames(tui).length;
+		};
+		const written = draw("two");
+		assert.strictEqual(draw("three"), written);
+		await clock.advance(249);
+		assert.strictEqual(frames(tui).length, written);
+		await clock.advance(1);
+		assert.strictEqual(frames(tui).length, written + 1);
+		assert.ok(frames(tui).at(-1)!.includes("hree"));
+
+		assert.strictEqual(draw("four"), written + 1);
+		tui.stop();
+		const stopped = tui.writes.length;
+		await clock.advance(500);
+		assert.strictEqual(tui.writes.length, stopped);
+	});
+
+	it("does not take the late reply to a frame it gave up on for the reply to the next one", async (t) => {
+		const { tui, canvas } = await shown("one");
+		tui.terminal.sendInput(STATUS_OK);
+		const clock = simulateTime(t);
+		const draw = (text: string) => {
+			canvas.lines = () => [text];
+			tui.host.renderNow();
+		};
+		draw("two");
+		draw("three");
+		await clock.advance(250);
+		draw("four");
+		const written = frames(tui).length;
+		tui.terminal.sendInput(STATUS_OK);
+		await clock.advance(1);
+		assert.strictEqual(frames(tui).length, written);
+		tui.terminal.sendInput(STATUS_OK);
+		await clock.advance(1);
+		assert.strictEqual(frames(tui).length, written + 1);
+		tui.stop();
+	});
+
+	it("keeps the replies from components and input listeners", async () => {
+		const { tui, show } = await shown("one");
+		const heard: string[] = [];
+		tui.host.addInputListener((data) => {
+			heard.push(data);
+			return undefined;
+		});
+		tui.terminal.sendInput(STATUS_OK);
+		await show("two");
+		tui.terminal.sendInput(STATUS_OK);
+		tui.terminal.sendInput("x");
+		assert.deepStrictEqual(heard, ["x"]);
+		tui.stop();
+	});
+
+	it("writes nothing for a frame that shows what the last one did", async () => {
+		const { tui, show } = await shown("one");
+		const written = tui.writes.length;
+		await show("one");
+		assert.strictEqual(tui.writes.length, written);
+		await show("two");
+		assert.strictEqual(tui.writes.length, written + 1);
+		tui.stop();
+	});
+
+	it("draws every row again when the terminal was another size for a moment", async () => {
+		const { tui } = await shown("one");
+		for (const [columns, rows] of [[10, 3], [20, 2]] as const) {
+			const redraws = tui.host.fullRedraws;
+			tui.terminal.resize(columns, rows);
+			tui.terminal.resize(20, 3);
+			await tui.flush();
+			assert.strictEqual(tui.host.fullRedraws, redraws + 1);
+			assert.strictEqual(tui.screen()[0], "one");
+			await tui.draw();
+			assert.strictEqual(tui.host.fullRedraws, redraws + 1);
+		}
+		tui.stop();
+	});
+
+	it("shows a typed character soon after three seconds of scrolling over a slow link", async (t) => {
+		const clock = simulateTime(t);
+		const terminal = new SlowTerminal(100, 30, 125, 20);
+		// Turns this large leave no rows to scroll, so each frame takes the link longer than the time until the next one.
+		const tui = new TuiDomScreen(terminal, { wheelScrollLines: 20 });
+		const colored = (line: number) =>
+			Array.from({ length: 8 }, (_, word) => `\x1b[38;2;${(line * 7) % 256};${word * 20};90mw${line * word}\x1b[0m`);
+		const text = Array.from({ length: 3000 }, (_, line) => colored(line).join(" ")).join("\n");
+		const input = new Input();
+		const transcript = new LegacyScrollView(new Text(text, 0, 0), { primary: true });
+		tui.setLayoutRoot(new VStack([{ component: transcript, basis: 0, grow: 1 }, input]));
+		tui.setFocus(input);
+		tui.start();
+		for (let turn = 0; turn < 375; turn++) {
+			terminal.type(`\x1b[<${turn % 200 < 100 ? 65 : 64};5;5M`);
+			await clock.advance(8);
+		}
+		terminal.type("x");
+		let latency = 0;
+		while (latency < 1000 && !terminal.getViewport().some((line) => line.startsWith("> x"))) {
+			await clock.advance(1);
+			latency++;
+		}
+		tui.stop();
+		assert.ok(latency <= 300, `${latency} ms`);
 	});
 });

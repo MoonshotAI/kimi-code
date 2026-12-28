@@ -2,7 +2,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { deleteKittyImage, isImageLine } from "./terminal-image.ts";
-import { CURSOR_MARKER, SEGMENT_RESET, type TUI, TuiBase, type TuiStopOptions } from "./tui.ts";
+import {
+	CLEAR_TO_LINE_END,
+	CURSOR_MARKER,
+	SEGMENT_RESET,
+	type TUI,
+	TuiBase,
+	type TuiStopOptions,
+} from "./tui.ts";
 import { asciiVisibleWidthWithinLimit, normalizeTerminalOutput, sliceByColumn, visibleWidth } from "./utils.ts";
 
 /** OSC 133 prompt markers at the start of a rendered line. TuiAltScreen uses them for prompt navigation. */
@@ -147,6 +154,8 @@ export class TuiMainScreen extends TuiBase implements TUI {
 	private hardwareCursorRow = 0;
 	private maxLinesRendered = 0;
 	private previousViewportTop = 0;
+	/** The cursor the last frame left, or undefined once something else may have moved or hidden it. */
+	private placedCursor: string | undefined;
 
 	captureRenderState(): TuiMainScreenRenderState {
 		return {
@@ -171,6 +180,12 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		this.hardwareCursorRow = state.hardwareCursorRow;
 		this.maxLinesRendered = state.maxLinesRendered;
 		this.previousViewportTop = state.previousViewportTop;
+		this.placedCursor = undefined;
+	}
+
+	protected override hideTerminalCursor(): void {
+		super.hideTerminalCursor();
+		this.placedCursor = undefined;
 	}
 
 	protected override resetRenderState(): void {
@@ -267,10 +282,15 @@ export class TuiMainScreen extends TuiBase implements TUI {
 
 	protected doRender(): void {
 		if (this.stopped) return;
+		this.drawFrame();
+		this.forgetResizes();
+	}
+
+	private drawFrame(): void {
 		const width = this.terminal.columns;
 		const height = this.terminal.rows;
-		const widthChanged = this.previousWidth !== 0 && this.previousWidth !== width;
-		const heightChanged = this.previousHeight !== 0 && this.previousHeight !== height;
+		const widthChanged = this.previousWidth !== 0 && (this.previousWidth !== width || this.sawWidthResize);
+		const heightChanged = this.previousHeight !== 0 && (this.previousHeight !== height || this.sawHeightResize);
 		const previousBufferLength = this.previousHeight > 0 ? this.previousViewportTop + this.previousHeight : height;
 		let prevViewportTop = heightChanged ? Math.max(0, previousBufferLength - height) : this.previousViewportTop;
 		let viewportTop = prevViewportTop;
@@ -463,7 +483,7 @@ export class TuiMainScreen extends TuiBase implements TUI {
 
 		// No changes - but still need to update hardware cursor position if it moved
 		if (firstChanged === -1) {
-			this.positionHardwareCursor(cursorPos, newLines.length);
+			this.positionHardwareCursor(cursorPos, newLines.length, true);
 			this.previousViewportTop = prevViewportTop;
 			this.previousHeight = height;
 			// Processed output is unchanged, but keep the raw/image-id caches in
@@ -593,8 +613,15 @@ export class TuiMainScreen extends TuiBase implements TUI {
 				continue;
 			}
 
-			output.append("\x1b[2K"); // Clear current line
+			if (isImage) {
+				output.append("\x1b[2K");
+				output.append(line);
+				continue;
+			}
+			// Written over the old line, which stays on screen until then: erasing it first would show as a blank row
+			// on a terminal without synchronized output.
 			output.append(line);
+			if (visibleWidth(line) < width) output.append(CLEAR_TO_LINE_END);
 		}
 
 		// Track where cursor ended up after rendering
@@ -673,16 +700,24 @@ export class TuiMainScreen extends TuiBase implements TUI {
 	 * Position the hardware cursor for IME candidate window.
 	 * @param cursorPos The cursor position extracted from rendered output, or null
 	 * @param totalLines Total number of rendered lines
+	 * @param unchanged Whether the frame wrote no lines, so a cursor that is where it was needs no write either
 	 */
-	private positionHardwareCursor(cursorPos: { row: number; col: number } | null, totalLines: number): void {
-		if (!cursorPos || totalLines <= 0) {
+	private positionHardwareCursor(
+		cursorPos: { row: number; col: number } | null,
+		totalLines: number,
+		unchanged = false,
+	): void {
+		// Clamp cursor position to valid range
+		const targetRow = Math.max(0, Math.min(cursorPos?.row ?? 0, totalLines - 1));
+		const targetCol = Math.max(0, cursorPos?.col ?? 0);
+		const hidden = !cursorPos || totalLines <= 0;
+		const cursor = hidden ? "hidden" : `${targetRow};${targetCol};${this.getShowHardwareCursor()}`;
+		if (unchanged && cursor === this.placedCursor) return;
+		this.placedCursor = cursor;
+		if (hidden) {
 			this.terminal.hideCursor();
 			return;
 		}
-
-		// Clamp cursor position to valid range
-		const targetRow = Math.max(0, Math.min(cursorPos.row, totalLines - 1));
-		const targetCol = Math.max(0, cursorPos.col);
 
 		// Move cursor from current position to target
 		const rowDelta = targetRow - this.hardwareCursorRow;

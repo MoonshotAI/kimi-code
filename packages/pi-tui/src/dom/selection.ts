@@ -172,11 +172,25 @@ function edgeToward(anchor: ElementPoint, box: Box): EdgePoint {
 	return edgeOf(anchor.scope, box, after);
 }
 
+/**
+ * How far the box moves its content. A view keeps what scrollTop and scrollLeft were set to as it is until its next
+ * layout, also a number past the end of its content, a negative one or NaN.
+ */
+function scrollOffset(box: Box): { readonly left: number; readonly top: number } {
+	if (!(box instanceof ScrollView)) return { left: 0, top: 0 };
+	return {
+		left: scrollWithin(box.scrollLeft, box.scrollWidth - box.clientWidth),
+		top: scrollWithin(box.scrollTop, box.scrollHeight - box.clientHeight),
+	};
+}
+
+function scrollWithin(scroll: number, max: number): number {
+	return scroll > 0 ? Math.min(scroll, Math.max(0, max)) : 0;
+}
+
 function childRect(box: Box, rect: Rect, child: Element): Rect {
-	const scrolls = box instanceof ScrollView;
-	const x = scrolls ? rect.x - box.scrollLeft : rect.x;
-	const y = scrolls ? rect.y - box.scrollTop : rect.y;
-	return childScreenRect({ x, y }, child[layoutSymbol]);
+	const { left, top } = scrollOffset(box);
+	return childScreenRect({ x: rect.x - left, y: rect.y - top }, child[layoutSymbol]);
 }
 
 /**
@@ -199,7 +213,9 @@ function placementIn(root: Box, element: Element): Placed | undefined {
 	for (let index = chain.length - 1; index >= 0; index--) {
 		const child = chain[index]!;
 		if (!(parent instanceof Box) || !isPlaced(child)) return undefined;
-		placed = placeChild(parent, placed.rect, placed.clip, placed.bound, child);
+		const { bound } = placeChild(parent, placed.rect, placed.clip, placed.bound, child);
+		const childScreen = childRect(parent, placed.rect, child);
+		placed = { rect: childScreen, clip: intersect(bound, childScreen), bound };
 		parent = child;
 	}
 	return placed;
@@ -542,7 +558,7 @@ function markShownRows(box: Box, rect: Rect, top: number, bottom: number, shown:
 	const { children, style } = box[layoutSymbol];
 	// The children of a column go down in order, which the lookup and the early stop rely on, while none is displaced.
 	const column = style.flexDirection !== "row" && !hasDisplacedChildren(box);
-	const originY = box instanceof ScrollView ? rect.y - box.scrollTop : rect.y;
+	const originY = rect.y - scrollOffset(box).top;
 	const from = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top - originY) : 0;
 	for (let index = from; index < children.length; index++) {
 		const child = children[index]!;

@@ -7,7 +7,15 @@ import { Markdown } from "../src/components/markdown.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { Dialog } from "../src/dom/dialog.ts";
-import { Box, type BoxStyle, type Element, ensureExtras, layoutSymbol, type UserSelect } from "../src/dom/element.ts";
+import {
+	Box,
+	type BoxStyle,
+	type Element,
+	ensureExtras,
+	layoutSymbol,
+	ScrollView,
+	type UserSelect,
+} from "../src/dom/element.ts";
 import { setLegacyUserSelect } from "../src/dom/legacy-bridge.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
@@ -2329,6 +2337,31 @@ describe("TuiDomScreen text selection", () => {
 			assert.strictEqual(await screen.click([10, 3]), undefined);
 		} finally {
 			screen.stop();
+		}
+	});
+
+	it("selects and copies while a view was told to scroll out of its content, before the next layout corrects it", async () => {
+		for (const scroll of [Number.MAX_SAFE_INTEGER, Number.POSITIVE_INFINITY, Number.NaN, -5]) {
+			const screen = new Screen(20, 6);
+			try {
+				const view = new ScrollView();
+				Object.assign(view.style, { height: 4, flexShrink: 0, overflowX: "auto", scrollbarWidth: "none" });
+				view.append(...lineTexts(1, 10).map((text) => block(text)));
+				await screen.show(view, block("after"));
+				const { terminal } = screen.tui;
+				terminal.sendInput(press([0, 0]));
+				terminal.sendInput(drag([5, 1]));
+				view.scrollTop = scroll;
+				view.scrollLeft = scroll;
+				terminal.sendInput(drag([4, 1]));
+				terminal.sendInput(drag([5, 1]));
+				terminal.sendInput(release([5, 1]));
+				await screen.tui.draw();
+				assert.strictEqual(screen.copied.length, 1, `scrolled to ${scroll}`);
+				assert.match(screen.copied[0]!, /^line 1\nline 2/, `scrolled to ${scroll}`);
+			} finally {
+				screen.stop();
+			}
 		}
 	});
 });
