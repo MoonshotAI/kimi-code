@@ -99,9 +99,7 @@ describe('model fold config schema', () => {
     const parsed = ModelsSectionSchema.safeParse({
       'kimi/folded': { provider: 'kimi', model: 'folded', maxContextSize: 131072, fold: 'yes' },
     });
-    expect(parsed.success).toBe(false);
-    if (!parsed.success) {
-      expect(parsed.error.issues.some((issue) => issue.path.includes('fold'))).toBe(true);
-    }
+    if (parsed.success) throw new Error('expected non-boolean fold to fail validation');
+    expect(parsed.error.issues.some((issue) => issue.path.includes('fold'))).toBe(true);
   });
 });
