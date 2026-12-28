@@ -8,8 +8,12 @@ export function createClientConfigLoader<T>(name: string, parse: (raw: unknown) 
   let pending: {
     signal?: AbortSignal;
     background: boolean;
-    promise: Promise<unknown>;
+    promise: Promise<T | undefined>;
   } | undefined;
+
+  function needsLoad(): boolean {
+    return value.value === undefined && !settled;
+  }
 
   async function refresh(
     options?: ReadRequestOptions,
@@ -19,21 +23,32 @@ export function createClientConfigLoader<T>(name: string, parse: (raw: unknown) 
     if (signal?.aborted) return;
     const background = options?.background ?? true;
     const previous = pending;
-    if (previous && previous.background === background && !previous.signal?.aborted &&
-        (signal === undefined || signal === previous.signal)) {
-      await previous.promise.catch(() => undefined);
-      if (!signal && previous.signal?.aborted && !settled && !pending) await refresh(options);
+    if (
+      previous && previous.background === background && !previous.signal?.aborted &&
+      (signal === undefined || signal === previous.signal)
+    ) {
+      await previous.promise;
+      if (!signal && previous.signal?.aborted && needsLoad() && !pending) await refresh(options);
       return;
     }
 
-    const promise = fetchBatch
-      ? fetchBatch().then((configs) => configs[name])
-      : getClientApi().getClientConfig(name, options);
+    async function load(): Promise<T | undefined> {
+      try {
+        const raw = fetchBatch
+          ? (await fetchBatch())[name]
+          : await getClientApi().getClientConfig(name, options);
+        return raw === null || raw === undefined ? undefined : parse(raw);
+      } catch {
+        return undefined;
+      }
+    }
+
+    const promise = load();
     pending = { signal, background, promise };
     try {
-      const raw = await promise.catch(() => undefined);
+      const config = await promise;
       if (pending?.promise !== promise || signal?.aborted) return;
-      value.value = raw === null || raw === undefined ? undefined : parse(raw);
+      value.value = config;
       settled = true;
     } finally {
       if (pending?.promise === promise) pending = undefined;
@@ -46,5 +61,5 @@ export function createClientConfigLoader<T>(name: string, parse: (raw: unknown) 
     value.value = undefined;
   }
 
-  return { value, refresh, needsLoad: () => !settled, reset };
+  return { value, refresh, needsLoad, reset };
 }

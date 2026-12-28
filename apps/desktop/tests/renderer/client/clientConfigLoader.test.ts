@@ -13,6 +13,23 @@ afterEach(() => {
 });
 
 describe('refreshSwitchConfigs', () => {
+  it('uses rules already present in the store without requesting them again', () => {
+    const model = modelSwitchConfirmStore();
+    model.config = { enable: true, rules: [] };
+
+    expect(model.needsLoad()).toBe(false);
+    expect(effortSwitchStore().needsLoad()).toBe(true);
+  });
+
+  it('settles without a rejection if the client is reset before idle prefetch runs', async () => {
+    resetClientApi();
+    await refreshSwitchConfigs();
+
+    expect(modelSwitchConfirmStore().peek()).toBeUndefined();
+    expect(effortSwitchStore().peek()).toBeUndefined();
+    expect(modelSwitchConfirmStore().needsLoad()).toBe(false);
+    expect(effortSwitchStore().needsLoad()).toBe(false);
+  });
 
   it('fetches several loaders in one request and settles each with its parsed value', async () => {
     const getClientConfigs = vi.fn(async () => ({
