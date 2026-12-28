@@ -120,7 +120,7 @@ let savedTables: boolean[] = retained?.tables ?? [];
 let savedDetails: boolean[] = retained?.details ?? [];
 let savedScroll: { top: number; left: number }[] = retained?.scroll ?? [];
 let restoredElements = new WeakSet<Element>();
-let restoredScroll = new WeakSet<Element>();
+let restoredScroll = new Map<number, HTMLElement>();
 
 function historyNodes<T extends Element>(root: HTMLElement, selector: string): T[] {
   return Array.from(root.querySelectorAll<T>(selector)).filter(node => !node.closest('.markdown-code-preview'));
@@ -144,11 +144,11 @@ function saveWindowState(): void {
   savedDetails = Array.from(historyNodes<HTMLDetailsElement>(root, 'details'), (el) => el.open);
   savedScroll = scrollSurfaces().map((el) => ({ top: el?.scrollTop ?? 0, left: el?.scrollLeft ?? 0 }));
   restoredElements = new WeakSet();
-  restoredScroll = new WeakSet();
+  restoredScroll = new Map();
 }
 
 let scannedFileLinkText = new WeakMap<Text, string>();
-let processedPunctuation = new WeakMap<HTMLElement, string>();
+let processedPunctuation = new WeakMap<HTMLElement, { content: string; isRun: boolean }>();
 
 watch(() => props.text, () => {
   pendingPreviews.clear();
@@ -157,6 +157,7 @@ watch(() => props.text, () => {
   savedTables = [];
   savedDetails = [];
   savedScroll = [];
+  restoredScroll = new Map();
   scannedFileLinkText = new WeakMap();
   processedPunctuation = new WeakMap();
 });
@@ -191,14 +192,26 @@ function restoreWindowState(): void {
   if (savedScroll.some((s) => s.top !== 0 || s.left !== 0)) {
     scrollSurfaces().forEach((el, index) => {
       const saved = savedScroll[index];
-      if (!saved || !el || restoredScroll.has(el)) return;
+      if (!saved || !el) return;
+      const prevEl = restoredScroll.get(index);
+      if (prevEl === el) return;
       if (saved.top === 0 && saved.left === 0) {
-        restoredScroll.add(el);
+        restoredScroll.set(index, el);
         return;
       }
-      el.scrollTop = saved.top;
-      el.scrollLeft = saved.left;
-      if (Math.abs(el.scrollTop - saved.top) < 1 && Math.abs(el.scrollLeft - saved.left) < 1) restoredScroll.add(el);
+      if (prevEl !== undefined && (el.scrollTop !== 0 || el.scrollLeft !== 0)) {
+        restoredScroll.set(index, el);
+        return;
+      }
+      const prevTop = prevEl !== undefined && prevEl.isConnected ? prevEl.scrollTop : 0;
+      const prevLeft = prevEl !== undefined && prevEl.isConnected ? prevEl.scrollLeft : 0;
+      const targetTop = prevTop || saved.top;
+      const targetLeft = prevLeft || saved.left;
+      el.scrollTop = targetTop;
+      el.scrollLeft = targetLeft;
+      if (Math.abs(el.scrollTop - targetTop) < 1 && Math.abs(el.scrollLeft - targetLeft) < 1) {
+        restoredScroll.set(index, el);
+      }
     });
   }
 }
@@ -993,10 +1006,13 @@ const PUNCTUATION_RUN_RE = /^[ \t]*[、。，；：！？（）「」『』【�
 function processInlinePunctuation(): void {
   for (const node of mdRef.value?.querySelectorAll<HTMLElement>('.text-node') ?? []) {
     const content = node.textContent ?? '';
-    if (processedPunctuation.get(node) === content) continue;
-    processedPunctuation.set(node, content);
-    if (node.closest('pre, code, svg, .md-frontmatter')) continue;
-    const isRun = PUNCTUATION_RUN_RE.test(content);
+    const cached = processedPunctuation.get(node);
+    const isRun = cached !== undefined && cached.content === content
+      ? cached.isRun
+      : !node.closest('pre, code, svg, .md-frontmatter') && PUNCTUATION_RUN_RE.test(content);
+    if (cached === undefined || cached.content !== content) {
+      processedPunctuation.set(node, { content, isRun });
+    }
     if (node.classList.contains('md-punctuation-run') !== isRun) {
       node.classList.toggle('md-punctuation-run', isRun);
     }
@@ -1311,6 +1327,7 @@ watch([() => numberedDiffs.size, segments], async () => {
             custom-id="kimi-markdown"
             :content="entry.code"
             :render-code-blocks-as-pre="entry.plan.renderCodeBlocksAsPre"
+            mode="chat"
             @copy="copyCodeBlockFallback"
             :custom-markdown-it="configureMarkdownIt"
             :is-dark="isDark"
@@ -1321,6 +1338,9 @@ watch([() => numberedDiffs.size, segments], async () => {
             :themes="CODE_THEMES"
             :node-virtual="false"
             :final="true"
+            :batch-rendering="allowBatchRender"
+            :defer-nodes-until-visible="false"
+            :viewport-priority="!historyState"
             :show-tooltips="false"
           />
         </div>

@@ -1351,55 +1351,56 @@ function historyRowState(turnId: string): Map<string, unknown> | undefined {
     | undefined;
   return scopeStates?.get(turnId);
 }
-function buildTurnSearchContext(): TurnSearchContext {
-  return {
-    t: (key, params) => (params === undefined ? t(key) : t(key, params)),
-    locale: locale.value,
-    cwd: props.cwd,
-    inspector: props.inspector,
-    turnFolding: turnFolding.value,
-    activityRunFolding: activityRunFolding.value,
-    notifyUserEnabled: notifyUserEnabled.value,
-    showDebugContext: showDebugContext.value,
-    contextPrelude: !props.hasMoreMessages ? contextPrelude.value : null,
-    streamingTurnId: streamingTurnId.value,
-    latestNotifyToolCallId: latestNotifyId.value,
-    isMobile: isMobile.value,
-    turnFilesInteractive: props.turnFilesInteractive,
-    mediaLabels: mediaLabels.value,
-    pastedTextMeta,
-    userTextContent,
-    turnSnapshot,
-    editRefillAttachments,
-    fileAttachments,
-    rowState: historyRowState,
-    turnFileChanges: (turnId) => turnFileChangesById.value.get(turnId),
-    browserContexts: browserContextsMap.value,
-    cronContexts: cronContextsMap.value,
-    assistantRun: stableAssistantRun,
-    isAssistantRunEnd,
-    assistantRunHasOutput,
-    assistantRunFinalText,
-    forkEntryAvailable,
-    interruptedTurnId: props.interruptedTurnId,
-    isNextTurnSteered: (ti) => props.turns[ti + 1]?.steered === true,
-    steerReceiptText,
-    turnTimeLabel,
-    clampableUserTurns,
-    expandedUserTurns,
-    resolveSwarmMembers,
-    resolveAgentTaskId,
-    resolveAgentModel,
-    resolveAgentTaskState,
-    modelDisplay,
-    subagentEffort,
-  };
-}
+const translateTurnSearch: TurnSearchContext['t'] = (key, params) => (params === undefined ? t(key) : t(key, params));
+const turnFileChangesForSearch: TurnSearchContext['turnFileChanges'] = (turnId) => turnFileChangesById.value.get(turnId);
+const isNextTurnSteeredForSearch: TurnSearchContext['isNextTurnSteered'] = (ti) => props.turns[ti + 1]?.steered === true;
+const turnSearchContext = computed<TurnSearchContext>(() => ({
+  t: translateTurnSearch,
+  locale: locale.value,
+  cwd: props.cwd,
+  inspector: props.inspector,
+  turnFolding: turnFolding.value,
+  activityRunFolding: activityRunFolding.value,
+  notifyUserEnabled: notifyUserEnabled.value,
+  showDebugContext: showDebugContext.value,
+  contextPrelude: !props.hasMoreMessages ? contextPrelude.value : null,
+  streamingTurnId: streamingTurnId.value,
+  latestNotifyToolCallId: latestNotifyId.value,
+  isMobile: isMobile.value,
+  turnFilesInteractive: props.turnFilesInteractive,
+  mediaLabels: mediaLabels.value,
+  pastedTextMeta,
+  userTextContent,
+  turnSnapshot,
+  editRefillAttachments,
+  fileAttachments,
+  rowState: historyRowState,
+  turnFileChanges: turnFileChangesForSearch,
+  browserContexts: browserContextsMap.value,
+  cronContexts: cronContextsMap.value,
+  assistantRun: stableAssistantRun,
+  isAssistantRunEnd,
+  assistantRunHasOutput,
+  assistantRunFinalText,
+  forkEntryAvailable,
+  interruptedTurnId: props.interruptedTurnId,
+  isNextTurnSteered: isNextTurnSteeredForSearch,
+  steerReceiptText,
+  turnTimeLabel,
+  clampableUserTurns,
+  expandedUserTurns,
+  resolveSwarmMembers,
+  resolveAgentTaskId,
+  resolveAgentModel,
+  resolveAgentTaskState,
+  modelDisplay,
+  subagentEffort,
+}));
 function searchTurnIndex(turn: ChatTurn, index: number): CompiledSearchSegments {
-  return compiledTurnSearch(turn, index, buildTurnSearchContext());
+  return compiledTurnSearch(turn, index, turnSearchContext.value);
 }
 function searchTurnSignature(turn: ChatTurn, index: number): string | null {
-  return turnSearchCacheKey(turn, index, buildTurnSearchContext());
+  return turnSearchCacheKey(turn, index, turnSearchContext.value);
 }
 defineExpose({ copyConversation, copyFinalSummary, revealTurn, releaseTurn, searchTurnIndex, searchTurnSignature });
 

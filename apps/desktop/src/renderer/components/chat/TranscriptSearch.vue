@@ -96,6 +96,7 @@ let navigatingTurn = false;
 let disposed = false;
 
 const domCountCache = new Map<string, { turn: ChatTurn; sig: string; count: number; truncated: boolean }>();
+const unresolvedDomZeroTurns = new Set<string>();
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let mutationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -103,7 +104,23 @@ let observer: MutationObserver | null = null;
 let paneResizeObserver: ResizeObserver | null = null;
 let scrollRingTimer: ReturnType<typeof setTimeout> | null = null;
 let deferredMountedRefreshFrame: number | null = null;
+let immediateRefreshFrame: number | null = null;
+let virtualMountRefreshFrame: number | null = null;
 let lastAutoRefreshAt = 0;
+
+function cancelImmediateRefresh(): void {
+  if (immediateRefreshFrame !== null) {
+    cancelAnimationFrame(immediateRefreshFrame);
+    immediateRefreshFrame = null;
+  }
+}
+
+function cancelVirtualMountRefresh(): void {
+  if (virtualMountRefreshFrame !== null) {
+    cancelAnimationFrame(virtualMountRefreshFrame);
+    virtualMountRefreshFrame = null;
+  }
+}
 
 function cancelDeferredMountedRefresh(): void {
   if (deferredMountedRefreshFrame !== null) {
@@ -219,9 +236,80 @@ function updateRings(): void {
   ringRects.value = rects;
 }
 
+function isOverlayChromeNode(node: Node | null): boolean {
+  return node instanceof Element && node.closest('.tsearch-rings, .md-code-scrollbar, .md-table-actions') !== null;
+}
+
+function isIgnorableStyleOrClassTarget(target: Element, attributeName: string | null): boolean {
+  if (attributeName !== 'style' && attributeName !== 'class') return false;
+  if (target.matches('.transcript-space, .md-table-scroll-host, .md-code-scroll-host')) return true;
+  if (attributeName === 'style' && target.classList.contains('transcript-list')) return true;
+  return target.closest('.md-code-scrollbar, .md-table-actions') !== null;
+}
+
+function isVirtualizedListMutation(mutation: MutationRecord): boolean {
+  if (
+    mutation.type !== 'childList' ||
+    props.turns === undefined ||
+    props.getTurnSearchIndex === undefined ||
+    !(mutation.target instanceof Element) ||
+    !mutation.target.classList.contains('transcript-list')
+  ) {
+    return false;
+  }
+  const nodes = [...mutation.addedNodes, ...mutation.removedNodes];
+  return (
+    nodes.length > 0 &&
+    nodes.every(
+      (node) =>
+        node.nodeType === Node.COMMENT_NODE ||
+        (node instanceof Element &&
+          (node.hasAttribute('data-row-key') || node.classList.contains('transcript-space'))),
+    )
+  );
+}
+
+function hasAddedVirtualizedRow(mutation: MutationRecord): boolean {
+  if (!isVirtualizedListMutation(mutation)) return false;
+  for (const node of mutation.addedNodes) {
+    if (node instanceof Element && node.hasAttribute('data-row-key')) return true;
+  }
+  return false;
+}
+
 function isIgnorableMutation(mutation: MutationRecord, pane: HTMLElement | null): boolean {
-  if (mutation.type === 'attributes' && mutation.target === pane) return true;
+  if (mutation.type === 'attributes') {
+    if (mutation.target === pane) return true;
+    if (mutation.target instanceof Element && isIgnorableStyleOrClassTarget(mutation.target, mutation.attributeName)) {
+      return true;
+    }
+    return isRingOverlayMutation(mutation);
+  }
+  if (isVirtualizedListMutation(mutation)) return true;
+  if (mutation.type === 'childList') {
+    if (isOverlayChromeNode(mutation.target)) return true;
+    const nodes = [...mutation.addedNodes, ...mutation.removedNodes];
+    if (nodes.length > 0 && nodes.every(isOverlayChromeNode)) return true;
+  }
   return isRingOverlayMutation(mutation);
+}
+
+function isEnhancementReadyMutation(mutation: MutationRecord): boolean {
+  if (mutation.type !== 'attributes' || !(mutation.target instanceof Element)) return false;
+  if (mutation.attributeName === 'data-markstream-enhancement-state') {
+    return mutation.target.getAttribute('data-markstream-enhancement-state') === 'ready';
+  }
+  if (mutation.attributeName === 'data-markstream-host-hidden') {
+    return mutation.target.getAttribute('data-markstream-host-hidden') !== 'true';
+  }
+  return false;
+}
+
+function hasDisconnectedActiveRange(): boolean {
+  const loc = locateGlobal(current.value);
+  if (loc === null || loc.group.ranges === null) return false;
+  const range = loc.group.ranges[loc.localIndex];
+  return range !== undefined && !isLiveRange(range);
 }
 
 function isRingOverlayMutation(mutation: MutationRecord): boolean {
@@ -251,20 +339,63 @@ function mountedTurnRows(listEl: Element): Map<string, HTMLElement> {
   return map;
 }
 
+function hasPendingEnhancement(rowEl: HTMLElement): boolean {
+  return (
+    rowEl.querySelector(
+      '[data-markstream-enhancement-state="pending"], [data-markstream-host-hidden="true"]',
+    ) !== null
+  );
+}
+
+function recordTurnDomCount(
+  turn: ChatTurn,
+  turnIndex: number,
+  rowEl: HTMLElement,
+  count: number,
+  allowZeroCache: boolean,
+): void {
+  const sig = props.getTurnSearchSignature?.(turn, turnIndex) ?? null;
+  if (count > 0) {
+    unresolvedDomZeroTurns.delete(turn.id);
+    if (sig !== null) {
+      domCountCache.set(turn.id, { turn, sig, count, truncated: false });
+    }
+    return;
+  }
+  if (hasPendingEnhancement(rowEl)) {
+    domCountCache.delete(turn.id);
+    return;
+  }
+  if (!allowZeroCache) {
+    unresolvedDomZeroTurns.add(turn.id);
+    domCountCache.delete(turn.id);
+    return;
+  }
+  unresolvedDomZeroTurns.delete(turn.id);
+  if (sig !== null) {
+    domCountCache.set(turn.id, { turn, sig, count: 0, truncated: false });
+  }
+}
+
+function cachedTurnDomCount(turn: ChatTurn, turnIndex: number): number | null {
+  const cachedDom = domCountCache.get(turn.id);
+  if (cachedDom === undefined || cachedDom.turn !== turn || cachedDom.truncated) return null;
+  const sig = props.getTurnSearchSignature?.(turn, turnIndex) ?? null;
+  return sig !== null && cachedDom.sig === sig ? cachedDom.count : null;
+}
+
 function collectTurnDomRanges(
   turnId: string,
   turnIndex: number,
   rowEl: HTMLElement,
   q: string,
   budget: number,
+  allowZeroCache = true,
 ): { ranges: Range[]; truncated: boolean } {
   const res = budget > 0 ? collectMatchRanges(rowEl, q, budget) : { ranges: [], truncated: true };
   const turnObj = props.turns?.[turnIndex];
   if (turnObj && turnObj.id === turnId && !res.truncated) {
-    const sig = props.getTurnSearchSignature?.(turnObj, turnIndex) ?? null;
-    if (sig !== null) {
-      domCountCache.set(turnId, { turn: turnObj, sig, count: res.ranges.length, truncated: false });
-    }
+    recordTurnDomCount(turnObj, turnIndex, rowEl, res.ranges.length, allowZeroCache);
   }
   return res;
 }
@@ -294,7 +425,15 @@ function refreshMountedTurnRanges(): void {
       continue;
     }
     const budget = Math.max(0, MAX_MATCHES - (totalBefore - group.count));
-    const res = collectTurnDomRanges(group.id, group.turnIndex, rowEl, activeQuery, budget);
+    const wasUnmountedWithMatches = group.el === null && group.count > 0;
+    const res = collectTurnDomRanges(
+      group.id,
+      group.turnIndex,
+      rowEl,
+      activeQuery,
+      budget,
+      !wasUnmountedWithMatches,
+    );
     group.el = rowEl;
     group.ranges = res.ranges;
     group.source = 'dom';
@@ -304,6 +443,27 @@ function refreshMountedTurnRanges(): void {
       group.count = res.ranges.length;
       countsChanged = true;
     }
+  }
+  if (unresolvedDomZeroTurns.size > 0 && props.turns) {
+    let needsSearch = false;
+    for (const turnId of unresolvedDomZeroTurns) {
+      const rowEl = mounted.get(turnId);
+      if (!rowEl || hasPendingEnhancement(rowEl)) continue;
+      const turnIndex = props.turns.findIndex((t) => t.id === turnId);
+      if (turnIndex === -1) {
+        unresolvedDomZeroTurns.delete(turnId);
+        continue;
+      }
+      const turnObj = props.turns[turnIndex]!;
+      const probe = collectMatchRanges(rowEl, activeQuery, 1);
+      if (probe.ranges.length > 0) {
+        unresolvedDomZeroTurns.delete(turnId);
+        needsSearch = true;
+      } else {
+        recordTurnDomCount(turnObj, turnIndex, rowEl, 0, true);
+      }
+    }
+    if (needsSearch) scheduleImmediateRefresh();
   }
   if (countsChanged) {
     groups = groups.filter((g) => g.count > 0);
@@ -317,16 +477,37 @@ function refreshMountedTurnRanges(): void {
   }
 }
 
+function refreshMountedHighlightsAndRings(): void {
+  if (activeQuery !== '' && groups.length > 0 && !navigatingTurn) {
+    refreshMountedTurnRanges();
+    syncHighlights();
+  }
+  updateRings();
+}
+
+function scheduleMountedRangeRefresh(): void {
+  if (disposed || activeQuery === '' || groups.length === 0 || navigatingTurn || scrollRingTimer !== null) {
+    return;
+  }
+  if (virtualMountRefreshFrame !== null) return;
+  const run = (): void => {
+    virtualMountRefreshFrame = null;
+    if (disposed || searchTimer !== null || scrollRingTimer !== null) return;
+    refreshMountedHighlightsAndRings();
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    virtualMountRefreshFrame = requestAnimationFrame(run);
+  } else {
+    run();
+  }
+}
+
 function onPaneScroll(): void {
   if (activeQuery === '' && ringRects.value.length === 0) return;
   if (scrollRingTimer !== null) clearTimeout(scrollRingTimer);
   scrollRingTimer = setTimeout(() => {
     scrollRingTimer = null;
-    if (activeQuery !== '' && groups.length > 0 && !navigatingTurn) {
-      refreshMountedTurnRanges();
-      syncHighlights();
-    }
-    updateRings();
+    refreshMountedHighlightsAndRings();
   }, SCROLL_REFRESH_DEBOUNCE_MS);
 }
 
@@ -429,11 +610,21 @@ function collectGroups(root: Element, q: string): {
   const mounted = mountedTurnRows(listEl);
   const mountedRowBounds: { turnIndex: number; top: number }[] = [];
   const nextGroups: MatchGroup[] = [];
+  const prevUnmountedWithMatches = new Set<string>();
+  for (const group of groups) {
+    if (group.kind === 'turn' && group.el === null && group.count > 0) {
+      prevUnmountedWithMatches.add(group.id);
+    }
+  }
   let remaining = MAX_MATCHES;
   let isTruncated = false;
 
   const scanDomChild = (child: Element, id: string): void => {
-    if (isTruncated || remaining <= 0) return;
+    if (isTruncated) return;
+    if (remaining <= 0) {
+      if (collectMatchRanges(child, q, 1).ranges.length > 0) isTruncated = true;
+      return;
+    }
     const result = collectMatchRanges(child, q, remaining);
     if (result.ranges.length > 0) {
       nextGroups.push({
@@ -461,15 +652,29 @@ function collectGroups(root: Element, q: string): {
     if (rowEl !== null) {
       mountedRowBounds.push({ turnIndex: ti, top: rowEl.getBoundingClientRect().top });
     }
-    if (isTruncated || remaining <= 0) continue;
+    if (isTruncated) continue;
+
+    if (remaining <= 0) {
+      if (rowEl !== null) {
+        if (collectMatchRanges(rowEl, q, 1).ranges.length > 0) isTruncated = true;
+        continue;
+      }
+      const cachedCount = cachedTurnDomCount(turn, ti);
+      if (cachedCount !== null) {
+        if (cachedCount > 0) isTruncated = true;
+        continue;
+      }
+      const compiled = getTurnIndex(turn, ti);
+      if (compiled !== null && countCompiledMatches(compiled, compiledQuery, 1).count > 0) {
+        isTruncated = true;
+      }
+      continue;
+    }
 
     if (rowEl !== null) {
       const result = collectMatchRanges(rowEl, q, remaining);
       if (!result.truncated) {
-        const sig = props.getTurnSearchSignature?.(turn, ti) ?? null;
-        if (sig !== null) {
-          domCountCache.set(turn.id, { turn, sig, count: result.ranges.length, truncated: false });
-        }
+        recordTurnDomCount(turn, ti, rowEl, result.ranges.length, !prevUnmountedWithMatches.has(turn.id));
       }
       if (result.ranges.length > 0) {
         nextGroups.push({
@@ -487,12 +692,10 @@ function collectGroups(root: Element, q: string): {
       continue;
     }
 
-    const cachedDom = domCountCache.get(turn.id);
-    const sig = cachedDom !== undefined ? (props.getTurnSearchSignature?.(turn, ti) ?? null) : null;
-    if (cachedDom !== undefined && cachedDom.turn === turn && sig !== null && cachedDom.sig === sig && !cachedDom.truncated) {
-      const count = cachedDom.count;
-      if (count > 0) {
-        if (count > remaining) {
+    const cachedCount = cachedTurnDomCount(turn, ti);
+    if (cachedCount !== null) {
+      if (cachedCount > 0) {
+        if (cachedCount > remaining) {
           nextGroups.push({
             kind: 'turn',
             id: turn.id,
@@ -511,10 +714,10 @@ function collectGroups(root: Element, q: string): {
             turnIndex: ti,
             el: null,
             ranges: null,
-            count,
+            count: cachedCount,
             source: 'dom',
           });
-          remaining -= count;
+          remaining -= cachedCount;
         }
       }
       continue;
@@ -550,11 +753,14 @@ function runSearch(reveal: 'first' | 'backward' | false = 'first'): void {
     clearTimeout(searchTimer);
     searchTimer = null;
   }
+  cancelImmediateRefresh();
+  cancelVirtualMountRefresh();
   searching.value = false;
   const root = transcriptRoot();
   const q = query.value.trim();
   if (q !== activeQuery) {
     domCountCache.clear();
+    unresolvedDomZeroTurns.clear();
     activeQuery = q;
   }
   if (reveal !== false) {
@@ -615,7 +821,7 @@ function scanAndSelectMountedGroup(
 
   const prevCount = group.count;
   const maxForGroup = Math.max(0, MAX_MATCHES - (total.value - prevCount));
-  const res = collectTurnDomRanges(group.id, group.turnIndex, rowEl, q, maxForGroup);
+  const res = collectTurnDomRanges(group.id, group.turnIndex, rowEl, q, maxForGroup, prevCount === 0);
 
   if (res.ranges.length === 0) {
     groups.splice(groupIndex, 1);
@@ -788,11 +994,54 @@ function scheduleAutoRefresh(): void {
   }, MUTATION_DEBOUNCE_MS);
 }
 
+function scheduleImmediateRefresh(): void {
+  if (disposed || query.value.trim() === '' || searchTimer !== null) return;
+  if (mutationTimer !== null) {
+    clearTimeout(mutationTimer);
+    mutationTimer = null;
+  }
+  if (immediateRefreshFrame !== null) return;
+  const run = (): void => {
+    immediateRefreshFrame = null;
+    if (disposed || searchTimer !== null || query.value.trim() === '') return;
+    if (navigatingTurn) {
+      scheduleAutoRefresh();
+      return;
+    }
+    lastAutoRefreshAt = Date.now();
+    runSearch(false);
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    immediateRefreshFrame = requestAnimationFrame(run);
+  } else {
+    run();
+  }
+}
+
 watch(
   () => props.sessionId,
   () => {
     domCountCache.clear();
+    unresolvedDomZeroTurns.clear();
     cancelPendingNavigation(true);
+    cancelImmediateRefresh();
+    cancelVirtualMountRefresh();
+    if (mutationTimer !== null) {
+      clearTimeout(mutationTimer);
+      mutationTimer = null;
+    }
+    if (scrollRingTimer !== null) {
+      clearTimeout(scrollRingTimer);
+      scrollRingTimer = null;
+    }
+    lastAutoRefreshAt = Date.now();
+    groups = [];
+    groupOffsets = [];
+    total.value = 0;
+    truncated.value = false;
+    current.value = 0;
+    clearSearchHighlights();
+    ringRects.value = [];
     if (query.value.trim() !== '' && searchTimer === null) {
       void nextTick(() => {
         if (!disposed && searchTimer === null && query.value.trim() !== '') runSearch(false);
@@ -841,7 +1090,16 @@ onMounted(() => {
   if (props.pane && typeof MutationObserver === 'function') {
     observer = new MutationObserver((mutations) => {
       if (query.value.trim() === '') return;
-      if (mutations.every((m) => isIgnorableMutation(m, props.pane))) return;
+      if (mutations.every((m) => isIgnorableMutation(m, props.pane))) {
+        if (mutations.some(hasAddedVirtualizedRow)) {
+          scheduleMountedRangeRefresh();
+        }
+        return;
+      }
+      if (mutations.some(isEnhancementReadyMutation) || hasDisconnectedActiveRange()) {
+        scheduleImmediateRefresh();
+        return;
+      }
       scheduleAutoRefresh();
     });
     observer.observe(props.pane, {
@@ -849,13 +1107,20 @@ onMounted(() => {
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['inert', 'style', 'class', 'data-markstream-host-hidden', 'data-markstream-enhancement-state'],
+      attributeFilter: [
+        'inert',
+        'open',
+        'style',
+        'class',
+        'data-markstream-host-hidden',
+        'data-markstream-enhancement-state',
+      ],
     });
   }
   props.pane?.addEventListener('scroll', onPaneScroll, { passive: true });
   const layoutTargets = [props.pane, props.pane?.querySelector('.content-wrap') ?? null];
   if (typeof ResizeObserver === 'function') {
-    paneResizeObserver = new ResizeObserver(() => updateRings());
+    paneResizeObserver = new ResizeObserver(() => refreshMountedHighlightsAndRings());
     for (const target of layoutTargets) {
       if (target) paneResizeObserver.observe(target);
     }
@@ -865,6 +1130,8 @@ onMounted(() => {
 onUnmounted(() => {
   disposed = true;
   cancelPendingNavigation(true);
+  cancelImmediateRefresh();
+  cancelVirtualMountRefresh();
   if (searchTimer !== null) clearTimeout(searchTimer);
   if (mutationTimer !== null) clearTimeout(mutationTimer);
   if (scrollRingTimer !== null) clearTimeout(scrollRingTimer);
