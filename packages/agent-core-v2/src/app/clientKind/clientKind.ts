@@ -66,7 +66,7 @@ export function visibilityClientKind(
 export const PROJECT_CHAT_VISIBILITY: readonly VisibilityClientKind[] = ['acp'];
 
 /** Where this version lists project chats, whatever is stored. */
-export const PROJECT_CHAT_CLIENTS: readonly VisibilityClientKind[] = ['desktop', 'cli'];
+export const PROJECT_CHAT_CLIENTS: readonly VisibilityClientKind[] = ['desktop'];
 
 export interface VisibilityFields {
   readonly clientKind?: ClientKind;

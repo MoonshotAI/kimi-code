@@ -220,6 +220,45 @@ describe('server-v2 /api/v1/workspaces', () => {
     }
   });
 
+  it('lists a Tower Project chat and its folder only for the desktop', async () => {
+    const dirs: string[] = [];
+    const dirFor = async (name: string) => {
+      const dir = await realpath(await mkdtemp(join(tmpdir(), `kimi-ws-${name}-`)));
+      dirs.push(dir);
+      return dir;
+    };
+    try {
+      const sessions = server!.core.accessor.get(ISessionManager);
+      const chat = await sessions.create({ workDir: await dirFor('tower'), kimiProjectId: 'atlas-00000000', clientKind: 'desktop' });
+      const chatFolder = chat.accessor.get(ISessionContext).workspaceId;
+      const kinds = ['desktop', 'desktop/rc', 'cli', 'cli/web', 'vscode', 'acp'] as const;
+      const ordinary = new Map<string, { id: string; folder: string }>();
+      for (const kind of kinds) {
+        const created = await sessions.create({ workDir: await dirFor(kind.replace('/', '-')), clientKind: kind });
+        ordinary.set(kind, { id: created.id, folder: created.accessor.get(ISessionContext).workspaceId });
+      }
+      await settleSessionIndexReadModel(server!);
+
+      for (const kind of kinds) {
+        const headers = authHeaders(server as RunningServer, { 'x-kimi-caller-client-kind': kind });
+        const listedSessions = (await (await fetch(`${base}/api/v1/sessions?page_size=100`, { headers } as never)).json()) as Envelope<{ items: { id: string }[] }>;
+        const listedFolders = (await (await fetch(`${base}/api/v1/workspaces`, { headers } as never)).json()) as Envelope<ListWire>;
+        const sessionIds = listedSessions.data.items.map((item) => item.id);
+        const folderIds = listedFolders.data.items.map((item) => item.id);
+        const desktop = kind === 'desktop' || kind === 'desktop/rc';
+        expect({ kind, chat: sessionIds.includes(chat.id), folder: folderIds.includes(chatFolder) }).toEqual({
+          kind,
+          chat: desktop,
+          folder: desktop,
+        });
+        expect(sessionIds).toContain(ordinary.get(kind)!.id);
+        expect(folderIds).toContain(ordinary.get(kind)!.folder);
+      }
+    } finally {
+      for (const dir of dirs) await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('renames a workspace via PATCH', async () => {
     const root = home as string;
     const created = await postJson<WorkspaceWire>('/api/v1/workspaces', { root });
