@@ -15,9 +15,10 @@ import { tmpdir } from 'node:os';
 import { resolve as nativeResolve } from 'node:path';
 import { join } from 'pathe';
 
-import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
+import { createAssistantMessage, createUserMessage, type Message, type SettledAssistantMessage } from '@moonshot-ai/core/llm/message';
 
-import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 
@@ -4206,6 +4207,55 @@ describe('FullCompaction', () => {
       origin: { kind: 'injection', variant: 'compaction_continuation' },
     });
     await ctx.expectResumeMatches();
+  });
+
+  it('fails without applying compaction when the summary requester returns an empty summary', async () => {
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+    });
+    await ctx.get(IAgentTodoService).replace([{ title: 'Keep pending follow-up', status: 'in_progress' }]);
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
+    ctx.appendExchange(2, 'recent user two', 'recent assistant two', 80);
+
+    const invalidMessage = createAssistantMessage([{ type: 'text', text: '<summary>   </summary>' }], []) as SettledAssistantMessage;
+    let generateCalls = 0;
+    const nonCompliantRequester: FullLoopLlmRequester = {
+      with: (() => nonCompliantRequester) as FullLoopLlmRequester['with'],
+      request: () => {
+        throw new Error('request() is not used by compaction');
+      },
+      generate: async () => {
+        generateCalls += 1;
+        return {
+          type: 'done',
+          message: invalidMessage,
+          usage: emptyUsage(),
+          finish: { finishReason: 'completed' as const, rawFinishReason: 'end_turn' },
+        };
+      },
+    };
+    const spy = vi.spyOn(ctx.get(IAgentLoopService), 'requester', 'get').mockReturnValue(nonCompliantRequester);
+    const service = ctx.get(IAgentFullCompactionService);
+    const failed = ctx.once('error');
+    try {
+      await ctx.rpc.beginCompaction({});
+      await failed;
+      await service.settled();
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(generateCalls).toBe(1);
+    expect(ctx.allEvents.filter((event) => event.event === 'context.apply_compaction')).toEqual([]);
+    expect(ctx.compactHistory()).toEqual([
+      { role: 'user', text: 'old user one' },
+      { role: 'assistant', text: 'old assistant one' },
+      { role: 'user', text: 'recent user two' },
+      { role: 'assistant', text: 'recent assistant two' },
+    ]);
+    expect(ctx.compactHistory().some((entry) => entry.text.includes('## TODO List'))).toBe(false);
   });
 });
 

@@ -1369,6 +1369,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   private async postProcessSummary(summary: string): Promise<string> {
+    if (summary.trim() === '') {
+      throw new CompactionInvalidSummaryError('Compaction summary must not be empty.');
+    }
     const todos = this.todo.get();
     if (todos.length === 0) {
       return summary;
@@ -1666,8 +1669,11 @@ function collectSummary(
     thinkingEffort !== 'off' ||
     outcome.message.content.some((part) => part.type === 'think');
   const parsed = parseCompactionSummary(outcome.message, outcome.finish);
-  const summary = parsed.ok ? parsed.summary : '';
-  const wrapperOverheadChars = parsed.ok ? parsed.rawText.length - parsed.summary.length : 0;
+  if (!parsed.ok || parsed.summary.trim() === '') {
+    throw new CompactionInvalidSummaryError('Compaction response did not contain a valid non-empty summary.');
+  }
+  const summary = parsed.summary;
+  const wrapperOverheadChars = parsed.rawText.length - parsed.summary.length;
   const summaryOutputTokens =
     !hasThinking &&
     usageSourceOf(outcome.usage) === 'remote' &&
