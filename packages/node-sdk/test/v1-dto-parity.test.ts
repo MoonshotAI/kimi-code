@@ -27,6 +27,14 @@ import type { AutoReviewCompletedEvent as EngineAutoReviewCompletedEvent } from 
 import type { SkillActivatedEvent as EngineSkillActivatedEvent } from '@moonshot-ai/agent-core-v2/features/skill/skillOps';
 import type { ToolInputDisplay as EngineToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
 import type { ContextMessage as EngineContextMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
+import type { McpOAuthAuthorizationUrlUpdateData as EngineMcpOAuthData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/tools/auth';
+import type {
+  ContentPart as EngineContentPart,
+  Role as EngineRole,
+  ToolCall as EngineToolCall,
+} from '@moonshot-ai/agent-core-v2/human/message';
+import type { Message as EngineSdkMessage } from '@moonshot-ai/agent-core-v2/wire/message';
+import type { ThinkingEffort as EngineThinkingEffort } from '@moonshot-ai/core/llm/request';
 
 import type { Event as SdkEvent } from '#/events';
 import type { ContextMessage as SdkContextMessage, PromptOrigin as SdkPromptOrigin } from '#/context';
@@ -64,6 +72,12 @@ type _ReplayNonMessage = Assert<Equal<Own.NonMessageReplayRecordPayload, Exclude
 type _SdkReplayCoversEngine = Assert<EngineReplayPayload extends SdkReplayPayload ? true : never>;
 type _SdkContextCoversEngine = Assert<EngineContextMessage extends SdkContextMessage ? true : never>;
 type _PromptOriginHasBackgroundTask = Assert<Extract<SdkPromptOrigin, { kind: 'background_task' }> extends never ? never : true>;
+type _McpOAuthData = Assert<Equal<Own.McpOAuthAuthorizationUrlUpdateData, EngineMcpOAuthData>>;
+type _ContentPart = Assert<Equal<Own.ContentPart, EngineContentPart>>;
+type _Role = Assert<Equal<Own.Role, EngineRole>>;
+type _ToolCall = Assert<Equal<Own.ToolCall, EngineToolCall>>;
+type _ThinkingEffort = Assert<Equal<Own.ThinkingEffort, EngineThinkingEffort>>;
+type _SdkMessage = Assert<Equal<Own.SdkMessage, EngineSdkMessage>>;
 
 describe('node-sdk self-owned v1 DTO parity', () => {
   it('keeps strict compile-time type identity with engine v1 contracts', () => {
@@ -73,7 +87,8 @@ describe('node-sdk self-owned v1 DTO parity', () => {
       _AgentStatus, _ToolCallStarted, _ToolCallDelta, _ToolUpdated, _ToolListUpdated,
       _McpServerStatus, _HookResult, _AutoReview, _SkillActivated, _ToolInputDisplay,
       _ReplayNonMessage, _SdkReplayCoversEngine, _SdkContextCoversEngine, _PromptOriginHasBackgroundTask,
-    ] = Array.from({ length: 26 }, () => true) as never;
-    expect(checks).toHaveLength(26);
+      _McpOAuthData, _ContentPart, _Role, _ToolCall, _ThinkingEffort, _SdkMessage,
+    ] = Array.from({ length: 32 }, () => true) as never;
+    expect(checks).toHaveLength(32);
   });
 });

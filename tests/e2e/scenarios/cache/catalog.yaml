@@ -714,6 +714,12 @@ sources:
     affects: request
     entries: [A1, A6, A9]
 
+  - kind: rebuild
+    name: decode1xRecords
+    file: packages/node-sdk/src/v2/resume-replay.ts
+    affects: nothing
+    reason: Replays persisted wire records into client-side SDK resume events; engine history and outgoing model requests are untouched.
+
   - kind: record
     name: auto_review.ancestry_recorded
     affects: nothing
