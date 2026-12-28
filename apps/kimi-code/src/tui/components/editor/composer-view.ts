@@ -45,8 +45,21 @@ export interface ComposerFrame {
   readonly screenRows: number;
 }
 
+class ComposerRootBox extends Box {
+  onConnect: (() => void) | undefined;
+  onDisconnect: (() => void) | undefined;
+
+  override connectedCallback(): void {
+    this.onConnect?.();
+  }
+
+  override disconnectedCallback(): void {
+    this.onDisconnect?.();
+  }
+}
+
 export class ComposerView {
-  readonly root = new Box();
+  readonly root = new ComposerRootBox();
   readonly textArea = new TextArea();
   private readonly frame = new Box();
   private readonly symbol = overlay({ left: 0, width: 3, pointerEvents: 'none' });

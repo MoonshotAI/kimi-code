@@ -196,8 +196,12 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 	for (const where of ["document", "dialog"] as const) {
 		it(`keeps one selection, the last one made, in a ${where}`, async () => {
 			const { tui, first, second, send, select, doubleClick, highlighted } = await openPage(where);
+			const expectedBlurFocus = where === "dialog" ? first.parentElement : null;
 			await select("beta");
 			assert.deepStrictEqual([highlighted(), tui.host.hasActiveSelection()], ["beta", true]);
+			assert.strictEqual(tui.document.activeElement, expectedBlurFocus);
+			first.focus();
+			first.setSelectionRange(7, 7);
 
 			const byField: [name: string, make: () => Promise<void> | void, selected: string][] = [
 				["Shift+Left", () => send(SELECT_BACK, SELECT_BACK), "wo"],
@@ -213,7 +217,8 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 				await select("beta");
 				assert.deepStrictEqual([highlighted(), tui.host.hasActiveSelection()], ["beta", true], `the page after ${name}`);
 				assert.strictEqual(first.selectionStart, first.selectionEnd, `the caret after ${name}`);
-				assert.strictEqual(tui.document.activeElement, first, `the focus after ${name}`);
+				assert.strictEqual(tui.document.activeElement, expectedBlurFocus, `the focus after ${name}`);
+				first.focus();
 				first.setSelectionRange(7, 7);
 			}
 
@@ -229,6 +234,7 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 	it("keeps the selection in the text while the caret moves or text is typed in a field", async () => {
 		const { tui, first, send, select, highlighted } = await openPage("dialog");
 		await select("beta");
+		first.focus();
 		await send(LEFT, "x", HOME, PASTE("y"), "\x7f");
 		assert.strictEqual(first.value, "one twxo");
 		assert.strictEqual(highlighted(), "beta");
@@ -278,16 +284,16 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 		popover.append(new TextBlock("menu"));
 		popover.closeOnEscape = true;
 		tui.document.root.append(popover);
-		for (const [name, selectOne, selected] of [
-			["in the field", () => send(SELECT_BACK), "o"],
-			["in the text", () => select("beta"), "beta"],
+		for (const [name, selectOne, selected, expectedFocus] of [
+			["in the field", () => send(SELECT_BACK), "o", first],
+			["in the text", () => select("beta"), "beta", null],
 		] as const) {
 			popover.show();
 			await selectOne();
 			await send("\x1b");
 			assert.deepStrictEqual([highlighted(), popover.open], [selected, false], name);
+			assert.strictEqual(tui.document.activeElement, expectedFocus, name);
 		}
-		assert.strictEqual(tui.document.activeElement, first);
 		tui.stop();
 	});
 
