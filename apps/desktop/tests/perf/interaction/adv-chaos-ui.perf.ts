@@ -46,13 +46,16 @@ interface ChaosErrorTracker {
   readonly pageErrors: string[];
   readonly consoleErrors: string[];
   readonly failedRequests: string[];
+  readonly preConnectAuth401s: string[];
   readonly workers: string[];
+  connected: boolean;
   allowIntentionalDiff500: boolean;
   assertClean(phase: string): void;
   snapshot(): {
     pageErrors: string[];
     consoleErrors: string[];
     failedRequests: string[];
+    preConnectAuth401s: string[];
     workers: string[];
   };
 }
@@ -122,16 +125,19 @@ const INIT_INSTRUMENTATION_SCRIPT = `
 })();
 `;
 
-function createErrorTracker(page: Page, serverOrigin: string): ChaosErrorTracker {
+function createErrorTracker(page: Page, serverOrigin: string, initialConnected: boolean): ChaosErrorTracker {
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
   const failedRequests: string[] = [];
+  const preConnectAuth401s: string[] = [];
   const workers: string[] = [];
   const tracker: ChaosErrorTracker = {
     pageErrors,
     consoleErrors,
     failedRequests,
+    preConnectAuth401s,
     workers,
+    connected: initialConnected,
     allowIntentionalDiff500: false,
     assertClean(phase: string) {
       const problems: string[] = [];
@@ -147,6 +153,7 @@ function createErrorTracker(page: Page, serverOrigin: string): ChaosErrorTracker
         pageErrors: [...pageErrors],
         consoleErrors: [...consoleErrors],
         failedRequests: [...failedRequests],
+        preConnectAuth401s: [...preConnectAuth401s],
         workers: [...workers],
       };
     },
@@ -158,6 +165,10 @@ function createErrorTracker(page: Page, serverOrigin: string): ChaosErrorTracker
   page.on('console', (msg) => {
     if (msg.type() !== 'error') return;
     const text = msg.text();
+    if (!tracker.connected && /status of 401 \(Unauthorized\)/i.test(text)) {
+      preConnectAuth401s.push(text);
+      return;
+    }
     if (tracker.allowIntentionalDiff500 && (/fs:diff|500|Internal Server Error/i.test(text))) {
       return;
     }
@@ -344,7 +355,7 @@ async function withChaosRenderer<T>(
             ),
         { timeoutMs: TIMEOUTS.server },
       );
-      const errors = createErrorTracker(page, server.origin);
+      const errors = createErrorTracker(page, server.origin, false);
       await page.waitForLoadState('domcontentloaded');
       await page.evaluate(INIT_INSTRUMENTATION_SCRIPT);
       const dialog = page.getByRole('dialog', { name: 'Server token required' });
@@ -353,6 +364,7 @@ async function withChaosRenderer<T>(
       await dialog.getByRole('button', { name: 'Connect' }).click();
       await waitForFeedback(dialog, 'hidden');
       await finishBoot(page);
+      errors.connected = true;
       await app.evaluate(({ BrowserWindow }) => {
         const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
         win?.setContentSize(1400, 1000);
@@ -387,7 +399,7 @@ async function withChaosRenderer<T>(
     }
     await context.addInitScript(INIT_INSTRUMENTATION_SCRIPT);
     const page = await context.newPage();
-    const errors = createErrorTracker(page, server.origin);
+    const errors = createErrorTracker(page, server.origin, true);
     await page.route('**/*', (route) => {
       const url = new URL(route.request().url());
       return url.origin === server.origin || ['blob:', 'data:'].includes(url.protocol)
@@ -1413,7 +1425,39 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
       try {
       await page.locator(`[data-session-id="${sid}"] .t`).click();
       await page.getByText('SUITE3_READY_MARKER', { exact: true }).last().waitFor();
-      await scheduler.wait(1200);
+      await scheduler.wait(800);
+
+      // Load all older paginated pages so all 80 turns are present in the virtualized transcript list!
+      const paneBox = await page.locator('.panes.chat-scroll').boundingBox();
+      expect(paneBox).not.toBeNull();
+      await page.mouse.move(paneBox!.x + paneBox!.width / 2, paneBox!.y + paneBox!.height / 2);
+      await page.mouse.wheel(0, -400);
+      await scheduler.wait(250);
+      let loadedTurn1 = false;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await page.locator('.panes.chat-scroll').evaluate((el) => {
+          el.scrollTop = 0;
+        });
+        await page.mouse.wheel(0, -250);
+        await scheduler.wait(450);
+        const hasTurn1 = await page.evaluate(() => {
+          const text = document.querySelector('.panes.chat-scroll')?.textContent ?? '';
+          return text.includes('Turn 1 Overview') || text.includes('Turn prompt 1');
+        });
+        if (hasTurn1) {
+          loadedTurn1 = true;
+          break;
+        }
+      }
+      report['loadedAll80Turns'] = loadedTurn1;
+      expect(loadedTurn1, 'All 80 paginated turns must load when scrolling to top').toBe(true);
+
+      // Return to bottom so Turns 1..70 are virtualized offscreen while Turn 80 is mounted!
+      await page.locator('.panes.chat-scroll').evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      await page.getByText('SUITE3_READY_MARKER', { exact: true }).last().waitFor();
+      await scheduler.wait(900);
 
       // Verify virtualization is active on 80-turn session
       const initialMountedRows = await page.evaluate(

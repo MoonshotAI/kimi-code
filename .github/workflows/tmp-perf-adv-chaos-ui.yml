@@ -124,14 +124,19 @@ jobs:
           pnpm --filter kimi-code-app exec node -e "require('electron')"
       - name: Install Chromium (web)
         if: ${{ matrix.surface == 'web' }}
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: pnpm --filter kimi-code-app exec playwright install --with-deps chromium
       - name: Install WebKit (webkit)
         if: ${{ matrix.surface == 'webkit' }}
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: pnpm --filter kimi-code-app exec playwright install --with-deps webkit
       - name: Run Adversarial Chaos UI Suite (${{ matrix.surface }})
         env:
           PERF_SURFACE: ${{ matrix.surface }}
           CHAOS_ARTIFACTS_DIR: ${{ runner.temp }}/chaos-${{ matrix.surface }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: |
           mkdir -p "$CHAOS_ARTIFACTS_DIR"
           if [[ "${{ matrix.surface }}" == "desktop" ]]; then
