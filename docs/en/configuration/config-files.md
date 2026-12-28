@@ -767,7 +767,7 @@ If the environment section is invalid, implicit session creation uses the last v
 | --- | --- | --- | --- |
 | `type` | `string` | Yes | `"ssh"` |
 | `host` | `string` | Yes | SSH host; spawned through the system `ssh`, so `~/.ssh/config` (user, port, key, `ProxyJump`, `ControlMaster`) applies |
-| `remoteBin` | `string` | No | Path to `kimi` on the target; defaults to `~/.kimi-code/bin/kimi` on POSIX and `~/.kimi-code/bin/kimi.exe` on Windows. Supports absolute paths with spaces, `~/` paths under the target account's home, or bare names on the target's `PATH`, such as `kimi` |
+| `remoteBin` | `string` | No | Path to `kimi` on the target. Supports absolute paths with spaces, `~/` paths under the target account's home, or bare names on the target's `PATH`, such as `kimi`. When unset on POSIX, checks `~/.kimi-code/bin/kimi`, `command -v kimi`, and common install directories in one SSH pass and caches the working path. On Windows it defaults to `~/.kimi-code/bin/kimi.exe` |
 | `defaultCwd` | `string` | No | Working-directory prefill when binding a session; not validated locally |
 
 ### Docker entries
