@@ -9,10 +9,10 @@ import { thinkingWithin } from '#/features/project/roleModelChoice';
 import type { ModelCatalogItem } from '#/features/providerCatalog/catalog/model/catalog';
 
 const MODELS: readonly ModelCatalogItem[] = [
-  { provider: 'p', model: 'main', max_context_size: 1, support_efforts: ['low', 'high'], default_effort: 'low' },
-  { provider: 'p', model: 'plain', max_context_size: 1, capabilities: ['image_in'] },
-  { provider: 'p', model: 'always', max_context_size: 1, support_efforts: ['low', 'high'], default_effort: 'high', capabilities: ['always_thinking'] },
-  { provider: 'p', model: 'named', display_name: 'Named Model', max_context_size: 1 },
+  { provider: 'p', fold: false, model: 'main', max_context_size: 1, support_efforts: ['low', 'high'], default_effort: 'low' },
+  { provider: 'p', fold: false, model: 'plain', max_context_size: 1, capabilities: ['image_in'] },
+  { provider: 'p', fold: false, model: 'always', max_context_size: 1, support_efforts: ['low', 'high'], default_effort: 'high', capabilities: ['always_thinking'] },
+  { provider: 'p', fold: false, model: 'named', display_name: 'Named Model', max_context_size: 1 },
 ];
 
 function catalog(defaultModel: string | undefined, models = MODELS) {
