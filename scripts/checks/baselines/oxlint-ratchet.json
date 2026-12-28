@@ -105,7 +105,6 @@
     "packages/agent-core-v2/test/agent/profile/profileOps.test.ts": 2,
     "packages/agent-core-v2/test/agent/undo/undo.test.ts": 2,
     "packages/agent-core-v2/test/app/agentProfileCatalog/profile-shared.test.ts": 1,
-    "packages/agent-core-v2/test/app/file/fileService.test.ts": 1,
     "packages/agent-core-v2/test/app/gateway/gateway.test.ts": 3,
     "packages/agent-core-v2/test/app/task/task.test.ts": 1,
     "packages/agent-core-v2/test/environment/environmentRegistry.test.ts": 2,
