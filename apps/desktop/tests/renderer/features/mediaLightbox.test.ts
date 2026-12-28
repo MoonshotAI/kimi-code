@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ToolMedia } from '../../../src/renderer/core/client/types';
 
 const workspaceLocation = vi.hoisted(() => ({ local: { value: true } }));
+const mobileEnv = vi.hoisted(() => ({ value: false }));
 const preview = vi.hoisted(() => ({
   open: vi.fn(),
   contextMenu: null as null | ((pos: { x: number; y: number }) => void),
@@ -46,6 +47,10 @@ vi.mock('../../../src/renderer/client/composables/useWorkspaceViews', async (imp
     useWorkspaceViews: () => ({ ...actual.useWorkspaceViews(), isLocalWorkspace: toRef(() => workspaceLocation.local.value) }),
   };
 });
+vi.mock('../../../src/renderer/client/composables/useIsMobile', async () => {
+  const { toRef } = await import('vue');
+  return { useIsMobile: () => toRef(() => mobileEnv.value) };
+});
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
@@ -59,6 +64,7 @@ let host: HTMLDivElement;
 beforeEach(() => {
   setActivePinia(createPinia());
   workspaceLocation.local.value = true;
+  mobileEnv.value = false;
   preview.open.mockClear();
   preview.contextMenu = null;
   preview.onZoomChange = undefined;
@@ -150,6 +156,25 @@ it('reveals the picture file from the toolbar', async () => {
   await nextTick();
   toolbarButton('Reveal in folder')!.click();
   await vi.waitFor(() => expect(reveal).toHaveBeenCalledExactlyOnceWith('/srv/app/a.png'));
+});
+
+it('hides reveal in folder on mobile and keeps it on desktop', async () => {
+  const media = { ...shotA, path: '/srv/app/a.png' };
+  mobileEnv.value = true;
+  open({ media }, true);
+  await nextTick();
+  expect(toolbarButton('Reveal in folder')).toBeUndefined();
+  expect(toolbarButton('Open with default app')).toBeDefined();
+  preview.contextMenu!({ x: 40, y: 40 });
+  await nextTick();
+  expect(document.querySelector('.media-preview-menu')?.textContent ?? '').not.toContain('Reveal in folder');
+
+  app?.unmount();
+  app = null;
+  mobileEnv.value = false;
+  open({ media }, true);
+  await nextTick();
+  expect(toolbarButton('Reveal in folder')).toBeDefined();
 });
 
 it('keeps the context menu open on scroll and closes it on resize', async () => {
