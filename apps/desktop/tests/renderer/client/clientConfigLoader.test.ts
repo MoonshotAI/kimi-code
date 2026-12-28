@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
-import { refreshSwitchConfigs } from '../../../src/renderer/client/stores/switchConfigs';
+import { refreshSwitchConfigs } from '../../../src/renderer/client/composables/switchConfigs';
 import { effortSwitchStore } from '../../../src/renderer/client/stores/effortSwitch';
 import { modelSwitchConfirmStore } from '../../../src/renderer/client/stores/modelSwitchConfirm';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';

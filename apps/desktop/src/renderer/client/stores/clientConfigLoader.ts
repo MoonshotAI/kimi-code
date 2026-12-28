@@ -33,7 +33,7 @@ export function createClientConfigLoader<T>(name: string, parse: (raw: unknown) 
     try {
       const raw = await promise.catch(() => undefined);
       if (pending?.promise !== promise || signal?.aborted) return;
-      value.value = raw == null ? undefined : parse(raw);
+      value.value = raw === null || raw === undefined ? undefined : parse(raw);
       settled = true;
     } finally {
       if (pending?.promise === promise) pending = undefined;
