@@ -87,6 +87,44 @@ it('grows the real Settings dialog to fit a font page and handles Escape without
   expect(dialog().style.height).toBe('');
 }, 60_000);
 
+it('scrolls the settings body back to the top when switching tabs', async () => {
+  const { IconResolverKey } = await import('../../src/renderer/ui');
+  const { KimiI18nKey } = await import('../../src/renderer/i18n');
+  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+  const { clientPinia } = await import('../../src/renderer/client/stores');
+  const { default: i18n } = await import('../../src/renderer/locale');
+  const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
+  initClientApi(createFakeKimiWebApi());
+  setKimiClientDeps({ t: (key: string) => key } as never);
+  stopClient = startKimiClient();
+  const host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({
+    render: () =>
+      h(SettingsDialog, {
+        colorScheme: 'light',
+        fontScale: 'medium',
+        notify: false,
+        notifySound: false,
+        onFetchUsage: async () => ({ kind: 'error' }) as never,
+      }),
+  });
+  app.use(i18n);
+  app.use(clientPinia);
+  app.provide(KimiI18nKey, { t: (key: string) => key });
+  app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg') }));
+  app.mount(host);
+  await flush();
+  const body = document.querySelector<HTMLElement>('.settings-dialog .body')!;
+  body.scrollTop = 240;
+  const accountTab = [...document.querySelectorAll<HTMLButtonElement>('.settings-tab-list [role="tab"]')]
+    .find((tab) => tab.textContent?.trim() === 'Account')!;
+  accountTab.click();
+  await flush();
+  expect(accountTab.getAttribute('aria-selected')).toBe('true');
+  expect(body.scrollTop).toBe(0);
+}, 60_000);
+
 it('opens Agent & Sessions on initialTab="agent", scrolls to and highlights running send mode, and switches between Steer and Queue', async () => {
   localStorage.clear();
   const scrollIntoView = vi.fn();

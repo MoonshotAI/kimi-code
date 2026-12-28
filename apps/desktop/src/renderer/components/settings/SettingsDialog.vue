@@ -255,6 +255,7 @@ const quotaResetHistoryOpen = computed(() => settingsSubpage.page.value === 'quo
 watch(activeTab, () => {
   settingsSubpage.reset();
   agentPanelRef.value?.reset();
+  if (bodyRef.value) bodyRef.value.scrollTop = 0;
 });
 const { selectSession } = useSessionSelection();
 
