@@ -367,7 +367,7 @@ describe('ExtensionsView skills tab', () => {
     await mountView();
     await openSkillsTab();
 
-    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('没有自定义技能');
+    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('暂无自定义技能');
 
     host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
     await settle();
@@ -377,7 +377,7 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     expect(group('custom')?.querySelector('.ext-group-title')?.textContent).toBe('KC 项目 1');
-    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('没有项目技能');
+    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('该项目暂无自定义技能');
   });
 
   it('switches between global and one local project while keeping plugin and builtin groups', async () => {
@@ -651,7 +651,7 @@ describe('ExtensionsView skills tab', () => {
 
     expect(apiMock.deleteSkillEntry).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
     expect(host.querySelector('.skill-details')).toBeNull();
-    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('没有自定义技能');
+    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('暂无自定义技能');
   });
 
   it('opens the owning plugin from a plugin skill details menu and hides the menu for builtin skills', async () => {
@@ -729,7 +729,7 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     expect(apiMock.deleteSkillEntry).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
-    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('没有自定义技能');
+    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('暂无自定义技能');
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '已删除技能 global-notes' }));
     expect(fakes.track).toHaveBeenCalledWith('extension_manage_item_action', {
       object_type: 'skill',

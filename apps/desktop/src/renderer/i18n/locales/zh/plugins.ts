@@ -119,8 +119,8 @@ export default {
   errorCategorySource: '地址无效或无法识别',
   errorCategoryUnknown: '安装失败',
   skills: {
-    emptyCustom: '没有自定义技能',
-    emptyProject: '没有项目技能',
+    emptyCustom: '暂无自定义技能',
+    emptyProject: '该项目暂无自定义技能',
     fromPlugins: '来自插件',
     builtin: '内置',
     fromPlugin: '来自 {name}',
@@ -150,8 +150,8 @@ export default {
   mcp: {
     customServers: '自定义服务器',
     fromPlugins: '来自插件',
-    emptyCustom: '没有自定义服务器，可点击右上角「＋添加 MCP」配置',
-    emptyProject: '没有项目服务器',
+    emptyCustom: '暂无自定义服务器，可点击右上角「＋添加 MCP」配置',
+    emptyProject: '该项目暂无 MCP 服务器',
     emptyAllTitle: '暂无 MCP 服务器',
     emptyAllHint: '从市场安装插件，或点击右上角「＋添加 MCP」配置',
     managedByOrg: '企业',

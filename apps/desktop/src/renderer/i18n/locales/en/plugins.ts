@@ -121,7 +121,7 @@ export default {
   errorCategoryUnknown: 'Installation failed',
   skills: {
     emptyCustom: 'No custom skills yet',
-    emptyProject: 'No project skills yet',
+    emptyProject: 'No custom skills in this project yet',
     fromPlugins: 'From plugins',
     builtin: 'Built-in',
     fromPlugin: 'From {name}',
@@ -153,7 +153,7 @@ export default {
     customServers: 'Custom servers',
     fromPlugins: 'From plugins',
     emptyCustom: 'No custom servers yet. Click "Add MCP" at the top right to configure one',
-    emptyProject: 'No project servers yet',
+    emptyProject: 'No custom servers in this project yet',
     emptyAllTitle: 'No MCP servers yet',
     emptyAllHint: 'Install a plugin from Marketplace, or click "Add MCP" at the top right',
     managedByOrg: 'Enterprise',

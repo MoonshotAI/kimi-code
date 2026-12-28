@@ -591,7 +591,7 @@ describe('ExtensionsView MCP tab', () => {
     await openMcpTab();
 
     const emptyTitle = () => group('custom')?.querySelector('.ext-inline-empty__title')?.textContent?.trim();
-    expect(emptyTitle()).toBe('没有自定义服务器，可点击右上角「＋添加 MCP」配置');
+    expect(emptyTitle()).toBe('暂无自定义服务器，可点击右上角「＋添加 MCP」配置');
 
     host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
     await settle();
@@ -600,7 +600,7 @@ describe('ExtensionsView MCP tab', () => {
     [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
     await settle();
 
-    expect(emptyTitle()).toBe('没有项目服务器');
+    expect(emptyTitle()).toBe('该项目暂无 MCP 服务器');
   });
 
   it('shows a full-page empty state when no MCP servers exist and jumps to the marketplace', async () => {

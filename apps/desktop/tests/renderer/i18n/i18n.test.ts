@@ -29,6 +29,19 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('feedback.contactPlaceholder')).toBe('（选填）输入邮箱，便于我们跟进');
   });
 
+  it('provides scoped skills and MCP empty copy in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('plugins.skills.emptyCustom')).toBe('No custom skills yet');
+    expect(i18n.global.t('plugins.skills.emptyProject')).toBe('No custom skills in this project yet');
+    expect(i18n.global.t('plugins.mcp.emptyCustom')).toBe('No custom servers yet. Click "Add MCP" at the top right to configure one');
+    expect(i18n.global.t('plugins.mcp.emptyProject')).toBe('No custom servers in this project yet');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('plugins.skills.emptyCustom')).toBe('暂无自定义技能');
+    expect(i18n.global.t('plugins.skills.emptyProject')).toBe('该项目暂无自定义技能');
+    expect(i18n.global.t('plugins.mcp.emptyCustom')).toBe('暂无自定义服务器，可点击右上角「＋添加 MCP」配置');
+    expect(i18n.global.t('plugins.mcp.emptyProject')).toBe('该项目暂无 MCP 服务器');
+  });
+
   it('provides paste-image auto-mention settings copy in en and zh', () => {
     const i18n = createKimiI18n({ locale: 'en' });
     expect(i18n.global.t('settings.composerSection')).toBe('Composer');
