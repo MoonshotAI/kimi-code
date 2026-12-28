@@ -1,6 +1,6 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { BROWSER_PERMISSION, browse, browserElement, browserTab, expect, lastBrowserText, openBrowserPage, scenario } from '../../support/scenario';
+import { BROWSER_PERMISSION, browse, browserElement, browserTab, expect, lastBrowserText, openBrowserPage, scenario, TIMEOUTS } from '../../support/scenario';
 
 const original = 'batch,items\nNovember,42\n';
 const saved = { 'receipt.csv': original, 'receipt (1).csv': 'batch,items\nDecember,17\n' };
@@ -45,7 +45,7 @@ scenario(
     );
     await product.send('Download the archive too.');
     await model.hold('stream').reached();
-    await expect.poll(() => site.interruptedArchiveBytes ?? 0, { message: '传输超过 100 MB 后浏览器主动断开下载' }).toBeGreaterThan(100 * 1_024 ** 2);
+    await expect.poll(() => site.interruptedArchiveBytes ?? 0, { message: '传输超过 100 MB 后浏览器主动断开下载', timeout: TIMEOUTS.server }).toBeGreaterThan(100 * 1_024 ** 2);
     await expectDownloads(saved);
     model.hold('stream').release();
     await product.waitIdle();

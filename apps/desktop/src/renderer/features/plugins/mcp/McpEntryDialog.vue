@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon, IconButton, Link, Spinner, Textarea } from '../../../ui';
+import { Button, Checkbox, Dialog, Icon, IconButton, Link, Spinner, Textarea } from '../../../ui';
 import type { AppMcpEntry } from '../../../core/api';
 import { copyTextToClipboard } from '../../../core/lib';
 import { toast } from '../../../client/client';
 import {
+  mcpOverwriteItems,
+  mcpTransportLabel,
   useMcpEntryEditor,
   type McpEditorFailure,
   classifyMcpAddFailure,
@@ -15,15 +17,19 @@ import {
   type McpSourceType,
   useDeleteConfirm,
 } from '../../../client/composables';
-import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
+import SameNameConfirmDialog from '../SameNameConfirmDialog.vue';
 import McpDeleteDialog from './McpDeleteDialog.vue';
-import { describeMcpConflicts } from './mcpErrorText';
+import { describeMcpConflicts, formatMcpTestReasonLines } from './mcpErrorText';
 
 const props = withDefaults(defineProps<{
   open: boolean;
   entry: AppMcpEntry | null;
+  globalEntries?: readonly AppMcpEntry[];
+  projectScope?: { name: string; serverNames: ReadonlySet<string> } | null;
   deleteBusy?: boolean;
 }>(), {
+  globalEntries: undefined,
+  projectScope: null,
   deleteBusy: false,
 });
 
@@ -50,6 +56,8 @@ let lastSourceType: McpSourceType = 'http';
 const editor = useMcpEntryEditor({
   open: toRef(props, 'open'),
   entry: toRef(props, 'entry'),
+  globalEntries: () => props.globalEntries ?? [],
+  projectScope: () => props.projectScope,
   onSaved: (mode, transport) => {
     if (mode === 'create') {
       settled = true;
@@ -100,16 +108,31 @@ const {
   submitError,
   editStructureError,
   overwriteConflicts,
-  recognizedCount,
+  overwritePairs,
+  projectConflict,
+  recognizedServers,
+  selectedNames,
+  testing,
+  testResult,
+  canTest,
   canSave,
   cancel,
+  toggleServer,
+  testConnections,
   submit,
   confirmOverwrite,
   dismissOverwrite,
+  confirmProjectConflict,
+  dismissProjectConflict,
 } = editor;
 
 const isEdit = computed(() => props.entry !== null);
 const canDelete = computed(() => props.entry !== null && props.entry.source === 'custom' && props.entry.editable);
+const hasMultipleRecognized = computed(() => !isEdit.value && recognizedServers.value.length > 1);
+const testedMultiple = computed(() => {
+  const result = testResult.value;
+  return result !== null && result.failures.length + result.successCount > 1;
+});
 const {
   target: deleteTarget,
   busy: deleting,
@@ -118,10 +141,13 @@ const {
 } = useDeleteConfirm<AppMcpEntry>(() => props.deleteBusy);
 
 const copiedError = ref(false);
+const copiedTestError = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+let copiedTestTimer: ReturnType<typeof setTimeout> | undefined;
 
 onBeforeUnmount(() => {
   if (copiedTimer !== undefined) clearTimeout(copiedTimer);
+  if (copiedTestTimer !== undefined) clearTimeout(copiedTestTimer);
 });
 
 const title = computed(() =>
@@ -149,7 +175,39 @@ const submitErrorMessage = computed(() => {
 
 const visibleError = computed(() => submitErrorMessage.value ?? loadError.value ?? parseErrorMessage.value);
 const showOverwrite = computed(() => overwriteConflicts.value.length > 0);
+const showProjectConflict = computed(() => projectConflict.value !== null);
 const overwriteNames = computed(() => overwriteConflicts.value.map((conflict) => conflict.name).join('、'));
+const overwriteItems = computed(() => mcpOverwriteItems(overwritePairs.value, t));
+const projectConflictMessage = computed(() =>
+  projectConflict.value === null
+    ? ''
+    : t('plugins.mcp.shadowedByProject', { project: projectConflict.value.projectName }),
+);
+const testFailureTitle = computed(() => {
+  const count = testResult.value?.failures.length ?? 0;
+  return testedMultiple.value ? t('plugins.mcp.testFailedCount', { count }) : t('plugins.mcp.testFailed');
+});
+const testSuccessTitle = computed(() => {
+  const count = testResult.value?.successCount ?? 0;
+  return count > 1 ? t('plugins.mcp.testSuccessCount', { count }) : t('plugins.mcp.testSuccess');
+});
+const testReasonLines = computed(() => {
+  const result = testResult.value;
+  if (result === null) return [];
+  return formatMcpTestReasonLines(result.failures, { multiple: testedMultiple.value }, t);
+});
+
+function serverFailureMessage(name: string): string | undefined {
+  return testResult.value?.failures.find((failure) => failure.name === name)?.message;
+}
+
+function serverTestState(name: string): 'idle' | 'testing' | 'success' | 'failed' {
+  const result = testResult.value;
+  if (result?.failures.some((failure) => failure.name === name)) return 'failed';
+  if (result?.succeeded.includes(name)) return 'success';
+  if (testing.value && selectedNames.value.includes(name)) return 'testing';
+  return 'idle';
+}
 
 function onDeleteClick(): void {
   if (props.entry !== null) openDelete(props.entry);
@@ -187,11 +245,23 @@ async function copyError(): Promise<void> {
     copiedError.value = false;
   }, 1_500);
 }
+
+async function copyTestError(): Promise<void> {
+  const detail = testResult.value?.detail;
+  if (detail === undefined || detail === '') return;
+  const ok = await copyTextToClipboard(detail);
+  if (!ok) return;
+  copiedTestError.value = true;
+  if (copiedTestTimer !== undefined) clearTimeout(copiedTestTimer);
+  copiedTestTimer = setTimeout(() => {
+    copiedTestError.value = false;
+  }, 1_500);
+}
 </script>
 
 <template>
   <Dialog
-    v-if="open && !showOverwrite"
+    v-if="open && !showOverwrite && !showProjectConflict"
     :open="true"
     :title="title"
     size="md"
@@ -204,39 +274,90 @@ async function copyError(): Promise<void> {
         <Spinner size="sm" />
         <span>{{ t('common.loading') }}</span>
       </div>
-      <div v-else class="mcp-form__editor">
-        <Textarea
-          id="mcp-entry-json"
-          v-model="text"
-          class="mcp-form__textarea"
-          :resize="false"
-          :error="visibleError !== undefined"
-          :disabled="submitting"
-          :placeholder="PLACEHOLDER_EXAMPLE"
-          :aria-label="t('plugins.mcp.jsonLabel')"
-          spellcheck="false"
-        />
-        <span v-if="!isEdit && text === ''" class="mcp-form__example">{{ t('plugins.mcp.exampleTag') }}</span>
-        <IconButton
-          v-if="isEdit && text !== ''"
-          class="mcp-form__copy"
-          size="sm"
-          :label="t('common.copy')"
-          :tooltip="t('common.copy')"
-          :disabled="submitting"
-          @click="copyConfig"
+      <template v-else>
+        <div
+          v-if="testResult !== null"
+          class="mcp-form__test-result"
+          :class="testResult.failures.length > 0 ? 'mcp-form__test-result--failed' : 'mcp-form__test-result--success'"
+          role="status"
         >
-          <Icon name="copy" size="sm" />
-        </IconButton>
-      </div>
+          <div class="mcp-form__test-result-head">
+            <Icon :name="testResult.failures.length > 0 ? 'exclamation' : 'check'" size="md" />
+            <span class="mcp-form__test-result-title">
+              {{ testResult.failures.length > 0 ? testFailureTitle : testSuccessTitle }}
+            </span>
+            <Link
+              v-if="testResult.failures.length > 0"
+              variant="muted"
+              underline
+              @click="copyTestError"
+            >
+              {{ copiedTestError ? t('plugins.mcp.copied') : t('plugins.mcp.copyErrorDetails') }}
+            </Link>
+          </div>
+          <div v-if="testReasonLines.length > 0" class="mcp-form__test-reasons">
+            <p v-for="line in testReasonLines" :key="line" class="mcp-form__test-reason">{{ line }}</p>
+          </div>
+          <p v-if="testResult.failures.length > 0 && testResult.successCount > 0" class="mcp-form__test-others">
+            {{ t('plugins.mcp.testOthersSucceeded', { count: testResult.successCount }) }}
+          </p>
+        </div>
 
-      <p
-        v-if="!isEdit"
-        class="mcp-form__hint"
-        :class="{ 'mcp-form__hint--recognized': recognizedCount !== null }"
-      >
-        {{ recognizedCount === null ? t('plugins.mcp.hint') : t('plugins.mcp.recognized', { count: recognizedCount }) }}
-      </p>
+        <div class="mcp-form__editor">
+          <Textarea
+            id="mcp-entry-json"
+            v-model="text"
+            class="mcp-form__textarea"
+            :resize="false"
+            :error="visibleError !== undefined"
+            :disabled="submitting"
+            :placeholder="PLACEHOLDER_EXAMPLE"
+            :aria-label="t('plugins.mcp.jsonLabel')"
+            spellcheck="false"
+          />
+          <span v-if="!isEdit && text === ''" class="mcp-form__example">{{ t('plugins.mcp.exampleTag') }}</span>
+          <IconButton
+            v-if="isEdit && text !== ''"
+            class="mcp-form__copy"
+            size="sm"
+            :label="t('common.copy')"
+            :tooltip="t('common.copy')"
+            :disabled="submitting"
+            @click="copyConfig"
+          >
+            <Icon name="copy" size="sm" />
+          </IconButton>
+        </div>
+
+        <div v-if="hasMultipleRecognized" class="mcp-form__recognized">
+          <p class="mcp-form__recognized-head">{{ t('plugins.mcp.recognized', { count: recognizedServers.length }) }}</p>
+          <div
+            class="mcp-form__server-list"
+            role="group"
+            :aria-label="t('plugins.mcp.recognized', { count: recognizedServers.length })"
+          >
+            <div v-for="server in recognizedServers" :key="server.name" class="mcp-form__server-row">
+              <Checkbox
+                :model-value="selectedNames.includes(server.name)"
+                :label="server.name"
+                @update:model-value="toggleServer(server.name, $event)"
+              />
+              <span class="mcp-form__server-name">{{ server.name }}</span>
+              <span
+                class="mcp-form__server-status"
+                :class="`mcp-form__server-status--${serverTestState(server.name)}`"
+                :title="serverFailureMessage(server.name)"
+              >
+                <Spinner v-if="serverTestState(server.name) === 'testing'" size="sm" />
+                <Icon v-else-if="serverTestState(server.name) === 'success'" name="check" size="md" />
+                <Icon v-else-if="serverTestState(server.name) === 'failed'" name="exclamation" size="md" />
+              </span>
+              <span class="mcp-form__server-transport">{{ mcpTransportLabel(server.transport, t) }}</span>
+            </div>
+          </div>
+        </div>
+        <p v-else-if="!isEdit" class="mcp-form__hint">{{ t('plugins.mcp.hint') }}</p>
+      </template>
 
       <div v-if="visibleError !== undefined" class="mcp-form__error" role="alert">
         <p class="mcp-form__error-text">{{ visibleError }}</p>
@@ -253,6 +374,17 @@ async function copyError(): Promise<void> {
 
     <template #foot>
       <Button
+        variant="secondary"
+        class="mcp-form__test-button"
+        :class="{ 'is-testing': testing }"
+        :disabled="!canTest"
+        @click="testConnections"
+      >
+        <Spinner v-if="testing" size="md" />
+        <Icon v-else name="link" size="md" class="mcp-form__test-button-icon" />
+        <span>{{ testing ? t('plugins.mcp.testing') : t('plugins.mcp.testConnection') }}</span>
+      </Button>
+      <Button
         v-if="canDelete"
         variant="secondary"
         danger
@@ -261,7 +393,7 @@ async function copyError(): Promise<void> {
       >
         {{ t('plugins.delete') }}
       </Button>
-      <span v-if="canDelete" class="mcp-form__foot-spacer" />
+      <span class="mcp-form__foot-spacer" />
       <Button variant="secondary" @click="onCancel">
         {{ t('common.cancel') }}
       </Button>
@@ -276,19 +408,26 @@ async function copyError(): Promise<void> {
       </Button>
     </template>
   </Dialog>
-  <ConfirmDialog
+  <SameNameConfirmDialog
     :open="open && showOverwrite"
     :title="t('plugins.mcp.overwriteConfirmTitle')"
     :message="t('plugins.mcp.overwriteConfirmMessage', { names: overwriteNames })"
     :confirm-label="t('plugins.mcp.overwriteConfirmAction')"
-    :loading="submitting"
+    :items="overwriteItems"
+    :busy="submitting"
     variant="danger"
-    size="sm"
-    panel-class="ext-dialog"
-    initial-focus="cancel"
-    @update:open="(value) => { if (!value) dismissOverwrite(); }"
     @confirm="confirmOverwrite"
     @cancel="dismissOverwrite"
+  />
+  <SameNameConfirmDialog
+    :open="open && showProjectConflict"
+    :title="t('plugins.mcp.projectConflictTitle')"
+    :message="projectConflictMessage"
+    :confirm-label="t('plugins.mcp.projectConflictAction')"
+    :busy="submitting"
+    variant="primary"
+    @confirm="confirmProjectConflict"
+    @cancel="dismissProjectConflict"
   />
   <McpDeleteDialog
     :entry="deleteTarget"
@@ -368,8 +507,153 @@ async function copyError(): Promise<void> {
   line-height: 18px;
 }
 
-.mcp-form__hint--recognized {
+.mcp-form__test-button {
+  padding-left: var(--space-2);
+}
+
+.mcp-form__test-button.is-testing:disabled {
   color: var(--color-text-muted);
+}
+
+.mcp-form__test-button-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.mcp-form__test-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  max-height: 106px;
+  padding: 10px 12px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.mcp-form__test-result--failed {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.mcp-form__test-result--success {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.mcp-form__test-result-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 18px;
+}
+
+.mcp-form__test-result-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-form__test-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mcp-form__test-reason {
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-form__test-others {
+  margin: 0;
+  color: var(--color-text-faint);
+}
+
+.mcp-form__recognized {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-form__recognized-head {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.mcp-form__server-list {
+  box-sizing: border-box;
+  max-height: 154px;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-md);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-fill-3) transparent;
+}
+
+.mcp-form__server-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.mcp-form__server-list::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-full);
+  background: var(--color-fill-3);
+}
+
+.mcp-form__server-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 36px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.mcp-form__server-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-form__server-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.mcp-form__server-status--success {
+  color: var(--color-success);
+}
+
+.mcp-form__server-status--failed {
+  color: var(--color-danger);
+}
+
+.mcp-form__server-transport {
+  flex: none;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
 }
 
 .mcp-form__error {

@@ -167,6 +167,7 @@ export interface PluginCapabilities {
   readonly target?: PluginPreviewTarget;
   readonly skills: readonly PluginSkillInfo[];
   readonly mcpServers: readonly PluginMcpServerInfo[];
+  readonly hooks?: readonly HookDefConfig[];
   readonly backend?: PluginBackendInfo;
   readonly staticAgents?: readonly PluginStaticAgentInfo[];
   readonly trustLevel?: PluginTrustLevel;

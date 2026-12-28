@@ -18,6 +18,10 @@ const { t } = useI18n();
 const {
   isImage,
   imageOpened,
+  zoomPercent,
+  zoomIn,
+  zoomOut,
+  resetZoom,
   canReveal,
   canOpenDefault,
   hasPath,
@@ -190,6 +194,22 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div v-else-if="imageOpened" class="media-lightbox-toolbar">
+      <IconButton :label="t('mediaPreview.zoomOut')" :tooltip="t('mediaPreview.zoomOut')" @click="zoomOut">
+        <Icon name="minus" size="md" />
+      </IconButton>
+      <Tooltip :text="t('mediaPreview.zoomFit')">
+        <button
+          type="button"
+          class="media-lightbox-zoom-fit"
+          :aria-label="t('mediaPreview.zoomFit')"
+          @click="resetZoom"
+        >
+          {{ zoomPercent }}%
+        </button>
+      </Tooltip>
+      <IconButton :label="t('mediaPreview.zoomIn')" :tooltip="t('mediaPreview.zoomIn')" @click="zoomIn">
+        <Icon name="plus" size="md" />
+      </IconButton>
       <IconButton :label="t('mediaPreview.copyImage')" :tooltip="t('mediaPreview.copyImage')" @click="copyImage">
         <Icon name="copy" size="md" />
       </IconButton>
@@ -308,6 +328,27 @@ onBeforeUnmount(() => {
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-sm);
   -webkit-app-region: no-drag;
+}
+.media-lightbox-zoom-fit {
+  height: 32px;
+  min-width: 52px;
+  padding: 0 var(--space-2);
+  border: var(--p-hairline) solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: var(--motion-hover);
+}
+.media-lightbox-zoom-fit:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.media-lightbox-zoom-fit:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
 }
 .media-preview-menu {
   z-index: var(--z-modal-dropdown);

@@ -1773,20 +1773,6 @@ function openHostSetup(): void {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--color-bg) 72%, transparent);
-  pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--duration-base) ease,
-    visibility var(--duration-base);
-}
-.drop-overlay.show {
-  opacity: 1;
-  visibility: visible;
 }
 .drop-card {
   padding: var(--space-4) var(--space-6);

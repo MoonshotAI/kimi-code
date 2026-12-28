@@ -5,18 +5,38 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ToolMedia } from '../../../src/renderer/core/client/types';
 
 const workspaceLocation = vi.hoisted(() => ({ local: { value: true } }));
+const mobileEnv = vi.hoisted(() => ({ value: false }));
 const preview = vi.hoisted(() => ({
   open: vi.fn(),
   contextMenu: null as null | ((pos: { x: number; y: number }) => void),
+  onZoomChange: undefined as undefined | ((percent: number) => void),
+  zoomIn: vi.fn(),
+  zoomOut: vi.fn(),
+  resetZoom: vi.fn(),
 }));
 
 vi.mock('../../../src/renderer/client/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  openImagePreview: (options: { images: unknown; index: unknown; onOpen?: () => void; onImageContextMenu: (pos: { x: number; y: number }) => void }) => {
+  openImagePreview: (options: {
+    images: unknown;
+    index: unknown;
+    onOpen?: () => void;
+    onZoomChange?: (percent: number) => void;
+    onImageContextMenu: (pos: { x: number; y: number }) => void;
+  }) => {
     preview.open({ images: options.images, index: options.index });
     preview.contextMenu = options.onImageContextMenu;
+    preview.onZoomChange = options.onZoomChange;
+    options.onZoomChange?.(40);
     options.onOpen?.();
-    return { close: () => {}, currentIndex: () => 0, currentSrc: () => null };
+    return {
+      close: () => {},
+      currentIndex: () => 0,
+      currentSrc: () => null,
+      zoomIn: preview.zoomIn,
+      zoomOut: preview.zoomOut,
+      resetZoom: preview.resetZoom,
+    };
   },
 }));
 vi.mock('../../../src/renderer/client/composables/useWorkspaceViews', async (importOriginal) => {
@@ -26,6 +46,10 @@ vi.mock('../../../src/renderer/client/composables/useWorkspaceViews', async (imp
     ...actual,
     useWorkspaceViews: () => ({ ...actual.useWorkspaceViews(), isLocalWorkspace: toRef(() => workspaceLocation.local.value) }),
   };
+});
+vi.mock('../../../src/renderer/client/composables/useIsMobile', async () => {
+  const { toRef } = await import('vue');
+  return { useIsMobile: () => toRef(() => mobileEnv.value) };
 });
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
@@ -40,8 +64,13 @@ let host: HTMLDivElement;
 beforeEach(() => {
   setActivePinia(createPinia());
   workspaceLocation.local.value = true;
+  mobileEnv.value = false;
   preview.open.mockClear();
   preview.contextMenu = null;
+  preview.onZoomChange = undefined;
+  preview.zoomIn.mockClear();
+  preview.zoomOut.mockClear();
+  preview.resetZoom.mockClear();
   initClientApi(createFakeKimiWebApi());
   host = document.createElement('div');
   document.body.append(host);
@@ -58,9 +87,10 @@ function open(
   props: { media: ToolMedia; images?: ToolMedia[] },
   hostActions = false,
   reveal: (path: string) => Promise<boolean> = async () => true,
+  locale: 'en' | 'zh' = 'en',
 ): void {
   app = createApp({ render: () => h(MediaLightbox, props) });
-  app.use(createKimiI18n({ locale: 'en' }));
+  app.use(createKimiI18n({ locale }));
   if (hostActions) {
     app.provide(RevealInFolderKey, reveal);
     app.provide(OpenWithDefaultAppKey, async () => true);
@@ -102,8 +132,16 @@ it.each([
 });
 
 it.each([
-  { location: 'local', local: true, actions: ['Copy image', 'Save as…', 'Reveal in folder', 'Open with default app', 'Close (Esc)'] },
-  { location: 'remote', local: false, actions: ['Copy image', 'Save as…', 'Close (Esc)'] },
+  {
+    location: 'local',
+    local: true,
+    actions: ['Zoom out', 'Fit to window', 'Zoom in', 'Copy image', 'Save as…', 'Reveal in folder', 'Open with default app', 'Close (Esc)'],
+  },
+  {
+    location: 'remote',
+    local: false,
+    actions: ['Zoom out', 'Fit to window', 'Zoom in', 'Copy image', 'Save as…', 'Close (Esc)'],
+  },
 ])('shows the picture actions in a toolbar in a $location project', async ({ local, actions }) => {
   workspaceLocation.local.value = local;
   open({ media: { ...shotA, path: '/srv/app/a.png' } }, true);
@@ -120,6 +158,25 @@ it('reveals the picture file from the toolbar', async () => {
   await vi.waitFor(() => expect(reveal).toHaveBeenCalledExactlyOnceWith('/srv/app/a.png'));
 });
 
+it('hides reveal in folder on mobile and keeps it on desktop', async () => {
+  const media = { ...shotA, path: '/srv/app/a.png' };
+  mobileEnv.value = true;
+  open({ media }, true);
+  await nextTick();
+  expect(toolbarButton('Reveal in folder')).toBeUndefined();
+  expect(toolbarButton('Open with default app')).toBeDefined();
+  preview.contextMenu!({ x: 40, y: 40 });
+  await nextTick();
+  expect(document.querySelector('.media-preview-menu')?.textContent ?? '').not.toContain('Reveal in folder');
+
+  app?.unmount();
+  app = null;
+  mobileEnv.value = false;
+  open({ media }, true);
+  await nextTick();
+  expect(toolbarButton('Reveal in folder')).toBeDefined();
+});
+
 it('keeps the context menu open on scroll and closes it on resize', async () => {
   open({ media: shotA });
   preview.contextMenu!({ x: 40, y: 40 });
@@ -133,4 +190,32 @@ it('keeps the context menu open on scroll and closes it on resize', async () => 
   window.dispatchEvent(new Event('resize'));
   await nextTick();
   expect(document.querySelector('.media-preview-menu')).toBeNull();
+});
+
+it('controls zoom and updates the percentage label from preview zoom updates', async () => {
+  open({ media: shotA });
+  await nextTick();
+  const zoomIn = toolbarButton('Zoom in')!;
+  const zoomOut = toolbarButton('Zoom out')!;
+  const fit = toolbarButton('Fit to window')!;
+  expect(fit.textContent?.trim()).toBe('40%');
+
+  preview.onZoomChange?.(135);
+  await nextTick();
+  expect(fit.textContent?.trim()).toBe('135%');
+
+  zoomIn.click();
+  zoomOut.click();
+  fit.click();
+  expect(preview.zoomIn).toHaveBeenCalledOnce();
+  expect(preview.zoomOut).toHaveBeenCalledOnce();
+  expect(preview.resetZoom).toHaveBeenCalledOnce();
+});
+
+it('labels zoom controls in Chinese', async () => {
+  open({ media: shotA }, false, async () => true, 'zh');
+  await nextTick();
+  expect(toolbarButton('缩小')).toBeDefined();
+  expect(toolbarButton('适应窗口')?.textContent?.trim()).toBe('40%');
+  expect(toolbarButton('放大')).toBeDefined();
 });
