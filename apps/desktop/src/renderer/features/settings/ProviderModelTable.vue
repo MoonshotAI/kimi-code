@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppCatalogModel } from '../../core/api';
 import {
@@ -58,10 +58,15 @@ const visibleRows = computed(() =>
 );
 const visibleEntries = computed(() => visibleRows.value.map((row, index) => ({ row, index })));
 
-function addRow(): void {
+const rootRef = ref<HTMLElement | null>(null);
+
+async function addRow(): Promise<void> {
   rows.value = [...rows.value, emptyModelRow()];
   expanded.value = true;
   emit('change');
+  await nextTick();
+  const inputs = rootRef.value?.querySelectorAll<HTMLInputElement>('input[data-pmt-model]');
+  inputs?.[inputs.length - 1]?.focus();
 }
 
 function removeRow(row: ModelRow): void {
@@ -128,7 +133,7 @@ function confirmAdvanced(
 </script>
 
 <template>
-  <div class="pmt">
+  <div ref="rootRef" class="pmt">
     <div class="pmt-grid pmt-head">
       <span>{{ t('providers.colModelId') }}<span class="req"> *</span></span>
       <span>{{ t('providers.colContext') }}<span class="req"> *</span></span>
@@ -139,6 +144,7 @@ function confirmAdvanced(
       <div class="pmt-grid">
         <Input
           v-model="row.model"
+          data-pmt-model
           size="sm"
           :placeholder="t('providers.modelIdPlaceholder')"
           :disabled="managed"

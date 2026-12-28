@@ -355,6 +355,19 @@ describe('ProviderForm in edit mode', () => {
     expect(buttons().some((b) => b.textContent?.trim() === 'Edit')).toBe(false);
   });
 
+  it('focuses the model ID input of a newly added row', async () => {
+    const manual = provider('manual', { registry: undefined });
+    const { root, button } = await mount(manual, [manual]);
+
+    button('Add model').click();
+    await nextTick();
+    await nextTick();
+
+    const modelInputs = [...root.querySelectorAll<HTMLInputElement>('input[data-pmt-model]')];
+    expect(modelInputs).toHaveLength(2);
+    expect(document.activeElement).toBe(modelInputs[1]);
+  });
+
   it('shows a model table error right under the failing row', async () => {
     const manual = provider('manual', { registry: undefined });
     const { root, button } = await mount(manual, [manual]);
