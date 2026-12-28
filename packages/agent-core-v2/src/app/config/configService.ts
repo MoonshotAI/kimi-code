@@ -4,7 +4,7 @@ import { join, normalize } from 'pathe';
 import { parse as parseToml } from 'smol-toml';
 
 import { type CollectionView } from '#/_base/di/collection';
-import { Disposable, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
+import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { withoutByteOrderMark } from '#/_base/text/encoding';
 import { TimeoutTimer } from '#/_base/utils/timer';
@@ -22,6 +22,7 @@ import {
   type ConfigDiagnostic,
   type ConfigSectionChangedEvent,
   type ConfigEffectiveOverlay,
+  type ConfigSectionFallback,
   type ConfigInspectValue,
   type ConfigMerge,
   type ConfigOverlayRegisteredEvent,
@@ -223,8 +224,6 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
   );
   readonly onDidRegisterOverlay: Event<ConfigOverlayRegisteredEvent> =
     this._onDidRegisterOverlay.event;
-  private readonly _onDidChangeOverlays = this._register(new Emitter<void>());
-  readonly onDidChangeOverlays: Event<void> = this._onDidChangeOverlays.event;
   private readonly foldDomains = new Set<string>();
 
   constructor(
@@ -318,19 +317,9 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
     return [...this.sections.values()];
   }
 
-  registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): IDisposable {
+  registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): void {
     this.overlays.push(overlay);
     this._onDidRegisterOverlay.fire({ overlay });
-    return toDisposable(() => {
-      const index = this.overlays.indexOf(overlay);
-      if (index === -1) return;
-      this.overlays.splice(index, 1);
-      this._onDidChangeOverlays.fire();
-    });
-  }
-
-  refreshEffectiveOverlays(): void {
-    this._onDidChangeOverlays.fire();
   }
 
   listEffectiveOverlays(): readonly ConfigEffectiveOverlay[] {
@@ -374,6 +363,7 @@ export class ConfigService extends Disposable implements IConfigService {
   private effective: ResolvedConfig = {};
   private memory: ResolvedConfig = {};
   private delivered: ResolvedConfig = {};
+  private readonly sectionFallbacks = new Map<string, ConfigSectionFallback>();
   private readonly diagnosticsList: ConfigDiagnostic[] = [];
   private lastDiagnosticsSnapshot = '[]';
   private readonly configKey: string;
@@ -393,7 +383,6 @@ export class ConfigService extends Disposable implements IConfigService {
     this._register(this.registry.onDidRegisterSection((e) => this.revalidateDomain(e.domain)));
     this._register(this.registry.onDidUnregisterSection((e) => this.devalidateDomain(e.domain)));
     this._register(this.registry.onDidRegisterOverlay(() => this.reapplyOverlays()));
-    this._register(this.registry.onDidChangeOverlays(() => this.reapplyOverlays()));
     if (this.managedPolicy?.onDidReload !== undefined) {
       this._register(this.managedPolicy.onDidReload(() => this.reapplyManaged()));
     }
@@ -415,17 +404,39 @@ export class ConfigService extends Disposable implements IConfigService {
     );
   }
 
+  registerSectionFallback<T>(
+    domain: string,
+    fallback: ConfigSectionFallback<T>,
+  ): IDisposable & { refresh(): void } {
+    if (this.sectionFallbacks.has(domain)) {
+      throw new BugIndicatingError(`A fallback is already registered for '${domain}'`);
+    }
+    const refresh = () => {
+      if (!deepEqual(this.delivered[domain], this.get(domain))) this.commit('reload', [domain]);
+    };
+    this.sectionFallbacks.set(domain, fallback);
+    refresh();
+    return {
+      refresh,
+      dispose: () => {
+        if (this.sectionFallbacks.get(domain) !== fallback) return;
+        this.sectionFallbacks.delete(domain);
+        refresh();
+      },
+    };
+  }
+
   get<T = unknown>(domain: string): T {
     const managed = this.managedPolicy?.managedConfig;
     const hasMemory = Object.prototype.hasOwnProperty.call(this.memory, domain);
     if (managed !== undefined && Object.prototype.hasOwnProperty.call(managed, domain)) {
-      const base = hasMemory ? this.memory[domain] : this.freshEffective()[domain];
+      const base = hasMemory ? this.memory[domain] : this.freshEffective(domain)[domain];
       return this.registry.merge<T>(domain, base as T, managed[domain]) as T;
     }
     if (hasMemory) {
       return this.memory[domain] as T;
     }
-    return this.freshEffective()[domain] as T;
+    return this.freshEffective(domain)[domain] as T;
   }
 
   inspect<T = unknown>(domain: string): ConfigInspectValue<T> {
@@ -499,10 +510,15 @@ export class ConfigService extends Disposable implements IConfigService {
     this.emitDiagnosticsIfChanged();
   }
 
-  private freshEffective(): ResolvedConfig {
+  private freshEffective(domain?: string): ResolvedConfig {
     const effective: ResolvedConfig = { ...this.validated };
     this.applySectionEnvBindings(effective, false);
     this.applyEnvOverlay(effective, false);
+    for (const [key, fallback] of this.sectionFallbacks) {
+      if (domain !== undefined && domain !== key) continue;
+      const value = fallback.provide(effective[key]);
+      if (value !== undefined) effective[key] = value;
+    }
     return effective;
   }
 
@@ -552,8 +568,13 @@ export class ConfigService extends Disposable implements IConfigService {
     await this.enqueueStateTransition(async () => {
       this.assertPersistable();
       await this.persist(domain, (stagedRaw, stagedRawSnake) => {
-        const next = this.registry.merge(domain, stagedRaw[domain], patch);
-        const validated = next === undefined ? undefined : this.registry.validate(domain, next);
+        const fallback = this.sectionFallbacks.get(domain);
+        const provided = fallback?.provide(stagedRaw[domain]);
+        const next = this.registry.merge(domain, provided ?? stagedRaw[domain], patch);
+        let validated = next === undefined ? undefined : this.registry.validate(domain, next);
+        if (fallback && provided !== undefined && validated !== undefined) {
+          validated = fallback.toUserValue(validated);
+        }
         const stripped = this.stripEnv(domain, validated, stagedRaw, stagedRawSnake);
         if (stripped === undefined) {
           delete stagedRaw[domain];
@@ -562,7 +583,6 @@ export class ConfigService extends Disposable implements IConfigService {
           stagedRaw[domain] = stripped;
         }
       });
-      this.notifyPersistedUserValues([domain]);
       this.rebuildEffective('set', [domain]);
     });
   }
@@ -593,7 +613,6 @@ export class ConfigService extends Disposable implements IConfigService {
           stagedRaw[domain] = this.registry.validate(domain, stripped);
         }
       });
-      this.notifyPersistedUserValues([domain]);
       this.rebuildEffective('set', [domain]);
     });
   }
@@ -650,19 +669,8 @@ export class ConfigService extends Disposable implements IConfigService {
         options.exactKeys,
         options.expectedValues,
       );
-      this.notifyPersistedUserValues(domains);
       this.rebuildEffective('set', domains);
     });
-  }
-
-  private notifyPersistedUserValues(domains: readonly string[]): void {
-    const overlays = this.registry.listEffectiveOverlays();
-    for (const domain of domains) {
-      const userValue = this.raw[domain];
-      for (const overlay of overlays) {
-        overlay.onDidPersistUserValue?.(domain, userValue);
-      }
-    }
   }
 
   private assertExpectedValues(
@@ -1114,6 +1122,7 @@ export class ConfigService extends Disposable implements IConfigService {
     }
     this.rawSnake = stagedRawSnake;
     this.raw = stagedRaw;
+    for (const domain of domains) this.sectionFallbacks.get(domain)?.onDidPersist(stagedRaw[domain]);
     this.diagnosticsList.length = 0;
     this.collectRawDiagnostics(stagedRawSnake);
   }

@@ -4,12 +4,14 @@ import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry } from '#/app/config/configService';
@@ -20,7 +22,6 @@ import {
 } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
 import { EMPTY_MANAGED_POLICY, IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { Error2, ErrorCodes } from '#/errors';
-import { IOAuthService, type OAuthIdentityChange } from '#/features/auth/auth';
 import type { ProviderCatalogChanged } from '#human/provider-catalog/catalog';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -148,8 +149,7 @@ describe('CloudSecondaryModelService (effective secondary_model overlay)', () =>
           })
         : Promise.resolve();
     const cloudChanged = disposables.add(new Emitter<void>());
-    const identityChanged = disposables.add(new Emitter<OAuthIdentityChange>());
-    let refreshInBackgroundCalls = 0;
+    let minRefreshIntervalMs: number | undefined;
 
     const ix = disposables.add(new TestInstantiationService());
     const storage = new InMemoryStorageService();
@@ -165,10 +165,6 @@ describe('CloudSecondaryModelService (effective secondary_model overlay)', () =>
       policy: EMPTY_MANAGED_POLICY,
       ...options?.managedPolicy,
     });
-    ix.stub(IOAuthService, {
-      _serviceBrand: undefined,
-      onDidChangeIdentity: identityChanged.event,
-    } as unknown as IOAuthService);
     registerTestConfigService(ix);
     const config = ix.get(IConfigService);
     await config.ready;
@@ -180,6 +176,7 @@ describe('CloudSecondaryModelService (effective secondary_model overlay)', () =>
     const clientConfigs: IKimiCodeClientConfigService = {
       _serviceBrand: undefined,
       track: <T,>(opts: KimiCodeClientConfigOptions<T>): KimiCodeClientConfig<T> => {
+        minRefreshIntervalMs = opts.minRefreshIntervalMs;
         parseSchema = (raw) => opts.schema.parse(raw);
         return {
           ready: startupGate,
@@ -192,9 +189,7 @@ describe('CloudSecondaryModelService (effective secondary_model overlay)', () =>
             cloudValue === undefined
               ? undefined
               : { identityKey, config: opts.schema.parse(cloudValue) },
-          refreshInBackground: () => {
-            refreshInBackgroundCalls += 1;
-          },
+          refreshInBackground: () => {},
           dispose: () => {},
         };
       },
@@ -230,10 +225,72 @@ describe('CloudSecondaryModelService (effective secondary_model overlay)', () =>
       completeStartup,
       setFixtures,
       readDiskToml,
-      identityChanged,
-      getRefreshInBackgroundCalls: () => refreshInBackgroundCalls,
+      minRefreshIntervalMs,
     };
   }
+
+  it('edits the visible pool and keeps the remaining candidates and rule locally', async () => {
+    const { config, setCloud } = await setup({
+      cloudValue: {
+        version: 1,
+        models: { k3: 'deep', 'kimi-for-coding-highspeed': 'quick' },
+        rule: 'choose by task',
+      },
+    });
+    await config.set(SECONDARY_MODEL_SECTION, { models: { 'kimi-code/k3': null } });
+    const remaining = { models: { 'kimi-code/fast': 'quick' }, rule: 'choose by task' };
+    expect(config.inspect(SECONDARY_MODEL_SECTION).userValue).toEqual(remaining);
+    setCloud({ version: 2, models: { k3: 'updated' } });
+    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual(remaining);
+  });
+
+  it('rejects a malformed edit without treating it as a reset', async () => {
+    const { config, readDiskToml } = await setup({
+      cloudValue: { version: 1, models: { k3: 'deep' } },
+    });
+    await expect(config.set(SECONDARY_MODEL_SECTION, { models: false })).rejects.toThrow();
+    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({ models: { 'kimi-code/k3': 'deep' } });
+    expect(await readDiskToml()).toBe('');
+  });
+
+  it('preserves a local rule when clearing the last candidate even if it matches the cloud rule', async () => {
+    const { config } = await setup({
+      toml: '[secondary_model]\nrule = "prefer fast"\n[secondary_model.models]\n"kimi-code/k3" = "local"\n',
+      cloudValue: { version: 1, models: { k3: 'deep' }, rule: 'prefer fast' },
+    });
+    await config.set(SECONDARY_MODEL_SECTION, { followMain: true, models: null });
+    expect(config.inspect(SECONDARY_MODEL_SECTION).userValue).toEqual({
+      followMain: true,
+      rule: 'prefer fast',
+    });
+  });
+
+  it('honors a reset after startup failed when a subsequent refresh succeeds', async () => {
+    const { config, service, setCloud } = await setup();
+    await service.ready;
+    await config.set(SECONDARY_MODEL_SECTION, null);
+    setCloud({ version: 1, models: { k3: 'deep' } });
+    expect(config.get(SECONDARY_MODEL_SECTION)).toBeUndefined();
+    setCloud({ version: 2, models: { k3: 'updated' } });
+    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({ models: { 'kimi-code/k3': 'updated' } });
+  });
+
+  it('only updates secondaryModel and preserves the last valid permission rules on cloud changes', async () => {
+    const { config, storage, setCloud } = await setup({
+      toml: '[[permission.rules]]\ndecision="deny"\npattern="Bash(rm *)"\n',
+      cloudValue: { version: 1, models: { k3: 'deep' } },
+    });
+    const rules = config.get<{ rules: unknown[] }>(PERMISSION_SECTION).rules;
+    expect(rules).toHaveLength(1);
+    await storage.write('', 'config.toml', new TextEncoder().encode('[permission]\nrules="bad"\n'));
+    await config.reload();
+    expect(config.get(PERMISSION_SECTION)).toMatchObject({ rules });
+    const domains: string[] = [];
+    disposables.add(config.onDidChangeConfiguration(({ domain }) => domains.push(domain)));
+    setCloud({ version: 2, models: { k3: 'updated' } });
+    expect(config.get(PERMISSION_SECTION)).toMatchObject({ rules });
+    expect(domains).toEqual([SECONDARY_MODEL_SECTION]);
+  });
 
   it('exposes the resolved cloud pool through config.get and config.getAll without writing config.toml', async () => {
     const { config, catalog, readDiskToml } = await setup({
@@ -346,32 +403,36 @@ describe('CloudSecondaryModelService (effective secondary_model overlay)', () =>
     expect(config.get(SECONDARY_MODEL_SECTION)).toBeUndefined();
   });
 
-  it('clears the dismissal once a local pool is saved and picks up external state-file updates', async () => {
-    const { config, storage } = await setup({
-      cloudValue: { version: 2, models: { k3: 'deep' } },
-      identityKey: 'account-a',
-    });
-    await config.set(SECONDARY_MODEL_SECTION, null);
-    expect(config.get(SECONDARY_MODEL_SECTION)).toBeUndefined();
+  describe('shared dismissal file', () => {
+    useFileWatching();
 
-    await config.set(SECONDARY_MODEL_SECTION, { models: { 'kimi-code/fast': 'local' } });
-    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({
-      models: { 'kimi-code/fast': 'local' },
-    });
+    it('clears the dismissal once a local pool is saved and picks up external state-file updates', async () => {
+      const { config, storage } = await setup({
+        cloudValue: { version: 2, models: { k3: 'deep' } },
+        identityKey: 'account-a',
+      });
+      await config.set(SECONDARY_MODEL_SECTION, null);
+      expect(config.get(SECONDARY_MODEL_SECTION)).toBeUndefined();
 
-    await storage.write('', 'config.toml', new TextEncoder().encode(''));
-    await config.reload();
-    expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({
-      models: { 'kimi-code/k3': 'deep' },
-    });
+      await config.set(SECONDARY_MODEL_SECTION, { models: { 'kimi-code/fast': 'local' } });
+      expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({
+        models: { 'kimi-code/fast': 'local' },
+      });
 
-    writeFileSync(
-      join(homeDir, 'secondary-model-cloud.json'),
-      JSON.stringify({ dismissed_versions: { 'account-a': 2 } }),
-    );
-    await expect
-      .poll(() => config.get(SECONDARY_MODEL_SECTION), { timeout: 3000 })
-      .toBeUndefined();
+      await storage.write('', 'config.toml', new TextEncoder().encode(''));
+      await config.reload();
+      expect(config.get(SECONDARY_MODEL_SECTION)).toEqual({
+        models: { 'kimi-code/k3': 'deep' },
+      });
+
+      writeFileSync(
+        join(homeDir, 'secondary-model-cloud.json'),
+        JSON.stringify({ dismissed_versions: { 'account-a': 2 } }),
+      );
+      await expect
+        .poll(() => config.get(SECONDARY_MODEL_SECTION), { timeout: 3000 })
+        .toBeUndefined();
+    });
   });
 
   it('retains the higher dismissed version when a stale snapshot resets an older version', async () => {
@@ -435,21 +496,15 @@ describe('CloudSecondaryModelService (effective secondary_model overlay)', () =>
     });
     await signedOut.service.ready;
     await signedOut.config.set(SECONDARY_MODEL_SECTION, null);
-    signedOut.identityChanged.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
+    signedOut.setCloud(undefined);
     signedOut.setCloud({ version: 1, models: { k3: 'deep' } }, 'account-b');
     expect(signedOut.config.get(SECONDARY_MODEL_SECTION)).toEqual({
       models: { 'kimi-code/k3': 'deep' },
     });
   });
 
-  it('retries immediately in the background when no cloud snapshot is held and throttles refreshes while a snapshot is present', async () => {
-    const missing = await setup({ cloudValue: undefined });
-    await missing.service.ready;
-    missing.service.refreshInBackground();
-    expect(missing.getRefreshInBackgroundCalls()).toBe(1);
-
-    missing.setCloud({ version: 1, models: { k3: 'deep' } });
-    missing.service.refreshInBackground();
-    expect(missing.getRefreshInBackgroundCalls()).toBe(1);
+  it('limits background refresh attempts to once a minute', async () => {
+    const { minRefreshIntervalMs } = await setup();
+    expect(minRefreshIntervalMs).toBe(60_000);
   });
 });

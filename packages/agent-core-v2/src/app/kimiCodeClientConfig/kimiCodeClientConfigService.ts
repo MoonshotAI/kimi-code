@@ -4,7 +4,6 @@ import {
   requestClientConfigs,
   resolveKimiCodeRuntimeAuth,
   tokenIdentity,
-  userIdFromAccessToken,
   workspaceKindOf,
 } from '@moonshot-ai/kimi-code-account';
 import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
@@ -48,10 +47,6 @@ export interface ManagedKimiCodeAuth {
   readonly slotKey: string;
 }
 
-interface CommittedSnapshot<T> extends KimiCodeClientConfigSnapshot<T> {
-  readonly slotKey: string;
-}
-
 type FetchOutcome<T> =
   | { readonly kind: 'success'; readonly config: T }
   | { readonly kind: 'http_error' | 'timeout' | 'network_error' | 'invalid_schema' };
@@ -92,9 +87,10 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
   readonly ready: Promise<void>;
   private readonly _onDidChange = this._register(new Emitter<void>());
   readonly onDidChange: Event<void> = this._onDidChange.event;
-  private committed: CommittedSnapshot<T> | undefined;
-  private inFlight: { readonly controller: AbortController; slotKey?: string } | undefined;
-  private generation = 0;
+  private committed: KimiCodeClientConfigSnapshot<T> | undefined;
+  private slotKey: string | undefined;
+  private nextRefreshAt = 0;
+  private inFlight: AbortController | undefined;
   private disposed = false;
 
   constructor(
@@ -120,67 +116,48 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
 
   async get(): Promise<T | undefined> {
     await this.ready;
-    if (this.disposed || this.options.enabled?.() === false) return undefined;
-    const currentSlotKey = resolveManagedKimiCodeAuth(this.deps)?.slotKey;
-    if (
-      (this.committed !== undefined && this.committed.slotKey !== currentSlotKey) ||
-      (this.inFlight?.slotKey !== undefined && this.inFlight.slotKey !== currentSlotKey)
-    ) {
-      this.reset();
-    }
-    const config = this.committed?.config;
+    const config = this.peek()?.config;
     this.refreshInBackground();
     return config;
   }
 
   peek(): KimiCodeClientConfigSnapshot<T> | undefined {
-    if (this.disposed || this.options.enabled?.() === false) return undefined;
-    const currentSlotKey = resolveManagedKimiCodeAuth(this.deps)?.slotKey;
-    if (this.committed === undefined || this.committed.slotKey !== currentSlotKey) {
-      return undefined;
-    }
-    return { identityKey: this.committed.identityKey, config: this.committed.config };
+    if (!this.committed || this.disposed || this.options.enabled?.() === false) return undefined;
+    return resolveManagedKimiCodeAuth(this.deps)?.slotKey === this.slotKey
+      ? this.committed
+      : undefined;
   }
 
   refreshInBackground(): void {
     if (this.disposed || this.options.enabled?.() === false) return;
-    const currentSlotKey = resolveManagedKimiCodeAuth(this.deps)?.slotKey;
-    if (
-      (this.committed !== undefined && this.committed.slotKey !== currentSlotKey) ||
-      (this.inFlight?.slotKey !== undefined && this.inFlight.slotKey !== currentSlotKey)
-    ) {
+    if (this.slotKey !== undefined && this.slotKey !== resolveManagedKimiCodeAuth(this.deps)?.slotKey) {
       this.reset();
     }
-    if (this.inFlight !== undefined) return;
+    if (this.inFlight || Date.now() < this.nextRefreshAt) return;
     void this.refresh();
   }
 
   private refresh(): Promise<void> {
-    const generation = this.generation;
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
-    const entry: { readonly controller: AbortController; slotKey?: string } = { controller };
-    this.inFlight = entry;
-    return this.performRefresh(entry, signal, generation)
+    this.inFlight = controller;
+    return this.performRefresh(controller)
       .catch((error: unknown) => {
-        if (generation === this.generation) this.warn(error);
+        if (this.inFlight === controller) this.warn(error);
       })
       .finally(() => {
-        if (this.inFlight === entry) this.inFlight = undefined;
+        if (this.inFlight === controller) this.inFlight = undefined;
       });
   }
 
-  private async performRefresh(
-    entry: { readonly controller: AbortController; slotKey?: string },
-    signal: AbortSignal,
-    generation: number,
-  ): Promise<void> {
+  private async performRefresh(controller: AbortController): Promise<void> {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
     const { bootstrap, config, oauth, providers, telemetry } = this.deps;
     await Promise.all([config.ready, providers.ready]);
-    if (generation !== this.generation || this.options.enabled?.() === false) return;
+    if (this.inFlight !== controller || this.options.enabled?.() === false) return;
     const auth = resolveManagedKimiCodeAuth(this.deps);
     if (auth === undefined) return;
-    entry.slotKey = auth.slotKey;
+    this.slotKey = auth.slotKey;
+    this.nextRefreshAt = Date.now() + (this.options.minRefreshIntervalMs ?? 0);
     const tokenProvider = oauth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);
     if (tokenProvider === undefined) return;
     let accessToken: string;
@@ -190,11 +167,11 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
       if (error instanceof OAuthUnauthorizedError) return;
       throw error;
     }
-    if (generation !== this.generation) return;
+    if (this.inFlight !== controller) return;
     if (accessToken.trim().length === 0) throw new Error('empty access token');
     if (this.options.workspace === 'business') {
       const isBusiness = await isBusinessWorkspace(this.deps.toolkit, auth);
-      if (generation !== this.generation || !isBusiness) return;
+      if (this.inFlight !== controller || !isBusiness) return;
     }
     const startedAt = Date.now();
     const outcome = await fetchClientConfig(this.options, {
@@ -203,7 +180,7 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
       headers: bootstrap.args.requestHeaders,
       signal,
     });
-    if (generation !== this.generation) return;
+    if (this.inFlight !== controller) return;
     telemetry.track2('client_config_refresh', {
       name: this.options.name,
       outcome: outcome.kind,
@@ -219,20 +196,21 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
     ) {
       return;
     }
-    const identityKey = deriveAccountIdentityKey(auth.slotKey, bootstrap.homeDir, accessToken);
-    this.committed = { config: outcome.config, identityKey, slotKey: auth.slotKey };
+    const { userId, businessId } = tokenIdentity(bootstrap.homeDir, accessToken);
+    const identityKey = userId === undefined
+      ? auth.slotKey
+      : JSON.stringify([auth.slotKey, userId, businessId ?? '']);
+    this.committed = { config: outcome.config, identityKey };
     this._onDidChange.fire();
   }
 
   private reset(): void {
-    const hadCommitted = this.committed !== undefined;
-    this.generation += 1;
-    this.inFlight?.controller.abort();
+    this.inFlight?.abort();
     this.inFlight = undefined;
     this.committed = undefined;
-    if (hadCommitted && !this.disposed) {
-      this._onDidChange.fire();
-    }
+    this.slotKey = undefined;
+    this.nextRefreshAt = 0;
+    if (!this.disposed) this._onDidChange.fire();
   }
 
   private warn(reason: unknown): void {
@@ -241,17 +219,6 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
       reason: reason instanceof Error ? reason.message : reason,
     });
   }
-}
-
-function deriveAccountIdentityKey(
-  slotKey: string,
-  homeDir: string | undefined,
-  accessToken: string,
-): string {
-  const userId = userIdFromAccessToken(accessToken);
-  if (userId === undefined) return slotKey;
-  const businessId = homeDir !== undefined ? tokenIdentity(homeDir, accessToken).businessId : undefined;
-  return JSON.stringify([slotKey, userId, businessId ?? '']);
 }
 
 export function resolveManagedKimiCodeAuth({

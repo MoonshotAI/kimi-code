@@ -6,6 +6,7 @@ import type { Event } from '#/_base/event';
 
 export interface KimiCodeClientConfigOptions<T> {
   readonly name: string;
+  readonly minRefreshIntervalMs?: number;
   /** Parses the `config` field of the `client_configs` response. */
   readonly schema: z.ZodType<T>;
   /** Checked after config is ready; when it returns false nothing is fetched or served. */

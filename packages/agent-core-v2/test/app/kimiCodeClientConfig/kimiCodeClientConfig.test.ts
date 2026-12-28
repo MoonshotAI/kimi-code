@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -188,6 +189,40 @@ describe('KimiCodeClientConfigService', () => {
     identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
     expect(config.peek()).toBeUndefined();
     expect(changes).toEqual(['V1', undefined]);
+  });
+
+  it('bounds background retries after a missing config and refreshes immediately on login', async () => {
+    services.clientConfig(NAME, serviceError(404));
+    const config = create({ minRefreshIntervalMs: 60_000 });
+    await config.ready;
+    config.refreshInBackground();
+    await setImmediate();
+    expect(getAccessToken).toHaveBeenCalledTimes(1);
+
+    services.clientConfig(NAME, 'V1');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    try {
+      config.refreshInBackground();
+      await vi.waitFor(() => expect(config.peek()?.config).toBe('V1'));
+      config.refreshInBackground();
+      await setImmediate();
+      expect(getAccessToken).toHaveBeenCalledTimes(2);
+      services.clientConfig(NAME, 'V2');
+      identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
+      await vi.waitFor(() => expect(config.peek()?.config).toBe('V2'));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('signals identity changes even when the initial fetch failed', async () => {
+    services.clientConfig(NAME, serviceError(503));
+    const config = create();
+    await config.ready;
+    const changed = vi.fn();
+    disposables.add(config.onDidChange(changed));
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
+    expect(changed).toHaveBeenCalledOnce();
   });
 
   it('includes the authenticated account userId and cached businessId in snapshot identityKey', async () => {

@@ -1,6 +1,6 @@
+import type { IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import type { IDisposable } from '#/_base/di/lifecycle';
 
 import { isPlainObject } from './configPure';
 
@@ -126,7 +126,6 @@ export interface ConfigEffectiveOverlay {
     rawSnake: Record<string, unknown>,
     getEnv?: (name: string) => string | undefined,
   ): unknown;
-  onDidPersistUserValue?(domain: string, userValue: unknown): void;
 }
 
 export interface IConfigRegistry {
@@ -135,13 +134,11 @@ export interface IConfigRegistry {
   readonly onDidRegisterSection: Event<ConfigSectionRegisteredEvent>;
   readonly onDidUnregisterSection: Event<ConfigSectionRegisteredEvent>;
   readonly onDidRegisterOverlay: Event<ConfigOverlayRegisteredEvent>;
-  readonly onDidChangeOverlays: Event<void>;
   registerSection<T>(domain: string, schema: ConfigSchema<T>, options?: RegisterSectionOptions<T>): void;
   unregisterSection(domain: string): void;
   getSection(domain: string): ConfigSection | undefined;
   listSections(): readonly ConfigSection[];
-  registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): IDisposable;
-  refreshEffectiveOverlays(): void;
+  registerEffectiveOverlay(overlay: ConfigEffectiveOverlay): void;
   listEffectiveOverlays(): readonly ConfigEffectiveOverlay[];
   validate<T>(domain: string, value: unknown): T;
   merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined;
@@ -209,6 +206,12 @@ export interface ConfigReplaceSectionsOptions {
   readonly expectedValues?: Readonly<Record<string, unknown>>;
 }
 
+export interface ConfigSectionFallback<T = unknown> {
+  provide(local: T | undefined): T | undefined;
+  toUserValue(merged: T): T | undefined;
+  onDidPersist(value: T | undefined): void;
+}
+
 export interface IConfigService {
   readonly _serviceBrand: undefined;
 
@@ -216,6 +219,10 @@ export interface IConfigService {
   readonly onDidChangeConfiguration: Event<ConfigChangedEvent>;
   readonly onDidSectionChange: Event<ConfigSectionChangedEvent>;
   readonly onDidChangeDiagnostics: Event<readonly ConfigDiagnostic[]>;
+  registerSectionFallback<T>(
+    domain: string,
+    fallback: ConfigSectionFallback<T>,
+  ): IDisposable & { refresh(): void };
   get<T = unknown>(domain: string): T;
   inspect<T = unknown>(domain: string): ConfigInspectValue<T>;
   assertValid(domain: string): void;

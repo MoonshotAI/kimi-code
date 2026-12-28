@@ -1,17 +1,9 @@
 import { z } from 'zod';
 
+import { INHERIT_SUBAGENT_MODEL } from './configSection';
+import { SecondaryModelEntrySchema, type SecondaryModelEntry } from './secondaryModelSchema';
+
 export const SECONDARY_MODEL_CLIENT_CONFIG_NAME = 'secondary_model';
-
-const RESERVED_INHERIT_ALIAS = 'inherit';
-
-const cloudEntryObjectSchema = z.object({
-  description: z.string().optional(),
-  effort: z.string().optional(),
-});
-
-export type CloudSecondaryModelEntry = z.infer<typeof cloudEntryObjectSchema> | string;
-
-const cloudEntrySchema = z.union([z.string(), cloudEntryObjectSchema]);
 
 export const cloudSecondaryModelConfigSchema = z
   .object({
@@ -21,11 +13,11 @@ export const cloudSecondaryModelConfigSchema = z
     rule: z.string().optional().catch(undefined),
   })
   .transform((raw) => {
-    const models: Record<string, CloudSecondaryModelEntry> = {};
+    const models: Record<string, SecondaryModelEntry> = {};
     for (const [name, entry] of Object.entries(raw.models)) {
       const trimmed = name.trim();
-      if (trimmed.length === 0 || trimmed === RESERVED_INHERIT_ALIAS) continue;
-      const parsed = cloudEntrySchema.safeParse(entry);
+      if (trimmed.length === 0 || trimmed === INHERIT_SUBAGENT_MODEL) continue;
+      const parsed = SecondaryModelEntrySchema.safeParse(entry);
       if (parsed.success) models[trimmed] = parsed.data;
     }
     const rule = raw.rule?.trim();
