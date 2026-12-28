@@ -419,6 +419,16 @@ function toPluginCapabilitiesWire(capabilities: PluginCapabilities): PluginCapab
       : {}),
     skills: capabilities.skills.map(toPluginSkillInfoWire),
     mcp_servers: capabilities.mcpServers.map(toPluginMcpServerInfoWire),
+    ...(capabilities.hooks !== undefined
+      ? {
+          hooks: capabilities.hooks.map((h) => ({
+            event: h.event,
+            matcher: h.matcher,
+            command: h.command,
+            timeout: h.timeout,
+          })),
+        }
+      : {}),
     ...(capabilities.staticAgents !== undefined
       ? {
           static_agents: capabilities.staticAgents.map((a) => ({
@@ -445,6 +455,16 @@ function toPluginInfoWire(
     manifest_path: info.manifestPath,
     skills: info.skills.map(toPluginSkillInfoWire),
     mcp_servers: info.mcpServers.map(toPluginMcpServerInfoWire),
+    ...(info.hooks !== undefined
+      ? {
+          hooks: info.hooks.map((h) => ({
+            event: h.event,
+            matcher: h.matcher,
+            command: h.command,
+            timeout: h.timeout,
+          })),
+        }
+      : {}),
     shadowed_manifest_path: info.shadowedManifestPath,
     diagnostics: info.diagnostics.map((d) => ({ severity: d.severity, message: d.message })),
   };

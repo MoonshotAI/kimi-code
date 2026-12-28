@@ -1834,6 +1834,13 @@ export interface AppPluginSkillInfo {
   description?: string;
 }
 
+export interface AppPluginHookInfo {
+  event: string;
+  matcher?: string;
+  command: string;
+  timeout?: number;
+}
+
 export interface AppPluginMcpServerInfo {
   name: string;
   displayName?: string;
@@ -1875,6 +1882,7 @@ export interface AppPluginCapabilities {
   target?: AppPluginPreviewTarget;
   skills: AppPluginSkillInfo[];
   mcpServers: AppPluginMcpServerInfo[];
+  hooks?: AppPluginHookInfo[];
   staticAgents?: AppPluginStaticAgentInfo[];
   trustLevel?: AppPluginTrustLevel;
   ui?: AppPluginUiManifest;

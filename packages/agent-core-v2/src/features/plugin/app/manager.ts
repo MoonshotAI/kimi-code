@@ -12,6 +12,7 @@ import {
   type ManagedPluginDescriptor,
   type ManagedPluginsPolicy,
 } from '#/app/managedPolicy/managedPolicy';
+import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import type { HookDef } from '#/features/externalHooks/internal/types';
 import { discoverFileSkills } from '#/features/skill/catalog/fileSkillDiscovery';
 import type { SkillDiscoveryResult } from '#/features/skill/catalog/skillDiscovery';
@@ -2117,7 +2118,18 @@ function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
   };
 }
 
+function pluginHooksInfo(hooks: readonly HookDefConfig[] | undefined): HookDefConfig[] | undefined {
+  if (hooks === undefined || hooks.length === 0) return undefined;
+  return hooks.map((hook) => ({
+    event: hook.event,
+    ...(hook.matcher !== undefined ? { matcher: hook.matcher } : {}),
+    command: hook.command,
+    ...(hook.timeout !== undefined ? { timeout: hook.timeout } : {}),
+  }));
+}
+
 function recordToInfo(record: PluginRecord, locale?: string): PluginInfo {
+  const hooks = pluginHooksInfo(record.manifest?.hooks);
   return {
     ...recordToSummary(record, locale),
     root: record.root,
@@ -2128,6 +2140,7 @@ function recordToInfo(record: PluginRecord, locale?: string): PluginInfo {
     manifest: record.manifest,
     skills: pluginSkillsInfo(record, locale),
     mcpServers: pluginMcpServersInfo(record, locale),
+    ...(hooks !== undefined ? { hooks } : {}),
     shadowedManifestPath: record.shadowedManifestPath,
     diagnostics: record.diagnostics,
   };
@@ -2150,6 +2163,7 @@ function pluginCapabilities(
     localized?.longDescription ??
     record.manifest?.description;
   const icon = record.manifest?.icon ?? record.manifest?.ui?.icon;
+  const hooks = pluginHooksInfo(record.manifest?.hooks);
   return {
     target: {
       id: record.id,
@@ -2161,6 +2175,7 @@ function pluginCapabilities(
     },
     skills: pluginSkillsInfo(record, locale),
     mcpServers: pluginMcpServersInfo(record, locale),
+    ...(hooks !== undefined ? { hooks } : {}),
     ...(record.staticAgents !== undefined && record.staticAgents.length > 0
       ? { staticAgents: record.staticAgents }
       : {}),
