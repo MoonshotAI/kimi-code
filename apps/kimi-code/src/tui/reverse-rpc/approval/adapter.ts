@@ -269,6 +269,14 @@ const DANGER_PATTERNS: Array<{ pattern: RegExp; label: LocalizedText }> = [
     pattern: /\brm\s+(-[a-zA-Z]*[rRfF][a-zA-Z]*|--recursive|--force)/i,
     label: { en: 'recursive delete', zh: '递归或强制删除' },
   },
+  {
+    pattern: /\bRemove-Item\b[^;|&]*?\s-(?:r|re|rec|recu|recur|recurs|recurse)(?=[\s:]|$)/i,
+    label: { en: 'recursive delete', zh: '递归或强制删除' },
+  },
+  {
+    pattern: /\b(?:rd|rmdir|del|erase)\b[^|;&]*?\s\/s(?:\s|$)/i,
+    label: { en: 'recursive delete', zh: '递归或强制删除' },
+  },
   { pattern: /\bsudo\b/i, label: { en: 'sudo', zh: '以管理员权限运行（sudo）' } },
   {
     pattern: /\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh)\b/i,
