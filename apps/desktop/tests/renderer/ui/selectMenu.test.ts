@@ -132,6 +132,39 @@ describe('computeSelectMenuLayout', () => {
     expect(style.width).toBe('148px');
     expect(style.left).toBe('741px');
   });
+
+  it('caps content-driven widening at maxWidth while keeping the trigger or minWidth floor', () => {
+    const capped = computeSelectMenuLayout({
+      anchor: { top: 100, bottom: 132, left: 800, width: 126 },
+      menuHeight: 160,
+      minWidth: 240,
+      maxWidth: 360,
+      contentWidth: 560,
+      align: 'end',
+      ...VIEWPORT,
+    });
+    expect(capped.style.width).toBe('360px');
+    expect(capped.style.left).toBe('566px');
+
+    const wideTrigger = computeSelectMenuLayout({
+      anchor: { top: 100, bottom: 132, left: 200, width: 500 },
+      menuHeight: 160,
+      maxWidth: 360,
+      contentWidth: 560,
+      ...VIEWPORT,
+    });
+    expect(wideTrigger.style.width).toBe('500px');
+
+    const wideMin = computeSelectMenuLayout({
+      anchor: { top: 100, bottom: 132, left: 200, width: 126 },
+      menuHeight: 160,
+      minWidth: 400,
+      maxWidth: 360,
+      contentWidth: 560,
+      ...VIEWPORT,
+    });
+    expect(wideMin.style.width).toBe('400px');
+  });
 });
 
 describe('shouldBlockBehindScroll', () => {

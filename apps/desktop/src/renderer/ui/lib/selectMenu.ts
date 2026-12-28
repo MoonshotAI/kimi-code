@@ -19,15 +19,29 @@ export function computeSelectMenuLayout(input: {
   gap: number;
   margin: number;
   minWidth?: number;
+  maxWidth?: number;
   contentWidth?: number;
   align?: 'start' | 'end';
 }): SelectMenuLayout {
-  const { anchor, menuHeight, viewportWidth, viewportHeight, gap, margin, minWidth = 0, contentWidth = 0, align = 'start' } = input;
+  const {
+    anchor,
+    menuHeight,
+    viewportWidth,
+    viewportHeight,
+    gap,
+    margin,
+    minWidth = 0,
+    maxWidth = Number.POSITIVE_INFINITY,
+    contentWidth = 0,
+    align = 'start',
+  } = input;
   const below = viewportHeight - margin - (anchor.bottom + gap);
   const above = anchor.top - gap - margin;
   const flipUp = below < menuHeight && above > below;
   const available = flipUp ? above : below;
-  const width = Math.min(Math.max(anchor.width, minWidth, contentWidth), Math.max(0, viewportWidth - 2 * margin));
+  const baseWidth = Math.max(anchor.width, minWidth);
+  const desiredWidth = Math.max(baseWidth, Math.min(contentWidth, maxWidth));
+  const width = Math.min(desiredWidth, Math.max(0, viewportWidth - 2 * margin));
   const preferredLeft = align === 'end' ? anchor.left + anchor.width - width : anchor.left;
   const left = Math.min(
     Math.max(preferredLeft, margin),

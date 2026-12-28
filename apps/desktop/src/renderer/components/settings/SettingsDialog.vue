@@ -541,19 +541,22 @@ defineExpose({ confirmDiscard });
   margin-top: calc((var(--space-6) - var(--space-8)) / 2);
 }
 .settings-page-head:not(:has(.settings-page-title)):has(.settings-page-actions:empty) { display: none; }
-.settings-page-head:not(:has(.settings-page-title)) .settings-page-actions { grid-column: 2; }
 .settings-page-headings {
   display: contents;
+}
+.settings-page-title {
+  grid-area: 1 / 1;
 }
 .settings-page-subtitle:empty {
   display: none;
 }
 .settings-page-subtitle {
-  grid-column: 1 / -1;
+  grid-area: 2 / 1 / auto / -1;
   min-width: 0;
   margin-top: var(--space-05);
 }
 .settings-page-actions {
+  grid-area: 1 / 2;
   display: flex;
   flex: none;
   align-items: center;

@@ -44,6 +44,7 @@ const props = withDefaults(defineProps<{
   filterable?: boolean;
   filterPlaceholder?: string;
   menuMinWidth?: number;
+  menuMaxWidth?: number;
   menuAlign?: 'start' | 'end';
   id?: string;
 }>(), {
@@ -75,6 +76,7 @@ trackMenuSurface(open, menuRef);
 
 const MENU_GAP_FALLBACK = 4;
 const VIEWPORT_MARGIN_FALLBACK = 8;
+const MENU_MAX_WIDTH = 360;
 
 let scrollLockAttached = false;
 let gestureLock = false;
@@ -152,6 +154,7 @@ function positionMenu(): void {
     gap: menuGap,
     margin: viewportMargin,
     minWidth: props.menuMinWidth ?? (hasDescriptions.value ? 360 : 0),
+    maxWidth: props.menuMaxWidth ?? MENU_MAX_WIDTH,
     contentWidth,
     align: props.menuAlign,
   }).style;
