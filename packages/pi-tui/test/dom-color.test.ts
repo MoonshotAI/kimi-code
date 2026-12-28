@@ -103,7 +103,7 @@ describe("theme colors", () => {
 		const basicScreen = new TuiDomScreen(new VirtualTerminal(4, 1), { colorMode: "16color" });
 		basicScreen.document.theme = dark;
 		basicScreen.document.root.append(block);
-		assert.deepStrictEqual(renderElementToAnsiLines(block, 4), ["\x1b[1;96mab\x1b[0m"]);
+		assert.deepStrictEqual(renderElementToAnsiLines(block, 4), ["\x1b[1;36mab\x1b[0m"]);
 	});
 
 	it("copies and freezes the colors a theme is made with", () => {

@@ -5,6 +5,7 @@ import {
 	type BoxStyle,
 	bordersOf,
 	type CanvasHooks,
+	clampedScrollOffset,
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
@@ -183,14 +184,7 @@ export function withStandaloneLayout<T>(element: Element, width: number, use: (r
 	}
 }
 
-export function clampedScrollOffset(box: Box): { readonly left: number; readonly top: number } {
-	if (!(box instanceof ScrollView)) return { left: 0, top: 0 };
-	const clampAxis = (scroll: number, max: number): number => (scroll > 0 ? Math.min(scroll, Math.max(0, max)) : 0);
-	return {
-		left: clampAxis(box.scrollLeft, box.scrollWidth - box.clientWidth),
-		top: clampAxis(box.scrollTop, box.scrollHeight - box.clientHeight),
-	};
-}
+export { clampedScrollOffset };
 
 /**
  * Where the box puts its children, from the box's own place on screen and the part of it that shows. The children
