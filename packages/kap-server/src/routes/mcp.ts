@@ -238,7 +238,7 @@ function sendMappedError(
         reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, err.message, requestId));
         return;
       case ErrorCodes.MCP_OAUTH_FAILED:
-        reply.send(errEnvelope(ErrorCode.MCP_OAUTH_FAILED, err.message, requestId));
+        reply.send(errEnvelope(ErrorCode.MCP_OAUTH_FAILED, err.message, requestId, err.details));
         return;
     }
   }
