@@ -45,13 +45,11 @@ test.for(['completed', 'truncated'] as const)(
     const accepted = finish === 'completed';
     const operations = (await kap.turns(id)).flatMap(turn => turn.items)
       .filter(item => item.type === 'system' && item['kind'] === 'compaction');
-    expect(operations).toHaveLength(1);
-    if (accepted) {
-      expect(operations[0]).toMatchObject({ outcome: 'completed', summary });
-    } else {
-      expect(operations[0]).toMatchObject({ outcome: 'failed', error: { code: 'compaction.failed' } });
-      expect(operations[0]).not.toHaveProperty('summary');
-    }
+    const expected = accepted
+      ? { outcome: 'completed', summary }
+      : { outcome: 'failed', error: { code: 'compaction.failed' } };
+    expect(operations).toMatchObject([expected]);
+    expect(Object.hasOwn(operations[0]!, 'summary')).toBe(accepted);
     const answered = model.requests('main');
     expect(answered).toHaveLength(3);
     expect(answered[2]!.userTextsSinceReply.at(-1)).toBe(question);
