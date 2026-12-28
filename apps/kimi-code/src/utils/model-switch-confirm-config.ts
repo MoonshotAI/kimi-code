@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { ClientConfigFetchOptions } from '@moonshot-ai/kimi-code-product/client-configs/node';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import { clientConfigs } from '#/utils/client-configs';
 
 const CONFIG_NAME = 'model_switch_confirm';
@@ -147,10 +148,17 @@ export function matchModelSwitchRule(
   );
 }
 
+export function localizedConfigText(
+  text: ModelSwitchLocalizedString | undefined,
+): string | undefined {
+  const { en, zh = en } = text ?? {};
+  return t({ en, zh } as LocalizedText);
+}
+
 export function resolveModelSwitchHint(rule: ModelSwitchRule | undefined): string | undefined {
-  return rule?.hint?.en;
+  return localizedConfigText(rule?.hint);
 }
 
 export function resolveModelSwitchWarning(rule: ModelSwitchRule | undefined): string | undefined {
-  return rule?.warning?.en;
+  return localizedConfigText(rule?.warning);
 }

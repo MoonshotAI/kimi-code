@@ -122,7 +122,11 @@ export function useComposerDraft(deps: ComposerDraftDeps) {
     text.value = loadDraftText(newSid);
   });
 
-  function loadForEdit(value: string): void {
+  function loadForEdit(value: string, options?: { focus?: boolean }): void {
+    if (options?.focus === false) {
+      text.value = value;
+      return;
+    }
     setTextAndFocus(value);
   }
 

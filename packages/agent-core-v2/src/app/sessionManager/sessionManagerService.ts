@@ -21,7 +21,7 @@ import { normalizeDir, sameDir, toAbsoluteDir } from '#/_base/utils/workdir-slug
 import {
   type CreateChildSessionOptions,
   type ForkSessionOptions,
-  requestsDirs,
+  changesOpenSession,
   type ResumeSessionOptions,
   type SessionArchivedEvent,
   type SessionClosedEvent,
@@ -262,7 +262,7 @@ export class SessionManager implements ISessionManager {
   async resume(sessionId: string, options?: ResumeSessionOptions): Promise<ISessionScopeHandle | undefined> {
     const inflight = this.pendingResumes.get(sessionId);
     if (inflight !== undefined) {
-      return requestsDirs(options) ? inflight.then(() => this.resume(sessionId, options)) : inflight;
+      return changesOpenSession(options) ? inflight.then(() => this.resume(sessionId, options)) : inflight;
     }
     this.resumeFailures.delete(sessionId);
     const promise = this.serializeLifecycle(sessionId, async () => {

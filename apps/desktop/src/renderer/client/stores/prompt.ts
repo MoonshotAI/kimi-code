@@ -2,6 +2,7 @@ import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { AppMessage, AppQueuedInput, PendingCompaction } from '../../core/api';
 import type { PromptEnvelope, QueuedPrompt } from '../client/types';
+import { steeredQueueMessage } from '../client/optimisticUserMessage';
 import { clientPinia } from './pinia';
 
 export function movedQueue(
@@ -15,6 +16,27 @@ export function movedQueue(
   const index = beforePromptId === undefined ? rest.length : rest.findIndex((entry) => entry.promptId === beforePromptId);
   if (index < 0) return undefined;
   return [...rest.slice(0, index), moved, ...rest.slice(index)];
+}
+
+function isPlacedSteer(message: AppMessage): boolean {
+  return message.metadata?.['kimiWeb.steerPlaced'] === true && message.metadata['kimiWeb.steered'] === true;
+}
+
+function withQueuedSteer(message: AppMessage, input: AppQueuedInput | undefined): AppMessage {
+  if (input === undefined || (input.steer === undefined && !isPlacedSteer(message))) return message;
+  const checking = input.steer === 'checking';
+  if (message.metadata?.['kimiWeb.steerPlaced'] === true && isPlacedSteer(message) === checking) return message;
+  return {
+    ...message,
+    metadata: {
+      ...message.metadata,
+      'kimiWeb.steerPlaced': true,
+      'kimiWeb.steered': checking ? true : undefined,
+      'kimiWeb.steerPhase': checking ? 'accepted' : undefined,
+      'kimiWeb.queued': checking ? undefined : true,
+      'kimiWeb.shownBeforeQueued': undefined,
+    },
+  };
 }
 
 export const usePromptStore = defineStore('kimi.prompt', () => {
@@ -59,7 +81,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     queueSnapshotWaiters.clear();
     for (const [sid, messages] of Object.entries(optimisticMessagesBySession.value)) {
       const accepted = messages.flatMap((message) =>
-        message.metadata?.['kimiWeb.queued'] === true ? [message.metadata['kimiWeb.promptId'] as string] : [],
+        message.metadata?.['kimiWeb.queued'] === true || isPlacedSteer(message) ? [message.metadata?.['kimiWeb.promptId'] as string] : [],
       );
       if (accepted.length > 0) queueSnapshotWaiters.set(sid, new Set(accepted));
     }
@@ -74,17 +96,26 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
       confirmedQueueBySession.set(sid, inputs);
       showQueue(sid, inputs);
     }
-    const current = optimisticMessagesBySession.value[sid];
-    if (current === undefined) return;
-    const listed = new Set(inputs.map((input) => input.promptId));
+    const shown = optimisticMessagesBySession.value[sid] ?? [];
+    const known = new Set(shown.map((message) => message.metadata?.['kimiWeb.promptId']));
+    const unknown = inputs.filter((input) => input.steer === 'checking' && !known.has(input.promptId));
+    const current = [...shown, ...unknown.map((input) => ({ ...steeredQueueMessage(sid, `msg_queued_${input.promptId}`, input), createdAt: input.createdAt }))];
+    if (current.length === 0) return;
+    const listed = new Map(inputs.map((input) => [input.promptId, input] as const));
     const dequeued = new Set(previous.flatMap((input) => (listed.has(input.promptId) ? [] : [input.promptId])));
     const canceled = new Set(canceledPromptIds.filter((id) => !listed.has(id)));
     let changed = false;
     const remaining: AppMessage[] = [];
-    for (const message of current) {
-      const promptId = message.metadata?.['kimiWeb.promptId'] as string;
+    for (const entry of current) {
+      const promptId = entry.metadata?.['kimiWeb.promptId'] as string;
+      const message = withQueuedSteer(entry, listed.get(promptId));
+      if (message !== entry) changed = true;
       if (!listed.has(promptId) && (canceled.has(promptId) || withdrawn?.has(promptId) === true)) {
         changed = true;
+        if (!canceled.has(promptId) && isPlacedSteer(message)) {
+          remaining.push({ ...message, metadata: { ...message.metadata, 'kimiWeb.steerMissed': true } });
+          continue;
+        }
         if (!canceled.has(promptId) && message.metadata?.['kimiWeb.unanswered'] === true) {
           remaining.push({ ...message, metadata: { ...message.metadata, 'kimiWeb.missingFromQueue': true } });
         }

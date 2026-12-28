@@ -4,7 +4,7 @@ This page collects typical Kimi Code CLI scenarios along with ready-to-use promp
 
 ## Understanding an unfamiliar project
 
-When taking over an unfamiliar repository, a good first step is to use `kimi --plan` or press `Shift-Tab` to enter Plan mode, so the agent outputs a research plan before touching anything:
+When taking over an unfamiliar repository, a good first step is to use `kimi --plan` or press `Shift-Tab` to enter Plan mode, so the agent researches the project and outputs a plan first:
 
 ```
 Give me an overview of this repository's architecture. Specifically:

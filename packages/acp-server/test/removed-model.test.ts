@@ -2,11 +2,14 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { removeDirectory, startHttpFixture, writeKimiConfig, type HttpEndpoint, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, held, say as answer, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestClient, type TestClient } from './_helpers/acpClient';
+
+useFileWatching();
 
 interface SessionAnswer {
   readonly sessionId: string;
@@ -22,20 +25,23 @@ const REMOVED = 'acme/removed';
 const REMAINING = 'acme/remaining';
 const EXTERNAL_CHANGE = { timeout: 4_000 };
 const UNAVAILABLE = `Model "${REMOVED}" is no longer available. Choose another model to continue.`;
+const REPLACED = 'Model "removed" is no longer offered by its provider. This session now uses "remaining", the replacement the provider chose.';
 const NO_DEFAULT = 'No default model is available. Choose a model to continue.';
 
-describe('when a provider registry removes a model without naming a replacement', () => {
+describe('when a provider registry removes a model', () => {
   let homeDir: string;
   let registry: HttpEndpoint;
   let llm: FakeModel;
   let client: TestClient | undefined;
   let provider: string;
   let offered: string[];
+  let replacement: string | undefined;
 
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-removed-model-'));
     provider = 'acme';
     offered = ['removed', 'remaining'];
+    replacement = undefined;
     llm = createFakeModel({ models: ['removed', 'remaining'] });
     await llm.listen();
     registry = await startHttpFixture((_request, response) => {
@@ -46,7 +52,10 @@ describe('when a provider registry removes a model without naming a replacement'
           name: provider,
           api: llm.baseUrl,
           type: 'openai',
-          models: Object.fromEntries(offered.map((id) => [id, { id }])),
+          models: Object.fromEntries(offered.map((id) => [id, {
+            id,
+            ...(id === 'removed' && replacement !== undefined ? { upgrade: { model: replacement, migration_markdown: '' } } : {}),
+          }])),
         },
       }));
     });
@@ -100,6 +109,11 @@ describe('when a provider registry removes a model without naming a replacement'
     offered = ['remaining'];
     const { failed } = await acp.server.klient.global.kosong.refreshProviders({ scope: 'all' });
     expect(failed).toEqual([]);
+  }
+
+  async function nameReplacement(acp: TestClient): Promise<void> {
+    replacement = 'remaining';
+    await acp.server.klient.global.kosong.refreshProviders({ scope: 'all' });
   }
 
   function open(acp: TestClient): Promise<SessionAnswer> {
@@ -356,6 +370,143 @@ describe('when a provider registry removes a model without naming a replacement'
     await acp.send('session/list');
 
     expect(warnings(acp)).toBe(1);
+  });
+
+  it('says which model a session moved to when the provider names a replacement', async () => {
+    const acp = await boot();
+    await nameReplacement(acp);
+    const { sessionId } = await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+
+    await removeModel(acp);
+
+    expect(await pushedPicker(acp)).toEqual(remainingPicker);
+    expect(await warning(acp)).toBe(`Warning: ${REPLACED}`);
+    llm.script(answer('hello'));
+    await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
+    expect(askedModels()).toEqual(['remaining']);
+    expect(JSON.stringify(acp.sessionUpdates()).split('is no longer').length - 1).toBe(1);
+  });
+
+  it('moves to the replacement without waiting for the other registries', async () => {
+    let ask = (): void => {};
+    let release = (): void => {};
+    const asked = new Promise<void>((resolve) => { ask = resolve; });
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    let hold = false;
+    const slow = await startHttpFixture((_request, response) => {
+      if (hold) ask();
+      void (hold ? released : Promise.resolve()).then(() => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ other: { id: 'other', name: 'other', api: llm.baseUrl, type: 'openai', models: { one: { id: 'one' } } } }));
+      });
+    });
+    try {
+      const acp = await boot({
+        providers: { ...registryProvider(), other: { type: 'openai', baseUrl: llm.baseUrl, extra: { registry: 'slow' } } },
+        models: { ...registryModels(), 'other/one': model('other', 'one') },
+        extra: {
+          provider_registries: {
+            reg: { url: `${registry.origin}/api.json`, api_key: 'sk-test' },
+            slow: { url: `${slow.origin}/api.json`, api_key: 'sk-test' },
+          },
+          model_catalog: { refresh_on_start: false },
+        },
+      });
+      await nameReplacement(acp);
+      const { sessionId } = await open(acp);
+      await acp.waitForSessionUpdate('available_commands_update');
+
+      hold = true;
+      const removed = removeModel(acp);
+      await asked;
+      llm.script(answer('hello'));
+      await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
+      expect(askedModels()).toEqual(['remaining']);
+
+      const replacements = () => JSON.stringify(acp.sessionUpdates()).split('the replacement the provider chose').length - 1;
+      await vi.waitFor(() => {
+        expect(replacements()).toBe(1);
+      }, EXTERNAL_CHANGE);
+      expect(await pushedPicker(acp)).toMatchObject({ currentValue: REMAINING });
+
+      release();
+      await removed;
+      llm.script(answer('hello again'));
+      await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
+      expect(replacements()).toBe(1);
+      expect(warnings(acp)).toBe(0);
+    } finally {
+      release();
+      await slow.close();
+    }
+  });
+
+  it('shows the replacement as a notice in editors that show notices', async () => {
+    const acp = await boot({}, { session: { notices: {} } });
+    await nameReplacement(acp);
+    await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+
+    await removeModel(acp);
+
+    const { params } = await acp.waitForSessionUpdate('notice');
+    expect((params as { update: object }).update).toMatchObject({ severity: 'warning', title: 'Model replaced', description: REPLACED });
+  });
+
+  it('waits for the running answer to end before it reports the replacement as text', async () => {
+    const acp = await boot();
+    await nameReplacement(acp);
+    const { sessionId } = await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+    llm.script(held('answer', answer('hello')));
+    const answered = say(acp, sessionId);
+    await llm.hold('answer').reached();
+
+    await removeModel(acp);
+    await pushedPicker(acp);
+    await acp.send('session/list');
+    expect(JSON.stringify(acp.sessionUpdates())).not.toContain('is no longer');
+
+    llm.hold('answer').release();
+    await expect(answered).resolves.toMatchObject({ stopReason: 'end_turn' });
+    const updates = JSON.stringify(acp.sessionUpdates());
+    expect(updates.indexOf('is no longer offered')).toBeGreaterThan(updates.indexOf('hello'));
+  });
+
+  it('still reports the replacement when the session is loaded again while it is answering', async () => {
+    const acp = await boot();
+    await nameReplacement(acp);
+    const { sessionId } = await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+    llm.script(held('answer', answer('hello')));
+    const answered = say(acp, sessionId);
+    await llm.hold('answer').reached();
+    await removeModel(acp);
+    await pushedPicker(acp);
+
+    await acp.send('session/load', { sessionId, cwd: homeDir, mcpServers: [] });
+    await answered;
+    await vi.waitFor(() => {
+      expect(JSON.stringify(acp.sessionUpdates())).toContain('is no longer offered');
+    }, EXTERNAL_CHANGE);
+    await acp.send('session/list');
+
+    expect(JSON.stringify(acp.sessionUpdates()).split('is no longer').length - 1).toBe(1);
+  });
+
+  it('does not report a replacement to a session that was on another model', async () => {
+    const acp = await boot();
+    await nameReplacement(acp);
+    const { sessionId } = await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+    await pick(acp, sessionId, REMAINING);
+
+    await removeModel(acp);
+
+    llm.script(answer('hello'));
+    await expect(say(acp, sessionId)).resolves.toMatchObject({ stopReason: 'end_turn' });
+    expect(JSON.stringify(acp.sessionUpdates())).not.toContain('is no longer');
   });
 
   it('rejects picking the unavailable model again', async () => {

@@ -1,13 +1,11 @@
 import type { TelemetryProperties } from '@moonshot-ai/kimi-telemetry';
 import {
-  CLIENT_UPGRADE_POLICY_CONFIG_NAME,
-  clientUpgradePolicySchema,
   isUpgradeRequired,
   resolveUpgradeMinimumVersion,
+  type ClientUpgradePolicy,
 } from '@moonshot-ai/kimi-code-product/client-configs/node';
 
 import { INTERACTIVE_UPDATE_CHECK_TIMEOUT_MS, NPM_PACKAGE_NAME } from '#/constant/app';
-import { clientConfigs } from '#/utils/client-configs';
 
 import {
   canAutoInstall,
@@ -21,6 +19,7 @@ import { refreshUpdateCache } from './refresh';
 import { decideUpdate, resolveUpdateChannel } from './select';
 import { detectInstallSource } from './source';
 import type { ActionableUpdatePlan, UpdateChannel } from './types';
+import { readCachedUpgradePolicy, refreshUpgradePolicy } from './upgrade-policy';
 
 export type ForcedUpgradePreflightResult = 'continue' | 'skip-passive' | 'exit' | 'interrupt';
 
@@ -47,10 +46,16 @@ export async function runForcedUpgradePreflight(
   const sourceHint = await detectInstallSource({ allowGlobalPrefix: false }).catch(() => null);
   const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported', process.env, options.configuredChannel);
   const channel = selection.channel;
-  const policy = await clientConfigs.fetch(CLIENT_UPGRADE_POLICY_CONFIG_NAME, clientUpgradePolicySchema, { timeoutMs: 2_000 });
-  const minimumVersion =
-    policy === null || policy === undefined ? null : resolveUpgradeMinimumVersion(policy, 'cli', channel);
-  if (!isUpgradeRequired(currentVersion, minimumVersion) || minimumVersion === null) return 'continue';
+  const requiredMinimum = (policy: ClientUpgradePolicy): string | null => {
+    const minimum = resolveUpgradeMinimumVersion(policy, 'cli', channel);
+    return isUpgradeRequired(currentVersion, minimum) ? minimum : null;
+  };
+  const refreshing = refreshUpgradePolicy();
+  const cachedPolicy = await readCachedUpgradePolicy();
+  if (cachedPolicy !== undefined && requiredMinimum(cachedPolicy) === null) return 'continue';
+  const policy = await refreshing;
+  const minimumVersion = policy === undefined ? null : requiredMinimum(policy);
+  if (minimumVersion === null) return 'continue';
 
   const platform = process.platform;
   const source = sourceHint ?? await detectInstallSource().catch(() => 'unsupported' as const);

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -78,8 +78,14 @@ const isRunning = (pid: number): boolean => {
   }
 };
 
+async function endCommand(home: TestHome, pid: number): Promise<void> {
+  if (pid <= 1 || !isRunning(pid)) return;
+  await writeFile(join(home.workspace, 'stop'), '');
+  await expect.poll(() => isRunning(pid), { timeout: TIMEOUTS.server, message: 'the command ends once its stop file exists' }).toBe(false);
+}
+
 const WRITE_SYSTEM_PID = '(cat /proc/$$/winpid 2>/dev/null || echo $$) > server.pid';
-const LEFTOVER_SERVER = `sh -c '${WRITE_SYSTEM_PID}; while true; do echo served >> requests.log; sleep 0.2; done' > server.log 2>&1 &`;
+const LEFTOVER_SERVER = `sh -c '${WRITE_SYSTEM_PID}; until [ -e stop ]; do echo served >> requests.log; sleep 0.2; done' > server.log 2>&1 &`;
 const WAIT_FOR_NEXT_REQUEST = 'n=$(wc -l < requests.log); until [ "$(wc -l < requests.log)" -gt "$n" ]; do sleep 0.1; done; echo still up';
 
 const systemTracksLeftoversByProcessGroup = process.platform !== 'win32';
@@ -120,14 +126,12 @@ test.for(([
     }
     expect(isRunning(pid)).toBe(keepAlive);
   } finally {
-    if (pid > 1 && isRunning(pid)) process.kill(pid, 'SIGKILL');
+    await endCommand(home, pid);
     await home.remove();
   }
 });
 
-const TICKING_COMMAND = `${WRITE_SYSTEM_PID}; i=0; while true; do i=$((i+1)); echo "request $i" || exit 1; echo $i > ticks; sleep 0.2; done`;
-
-const killCommand = (pid: number): boolean => process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
+const TICKING_COMMAND = `${WRITE_SYSTEM_PID}; i=0; until [ -e stop ]; do i=$((i+1)); echo "request $i" || exit 1; echo $i > ticks; sleep 0.2; done`;
 
 async function withTickingCommand(
   model: ModelFixtures['model'],
@@ -157,7 +161,7 @@ async function withTickingCommand(
       await server.close({ keepsRunning: keepAlive ? [pid] : [] });
     }
   } finally {
-    if (pid > 1 && isRunning(pid)) killCommand(pid);
+    await endCommand(home, pid);
     await home.remove();
   }
 }
@@ -225,7 +229,7 @@ test.for([true, false])('a background command after kimi -p exits without waitin
       extra: { task: { keep_alive_on_exit: keepAlive, print_background_mode: 'exit' } },
     }));
     model.script(
-      bash({ command: `${WRITE_SYSTEM_PID}; while true; do sleep 0.2; done`, run_in_background: true, description: 'Serve requests' }),
+      bash({ command: `${WRITE_SYSTEM_PID}; until [ -e stop ]; do sleep 0.2; done`, run_in_background: true, description: 'Serve requests' }),
       bash('until [ -s server.pid ]; do sleep 0.1; done'),
       say('Started.'),
     );
@@ -246,7 +250,7 @@ test.for([true, false])('a background command after kimi -p exits without waitin
     pid = Number(await readFile(pidFile, 'utf8'));
     expect(isRunning(pid)).toBe(keepAlive);
   } finally {
-    if (pid > 1 && isRunning(pid)) killCommand(pid);
+    await endCommand(home, pid);
     await home.remove();
   }
 });

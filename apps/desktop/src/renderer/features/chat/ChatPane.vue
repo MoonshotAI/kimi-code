@@ -4,7 +4,7 @@ import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../comp
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
 import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '../../client/lib';
-import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, TurnHookRun, UIQuestion } from '../../core/client/types';
@@ -30,7 +30,8 @@ import TurnHooksIndicator from './TurnHooksIndicator.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
-import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, SelectionContextMenuKey, SessionRatingKey } from '../../client/contracts';
+import { tagImageResolver } from '../../markdown/lib/historyImages';
+import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, ModelDisplayKey, NotifyUserEnabledKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveSwarmMembersKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '../../client/contracts';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
 import type { TurnFileChange } from '../../core/client/types';
@@ -44,6 +45,8 @@ import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
 import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
+import { createTurnSearchIndexCache, turnSearchCacheKey, type TurnSearchContext } from './turnSearchText';
+import type { CompiledSearchSegments } from '../../core/lib';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
 import TurnFailedCard from './TurnFailedCard.vue';
@@ -51,9 +54,9 @@ import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry }
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
-import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
+import { invalidateImageBlobsForSession, useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
-import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
+import { copyTextToClipboard, formatMessageTime, formatTokens, normalizeToolName, sessionWorktreeHoldsPrompts } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
 import { configStore, warningsStore } from '../../client/stores';
@@ -149,6 +152,7 @@ const props = withDefaults(
     inspector?: boolean;
     windowHistory?: boolean;
     renderAllHistory?: boolean;
+    pinnedRowKey?: string | null;
     historyState?: Map<string, unknown>;
     queued?: QueuedPromptView[];
     pendingCompaction?: { promptId: string; instruction?: string } | null;
@@ -178,6 +182,7 @@ const props = withDefaults(
     inspector: false,
     windowHistory: false,
     renderAllHistory: false,
+    pinnedRowKey: null,
     queued: () => [],
     pendingCompaction: null,
     interruptedTurnId: null,
@@ -588,9 +593,12 @@ const workingLabel = computed(() => {
   return t(hasOutput ? 'conversation.working' : 'conversation.requesting');
 });
 
-provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
-provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
-provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
+const browserContextsMap = computed(() => browserToolContexts(props.turns));
+provide(BrowserToolContextKey, browserContextsMap);
+const cronContextsMap = computed(() => cronToolContexts(props.turns));
+provide(CronToolContextKey, cronContextsMap);
+const latestNotifyId = computed(() => latestNotifyToolCallId(props.turns));
+provide(LatestNotifyToolCallIdKey, latestNotifyId);
 const notifyUserEnabled = computed(
   () => experimentalFlags.value['notify_user'] === true,
 );
@@ -784,36 +792,103 @@ interface TurnResolvers {
 
 const turnResolverSignatures = new WeakMap<ChatTurn, string>();
 const turnResolverCache = new Map<string, TurnResolvers>();
+const turnFinishedToolCounts = new Map<string, number>();
 
 function turnResolverId(turn: ChatTurn): string {
   return `${turn.sessionId ?? ''}:${turn.id}`;
 }
 
-watch(
-  () => props.turns,
-  (turns) => {
-    const live = new Set(turns.map(turnResolverId));
-    for (const id of turnResolverCache.keys()) {
-      if (!live.has(id)) turnResolverCache.delete(id);
-    }
-  },
-);
+const READ_ONLY_TOOL_KINDS = new Set([
+  'read',
+  'readfile',
+  'read_file',
+  'readmediafile',
+  'read_media_file',
+  'glob',
+  'grep',
+  'ls',
+  'search',
+  'web_fetch',
+  'todo',
+  'notifyuser',
+  'tasklist',
+  'taskoutput',
+  'getgoal',
+]);
 
-function finishedToolCount(turn: ChatTurn): number {
+function countFinishedTools(turn: ChatTurn, include?: (name: string) => boolean): number {
   let count = 0;
   for (const block of turn.blocks ?? []) {
-    if (block.kind === 'tool' && block.tool.status !== 'running') count += 1;
+    if (block.kind === 'tool' && block.tool.status !== 'running' && (include === undefined || include(block.tool.name))) {
+      count += 1;
+    }
   }
   for (const tool of turn.tools ?? []) {
-    if (tool.status !== 'running') count += 1;
+    if (tool.status !== 'running' && (include === undefined || include(tool.name))) count += 1;
   }
   return count;
 }
 
+function isMutatingTool(name: string): boolean {
+  return !READ_ONLY_TOOL_KINDS.has(normalizeToolName(name));
+}
+
+watch(
+  () => props.cwd,
+  (next, prev) => {
+    if (prev !== undefined && next !== prev && props.sessionId) {
+      invalidateImageBlobsForSession(props.sessionId, { reason: 'refresh' });
+    }
+  },
+);
+
+watch(
+  () => props.turns,
+  (turns, previous) => {
+    const live = new Set(turns.map(turnResolverId));
+    for (const id of turnResolverCache.keys()) {
+      if (!live.has(id)) turnResolverCache.delete(id);
+    }
+    for (const id of turnFinishedToolCounts.keys()) {
+      if (!live.has(id)) turnFinishedToolCounts.delete(id);
+    }
+    const hydrated = previous !== undefined && previous.length > 0;
+    let prevTailIndex = -1;
+    if (hydrated) {
+      const indexById = new Map<string, number>();
+      for (let i = 0; i < turns.length; i += 1) indexById.set(turnResolverId(turns[i]!), i);
+      for (let i = previous.length - 1; i >= 0; i -= 1) {
+        const found = indexById.get(turnResolverId(previous[i]!));
+        if (found !== undefined) {
+          prevTailIndex = found;
+          break;
+        }
+      }
+    }
+    const invalidatedSessions = new Set<string>();
+    for (let index = 0; index < turns.length; index += 1) {
+      const turn = turns[index]!;
+      const id = turnResolverId(turn);
+      const finished = countFinishedTools(turn, isMutatingTool);
+      const prevFinished = turnFinishedToolCounts.get(id);
+      turnFinishedToolCounts.set(id, finished);
+      if (!hydrated) continue;
+      const existingTurnIncreased = prevFinished !== undefined && finished > prevFinished;
+      const appendedTurnFinished = prevFinished === undefined && prevTailIndex !== -1 && index > prevTailIndex && finished > 0;
+      if (existingTurnIncreased || appendedTurnFinished) {
+        const sid = turn.sessionId ?? props.sessionId;
+        if (sid) invalidatedSessions.add(sid);
+      }
+    }
+    for (const sid of invalidatedSessions) invalidateImageBlobsForSession(sid, { reason: 'refresh' });
+  },
+  { immediate: true },
+);
+
 function turnResolverSignature(turn: ChatTurn): string {
   let signature = turnResolverSignatures.get(turn);
   if (signature === undefined) {
-    signature = `${finishedToolCount(turn)}\0${turnToolFilePaths(turn).join('\0')}`;
+    signature = `${countFinishedTools(turn)}\0${turnToolFilePaths(turn).join('\0')}`;
     turnResolverSignatures.set(turn, signature);
   }
   return signature;
@@ -826,10 +901,10 @@ function turnResolvers(turn: ChatTurn): TurnResolvers {
   const hit = turnResolverCache.get(id);
   if (hit?.key === key) return hit;
   const fn = createChatFilePathResolver(turn, cwd);
-  const imageFn = (src: string): Promise<string> => {
+  const imageFn = tagImageResolver((src: string): Promise<string> => {
     const resolved = fn(src);
     return resolved !== null && !resolved.assumed ? resolveImageUrl(resolved.path) : resolveImageUrl(src);
-  };
+  }, key);
   const entry = { key, fn, imageFn };
   turnResolverCache.set(id, entry);
   return entry;
@@ -1185,7 +1260,12 @@ function assistantRunFinalTurn(index: number): ChatTurn | undefined {
 }
 
 function assistantRunHasOutput(index: number): boolean {
-  return assistantRunEndingAt(index).some(turnHasOutput);
+  for (let i = index; i >= 0; i -= 1) {
+    const turn = props.turns[i];
+    if (!turn || turn.role !== 'assistant') break;
+    if (turnHasOutput(turn)) return true;
+  }
+  return false;
 }
 
 function finalSummaryText(): string {
@@ -1216,7 +1296,18 @@ function copyFinalSummary(onCopied?: (ok: boolean) => void): void {
   });
 }
 
-if (props.windowHistory) provide(HistoryImageCacheKey, createHistoryImageCache());
+const historyImageCache = props.windowHistory ? createHistoryImageCache() : undefined;
+if (historyImageCache) {
+  provide(HistoryImageCacheKey, historyImageCache);
+}
+watch(() => props.sessionId, (_next, prev) => {
+  historyImageCache?.clear?.();
+  if (prev) invalidateImageBlobsForSession(prev, { reason: 'dispose' });
+});
+onBeforeUnmount(() => {
+  historyImageCache?.dispose?.();
+  if (props.sessionId) invalidateImageBlobsForSession(props.sessionId, { reason: 'dispose' });
+});
 const historyState = props.historyState ?? new Map<string, unknown>();
 const transcriptHost = inject(TranscriptScrollKey, null);
 const transcriptList = props.windowHistory && transcriptHost !== null;
@@ -1246,7 +1337,7 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
   ? {
       is: TranscriptList,
       key: `v2:${props.sessionId ?? 'empty'}`,
-      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory },
+      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory, pinnedKey: props.pinnedRowKey },
     }
   : {
       is: BlockList,
@@ -1257,7 +1348,74 @@ const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; r
 async function revealTurn(id: string): Promise<HTMLElement | null> {
   return await historyRef.value?.reveal(id) ?? null;
 }
-defineExpose({ copyConversation, copyFinalSummary, revealTurn });
+function releaseTurn(): void {
+  historyRef.value?.release();
+}
+const resolveSwarmMembers = inject(ResolveSwarmMembersKey, undefined);
+const resolveAgentTaskId = inject(ResolveAgentTaskIdKey, undefined);
+const resolveAgentModel = inject(ResolveAgentModelKey, undefined);
+const resolveAgentTaskState = inject(ResolveAgentTaskStateKey, undefined);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
+const compiledTurnSearch = createTurnSearchIndexCache();
+function historyRowState(turnId: string): Map<string, unknown> | undefined {
+  const scopeStates = historyState.get(`transcript:${props.sessionId ?? 'empty'}`) as
+    | Map<string, Map<string, unknown>>
+    | undefined;
+  return scopeStates?.get(turnId);
+}
+const translateTurnSearch: TurnSearchContext['t'] = (key, params) => (params === undefined ? t(key) : t(key, params));
+const turnFileChangesForSearch: TurnSearchContext['turnFileChanges'] = (turnId) => turnFileChangesById.value.get(turnId);
+const isNextTurnSteeredForSearch: TurnSearchContext['isNextTurnSteered'] = (ti) => props.turns[ti + 1]?.steered === true;
+const turnSearchContext = computed<TurnSearchContext>(() => ({
+  t: translateTurnSearch,
+  locale: locale.value,
+  cwd: props.cwd,
+  inspector: props.inspector,
+  turnFolding: turnFolding.value,
+  activityRunFolding: activityRunFolding.value,
+  notifyUserEnabled: notifyUserEnabled.value,
+  showDebugContext: showDebugContext.value,
+  contextPrelude: !props.hasMoreMessages ? contextPrelude.value : null,
+  streamingTurnId: streamingTurnId.value,
+  latestNotifyToolCallId: latestNotifyId.value,
+  isMobile: isMobile.value,
+  turnFilesInteractive: props.turnFilesInteractive,
+  mediaLabels: mediaLabels.value,
+  pastedTextMeta,
+  userTextContent,
+  turnSnapshot,
+  editRefillAttachments,
+  fileAttachments,
+  rowState: historyRowState,
+  turnFileChanges: turnFileChangesForSearch,
+  browserContexts: browserContextsMap.value,
+  cronContexts: cronContextsMap.value,
+  assistantRun: stableAssistantRun,
+  isAssistantRunEnd,
+  assistantRunHasOutput,
+  assistantRunFinalText,
+  forkEntryAvailable,
+  interruptedTurnId: props.interruptedTurnId,
+  isNextTurnSteered: isNextTurnSteeredForSearch,
+  steerReceiptText,
+  turnTimeLabel,
+  clampableUserTurns,
+  expandedUserTurns,
+  resolveSwarmMembers,
+  resolveAgentTaskId,
+  resolveAgentModel,
+  resolveAgentTaskState,
+  modelDisplay,
+  subagentEffort,
+}));
+function searchTurnIndex(turn: ChatTurn, index: number): CompiledSearchSegments {
+  return compiledTurnSearch(turn, index, turnSearchContext.value);
+}
+function searchTurnSignature(turn: ChatTurn, index: number): string | null {
+  return turnSearchCacheKey(turn, index, turnSearchContext.value);
+}
+defineExpose({ copyConversation, copyFinalSummary, revealTurn, releaseTurn, searchTurnIndex, searchTurnSignature });
 
 function isAssistantRunEnd(index: number): boolean {
   const turn = props.turns[index];
@@ -1537,7 +1695,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </script>
 
 <template>
-  <div class="chat" :class="{ 'chat-unwindowed': !windowHistory }" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
+  <div class="chat" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
     <BrowserReferenceDetails :state="browserDetails.state.value" @resolve="browserDetails.finish" />
     <div v-if="sessionLoadingVisible" :ref="transcriptAux('loading')" class="chat-loading">
       <Spinner size="sm" />
@@ -2176,14 +2334,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .chat > .sending-placeholder:first-child,
 .chat > :deep(.activity-notice:first-child) {
   margin-top: 0;
-}
-
-.chat-unwindowed .u-turn,
-.chat-unwindowed .a-msg > :is(.think, .activity-run),
-.chat-unwindowed :deep(.ar-body-inner > *) {
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto var(--chat-block-placeholder-h);
-  overflow-clip-margin: var(--space-2);
 }
 
 .u-turn {

@@ -18,7 +18,7 @@ TOML 字段名一律用下划线（snake_case），如 `default_model`、`max_co
 
 ### 某一段写错时
 
-某一段校验不通过时（例如 `[permission]` 下的 `rules` 写成了字符串，而不是规则列表），Kimi Code 会忽略这一段现在写的内容，照常运行。这时生效的是哪套值，取决于这一段是什么时候写错的：启动时就已经写错的，这一段用默认值；运行中把原本合法的一段改错的，继续沿用这一段上一次合法的内容，直到你改好文件。重启之后，仍然写错的段会改用默认值。同时给出一条警告，写明是哪一段、哪个键出错，例如 `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`。终端界面在启动时、以及运行中把文件改错时，把警告显示在对话里；桌面端和 Web 界面显示一条提示，直到你手动关掉。
+某一段校验不通过时（例如 `[permission]` 下的 `rules` 写成了字符串，而不是规则列表），Kimi Code 会忽略这一段现在写的内容，照常运行。这时生效的是哪套值，取决于这一段是什么时候写错的：启动时就已经写错的，这一段用默认值；运行中把原本合法的一段改错的，继续沿用这一段上一次合法的内容，直到你改好文件。重启之后，仍然写错的段会改用默认值。同时给出一条警告，写明是哪一段、哪个键出错，例如 `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`。终端界面在启动时、以及运行中把文件改错时，把警告显示在对话里；桌面端和 Web 界面显示一条提示，直到你手动关掉；使用 `kimi acp` 时，编辑器在每个会话里显示。
 
 ## 完整示例
 
@@ -522,7 +522,7 @@ enabled = false
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `name` | `string` | — | Agent 在系统提示词中的自称（填充 `${product_name}` 变量，你自己的 `SYSTEM.md` 和 agent 文件同样适用） |
+| `name` | `string` | — | Agent 在内置系统提示词中的自称（填充内置模板中的 `${product_name}`；自定义 `SYSTEM.md` 和 Agent 文件不展开 `${product_name}`） |
 | `slug` | `string` | 由 `name` 派生 | 协议字段中的机器标识：`User-Agent` 产品名与 MCP 客户端名；省略时由 `name` 派生（转小写，非字母数字折叠为 `-`） |
 
 ```toml
@@ -684,9 +684,11 @@ api_key = "sk-xxx"
 
 如果用户 `config.toml` 无法读取、TOML 解析失败或配置节校验失败，会话会使用默认值或最后一份有效的校验后配置继续运行，error 和 warning 诊断仍会显示在配置诊断及非交互输出中。文件无法读取或解析期间，配置写回仍会被阻止。
 
-项目规则仅在本地环境且 workspace 已信任时从 `.kimi-code/local.toml` 读取，省略 `scope` 时默认为 `project`。远程环境不支持项目规则。项目规则修改后需要新建会话生效，不会热重载。
+项目规则仅在本地环境且工作区已受信任时从 `.kimi-code/local.toml` 读取，省略 `scope` 时默认为 `project`。远程环境不支持项目规则。项目规则修改后需要新建会话生效，不会热重载。
 
 也可以在 `[permission]` 下设置 `dangerous_command_guard = false` 完全关闭所有内置 guard 确认策略：危险命令、敏感文件（如 `.env`、`id_rsa`）访问、git 控制路径访问在 "Always Ask" 和 "Ask When Needed" 模式下不再触发审批（"Never Ask" 模式本就不启用这些策略），默认 `true`。环境变量 `KIMI_CODE_DANGEROUS_COMMAND_GUARD=false` 会覆盖文件设置。全部内置 guard 关闭后，"Ask When Needed" 模式下只有你自己配置的 `ask` 规则仍会要求确认；"Always Ask" 模式下未被自动放行的工具照旧逐个询问。`Read`/`Write`/`Edit` 对秘密文件的硬阻断保持不变。此开关只适用于已经在 Agent 之外统一命令限权的环境。
+
+如需开启敏感文件确认策略，可以在 `[permission]` 下设置 `sensitive_file_guard = true`（默认 `false`，可被环境变量 `KIMI_CODE_SENSITIVE_FILE_GUARD` 覆盖）。开启后（且 `dangerous_command_guard` 未关闭），直接文件工具以及带字面敏感路径参数或重定向目标的 Bash 命令（如 `cat .env`、`echo TOKEN=x > ~/.ssh/id_rsa`）在 "Always Ask" 和 "Ask When Needed" 模式下都会先询问；显式 `allow` 规则仍优先生效。默认（或设为 `false` 时）不触发这些敏感文件询问，但保留危险命令与 git 控制路径守卫，`Read`/`Write`/`Edit` 对秘密文件的硬阻断也保持不变。
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -822,6 +824,7 @@ defaultCwd = "/workspace"
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `theme` | `string` | `auto` | 配色主题：`auto`、`dark`、`light` 或[自定义主题](../customization/themes.md)名 |
+| `language` | `string` | `en` | 终端界面的语言：`en`（英文）或 `zh`（简体中文） |
 | `tui_mode` | `string` | `fullscreen` | 界面布局：`regular` 渲染进终端滚动缓冲区；`fullscreen` 部分组件支持鼠标交互，交互更顺手 |
 | `copy_on_select` | `boolean` | `true` | 仅全屏模式：选中文本即复制；也可以按 `Ctrl-C` 复制 |
 | `wheel_scroll_lines` | `"auto" \| integer` | `"auto"` | 仅全屏模式：每次鼠标滚轮事件滚动的行数（`"auto"` 或正整数）；`"auto"` 会在快速滚动时自动提速 |
@@ -849,6 +852,7 @@ model、cwd、git 分支、permission 模式、plan 模式、上下文用量、s
 ```toml
 # ~/.kimi-code/tui.toml
 theme = "auto" # "auto" | "dark" | "light" | 自定义主题名
+# language = "en" # "en" | "zh"
 # tui_mode = "fullscreen" # "fullscreen" | "regular"
 copy_on_select = true # 仅全屏模式：false 表示按 Ctrl-C 才复制
 # wheel_scroll_lines = "auto" # 仅全屏模式："auto" 或每次滚轮事件滚动的行数（如 1、2、3、5、10）
@@ -900,7 +904,7 @@ additional_dir = ["/absolute/path/to/shared"]
 
 目录以绝对路径存储，与具体机器相关。因此建议把 `.kimi-code/local.toml` 加入项目的 `.gitignore`，避免被提交。
 
-除了 `local.toml`，项目 `.kimi-code/` 目录还可以放 `mcp.json`（项目级 MCP server），受工作区信任门控：在启动提示中选择信任该项目后才生效。详见 [Model Context Protocol](../customization/mcp.md)。
+除了 `local.toml`，项目 `.kimi-code/` 目录还可以放 `mcp.json`（项目级 MCP server），受工作区信任门控：在启动提示中选择信任该工作区后才生效。详见 [Model Context Protocol](../customization/mcp.md)。
 
 ## 组织受管策略
 
@@ -932,7 +936,7 @@ additional_dir = ["/absolute/path/to/shared"]
 
 受管的 `AGENTS.md` 与 `rules/*.md`（合计上限 64 KB）在每次请求时追加到主 Agent 和 subagent 的系统提示词末尾；上下文压缩、生成会话标题等内部调用不追加。这些内容不会写入会话快照，因此修改后在下一轮对话以及恢复旧会话时都会生效。
 
-`mcp.json` 中的 server 作为只读的 `managed` 来源随会话启动，即使项目未受信任也会生效，用户无法禁用或覆盖。低优先级来源中的同名 server 不会启动；将某个条目设为 `{ "enabled": false }` 可在所有其他来源中禁用该名称的 server。`stdio` server 的相对 `cwd` 按受管根目录解析。
+`mcp.json` 中的 server 作为只读的 `managed` 来源随会话启动，即使工作区未受信任也会生效，用户无法禁用或覆盖。低优先级来源中的同名 server 不会启动；将某个条目设为 `{ "enabled": false }` 可在所有其他来源中禁用该名称的 server。`stdio` server 的相对 `cwd` 按受管根目录解析。
 
 ### `policy.toml` 约束
 

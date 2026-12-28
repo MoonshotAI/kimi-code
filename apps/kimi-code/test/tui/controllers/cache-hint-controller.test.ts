@@ -458,13 +458,17 @@ describe('CacheHintController scenario 2 (idle submit)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'kimi-cache-hint-'));
     onTestFinished(() => removeDirectory(dir));
     const home = join(dir, 'home');
-    if (writable) mkdirSync(home);
-    else writeFileSync(home, 'not a folder');
+    if (writable) {
+      mkdirSync(home);
+      writeFileSync(join(home, 'tui.toml'), 'theme = "light"\n');
+    } else {
+      writeFileSync(home, 'not a folder');
+    }
     vi.stubEnv('KIMI_CODE_HOME', home);
     peekMock.mockReturnValue(CONFIG);
     const { state: live } = await startLiveTui();
     const { host, state } = makeHost({
-      appState: { theme: 'light', notifications: live.appState.notifications, upgrade: live.appState.upgrade, transcript: live.appState.transcript, editorCommand: null },
+      appState: { theme: 'dark', notifications: live.appState.notifications, upgrade: live.appState.upgrade, transcript: live.appState.transcript, editorCommand: null },
     });
     const controller = new CacheHintController(host);
     controller.recordActivity();

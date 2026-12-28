@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
@@ -209,6 +209,25 @@ describe('SessionMcpService', () => {
     return session;
   }
 
+  it('reports how long a session has waited for servers that are still starting', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    let start!: () => void;
+    const source: McpSource = {
+      id: 'slow', priority: 0, view: new McpConnectionManager(), entries: () => ({}),
+      ready: new Promise<void>((resolve) => { start = resolve; }),
+    };
+    const session = createSession([source]);
+
+    vi.setSystemTime(Date.now() + 300);
+    expect(session.connectionManager.initialLoadDurationMs()).toBe(300);
+    start();
+    await session.ready;
+    vi.setSystemTime(Date.now() + 5_000);
+
+    expect(session.connectionManager.initialLoadDurationMs()).toBe(300);
+  });
+
   it('upserts runtime servers for this session only', async () => {
     current = { alpha: stdioServer() };
     const project = createProject();
@@ -243,6 +262,25 @@ describe('SessionMcpService', () => {
     await session.disposeAsync();
     expect(view.get('eph')).toBeUndefined();
     expect(manager?.get('base')).toBeUndefined();
+  }, 20000);
+
+  it('announces a shared server again once the caller withdraws its own of the same name', async () => {
+    current = { mock: stdioServer() };
+    const project = createProject();
+    await project.ready;
+    const other = createSession(project.sources(), {}, { sessionId: 'session-2' });
+    await other.ready;
+    expect(other.connectionManager.get('mock')?.status).toBe('connected');
+
+    const session = createSession(project.sources(), { mock: { ...stdioServer(), toolTimeoutMs: 5000 } });
+    await session.ready;
+    const announced: string[] = [];
+    session.connectionManager.onStatusChange(({ name, status }) => { announced.push(`${name} ${status}`); });
+
+    session.replaceCallerServers({});
+
+    await vi.waitFor(() => { expect(announced.slice(-2)).toEqual(['mock disabled', 'mock connected']); });
+    expect(session.connectionManager.resolved('mock')?.enabledNames.size).toBeGreaterThan(0);
   }, 20000);
 
   it('starts no ephemeral server once disposed before its first load', async () => {
@@ -1039,6 +1077,22 @@ describe('MergedMcpConnectionView', () => {
 
     await view.waitForInitialLoad();
     expect(view.initialLoadDurationMs()).toBe(0);
+  });
+
+  it('counts the time spent on the first load until it settles', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const view = createView(['base', 0, base]);
+    let settle!: () => void;
+    view.trackInitialLoad(new Promise<void>((resolve) => { settle = resolve; }));
+
+    vi.setSystemTime(Date.now() + 300);
+    expect(view.initialLoadDurationMs()).toBe(300);
+    settle();
+    await Promise.resolve();
+    vi.setSystemTime(Date.now() + 5_000);
+
+    expect(view.initialLoadDurationMs()).toBe(300);
   });
 
   it('restores a shadowed lower-priority layer when the higher-priority layer is removed', async () => {

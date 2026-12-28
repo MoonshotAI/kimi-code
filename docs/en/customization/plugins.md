@@ -329,7 +329,7 @@ Use `systemPrompt` for a short inline instruction, or `systemPromptPath` to keep
 }
 ```
 
-The built-in agent prompt includes instructions from enabled plugins automatically. A custom `SYSTEM.md` or agent file owns its template, so include `${plugin_sections}` where plugin-contributed instructions should appear. If the custom template includes `${base_prompt}` and that effective default already contains the plugin block, do not add `${plugin_sections}` again. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agents-system-prompt-with-systemmd) for the complete variable table.
+Instructions from enabled plugins are delivered to the main agent as `<system-reminder>` messages, independently of the system prompt template. Custom `SYSTEM.md` and agent file templates only expand `${base_prompt}`; `${plugin_sections}` is not a template variable and stays literal text, so do not add it to custom prompts. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agents-system-prompt-with-systemmd) for the supported variable.
 
 ### Size limits
 

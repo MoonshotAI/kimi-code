@@ -1,10 +1,11 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
+import type { Event } from '#/_base/event';
 import { Error2, isError2, type Error2Options } from '#/_base/errors/errors';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
-import type { ContentPart, Message, ToolCall, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { LlmRequestModel } from '@moonshot-ai/core/llm/request';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
@@ -21,7 +22,6 @@ import type {
 } from '#/agent/profile/profile';
 import { LoopErrors } from './errors';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
-import type { ToolCallOutcome } from '@moonshot-ai/core/loop/contract/outcome';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import type { ContextCheckpoint } from '@moonshot-ai/core/loop/contract/emitted';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
@@ -94,19 +94,6 @@ export function isMaxStepsExceededError(error: unknown): boolean {
   return isError2(error) && error.code === LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED;
 }
 
-export interface LoopStepTool {
-  readonly toolCall: ToolCall;
-  readonly outcome: ToolCallOutcome;
-  readonly result?: {
-    readonly output: string | readonly ContentPart[];
-    readonly isError?: boolean;
-    readonly note?: string;
-    readonly durationMs?: number;
-    readonly stopTurn?: boolean;
-    readonly stopTurnReason?: string;
-  };
-}
-
 export type LoopRunResult =
   | {
       readonly type: 'completed';
@@ -149,6 +136,8 @@ export interface LoopSteerCheck {
   applies(message: UserMessage): boolean;
   allows(message: UserMessage): Promise<boolean>;
 }
+
+export type QueuedSteerState = 'checking' | 'refused';
 
 export interface LoopCancelTarget {
   readonly turnId?: number;
@@ -303,6 +292,10 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   registerSteerCheck(check: LoopSteerCheck): IDisposable;
 
+  readonly onDidChangeQueuedSteers: Event<void>;
+
+  queuedSteerState(promptId: string): QueuedSteerState | undefined;
+
   cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
 
   detachTool(task: LoopDetachedTask, text?: string): void;
@@ -314,8 +307,6 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   addLoopHook(registration: HookRegistration<LoopHooks>): IDisposable;
 
   addLoopImplementer(registration: HookImplementerRegistration<LoopHooks>): IDisposable;
-
-  stepTools(): readonly LoopStepTool[];
 
   snapshot(): LoopSnapshot;
 

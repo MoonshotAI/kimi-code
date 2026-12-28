@@ -8,7 +8,7 @@ import type {
   HookResult,
 } from '../internal/types';
 
-export const RUNTIME_JS_HOOK_TIMEOUT_MS = 3_000;
+export const RUNTIME_JS_HOOK_TIMEOUT_MS = 4_000;
 
 export interface RuntimeJsHookRegistrationInput {
   readonly id: string;

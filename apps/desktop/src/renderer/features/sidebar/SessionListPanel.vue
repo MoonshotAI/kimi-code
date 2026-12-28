@@ -26,8 +26,8 @@ import {
 } from '../../core/lib';
 import { useSidebarTabs, useAppearance } from '../../core/composables';
 import { SESSIONS_EXPAND_BATCH } from '../../client/client';
-import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot } from '../../client/composables';
-import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore, sessionListStore } from '../../client/stores';
+import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot, whenActiveSessionShown } from '../../client/composables';
+import { cliSessionImportStore, hostsStore, workspacesStore, sessionListStore } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '../../ui';
@@ -39,10 +39,9 @@ import WorkspaceDirectory from './WorkspaceDirectory.vue';
 import WorkspaceHoverCard from './WorkspaceHoverCard.vue';
 import SidebarSectionHeader from './SidebarSectionHeader.vue';
 import { useWorkspaceHoverCard } from './useWorkspaceHoverCard';
+import { useSidebarHighlight } from './useSidebarHighlight';
 import { useWorkspaceRename } from './useWorkspaceRename';
 import {
-  EMPTY_GROUP_RECORD,
-  createGroupScopedRecords,
   scopedActiveSessionId,
   workspaceIdsContainingSession,
 } from './groupScopedProps';
@@ -95,9 +94,7 @@ const {
   exportSessionWithToast,
 } = useSessionToasts();
 const { openSessionAdmin: openAdmin } = useSessionAdmin();
-const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
-const sessionStore = sessionsStore();
 const { openWorkspace } = useWorkspaceNavigation();
 
 const {
@@ -106,7 +103,6 @@ const {
   pinnedWorkspaceGroups,
   pinnedSessions,
   pinnedEntries: viewPinnedEntries,
-  pendingBySession,
 } = useSessionViews();
 const { pinSession, unpinSession, togglePinSession, pinWorkspace, togglePinWorkspace, reorderPinned } = usePinnedOrdering();
 const pinnedWorkspaceIds = computed(() => workspaces.pinnedWorkspaceIds);
@@ -126,10 +122,9 @@ const pinnedEntries = computed<PinnedEntry[]>(() => {
     })),
   ];
 });
-const unreadBySession = computed(() => sessionViews.unreadBySession);
 const { activeWorkspaceId } = useWorkspaceViews();
 const workspaceSortMode = computed(() => workspaces.workspaceSortMode);
-const activeId = computed(() => sessionStore.activeSessionId ?? '');
+const { activeSessionId: activeId, activeWorkspaceId: highlightedWorkspaceId } = useSidebarHighlight();
 
 const {
   workspace: hoverWorkspace,
@@ -446,13 +441,6 @@ function groupActiveId(workspaceId: string): string {
   return scopedActiveSessionId(activeId.value, openGroupIdsWithActiveSession.value.has(workspaceId));
 }
 
-const scopePendingByGroup = createGroupScopedRecords<{ approvals: number; questions: number }>(
-  (a, b) => a.approvals === b.approvals && a.questions === b.questions,
-);
-const scopeUnreadByGroup = createGroupScopedRecords<boolean>();
-const pendingByOpenGroup = computed(() => scopePendingByGroup(displayedOpenGroups.value, pendingBySession.value));
-const unreadByOpenGroup = computed(() => scopeUnreadByGroup(displayedOpenGroups.value, unreadBySession.value));
-
 const doneGroups = computed(() =>
   allGroups.value
     .map((g) => ({
@@ -468,12 +456,14 @@ watch(
   () => initialized.value,
   (ready) => {
     if (!ready) return;
-    if (props.statusTab === 'open' && listMode.value === 'flat') {
-      void ensureSidebarFlatSessions();
-    } else {
-      void ensureFlatSessions();
-    }
-    void ensureDoneSessions();
+    const flatShown = props.statusTab === 'open' && listMode.value === 'flat';
+    const doneShown = props.statusTab === 'done';
+    if (flatShown) void ensureSidebarFlatSessions();
+    if (doneShown) void ensureDoneSessions();
+    void whenActiveSessionShown().then(() => {
+      if (!flatShown) void ensureFlatSessions();
+      if (!doneShown) void ensureDoneSessions();
+    });
   },
   { immediate: true },
 );
@@ -770,8 +760,6 @@ defineExpose({
         :pinned-workspace-ids="pinnedWorkspaceIds"
         :workspace-row-count="pinnedWorkspaceRowCount"
         :active-id="activeId"
-        :pending-by-session="pendingBySession"
-        :unread-by-session="unreadBySession"
         state-tag="open"
         :flash-session-id="flashSessionId"
         :flash-workspace-id="flashWsId"
@@ -791,13 +779,11 @@ defineExpose({
         <template #workspace="{ group: g }">
           <WorkspaceGroup
             :group="g"
-            :active-workspace-id="activeWorkspaceId"
+            :active-workspace-id="highlightedWorkspaceId"
             :active-id="groupActiveId(g.workspace.id)"
             :renaming-id="renamingId"
             :rename-value="renameValue"
             :rename-input-ref="getRenameInputRef()"
-            :pending-by-session="pendingByOpenGroup.get(g.workspace.id) ?? EMPTY_GROUP_RECORD"
-            :unread-by-session="unreadByOpenGroup.get(g.workspace.id) ?? EMPTY_GROUP_RECORD"
             :ws-menu-open-id="wsMenuOpenId"
             :sortable="true"
             :in-pinned-section="true"
@@ -894,9 +880,6 @@ defineExpose({
             :class="{ 'se-locate-flash': flashSessionId === s.id }"
             :session="s"
             :active="s.id === activeId"
-            :approval-count="pendingBySession[s.id]?.approvals ?? 0"
-            :question-count="pendingBySession[s.id]?.questions ?? 0"
-            :unread="unreadBySession[s.id] ?? false"
             state-tag="open"
             :draggable="renamingFlatId !== s.id"
             @dragstart="startSessionRowDrag"
@@ -953,13 +936,11 @@ defineExpose({
             >
               <WorkspaceGroup
                 :group="g"
-                :active-workspace-id="activeWorkspaceId"
+                :active-workspace-id="highlightedWorkspaceId"
                 :active-id="groupActiveId(g.workspace.id)"
                 :renaming-id="renamingId"
                 :rename-value="renameValue"
                 :rename-input-ref="getRenameInputRef()"
-                :pending-by-session="pendingByOpenGroup.get(g.workspace.id) ?? EMPTY_GROUP_RECORD"
-                :unread-by-session="unreadByOpenGroup.get(g.workspace.id) ?? EMPTY_GROUP_RECORD"
                 :ws-menu-open-id="wsMenuOpenId"
                 :sortable="true"
                 :is-collapsed="isCollapsed"
@@ -981,9 +962,6 @@ defineExpose({
             :key="s.id"
             :session="s"
             :active="s.id === activeId"
-            :approval-count="pendingBySession[s.id]?.approvals ?? 0"
-            :question-count="pendingBySession[s.id]?.questions ?? 0"
-            :unread="unreadBySession[s.id] ?? false"
             state-tag="done"
             v-bind="doneSessionListeners"
           />
@@ -1024,9 +1002,6 @@ defineExpose({
                 :key="s.id"
                 :session="s"
                 :active="s.id === activeId"
-                :approval-count="pendingBySession[s.id]?.approvals ?? 0"
-                :question-count="pendingBySession[s.id]?.questions ?? 0"
-                :unread="unreadBySession[s.id] ?? false"
                 state-tag="done"
                 v-bind="doneSessionListeners"
               />

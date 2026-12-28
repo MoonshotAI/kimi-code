@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { watch } from 'vue';
 import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '../../../src/renderer/core/api';
 import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '../../../src/renderer/core/lib';
 import { createWorkspaceBoot, type WorkspaceBootDeps, type UseWorkspaceBoot } from '../../../src/renderer/client/client/boot';
@@ -17,6 +18,7 @@ import { sessionShellStore } from '../../../src/renderer/client/stores/sessionSh
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
+import { useKimiEvents } from '../../../src/renderer/client/composables/useKimiEvents';
 import type { WorkspaceLoadTrace } from '../../../src/renderer/client/composables/useWorkspaceLoader';
 
 const workspaceLoader = vi.hoisted(() => ({
@@ -133,6 +135,8 @@ function setup() {
     unpinSessions: vi.fn(),
     sessionSelection: { selectSession, fetchSessionIntoList, backfillPinnedSession },
     resumeObservationReads: vi.fn(),
+    prefetchConversation: vi.fn(),
+    settleWorkspaceTrust: vi.fn(async () => {}),
   };
   const boot = createWorkspaceBoot(deps as unknown as WorkspaceBootDeps);
   boots.push(boot);
@@ -226,6 +230,51 @@ describe('workspace boot foreground and follow-up reads', () => {
     expect(deps.sessionSelection.selectSession).toHaveBeenCalledOnce();
     expect(deps.sessionSelection.selectSession).toHaveBeenCalledWith('url-target', { urlMode: 'replace', skipTrack: true });
     expect(sessionsStore().activeSessionId).toBe('url-target');
+  });
+
+  it.each([
+    { path: '/', opened: 'recent' },
+    { path: sessionUrl('live'), opened: 'live' },
+  ])('asks for the conversation of the session it is about to open before anything renders: $path', async ({ path, opened }) => {
+    vi.stubGlobal('window', { location: { pathname: path } });
+    const { boot, deps } = setup();
+    const rendered = vi.fn();
+    const stop = watch(() => sessionsStore().sessions, rendered);
+
+    await boot.load();
+    stop();
+
+    expect(deps.prefetchConversation).toHaveBeenCalledExactlyOnceWith(opened);
+    expect(deps.prefetchConversation.mock.invocationCallOrder[0]).toBeLessThan(rendered.mock.invocationCallOrder[0]!);
+    expect(deps.sessionSelection.selectSession.mock.calls.map(([id]) => id)).toEqual([opened]);
+
+    sessionsStore().setActiveSessionId(undefined);
+    await boot.load();
+    expect(deps.prefetchConversation).toHaveBeenCalledOnce();
+  });
+
+  it('renders the list once the workspace trust is known, so the composer is not blocked behind it', async () => {
+    const trust = deferred<void>();
+    const { boot, deps } = setup();
+    deps.settleWorkspaceTrust.mockReturnValue(trust.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(deps.settleWorkspaceTrust).toHaveBeenCalledOnce());
+    expect(sessionsStore().sessions).toEqual([]);
+
+    trust.resolve();
+    await pending;
+    expect(sessionsStore().activeSessionId).toBe('recent');
+
+    await boot.load();
+    expect(deps.settleWorkspaceTrust).toHaveBeenCalledOnce();
+  });
+
+  it('opens the session without waiting for a slow workspace trust read', async () => {
+    const { boot, deps } = setup();
+    deps.settleWorkspaceTrust.mockReturnValue(new Promise<void>(() => {}));
+    await boot.load();
+    expect(boot.initialized.value).toBe(true);
+    expect(sessionsStore().activeSessionId).toBe('recent');
   });
 
   it('does not replace an unresolved URL target with the most recent session on transient failure', async () => {
@@ -508,6 +557,122 @@ describe('workspace boot cancellation', () => {
     expect(bootLogs.info).toHaveBeenCalledWith('[boot] sessions.workspaces.home ok', { runId: 1, durationMs: expect.any(Number) });
     expect(bootLogs.info).toHaveBeenCalledWith('[boot] sessions.initial ok', { runId: 1, durationMs: expect.any(Number) });
     expect(bootLogs.info).toHaveBeenCalledWith('[boot] session.select ok', { runId: 1, durationMs: expect.any(Number) });
+  });
+
+  it('asks for the session list alongside the server details on the first load only', async () => {
+    const { boot, deps } = setup();
+    const models = deferred<void>();
+    deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
+    models.resolve();
+    await pending;
+
+    await boot.load();
+
+    expect(api.listSessionGroups).toHaveBeenCalledTimes(2);
+    const reloadAuthCheck = vi.mocked(authStore().checkAuth).mock.invocationCallOrder.at(-1)!;
+    expect(api.listSessionGroups.mock.invocationCallOrder.at(-1)).toBeGreaterThan(reloadAuthCheck);
+  });
+
+  it.each([
+    { change: 'starts', listedBusy: [] as string[], busy: true },
+    { change: 'finishes', listedBusy: ['other'], busy: false },
+  ])('shows the current state and title of a session that $change a turn after the list was read', async ({ listedBusy, busy }) => {
+    const models = deferred<void>();
+    api.listSessionGroups.mockResolvedValue(page(['recent', 'other'], listedBusy));
+    api.getSession.mockImplementation(async (id: string) => ({ ...session(id), title: 'renamed', busy, mainTurnActive: busy }));
+    const { boot, deps } = setup();
+    deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
+    await api.listSessionGroups.mock.results[0]!.value;
+    useKimiEvents().createOnEventHandler()({ type: 'sessionWorkChanged', sessionId: 'other', busy, mainTurnActive: busy }, { sessionId: 'other' });
+
+    models.resolve();
+    await pending;
+
+    await vi.waitFor(() => expect(sessionsStore().sessions.find((s) => s.id === 'other')).toMatchObject({ busy, mainTurnActive: busy, title: 'renamed' }));
+    expect(api.getSession.mock.calls.map(([id]) => id)).toEqual(['other']);
+  });
+
+  it('does not re-read a session whose last change came before the list was requested', async () => {
+    connectionStore().noteSessionEvent('recent');
+    api.listSessionGroups.mockResolvedValue(page(['recent']));
+    const { boot } = setup();
+
+    await boot.load();
+
+    expect(sessionsStore().activeSessionId).toBe('recent');
+    expect(api.getSession).not.toHaveBeenCalled();
+  });
+
+  it('opens the first conversation without waiting to re-read a session that changed after the list was read', async () => {
+    const models = deferred<void>();
+    api.listSessionGroups.mockResolvedValue(page(['recent']));
+    api.getSession.mockReturnValue(new Promise<AppSession>(() => {}));
+    const { boot, deps } = setup();
+    deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
+    useKimiEvents().createOnEventHandler()({ type: 'sessionWorkChanged', sessionId: 'recent', busy: true, mainTurnActive: true }, { sessionId: 'recent' });
+
+    models.resolve();
+    await pending;
+
+    expect(sessionsStore().activeSessionId).toBe('recent');
+    expect(api.getSession).toHaveBeenCalledOnce();
+  });
+
+  it('leaves no gap in a workspace when more sessions arrive while the list reloads', async () => {
+    const rows = page(['s1', 's2', 's3', 's4']).groups[0]!.sessions;
+    const firstTwo = { ...page([]), groups: [{ workspaceId: 'ws1', sessions: rows.slice(0, 2), total: 4 }] };
+    api.listSessionGroups.mockResolvedValue(firstTwo);
+    api.listSessions.mockImplementation(async ({ beforeId }: { beforeId?: string }) => {
+      const start = rows.findIndex((s) => s.id === beforeId) + 1;
+      return { items: rows.slice(start, start + 1), hasMore: start + 1 < rows.length, nextPageToken: null };
+    });
+    const { boot } = setup();
+    await boot.load();
+    await sessionListStore().loadMoreSessions('ws1');
+    expect(sessionsStore().sessions.map((s) => s.id)).toEqual(['s1', 's2', 's3']);
+
+    const reloaded = deferred<SessionGroupsPage>();
+    api.listSessionGroups.mockReturnValue(reloaded.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledTimes(2));
+    await sessionListStore().loadMoreSessions('ws1');
+    reloaded.resolve(firstTwo);
+    await pending;
+    while (workspacesStore().sessionsHasMoreByWorkspace['ws1']) await sessionListStore().loadMoreSessions('ws1');
+
+    expect(sessionsStore().sessions.map((s) => s.id).toSorted()).toEqual(['s1', 's2', 's3', 's4']);
+  });
+
+  it('keeps the paging a workspace got from a newer read than the first list', async () => {
+    const models = deferred<void>();
+    workspacesStore().resetSessionGroupPagination();
+    workspacesStore().workspaces = [
+      { id: 'ws1', root: '/workspace', name: 'workspace', sessionCount: 3 },
+      { id: 'ws-late', root: '/late', name: 'late', sessionCount: 9 },
+    ];
+    api.listSessions.mockResolvedValue({
+      items: [{ ...session('late'), workspaceId: 'ws-late', cwd: '/late', lastPrompt: 'prompt' }],
+      hasMore: true,
+      nextPageToken: null,
+    });
+    const { boot, deps } = setup();
+    deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
+    const pending = boot.load();
+    await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
+    await sessionListStore().loadFirstWorkspacePage('ws-late');
+
+    models.resolve();
+    await pending;
+
+    expect(sessionsStore().sessions.map((s) => s.id)).toContain('late');
+    expect(workspacesStore().sessionsHasMoreByWorkspace).toMatchObject({ ws1: false, 'ws-late': true });
+    expect(workspacesStore().sessionsCursorByWorkspace['ws-late']).toBe('late');
   });
 
   it('logs a pending request and its eventual API error details', async () => {

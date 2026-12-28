@@ -151,6 +151,24 @@ export class TextLayout {
 		return Math.max(this.maxWidthBeforeLastHardLine, this.lastHardLineWidth);
 	}
 
+	firstHardLines(count: number): { readonly widest: number; readonly last: number; readonly more: boolean } {
+		const classes = this.classes;
+		let widest = 0;
+		let width = 0;
+		let lines = 0;
+		for (let index = 0; index < this.count; index++) {
+			const info = classes[index]!;
+			if ((info & KIND) !== NEWLINE) {
+				width += info >>> WIDTH_SHIFT;
+				continue;
+			}
+			widest = Math.max(widest, width);
+			if (++lines === count) return { widest, last: width, more: true };
+			width = 0;
+		}
+		return { widest: Math.max(widest, width), last: width, more: false };
+	}
+
 	graphemeStart(index: number): number {
 		return this.starts[index]!;
 	}

@@ -19,8 +19,9 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
@@ -28,7 +29,7 @@ import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme } from '#/tui/theme';
-import { mountFooter } from '#/tui/tui-state';
+import { mountFooter, setEditorSlot } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 import { beginScreenTakeover, endScreenTakeover } from '#/tui/utils/screen-takeover';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
@@ -372,6 +373,11 @@ describe('transcript elements on the DOM host', () => {
   });
 
   it('renders no message in frames that only scroll or only type', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(10_000);
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const { state, vt, screen } = await mount();
     const natives: NativeMessage[] = [];
     const legacy: Text[] = [];
@@ -608,7 +614,7 @@ describe('transcript elements on the DOM host', () => {
       [0, rowOf(vt, 'check files')],
       [WIDTH - 1, rowOf(vt, 'Done.')],
     );
-    expect(copied).toBe(`check files\n\n${prose}\nConclusion line.\n\nDone.`);
+    expect(copied).toBe(`check files\n\n${prose}\nConclusion line.\na.ts\n\nDone.`);
     screen.stop();
   });
 
@@ -1164,6 +1170,116 @@ describe('pointer events in the transcript on the DOM host', () => {
     await pointer(vt, 32, 'M', title);
     await pointer(vt, 0, 'm', title);
     expect(rowOf(vt, '├ Read r0.ts')).toBe(-1);
+    screen.stop();
+  });
+
+  async function lightUp(vt: VirtualTerminal): Promise<string> {
+    vt.sendInput('\u001B]11;rgb:1e1e/1e1e/1e1e\u0007');
+    vt.sendInput('\u001B[?1;2c');
+    for (let frame = 0; frame < 3; frame++) await vt.waitForRender();
+    return backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]);
+  }
+
+  it('shows Show less and the rows of a group unlit when the group expands again after a click on Show less folded it', async () => {
+    currentTheme.setTerminalBackground('#1E1E1E');
+    const { state, vt, screen } = await mount();
+    hostTranscript(state);
+    state.transcriptContainer.setPresentationOptions({ fullscreen: true, toolCallDensity: 'compact', thinking: 'grouped' });
+    state.transcriptContainer.addChild(new Swatches());
+    addUser(state, 'u1', 'read the files');
+    for (const tool of readTools(30)) state.transcriptContainer.addChild(tool);
+    addAssistant(state, 'All read.');
+    screen.renderNow();
+    await vt.flush();
+    const hovered = await lightUp(vt);
+    const title = (): Cell => [CHROME_GUTTER + 4, rowOf(vt, 'Read 30 files')];
+    const idle = backgroundAt(vt, title());
+
+    await click(vt, title()[1], title()[0]);
+    screen.scrollToBottom();
+    await vt.waitForRender();
+    const showLess: Cell = [CHROME_GUTTER + 4, rowOf(vt, 'Show less')];
+    await pointer(vt, 35, 'M', showLess);
+    expect(backgroundAt(vt, showLess)).toBe(hovered);
+    await pointer(vt, 0, 'M', showLess);
+    await pointer(vt, 0, 'm', showLess);
+    expect(rowOf(vt, 'Show less')).toBe(-1);
+
+    await pointer(vt, 35, 'M', [CHROME_GUTTER + 4, rowOf(vt, 'All read.')]);
+    await click(vt, title()[1], title()[0]);
+    await pointer(vt, 35, 'M', [0, title()[1]]);
+    screen.scrollToBottom();
+    await vt.waitForRender();
+    const first = rowOf(vt, '├ Read r');
+    const last = rowOf(vt, 'Show less');
+    expect([first, last].every((row) => row >= 0)).toBe(true);
+    const shown = Array.from({ length: last - first + 1 }, (_, offset) => backgroundAt(vt, [CHROME_GUTTER + 4, first + offset]));
+    expect(shown).toEqual(shown.map(() => idle));
+    screen.stop();
+  });
+
+  it('shows the transcript and the footer unlit after a viewer took the screen while the pointer was on them', async () => {
+    currentTheme.setTerminalBackground('#1E1E1E');
+    const { vt, screen } = await mountGroup();
+    const hovered = await lightUp(vt);
+    const title: Cell = [CHROME_GUTTER + 4, rowOf(vt, 'Read 3 files')];
+    const pathRow = rowOf(vt, '/tmp/kimi-test');
+    const path: Cell = [screenRows(vt)[pathRow]!.indexOf('/tmp/kimi-test') + 2, pathRow];
+    const idle = backgroundAt(vt, title);
+    const looks: string[] = [];
+    for (const lit of [title, path]) {
+      await pointer(vt, 35, 'M', lit);
+      looks.push(backgroundAt(vt, lit));
+      const takeover = beginScreenTakeover(screen, new Text('temporary viewer', 0, 0));
+      await vt.waitForRender();
+      expect(rowOf(vt, 'temporary viewer')).toBe(0);
+      await pointer(vt, 35, 'M', [0, 0]);
+      endScreenTakeover(screen, takeover);
+      await vt.waitForRender();
+      looks.push(backgroundAt(vt, lit));
+    }
+    expect(looks).toEqual([hovered, idle, hovered, idle]);
+    screen.stop();
+  });
+
+  it('shows the footer unlit after an approval took the dock while the pointer was on it', async () => {
+    currentTheme.setTerminalBackground('#1E1E1E');
+    const { state, vt, screen } = await mountGroup();
+    const hovered = await lightUp(vt);
+    const pathRow = rowOf(vt, '/tmp/kimi-test');
+    const path: Cell = [screenRows(vt)[pathRow]!.indexOf('/tmp/kimi-test') + 2, pathRow];
+    const litCells = (): number =>
+      Array.from({ length: WIDTH }, (_, x) => backgroundAt(vt, [x, pathRow])).filter((look) => look === hovered).length;
+    await pointer(vt, 35, 'M', path);
+    const litBefore = litCells();
+
+    const pending = {
+      data: {
+        id: 'call-1',
+        tool_call_id: 'call-1',
+        tool_name: 'Bash',
+        action: 'run',
+        description: '',
+        display: [],
+        choices: [{ label: 'Approve once', response: 'approved' as const }],
+      },
+    };
+    const panel = new ApprovalPanelComponent(pending, () => {}, undefined, undefined, { layout: { maxBodyRows: 6 } });
+    state.livePane.pendingApproval = pending;
+    setEditorSlot(state, panel);
+    state.ui.setFocus(panel);
+    state.ui.requestRender();
+    await vt.waitForRender();
+    expect(rowOf(vt, '/tmp/kimi-test')).toBe(-1);
+    await pointer(vt, 35, 'M', [0, 0]);
+
+    state.livePane.pendingApproval = null;
+    setEditorSlot(state, state.editor);
+    state.ui.setFocus(state.editor);
+    state.ui.requestRender();
+    await vt.waitForRender();
+    expect(rowOf(vt, '/tmp/kimi-test')).toBe(pathRow);
+    expect([litBefore > 0, litCells()]).toEqual([true, 0]);
     screen.stop();
   });
 

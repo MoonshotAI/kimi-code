@@ -73,7 +73,7 @@ const ROUTES: Array<{
     call: (api) => api.createSession({ cwd: '/repo', workspaceId: 'ws-1', worktree: { sourceBranch: 'main', includeLocalChanges: true, useRemote: false } }),
     data: WIRE_SESSION,
     path: '/sessions',
-    body: { metadata: { cwd: '/repo' }, workspace_id: 'ws-1', worktree: { source_branch: 'main', include_local_changes: true, use_remote: false } },
+    body: { metadata: { cwd: '/repo', client_create_id: expect.any(String) }, workspace_id: 'ws-1', worktree: { source_branch: 'main', include_local_changes: true, use_remote: false } },
   },
   { name: 'retry', call: (api) => api.sessionWorktreeAction('sess/1', 'retry'), data: WIRE_SESSION, path: '/sessions/sess%2F1/worktree:retry', body: {} },
   { name: 'cancel', call: (api) => api.sessionWorktreeAction('sess/1', 'cancel'), data: WIRE_SESSION, path: '/sessions/sess%2F1/worktree:cancel', body: {} },
@@ -119,7 +119,9 @@ describe('worktree routes', () => {
     vi.mocked(fetch).mockResolvedValueOnce(envelope(data));
     expect(await call(createApi())).toEqual(result);
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(`http://daemon.test/api/v1${path}`);
-    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify(body) });
+    const sent = vi.mocked(fetch).mock.calls[0]?.[1];
+    expect(sent).toMatchObject({ method: 'POST' });
+    expect(JSON.parse(sent!.body as string)).toEqual(body);
   });
 
   it('reads the pull request status from the envelope details', async () => {

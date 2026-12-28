@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -97,5 +97,34 @@ describe('what the app asks the computer for', () => {
     page.track('action_invoked', { action: 'https://private.example/', source: 'menu' });
     page.track('made_up_event', { secret: 'x' });
     expect(mocks.track.mock.calls).toEqual([['action_invoked', { action: 'openSettings', source: 'menu' }]]);
+  });
+
+  it('writes user-confirmed Save As files and returns saved: false when cancelled', async () => {
+    const targetPath = join(userData, 'exported-report.png');
+    const payload = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]);
+    electron.dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: targetPath });
+
+    const saved = await page.saveFile({
+      defaultName: '../unsafe/report.png',
+      bytes: payload,
+      mimeType: 'image/png',
+    });
+    expect(saved).toEqual({ saved: true, fileName: 'exported-report.png' });
+    expect(electron.dialog.showSaveDialog).toHaveBeenCalledWith(
+      win,
+      expect.objectContaining({ defaultPath: 'report.png' }),
+    );
+    expect(Buffer.from(readFileSync(targetPath)).equals(Buffer.from(payload))).toBe(true);
+
+    electron.dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true });
+    const cancelled = await page.saveFile({
+      defaultName: 'report.png',
+      bytes: payload,
+    });
+    expect(cancelled).toEqual({ saved: false });
+
+    await expect(
+      desktop.invokeAs(stranger, IPC.saveFile, { defaultName: 'x.txt', bytes: payload }),
+    ).rejects.toThrow('unknown sender');
   });
 });

@@ -1033,6 +1033,95 @@ describe('conversation events in the client', () => {
     expect(h.hooks.useSessionActivity().working.value).toBe(false);
   });
 
+  describe('a steered message whose prompt script runs', () => {
+    const steer = (state?: 'checking' | 'refused') => ({ ...queuedInput('q1', 'steer'), ...(state === undefined ? {} : { steer: state }) });
+    const lined = (h: Awaited<ReturnType<typeof boot>>) => h.hooks.useQueuedPrompts().queued.value.map(({ id }) => id);
+    const checking = async () => {
+      const h = await boot();
+      h.connected(true);
+      h.startTurn('s1', 0, 'first', 'first');
+      h.queue('s1', [steer('checking')]);
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+      return h;
+    };
+    const page = (h: Awaited<ReturnType<typeof boot>>, outcome?: ConversationOutcome) =>
+      h.frame('s1', { type: 'turns', turns: [h.header(0, outcome, 't0', { items: [opener('first', 'first')] })], has_more: false });
+
+    it('stays on screen of a page that did not send it, once, from the moment it is let in until the transcript has it', async () => {
+      const h = await checking();
+      h.queue('s1', []);
+      h.agentStatus('s1', 'running');
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+
+      h.frame('s1', { type: 'item.ended', turn_id: 't0', item: { ...opener('q1', 'steer'), placement: 'steer' } });
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+      h.endTurn('s1', 0);
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+    });
+
+    it('stays on screen of a page that did not send it when the turn ends before the message starts the next one', async () => {
+      const h = await checking();
+      h.queue('s1', []);
+      h.endTurn('s1', 0, 'cancelled');
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+
+      h.startTurn('s1', 1, 'q1', 'steer');
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+    });
+
+    it('leaves a page that did not send it when somebody takes it back', async () => {
+      const h = await checking();
+      h.queue('s1', [], ['q1']);
+      expect(userTexts(h)).toEqual(['first']);
+    });
+
+    const steps = {
+      state: (h: Awaited<ReturnType<typeof boot>>) => h.agentStatus('s1', 'idle'),
+      queue: (h: Awaited<ReturnType<typeof boot>>) => h.queue('s1', []),
+      page: (h: Awaited<ReturnType<typeof boot>>) => page(h, 'cancelled'),
+    };
+    it.each([
+      ['state', 'queue', 'page'],
+      ['state', 'page', 'queue'],
+      ['page', 'state', 'queue'],
+    ] as const)('leaves the screen after a reconnect when the server no longer knows it (%s, %s, %s)', async (...order) => {
+      const h = await checking();
+      reconnect(h);
+      for (const step of order) steps[step](h);
+
+      expect(userTexts(h)).toEqual(['first']);
+      expect(lined(h)).toEqual([]);
+    });
+
+    it('stays on screen after a reconnect while the turn that takes it still runs', async () => {
+      const h = await checking();
+      reconnect(h);
+      h.agentStatus('s1', 'running');
+      h.queue('s1', []);
+      page(h);
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+
+      h.endTurn('s1', 0);
+      h.startTurn('s1', 1, 'q1', 'steer');
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+    });
+
+    it('is shown once after a reconnect while the script still runs, and in the queue when the server only has it waiting', async () => {
+      const h = await checking();
+      reconnect(h);
+      h.agentStatus('s1', 'running');
+      h.queue('s1', [steer('checking')]);
+      page(h);
+      expect(userTexts(h)).toEqual(['first', 'steer']);
+      expect(lined(h)).toEqual([]);
+
+      reconnect(h);
+      h.queue('s1', [steer()]);
+      expect(userTexts(h)).toEqual(['first']);
+      expect(lined(h)).toEqual(['q1']);
+    });
+  });
+
   it('drops a queued message the agent took up without a pause and went idle without recording', async () => {
     const h = await boot();
     h.startTurn('s1', 0, 'first', 'first');
@@ -1691,6 +1780,52 @@ describe('model availability notices', () => {
     });
     await h.hooks.useModelSwitching().selectModel('stub');
     expect(h.stores.sessionRuntimeStore().unavailableModelBySession['s1']).toBe('old-model');
+  });
+
+  it('only prompts for the active session and prompts for another session when it becomes active', async () => {
+    const h = await boot({ sessionIds: ['s1', 's2'] });
+    const { useConfirmDialog } = await import('../../../src/renderer/client/composables/useConfirmDialog');
+    const { registerModelPickerOpener } = await import('../../../src/renderer/client/contracts');
+    const open = vi.fn(async () => {});
+    registerModelPickerOpener(open);
+    const { current, runAction } = useConfirmDialog();
+
+    await h.hooks.useSessionSelection().selectSession('s2');
+    await vi.waitFor(() => expect(h.stores.sessionShellStore().sessionLoading).toBe(false));
+    await h.hooks.useSessionSelection().selectSession('s1');
+    await vi.waitFor(() => expect(h.stores.sessionShellStore().sessionLoading).toBe(false));
+
+    h.frame('s2', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model-s2' });
+
+    expect(current.value).toBeNull();
+    expect(h.stores.sessionRuntimeStore().unavailableModelBySession).toEqual({ s2: 'old-model-s2' });
+
+    await h.hooks.useSessionSelection().selectSession('s2');
+
+    await vi.waitFor(() => expect(current.value).toMatchObject({ title: 'warnings.modelUnavailable.title' }));
+    await runAction();
+    expect(open).toHaveBeenCalledWith('s2');
+  });
+
+  it('does not repeat the prompt for the same unavailable model until it recovers', async () => {
+    const h = await boot();
+    const { useConfirmDialog } = await import('../../../src/renderer/client/composables/useConfirmDialog');
+    const { current, settle } = useConfirmDialog();
+
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    const firstSeq = current.value?.seq;
+    expect(firstSeq).toBeDefined();
+
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    expect(current.value?.seq).toBe(firstSeq);
+
+    settle(false);
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    expect(current.value).toBeNull();
+
+    h.agentStatus('s1', 'idle', { model: 'stub' });
+    h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
+    expect(current.value?.title).toBe('warnings.modelUnavailable.title');
   });
 
   it('clears unavailable state after a successful write or a valid agent state', async () => {

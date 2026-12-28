@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton } from '../../ui';
-import { PluginQuickActionsMenu } from '../../features';
+import { Icon, IconButton, RefreshIconButton } from '../../ui';
+import { PluginQuickActionsMenu, PluginSandboxStatusGate } from '../../features';
 import { usePlugins } from '../../client/composables';
 import {
   reloadPluginSandbox,
+  reportPluginSandboxCrash,
   requestPluginPermissionApproval,
   useUiPlugins,
   type UiPluginPageEntry,
@@ -18,13 +19,14 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { state: shelfState, setEnabled, busyKey } = usePlugins();
+const uiPlugins = useUiPlugins();
 const {
   pages,
   activePluginPageKey,
   pluginCrashErrors,
   pendingRuntimePermissionRequest,
   dismissPluginCrashError,
-} = useUiPlugins();
+} = uiPlugins;
 
 const hostSlotEl = ref<HTMLElement | null>(null);
 const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
@@ -32,6 +34,48 @@ const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 const activePage = computed<UiPluginPageEntry | null>(
   () => pages.value.find((entry) => entry.key === activePluginPageKey.value) ?? null,
 );
+
+function bindPageIframe(pageKey: string, el: unknown): void {
+  const nextWin = el instanceof HTMLIFrameElement ? el.contentWindow : null;
+  uiPlugins.registerPageIframeWindow?.(pageKey, nextWin);
+}
+
+function onPageFrameLoad(page: UiPluginPageEntry, event: Event): void {
+  const iframe = event.currentTarget instanceof HTMLIFrameElement ? event.currentTarget : null;
+  bindPageIframe(page.key, iframe);
+}
+
+watch(
+  () =>
+    [
+      activePage.value?.key ?? null,
+      activePage.value?.needsPermissionApproval === true,
+      activePage.value?.usesHostFrame === true,
+      activePage.value?.frameSrc === undefined,
+    ] as const,
+  ([key, needsApproval, usesHostFrame], prev) => {
+    const prevKey = prev?.[0] ?? null;
+    if (prevKey !== null && prevKey !== key) {
+      bindPageIframe(prevKey, null);
+      uiPlugins.teardownPageFrame?.(prevKey);
+    }
+    if (key !== null && !needsApproval && usesHostFrame) {
+      uiPlugins.ensurePageFrame?.(key);
+    } else if (key !== null && needsApproval) {
+      bindPageIframe(key, null);
+      uiPlugins.teardownPageFrame?.(key);
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  const currentKey = activePage.value?.key;
+  if (currentKey) {
+    bindPageIframe(currentKey, null);
+    uiPlugins.teardownPageFrame?.(currentKey);
+  }
+});
 
 const activePluginSummary = computed(() => {
   const pid = activePage.value?.pluginId;
@@ -131,17 +175,15 @@ defineExpose({ hostSlotEl, activePage });
         <h2 class="ppv-title">{{ activePage?.title }}</h2>
       </div>
       <div class="ppv-actions">
-        <IconButton
+        <RefreshIconButton
           v-if="canReloadPlugin && !activePage?.needsPermissionApproval"
           size="sm"
           :label="t('settings.plugins.reloadPlugin')"
           :tooltip="t('settings.plugins.reloadPlugin')"
-          :disabled="reloadBusy"
+          :loading="reloadBusy"
           data-testid="plugin-page-reload-btn"
           @click="onReload"
-        >
-          <Icon name="refresh" size="sm" />
-        </IconButton>
+        />
         <IconButton
           v-if="activePage"
           size="sm"
@@ -165,57 +207,28 @@ defineExpose({ hostSlotEl, activePage });
       </div>
     </header>
     <PluginQuickActionsMenu ref="pluginQuickMenuRef" :plugin-id="activePage?.pluginId" />
-    <div v-if="crashMessage" class="ppv-crash-bar" role="alert" data-testid="plugin-page-crash-bar">
-      <Icon name="alert-triangle" size="sm" class="ppv-crash-icon" />
-      <span class="ppv-crash-text">
-        {{ t('settings.plugins.sandboxCrashBanner', { message: crashMessage }) }}
-      </span>
-      <div class="ppv-crash-actions">
-        <Button size="xs" variant="secondary" :loading="reloadBusy" @click="onReload">
-          {{ t('settings.plugins.reloadPlugin') }}
-        </Button>
-        <Button size="xs" variant="secondary" @click="onDisable">
-          {{ t('settings.plugins.disablePlugin') }}
-        </Button>
-        <IconButton
-          size="sm"
-          :label="t('common.close')"
-          :tooltip="t('common.close')"
-          data-testid="plugin-crash-dismiss-btn"
-          @click="onDismissCrash"
-        >
-          <Icon name="close" size="sm" />
-        </IconButton>
-      </div>
-    </div>
+    <PluginSandboxStatusGate
+      v-if="crashMessage"
+      mode="crash"
+      :crash-message="crashMessage"
+      :reload-busy="reloadBusy"
+      show-disable
+      test-id-prefix="plugin-page"
+      dismiss-test-id="plugin-crash-dismiss-btn"
+      @reload="onReload"
+      @disable="onDisable"
+      @dismiss-crash="onDismissCrash"
+    />
     <div class="ppv-body">
-      <div
+      <PluginSandboxStatusGate
         v-if="activePage?.needsPermissionApproval"
-        class="ppv-perm-gate"
-        :class="{ 'is-dialog-open': isPermissionDialogOpenForActive }"
-        data-testid="plugin-page-permission-gate"
-      >
-        <div class="ppv-perm-card">
-          <Icon name="shield-question" size="lg" class="ppv-perm-icon" />
-          <h3 class="ppv-perm-title">{{ t('settings.plugins.permissionGateTitle') }}</h3>
-          <p class="ppv-perm-desc">
-            {{
-              t('settings.plugins.permissionGateDesc', {
-                name: activePluginSummary?.displayName || activePage.title,
-              })
-            }}
-          </p>
-          <Button
-            size="sm"
-            variant="primary"
-            :loading="approvalPending"
-            data-testid="plugin-page-permission-gate-btn"
-            @click="onApprovePermissions"
-          >
-            {{ t('settings.plugins.permissionGateAction') }}
-          </Button>
-        </div>
-      </div>
+        mode="permission"
+        :plugin-name="activePluginSummary?.displayName || activePage.title"
+        :approval-pending="approvalPending"
+        :dialog-open="isPermissionDialogOpenForActive"
+        test-id-prefix="plugin-page"
+        @approve="onApprovePermissions"
+      />
       <iframe
         v-else-if="activePage && activePage.resolvedUrl !== undefined"
         :key="`${activePage.key}:${activePage.bootNonce}`"
@@ -225,8 +238,25 @@ defineExpose({ hostSlotEl, activePage });
         :allow="activePage.iframeAllow || undefined"
         :title="activePage.title"
       />
+      <iframe
+        v-else-if="activePage && activePage.frameSrc !== undefined"
+        :key="activePage.frameBootKey ?? `${activePage.key}:${activePage.bootNonce}`"
+        :ref="(el) => bindPageIframe(activePage!.key, el)"
+        class="ppv-frame"
+        :src="activePage.frameSrc"
+        :sandbox="activePage.iframeSandbox"
+        :allow="activePage.iframeAllow || undefined"
+        :title="activePage.title"
+        :data-plugin-page-frame="activePage.key"
+        @load="onPageFrameLoad(activePage, $event)"
+        @error="reportPluginSandboxCrash(activePage.pluginId, 'Failed to load extension page sandbox frame')"
+      />
       <div
-        v-show="activePage?.needsPermissionApproval !== true && activePage?.usesHostFrame === true"
+        v-show="
+          activePage?.needsPermissionApproval !== true &&
+          activePage?.usesHostFrame === true &&
+          activePage?.frameSrc === undefined
+        "
         ref="hostSlotEl"
         class="ppv-host-slot"
       />
@@ -236,7 +266,7 @@ defineExpose({ hostSlotEl, activePage });
 
 <style scoped>
 .plugin-page-view {
-  grid-column: 3 / -1;
+  grid-column: 3;
   grid-row: 1 / -1;
   display: flex;
   flex-direction: column;
@@ -286,35 +316,10 @@ defineExpose({ hostSlotEl, activePage });
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ppv-crash-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: var(--p-hairline) solid var(--color-danger-bd, var(--color-warning-bd));
-  background: var(--color-danger-soft, var(--color-warning-soft));
-  font-size: var(--text-xs);
-}
-.ppv-crash-icon {
-  flex: none;
-  color: var(--color-danger);
-}
-.ppv-crash-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ppv-crash-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  flex: none;
-}
 .ppv-body {
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -326,42 +331,5 @@ defineExpose({ hostSlotEl, activePage });
   border: none;
   display: block;
   box-sizing: border-box;
-}
-.ppv-perm-gate {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-6);
-  box-sizing: border-box;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.ppv-perm-gate.is-dialog-open {
-  opacity: 0;
-  pointer-events: none;
-}
-.ppv-perm-card {
-  max-width: 340px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: var(--space-2-5);
-}
-.ppv-perm-icon {
-  color: var(--color-text-muted);
-}
-.ppv-perm-title {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-}
-.ppv-perm-desc {
-  margin: 0;
-  font-size: var(--text-sm);
-  line-height: var(--leading-relaxed);
-  color: var(--color-text-muted);
 }
 </style>

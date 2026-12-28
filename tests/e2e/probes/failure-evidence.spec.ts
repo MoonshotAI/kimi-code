@@ -189,3 +189,21 @@ test('the reporter shows the same safe diagnosis locally, in Markdown and in the
     expect(output).not.toContain(secret);
   }
 });
+
+test('the source of a Web page failure is independent of an exit problem or its message', () => {
+  const record = sample();
+  const steps = [...record.steps.slice(0, 3), step(4, 'restart', error)];
+  const restarting = { ...record, steps };
+  const page = failureEvidence({ ...restarting, checks: ['web-page'] })!;
+  expect(page.signals).toEqual(['Web 页面检查失败，服务退出码 0']);
+  const closing = {
+    ...record,
+    steps: [...steps.slice(0, 3), step(4, 'closing', error)],
+    closing: { ran: true, problems: ['The picture went wrong (flash)', secret] },
+  };
+  expect(failureEvidence(closing)?.signals).toEqual([]);
+  const both = failureEvidence({ ...closing, checks: ['web-page', 'process'] })!;
+  expect(both.phase).toBe('closing');
+  expect(both.signals).toEqual(['Web 页面检查失败，服务退出码 0', '进程退出检查']);
+  expect(evidenceText(both)).not.toContain(secret);
+});

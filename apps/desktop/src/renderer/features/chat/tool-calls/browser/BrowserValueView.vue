@@ -2,43 +2,13 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Kbd } from '../../../../ui';
-import type { BrowserValue } from '../browserToolView';
+import { formatBrowserPlainValue, type BrowserValue } from '../browserToolView';
 import BrowserUrl from './BrowserUrl.vue';
 
 const props = defineProps<{ value: BrowserValue | null }>();
 const { t } = useI18n();
 
-function pad(part: number): string {
-  return String(part).padStart(2, '0');
-}
-
-function absoluteTime(ms: number): string {
-  const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) return String(ms);
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
-function byteSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const scaled = bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  return `${scaled} · ${bytes} B`;
-}
-
-const plain = computed(() => {
-  const value = props.value;
-  if (value === null) return t('tools.browser.detail.empty');
-  switch (value.type) {
-    case 'number': return String(value.value);
-    case 'bool': return t(value.value ? 'tools.browser.detail.yes' : 'tools.browser.detail.no');
-    case 'duration': return `${value.ms} ms`;
-    case 'time': return absoluteTime(value.ms);
-    case 'bytes': return byteSize(value.value);
-    case 'point': return `(${value.x}, ${value.y})`;
-    case 'size': return `${value.width} × ${value.height}`;
-    case 'region': return `(${value.x}, ${value.y}) · ${value.width} × ${value.height}`;
-    default: return '';
-  }
-});
+const plain = computed(() => formatBrowserPlainValue(props.value, t));
 </script>
 
 <template>

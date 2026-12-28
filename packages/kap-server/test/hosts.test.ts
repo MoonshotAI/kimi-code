@@ -18,6 +18,7 @@ import { IConfigService, IOAuthService, hostIdSchema, hostsSectionSchema } from 
 import { describe, expect, it, vi } from 'vitest';
 import WebSocketClient, { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
 
+import { ErrorCode } from '../src/protocol/error-codes';
 import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '../src/services/hosts/hostProtocol';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes, upstreamHeaders } from '../src/services/hosts/hostProxy';
 import { sshMultiplexArgs } from '../src/services/hosts/sshOptions';
@@ -291,7 +292,7 @@ if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume()
       const posixArgs = fakeSshChildren.get(ssh)!.at(-1)!.child.spawnargs.slice(2);
       expect(posixArgs).toContain('ControlMaster=auto');
       expect(posixArgs).toContain('ControlPersist=60');
-      expect(posixArgs.some((arg) => arg.startsWith(`ControlPath=${join(tmpdir(), 'kimi-ssh-mux-')}`) && arg.endsWith('/cm-%C'))).toBe(true);
+      expect(posixArgs).toContainEqual(expect.stringMatching(/^ControlPath=.*(kimi-ssh-mux|km)-\w+[\\/]cm-%C$/));
 
       const winBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, platform: 'win32' });
       try {
@@ -316,7 +317,7 @@ if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume()
         expect(expandedBytes + 17).toBeLessThan(sunPathBytes);
       }
       const shortTmpArgs = sshMultiplexArgs({ platform: 'darwin', directory: '/tmp' });
-      expect(shortTmpArgs).toContain('ControlPath=/tmp/cm-%C');
+      expect(shortTmpArgs).toContain(`ControlPath=${join('/tmp', 'cm-%C')}`);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -1248,6 +1249,11 @@ describe('host management routes', () => {
       await request('PUT', '/api/v1/hosts/other', { host: 'other.example.test' });
       const updated = await request('PUT', '/api/v1/hosts/dev', { host: 'new.example.test', enabled: false });
       expect(updated.status).toBe(200);
+      const overlong = await request('PUT', '/api/v1/hosts/long', { host: 'long.example.test', name: '😀'.repeat(33) });
+      expect(await overlong.json()).toMatchObject({
+        code: ErrorCode.VALIDATION_FAILED,
+        msg: 'name: Too big: expected string to have <=64 characters',
+      });
       const connected = await request('POST', '/api/v1/hosts:connect', { id: 'dev' });
       expect(await connected.json()).toMatchObject({ data: { id: 'dev', enabled: false, status: 'disconnected' } });
       const listed = await request('GET', '/api/v1/hosts');

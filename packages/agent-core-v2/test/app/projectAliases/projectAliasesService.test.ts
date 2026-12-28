@@ -1,3 +1,4 @@
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -37,6 +38,8 @@ import { join } from 'node:path';
 import { stubHostEnvironment } from '../../stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubConfigService } from '../config/stubs';
+
+useFileWatching();
 const scopedTestServices: ScopedTestServices = {
   app: (add) => {
     add(IProjectPersistence, FileProjectPersistence, ScopeActivation.OnDemand, 'workspace');

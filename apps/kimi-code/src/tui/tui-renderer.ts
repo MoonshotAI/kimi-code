@@ -21,9 +21,11 @@ import {
 } from '@moonshot-ai/pi-tui';
 import { TextControl } from '@moonshot-ai/pi-tui/dom';
 
+import { t } from '#/tui/i18n';
 import { clipboard } from '#/utils/clipboard/clipboard-native';
 import { openUrl } from '#/utils/open-url';
 
+import { JUMP_TO_BOTTOM_LABEL } from './components/messages/jump-to-bottom';
 import { CLICK_GUARD_MS } from './constant/terminal';
 import { currentTheme } from './theme';
 import { copySelection, copySelectionWithToast } from './utils/copy-selection';
@@ -99,14 +101,24 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
           })
           .catch(() => {});
       },
-      scrollToEndIndicator: () => currentTheme.fg('primary', ' ↓ Jump to bottom '),
       copySelection: (text) =>
         screen instanceof TuiDomScreen ? copySelectionWithToast(screen, text) : copySelection(text),
+      labels: () => ({
+        searchPlaceholder: t({ en: 'Find in transcript', zh: '搜索对话内容' }),
+        searchNoMatches: t({ en: 'No matches', zh: '没有匹配项' }),
+        searchPrevious: t({ en: 'Previous', zh: '上一个' }),
+        searchNext: t({ en: 'Next', zh: '下一个' }),
+        copied: t({ en: 'Copied!', zh: '已复制' }),
+        copyFailed: t({ en: 'Copy failed', zh: '复制失败' }),
+      }),
     };
     const screen =
       options.tuiDom === true
         ? new TuiDomScreen(options.terminal, { ...fullscreenOptions, colorMode: CHALK_COLOR_MODES[chalk.level] })
-        : new TuiAltScreen(options.terminal, undefined, undefined, fullscreenOptions);
+        : new TuiAltScreen(options.terminal, undefined, undefined, {
+            ...fullscreenOptions,
+            scrollToEndIndicator: () => currentTheme.fg('primary', t(JUMP_TO_BOTTOM_LABEL)),
+          });
     return screen;
   }
   return new TuiMainScreen(options.terminal);

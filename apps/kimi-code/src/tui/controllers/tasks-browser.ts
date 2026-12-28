@@ -11,9 +11,11 @@ import {
   TasksBrowserApp,
   type TasksFilter,
 } from '../components/dialogs/tasks-browser';
+import { t } from '#/tui/i18n';
 import type { Theme } from '#/tui/theme';
 import type { PromptInput } from '../components/editor/prompt-input';
 import type { AppState } from '../types';
+import { USER_STOP_REASON } from '../utils/background-task-status';
 import {
   beginScreenTakeover,
   endScreenTakeover,
@@ -75,7 +77,7 @@ export class TasksBrowserController {
 
     const session = this.host.session;
     if (session === undefined) {
-      this.host.showError('No active session.');
+      this.host.showError(t({ en: 'No active session.', zh: '还没有会话。' }));
       return;
     }
 
@@ -84,7 +86,10 @@ export class TasksBrowserController {
       tasks = await session.listBackgroundTasks({ activeOnly: false });
     } catch (error) {
       this.host.showError(
-        `Failed to load tasks: ${error instanceof Error ? error.message : String(error)}`,
+        t({
+          en: `Failed to load tasks: ${error instanceof Error ? error.message : String(error)}`,
+          zh: `加载任务失败：${error instanceof Error ? error.message : String(error)}`,
+        }),
       );
       return;
     }
@@ -234,7 +239,7 @@ export class TasksBrowserController {
   ): string | undefined {
     const candidates = tasks.filter((task) => isVisibleTask(task, filter));
     if (candidates.length === 0) return undefined;
-    return candidates.find((t) => t.status === 'running')?.taskId ?? candidates[0]!.taskId;
+    return candidates.find((task) => task.status === 'running')?.taskId ?? candidates[0]!.taskId;
   }
 
   private async refresh(opts: { silent?: boolean } = {}): Promise<void> {
@@ -252,7 +257,10 @@ export class TasksBrowserController {
     } catch (error) {
       if (!opts.silent) {
         this.flash(
-          `Refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+          t({
+            en: `Refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+            zh: `刷新失败：${error instanceof Error ? error.message : String(error)}`,
+          }),
         );
       }
       return;
@@ -328,7 +336,12 @@ export class TasksBrowserController {
       },
       onStopIgnored: (taskId, reason) => {
         if (reason === 'terminal') {
-          this.flash(`${taskId} is already terminal — nothing to stop.`);
+          this.flash(
+            t({
+              en: `${taskId} is already terminal — nothing to stop.`,
+              zh: `${taskId} 已经结束，无需停止。`,
+            }),
+          );
         }
       },
     };
@@ -353,7 +366,7 @@ export class TasksBrowserController {
   }
 
   private handleRefresh(): void {
-    this.flash('Refreshing…', 600);
+    this.flash(t({ en: 'Refreshing…', zh: '正在刷新…' }), 600);
     void this.refresh();
   }
 
@@ -363,17 +376,17 @@ export class TasksBrowserController {
 
     const session = this.host.session;
     if (session === undefined) {
-      this.flash('No active session.');
+      this.flash(t({ en: 'No active session.', zh: '还没有会话。' }));
       return;
     }
 
-    this.flash(`Stopping ${taskId}…`, 1500);
+    this.flash(t({ en: `Stopping ${taskId}…`, zh: `正在停止 ${taskId}…` }), 1500);
     try {
-      await session.stopBackgroundTask(taskId, { reason: 'User initiated stop' });
+      await session.stopBackgroundTask(taskId, { reason: USER_STOP_REASON });
       await this.refresh({ silent: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.flash(`Stop failed: ${message}`);
+      this.flash(t({ en: `Stop failed: ${message}`, zh: `停止失败：${message}` }));
     }
   }
 
@@ -394,7 +407,7 @@ export class TasksBrowserController {
 
     const session = this.host.session;
     if (session === undefined) {
-      this.flash('No active session.');
+      this.flash(t({ en: 'No active session.', zh: '还没有会话。' }));
       return;
     }
 
@@ -403,7 +416,7 @@ export class TasksBrowserController {
       output = await session.getBackgroundTaskOutput(taskId);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.flash(`Cannot open output: ${message}`);
+      this.flash(t({ en: `Cannot open output: ${message}`, zh: `无法打开输出：${message}` }));
       return;
     }
     const current = state.tasksBrowser;

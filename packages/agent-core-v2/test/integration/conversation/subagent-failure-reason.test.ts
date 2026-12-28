@@ -109,13 +109,19 @@ test('a rate-limited swarm member is queued again and finishes', async ({ agent,
 
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Review both files.' }] });
   const ended = agent.untilTurnEnd();
+  let finished = false;
+  void ended.then(() => { finished = true; }, () => { finished = true; });
   await suspended;
-  const otherFinished = agent.once('subagent.completed');
+  for (let i = 0; i < 200 && model.requests('subagent').length < 2; i++) {
+    await vi.advanceTimersByTimeAsync(100);
+  }
   model.hold('second member').release();
-  await otherFinished;
-  await vi.advanceTimersByTimeAsync(10_000);
+  for (let i = 0; i < 200 && !finished; i++) {
+    await vi.advanceTimersByTimeAsync(100);
+  }
   vi.useRealTimers();
   await ended;
+  expect(finished).toBe(true);
 
   const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
   expect(result).toContain('<summary>completed: 2</summary>');

@@ -4,11 +4,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import chatPane from '../../../src/renderer/features/chat/ChatPane.vue?raw';
 import disclosure from '../../../src/renderer/features/chat/tool-calls/ToolDisclosure.vue?raw';
 import composer from '../../../src/renderer/features/composer/Composer.vue?raw';
+import composerToolbar from '../../../src/renderer/features/composer/ComposerToolbar.vue?raw';
 
 const styles = document.createElement('style');
 
 beforeAll(() => {
-  styles.textContent = [chatPane, disclosure, composer]
+  styles.textContent = [chatPane, disclosure, composer, composerToolbar]
     .flatMap(source => Array.from(source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), match => match[1]))
     .join('\n');
   document.head.append(styles);
