@@ -1,16 +1,17 @@
 import {
+  type ClientConfigRequestResult,
   KIMI_CODE_PROVIDER_NAME,
   OAuthUnauthorizedError,
+  requestClientConfigs,
+  resolveClientConfigsBaseUrl,
   resolveKimiCodeRuntimeAuth,
   workspaceKindOf,
 } from '@moonshot-ai/kimi-code-account';
 import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
-import { z } from 'zod';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { abortable } from '#/_base/utils/abort';
-import { allowMissing } from '#/_base/utils/allowMissing';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { kimiRegionEnv } from '#/features/serviceRegion/service';
@@ -66,6 +67,24 @@ export class KimiCodeClientConfigService implements IKimiCodeClientConfigService
     this.deps = { bootstrap, config, oauth, toolkit, providers, telemetry, log };
   }
 
+  async fetch(names: readonly string[]): Promise<ClientConfigRequestResult> {
+    const { bootstrap, oauth } = this.deps;
+    const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+    const auth = resolveManagedKimiCodeAuth(this.deps);
+    const baseUrl = auth?.baseUrl ?? resolveClientConfigsBaseUrl(
+      KIMI_REGION_PROFILES[oauth.getRegion()].baseUrl,
+      kimiRegionEnv(bootstrap)['KIMI_CODE_BASE_URL'],
+    );
+    const provider = auth && oauth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);
+    const token = provider && await abortable(provider.getAccessToken(), signal).catch(() => undefined);
+    return requestClientConfigs(baseUrl, names, {
+      accessToken: token?.trim() ? token : undefined,
+      headers: bootstrap.args.requestHeaders,
+      signal,
+      timeoutMs: FETCH_TIMEOUT_MS,
+    });
+  }
+
   track<T>(options: KimiCodeClientConfigOptions<T>): KimiCodeClientConfig<T> {
     if (!ENABLED_HOST_PLATFORMS.has(this.deps.bootstrap.clientIdentity.platform)) {
       return { get: async () => undefined, dispose: () => {} };
@@ -105,7 +124,7 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
   async get(): Promise<T | undefined> {
     await this.startup;
     if (this.disposed || this.options.enabled?.() === false) return undefined;
-    const currentIdentityKey = resolveManagedAuth(this.deps)?.identityKey;
+    const currentIdentityKey = resolveManagedKimiCodeAuth(this.deps)?.identityKey;
     if (
       (this.committed !== undefined && this.committed.identityKey !== currentIdentityKey) ||
       (this.inFlight?.identityKey !== undefined &&
@@ -146,7 +165,7 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
     const { bootstrap, config, oauth, providers, telemetry } = this.deps;
     await Promise.all([config.ready, providers.ready]);
     if (generation !== this.generation || this.options.enabled?.() === false) return;
-    const auth = resolveManagedAuth(this.deps);
+    const auth = resolveManagedKimiCodeAuth(this.deps);
     if (auth === undefined) return;
     entry.identityKey = auth.identityKey;
     const tokenProvider = oauth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);
@@ -183,7 +202,7 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
     }
     if (
       this.options.enabled?.() === false ||
-      resolveManagedAuth(this.deps)?.identityKey !== auth.identityKey
+      resolveManagedKimiCodeAuth(this.deps)?.identityKey !== auth.identityKey
     ) {
       return;
     }
@@ -205,7 +224,7 @@ class TrackedClientConfig<T> extends Disposable implements KimiCodeClientConfig<
   }
 }
 
-function resolveManagedAuth({
+function resolveManagedKimiCodeAuth({
   bootstrap,
   oauth,
   providers,
@@ -255,41 +274,14 @@ async function fetchClientConfig<T>(
     readonly signal: AbortSignal;
   },
 ): Promise<FetchOutcome<T>> {
-  let response: Response;
-  try {
-    response = await fetch(`${request.baseUrl.replace(/\/+$/, '')}/client_configs`, {
-      method: 'POST',
-      headers: {
-        ...request.headers,
-        accept: 'application/json',
-        'content-type': 'application/json',
-        authorization: `Bearer ${request.accessToken}`,
-      },
-      body: JSON.stringify({ name: options.name }),
-      signal: request.signal,
-    });
-  } catch (error) {
-    return transportFailure(error, request.signal);
-  }
-  if (!response.ok) return { kind: 'http_error' };
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch (error) {
-    if (error instanceof SyntaxError) return { kind: 'invalid_schema' };
-    return transportFailure(error, request.signal);
-  }
-  const parsed = z
-    .object({ name: z.literal(options.name), config: allowMissing(options.schema) })
-    .safeParse(body);
-  return parsed.success
-    ? { kind: 'success', config: parsed.data.config }
-    : { kind: 'invalid_schema' };
-}
-
-function transportFailure(error: unknown, signal: AbortSignal): FetchOutcome<never> {
-  const isTimeout =
-    (error instanceof Error && error.name === 'TimeoutError') ||
-    (signal.aborted && signal.reason instanceof Error && signal.reason.name === 'TimeoutError');
-  return { kind: isTimeout ? 'timeout' : 'network_error' };
+  const result = await requestClientConfigs(request.baseUrl, [options.name], {
+    accessToken: request.accessToken,
+    headers: request.headers,
+    signal: request.signal,
+    timeoutMs: FETCH_TIMEOUT_MS,
+  });
+  if (!result.ok) return { kind: result.kind };
+  if (!Object.hasOwn(result.configs, options.name)) return { kind: 'invalid_schema' };
+  const parsed = options.schema.safeParse(result.configs[options.name]);
+  return parsed.success ? { kind: 'success', config: parsed.data } : { kind: 'invalid_schema' };
 }
