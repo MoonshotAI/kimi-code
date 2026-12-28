@@ -130,3 +130,21 @@ it('clears attachments from the submitted draft before switching the editor to t
   await settle();
   expect(page.composer.isEmpty()).toBe(true);
 });
+
+it('does not let an unfinished draft handoff in another workspace unlock a direct session start', async () => {
+  const tab = await openComposer();
+  const other = beginFirstPrompt('another-project', 1, { text: 'a question' })!;
+  const store = promptStore();
+  try {
+    expect(store.tryBeginStartingFirstPrompt(WORKSPACE)).toBe(true);
+    await settle();
+    expect(field().getAttribute('contenteditable')).toBe('false');
+    await pressKey('Enter');
+    expect(tab.on.submit).not.toHaveBeenCalled();
+  } finally {
+    store.endStartingFirstPrompt(WORKSPACE);
+    settleFirstPrompt(other, 'accepted');
+  }
+  await settle();
+  expect(field().getAttribute('contenteditable')).toBe('true');
+});

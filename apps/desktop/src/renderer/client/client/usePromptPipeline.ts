@@ -485,7 +485,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     prompt: PromptEnvelope,
     first?: FirstPrompt,
   ): Promise<{ sessionId: string | null; promptRejected: boolean; promptStopped?: boolean; concurrent?: boolean; unconfirmed?: boolean }> {
-    if (!promptStore().tryBeginStartingFirstPrompt(workspaceId)) {
+    if (!promptStore().tryBeginStartingFirstPrompt(workspaceId, first ? 'composer' : 'direct')) {
       return { sessionId: null, promptRejected: false, concurrent: true };
     }
     let createdId: string | null = null;
