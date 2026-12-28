@@ -272,7 +272,7 @@ function onNameKeydown(e: KeyboardEvent): void {
     @close="emit('cancel')"
   >
     <div class="we">
-      <FormField v-if="showSourceField" :label="t('workspace.dialog.sourceLabel')">
+      <FormField v-if="showSourceField" :reserve-message="false" :label="t('workspace.dialog.sourceLabel')">
         <Select
           v-model="sourceId"
           class="we-source-select"
@@ -282,7 +282,7 @@ function onNameKeydown(e: KeyboardEvent): void {
         />
       </FormField>
 
-      <FormField :label="t('workspace.dialog.nameLabel')">
+      <FormField :reserve-message="false" :label="t('workspace.dialog.nameLabel')">
         <Input
           ref="nameInput"
           v-model="name"
