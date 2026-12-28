@@ -299,11 +299,12 @@ function collectRemovedDynamicToolNames(message: Message): string[] {
   if (isAnnouncement) {
     const disclosure =
       origin?.kind === 'injection' && typeof origin.disclosure === 'object' && origin.disclosure !== null
-        ? (origin.disclosure as { readonly kind?: unknown; readonly removed?: readonly { readonly name?: unknown }[] })
+        ? (origin.disclosure as { readonly kind?: unknown; readonly removed?: unknown })
         : undefined;
     if (disclosure?.kind === 'delta' && Array.isArray(disclosure.removed)) {
-      for (const tool of disclosure.removed) {
-        if (typeof tool?.name === 'string') removed.add(tool.name);
+      for (const tool of disclosure.removed as readonly unknown[]) {
+        const name = (tool as { readonly name?: unknown } | null | undefined)?.name;
+        if (typeof name === 'string') removed.add(name);
       }
     } else {
       const text = message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');

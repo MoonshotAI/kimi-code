@@ -55,12 +55,12 @@ test.for([
   expect(summaries[1]?.texts('assistant').includes(latest) ?? false).toBe(fallback);
   const request = model.requests('main').at(-1)!;
   const userText = request.texts('user').join('\n');
-  if (pendingChars > 0) {
-    expect(request.texts('user').at(-1)).toContain(pendingHead);
-    expect(request.texts('user').at(-1)).toContain('TAIL_END');
-    expect(request.texts('user').at(-1)).toContain('User input trimmed to fit context after compaction');
-  } else {
-    expect(request.texts('user').at(-1)).toContain(pending);
+  const expectedPendingParts =
+    pendingChars > 0
+      ? [pendingHead, 'TAIL_END', 'User input trimmed to fit context after compaction']
+      : [pending];
+  for (const part of expectedPendingParts) {
+    expect(request.texts('user').at(-1)).toContain(part);
   }
   expect(userText).toContain(fallback ? finalSummary : firstSummary);
   expect(request.texts('assistant').includes(latest)).toBe(!fallback);
