@@ -45,6 +45,23 @@ export class HostConnectError extends Error {
 
 const BOOTSTRAP_MARKER = '__KIMI_ENSURE_DAEMON__';
 const DEFAULT_REMOTE_BIN = '~/.kimi-code/bin/kimi';
+const COMMON_REMOTE_BINS = [
+  '~/.local/bin/kimi',
+  '/usr/local/bin/kimi',
+  '~/.local/share/pnpm/kimi',
+  '~/Library/pnpm/kimi',
+  '~/.bun/bin/kimi',
+];
+const DISCOVERY_PATH_TAG = '__KAP_BIN_P__';
+const DISCOVERY_NPM_TAG = '__KAP_BIN_N__';
+const REMOTE_BIN_DISCOVERY = [
+  `p=$(command -v kimi 2>/dev/null); [ -n "$p" ] && printf '${DISCOVERY_PATH_TAG}%s\\n' "$p"`,
+  's=${SHELL:-sh}; case "$s" in /*) ;; *) s=sh ;; esac',
+  `if command -v timeout >/dev/null 2>&1; then o=$(timeout 10 "$s" -lc 'command -v kimi' 2>/dev/null) || o=$(sh -lc 'command -v kimi' 2>/dev/null); else o=$("$s" -lc 'command -v kimi' 2>/dev/null) || o=$(sh -lc 'command -v kimi' 2>/dev/null); fi`,
+  `printf '%s\\n' "$o" | while IFS= read -r line; do [ -n "$line" ] && printf '${DISCOVERY_PATH_TAG}%s\\n' "$line"; done`,
+  `if command -v npm >/dev/null 2>&1; then n=$(npm prefix -g 2>/dev/null); [ -n "$n" ] && printf '${DISCOVERY_NPM_TAG}%s/bin/kimi\\n' "$n"; fi`,
+  'true',
+].join('; ');
 const BARE_BIN = /^[A-Za-z0-9._+-]+$/;
 const VERSION_LINE = /^v?\d+\.\d+\.\d+\S*$/;
 const SSH_OPTIONS = [
@@ -64,6 +81,16 @@ const VERSION_TIMEOUT_MS = 20_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const RECOVER_PROBE_TIMEOUT_MS = 3_000;
 const MAX_STDOUT_DIAGNOSTIC_CHARS = 2_048;
+const MAX_BOOTSTRAP_MESSAGE_CHARS = 1_024;
+const DISCOVERY_TIMEOUT_MS = 15_000;
+const SSH_CONNECTION_FAILURES: ReadonlySet<HostConnectFailure> = new Set([
+  'host_not_found',
+  'connection_refused',
+  'host_unreachable',
+  'connect_timeout',
+  'authentication_failed',
+  'host_key_changed',
+]);
 const FAILURE_RECOVERY: Readonly<Record<HostConnectFailure, 'backoff' | 'wake' | 'manual'>> = {
   host_not_found: 'backoff',
   connection_refused: 'backoff',
@@ -127,20 +154,23 @@ function readMarker(stdout: string): BootstrapMarker | undefined {
   return undefined;
 }
 
-function outdatedError(version: string | undefined): HostConnectError {
+function outdatedError(version: string | undefined, binLabel?: string): HostConnectError {
+  const label = version ?? '(unknown version)';
   return new HostConnectError(
     'executor_outdated',
-    `kimi ${version ?? '(unknown version)'} on this host is too old for this app; run \`kimi upgrade\` on the host`,
+    binLabel === undefined
+      ? `kimi ${label} on this host is too old for this app; run \`kimi upgrade\` on the host`
+      : `kimi ${label} at ${binLabel} is too old for this app; run \`${binLabel} upgrade\` on the host or set remote_bin to a newer kimi path`,
     version,
   );
 }
 
-export function checkBootstrapOutput(stdout: string): boolean {
+export function checkBootstrapOutput(stdout: string, binLabel?: string): boolean {
   const marker = readMarker(stdout);
   if (marker === undefined) return false;
   const version = marker.version ?? readVersionLine(stdout);
-  if (marker.protocol === undefined || marker.protocol < HOST_PROTOCOL_VERSION) throw outdatedError(version);
-  if (marker.api_level === undefined || marker.api_level < HOST_API_LEVEL) throw outdatedError(version);
+  if (marker.protocol === undefined || marker.protocol < HOST_PROTOCOL_VERSION) throw outdatedError(version, binLabel);
+  if (marker.api_level === undefined || marker.api_level < HOST_API_LEVEL) throw outdatedError(version, binLabel);
   if (marker.error !== undefined) {
     throw new HostConnectError(
       ENSURE_DAEMON_FAILURES[marker.error] ?? 'unknown',
@@ -157,12 +187,77 @@ interface SshResult {
   readonly stderr: string;
 }
 
+function isBinNotFound(result: SshResult): boolean {
+  return (
+    result.code === 127 ||
+    /command not found|No such file or directory/i.test(result.stderr) ||
+    (result.stderr.trim() === '' && /command not found|No such file or directory/i.test(result.stdout))
+  );
+}
+
 function sshFailure(result: SshResult): HostConnectError {
   const detail = result.stderr.trim() || result.stdout.trim().slice(-MAX_STDOUT_DIAGNOSTIC_CHARS);
+  const failure = classifySshFailure(result.stderr, result.code);
   return new HostConnectError(
-    classifySshFailure(result.stderr, result.code),
+    failure === 'unknown' && isBinNotFound(result) ? 'executor_not_found' : failure,
     detail || `ssh exited with code ${String(result.code)}`,
     readVersionLine(result.stdout),
+  );
+}
+
+function cleanDiscoveredBin(raw: string): string | undefined {
+  const value = raw.trim();
+  if (value.length === 0 || value.length > 512 || value.startsWith('-') || value.includes(': ')) return undefined;
+  if (/[\x00-\x1f\x7f;|&`$<>]/.test(value)) return undefined;
+  return value.startsWith('/') || value.startsWith('~/') || BARE_BIN.test(value) ? value : undefined;
+}
+
+function remoteBinCandidates(discoveryStdout: string): string[] {
+  const paths: string[] = [];
+  const npmBins: string[] = [];
+  for (const line of discoveryStdout.split('\n')) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith(DISCOVERY_PATH_TAG)) {
+      const bin = cleanDiscoveredBin(trimmed.slice(DISCOVERY_PATH_TAG.length));
+      if (bin !== undefined) paths.push(bin);
+    } else if (trimmed.startsWith(DISCOVERY_NPM_TAG)) {
+      const bin = cleanDiscoveredBin(trimmed.slice(DISCOVERY_NPM_TAG.length));
+      if (bin !== undefined) npmBins.push(bin);
+    }
+  }
+  return [...new Set([DEFAULT_REMOTE_BIN, ...paths, ...COMMON_REMOTE_BINS, ...npmBins])];
+}
+
+function compareVersionParts(a: readonly [number, number, number], b: readonly [number, number, number]): number {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+function highestRemoteVersion(versions: readonly (string | undefined)[]): string | undefined {
+  let best: string | undefined;
+  let bestParts: readonly [number, number, number] | undefined;
+  for (const version of versions) {
+    if (version === undefined) continue;
+    best ??= version;
+    const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version);
+    if (match === null) continue;
+    const parts = [Number(match[1]), Number(match[2]), Number(match[3])] as const;
+    if (bestParts === undefined || compareVersionParts(parts, bestParts) > 0) {
+      best = version;
+      bestParts = parts;
+    }
+  }
+  return best;
+}
+
+function outdatedCandidatesError(outdated: readonly { label: string; version?: string }[]): HostConnectError {
+  const version = highestRemoteVersion(outdated.map((item) => item.version));
+  const primary = outdated.find((item) => item.version === version) ?? { label: DEFAULT_REMOTE_BIN };
+  const others = outdated.filter((item) => item.label !== primary.label).map((item) => `${item.label} (${item.version ?? 'unknown'})`);
+  const alsoTried = others.length === 0 ? '' : `; also tried ${others.join(', ')}`;
+  return new HostConnectError(
+    'executor_outdated',
+    `kimi ${version ?? '(unknown version)'} at ${primary.label} is too old for this app${alsoTried}; run \`${primary.label} upgrade\` on the host or set remote_bin to a newer kimi path`.slice(0, MAX_BOOTSTRAP_MESSAGE_CHARS),
+    version,
   );
 }
 
@@ -264,6 +359,8 @@ export class SshKapBridge {
   private sessionValue: ActiveHostSession | undefined;
   private connecting: Promise<HostSession> | undefined;
   private probing: Promise<void> | undefined;
+  private resolvedRemoteBin: string | undefined;
+  private resolvingBin: Promise<string> | undefined;
   private readonly children = new Set<ChildProcess>();
   private disposed = false;
   private reconnectAbort: AbortController | undefined;
@@ -366,19 +463,77 @@ export class SshKapBridge {
   }
 
   async probe(): Promise<void> {
+    const bin = await this.remoteBinToUse();
     const result = await this.collect(
       [
         ...baseSshArgs(this.entry, this.platform),
         this.entry.host,
-        remoteKimiCommand(this.entry.remoteBin, 'server ensure-daemon --probe'),
+        remoteKimiCommand(bin, 'server ensure-daemon --probe'),
       ],
       VERSION_TIMEOUT_MS,
     );
-    if (checkBootstrapOutput(result.stdout)) return;
-    throw await this.withOutdatedVersion(sshFailure(result));
+    if (checkBootstrapOutput(result.stdout, bin)) return;
+    throw await this.withOutdatedVersion(sshFailure(result), bin);
   }
 
-  private async withOutdatedVersion(error: unknown): Promise<unknown> {
+  private remoteBinToUse(): Promise<string> {
+    if (this.entry.remoteBin) return Promise.resolve(this.entry.remoteBin);
+    if (this.resolvedRemoteBin !== undefined) return Promise.resolve(this.resolvedRemoteBin);
+    this.resolvingBin ??= this.resolveRemoteBin().finally(() => {
+      this.resolvingBin = undefined;
+    });
+    return this.resolvingBin;
+  }
+
+  private async resolveRemoteBin(): Promise<string> {
+    const discovery = await this.collect(
+      [...baseSshArgs(this.entry, this.platform), this.entry.host, REMOTE_BIN_DISCOVERY],
+      DISCOVERY_TIMEOUT_MS,
+    );
+    const remoteScriptFailed = discovery.code !== null && discovery.code > 0 && discovery.code < 255;
+    if (discovery.code !== 0 && !remoteScriptFailed) throw sshFailure(discovery);
+
+    const outdated: { label: string; version?: string }[] = [];
+    let notFoundDetail: string | undefined;
+    let fallbackBin: string | undefined;
+    for (const bin of remoteBinCandidates(discovery.stdout)) {
+      if (this.disposed) throw new HostConnectError('unknown', 'host bridge disposed');
+      const result = await this.collect(
+        [...baseSshArgs(this.entry, this.platform), this.entry.host, remoteKimiCommand(bin, 'server ensure-daemon --probe')],
+        VERSION_TIMEOUT_MS,
+      );
+      let error: HostConnectError;
+      try {
+        if (checkBootstrapOutput(result.stdout, bin)) {
+          this.resolvedRemoteBin = bin;
+          return bin;
+        }
+        error = sshFailure(result);
+      } catch (caught) {
+        if (!(caught instanceof HostConnectError)) throw caught;
+        error = caught;
+      }
+      if (error.failure === 'executor_outdated') {
+        const resolved = await this.withOutdatedVersion(error, bin);
+        const version = resolved instanceof HostConnectError ? resolved.remoteVersion : undefined;
+        outdated.push({ label: bin, version: version ?? error.remoteVersion });
+        continue;
+      }
+      if (SSH_CONNECTION_FAILURES.has(error.failure)) throw error;
+      if (error.failure === 'executor_not_found') {
+        notFoundDetail ??= error.message;
+        continue;
+      }
+      fallbackBin ??= bin;
+    }
+    if (outdated.length > 0) throw outdatedCandidatesError(outdated);
+    if (fallbackBin !== undefined) return fallbackBin;
+    const detail = notFoundDetail === undefined ? '' : ` (${notFoundDetail.slice(0, 200)})`;
+    const notFoundMessage = `kimi was not found on this host: ${DEFAULT_REMOTE_BIN} and command -v kimi (including login shell and common paths) did not yield a binary; set remote_bin to a kimi binary path${detail}`;
+    throw new HostConnectError('executor_not_found', notFoundMessage.slice(0, MAX_BOOTSTRAP_MESSAGE_CHARS));
+  }
+
+  private async withOutdatedVersion(error: unknown, bin?: string): Promise<unknown> {
     if (
       this.disposed ||
       !(error instanceof HostConnectError) ||
@@ -391,7 +546,7 @@ export class SshKapBridge {
       [
         ...baseSshArgs(this.entry, this.platform),
         this.entry.host,
-        `${remoteBinCommand(this.entry.remoteBin)} --version`,
+        `${remoteBinCommand(bin ?? this.resolvedRemoteBin ?? this.entry.remoteBin)} --version`,
       ],
       VERSION_TIMEOUT_MS,
     );
@@ -434,7 +589,18 @@ export class SshKapBridge {
     }
   }
 
-  private openSession(): Promise<ActiveHostSession> {
+  private async openSession(): Promise<ActiveHostSession> {
+    const bin = await this.remoteBinToUse();
+    try {
+      return await this.openSessionWithBin(bin);
+    } catch (error) {
+      if (this.disposed || this.entry.remoteBin || !(error instanceof HostConnectError) || error.failure !== 'executor_not_found') throw error;
+      this.resolvedRemoteBin = undefined;
+    }
+    return this.openSessionWithBin(await this.remoteBinToUse());
+  }
+
+  private openSessionWithBin(bin: string): Promise<ActiveHostSession> {
     if (this.disposed) return Promise.reject(new HostConnectError('unknown', 'host bridge disposed'));
     return new Promise<ActiveHostSession>((resolve, reject) => {
       const child = spawn(
@@ -442,7 +608,7 @@ export class SshKapBridge {
         [
           ...baseSshArgs(this.entry, this.platform),
           this.entry.host,
-          remoteKimiCommand(this.entry.remoteBin, 'server ensure-daemon'),
+          remoteKimiCommand(bin, 'server ensure-daemon'),
         ],
         { stdio: ['pipe', 'pipe', 'pipe'], env: this.env },
       );
@@ -488,7 +654,7 @@ export class SshKapBridge {
         if (typeof marker !== 'object' || marker === null) return;
         preMarkerStdout = bootstrap.toString('utf8', 0, lineEnd + 1);
         try {
-          if (!checkBootstrapOutput(preMarkerStdout)) return;
+          if (!checkBootstrapOutput(preMarkerStdout, bin)) return;
 
           clearTimeout(timer);
           child.stdout?.off('data', onStdout);
@@ -507,7 +673,7 @@ export class SshKapBridge {
         if (bootstrap.length > 0) {
           preMarkerStdout = bootstrap.toString('utf8');
           try {
-            checkBootstrapOutput(preMarkerStdout);
+            checkBootstrapOutput(preMarkerStdout, bin);
           } catch (error) {
             finishReject(error instanceof HostConnectError ? error : new HostConnectError('unknown', String(error)));
           }
