@@ -1,12 +1,12 @@
 import { v4 as randomUUID } from 'uuid';
 import { createActor, type Actor, type ActorControl, type ProcessControl } from '#/actor/index';
 import type { Message, UserMessage } from '#/llm/message';
-import type { LlmOutcome, LlmTiming } from '#/llm/response';
+import type { LlmOutcome } from '#/llm/response';
 import { withAbort, type AbortScope } from '#/utils/abort';
-import type { LlmMessageTiming } from '../contract/emitted';
 import type { QueuedItem } from '../contract/inbox';
 import {
   convergeTurnOutcome,
+  llmSettlementOf,
   STEERED,
   type Cause,
   type StepOutcome,
@@ -47,14 +47,6 @@ type CommittedInput = Pick<TurnMessage, 'kind' | 'blocked' | 'failure'> & { read
 
 interface OwnerRun<D> {
   readonly decision?: D;
-}
-
-function llmMessageTiming(timing: LlmTiming | undefined): LlmMessageTiming | undefined {
-  if (timing === undefined) return undefined;
-  return {
-    llmFirstTokenLatencyMs: timing.firstTokenLatencyMs,
-    llmStreamDurationMs: timing.streamDurationMs,
-  };
 }
 
 function toQueuedItem(item: TurnMessage): QueuedItem {
@@ -713,16 +705,17 @@ class ActorTurn implements Turn {
     if (!this.current(step)) return;
     this.runtime.transition(() => {
       step.llm = outcome;
+      step.settlement = llmSettlementOf(outcome);
       this.requestId = outcome.requestId;
       const toolCalls = outcome.type === 'done' ? outcome.message.toolCalls : [];
       step.batch.calls.push(...toolCalls.map((toolCall, index) => ({ key: `${this.id}:${this.step}:${index}`, toolCall })));
-      this.emit({ type: 'llm.ended', ...this.point, outcome });
+      this.emit({ type: 'llm.ended', ...this.point, outcome: step.settlement });
       const message = outcome.message;
       if (message !== undefined && message !== null) {
         this.emit({
           type: 'message.appended',
           ...this.point,
-          source: outcome.type === 'failed' ? 'partial' : 'llm',
+          source: 'llm',
           message,
         });
       }
@@ -753,12 +746,16 @@ class ActorTurn implements Turn {
       if (result.failure !== undefined) {
         step.outcome = { type: 'failed', error: result.failure };
       }
-      for (const [index] of step.batch.calls.entries()) {
-        const outcome = result.outcomes[index];
-        if (outcome === undefined || outcome === null) continue;
+      for (const [index, call] of step.batch.calls.entries()) {
+        const entry = result.results[index];
+        if (entry === undefined || entry.outcome === null) continue;
+        const { outcome, raw } = entry;
         if (outcome.stopTurn === true) {
           step.stopTurn = true;
           step.stopTurnReason ??= outcome.stopTurnReason;
+        }
+        if (raw !== null) {
+          (step.tools ??= []).push({ toolCall: call.toolCall, outcome: raw });
         }
         this.emit({
           type: 'message.appended',
@@ -778,6 +775,8 @@ class ActorTurn implements Turn {
         step: step.number,
         draft,
         messages: this.runtime.read().messages,
+        llm: step.settlement,
+        tools: step.tools ?? [],
       };
       const ending = await runStepEndingHooks(this.runtime.extensions, input, this.scope.signal);
       if (!ending.stoppingDecided && isFilteredDraft(step, draft)) this.filtered = true;
@@ -797,8 +796,6 @@ class ActorTurn implements Turn {
       turnId: this.id,
       step: step.number,
       outcome: step.outcome ?? { type: 'aborted' },
-      timing: step.llm?.timing,
-      llmTiming: llmMessageTiming(step.llm?.timing),
     };
   }
 

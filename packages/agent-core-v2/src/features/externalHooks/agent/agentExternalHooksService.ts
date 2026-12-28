@@ -17,10 +17,8 @@ import {
   onCoreTurnLifecycle,
   type CoreTurnStart,
 } from '#/agent/loop/coreLoopEvent';
-import {
-  IAgentLoopService,
-  type LoopStepTool,
-} from '#/agent/loop/loop';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
 import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
@@ -456,15 +454,14 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         order: -100,
         hook: async (event, signal) => {
           if (event.draft.type === 'aborted') return undefined;
-          const turn = this.loop.snapshot().turn;
           this.stepFactsByTurn.set(event.turnId, {
             turnId: event.turnId,
             step: event.step,
             firstStepOfTurn: event.step === 1,
-            finishReason: turn?.providerFinishReason ?? 'completed',
-            usage: turn?.usage ?? emptyUsage(),
+            finishReason: event.llm?.finish?.finishReason ?? 'completed',
+            usage: event.llm?.usage ?? emptyUsage(),
           });
-          const tools = this.loop.stepTools();
+          const tools = event.tools;
           if (tools.length > 0) {
             try {
               await this.runPostToolBatch(event.turnId, event.step, tools, signal);
@@ -479,7 +476,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   private async runPostToolBatch(
     turnId: number,
     step: number,
-    tools: readonly LoopStepTool[],
+    tools: StepStoppingEvent['tools'],
     signal: AbortSignal,
   ): Promise<void> {
     await this.runner.settled();
@@ -500,7 +497,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         tools: tools.map((item) => ({
           toolCallId: item.toolCall.id,
           toolName: item.toolCall.name,
-          isError: item.result?.isError === true,
+          isError: item.outcome.isError === true,
         })),
       }),
     });
