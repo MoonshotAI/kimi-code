@@ -116,51 +116,72 @@ const WAYS: readonly { readonly name: string; readonly leave: (screen: Screen, h
 	{ name: "gone with the layout that shows it", leave: ({ editorOnly, tui }) => tui.host.setLayoutRoot(editorOnly) },
 ];
 
+/** The events that a closing layer or an element that loses the focus sends, by the element they are sent to. */
+function heardBy(elements: Readonly<Record<string, Element>>): string[] {
+	const heard: string[] = [];
+	for (const [name, element] of Object.entries(elements)) {
+		for (const type of ["blur", "focusout", "focus", "close"]) {
+			element.addEventListener(type as "blur", () => heard.push(`${type} ${name}`));
+		}
+	}
+	return heard;
+}
+
 describe("The focus when an open Dialog or Popover leaves the document without close()", () => {
 	for (const Kind of KINDS) {
 		for (const { name, leave } of WAYS) {
-			it(`goes back to the input box from a ${Kind.name} ${name}`, async () => {
+			it(`goes nowhere, without an event, from a ${Kind.name} ${name}`, async () => {
 				const screen = await startScreen();
 				const { tui, editor, panel, type } = screen;
 				const holder = new Box();
 				const { layer, field } = layerWithField(Kind);
-				let closed = 0;
-				(layer as Element).addEventListener("close" as never, () => closed++);
 				holder.append(layer);
 				panel.box.append(holder);
 				open(layer);
 				await type("b");
 				assert.deepStrictEqual([field.value, editor.field.value], ["b", "a"]);
 
+				const heard = heardBy({ layer, field, editor: editor.field });
 				leave(screen, holder, layer);
 				await tui.draw();
+				assert.strictEqual(tui.document.activeElement, null);
+				assert.strictEqual(tui.host.getFocusedComponent(), null);
+				assert.deepStrictEqual([layer.open, heard], [false, []]);
+
+				const keys: string[] = [];
+				tui.document.root.addEventListener("keydown", (event) => keys.push(event.key));
 				await type("c");
-				assert.deepStrictEqual([field.value, editor.field.value], ["b", "ac"]);
-				assert.strictEqual(tui.document.activeElement, editor.field);
-				assert.strictEqual(tui.host.getFocusedComponent(), editor);
-				assert.deepStrictEqual([layer.open, closed], [false, 0]);
-				assert.strictEqual(tui.terminal.getCursorPosition().x, 2);
+				assert.deepStrictEqual([field.value, editor.field.value, keys], ["b", "a", ["c"]]);
+				tui.host.setFocus(editor);
+				await type("d");
+				assert.strictEqual(editor.field.value, "ad");
 				tui.stop();
 			});
 		}
 
-		it(`goes back to an input box that is not made of elements from a ${Kind.name}`, async () => {
-			const tui = new TestTui(40, 12);
-			const editor = new OldEditor();
-			tui.host.addChild(editor);
-			tui.host.setFocus(editor);
-			await tui.start();
-			const { layer, field } = layerWithField(Kind);
-			tui.document.root.append(layer);
-			open(layer);
-			tui.terminal.sendInput("b");
-			layer.remove();
-			tui.terminal.sendInput("c");
-			assert.deepStrictEqual([field.value, editor.value, editor.focused], ["b", "c", true]);
-			tui.stop();
+		it(`stays out of an input box that is not made of elements when a ${Kind.name} leaves, and goes back when it closes`, async () => {
+			for (const [close, value] of [
+				[false, ""],
+				[true, "c"],
+			] as const) {
+				const tui = new TestTui(40, 12);
+				const editor = new OldEditor();
+				tui.host.addChild(editor);
+				tui.host.setFocus(editor);
+				await tui.start();
+				const { layer, field } = layerWithField(Kind);
+				tui.document.root.append(layer);
+				open(layer);
+				tui.terminal.sendInput("b");
+				if (close) layer.close();
+				layer.remove();
+				tui.terminal.sendInput("c");
+				assert.deepStrictEqual([field.value, editor.value, editor.focused], ["b", value, close]);
+				tui.stop();
+			}
 		});
 
-		it(`goes back to the component of the input box when that got a new field under a ${Kind.name}`, async () => {
+		it(`goes back to the component of the input box when that got a new field under a ${Kind.name} that closes`, async () => {
 			const { tui, editor, panel, type } = await startScreen();
 			const { layer } = layerWithField(Kind);
 			panel.box.append(layer);
@@ -171,7 +192,7 @@ describe("The focus when an open Dialog or Popover leaves the document without c
 			editor.box.replaceChildren(field);
 			await tui.draw();
 
-			layer.remove();
+			layer.close();
 			await type("c");
 			assert.strictEqual(field.value, "c");
 			tui.stop();
@@ -197,34 +218,9 @@ describe("The focus when an open Dialog or Popover leaves the document without c
 
 	for (const Lower of KINDS) {
 		for (const Upper of KINDS) {
-			const pair = `a ${Upper.name} over a ${Lower.name}`;
-
-			it(`goes back to the lower one when the upper one of ${pair} goes, and to the input box when both are gone`, async () => {
+			it(`goes nowhere when a ${Upper.name} over a ${Lower.name} goes, or both go at once`, async () => {
 				for (const inside of [true, false]) {
-					const { tui, editor, panel, type } = await startScreen();
-					const lower = layerWithField(Lower);
-					const upper = layerWithField(Upper);
-					panel.box.append(lower.layer);
-					(inside ? lower.layer : panel.box).append(upper.layer);
-					open(lower.layer);
-					open(upper.layer);
-					await type("b");
-					upper.layer.remove();
-					await type("c");
-					lower.layer.remove();
-					await type("d");
-					const values = [upper.field.value, lower.field.value, editor.field.value];
-					assert.deepStrictEqual(values, ["b", "c", "ad"], inside ? "one in the other" : "side by side");
-					tui.stop();
-				}
-			});
-
-			it(`goes back to the input box when ${pair} go at once`, async () => {
-				for (const inside of [true, false]) {
-					for (const leave of [
-						(holder: Box) => holder.remove(),
-						(holder: Box) => holder.replaceChildren(),
-					]) {
+					for (const both of [true, false]) {
 						const { tui, editor, panel, type } = await startScreen();
 						const holder = new Box();
 						const lower = layerWithField(Lower);
@@ -235,54 +231,28 @@ describe("The focus when an open Dialog or Popover leaves the document without c
 						open(lower.layer);
 						open(upper.layer);
 						await type("b");
-						leave(holder);
+						const heard = heardBy({ upper: upper.layer, "upper field": upper.field, lower: lower.layer });
+						(both ? holder : upper.layer).remove();
 						await type("c");
+						const where = `${inside ? "one in the other" : "side by side"}, ${both ? "both" : "the upper one"}`;
 						const values = [upper.field.value, lower.field.value, editor.field.value];
-						assert.deepStrictEqual(values, ["b", "", "ac"], inside ? "one in the other" : "side by side");
+						assert.deepStrictEqual(values, ["b", "", "a"], where);
+						assert.deepStrictEqual([upper.layer.open, lower.layer.open], [false, !both], where);
+						assert.deepStrictEqual([tui.document.activeElement, heard], [null, []], where);
+
+						if (!both) {
+							// The lower one still knows what had the focus before it.
+							lower.field.focus();
+							lower.layer.close();
+							await type("d");
+							assert.strictEqual(editor.field.value, "ad", where);
+						}
 						tui.stop();
 					}
 				}
 			});
 		}
 	}
-
-	it("goes to the dialog under a layer whose opener is gone, and to the input box when both go at once", async () => {
-		for (const Kind of KINDS) {
-			for (const atOnce of [false, true]) {
-				const { tui, editor, panel, type } = await startScreen();
-				const holder = new Box();
-				const lower = layerWithField(Dialog);
-				const other = new Input();
-				lower.layer.append(other);
-				const upper = layerWithField(Kind);
-				panel.box.append(holder);
-				holder.append(lower.layer, upper.layer);
-				open(lower.layer);
-				other.focus();
-				open(upper.layer);
-				other.remove();
-
-				if (atOnce) holder.remove();
-				else upper.layer.remove();
-				await type("c");
-				assert.deepStrictEqual([lower.field.value, editor.field.value], atOnce ? ["", "ac"] : ["c", "a"], Kind.name);
-				tui.stop();
-			}
-		}
-	});
-
-	it("leaves a dialog in which nothing had the focus", async () => {
-		const { tui, editor, panel, type } = await startScreen();
-		const { layer, field } = layerWithField(Dialog);
-		panel.box.append(layer);
-		open(layer);
-		field.blur();
-		assert.strictEqual(tui.document.activeElement, null);
-		layer.remove();
-		await type("c");
-		assert.strictEqual(editor.field.value, "ac");
-		tui.stop();
-	});
 
 	it("is back in the input box after a stop and a start took a popover of the page away", async () => {
 		const { tui, editor, panel, type } = await startScreen();
@@ -291,28 +261,10 @@ describe("The focus when an open Dialog or Popover leaves the document without c
 		open(layer);
 		await type("b");
 		tui.stop();
+		assert.strictEqual(layer.open, false);
 		await tui.start();
 		await type("c");
 		assert.strictEqual(editor.field.value, "ac");
-		tui.stop();
-	});
-
-	it("sends one blur and one focus event for the way back", async () => {
-		const { tui, editor, panel } = await startScreen();
-		const holder = new Box();
-		const lower = layerWithField(Dialog);
-		const upper = layerWithField(Dialog);
-		panel.box.append(holder);
-		lower.layer.append(upper.layer);
-		holder.append(lower.layer);
-		open(lower.layer);
-		open(upper.layer);
-		const events: string[] = [];
-		upper.field.addEventListener("blur", () => events.push("upper blur"));
-		lower.field.addEventListener("focus", () => events.push("lower focus"));
-		editor.field.addEventListener("focus", () => events.push("editor focus"));
-		holder.remove();
-		assert.deepStrictEqual(events, ["upper blur", "editor focus"]);
 		tui.stop();
 	});
 });

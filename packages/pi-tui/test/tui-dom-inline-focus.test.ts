@@ -482,6 +482,8 @@ describe("TuiDomScreen inline DomComponent focus ownership, autoFocus, and right
 		await tui.draw();
 		assert.strictEqual(tui.host.hasActiveSelection(), true);
 		assert.strictEqual(copied, "selectable");
+		assert.strictEqual(tui.document.activeElement, null);
+		panel.textArea.focus();
 
 		tui.terminal.sendInput("\x1b");
 		await tui.draw();
@@ -520,7 +522,7 @@ describe("TuiDomScreen keys while no element has the focus", () => {
 	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 	after(() => resetCapabilitiesCache());
 
-	it("sends a key to the root first, and keeps it from the focused component when a listener cancels it", async () => {
+	it("sends keys and pastes to the root first, and keeps them from the focused component when a listener cancels them", async () => {
 		const tui = new TestTui(20, 3);
 		const legacy = new LegacyFocusable();
 		tui.host.setLayoutRoot(legacy);
@@ -531,13 +533,24 @@ describe("TuiDomScreen keys while no element has the focus", () => {
 			keys.push(event.sequence);
 			if (event.key === "x") event.preventDefault();
 		});
+		const pastes: string[] = [];
+		tui.document.root.addEventListener("paste", (event) => {
+			pastes.push(event.text);
+			if (event.text === "no") event.preventDefault();
+		});
 
 		const paste = "\x1b[200~pasted\x1b[201~";
 		const release = "\x1b[97;1:3u";
-		for (const input of ["a", "x", "\x1b[1;5A", release, "bc", paste]) tui.terminal.sendInput(input);
+		const cancelled = "\x1b[200~no\x1b[201~";
+		for (const input of ["a", "x", "\x1b[1;5A", release, "bc", paste, cancelled]) tui.terminal.sendInput(input);
 		assert.strictEqual(tui.document.activeElement, null);
-		assert.deepStrictEqual(keys, ["a", "x", "\x1b[1;5A"]);
+		assert.deepStrictEqual(keys, ["a", "x", "\x1b[1;5A", "b", "c"]);
+		assert.deepStrictEqual(pastes, ["pasted", "no"]);
 		assert.deepStrictEqual(legacy.inputs, ["a", "\x1b[1;5A", "bc", paste]);
+
+		tui.host.handleInput("dxe");
+		assert.deepStrictEqual(keys.slice(5), ["d", "x", "e"]);
+		assert.deepStrictEqual(legacy.inputs.slice(4), ["d", "e"]);
 		tui.stop();
 	});
 

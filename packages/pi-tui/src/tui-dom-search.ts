@@ -26,6 +26,8 @@ import {
 	type Rect,
 	rootOf,
 	ScrollView,
+	scrollLeftSymbol,
+	scrollTopSymbol,
 	showInTopLayer,
 	type TopLayerHooks,
 	topLayerOf,
@@ -166,7 +168,7 @@ function shownPart(rect: Rect, clip: Rect): Rect {
 
 function collect(element: Element, rect: Rect, clip: Rect, bound: Rect, walk: Walk): void {
 	if (element instanceof Box) {
-		if (element instanceof ScrollView) walk.scrollTops.set(element, element.scrollTop);
+		if (element instanceof ScrollView) walk.scrollTops.set(element, element[scrollTopSymbol]);
 		const sides = bordersAround(element);
 		if (sides !== 0) {
 			const reading = walk.current(element, sides, 0, rect, clip);
@@ -553,7 +555,7 @@ export class ElementSearchIndex implements SearchIndex {
 		const { rect } = scroller[layoutSymbol];
 		if (rect === EMPTY_RECT) return walk;
 		// Rows and columns of the content: the scroll view's own offset cancels its scrollLeft and scrollTop.
-		const content = { x: scroller.scrollLeft, y: scroller.scrollTop, width: rect.width, height: ALL_ROWS };
+		const content = { x: scroller[scrollLeftSymbol], y: scroller[scrollTopSymbol], width: rect.width, height: ALL_ROWS };
 		const clip = { x: 0, y: 0, width: rect.width, height: ALL_ROWS };
 		forEachVisibleChild(scroller, content, clip, clip, collect, walk);
 		return walk;
@@ -562,7 +564,7 @@ export class ElementSearchIndex implements SearchIndex {
 
 function scrolledSince(scrollTops: ReadonlyMap<ScrollView, number>): boolean {
 	for (const [view, scrollTop] of scrollTops) {
-		if (view.scrollTop !== scrollTop) return true;
+		if (view[scrollTopSymbol] !== scrollTop) return true;
 	}
 	return false;
 }
@@ -598,6 +600,7 @@ function searchBoxWidth(columns: number): number {
 export class SearchBoxElement extends Box {
 	/** @internal */
 	override readonly [hooksSymbol]: TopLayerHooks = {
+		ownedByHost: true,
 		placeInTopLayer: (columns) => {
 			const width = searchBoxWidth(columns);
 			return { x: Math.max(1, columns - 1 - width), y: 1, width, height: 3 };
@@ -696,7 +699,7 @@ export class SearchBoxElement extends Box {
 	/** Takes the box out of the top layer and the document, restoring focus when focus was inside it. */
 	hide(): void {
 		if (!this.isShown) return;
-		hideFromTopLayer(this, this.hasFocusWithin);
+		hideFromTopLayer(this, this.contains(rootOf(this)[layoutSymbol].extras?.activeElement ?? null));
 		this.remove();
 	}
 

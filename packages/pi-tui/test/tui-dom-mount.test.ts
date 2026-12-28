@@ -24,6 +24,7 @@ import type { ScreenLabels } from "../src/screen-labels.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
 import { visibleWidth } from "../src/utils.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 import { TestTui } from "./test-tui.ts";
 
 async function click(tui: TestTui, x: number, y: number): Promise<void> {
@@ -224,7 +225,7 @@ describe("TuiDomScreen mounted element trees", () => {
 
 		holder.removeChild(mounted);
 		assert.deepStrictEqual(await tui.draw(), ["", "", "", "after", ""]);
-		assert.strictEqual(mounted.box.parent, null);
+		assert.strictEqual(mounted.box.parentElement, null);
 		assert.strictEqual(mounted.box.isConnected, false);
 		assert.deepStrictEqual(canvas.getBoundingClientRect(), EMPTY);
 
@@ -233,7 +234,7 @@ describe("TuiDomScreen mounted element trees", () => {
 		holder.removeChild(mounted);
 		tui.document.root.append(mounted.box);
 		assert.deepStrictEqual(await tui.draw(), ["", "", "", "after", "native"]);
-		assert.strictEqual(mounted.box.parent, tui.document.root);
+		assert.strictEqual(mounted.box.parentElement, tui.document.root);
 		assert.deepStrictEqual(mounted.box.getBoundingClientRect(), { x: 0, y: 4, width: 20, height: 1 });
 
 		mounted.box.remove();
@@ -241,7 +242,7 @@ describe("TuiDomScreen mounted element trees", () => {
 		assert.deepStrictEqual(await tui.draw(), [" native", "", "", "after", ""]);
 		root.removeChild(holder);
 		assert.deepStrictEqual(await tui.draw(), ["after", "", "", "", ""]);
-		assert.strictEqual(mounted.box.parent, null);
+		assert.strictEqual(mounted.box.parentElement, null);
 		assert.strictEqual(mounted.box.isConnected, false);
 		tui.stop();
 	});
@@ -634,7 +635,8 @@ async function sideways(scrollLeft: number) {
 	// Rows 1 to 3 show the search box.
 	mounted.box.style.paddingTop = 4;
 	const view = new ScrollViewElement();
-	Object.assign(view.style, { width: 20, height: 1, scrollbarWidth: "none" });
+	Object.assign(view.style, { width: 20, height: 1 });
+	withoutScrollbars(view);
 	const line = new TextBlock("alpha needle beta needle omega");
 	line.style.width = 30;
 	view.append(line);

@@ -36,6 +36,7 @@ import { forEachVisibleChild, type TuiDocument } from "./document.ts";
 import {
 	Box,
 	type BoxHooks,
+	changingTree,
 	detach,
 	dropLostFocus,
 	type Element,
@@ -44,6 +45,8 @@ import {
 	ensureExtras,
 	enteredWithObservations,
 	hooksSymbol,
+	hideFromTopLayer,
+	hostOf,
 	insertChild,
 	insetsOf,
 	intersect,
@@ -52,6 +55,8 @@ import {
 	leaveTopLayerIfRemoved,
 	leftWithObservations,
 	markContainsPolled,
+	notifyConnected,
+	notifyDisconnected,
 	type Rect,
 	recountChildren,
 	removingChildren,
@@ -59,10 +64,14 @@ import {
 	rootOf,
 	type ScrollHooks,
 	ScrollView,
+	scrollLeftSymbol,
 	scrollMetricsSymbol,
+	scrollTopSymbol,
+	syncFocusPath,
+	topLayerOf,
 	type UserSelect,
 } from "./element.ts";
-import { contentFrame, intrinsicWidth, layoutDocument, naturalHeight, screenRect } from "./layout.ts";
+import { contentFrame, intrinsicWidth, layoutDocument, naturalHeight, refreshLayout, screenRect } from "./layout.ts";
 
 /**
  * How a projected container measures the height it asks for: by its component, as the legacy layout measures it in a
@@ -177,8 +186,9 @@ class LegacyScrollElement extends ScrollView {
 
 	constructor(measures: LegacyMeasures, component: Component, node: ScrollLayoutNode) {
 		super();
-		ensureExtras(this[layoutSymbol]).layoutChanges = "volatile";
-		this.style.scrollbarWidth = "none";
+		const extras = ensureExtras(this[layoutSymbol]);
+		extras.layoutChanges = "volatile";
+		extras.hideScrollbar = true;
 		this.measures = measures;
 		this.component = component;
 		this.content = node.component;
@@ -192,11 +202,19 @@ class LegacyScrollElement extends ScrollView {
 	override set scrollLeft(_scrollLeft: number) {}
 
 	override get scrollTop(): number {
-		return this.state.scrollTop;
+		return super.scrollTop;
 	}
 
 	override set scrollTop(scrollTop: number) {
 		this.state.scrollTo(scrollTop);
+	}
+
+	override get [scrollLeftSymbol](): number {
+		return 0;
+	}
+
+	override get [scrollTopSymbol](): number {
+		return this.state.scrollTop;
 	}
 }
 
@@ -259,7 +277,11 @@ function total(sizes: readonly number[]): number {
 	return sizes.reduce((sum, size) => sum + size, 0);
 }
 
-function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
+/**
+ * Makes the elements of the nodes the children of the box, and adds those that came or went to `moved`: the tree is only
+ * partly built, so where they are in the end is known once all of it is.
+ */
+function setChildren(box: Box, nodes: readonly BridgeNode[], moved: Set<Element>): void {
 	const children = ensureChildArray(box);
 	if (children.length === nodes.length && nodes.every((node, index) => children[index] === node.element)) return;
 	removingChildren(rootOf(box), box, () => true);
@@ -268,12 +290,14 @@ function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 		const node = child[layoutSymbol];
 		if (node.parent !== box) continue;
 		node.parent = null;
+		moved.add(child);
 		if (node.mayBeObserved || node.mayHoldObserved) (observed ??= new Set()).add(child);
 	}
 	children.length = 0;
 	for (const { element } of nodes) {
 		const stays = element[layoutSymbol].parent === null && observed?.has(element) === true;
 		children.push(element);
+		moved.add(element);
 		element[layoutSymbol].parent = box;
 		markContainsPolled(box, element);
 		if (!stays) enteredWithObservations(element, box);
@@ -285,6 +309,14 @@ function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 	recountChildren(box);
 	box[layoutSymbol].firstDirtyChild = 0;
 	invalidateLayout(box);
+}
+
+/** Tells an element whether it is in the document now, if that is not what it was told last. */
+function syncConnected(element: Element): void {
+	const connected = hostOf(element) !== undefined;
+	if (connected === element[layoutSymbol].connected) return;
+	if (connected) notifyConnected(element);
+	else notifyDisconnected(element);
 }
 
 function reparent(element: Element, parent: Box | null): void {
@@ -510,17 +542,23 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	private primaryScrollView: LegacyScrollView | undefined;
 	private primaryElement: LegacyScrollElement | undefined;
 	private focusMayBeLost = false;
+	private readonly moved = new Set<Element>();
 
 	constructor(host: LegacyBridgeHost) {
 		this.requestViewRender = () => host.requestViewRender();
 	}
 
+	/**
+	 * Lays out the document with the tree of `component` in it. A layout that is not `forFrame` is for something that
+	 * reads where elements are before the next frame, so what observes sizes and scrolling does not hear of it yet.
+	 */
 	layout(
 		document: TuiDocument,
 		component: Component | undefined,
 		width: number,
 		height: number,
 		reusableOutput: LayoutRenderCache | undefined,
+		forFrame = true,
 	): LayoutFrame {
 		this.context = { viewport: { width, height }, renderCache: new Map(), reusableOutput };
 		this.previousNodes = this.nodes;
@@ -530,14 +568,30 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		this.primaryScrollView = undefined;
 		this.primaryElement = undefined;
 		this.focusMayBeLost = false;
-		const root =
-			component === undefined
-				? undefined
-				: this.project(component, { definite: true, insideScroll: false, measureMode: "stack", sizing: FILL });
-		this.attachRoot(document.root, root?.element);
-		this.unmountRemovedBoxes(document.root);
-		if (this.focusMayBeLost) dropLostFocus(document.root);
-		layoutDocument(document, width, height, reusableOutput === undefined);
+		const extras = ensureExtras(document.root[layoutSymbol]);
+		extras.size = { width, height };
+		const root = changingTree(() => {
+			extras.layingOut = true;
+			try {
+				const projected =
+					component === undefined
+						? undefined
+						: this.project(component, { definite: true, insideScroll: false, measureMode: "stack", sizing: FILL });
+				this.attachRoot(document.root, projected?.element);
+				this.unmountRemovedBoxes(document.root);
+				if (this.focusMayBeLost) dropLostFocus(document.root);
+				syncFocusPath(extras);
+				// The components' own trees go first, in the order of the document: only those have callbacks to be called.
+				for (const { element } of [...this.previousMounted, ...this.mounted]) syncConnected(element);
+				for (const element of this.moved) syncConnected(element);
+				return projected;
+			} finally {
+				this.moved.clear();
+				extras.layingOut = false;
+			}
+		});
+		if (forFrame) layoutDocument(document, width, height, reusableOutput === undefined);
+		else refreshLayout(document, reusableOutput === undefined);
 		document.scrollingElement = this.primaryElement ?? null;
 		const rootBox: LayoutBox = root
 			? rootBoxOf(document.root, root)
@@ -588,7 +642,14 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		reportScrollIfMoved(element);
 	}
 
+	/**
+	 * Takes the tree out of the document while the screen is stopped. The page did not change, so the focus goes back from
+	 * the layers that were open in it as when they close, and is in the same place once the screen starts again.
+	 */
 	detach(document: TuiDocument): void {
+		for (const layer of topLayerOf(document.root).toReversed()) {
+			if (this.attached?.contains(layer)) hideFromTopLayer(layer, layer.contains(document.activeElement));
+		}
 		this.attachRoot(document.root, undefined);
 		document.scrollingElement = null;
 	}
@@ -655,7 +716,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 				this.projectScroll(node, legacy as ScrollLayoutNode, placement);
 				break;
 		}
-		if (node.element instanceof Box) setChildren(node.element, node.children);
+		if (node.element instanceof Box) setChildren(node.element, node.children, this.moved);
 		return node;
 	}
 

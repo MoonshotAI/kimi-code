@@ -162,7 +162,7 @@ describe("Dialog", () => {
 		page.append(...Array.from({ length: 9 }, (_, index) => new TextBlock(`row ${index}`)));
 		document.scrollingElement = page;
 		const view = new ScrollView();
-		Object.assign(view.style, { height: 2 });
+		Object.assign(view.style, { height: 2, scrollbarGutter: "stable" });
 		view.append(...["one", "two", "three", "four"].map((text) => new TextBlock(text)));
 		const dialog = new Dialog();
 		dialog.append(view);

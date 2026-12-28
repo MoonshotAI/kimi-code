@@ -2,7 +2,7 @@ import { allocateStackSizes, clampSize, type StackSizing } from "../components/s
 import type { TuiDocument } from "./document.ts";
 import {
 	Box,
-	type BoxStyle,
+	type BaseBoxStyle,
 	bordersOf,
 	type CanvasHooks,
 	clampedScrollOffset,
@@ -20,6 +20,7 @@ import {
 	layoutSymbol,
 	NO_DIRTY_CHILD,
 	NOT_MEASURED,
+	overflowProofSymbol,
 	queueResizeCheck,
 	PlacedRect,
 	type Rect,
@@ -84,22 +85,15 @@ export interface ContentFrame {
  */
 export function layoutDocument(document: TuiDocument, columns: number, rows: number, pollLeaves = true): void {
 	const { root } = document;
+	const extras = ensureExtras(root[layoutSymbol]);
+	extras.size = { width: columns, height: rows };
 	if (root.hidden) {
 		clearLayout(root);
+		extras.outdated = false;
 		return;
 	}
+	const layOut = (pollsLeaves: boolean): void => placeDocument(root, columns, rows, pollsLeaves);
 	inDocumentFrame(document[textSweepSymbol], () => {
-		const layOut = (pollsLeaves: boolean): void => {
-			const extras = root[layoutSymbol].extras;
-			const focused = extras?.activeElement ?? undefined;
-			const followsFocus = focused !== undefined && viewsShowFocus(focused);
-			if (pollsLeaves) poll(root);
-			placeOrForget(root, 0, 0, columns, rows);
-			layoutTopLayer(root, columns, rows);
-			const waitsForRoom = followsFocus && !scrollViewsToFocus(focused);
-			applyScrollRequests(root);
-			if (waitsForRoom) requestFocusReveal(focused);
-		};
 		layOut(pollLeaves);
 		deliverResizeObservations(root, () => layOut(false));
 		deliverScrollEvents(root, () => {
@@ -109,29 +103,45 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 	});
 }
 
+/**
+ * Lays the document out again in the size it was last given, for a reader that cannot wait for the next frame. As in a
+ * browser, what observes sizes and scrolling hears of it with that frame. Does nothing before a size is known.
+ */
+export function refreshLayout(document: TuiDocument, pollLeaves = true): void {
+	const { root } = document;
+	const size = root[layoutSymbol].extras?.size;
+	if (size === undefined || root.hidden) return;
+	inDocumentFrame(document[textSweepSymbol], () => placeDocument(root, size.width, size.height, pollLeaves));
+}
+
+function placeDocument(root: Box, columns: number, rows: number, pollsLeaves: boolean): void {
+	const extras = ensureExtras(root[layoutSymbol]);
+	const outer = extras.layingOut;
+	extras.layingOut = true;
+	extras.outdated = false;
+	try {
+		const focused = extras.activeElement ?? undefined;
+		const followsFocus = focused !== undefined && viewsShowFocus(focused);
+		if (pollsLeaves) poll(root);
+		placeOrForget(root, 0, 0, columns, rows);
+		layoutTopLayer(root, columns, rows);
+		const waitsForRoom = followsFocus && !scrollViewsToFocus(focused);
+		applyScrollRequests(root);
+		if (waitsForRoom) requestFocusReveal(focused);
+	} finally {
+		extras.layingOut = outer;
+	}
+}
+
 function deliverScrollEvents(root: Box, layOut: () => void): void {
 	const extras = root[layoutSymbol].extras;
 	const host = extras?.host;
 	const views = extras?.scrolledViews;
 	if (!extras || host === undefined || views === undefined) return;
 	extras.scrolledViews = undefined;
-	let failure: { readonly error: unknown } | undefined;
 	const changed = capturingRenderRequests(extras, host, () => {
-		for (const view of views) {
-			if (rootOf(view) !== root) continue;
-			try {
-				dispatchEvent(view, new TuiEvent("scroll"), false);
-			} catch (error) {
-				failure ??= { error };
-			}
-		}
+		for (const view of views) if (rootOf(view) === root) dispatchEvent(view, new TuiEvent("scroll"));
 	});
-	if (failure !== undefined) {
-		const { error } = failure;
-		queueMicrotask(() => {
-			throw error;
-		});
-	}
 	if (!changed) return;
 	layOut();
 	if (extras.scrolledViews !== undefined) host.requestRender();
@@ -172,7 +182,7 @@ export function withStandaloneLayout<T>(element: Element, width: number, use: (r
 	const outer = standalone;
 	standalone = element;
 	try {
-		const ownWidth = columnChildWidth(element, width);
+		const ownWidth = node.style.width ?? width;
 		const height = flowHeight(element, ownWidth, styleSizing(element, "column"));
 		placeOrForget(element, 0, 0, ownWidth, height);
 		return use({ x: 0, y: 0, width: ownWidth, height });
@@ -221,14 +231,78 @@ export function childScreenRect(frame: { readonly x: number; readonly y: number 
 	return { x: frame.x + x + node.shiftX, y: frame.y + y + node.shiftY, width, height };
 }
 
+/** The columns a box has for its content where it is placed `width` columns wide. */
 function innerWidth(box: Box, width: number): number {
 	const insets = insetsOf(box[layoutSymbol].style);
 	const contentWidth = box instanceof ScrollView ? box[hooksSymbol].contentWidth(width) : width;
 	return contentWidth - insets.left - insets.right;
 }
 
-function columnChildWidth(child: Element, width: number): number {
-	return child[layoutSymbol].style.width ?? width;
+/**
+ * The columns a box has for its content where it is measured, `width` columns wide and as tall as it asks to be: a view
+ * then shows all its content, so it keeps a column for a scroll bar only when it always does.
+ */
+function measuredInnerWidth(box: Box, width: number): number {
+	const { style, extras } = box[layoutSymbol];
+	const insets = insetsOf(style);
+	const gutter = box instanceof ScrollView && !extras?.hideScrollbar && alwaysKeepsGutter(style) ? 1 : 0;
+	return width - gutter - insets.left - insets.right;
+}
+
+function alwaysKeepsGutter(style: LayoutNode["style"]): boolean {
+	return style.scrollbarGutter === "stable" && style.overflowY !== "hidden";
+}
+
+/**
+ * Whether the view keeps a column for the scroll bar down its side, in the box it was just given: always when its gutter
+ * is stable, and else when its content, laid out without the bar, is taller than the view. What the content does beside
+ * the bar does not count, so a view whose content would fit again there does not go back and forth. `from` is the first
+ * child that changed since the last layout.
+ */
+function keepsGutter(view: ScrollView, from: number): boolean {
+	const { rect, style, extras } = view[layoutSymbol];
+	if (extras?.hideScrollbar || style.overflowY === "hidden") return false;
+	if (alwaysKeepsGutter(style)) return true;
+	const insets = insetsOf(style);
+	const width = rect.width - insets.left - insets.right;
+	return width > 1 && overflowsWithin(view, from, width, rect.height - insets.top - insets.bottom);
+}
+
+/** Whether the content of the view is taller than `height` rows when it is `width` columns wide. */
+function overflowsWithin(view: ScrollView, from: number, width: number, height: number): boolean {
+	const node = view[layoutSymbol];
+	const { children, style, extras } = node;
+	const rows = height - (scrollsSideways(view) ? scrollbarRows(view, contentColumns(view, width), width) : 0);
+	if (style.flexDirection === "row") return planRow(view, width).height > rows;
+	const gap = rowGapOf(style);
+	if ((extras?.shrinkingChildren ?? 0) > 0) {
+		const asked = visibleChildren(view).map((child) => flowHeight(child, columnChildWidth(style, child, width)));
+		return extent(asked, gap) > rows && extent(allocateHeights(view, asked, rows, gap), gap) > rows;
+	}
+	// A view that follows a long text looks at the first screenful of it only, and only when something in that changed.
+	const proof = view[overflowProofSymbol];
+	if (proof && proof.width === width && proof.rows > rows && from >= proof.children) return true;
+	view[overflowProofSymbol] = undefined;
+	let used = -gap;
+	for (const [index, child] of children.entries()) {
+		if (!child[layoutSymbol].inFlow) continue;
+		used += gap + flowHeight(child, columnChildWidth(style, child, width));
+		if (used <= rows) continue;
+		view[overflowProofSymbol] = { width, children: index + 1, rows: used };
+		return true;
+	}
+	return false;
+}
+
+/** The width of a child of a column with `width` columns: all of them, unless it sets its own or is not stretched. */
+function columnChildWidth(column: BaseBoxStyle, child: Element, width: number): number {
+	const own = child[layoutSymbol].style.width;
+	if (own !== undefined) return own;
+	return stretches(column.alignItems) ? width : Math.min(width, intrinsicWidth(child, width));
+}
+
+function stretches(align: BaseBoxStyle["alignItems"]): boolean {
+	return align === undefined || align === "stretch";
 }
 
 /** Whether the children in the flow of a box get as wide as text in them that does not wrap; see nowrapWidth(). */
@@ -343,17 +417,17 @@ function extent(sizes: readonly number[], gap: number): number {
 	return sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, sizes.length - 1) * gap;
 }
 
-function rowGapOf({ rowGap, gap }: BoxStyle): number {
+function rowGapOf({ rowGap, gap }: BaseBoxStyle): number {
 	return rowGap ?? gap ?? 0;
 }
 
-export function columnGapOf({ columnGap, gap }: BoxStyle): number {
+export function columnGapOf({ columnGap, gap }: BaseBoxStyle): number {
 	return columnGap ?? gap ?? 0;
 }
 
 /** The first child of a column whose place has to be worked out again, when the column is laid out at `width`. */
 function resumeIndex(node: LayoutNode, from: number, width: number): number {
-	if (isVolatile(node) || node.flowWidth !== width || packsAtEnd(node.style)) return 0;
+	if (isVolatile(node) || node.flowWidth !== width || packingOf(node.style) !== "start") return 0;
 	return Math.max(0, Math.min(from, node.children.length));
 }
 
@@ -380,7 +454,7 @@ function flowColumn(node: LayoutNode, start: number, width: number, contentTop: 
 	for (let index = start; index < children.length; index++) {
 		const child = children[index]!;
 		if (!child[layoutSymbol].inFlow) continue;
-		const height = flowHeight(child, columnChildWidth(child, width));
+		const height = flowHeight(child, columnChildWidth(style, child, width));
 		heights.push(height);
 		bottom = y + height;
 		y = bottom + gap;
@@ -460,7 +534,7 @@ function measureNaturalHeight(element: Element, width: number): number {
 	if (measureHeight) return measureHeight(width);
 	const node = element[layoutSymbol];
 	const insets = insetsOf(node.style);
-	const childWidth = Math.max(1, innerWidth(element, width));
+	const childWidth = Math.max(1, measuredInnerWidth(element, width));
 	const bar =
 		element instanceof ScrollView && scrollsSideways(element)
 			? scrollbarRows(element, contentColumns(element, childWidth), childWidth)
@@ -480,7 +554,7 @@ function contentColumns(view: ScrollView, width: number): number {
 		return planRow(view, width).lines.reduce((max, line) => Math.max(max, extent(line.widths, gap)), 0);
 	}
 	return visibleChildren(view).reduce(
-		(max, child) => Math.max(max, sidewaysWidth(child, columnChildWidth(child, width))),
+		(max, child) => Math.max(max, sidewaysWidth(child, columnChildWidth(style, child, width))),
 		0,
 	);
 }
@@ -515,7 +589,7 @@ function nowrapWidth(element: Element, room: number): number {
 function boxNowrapWidth(box: Box, room: number): number {
 	if (box instanceof ScrollView || measuresItself(box)) return 0;
 	const { style } = box[layoutSymbol];
-	const inner = Math.max(1, innerWidth(box, room));
+	const inner = Math.max(1, measuredInnerWidth(box, room));
 	const children = visibleChildren(box);
 	const insets = insetsOf(style);
 	const row = style.flexDirection === "row";
@@ -548,7 +622,7 @@ function measureIntrinsicWidth(element: Element, width: number): number {
 	if (measureWidth) return measureWidth(width);
 	const { style } = element[layoutSymbol];
 	const children = visibleChildren(element);
-	const inner = innerWidth(element, width);
+	const inner = measuredInnerWidth(element, width);
 	const childWidth = Math.max(1, inner);
 	const gap = columnGapOf(style);
 	const used =
@@ -671,6 +745,7 @@ function placeContent(box: Box, from: number): void {
 	const node = box[layoutSymbol];
 	const { rect, style } = node;
 	const overhang = node.extras?.overhang ?? 0;
+	if (box instanceof ScrollView) node.gutter = keepsGutter(box, from);
 	const room = innerWidth(box, rect.width - overhang);
 	// A box that got wider has room for its content, even where its padding and borders alone fill what it was given.
 	const width = overhang > 0 ? Math.max(1, room) : room;
@@ -696,11 +771,11 @@ function placeContent(box: Box, from: number): void {
 		else placeColumn(box, from, width, height, insets.left, insets.top);
 	} else {
 		const shrinks = (node.extras?.shrinkingChildren ?? 0) > 0;
-		const columnAtEnd = !row && packsAtEnd(style);
+		const packedColumn = !row && packingOf(style) !== "start";
 		const sidewaysBar =
-			columnAtEnd && scrollsSideways(box) ? scrollbarRows(box, contentColumns(box, width), width) : 0;
+			packedColumn && scrollsSideways(box) ? scrollbarRows(box, contentColumns(box, width), width) : 0;
 		const height =
-			shrinks || columnAtEnd ? Math.max(0, rect.height - insets.top - insets.bottom - sidewaysBar) : undefined;
+			shrinks || packedColumn ? Math.max(0, rect.height - insets.top - insets.bottom - sidewaysBar) : undefined;
 		const bottom = row
 			? insets.top + placeRow(box, width, undefined, insets.left, insets.top)
 			: placeColumn(box, from, width, height, insets.left, insets.top);
@@ -719,7 +794,9 @@ function placePositioned(box: Box): void {
 	const contentWidth = Math.max(0, innerWidth(box, rect.width));
 	const contentHeight = Math.max(0, rect.height - insets.top - insets.bottom);
 	const row = style.flexDirection === "row";
-	const atEnd = packsAtEnd(style);
+	// Its place as the only child, which "space-between" puts at the start.
+	const along = (free: number): number => packingOffset(style, free, false);
+	const across = (free: number): number => alignOffset(style.alignItems, free);
 	for (const [index, child] of node.children.entries()) {
 		const childNode = child[layoutSymbol];
 		if (!childNode.placedAbsolutely) continue;
@@ -741,21 +818,19 @@ function placePositioned(box: Box): void {
 			own.minHeight,
 			own.maxHeight,
 		);
-		const alongX = atEnd ? contentWidth - ownWidth : 0;
-		const alongY = atEnd ? contentHeight - ownHeight : 0;
 		const x = horizontal
 			? borders.left + (left ?? width - right! - ownWidth)
-			: insets.left + (row ? alongX : alignOffset(style.alignItems, contentWidth - ownWidth));
+			: insets.left + (row ? along : across)(contentWidth - ownWidth);
 		const y = vertical
 			? borders.top + (top ?? height - bottom! - ownHeight)
-			: insets.top + (row ? alignOffset(style.alignItems, contentHeight - ownHeight) : alongY);
+			: insets.top + (row ? across : along)(contentHeight - ownHeight);
 		if (placeElement(child, x, y, ownWidth, ownHeight)) node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
 	}
 }
 
 /** How far alignItems moves a child across its box from the start, when the child leaves `free` cells there. */
-function alignOffset(align: BoxStyle["alignItems"], free: number): number {
-	return align === "center" ? Math.floor(free / 2) : align === "end" ? free : 0;
+function alignOffset(align: BaseBoxStyle["alignItems"], free: number): number {
+	return align === "center" ? Math.floor(free / 2) : align === "end" || align === "flex-end" ? free : 0;
 }
 
 /** `size` within the min and max sizes a style sets, and not below 0. */
@@ -773,10 +848,13 @@ function placeRow(box: Box, width: number, height: number | undefined, left: num
 	const gap = columnGapOf(style);
 	const rowGap = rowGapOf(style);
 	const scrolls = box instanceof ScrollView;
-	const lineStart = (line: RowLine | undefined): number =>
-		packsAtEnd(style) && line !== undefined ? left + endOffset(width - extent(line.widths, gap), scrolls) : left;
+	const packing = packingOf(style);
+	// The columns a line leaves free, which decide where its children go.
+	const freeIn = (line: RowLine | undefined): number =>
+		packing === "start" || line === undefined ? 0 : width - extent(line.widths, gap);
 	let lineIndex = 0;
-	let x = lineStart(plan.lines[0]);
+	let free = freeIn(plan.lines[0]);
+	let x = left + packingOffset(style, free, scrolls);
 	let y = top;
 	let next = 0;
 	for (const [index, child] of children.entries()) {
@@ -785,15 +863,17 @@ function placeRow(box: Box, width: number, height: number | undefined, left: num
 		if (next === line.widths.length) {
 			y += line.height + rowGap;
 			line = plan.lines[++lineIndex]!;
-			x = lineStart(line);
+			free = freeIn(line);
+			x = left + packingOffset(style, free, scrolls);
 			next = 0;
 		}
 		const childWidth = line.widths[next]!;
+		const spread = packing === "space-between" ? spreadOffset(free, next, line.widths.length) : 0;
 		const stretch = align === "stretch" && child[layoutSymbol].style.height === undefined;
 		const childHeight = stretch ? line.height : Math.min(line.height, line.naturalHeights[next]!);
 		next++;
 		const offset = alignOffset(align, line.height - childHeight);
-		if (placeElement(child, x, y + offset, childWidth, childHeight)) {
+		if (placeElement(child, x + spread, y + offset, childWidth, childHeight)) {
 			node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
 		}
 		x += childWidth + gap;
@@ -819,39 +899,54 @@ function placeColumn(
 	const start = resumeIndex(node, from, width);
 	const flow = flowColumn(node, start, width, top);
 	const scrolls = box instanceof ScrollView;
-	const atEnd = packsAtEnd(node.style);
-	const shift = (used: number): number => (atEnd && height !== undefined ? endOffset(height - used, scrolls) : 0);
 	// A scroll view lets its children take the heights they ask for, unless they do not fit and some set flexShrink;
 	// another column does when those heights, with the gaps, add up to its own, so nothing grows or shrinks. That is the
 	// usual case: a box in a column is placed at the height it asks for.
-	if (height === undefined || flow.bottom - top === height || (scrolls && flow.bottom - top < height)) {
+	const used = flow.bottom - top;
+	if (height === undefined || used === height || (scrolls && used < height)) {
 		node.flowWidth = width;
-		const moved = shift(flow.bottom - top);
-		placeColumnChildren(box, start, flow.top + moved, flow.heights, left, width, gap);
-		return flow.bottom + moved;
+		const free = height === undefined ? 0 : height - used;
+		return placeColumnChildren(box, start, flow.top, flow.heights, left, width, gap, free) ?? flow.bottom;
 	}
-	const children = visibleChildren(box);
 	const asked = start === 0 ? flow.heights : flowColumn(node, 0, width, top).heights;
-	const items = children.map((child) => {
+	const heights = allocateHeights(box, asked, height, gap);
+	node.flowWidth = -1;
+	const free = height - extent(heights, gap);
+	return placeColumnChildren(box, 0, top, heights, left, width, gap, free) ?? top;
+}
+
+/** The heights of the children of a column of `height` rows that ask for `asked`. In a view they only shrink if set to. */
+function allocateHeights(box: Box, asked: readonly number[], height: number, gap: number): number[] {
+	const scrolls = box instanceof ScrollView;
+	const items = visibleChildren(box).map((child) => {
 		const sizing = sizingOf(child, "column");
 		return scrolls ? { ...sizing, shrink: sizing.shrink ?? 0 } : sizing;
 	});
-	const heights = allocateStackSizes(items, asked, height, gap);
-	node.flowWidth = -1;
-	const used = extent(heights, gap);
-	const moved = shift(used);
-	placeColumnChildren(box, 0, top + moved, heights, left, width, gap);
-	return top + moved + used;
+	return allocateStackSizes(items, asked, height, gap);
 }
 
-function packsAtEnd(style: BoxStyle): boolean {
-	return style.justifyContent === "end";
+/** Where justifyContent packs children, with the names CSS has for the ends of any flex container left out. */
+function packingOf({ justifyContent }: BaseBoxStyle): "start" | "end" | "center" | "space-between" {
+	if (justifyContent === undefined || justifyContent === "flex-start") return "start";
+	return justifyContent === "flex-end" ? "end" : justifyContent;
 }
 
-function endOffset(free: number, scrolls: boolean): number {
-	return scrolls ? Math.max(0, free) : free;
+/** How far justifyContent moves the first child from the start, when the children leave `free` cells. */
+function packingOffset(style: BaseBoxStyle, free: number, scrolls: boolean): number {
+	const room = scrolls ? Math.max(0, free) : free;
+	const packing = packingOf(style);
+	return packing === "center" ? Math.floor(room / 2) : packing === "end" ? room : 0;
 }
 
+/** How far "space-between" moves the child at `index` of `count`, in whole cells, as Chrome snaps edges to pixels. */
+function spreadOffset(free: number, index: number, count: number): number {
+	return free > 0 && count > 1 ? Math.round((free * index) / (count - 1)) : 0;
+}
+
+/**
+ * Places the children of a column from `start` on, in a column that has `free` rows more than they take, and returns the
+ * bottom of the last one, or undefined when it placed none.
+ */
 function placeColumnChildren(
 	box: Box,
 	start: number,
@@ -860,22 +955,33 @@ function placeColumnChildren(
 	left: number,
 	width: number,
 	gap: number,
-): void {
+	free: number,
+): number | undefined {
 	const node = box[layoutSymbol];
-	const { children } = node;
+	const { children, style } = node;
 	const sideways = scrollsSideways(box);
-	let y = top;
+	const scrolls = box instanceof ScrollView;
+	const spreads = packingOf(style) === "space-between";
+	const aligns = !stretches(style.alignItems);
+	let y = top + packingOffset(style, free, scrolls);
 	let next = 0;
+	let bottom: number | undefined;
 	for (let index = start; index < children.length; index++) {
 		const child = children[index]!;
 		if (leftOut(child)) continue;
+		const spread = spreads ? spreadOffset(free, next, heights.length) : 0;
 		const height = heights[next++]!;
-		const room = columnChildWidth(child, width);
-		if (placeElement(child, left, y, sideways ? sidewaysWidth(child, room) : room, height, room)) {
+		const room = columnChildWidth(style, child, width);
+		const childWidth = sideways ? sidewaysWidth(child, room) : room;
+		const beside = scrolls ? Math.max(0, width - childWidth) : width - childWidth;
+		const x = aligns ? left + alignOffset(style.alignItems, beside) : left;
+		if (placeElement(child, x, y + spread, childWidth, height, room)) {
 			node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
 		}
+		bottom = y + spread + height;
 		y += height + gap;
 	}
+	return bottom;
 }
 
 /** Places each visible child at the height it asks for, measured right before the child is placed. */
@@ -885,7 +991,7 @@ function placeInFlow(node: LayoutNode, width: number, left: number, top: number,
 	let bottom = top;
 	for (const [index, child] of node.children.entries()) {
 		if (leftOut(child)) continue;
-		const childWidth = columnChildWidth(child, width);
+		const childWidth = child[layoutSymbol].style.width ?? width;
 		const height = flowHeight(child, childWidth);
 		if (placeElement(child, left, y, childWidth, height)) node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
 		bottom = y + height;

@@ -1,7 +1,7 @@
 import {
+	type BaseBoxStyle,
 	Box,
-	type BoxStyle,
-	dispatchEvent,
+	type Element,
 	findInitialFocus,
 	hideFromTopLayer,
 	hooksSymbol,
@@ -10,17 +10,20 @@ import {
 	type Rect,
 	rendered,
 	rootOf,
+	type StateStyles,
 	showInTopLayer,
 	type TopLayerHooks,
 	topModalOf,
 } from "./element.ts";
-import { type ElementEventMap, type ListenerOptions, type TuiCancelEvent, TuiEvent } from "./events.ts";
+import { type ElementEventMap, type eventMap, type TuiCancelEvent, TuiEvent } from "./events.ts";
 import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
 
-/** Box styles; a dialog goes where the screen puts it, so it takes no position or insets. */
-export type DialogStyle = Omit<BoxStyle, "position" | "top" | "right" | "bottom" | "left">;
+type BaseDialogStyle = Omit<BaseBoxStyle, "position" | "top" | "right" | "bottom" | "left">;
 
-export interface DialogEventMap<TSelf = Dialog> extends ElementEventMap<TSelf> {
+/** Box styles; a dialog goes where the screen puts it, so it takes no position or insets. */
+export interface DialogStyle extends BaseDialogStyle, StateStyles<BaseDialogStyle> {}
+
+export interface DialogEventMap<TSelf = Element> extends ElementEventMap<TSelf> {
 	/** Sent when Escape or a click on the backdrop is about to close the dialog; preventDefault() keeps it open. Does not bubble. */
 	cancel: TuiCancelEvent<TSelf>;
 	/** Sent after the dialog closed, whatever closed it except leaving its document. Does not bubble. */
@@ -49,11 +52,13 @@ const SCREEN_GAP_ROWS = 1;
  * leaves as it is while the pointer goes to the document's root.
  *
  * showModal() focuses the first visible focusable descendant with autoFocus, or the first focusable descendant, or the
- * dialog itself, and close() restores the focus that was active before showModal(). So does taking the open dialog out
- * of its document, where a browser leaves nothing focused.
+ * dialog itself, and close() restores the focus that was active before showModal(). As in a browser, taking the open
+ * dialog out of its document closes it too, but leaves nothing focused and sends no event. Tab and Shift+Tab move the
+ * focus among what is in the dialog, and pass the dialog itself by.
  */
 export class Dialog extends Box {
 	declare readonly style: DialogStyle;
+	declare readonly [eventMap]: DialogEventMap;
 	/** @internal */
 	override readonly [hooksSymbol]: TopLayerHooks = {
 		modal: true,
@@ -72,6 +77,7 @@ export class Dialog extends Box {
 		super();
 		this[layoutSymbol].topLayer = true;
 		this[layoutSymbol].focusable = true;
+		this.tabbable = false;
 	}
 
 	get open(): boolean {
@@ -100,23 +106,7 @@ export class Dialog extends Box {
 		const wasTopModal = topModalOf(root) === this;
 		const hadFocus = this.contains(active) || (active === null && wasTopModal);
 		hideFromTopLayer(this, hadFocus);
-		dispatchEvent(this, new TuiEvent("close"), false);
-	}
-
-	override addEventListener<K extends keyof DialogEventMap<this>>(
-		type: K,
-		listener: (event: DialogEventMap<this>[K]) => void,
-		options?: ListenerOptions,
-	): void {
-		super.addEventListener(type as keyof ElementEventMap<this>, listener as never, options);
-	}
-
-	override removeEventListener<K extends keyof DialogEventMap<this>>(
-		type: K,
-		listener: (event: DialogEventMap<this>[K]) => void,
-		options?: { readonly capture?: boolean },
-	): void {
-		super.removeEventListener(type as keyof ElementEventMap<this>, listener as never, options);
+		this.dispatchEvent(new TuiEvent("close"));
 	}
 
 	private leaveTopLayer(): void {
@@ -127,7 +117,7 @@ export class Dialog extends Box {
 	private placeInTopLayer(columns: number, rows: number): Rect | undefined {
 		const room = { width: columns - 2 * SCREEN_GAP_COLUMNS, height: rows - 2 * SCREEN_GAP_ROWS };
 		if (room.width <= 0 || room.height <= 0 || !rendered(this)) return undefined;
-		const { style } = this;
+		const { style } = this[layoutSymbol];
 		const width = Math.min(
 			room.width,
 			limitSize(style.width ?? intrinsicWidth(this, room.width), style.minWidth, style.maxWidth),

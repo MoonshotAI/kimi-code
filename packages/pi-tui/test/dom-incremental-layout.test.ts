@@ -8,6 +8,7 @@ import { Box, CellCanvas, type Element, type PaintContext, ScrollView } from "..
 import { layoutDocument } from "../src/dom/layout.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { visibleWidth } from "../src/utils.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 
 /** A canvas that wraps its lines, and says so when they change. */
 class TextCanvas extends CellCanvas {
@@ -90,7 +91,8 @@ function column(...children: (Box | CellCanvas)[]): Box {
 
 function scrollView(...children: (Box | CellCanvas)[]): ScrollView {
 	const view = new ScrollView();
-	Object.assign(view.style, { flexBasis: 0, flexGrow: 1, scrollbarWidth: "none" });
+	Object.assign(view.style, { flexBasis: 0, flexGrow: 1 });
+	withoutScrollbars(view);
 	view.append(...children);
 	return view;
 }
@@ -277,7 +279,7 @@ function mutate(random: Random, root: Element): void {
 	if (boxes.length === 0) return;
 	const element = random.pick(elements);
 	const moves =
-		element !== root && !(element.parent instanceof WidthSwitch || element.parent instanceof MarkdownQuote);
+		element !== root && !(element.parentElement instanceof WidthSwitch || element.parentElement instanceof MarkdownQuote);
 	switch (random.int(0, 10)) {
 		case 0:
 			if (element instanceof TextCanvas) element.setLines(...randomLines(random));

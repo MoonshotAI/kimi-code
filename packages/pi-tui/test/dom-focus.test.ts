@@ -3,12 +3,13 @@ import { describe, it } from "node:test";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { Dialog } from "../src/dom/dialog.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
-import { Box, dispatchEvent, type Element, ScrollView, topLayerOf } from "../src/dom/element.ts";
+import { Box, dispatchEvent, type Element, isFocusedElement, ScrollView, topLayerOf } from "../src/dom/element.ts";
 import { TuiKeyboardEvent, TuiPasteEvent } from "../src/dom/events.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { DocumentPointer, type PointerInput } from "../src/dom/pointer.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 
 function createHarness(columns = 30, rows = 10) {
 	let legacyFocus: string | null = null;
@@ -83,11 +84,11 @@ describe("DOM focus and events", () => {
 		});
 
 		assert.strictEqual(document.activeElement, null);
-		assert.strictEqual(first.isFocused, false);
+		assert.strictEqual(isFocusedElement(first), false);
 
 		first.focus();
 		assert.strictEqual(document.activeElement, first);
-		assert.strictEqual(first.isFocused, true);
+		assert.strictEqual(isFocusedElement(first), true);
 		assert.deepStrictEqual(log.splice(0), [
 			"first:focus:active=true:related=true",
 			"group:focusin:first->null",
@@ -95,8 +96,8 @@ describe("DOM focus and events", () => {
 
 		second.focus();
 		assert.strictEqual(document.activeElement, second);
-		assert.strictEqual(first.isFocused, false);
-		assert.strictEqual(second.isFocused, true);
+		assert.strictEqual(isFocusedElement(first), false);
+		assert.strictEqual(isFocusedElement(second), true);
 		assert.deepStrictEqual(log.splice(0), [
 			"first:blur:active=true:related=true",
 			"group:focusout:first->second",
@@ -106,42 +107,6 @@ describe("DOM focus and events", () => {
 		second.blur();
 		assert.strictEqual(document.activeElement, null);
 		assert.deepStrictEqual(log.splice(0), ["group:focusout:second->null"]);
-	});
-
-	it("tells whether the focus is in an element or anywhere inside it, a Dialog or Popover child included", () => {
-		const { document, render } = createHarness();
-		const outer = new Box();
-		const inner = new Box();
-		const field = focusableBox();
-		const sibling = focusableBox();
-		inner.append(field);
-		outer.append(inner, sibling);
-		document.root.append(outer);
-		const within = () => [document.root, outer, inner, field, sibling].map((element) => element.hasFocusWithin);
-
-		assert.deepStrictEqual(within(), [false, false, false, false, false]);
-		field.focus();
-		assert.deepStrictEqual(within(), [true, true, true, true, false]);
-		sibling.focus();
-		assert.deepStrictEqual(within(), [true, true, false, false, true]);
-		sibling.blur();
-		assert.deepStrictEqual(within(), [false, false, false, false, false]);
-
-		for (const layer of [new Dialog(), new Popover()]) {
-			const button = focusableBox();
-			layer.append(button);
-			inner.append(layer);
-			if (layer instanceof Dialog) layer.showModal();
-			else layer.show();
-			render();
-			button.focus();
-			assert.strictEqual(document.activeElement, button);
-			assert.strictEqual(layer.hasFocusWithin, true);
-			assert.deepStrictEqual(within(), [true, true, true, false, false]);
-			layer.remove();
-			assert.strictEqual(layer.hasFocusWithin, false);
-			assert.deepStrictEqual(within(), [false, false, false, false, false]);
-		}
 	});
 
 	it("clears activeElement when detached, replaced, hidden, or made non-focusable", () => {
@@ -222,7 +187,7 @@ describe("DOM focus and events", () => {
 		const { document } = createHarness();
 		const detached = focusableBox();
 		detached.focus();
-		assert.strictEqual(detached.isFocused, false);
+		assert.strictEqual(isFocusedElement(detached), false);
 
 		const pageControl = focusableBox();
 		const underPopover = new Popover();
@@ -336,8 +301,8 @@ describe("DOM focus and events", () => {
 		}
 	});
 
-	it("puts the focus in the same place when open Dialogs and Popovers leave the document as when they close first", () => {
-		const leave = (seed: number, closeFirst: boolean) => {
+	it("leaves the focus alone when open Dialogs and Popovers leave the document without it, and gives it to nothing else otherwise", () => {
+		const leave = (seed: number) => {
 			let state = seed;
 			const random = (below: number): number => {
 				state = (state * 1103515245 + 12345) & 0x7fffffff;
@@ -346,9 +311,16 @@ describe("DOM focus and events", () => {
 			const { document, getLegacyFocus, setLegacyFocus } = createHarness();
 			const names = new Map<Element, string>();
 			const steps: string[] = [];
+			const heard: string[] = [];
+			const hear = (element: Element): void => {
+				for (const type of ["blur", "focus", "close"]) {
+					element.addEventListener(type as "blur", () => heard.push(`${type} ${names.get(element)}`));
+				}
+			};
 			const addField = (parent: Box): Box => {
 				const field = focusableBox();
 				names.set(field, `field ${names.size}`);
+				hear(field);
 				parent.append(field);
 				return field;
 			};
@@ -361,6 +333,7 @@ describe("DOM focus and events", () => {
 			for (let count = 1 + random(4); count > 0; count--) {
 				const layer = random(2) ? new Dialog() : new Popover();
 				names.set(layer, `${layer.constructor.name} ${names.size}`);
+				hear(layer);
 				const parent = holders[random(holders.length)]!;
 				parent.append(layer);
 				holders.push(layer);
@@ -382,28 +355,31 @@ describe("DOM focus and events", () => {
 
 			const gone = holders[random(holders.length)]!;
 			steps.push(`gone: ${names.get(gone) ?? "a part of the page"}`);
-			if (closeFirst) {
-				for (const layer of topLayerOf(document.root).toReversed()) {
-					if (gone.contains(layer)) (layer as Dialog | Popover).close();
-				}
-			}
+			const before = document.activeElement;
+			const shown = topLayerOf(document.root).filter((layer) => !gone.contains(layer));
+			const [heardBefore, legacyBefore] = [heard.length, getLegacyFocus()];
+			const expected = gone.contains(before) ? null : before;
 			if (random(2)) gone.remove();
 			else {
-				const parent = gone.parent as Box;
+				const parent = gone.parentElement as Box;
 				parent.replaceChildren(...parent.children.filter((child) => child !== gone));
 			}
-			const active = document.activeElement;
-			return { focus: active ? names.get(active) : getLegacyFocus(), steps: steps.join(", ") };
+			const where = `${steps.join(", ")} (seed ${seed})`;
+			assert.strictEqual(document.activeElement, expected, where);
+			assert.strictEqual(getLegacyFocus(), legacyBefore, where);
+			assert.deepStrictEqual(topLayerOf(document.root), shown, where);
+			assert.deepStrictEqual(heard.slice(heardBefore), [], where);
+			for (const [layer, name] of names) {
+				if (layer instanceof Dialog || layer instanceof Popover) {
+					assert.strictEqual(layer.open, shown.includes(layer), `${name}: ${where}`);
+				}
+			}
+			return expected === null && before !== null;
 		};
 
-		let kept = 0;
-		for (let seed = 1; seed <= 2000; seed++) {
-			const closed = leave(seed, true);
-			const removed = leave(seed, false);
-			assert.strictEqual(removed.focus, closed.focus, `${removed.steps} (seed ${seed})`);
-			if (closed.focus !== null) kept++;
-		}
-		assert.ok(kept > 1000);
+		let lost = 0;
+		for (let seed = 1; seed <= 2000; seed++) if (leave(seed)) lost++;
+		assert.ok(lost > 200 && lost < 1800, `${lost}`);
 	});
 
 	it("dispatches cancelable keydown and paste events along capture, target, and bubble phases", () => {
@@ -440,7 +416,7 @@ describe("DOM focus and events", () => {
 		assert.strictEqual(pasted, "line 1\nline 2");
 	});
 
-	it("focuses focusable targets on left press while keeping activeElement on non-focusable display clicks", () => {
+	it("gives the focus to what a left press is on, and takes it away when that cannot have it", () => {
 		const { document, pointer, render } = createHarness(20, 6);
 		const fieldA = focusableBox();
 		Object.assign(fieldA.style, { height: 1 });
@@ -456,10 +432,19 @@ describe("DOM focus and events", () => {
 		pointer.handle(release(1, 0), false);
 		assert.strictEqual(document.activeElement, fieldA);
 
+		const events: string[] = [];
+		for (const type of ["blur", "focusout"] as const) document.root.addEventListener(type, () => events.push(type));
+		fieldA.addEventListener("blur", (event) => events.push(`blur to ${event.relatedTarget}`));
+		transcript.addEventListener("pointerdown", (event) => event.preventDefault(), { once: true });
 		pointer.handle(press(1, 2), false);
 		pointer.handle(release(1, 2), false);
 		assert.strictEqual(document.activeElement, fieldA);
+		pointer.handle(press(1, 2), false);
+		pointer.handle(release(1, 2), false);
+		assert.strictEqual(document.activeElement, null);
+		assert.deepStrictEqual(events, ["blur to null", "focusout"]);
 
+		fieldA.focus();
 		fieldB.addEventListener("pointerdown", (e) => e.preventDefault(), { once: true });
 		pointer.handle(press(1, 1), false);
 		pointer.handle(release(1, 1), false);
@@ -468,6 +453,26 @@ describe("DOM focus and events", () => {
 		pointer.handle(press(1, 1), false);
 		pointer.handle(release(1, 1), false);
 		assert.strictEqual(document.activeElement, fieldB);
+	});
+
+	it("gives the focus to a Dialog when a left press in it is on what cannot have the focus", () => {
+		const { document, pointer, render } = createHarness(20, 7);
+		const dialog = new Dialog();
+		const field = focusableBox();
+		field.append(new TextBlock("field"));
+		dialog.append(field, new TextBlock("words"));
+		document.root.append(dialog);
+		dialog.showModal();
+		render();
+		assert.strictEqual(document.activeElement, field);
+		const blurred: unknown[] = [];
+		field.addEventListener("blur", (event) => blurred.push(event.relatedTarget));
+
+		const { x, y } = dialog.getBoundingClientRect();
+		pointer.handle(press(x, y + 1), false);
+		pointer.handle(release(x, y + 1), false);
+		assert.strictEqual(document.activeElement, dialog);
+		assert.deepStrictEqual(blurred, [dialog]);
 	});
 
 	describe("in ScrollViews", () => {
@@ -561,7 +566,8 @@ describe("DOM focus and events", () => {
 			line.style.textWrap = "nowrap";
 			card.append(line);
 			const view = new ScrollView();
-			Object.assign(view.style, { overflowX: "auto", scrollbarWidth: "none", flexBasis: 0, flexGrow: 1 });
+			Object.assign(view.style, { overflowX: "auto", flexBasis: 0, flexGrow: 1 });
+			withoutScrollbars(view);
 			view.append(above, card);
 			document.root.append(view);
 			render();
@@ -599,7 +605,7 @@ describe("DOM focus and events", () => {
 		assert.deepStrictEqual(block.getClientRects(), []);
 	});
 
-	it("fires blur on element removal, ignores hidden modal dialogs, and falls back to host focus when a saved element is removed", () => {
+	it("ignores hidden modal dialogs, and falls back to host focus when a saved element is removed", () => {
 		const { document, render, setLegacyFocus, getLegacyFocus } = createHarness(20, 6);
 		const field = focusableBox();
 		const outside = focusableBox();
@@ -635,10 +641,30 @@ describe("DOM focus and events", () => {
 		assert.strictEqual(document.activeElement, outside);
 		hiddenDialog.close();
 
-		const events2: string[] = [];
-		outside.addEventListener("blur", () => events2.push("blur"));
-		outside.remove();
+	});
+
+	it("takes the focus from an element that leaves the document without an event, and one that is hidden with blur", () => {
+		const { document } = createHarness();
+		const group = new Box();
+		const field = focusableBox();
+		group.append(field);
+		document.root.append(group);
+		const events: string[] = [];
+		for (const element of [document.root, field]) {
+			for (const type of ["blur", "focusout"] as const) element.addEventListener(type, () => events.push(type));
+		}
+		for (const leave of [() => field.remove(), () => group.remove(), () => group.replaceChildren()]) {
+			group.append(field);
+			document.root.append(group);
+			field.focus();
+			leave();
+			assert.strictEqual(document.activeElement, null);
+			assert.deepStrictEqual(events, []);
+		}
+		group.append(field);
+		field.focus();
+		field.hidden = true;
 		assert.strictEqual(document.activeElement, null);
-		assert.deepStrictEqual(events2, ["blur"]);
+		assert.deepStrictEqual(events, ["blur", "focusout", "focusout"]);
 	});
 });

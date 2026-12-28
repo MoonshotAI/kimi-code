@@ -87,7 +87,7 @@ export class ResizeObserver {
 		observations.push({ link, order: observationsMade++, width: undefined, height: undefined });
 		if (!node.inline) {
 			node.mayBeObserved = true;
-			markObservedWithin(target.parent);
+			markObservedWithin(target.parentElement);
 		}
 		queueResizeCheck(target);
 		hostOf(target)?.requestRender();
@@ -253,7 +253,7 @@ function contentRectOf(target: Element): Rect {
 }
 
 function laidOut(element: Element): boolean {
-	for (let current: Element | null = element; current; current = current.parent) {
+	for (let current: Element | null = element; current; current = current.parentElement) {
 		const node = current[layoutSymbol];
 		if (node.rect === EMPTY_RECT) return false;
 		if (node.topLayer) return true;
@@ -263,6 +263,6 @@ function laidOut(element: Element): boolean {
 
 function depthOf(element: Element): number {
 	let depth = 1;
-	for (let parent = element.parent; parent; parent = parent.parent) depth++;
+	for (let parent = element.parentElement; parent; parent = parent.parentElement) depth++;
 	return depth;
 }

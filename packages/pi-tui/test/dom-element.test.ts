@@ -33,7 +33,7 @@ describe("dom elements", () => {
 
 		assert.deepStrictEqual(names(first.children), []);
 		assert.deepStrictEqual(names(second.children), ["child"]);
-		assert.strictEqual(child.parent, second);
+		assert.strictEqual(child.parentElement, second);
 	});
 
 	it("inserts before the reference child, or last when there is none", () => {
@@ -58,13 +58,13 @@ describe("dom elements", () => {
 
 		box.replaceChildren(b, c, d);
 		assert.deepStrictEqual(names(box.children), ["b", "c", "d"]);
-		assert.strictEqual(a.parent, null);
+		assert.strictEqual(a.parentElement, null);
 		assert.deepStrictEqual(names(other.children), []);
-		assert.strictEqual(c.parent, box);
+		assert.strictEqual(c.parentElement, box);
 
 		box.replaceChildren();
 		assert.deepStrictEqual(names(box.children), []);
-		assert.strictEqual(b.parent, null);
+		assert.strictEqual(b.parentElement, null);
 	});
 
 	it("keeps one children array for the element's life, which changes as the children do", () => {
@@ -98,12 +98,12 @@ describe("dom elements", () => {
 		const [box, a, b] = [labeled("box"), labeled("a"), labeled("b")];
 		assert.throws(() => box.append(a, box));
 		assert.deepStrictEqual(names(box.children), []);
-		assert.strictEqual(a.parent, null);
+		assert.strictEqual(a.parentElement, null);
 
 		box.append(a);
 		assert.throws(() => box.append(b, box));
 		assert.deepStrictEqual(names(box.children), ["a"]);
-		assert.strictEqual(b.parent, null);
+		assert.strictEqual(b.parentElement, null);
 	});
 
 	it("removes an element from its parent, and does nothing for an element without one", () => {
@@ -112,9 +112,9 @@ describe("dom elements", () => {
 
 		child.remove();
 		assert.deepStrictEqual(names(box.children), []);
-		assert.strictEqual(child.parent, null);
+		assert.strictEqual(child.parentElement, null);
 		child.remove();
-		assert.strictEqual(child.parent, null);
+		assert.strictEqual(child.parentElement, null);
 	});
 
 	it("is connected while it is the root of a document or inside one", () => {
@@ -147,7 +147,7 @@ describe("dom elements", () => {
 		assert.deepStrictEqual(names(outer.children), ["inner"]);
 		assert.deepStrictEqual(names(inner.children), []);
 		assert.deepStrictEqual(names(detached.children), []);
-		assert.strictEqual(document.root.parent, null);
+		assert.strictEqual(document.root.parentElement, null);
 	});
 
 	it("requests a render for changes to connected elements only", () => {

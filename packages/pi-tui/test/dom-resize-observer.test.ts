@@ -182,7 +182,7 @@ describe("ResizeObserver", () => {
 	it("measures a ScrollView without the column and the row it keeps for scroll bars, and a Span as 0 by 0", () => {
 		const { document, frame } = createDocument(10, 5);
 		const view = new ScrollView();
-		Object.assign(view.style, { height: 4, overflowX: "auto" });
+		Object.assign(view.style, { height: 4, overflowX: "auto", scrollbarGutter: "stable" });
 		const wide = new TextBlock("x".repeat(30));
 		wide.style.textWrap = "nowrap";
 		view.append(wide);

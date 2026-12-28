@@ -18,6 +18,7 @@ import { DocumentPointer, hitTest, type PointerInput, scrollByWheel } from "../s
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 import { TestTui } from "./test-tui.ts";
 
 function createDocument(columns: number, rows: number) {
@@ -38,9 +39,11 @@ function text(content: string, style: Partial<TextBlockStyle> = {}): TextBlock {
 	return block;
 }
 
-function scrollView(style: Partial<ScrollStyle>, ...children: Element[]): ScrollView {
+/** A view with the style and children; `bars: false` leaves out its scroll bars and the room for them. */
+function scrollView({ bars, ...style }: Partial<ScrollStyle> & { bars?: false }, ...children: Element[]): ScrollView {
 	const view = new ScrollView();
 	Object.assign(view.style, style);
+	if (bars === false) withoutScrollbars(view);
 	view.append(...children);
 	return view;
 }
@@ -78,7 +81,7 @@ describe("ScrollView scrolled sideways", () => {
 	it("measures its content and the columns it shows as a browser does, and keeps scrollLeft in range", () => {
 		const { document, render } = createDocument(12, 3);
 		const view = scrollView(
-			{ height: 3, borderStyle: "solid", paddingLeft: 1, paddingRight: 1, scrollbarWidth: "none" },
+			{ height: 3, borderStyle: "solid", paddingLeft: 1, paddingRight: 1, bars: false },
 			text("0123456789abcdefghij", { width: 20 }),
 		);
 		document.root.append(view);
@@ -97,7 +100,7 @@ describe("ScrollView scrolled sideways", () => {
 
 	it("leaves the column it keeps for the scroll bar out of clientWidth, and shows no content there", () => {
 		const { document, render } = createDocument(8, 1);
-		const view = scrollView({ height: 1 }, text("0123456789", { width: 10 }));
+		const view = scrollView({ height: 1, scrollbarGutter: "stable" }, text("0123456789", { width: 10 }));
 		document.root.append(view);
 		assert.deepStrictEqual(render(), ["0123456"]);
 		assert.deepStrictEqual([view.scrollWidth, view.clientWidth], [10, 7]);
@@ -109,7 +112,7 @@ describe("ScrollView scrolled sideways", () => {
 	it("paints its children, finds them under the pointer and reports their boxes where scrollLeft moves them", () => {
 		const { document, render } = createDocument(6, 1);
 		const blocks = ["aaaa", "bbbb", "cccc"].map((content) => text(content, { flexShrink: 0 }));
-		const view = scrollView({ flexDirection: "row", height: 1, scrollbarWidth: "none" }, ...blocks);
+		const view = scrollView({ flexDirection: "row", height: 1, bars: false }, ...blocks);
 		document.root.append(view);
 		assert.deepStrictEqual(render(), ["aaaabb"]);
 		assert.strictEqual(view.scrollWidth, 12);
@@ -126,7 +129,7 @@ describe("ScrollView scrolled sideways", () => {
 	it("scrolls sideways to show an element, as little as it takes by default, now or after the next layout", () => {
 		const { document, render } = createDocument(10, 1);
 		const blocks = Array.from({ length: 6 }, (_, index) => text(`b${index}`, { width: 4, flexShrink: 0 }));
-		const view = scrollView({ flexDirection: "row", height: 1, scrollbarWidth: "none" }, ...blocks);
+		const view = scrollView({ flexDirection: "row", height: 1, bars: false }, ...blocks);
 		document.root.append(view);
 		render();
 
@@ -152,7 +155,7 @@ describe("ScrollView scrolled sideways", () => {
 	it("scrolls both ways at once to show an element in a view that scrolls both ways", () => {
 		const { document, render } = createDocument(6, 3);
 		const rows = Array.from({ length: 5 }, (_, index) => text(`${index}`.repeat(9) + `${index}`, { width: 10 }));
-		const view = scrollView({ height: 3, scrollbarWidth: "none" }, ...rows);
+		const view = scrollView({ height: 3, bars: false }, ...rows);
 		document.root.append(view);
 		render();
 
@@ -164,14 +167,14 @@ describe("ScrollView scrolled sideways", () => {
 	it("scrolls each view around an element in turn to show it", () => {
 		const { document, render } = createDocument(10, 4);
 		const target = text("target");
-		const inner = scrollView({ height: 3, scrollbarWidth: "none" }, text("a\nb\nc\nd\ne"), target, text("f\ng"));
-		const outer = scrollView({ height: 4, scrollbarWidth: "none" }, text("1\n2\n3\n4\n5"), inner, text("6\n7"));
+		const inner = scrollView({ height: 3, bars: false }, text("a\nb\nc\nd\ne"), target, text("f\ng"));
+		const outer = scrollView({ height: 4, bars: false }, text("1\n2\n3\n4\n5"), inner, text("6\n7"));
 		document.root.append(outer);
 		render();
-		target.scrollIntoView();
+		target.scrollIntoView({ block: "nearest" });
 		assert.deepStrictEqual([inner.scrollTop, outer.scrollTop], [3, 4]);
 		assert.deepStrictEqual(render(), ["5", "d", "e", "target"]);
-		target.scrollIntoView({ block: "start" });
+		target.scrollIntoView();
 		assert.deepStrictEqual([inner.scrollTop, outer.scrollTop], [5, 5]);
 		assert.strictEqual(render()[0], "target");
 	});
@@ -179,11 +182,11 @@ describe("ScrollView scrolled sideways", () => {
 	it("leaves alone a view that shows all of the view inside it, however tall the element in that is, as in Chrome", () => {
 		const { document, render } = createDocument(10, 6);
 		const tall = text("a\nb\nc\nd\ne\nf\ng\nh");
-		const inner = scrollView({ height: 3, scrollbarWidth: "none" }, tall);
-		const outer = scrollView({ height: 6, scrollbarWidth: "none" }, text("1\n2"), inner, text("3\n4\n5\n6\n7"));
+		const inner = scrollView({ height: 3, bars: false }, tall);
+		const outer = scrollView({ height: 6, bars: false }, text("1\n2"), inner, text("3\n4\n5\n6\n7"));
 		document.root.append(outer);
 		render();
-		tall.scrollIntoView();
+		tall.scrollIntoView({ block: "nearest" });
 		assert.deepStrictEqual([inner.scrollTop, outer.scrollTop], [0, 0]);
 		tall.scrollIntoView({ block: "end" });
 		assert.deepStrictEqual([inner.scrollTop, outer.scrollTop], [5, 0]);
@@ -195,7 +198,7 @@ describe("ScrollView scrolled sideways", () => {
 		field.focusable = true;
 		field.style.height = 1;
 		const late = text("late");
-		const view = scrollView({ height: 3, scrollbarWidth: "none" }, field, text("a\nb\nc\nd"));
+		const view = scrollView({ height: 3, bars: false }, field, text("a\nb\nc\nd"));
 		document.root.append(view);
 		field.focus();
 		render();
@@ -225,7 +228,7 @@ describe("ScrollView scrolled sideways", () => {
 
 		it("selects and copies the text where scrollLeft moved it", async () => {
 			const copied: string[] = [];
-			const view = scrollView({ height: 1, scrollbarWidth: "none" }, text("alpha beta gamma delta", { width: 22 }));
+			const view = scrollView({ height: 1, bars: false }, text("alpha beta gamma delta", { width: 22 }));
 			const root = new Box();
 			root.append(view);
 			const tui = await mount(root, 10, 2, {
@@ -249,7 +252,7 @@ describe("ScrollView scrolled sideways", () => {
 				invalidate: () => {},
 			});
 			lines.style.width = 16;
-			const view = scrollView({ width: 8, height: 2, scrollbarWidth: "none" }, lines);
+			const view = scrollView({ width: 8, height: 2, bars: false }, lines);
 			const root = new Box();
 			root.style.flexDirection = "row";
 			root.append(text("<"), view, text(">"));
@@ -267,6 +270,24 @@ describe("ScrollView scrolled sideways", () => {
 	});
 });
 
+describe("scrollIntoView", () => {
+	it("puts the top of the element at the top of the view by default, though the element shows already", () => {
+		const { document, render } = createDocument(4, 3);
+		const blocks = Array.from({ length: 6 }, (_, index) => text(`${index}`));
+		const view = scrollView({ height: 3 }, ...blocks);
+		document.root.append(view);
+		render();
+		blocks[1]!.scrollIntoView({ block: "nearest" });
+		assert.strictEqual(view.scrollTop, 0);
+		blocks[1]!.scrollIntoView();
+		assert.strictEqual(view.scrollTop, 1);
+		blocks[5]!.scrollIntoView();
+		assert.strictEqual(view.scrollTop, 3);
+		blocks[0]!.scrollIntoView({ inline: "nearest" });
+		assert.strictEqual(view.scrollTop, 0);
+	});
+});
+
 describe("ScrollView whose content does not fit", () => {
 	const rows = (count: number, style: Partial<TextBlockStyle> = {}): TextBlock =>
 		text(Array.from({ length: count }, (_, row) => `${row}`).join("\n"), style);
@@ -276,7 +297,7 @@ describe("ScrollView whose content does not fit", () => {
 		const head = rows(2);
 		const body = scrollView({ flexShrink: 1, minHeight: 3 }, rows(8));
 		const foot = rows(3);
-		const panel = scrollView({ scrollbarWidth: "none" }, head, body, foot);
+		const panel = scrollView({ bars: false }, head, body, foot);
 		document.root.append(panel);
 		const laidOut = (height: number): number[] => {
 			panel.style.height = height;
@@ -294,9 +315,9 @@ describe("ScrollView whose content does not fit", () => {
 		body.style.flexShrink = 1;
 		assert.deepStrictEqual(laidOut(8), [2, 3, 3, 0]);
 		body.remove();
-		assert.strictEqual(panel.scrollHeight, 8);
-		render();
-		assert.strictEqual(panel.scrollHeight, 5);
+		assert.deepStrictEqual([panel.scrollHeight, panel.clientHeight], [8, 8]);
+		panel.style.height = 4;
+		assert.deepStrictEqual([panel.scrollHeight, panel.clientHeight], [5, 4]);
 	});
 
 	it("does not stretch children that fit", () => {
@@ -306,7 +327,7 @@ describe("ScrollView whose content does not fit", () => {
 		document.root.append(panel);
 		render();
 		assert.strictEqual(body.getBoundingClientRect().height, 4);
-		assert.strictEqual(panel.scrollHeight, 6);
+		assert.strictEqual(panel.scrollHeight, 10);
 	});
 });
 
@@ -324,9 +345,9 @@ describe("Text that does not wrap in a ScrollView whose overflowX is auto", () =
 	}
 
 	/** Shows the children in a view 30 columns wide without scroll bars, which scrolls sideways. */
-	function show(style: Partial<ScrollStyle>, ...children: Element[]) {
+	function show(style: Parameters<typeof scrollView>[0], ...children: Element[]) {
 		const { document, render } = createDocument(30, 12);
-		const view = scrollView({ overflowX: "auto", scrollbarWidth: "none", ...style }, ...children);
+		const view = scrollView({ overflowX: "auto", bars: false, ...style }, ...children);
 		document.root.append(view);
 		render();
 		return { document, render, view };
@@ -360,7 +381,7 @@ describe("Text that does not wrap in a ScrollView whose overflowX is auto", () =
 	it("leaves text that wraps, text with an ellipsis and views inside at the width of the view", () => {
 		const paragraph = text(PROSE);
 		const cut = line({ textOverflow: "ellipsis" });
-		const inner = scrollView({ overflowX: "auto", scrollbarWidth: "none" }, line());
+		const inner = scrollView({ overflowX: "auto", bars: false }, line());
 		const others = [paragraph, cut, inner];
 		const widths = () => others.map((element) => element.getBoundingClientRect().width);
 
@@ -419,7 +440,7 @@ describe("Text that does not wrap in a ScrollView whose overflowX is auto", () =
 	});
 
 	it("can be scrolled to in a view that the padding and borders of its boxes fill, as in Chrome", () => {
-		const view = scrollView({ overflowX: "auto", scrollbarWidth: "none" }, box(framed, box(framed, line())));
+		const view = scrollView({ overflowX: "auto", bars: false }, box(framed, box(framed, line())));
 		for (const columns of [8, 4, 1]) {
 			const { document, render } = createDocument(columns, 5);
 			document.root.append(view);
@@ -430,25 +451,20 @@ describe("Text that does not wrap in a ScrollView whose overflowX is auto", () =
 		}
 	});
 
-	it("gets a row for the scroll bar in a view without a height, unless the bar is thin or not drawn", () => {
+	it("gets a row for the scroll bar in a view without a height", () => {
 		const { document, render } = createDocument(30, 5);
 		const long = line();
 		const view = scrollView({ overflowX: "auto" }, text("first"), long);
 		document.root.append(view, text("after"));
-		const bar = "━━━━━━━━━━━━━────────────────";
-		assert.deepStrictEqual(render(), ["first", LINE.slice(0, 29), bar, "after", ""]);
+		const bar = "━━━━━━━━━━━━━━────────────────";
+		assert.deepStrictEqual(render(), ["first", LINE.slice(0, 30), bar, "after", ""]);
 		assert.deepStrictEqual([view.scrollHeight, view.clientHeight], [2, 2]);
 		view.style.flexDirection = "row";
-		assert.deepStrictEqual(render().slice(1, 3), [`${"━".repeat(12)}${"─".repeat(17)}`, "after"]);
+		assert.deepStrictEqual(render().slice(1, 3), [`${"━".repeat(13)}${"─".repeat(17)}`, "after"]);
 		view.style.flexDirection = "column";
 
 		long.textContent = "short";
 		assert.deepStrictEqual(render(), ["first", "short", "after", "", ""]);
-		long.textContent = LINE;
-		for (const scrollbarWidth of ["thin", "none"] as const) {
-			view.style.scrollbarWidth = scrollbarWidth;
-			assert.strictEqual(render()[2], "after", scrollbarWidth);
-		}
 	});
 
 	it("keeps scrollWidth and scrollLeft right as the text and the rows change", () => {
@@ -480,7 +496,7 @@ describe("Text that does not wrap in a ScrollView whose overflowX is auto", () =
 		const texts = [text("1234567 1234567 1234567 1234567"), text("0123456789012345", { textWrap: "nowrap" })];
 		const rows = box({}, box({ flexDirection: "row" }, ...texts));
 		const { document, render, view } = show({}, rows);
-		const other = scrollView({ scrollbarWidth: "none" });
+		const other = scrollView({ bars: false });
 		document.root.append(other);
 		const sizes = () => {
 			render();
@@ -530,7 +546,9 @@ describe("Text that does not wrap in a ScrollView whose overflowX is auto", () =
 		const hidden = show({ overflowX: "hidden" }, box(framed, line()), box({ flexDirection: "row" }, text(PROSE), line()));
 		assert.strictEqual(hidden.view.scrollWidth, 30);
 		const sized = show({}, line({ width: 8 }), box({ width: 12 }, line()));
-		assert.strictEqual(sized.view.scrollWidth, 12);
+		assert.strictEqual(sized.view.scrollWidth, 30);
+		sized.view.scrollLeft = 1;
+		assert.strictEqual(sized.view.scrollLeft, 0);
 	});
 
 	it("leaves what is in a box that sets its width as it is outside the view", () => {
@@ -567,7 +585,7 @@ describe("Text that does not wrap in a ScrollView whose overflowX is auto", () =
 
 	it("is selected and copied where it is scrolled to, without the borders of the box around it", async () => {
 		const copied: string[] = [];
-		const view = scrollView({ overflowX: "auto", scrollbarWidth: "none" }, box(framed, line(), line()));
+		const view = scrollView({ overflowX: "auto", bars: false }, box(framed, line(), line()));
 		const tui = await mount(box({}, view), 30, 5, {
 			copySelection: async (copiedText) => {
 				copied.push(copiedText);
@@ -587,7 +605,7 @@ describe("The wheel over a ScrollView", () => {
 	it("scrolls the view sideways where its overflowX is auto, and up and down unless its overflowY is hidden", () => {
 		const { document, render } = createDocument(10, 4);
 		const rows = Array.from({ length: 5 }, (_, index) => text(`row ${index} `.repeat(3), { width: 18 }));
-		const view = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
+		const view = scrollView({ flexGrow: 1, flexBasis: 0, bars: false }, ...rows);
 		shownPopover(document, 8, 3, view);
 		render();
 		const pointer = new DocumentPointer(document);
@@ -611,13 +629,13 @@ describe("The wheel over a ScrollView", () => {
 	it("goes to the closest view that can scroll the way it turns, which keeps all of the turn, as in Chrome", () => {
 		const { document, render } = createDocument(10, 5);
 		const lines = ["a0", "a1", "a2", "a3", "a4"].map((row) => text(row));
-		const inner = scrollView({ height: 2, scrollbarWidth: "none" }, ...lines);
+		const inner = scrollView({ height: 2, bars: false }, ...lines);
 		const strip = scrollView(
-			{ height: 1, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" },
+			{ height: 1, overflowX: "auto", overflowY: "hidden", bars: false },
 			text("s".repeat(20), { width: 20 }),
 		);
 		const wide = Array.from({ length: 4 }, (_, index) => text(`${index}`.repeat(16), { width: 16 }));
-		const outerStyle = { flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "none" } as const;
+		const outerStyle = { flexGrow: 1, flexBasis: 0, overflowX: "auto", bars: false } as const;
 		const outer = scrollView(outerStyle, inner, strip, ...wide);
 		shownPopover(document, 8, 4, outer);
 		render();
@@ -648,11 +666,11 @@ describe("The wheel over a ScrollView", () => {
 	it("keeps a turn either way in a view whose overscrollBehavior is contain, though it cannot scroll that way", () => {
 		const { document, render } = createDocument(10, 4);
 		const inner = scrollView(
-			{ height: 2, scrollbarWidth: "none", overscrollBehavior: "contain" },
+			{ height: 2, bars: false, overscrollBehavior: "contain" },
 			...["a0", "a1", "a2"].map((row) => text(row)),
 		);
 		const outer = scrollView(
-			{ flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "none" },
+			{ flexGrow: 1, flexBasis: 0, overflowX: "auto", bars: false },
 			inner,
 			text("w".repeat(16), { width: 16 }),
 		);
@@ -672,7 +690,7 @@ describe("The wheel over a ScrollView", () => {
 	it("tells the listeners the columns and the rows of the turn, and scrolls nothing when one cancels it", () => {
 		const { document, render } = createDocument(10, 4);
 		const view = scrollView(
-			{ flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "none" },
+			{ flexGrow: 1, flexBasis: 0, overflowX: "auto", bars: false },
 			...Array.from({ length: 5 }, () => text("x".repeat(16), { width: 16 })),
 		);
 		shownPopover(document, 8, 3, view);
@@ -694,23 +712,23 @@ describe("The wheel over a ScrollView", () => {
 	it("scrolls the document's scrolling element sideways when nothing in the popover takes the turn", () => {
 		const { document, render } = createDocument(10, 6);
 		const lines = ["a0", "a1", "a2"].map((row) => text(row));
-		const view = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...lines);
+		const view = scrollView({ flexGrow: 1, flexBasis: 0, bars: false }, ...lines);
 		shownPopover(document, 6, 2, view);
 		const page = scrollView(
-			{ flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "none" },
+			{ flexGrow: 1, flexBasis: 0, overflowX: "auto", bars: false },
 			...Array.from({ length: 8 }, () => text("p".repeat(20), { width: 20 })),
 		);
 		document.root.append(page);
 		document.scrollingElement = page;
 		render();
 
-		assert.strictEqual(scrollByWheel(document, view, view.parent!, 3, 0), true);
+		assert.strictEqual(scrollByWheel(document, view, view.parentElement!, 3, 0), true);
 		assert.strictEqual(page.scrollLeft, 3);
-		assert.strictEqual(scrollByWheel(document, view, view.parent!, -5, 0), true);
-		assert.strictEqual(scrollByWheel(document, view, view.parent!, -5, 0), false);
+		assert.strictEqual(scrollByWheel(document, view, view.parentElement!, -5, 0), true);
+		assert.strictEqual(scrollByWheel(document, view, view.parentElement!, -5, 0), false);
 		assert.strictEqual(page.scrollLeft, 0);
 		page.style.overflowX = "hidden";
-		assert.strictEqual(scrollByWheel(document, view, view.parent!, 3, 0), false);
+		assert.strictEqual(scrollByWheel(document, view, view.parentElement!, 3, 0), false);
 		assert.strictEqual(page.scrollLeft, 0);
 	});
 
@@ -742,7 +760,7 @@ describe("The wheel over a ScrollView", () => {
 			const field = new Box();
 			field.focusable = true;
 			field.style.height = 1;
-			const view = scrollView({ height: 2, scrollbarWidth: "none" }, text("a\nb\nc"), field);
+			const view = scrollView({ height: 2, bars: false }, text("a\nb\nc"), field);
 			const root = new Box();
 			root.append(...blocks, view);
 			const tui = await mount(root, 10, 4);
@@ -751,7 +769,7 @@ describe("The wheel over a ScrollView", () => {
 			assert.deepStrictEqual([page.scrollHeight, page.clientHeight], [14, 4]);
 
 			page.scrollTop = 8;
-			blocks[9]!.scrollIntoView();
+			blocks[9]!.scrollIntoView({ block: "nearest" });
 			assert.strictEqual(page.scrollTop, 8);
 			blocks[3]!.scrollIntoView();
 			assert.deepStrictEqual(await tui.draw(), ["row 3", "row 4", "row 5", "row 6"]);
@@ -776,23 +794,20 @@ describe("ScrollView scroll bars", () => {
 
 	it("takes the last row for a bar across while the content is wider than the view, and shows one row less", () => {
 		const { document, render, buffer } = createDocument(10, 4);
-		const view = scrollView({ height: 4, overflowX: "auto" }, ...wideRows(2, 18));
+		const view = scrollView({ height: 4, overflowX: "auto" }, ...wideRows(2, 20));
 		document.root.append(view);
-		assert.deepStrictEqual(render(), ["0abcdefgh", "1abcdefgh", "", "━━━━━────"]);
-		assert.deepStrictEqual([view.scrollWidth, view.clientWidth, view.clientHeight], [18, 9, 3]);
-		const [thumb, track] = [buffer().fg[3 * 10], buffer().fg[3 * 10 + 8]];
+		assert.deepStrictEqual(render(), ["0abcdefghi", "1abcdefghi", "", "━━━━━─────"]);
+		assert.deepStrictEqual([view.scrollWidth, view.clientWidth, view.clientHeight], [20, 10, 3]);
+		const [thumb, track] = [buffer().fg[3 * 10], buffer().fg[3 * 10 + 9]];
 		assert.deepStrictEqual([thumb, track], [cellColor(indexedColor(7)), cellColor(indexedColor(8))]);
-		view.scrollLeft = 9;
-		assert.deepStrictEqual(render(), ["ijklmnopq", "ijklmnopq", "", "────━━━━━"]);
+		view.scrollLeft = 10;
+		assert.deepStrictEqual(render(), ["jklmnopqrs", "jklmnopqrs", "", "─────━━━━━"]);
 
-		view.replaceChildren(...wideRows(2, 9));
-		assert.deepStrictEqual(render(), ["0abcdefgh", "1abcdefgh", "", ""]);
+		view.replaceChildren(...wideRows(2, 10));
+		assert.deepStrictEqual(render(), ["0abcdefghi", "1abcdefghi", "", ""]);
 		assert.strictEqual(view.clientHeight, 4);
-		view.replaceChildren(...wideRows(2, 18));
+		view.replaceChildren(...wideRows(2, 20));
 		view.style.overflowX = "hidden";
-		assert.deepStrictEqual(render(), ["0abcdefgh", "1abcdefgh", "", ""]);
-		assert.strictEqual(view.clientHeight, 4);
-		Object.assign(view.style, { overflowX: "auto", scrollbarWidth: "none" });
 		assert.deepStrictEqual(render(), ["0abcdefghi", "1abcdefghi", "", ""]);
 		assert.strictEqual(view.clientHeight, 4);
 	});
@@ -809,84 +824,91 @@ describe("ScrollView scroll bars", () => {
 		assert.strictEqual(view.scrollTop, 3);
 	});
 
-	it("draws a thin bar's thumb across the bottom border in its color, bold, and takes no row for it", () => {
-		const { document, render, buffer } = createDocument(10, 5);
-		const style = { height: 5, borderStyle: "rounded", borderColor: indexedColor(4) } as const;
-		const view = scrollView({ ...style, overflowX: "auto", scrollbarWidth: "thin" }, ...wideRows(2, 16));
-		document.root.append(view);
-		const shown = ["╭────────╮", "│0abcdefg│", "│1abcdefg│", "│        │", "╰━━━━────╯"];
-		assert.deepStrictEqual(render(), shown);
-		assert.deepStrictEqual([view.scrollWidth, view.clientWidth, view.clientHeight], [16, 8, 3]);
-		const thumb = 4 * 10 + 1;
-		assert.deepStrictEqual([buffer().fg[thumb], buffer().attrs[thumb]], [cellColor(indexedColor(4)), CellAttr.Bold]);
-		view.style.borderBottomColor = indexedColor(2);
-		render();
-		assert.strictEqual(buffer().fg[thumb], cellColor(indexedColor(2)));
-		view.scrollLeft = 8;
-		assert.deepStrictEqual(render()[4], "╰────━━━━╯");
-	});
-
 	it("draws no bar, and keeps no column for one, down a view whose overflowY is hidden", () => {
 		const { document, render } = createDocument(6, 3);
 		const view = scrollView({ flexGrow: 1, flexBasis: 0, overflowY: "hidden" }, ...wideRows(9, 6));
 		document.root.append(view);
 		assert.deepStrictEqual(render(), ["0abcde", "1abcde", "2abcde"]);
 		assert.strictEqual(view.clientWidth, 6);
-		view.style.scrollbarWidth = "thin";
+		view.style.scrollbarGutter = "stable";
 		assert.deepStrictEqual(render(), ["0abcde", "1abcde", "2abcde"]);
+	});
+
+	it("keeps a column for the bar only while the content is taller than the view, or always when it is stable", () => {
+		const { document, render } = createDocument(6, 3);
+		const block = text("0123456789");
+		const view = scrollView({ height: 2 }, block);
+		document.root.append(view);
+		assert.deepStrictEqual(render(), ["012345", "6789", ""]);
+		assert.deepStrictEqual([view.clientWidth, view.clientHeight], [6, 2]);
+
+		// It fits in two rows without the bar, so the bar does not come though beside it the text would take three.
+		block.textContent = "0123456789ab";
+		assert.deepStrictEqual(render(), ["012345", "6789ab", ""]);
+		block.textContent = "0123456789abc";
+		assert.deepStrictEqual(render(), ["01234┃", "56789┃", ""]);
+		assert.deepStrictEqual([view.clientWidth, view.scrollWidth, view.scrollHeight], [5, 5, 3]);
+
+		block.textContent = "0123";
+		assert.deepStrictEqual(render(), ["0123", "", ""]);
+		assert.strictEqual(view.clientWidth, 6);
+		view.style.scrollbarGutter = "stable";
+		assert.deepStrictEqual(render(), ["0123", "", ""]);
+		assert.strictEqual(view.clientWidth, 5);
+	});
+
+	it("keeps the column as children come, change and go, as a layout from scratch does", () => {
+		const { document, render } = createDocument(5, 3);
+		const blocks = Array.from({ length: 6 }, (_, index) => text(`${index}`));
+		const view = scrollView({ height: 3 });
+		document.root.append(view);
+		const steps: readonly (() => void)[] = [
+			() => view.append(...blocks.slice(0, 3)),
+			() => view.append(...blocks.slice(3)),
+			() => void (blocks[5]!.textContent = "567\n8"),
+			() => void (blocks[0]!.textContent = "01234567"),
+			() => blocks[1]!.remove(),
+			() => view.replaceChildren(blocks[0]!, blocks[2]!),
+			() => void (blocks[0]!.textContent = "0"),
+		];
+		for (const [index, step] of steps.entries()) {
+			step();
+			const fresh = createDocument(5, 3);
+			const copies = view.children.map((child) => text((child as TextBlock).textContent));
+			fresh.document.root.append(scrollView({ height: 3 }, ...copies));
+			assert.deepStrictEqual(render(), fresh.render(), `step ${index}`);
+		}
+	});
+
+	it("says that its content is at least as large as what shows of it", () => {
+		const { document, render } = createDocument(8, 4);
+		const view = scrollView({ height: 4, borderStyle: "solid", overflowX: "auto" }, text("a", { width: 1 }));
+		document.root.append(view);
+		render();
+		assert.deepStrictEqual([view.scrollWidth, view.clientWidth], [6, 6]);
+		assert.deepStrictEqual([view.scrollHeight, view.clientHeight], [2, 2]);
+		view.hidden = true;
+		render();
+		assert.ok(view.scrollWidth >= view.clientWidth && view.scrollHeight >= view.clientHeight);
 	});
 
 	it("drags the thumb of a bar across, draws it solid while it is dragged, and jumps to a press on the track", () => {
 		const { document, render } = createDocument(10, 4);
-		const view = scrollView({ flexGrow: 1, flexBasis: 0, overflowX: "auto" }, ...wideRows(2, 18));
+		const view = scrollView({ flexGrow: 1, flexBasis: 0, overflowX: "auto" }, ...wideRows(2, 20));
 		shownPopover(document, 10, 3, view);
 		const pointer = new DocumentPointer(document);
-		assert.deepStrictEqual(render().slice(0, 3), ["0abcdefgh", "1abcdefgh", "━━━━━────"]);
+		assert.deepStrictEqual(render().slice(0, 3), ["0abcdefghi", "1abcdefghi", "━━━━━─────"]);
 		pointer.handle(input("press", 1, 2), false);
-		assert.deepStrictEqual(render()[2], "█████────");
-		pointer.handle(input("drag", 5, 2), false);
-		assert.strictEqual(view.scrollLeft, 9);
-		assert.deepStrictEqual(render().slice(0, 3), ["ijklmnopq", "ijklmnopq", "────█████"]);
-		pointer.handle(input("release", 5, 2), false);
-		assert.deepStrictEqual(render()[2], "────━━━━━");
+		assert.deepStrictEqual(render()[2], "█████─────");
+		pointer.handle(input("drag", 6, 2), false);
+		assert.strictEqual(view.scrollLeft, 10);
+		assert.deepStrictEqual(render().slice(0, 3), ["jklmnopqrs", "jklmnopqrs", "─────█████"]);
+		pointer.handle(input("release", 6, 2), false);
+		assert.deepStrictEqual(render()[2], "─────━━━━━");
 
 		pointer.handle(input("press", 1, 2), false);
 		pointer.handle(input("release", 1, 2), false);
 		assert.strictEqual(view.scrollLeft, 0);
-	});
-
-	it("drags a thin thumb drawn across the content's last row, and leaves the rest of the row to the content", () => {
-		const { document, render } = createDocument(10, 4);
-		const rows = wideRows(3, 20);
-		const view = scrollView({ flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "thin" }, ...rows);
-		shownPopover(document, 10, 3, view);
-		const pointer = new DocumentPointer(document);
-		const pressed: unknown[] = [];
-		view.addEventListener("pointerdown", (event) => pressed.push(event.target));
-		assert.deepStrictEqual(render().slice(0, 3), ["0abcdefghi", "1abcdefghi", "━━━━━efghi"]);
-		pointer.handle(input("press", 2, 2), false);
-		pointer.handle(input("drag", 7, 2), false);
-		pointer.handle(input("release", 7, 2), false);
-		assert.strictEqual(view.scrollLeft, 10);
-		assert.deepStrictEqual(render().slice(0, 3), ["jklmnopqrs", "jklmnopqrs", "jklmn━━━━━"]);
-		assert.deepStrictEqual(pressed, [view]);
-
-		pointer.handle(input("press", 2, 2), false);
-		pointer.handle(input("release", 2, 2), false);
-		assert.deepStrictEqual([view.scrollLeft, pressed], [10, [view, rows[2]]]);
-	});
-
-	it("drags a vertical thin thumb from the bottom-right corner when the horizontal thin thumb is elsewhere", () => {
-		const { document, render } = createDocument(10, 4);
-		const view = scrollView({ flexGrow: 1, flexBasis: 0, overflowX: "auto", scrollbarWidth: "thin" }, ...wideRows(8, 20));
-		shownPopover(document, 10, 4, view);
-		view.scrollTop = 4;
-		assert.strictEqual(render()[3]?.[9], "┃");
-		const pointer = new DocumentPointer(document);
-		pointer.handle(input("press", 9, 3), false);
-		pointer.handle(input("drag", 9, 0), false);
-		pointer.handle(input("release", 9, 0), false);
-		assert.strictEqual(view.scrollTop, 0);
 	});
 });
 
@@ -923,7 +945,7 @@ describe("The wheel on TuiDomScreen", () => {
 	}
 
 	function strip(width: number): ScrollView {
-		const style = { height: 1, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" } as const;
+		const style = { height: 1, overflowX: "auto", overflowY: "hidden", bars: false } as const;
 		return scrollView(style, text("s".repeat(width), { width }));
 	}
 
@@ -973,7 +995,7 @@ describe("The wheel on TuiDomScreen", () => {
 	it("scrolls a view only sideways with Shift and the wheel, and nothing once the view is at its edge", async (t) => {
 		const sideways = strip(14);
 		const rows = Array.from({ length: 10 }, (_, index) => (index === 1 ? sideways : text(`row ${index}`)));
-		const outer = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
+		const outer = scrollView({ flexGrow: 1, flexBasis: 0, bars: false }, ...rows);
 		const { tui, page, wheel, pause } = await screenWith(t, {}, outer);
 		const scrolled: number[][] = [];
 		const turn = async (button: number) => {
@@ -997,7 +1019,7 @@ describe("The wheel on TuiDomScreen", () => {
 	it("keeps a dominant run of turns steady against stray cross-axis wobble, and breaks out on sustained vertical intent", async (t) => {
 		const sideways = strip(40);
 		const rows = Array.from({ length: 10 }, (_, index) => (index === 3 ? sideways : text(`row ${index}`)));
-		const outer = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
+		const outer = scrollView({ flexGrow: 1, flexBasis: 0, bars: false }, ...rows);
 		const { tui, wheel, pause } = await screenWith(t, {}, outer);
 
 		// The wheel goes down over row 1 of the popover, and the sideways view slides past under it, while the terminal
@@ -1019,16 +1041,16 @@ describe("The wheel on TuiDomScreen", () => {
 
 	it("holds horizontal latch against isolated edge drift while letting a second vertical turn scroll, and chains nested views unless contained", async (t) => {
 		const inner = scrollView(
-			{ height: 1, overflowX: "auto", scrollbarWidth: "none" },
+			{ height: 1, overflowX: "auto", bars: false },
 			...Array.from({ length: 3 }, (_, index) => text(`${index}${"i".repeat(12)}`, { width: 13 })),
 		);
 		const wide = scrollView(
-			{ height: 2, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" },
+			{ height: 2, overflowX: "auto", overflowY: "hidden", bars: false },
 			inner,
 			text("w".repeat(16), { width: 16 }),
 		);
 		const rows = Array.from({ length: 10 }, (_, index) => (index === 1 ? wide : text(`row ${index}`)));
-		const outer = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
+		const outer = scrollView({ flexGrow: 1, flexBasis: 0, bars: false }, ...rows);
 		const { tui, wheel, pause } = await screenWith(t, {}, outer);
 
 		for (let step = 0; step < 20; step++) await wheel(67, 1, 1);
@@ -1052,7 +1074,7 @@ describe("The wheel on TuiDomScreen", () => {
 	it("treats Shift and the wheel over a sideways view as explicit sideways scrolling even right after vertical scrolling", async (t) => {
 		const sideways = strip(14);
 		const rows = Array.from({ length: 10 }, (_, index) => (index === 2 ? sideways : text(`row ${index}`)));
-		const outer = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
+		const outer = scrollView({ flexGrow: 1, flexBasis: 0, bars: false }, ...rows);
 		const { tui, wheel } = await screenWith(t, {}, outer);
 
 		// Scroll down one row so sideways sits under (1, 1), then press Shift+wheel within 16 ms.
@@ -1098,9 +1120,9 @@ describe("A gesture of the wheel over nested ScrollViews", () => {
 		t.mock.method(performance, "now", () => now);
 		const { document, render } = createDocument(10, 4);
 		const rows = (name: string, count: number) => Array.from({ length: count }, (_, index) => text(`${name}${index}`));
-		const inner = scrollView({ height: 2, flexShrink: 0, scrollbarWidth: "none" }, ...rows("i", 6));
+		const inner = scrollView({ height: 2, flexShrink: 0, bars: false }, ...rows("i", 6));
 		const outer = scrollView(
-			{ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" },
+			{ flexGrow: 1, flexBasis: 0, bars: false },
 			...rows("head", 2),
 			inner,
 			...rows("tail", 9),
@@ -1180,7 +1202,7 @@ describe("A gesture of the wheel on TuiDomScreen", () => {
 	it("goes on scrolling the page when a ScrollView of the document slides under the pointer", async (t) => {
 		let now = 1000;
 		t.mock.method(performance, "now", () => now);
-		const inner = scrollView({ height: 3, flexShrink: 0, scrollbarWidth: "none" });
+		const inner = scrollView({ height: 3, flexShrink: 0, bars: false });
 		inner.append(...Array.from({ length: 9 }, (_, index) => text(`inner ${index}`)));
 		const root = new Box();
 		root.append(text("head 0"), text("head 1"), inner, ...Array.from({ length: 12 }, (_, index) => text(`tail ${index}`)));

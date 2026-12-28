@@ -1,25 +1,41 @@
 import { AnsiComponentElement } from "./ansi-component-element.ts";
 import { pointerTargetAt, type TuiDocument, topLayerRects } from "./document.ts";
 import {
-	bordersOf,
 	canFocusElement,
+	clearActiveElement,
 	type ConcreteCursor,
 	type Cursor,
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
 	giveFocus,
+	isActive,
+	isHovered,
 	layoutSymbol,
 	nearestTopLayerOf,
+	placedRectSymbol,
 	type Rect,
 	rendered,
 	ScrollView,
+	scrollLeftSymbol,
 	scrollMetricsSymbol,
+	scrollTopSymbol,
+	setActive,
+	setHovered,
+	setInputModality,
 	takeSelection,
 	takesPointer,
+	topLayerHooksOf,
 } from "./element.ts";
 import { WHEEL_GESTURE_MS } from "../tui.ts";
-import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEvent, TuiWheelEvent } from "./events.ts";
+import {
+	type PointerButton,
+	type PointerEventInit,
+	TuiCancelEvent,
+	type TuiEventInit,
+	TuiPointerEvent,
+	TuiWheelEvent,
+} from "./events.ts";
 import { Dialog } from "./dialog.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { Popover } from "./popover.ts";
@@ -85,6 +101,7 @@ export interface PointerCursorContext {
 const DOUBLE_CLICK_MS = 500;
 /** The scroll bars of a view, the one painted last, which is on top where they meet, first. */
 const SCROLL_AXES: readonly ScrollAxis[] = ["x", "y"];
+const FROM_USER: TuiEventInit = { bubbles: true, cancelable: true };
 const BUTTON_BITS: Readonly<Record<PointerButton, number>> = { left: 1, right: 2, middle: 4, none: 0 };
 
 export function hitTest(document: TuiDocument, x: number, y: number): Hit | undefined {
@@ -104,35 +121,8 @@ export function hitTest(document: TuiDocument, x: number, y: number): Hit | unde
 function hitWithin(element: Element, rect: Rect, x: number, y: number): Element | undefined {
 	const placed = pointerTargetAt(element, rect, rect, rect, x, y);
 	if (!placed) return undefined;
-	const hit =
-		placed.element instanceof TextBlock
-			? (spanAt(placed.element, x - placed.rect.x, y - placed.rect.y) ?? placed.element)
-			: placed.element;
-	let over = hit;
-	// A view draws its bars after all that is inside it, so the outermost thumb on the cell is on top.
-	for (let at: Element | null = hit; at; at = at === element ? null : at.parent) {
-		if ((at instanceof ScrollView || at instanceof TextArea) && thumbCovers(at, x, y)) over = at;
-	}
-	return over;
-}
-
-/**
- * Whether the view's thin bar along `axis` draws its thumb, and no track, over its last column or row, as it has no
- * border on that side.
- */
-function thumbOverContent(view: ScrollableElement, axis: ScrollAxis): boolean {
-	const { style } = view[layoutSymbol];
-	const borders = bordersOf(style);
-	return style.scrollbarWidth === "thin" && (axis === "x" ? borders.bottom : borders.right) === 0;
-}
-
-/** Whether a thumb the view draws over its content is on the cell. */
-function thumbCovers(view: ScrollableElement, x: number, y: number): boolean {
-	const rect = view.getBoundingClientRect();
-	return SCROLL_AXES.some((axis) => {
-		const geometry = thumbOverContent(view, axis) ? scrollbarGeometry(view, rect, axis) : undefined;
-		return geometry !== undefined && onTrack(geometry, x, y) === "thumb";
-	});
+	if (!(placed.element instanceof TextBlock)) return placed.element;
+	return spanAt(placed.element, x - placed.rect.x, y - placed.rect.y) ?? placed.element;
 }
 
 /** Where a cell is on a scroll bar: on its thumb, on the rest of its track, or off it. */
@@ -223,7 +213,10 @@ export class DocumentPointer {
 	private readonly document: TuiDocument;
 	private readonly cover: PointerCover | undefined;
 	private position: { readonly x: number; readonly y: number } | undefined;
+	/** The element under the pointer and those around it, the outermost first. One that left the document is not hovered. */
 	private hovered: readonly Element[] = [];
+	/** The element the main button went down on and those around it. One that left the document is not active. */
+	private active: readonly Element[] = [];
 	private pressed:
 		| {
 				readonly target: Element;
@@ -298,11 +291,13 @@ export class DocumentPointer {
 			return "host";
 		}
 		const { element: target, layer } = hit;
+		if (input.type === "press") setInputModality(this.document.root, "pointer");
+		if (input.type === "press" && input.button === "left") this.activate(target);
 		const init = this.init(input);
 		let route: PointerRoute = layer ? "document" : "host";
 		switch (input.type) {
 			case "press": {
-				const allowed = dispatchEvent(target, new TuiPointerEvent("pointerdown", init, { cancelable: true }), true);
+				const allowed = dispatchEvent(target, new TuiPointerEvent("pointerdown", init, FROM_USER));
 				// The host draws no scroll bar of an element, so the document drags those outside the top layer too.
 				if (allowed && this.startScrollbarDrag(target, input)) {
 					route = "document";
@@ -343,17 +338,17 @@ export class DocumentPointer {
 				break;
 			}
 			case "release":
-				dispatchEvent(target, new TuiPointerEvent("pointerup", init, { cancelable: true }), true);
+				dispatchEvent(target, new TuiPointerEvent("pointerup", init, FROM_USER));
 				break;
 			case "move":
 			case "drag":
-				dispatchEvent(target, new TuiPointerEvent("pointermove", init, { cancelable: true }), true);
+				dispatchEvent(target, new TuiPointerEvent("pointermove", init, FROM_USER));
 				break;
 			case "wheel": {
 				const deltaX = input.wheelDeltaX ?? 0;
 				const deltaY = input.wheelDelta ?? 0;
 				const wheel = new TuiWheelEvent({ ...init, deltaX, deltaY });
-				if (!dispatchEvent(target, wheel, true)) {
+				if (!dispatchEvent(target, wheel)) {
 					this.wheelGesture = undefined;
 					route = "document";
 				} else if (this.takeTurn(input, target, layer, deltaX, deltaY)) route = "document";
@@ -408,15 +403,15 @@ export class DocumentPointer {
 		const hit = this.hitAt(x, y);
 		if (!hit || !hit.element.isConnected) return "default";
 		if (!hit.layer && context?.onLegacyScrollbar?.(x, y)) return "default";
-		for (let at: Element | null = hit.element; at; at = at === hit.layer ? null : at.parent) {
+		for (let at: Element | null = hit.element; at; at = at === hit.layer ? null : at.parentElement) {
 			if (scrollbarHitAt(at, x, y) !== undefined) return "default";
 		}
 		const block = hit.element instanceof Span ? blockAround(hit.element) : hit.element;
 		if (block instanceof TextBlock) {
-			const rect = block.getBoundingClientRect();
+			const rect = block[placedRectSymbol]();
 			const textHit = textCursorAt(block, x - rect.x, y - rect.y);
 			if (textHit.onText) {
-				const effective = textHit.cursor ?? inheritedCursor(block.parent);
+				const effective = textHit.cursor ?? inheritedCursor(block.parentElement);
 				const own = nonAutoCursor(effective);
 				if (own !== undefined) return own;
 				if (textHit.hasLink) return "pointer";
@@ -452,20 +447,17 @@ export class DocumentPointer {
 	 */
 	canScrollSidewaysAt(x: number, y: number, direction?: -1 | 1): boolean {
 		const hit = this.hitAt(x, y);
-		for (let element = hit?.element ?? null; element; element = element === hit?.layer ? null : element.parent) {
+		for (let element = hit?.element ?? null; element; element = element === hit?.layer ? null : element.parentElement) {
 			if (element instanceof ScrollView) {
-				if (element.style.overflowX === "auto" && element.scrollWidth > element.clientWidth) {
-					if (
-						direction === undefined ||
-						(direction < 0
-							? element.scrollLeft > 0
-							: element.scrollLeft < element.scrollWidth - element.clientWidth)
-					) {
-						return true;
-					}
+				const { style } = element[layoutSymbol];
+				const { contentWidth, viewportWidth } = element[scrollMetricsSymbol];
+				const room = contentWidth - viewportWidth;
+				if (style.overflowX === "auto" && room > 0) {
+					const scrollLeft = element[scrollLeftSymbol];
+					if (direction === undefined || (direction < 0 ? scrollLeft > 0 : scrollLeft < room)) return true;
 				}
 				if (
-					element.style.overscrollBehavior === "contain" ||
+					style.overscrollBehavior === "contain" ||
 					scrollViewComponentOf(element)?.overscroll === "contain"
 				) {
 					return false;
@@ -516,26 +508,26 @@ export class DocumentPointer {
 				// As with a selection of the page, a press after a drag starts counting clicks again.
 				this.presses.forget();
 			}
-			dispatchEvent(over, new TuiPointerEvent("pointermove", init, { cancelable: true }), true);
+			dispatchEvent(over, new TuiPointerEvent("pointermove", init, FROM_USER));
 			return route;
 		}
 		if (this.editing?.isConnected) this.editing[pointerReleaseSymbol]();
-		dispatchEvent(over, new TuiPointerEvent("pointerup", init, { cancelable: true }), true);
+		dispatchEvent(over, new TuiPointerEvent("pointerup", init, FROM_USER));
+		// An element that left the document since the press is not active, even if it is back.
+		const stayed = pressed.target.isConnected && isActive(pressed.target);
+		const pressedTarget = pressed.button !== "left" ? undefined : stayed ? pressed.target : pressed.block;
 		this.endGesture();
 		// As in a browser, a dialog that closes on a click outside it closes when the press and the release were both on
 		// its backdrop, and not after a drag from inside it.
 		const { layer } = pressed;
 		const clickedOutside = pressed.onBackdrop && hit?.backdrop === true && hit.layer === layer;
 		if (clickedOutside && layer instanceof Dialog && layer.closeOnOutsideClick && this.inTopLayer(layer)) {
-			if (dispatchEvent(layer, new TuiCancelEvent("outside"), false)) layer.close();
+			if (dispatchEvent(layer, new TuiCancelEvent("outside"))) layer.close();
 		}
-		const pressedTarget = pressed.target.isConnected ? pressed.target : pressed.block;
-		const target =
-			pressed.button === "left" && pressedTarget?.isConnected ? commonAncestor(pressedTarget, over) : undefined;
+		const target = pressedTarget?.isConnected ? commonAncestor(pressedTarget, over) : undefined;
 		if (target) {
 			const detail = this.clicks.count(target, input);
-			const click = new TuiPointerEvent("click", { ...init, detail }, { cancelable: true });
-			this.cancelledClick = !dispatchEvent(target, click, true);
+			this.cancelledClick = !dispatchEvent(target, new TuiPointerEvent("click", { ...init, detail }, FROM_USER));
 		}
 		return route;
 	}
@@ -562,7 +554,7 @@ export class DocumentPointer {
 
 	private dragTo(x: number, y: number): void {
 		const { view, axis, grabOffset } = this.dragged!;
-		const geometry = scrollbarGeometry(view, view.getBoundingClientRect(), axis);
+		const geometry = scrollbarGeometry(view, view[placedRectSymbol](), axis);
 		if (!geometry) return;
 		if (axis === "x") view.scrollLeft = scrollForThumb(geometry, x, grabOffset);
 		else if (view instanceof TextArea) view[userScrollSymbol](scrollForThumb(geometry, y, grabOffset));
@@ -578,6 +570,14 @@ export class DocumentPointer {
 		this.editing = undefined;
 		this.editingDragged = false;
 		this.pressed = undefined;
+		this.activate(undefined);
+	}
+
+	/** Makes the element and those around it the active ones, or none, in place of those that were. */
+	private activate(target: Element | undefined): void {
+		for (const element of this.active) setActive(element, false);
+		this.active = pathTo(target);
+		for (const element of this.active) setActive(element, true);
 	}
 
 	/** Closes, from the top down, the popovers that close on a click outside them and their anchor. */
@@ -589,7 +589,7 @@ export class DocumentPointer {
 			if (!(element instanceof Popover) || !element.open) continue;
 			if (hit?.layer === element || insideAnchor(element.anchor, x, y)) return;
 			if (!element.closeOnOutsideClick) continue;
-			if (dispatchEvent(element, new TuiCancelEvent("outside"), false)) element.close();
+			if (dispatchEvent(element, new TuiCancelEvent("outside"))) element.close();
 		}
 	}
 
@@ -613,23 +613,30 @@ export class DocumentPointer {
 	private updateHover(): void {
 		const { position } = this;
 		const hit = position ? this.hitAt(position.x, position.y) : undefined;
-		const next: Element[] = [];
-		for (let element: Element | null = hit?.element ?? null; element; element = element.parent) next.push(element);
-		next.reverse();
-		const previous = this.hovered;
+		const next = pathTo(hit?.element);
+		const previous = this.hovered.filter(isHovered);
 		let common = 0;
 		while (common < previous.length && common < next.length && previous[common] === next[common]) common++;
-		if (common === previous.length && common === next.length) return;
 		this.hovered = next;
+		if (common === previous.length && common === next.length) return;
+		for (const element of previous.slice(common)) setHovered(element, false);
+		for (const element of next.slice(common)) setHovered(element, true);
 		const init = { x: position?.x ?? -1, y: position?.y ?? -1 };
 		for (let index = previous.length - 1; index >= common; index--) {
 			const element = previous[index]!;
-			if (element.isConnected) dispatchEvent(element, new TuiPointerEvent("pointerleave", init), false);
+			if (element.isConnected) dispatchEvent(element, new TuiPointerEvent("pointerleave", init));
 		}
 		for (let index = common; index < next.length; index++) {
-			dispatchEvent(next[index]!, new TuiPointerEvent("pointerenter", init), false);
+			dispatchEvent(next[index]!, new TuiPointerEvent("pointerenter", init));
 		}
 	}
+}
+
+/** The element and those around it, the outermost first; nothing for no element. */
+function pathTo(target: Element | undefined): Element[] {
+	const path: Element[] = [];
+	for (let element: Element | null = target ?? null; element; element = element.parentElement) path.push(element);
+	return path.reverse();
 }
 
 function insideAnchor(anchor: Popover["anchor"], x: number, y: number): boolean {
@@ -638,7 +645,7 @@ function insideAnchor(anchor: Popover["anchor"], x: number, y: number): boolean 
 }
 
 function commonAncestor(a: Element, b: Element): Element | undefined {
-	for (let element: Element | null = a; element; element = element.parent) if (element.contains(b)) return element;
+	for (let element: Element | null = a; element; element = element.parentElement) if (element.contains(b)) return element;
 	return undefined;
 }
 
@@ -665,15 +672,14 @@ export function scrollByWheel(
 		return true;
 	};
 	const page = document.scrollingElement;
-	for (let element: Element | null = target; element; element = element.parent) {
+	for (let element: Element | null = target; element; element = element.parentElement) {
 		if (element instanceof TextArea) {
 			if (scrolls(element)) return true;
-			if (element.style.overscrollBehavior === "contain") return false;
+			if (keepsWheel(element)) return false;
 		} else if (element instanceof ScrollView) {
 			if (scrolls(element)) return true;
 			if (element === page) return false;
-			const contains = element.style.overscrollBehavior === "contain";
-			if (contains || scrollViewComponentOf(element)?.overscroll === "contain") return false;
+			if (keepsWheel(element) || scrollViewComponentOf(element)?.overscroll === "contain") return false;
 		}
 		if (element === layer) break;
 	}
@@ -681,6 +687,10 @@ export function scrollByWheel(
 	// still, even from a popover shown over the dialog.
 	if (!page || topLayerRects(document).some((rect) => rect.modal)) return false;
 	return scrolls(page);
+}
+
+function keepsWheel(view: Element): boolean {
+	return view[layoutSymbol].style.overscrollBehavior === "contain";
 }
 
 /** Whether `turn` is part of the gesture that `last` was: the wheel goes on the same way, soon after, at the same cell. */
@@ -714,13 +724,13 @@ function scrollNativeVerticalInFlow(
 		return true;
 	};
 	const page = document.scrollingElement;
-	for (let element: Element | null = target; element; element = element.parent) {
+	for (let element: Element | null = target; element; element = element.parentElement) {
 		if (element instanceof TextArea) {
 			if (scrolls(element)) return true;
-			if (element.style.overscrollBehavior === "contain") return true;
+			if (keepsWheel(element)) return true;
 		} else if (element instanceof ScrollView && !scrollViewComponentOf(element)) {
 			if (scrolls(element)) return true;
-			if (element === page || element.style.overscrollBehavior === "contain") return true;
+			if (element === page || keepsWheel(element)) return true;
 		} else if (element === page) {
 			return false;
 		}
@@ -735,9 +745,10 @@ function scrollOnce(view: ScrollView, deltaX: number, deltaY: number): boolean {
 	const legacy = scrollViewComponentOf(view);
 	if (legacy) return deltaY !== 0 && legacy.scrollBy(deltaY) !== deltaY;
 	const metrics = view[scrollMetricsSymbol];
-	const { scrollLeft, scrollTop } = view;
-	const left = view.style.overflowX === "auto" ? scrollLeft + deltaX : scrollLeft;
-	const top = view.style.overflowY === "hidden" ? scrollTop : scrollTop + deltaY;
+	const { style } = view[layoutSymbol];
+	const { [scrollLeftSymbol]: scrollLeft, [scrollTopSymbol]: scrollTop } = view;
+	const left = style.overflowX === "auto" ? scrollLeft + deltaX : scrollLeft;
+	const top = style.overflowY === "hidden" ? scrollTop : scrollTop + deltaY;
 	const nextLeft = left === scrollLeft ? left : clamp(left, metrics.contentWidth - metrics.viewportWidth);
 	const nextTop = top === scrollTop ? top : clamp(top, metrics.contentHeight - metrics.viewportHeight);
 	if (nextLeft === scrollLeft && nextTop === scrollTop) return false;
@@ -755,7 +766,7 @@ function nonAutoCursor(cursor: Cursor | undefined): ConcreteCursor | undefined {
 }
 
 function inheritedCursor(start: Element | null): Cursor | undefined {
-	for (let element = start; element; element = element.parent) {
+	for (let element = start; element; element = element.parentElement) {
 		const cursor = element[layoutSymbol].style.cursor;
 		if (cursor !== undefined) return cursor;
 		if (element instanceof Span && element.href) return "pointer";
@@ -773,30 +784,28 @@ function scrollbarHitAt(
 	if ((!(element instanceof ScrollView) && !(element instanceof TextArea)) || !isScrollableElement(element)) {
 		return undefined;
 	}
-	const rect = element.getBoundingClientRect();
+	const rect = element[placedRectSymbol]();
 	for (const axis of SCROLL_AXES) {
 		const geometry = scrollbarGeometry(element, rect, axis);
 		if (!geometry) continue;
 		const part = onTrack(geometry, x, y);
-		if (!part) continue;
-		if (part === "track" && thumbOverContent(element, axis)) continue;
-		return { axis, geometry, part };
+		if (part) return { axis, geometry, part };
 	}
 	return undefined;
 }
 
 /**
- * Focuses the nearest focusable ancestor on a left press, and as in a browser scrolls nothing to it. Unlike a browser,
- * pressing non-focusable display content keeps the current activeElement so terminal users can continue typing after
- * scrolling or selecting output.
+ * Gives the focus to the closest element around a press with the main button that can have it, and as in a browser
+ * scrolls nothing to it. A press on anything else in the page takes the focus from the element that has it, while one
+ * in a dialog gives it to the dialog. What belongs to the host keeps the focus, as a browser's own search field does.
  */
 function focusOnPress(document: TuiDocument, target: Element, layer: Element | undefined): void {
-	const current = document.activeElement;
-	const currentLayer = current ? nearestTopLayerOf(current) : undefined;
-	for (let element: Element | null = target; element; element = element === layer ? null : element.parent) {
+	for (let element: Element | null = target; element; element = element === layer ? null : element.parentElement) {
 		if (!canFocusElement(element)) continue;
-		if (element instanceof Dialog && currentLayer === element) return;
 		giveFocus(element);
 		return;
 	}
+	const { activeElement } = document;
+	const around = activeElement && nearestTopLayerOf(activeElement);
+	if (!around || !topLayerHooksOf(around).ownedByHost) clearActiveElement(document.root, true);
 }
