@@ -2289,11 +2289,15 @@ export class ScrollView extends Box {
 	 * in flow reach, and at least clientWidth.
 	 */
 	get scrollWidth(): number {
+		ensureFreshLayout(this);
+		if (this[layoutSymbol].rect === EMPTY_RECT || !rendered(this)) return 0;
 		return Math.max(this.clientWidth, this[scrollMetricsSymbol].contentWidth - this.borderColumns());
 	}
 
 	/** The rows of its content, padding included, and at least clientHeight, as Element.scrollHeight is in a browser. */
 	get scrollHeight(): number {
+		ensureFreshLayout(this);
+		if (this[layoutSymbol].rect === EMPTY_RECT || !rendered(this)) return 0;
 		return Math.max(this.clientHeight, this[scrollMetricsSymbol].contentHeight - this.borderRows());
 	}
 
@@ -2303,12 +2307,14 @@ export class ScrollView extends Box {
 	 */
 	get clientWidth(): number {
 		ensureFreshLayout(this);
+		if (this[layoutSymbol].rect === EMPTY_RECT || !rendered(this)) return 0;
 		return Math.max(0, this[scrollMetricsSymbol].viewportWidth - this.borderColumns());
 	}
 
 	/** The rows it shows its content in, inside its border and above the row it keeps for a scroll bar. */
 	get clientHeight(): number {
 		ensureFreshLayout(this);
+		if (this[layoutSymbol].rect === EMPTY_RECT || !rendered(this)) return 0;
 		return Math.max(0, this[scrollMetricsSymbol].viewportHeight - this.borderRows());
 	}
 
