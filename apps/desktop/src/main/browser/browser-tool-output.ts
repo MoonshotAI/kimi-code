@@ -1,6 +1,9 @@
 import { encode } from '@toon-format/toon';
 import type { BrowserElementsSnapshot, BrowserRunResult } from '../../shared/browser-automation';
 
+const TEXT_PARTIAL_SCAN_NOTICE = 'This snapshot stopped at an internal text scan limit before reaching the end of the page. nextCursor is null because all collected text blocks have been returned; content past the scanned range is not in this snapshot. To read further content, get a container snapshotId and ref from page.elements.snapshot, then pass scope={kind:"element",snapshotId,ref} on smaller subtrees.';
+const ELEMENTS_PARTIAL_SCAN_NOTICE = 'This element list stopped early at an internal scan limit. nextCursor is null only because all elements captured by this scan have been returned; additional elements past the scanned range were not listed. Narrow the results with filter (filter.text or filter.role) to capture the remaining matching elements.';
+
 export function elementRows(snapshot: BrowserElementsSnapshot) {
   return snapshot.elements.map(element => ({
     ref: element.ref, role: element.role, name: element.name,
@@ -30,6 +33,12 @@ function projectBrowserToolResult(result: BrowserRunResult): Record<string, unkn
     projected['crop'] = metadata;
   }
   if (elements !== undefined) projected['elements'] = { ...elements, elements: elementRows(elements) };
+  if (result.text !== undefined && result.text.scanTruncated === true && result.text.nextCursor == null) {
+    projected['partialScanNotice'] = TEXT_PARTIAL_SCAN_NOTICE;
+  }
+  if (result.elements !== undefined && result.elements.scanTruncated === true && result.elements.nextCursor == null) {
+    projected['partialScanNotice'] = ELEMENTS_PARTIAL_SCAN_NOTICE;
+  }
   return projected;
 }
 
