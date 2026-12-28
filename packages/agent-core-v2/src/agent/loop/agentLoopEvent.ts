@@ -66,7 +66,7 @@ export function onLoopTurnStarted(
     ) {
       return;
     }
-    if (turn === undefined || !turn.announced || turn.startBlocked || !turn.gatePassed || lastStartedTurnId === turn.id) return;
+    if (turn === undefined || turn.starting || turn.startBlocked || !turn.gatePassed || lastStartedTurnId === turn.id) return;
     lastStartedTurnId = turn.id;
     handler(turn, envelope);
   });

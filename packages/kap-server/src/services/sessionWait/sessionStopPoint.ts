@@ -162,10 +162,30 @@ class MainAgentWork {
     }
     if (event.type === 'turn.ended') {
       const view = turn?.id === event.turnId ? turn : undefined;
-      if (!(view?.startBlocked === true && view.trigger === 'notify')) {
-        for (const promptId of view?.promptIds ?? []) this.received.delete(promptId);
+      const stillLive = new Set<string>();
+      const state = this.loop?.loop?.state;
+      if (state !== undefined) {
+        for (const entry of state.inbox?.normal ?? []) {
+          const id = entry.attributes?.promptId;
+          if (id !== undefined) stillLive.add(id);
+        }
+        for (const entry of state.inbox?.notify ?? []) {
+          const id = entry.attributes?.promptId;
+          if (id !== undefined) stillLive.add(id);
+        }
+        for (const item of state.turn?.pending ?? []) {
+          if (item.kind === 'remind') continue;
+          const id = item.message.attributes?.promptId;
+          if (id !== undefined) stillLive.add(id);
+        }
       }
-      for (const promptId of this.turnPromptIds.get(event.turnId) ?? []) this.received.delete(promptId);
+      const preserveNotify = view?.startBlocked === true && view.trigger === 'notify';
+      for (const promptId of view?.promptIds ?? []) {
+        if (!preserveNotify && !stillLive.has(promptId)) this.received.delete(promptId);
+      }
+      for (const promptId of this.turnPromptIds.get(event.turnId) ?? []) {
+        if (!preserveNotify && !stillLive.has(promptId)) this.received.delete(promptId);
+      }
       this.turnPromptIds.delete(event.turnId);
       if (this.activeTurnId === event.turnId) this.activeTurnId = undefined;
       this.turnActive = event.continuation === 'turn';

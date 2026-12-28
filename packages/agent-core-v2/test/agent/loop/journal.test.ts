@@ -205,19 +205,34 @@ describe('loop journal restore', () => {
     expect(restore1x(records).input.messages).toEqual([]);
   });
 
+  it('writes no records in standalone mode for an unrecorded turn aborted during turn start', () => {
+    const records: WireRecord[] = [];
+    const journal = new LoopJournal(memoryWire(records), 'main');
+    journal.append({ type: 'prompt.submitted', message: prompt('p_abort', 'canceled text') });
+    journal.append({ type: 'turn.started', promptIds: ['p_abort'], turnId: 0, trigger: 'normal' });
+    journal.append({
+      type: 'turn.ended',
+      turnId: 0,
+      outcome: { type: 'aborted', reason: 'user_cancelled' },
+      continuation: 'none',
+    });
+
+    expect(records).toEqual([]);
+  });
+
   it('omits TurnEnded.promptIds for a start-blocked notify head and reports only the normal head when mixed', () => {
     const records: WireRecord[] = [];
     const journal = new LoopJournal(memoryWire(records), 'main');
     const cause = { by: 'prompt', reason: 'blocked', message: 'denied' } as const;
     journal.append({ type: 'prompt.notified', message: prompt('n_block') });
-    journal.append({ type: 'turn.started', promptIds: ['n_block'], startBlocked: true, turnId: 0, trigger: 'notify' });
+    journal.append({ type: 'turn.started', promptIds: ['n_block'], turnId: 0, trigger: 'notify' });
     journal.append({
       type: 'turn.ended',
       turnId: 0,
       outcome: { type: 'blocked', at: 'turn.starting', cause },
       continuation: 'none',
     });
-    journal.append({ type: 'turn.started', promptIds: ['p_head', 'n_piggyback'], startBlocked: true, turnId: 1, trigger: 'normal' });
+    journal.append({ type: 'turn.started', promptIds: ['p_head', 'n_piggyback'], turnId: 1, trigger: 'normal' });
     journal.append({
       type: 'turn.ended',
       turnId: 1,

@@ -9,7 +9,7 @@ import type { LiveTool } from './live';
 
 export interface LoopTurn extends Pick<TurnState, 'id' | 'kind' | 'trigger' | 'step' | 'bypassMaxSteps' | 'promptOnly'> {
   readonly pending: readonly QueuedItem[];
-  readonly announced: boolean;
+  readonly starting: boolean;
   readonly startBlocked: boolean;
   readonly gatePassed: boolean;
   readonly promptIds: readonly string[];

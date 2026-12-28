@@ -899,6 +899,6 @@ it('binds main browser calls to the live engine turn, including turn zero, and r
 function syntheticTurn(id: number): NonNullable<AgentLoopEventPayload['turn']> {
   return {
     id, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
-    pending: [], announced: true, startBlocked: false, gatePassed: true, promptIds: [],
+    pending: [], starting: false, startBlocked: false, gatePassed: true, promptIds: [],
   };
 }

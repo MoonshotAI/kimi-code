@@ -156,23 +156,17 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
           return;
         }
         if (event.type === 'prompt.canceled') {
-          const retracted = event.startingTurnId !== undefined && this.activeStepTurns.get(handle.id) !== event.startingTurnId;
-          this.patchFold(handle.id, (fold) => ({
-            ...fold,
-            ...this.readLoopWork(handle.id, retracted ? false : fold.turnActive),
-          }));
-          if (retracted) {
-            const loop = tryGet(handle, IAgentLoopService)?.loop;
-            void loop?.waitForIdle().then(
-              () => this.syncLoopWork(handle.id),
-              () => this.syncLoopWork(handle.id),
-            );
-          }
+          this.syncLoopWork(handle.id);
           return;
         }
         if (event.type === 'turn.started') {
-          if (event.promptOnly !== true) return;
-          this.markTurnStarted(handle.id, event.turnId);
+          this.syncLoopWork(handle.id);
+          return;
+        }
+        if (event.type === 'message.appended') {
+          if ((event.source === 'normal' || event.source === 'notify') && envelope.turn?.promptOnly === true) {
+            this.markTurnStarted(handle.id, event.turnId);
+          }
           return;
         }
         if (event.type === 'step.started') {
@@ -184,8 +178,10 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
           return;
         }
         if (event.type !== 'turn.ended') return;
-        const hadActiveStep = this.activeStepTurns.get(handle.id) === event.turnId;
-        if (hadActiveStep) this.activeStepTurns.delete(handle.id);
+        const hadActiveStep =
+          this.activeStepTurns.get(handle.id) === event.turnId ||
+          (envelope.turn !== undefined && envelope.turn.promptOnly && envelope.turn.gatePassed);
+        if (this.activeStepTurns.get(handle.id) === event.turnId) this.activeStepTurns.delete(handle.id);
         const stillRunning = tryGet(handle, IAgentLoopService)?.loop?.state.status === 'running';
         this.patchFold(handle.id, (fold) => ({
           ...fold,

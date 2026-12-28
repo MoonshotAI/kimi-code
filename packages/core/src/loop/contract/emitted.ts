@@ -3,7 +3,7 @@ import type { Message, ToolCall, ToolDescription, UserMessage,
 import type { LlmRunEvent } from '#/llm/response';
 import type { ToolExecutionStatus } from '#/tool/types';
 import type { HookPoint } from './hook';
-import type { MessageSource, QueuedItem, RemindMessage, TurnTrigger } from './inbox';
+import type { MessageSource, RemindMessage, TurnTrigger } from './inbox';
 import type { AsyncToolOutcome, LoopLlmSettlement, RawToolOutcome, StepOutcome, TurnOutcome,
 } from './outcome';
 
@@ -76,14 +76,13 @@ export type LoopEmitted =
   | { type: 'prompt.reminded'; message: RemindMessage }
   /** Messages moved from the normal inbox to the notify inbox (`Loop.steer`, `Loop.sendNowQueued`); `messages` lists the moved ones, absent when nothing moved. */
   | { type: 'prompt.steered'; promptIds: string[]; messages?: readonly UserMessage[]; activeTurnId?: number }
-  /** A queued message was removed from the inboxes (`Loop.cancel`); `canceled` is false when nothing matched. */
-  | { type: 'prompt.canceled'; promptId: string; canceled: boolean; startingTurnId?: number }
+  /** A queued or starting message was removed (`Loop.cancel`, `Loop.cancelStarting`, `Loop.abort`); `canceled` is false when nothing matched. */
+  | { type: 'prompt.canceled'; promptId: string; canceled: boolean }
   | {
       type: 'turn.started';
       turnId: number;
       trigger: TurnTrigger;
       promptOnly?: true;
-      startBlocked?: true;
       promptIds: readonly string[];
     }
   | {
@@ -93,8 +92,6 @@ export type LoopEmitted =
       trigger: TurnTrigger;
       promptIds: readonly string[];
     }
-  /** An unannounced turn was aborted during `turn.starting` and its pending inputs returned to the inboxes. Volatile; never persisted. */
-  | { type: 'turn.retracted'; turnId: number; pending: readonly QueuedItem[] }
   | {
       type: 'message.appended';
       turnId: number;

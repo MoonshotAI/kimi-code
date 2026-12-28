@@ -49,8 +49,9 @@ const todoTelemetry = fromCallback(({
   let updatedInTurn = false;
   const change = runtime.onDidChange(() => { updatedInTurn = true; });
   const startedSub = onLoopTurnStarted(bus, () => { updatedInTurn = false; });
-  const endedSub = onLoopEvent(bus, 'turn.ended', (event) => {
+  const endedSub = onLoopEvent(bus, 'turn.ended', (event, envelope) => {
     if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') return;
+    if (envelope.turn !== undefined && (envelope.turn.startBlocked || !envelope.turn.gatePassed)) return;
     const progress = todoProgress(runtime.getState());
     if (progress.total === 0 && !updatedInTurn) return;
     telemetry.track2('todo_turn_ended', {

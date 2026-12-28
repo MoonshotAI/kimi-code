@@ -158,7 +158,6 @@ class EventBusStub {
     if (event.type === 'prompt.canceled') {
       const index = this.queue.findIndex((entry) => entry.attributes?.promptId === event.promptId);
       if (index >= 0) this.queue.splice(index, 1);
-      if (event.startingTurnId !== undefined && event.startingTurnId === this.activeTurnId) this.activeTurnId = undefined;
       return;
     }
     if (event.type !== 'turn.ended') return;
@@ -218,10 +217,12 @@ interface TaskFixture {
   readonly stop?: Promise<AgentTaskInfo | undefined>;
 }
 
+let lastSubmittedPromptId = 'p';
+
 function promptTurnStarted(turnId: number): AgentLoopEvent {
   return new AgentLoopEvent({
     agentId: 'agent-child',
-    event: { type: 'turn.started', turnId, trigger: 'normal', promptIds: ['p'] },
+    event: { type: 'turn.started', turnId, trigger: 'normal', promptIds: [lastSubmittedPromptId] },
   });
 }
 
@@ -326,10 +327,12 @@ function handleWith(
         ready: async () => {},
         submit: (input: unknown) => {
           prompts.push(input);
+          const id = (input as { attributes?: { promptId?: string } } | undefined)?.attributes?.promptId ?? 'p';
+          lastSubmittedPromptId = id;
           void Promise.resolve(turn).then((t) => {
             launchedTurn = t;
           });
-          return { id: 'p', acceptedAs: 'turn' };
+          return { id, acceptedAs: 'turn' };
         },
         promptSnapshot: (id: string) => {
           if (launchedTurn === undefined) return undefined;
@@ -751,8 +754,9 @@ describe('runAgentTurn', () => {
     await Promise.resolve();
     events.emit(new AgentLoopEvent({
       agentId: 'agent-child',
-      event: { type: 'prompt.canceled', promptId: 'p-retracted', canceled: true, startingTurnId: 2 },
+      event: { type: 'prompt.canceled', promptId: 'p-retracted', canceled: true },
     }));
+    events.emit(turnEnded(2, 'none', { type: 'aborted' }));
     await expect(run.completion).resolves.toMatchObject({ summary: 'done' });
   });
 });

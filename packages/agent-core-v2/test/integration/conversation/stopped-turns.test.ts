@@ -419,7 +419,7 @@ it('a late answer to a stopped turn does not reach the next one, and a withdrawn
   await send('Last', say('Done.'));
   await loop().settled();
   expect(received()).toEqual(['user: Old', STOPPED, 'user: New', 'assistant: In time.', 'user: Last']);
-  expect(await stops()).toMatchObject([{ turnId: 0, target: 'active' }, { turnId: 2, target: 'queued' }]);
+  expect(await stops()).toMatchObject([{ turnId: 0, target: 'active' }]);
 });
 
 it('stopping a notify-headed turn during turn.starting parks the notification without dropping it and delivers it on the next prompt', async () => {

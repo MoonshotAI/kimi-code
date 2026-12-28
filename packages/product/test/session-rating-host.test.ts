@@ -94,7 +94,7 @@ async function completeTurn(agent: IAgentScopeHandle): Promise<void> {
   };
   const turn: AgentLoopEvent['turn'] = {
     id: 1, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
-    pending: [], announced: true, startBlocked: false, gatePassed: true,
+    pending: [], starting: false, startBlocked: false, gatePassed: true,
     promptIds: ['p-rating-1'], headPromptId: 'p-rating-1', origin, message,
   };
   const emit = (event: AgentLoopEvent['event']): void => {

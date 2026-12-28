@@ -461,7 +461,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       get state(): Pick<LoopState, 'status' | 'turn' | 'inbox' | 'hasPendingWork'> {
         return {
           status: active ? 'running' : 'idle',
-          turn: active && { id: active.id, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false, pending: [], announced: true, startBlocked: false, gatePassed: true, promptIds: [] },
+          turn: active && { id: active.id, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false, pending: [], starting: false, startBlocked: false, gatePassed: true, promptIds: [] },
           inbox: {
             normal: pending.flatMap((entry) => entry.normal ? [entry.normal] : []),
             notify: pending.flatMap((entry) => entry.notify ? [entry.notify] : []),

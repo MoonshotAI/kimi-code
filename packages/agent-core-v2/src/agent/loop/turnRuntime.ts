@@ -173,7 +173,7 @@ export class AgentTurnRuntime {
   private reduce(event: LoopEmitted): TurnRuntimeTransition {
     if (event.type === 'turn.started') {
       if (event.promptOnly === true) this.promptOnlyTurnIds.add(event.turnId);
-      if (event.startBlocked === true || this.active !== undefined) return undefined;
+      if (this.active !== undefined) return undefined;
       this.activate(event.turnId);
       return undefined;
     } else if (event.type === 'turn.resumed') {
@@ -292,7 +292,11 @@ export class AgentTurnRuntime {
       if (turn !== undefined) {
         this.endingTurn = undefined;
         const outcome = event.outcome;
-        if (!this.options.isGatePassed(event.turnId) && !isTurnStartingBlocked(outcome)) {
+        if (isTurnStartingBlocked(outcome)) {
+          this.clearActive();
+          return { kind: 'blocked', outcome };
+        }
+        if (!this.options.isGatePassed(event.turnId)) {
           this.clearActive();
           return { kind: 'dropped', turnId: event.turnId };
         }

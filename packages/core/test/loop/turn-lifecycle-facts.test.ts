@@ -47,10 +47,10 @@ describe('core turn lifecycle facts', () => {
       id: 0,
       kind: 'prompt',
       trigger: 'normal',
-      announced: false,
+      starting: true,
       startBlocked: false,
       gatePassed: false,
-      promptIds: [],
+      promptIds: ['p_start'],
       headPromptId: 'p_start',
       origin: { kind: 'user' },
     });
@@ -77,7 +77,7 @@ describe('core turn lifecycle facts', () => {
       id: 0,
       kind: 'prompt',
       trigger: 'normal',
-      announced: true,
+      starting: false,
       promptOnly: false,
       startBlocked: false,
       gatePassed: true,
@@ -137,14 +137,12 @@ describe('core turn lifecycle facts', () => {
     await loop.close();
   });
 
-  it('reports announced promptIds on lastTurn for start-blocked notify turns whose inputs return to the inbox', async () => {
+  it('strips restored notify promptIds from lastTurn for start-blocked notify turns and piggybacked notifies', async () => {
     const loop = createLoop({
       requester: fullRequester(() => done('unreachable')),
       executor: new ToolExecutor([]),
       hook: {
-        'turn.starting': (event) => event.trigger === 'notify'
-          ? { type: 'blocked', cause: { by: 'guard', reason: 'blocked' } }
-          : undefined,
+        'turn.starting': () => ({ type: 'blocked', cause: { by: 'guard', reason: 'blocked' } }),
       },
     });
     const { turnAtEnd } = observeTurnFacts(loop);
@@ -156,14 +154,26 @@ describe('core turn lifecycle facts', () => {
       trigger: 'notify',
       startBlocked: true,
       gatePassed: false,
-      promptIds: ['n_block'],
+      promptIds: [],
     });
     expect(loop.state.inbox.notify.map((message) => message.attributes?.promptId)).toEqual(['n_block']);
     expect(loop.state.held).toBe(true);
+
+    loop.submit(createUserMessage('blocked normal', { promptId: 'p_head', origin: { kind: 'user' } }));
+    await loop.waitForIdle();
+    expect(turnAtEnd.get(1)).toMatchObject({
+      id: 1,
+      trigger: 'normal',
+      startBlocked: true,
+      gatePassed: false,
+      promptIds: ['p_head'],
+      headPromptId: 'p_head',
+    });
+    expect(loop.state.inbox.notify.map((message) => message.attributes?.promptId)).toEqual(['n_block']);
     await loop.close();
   });
 
-  it('emits volatile turn.retracted after restoring an unannounced turn without persisting it', async () => {
+  it('emits turn.started and turn.ended(aborted) without message.appended when aborted in turn.starting', async () => {
     const entered = deferred();
     const release = deferred();
     const loop = createLoop({
@@ -171,7 +181,7 @@ describe('core turn lifecycle facts', () => {
       executor: new ToolExecutor([]),
       hook: {
         'turn.starting': async (event) => {
-          if (!event.pending.some((item) => item.kind === 'normal')) return;
+          if (event.turnId !== 0) return;
           entered.resolve();
           await release.promise;
         },
@@ -185,18 +195,26 @@ describe('core turn lifecycle facts', () => {
     release.resolve();
     await loop.waitForIdle();
 
-    expect(events.filter((event) => event.type === 'turn.started' || event.type === 'turn.ended')).toEqual([]);
-    const retracted = events.find((event) => event.type === 'turn.retracted');
-    expect(retracted).toEqual({ type: 'turn.retracted', turnId: 0, pending: [{ kind: 'normal', message }] });
-    expect(retracted !== undefined && toLoopRecord(retracted)).toBeUndefined();
+    expect(events.filter((event) => event.type === 'message.appended')).toEqual([]);
+    expect(events.map((event) => event.type)).toEqual([
+      'prompt.submitted',
+      'turn.started',
+      'turn.ended',
+    ]);
+    expect(turnAtEnd.get(0)).toMatchObject({
+      id: 0,
+      starting: true,
+      gatePassed: false,
+      promptIds: [],
+    });
     expect(loop.state.inbox.normal).toEqual([message]);
     expect(loop.state.held).toBe(true);
-    expect(loop.state.nextTurnId).toBe(0);
+    expect(loop.state.nextTurnId).toBe(1);
 
     events.length = 0;
     loop.start();
     await loop.waitForIdle();
-    expect(turnAtEnd.get(0)).toMatchObject({ id: 0, gatePassed: true, promptIds: ['p_retract'] });
+    expect(turnAtEnd.get(1)).toMatchObject({ id: 1, gatePassed: true, promptIds: ['p_retract'] });
     await loop.close();
   });
 
@@ -235,7 +253,7 @@ describe('core turn lifecycle facts', () => {
     await loop.close();
   });
 
-  it('omits activeTurnId on prompt.steered while the active turn is still unannounced in turn.starting', async () => {
+  it('omits activeTurnId on prompt.steered while the active turn is still in turn.starting', async () => {
     const entered = deferred();
     const release = deferred();
     const loop = createLoop({
@@ -252,7 +270,7 @@ describe('core turn lifecycle facts', () => {
     const { events } = observeTurnFacts(loop);
     loop.submit(createUserMessage('first', { promptId: 'p_first', origin: { kind: 'user' } }));
     await entered.promise;
-    expect(loop.state.turn?.announced).toBe(false);
+    expect(loop.state.turn?.starting).toBe(true);
     loop.submit(createUserMessage('second', { promptId: 'p_second', origin: { kind: 'user' } }));
     loop.steer(['p_second']);
     expect(events.find((event) => event.type === 'prompt.steered')).toMatchObject({
@@ -323,5 +341,105 @@ describe('core turn lifecycle facts', () => {
       origin: { kind: 'user' },
     });
     await recovered.close();
+  });
+
+  it('keeps promptIds empty on resumed continue turns and latches opening across mid-turn reminders', async () => {
+    const orig = createUserMessage('orig prompt', { promptId: 'p_orig', origin: { kind: 'user' } });
+    const recoveredContinue = createLoop({
+      requester: fullRequester(() => done('resumed continue')),
+      executor: new ToolExecutor([]),
+      input: {
+        messages: [orig],
+        nextTurnId: 2,
+        unfinished: { turnId: 1, trigger: 'continue', step: 1, stepUnfinished: true, appended: true },
+      },
+    });
+    const contFacts = observeTurnFacts(recoveredContinue);
+    recoveredContinue.resume();
+    await recoveredContinue.waitForIdle();
+    expect(contFacts.turnAtEnd.get(1)).toMatchObject({
+      id: 1,
+      kind: 'resume',
+      trigger: 'continue',
+      gatePassed: true,
+      promptIds: [],
+    });
+    expect(contFacts.turnAtEnd.get(1)?.headPromptId).toBeUndefined();
+    expect(contFacts.turnAtEnd.get(1)?.origin).toBeUndefined();
+    await recoveredContinue.close();
+
+    const recoveredUser = createLoop({
+      requester: fullRequester(() => done('resumed user')),
+      executor: new ToolExecutor([]),
+      input: {
+        messages: [orig],
+        nextTurnId: 1,
+        unfinished: { turnId: 0, trigger: 'normal', step: 1, stepUnfinished: true, appended: true },
+      },
+      hook: {
+        'step.starting': (event) => {
+          if (event.step === 2) {
+            recoveredUser.remind(createUserMessage('mid-turn injection', { promptId: 'r_inj', origin: { kind: 'injection' } }));
+          }
+        },
+      },
+    });
+    const userFacts = observeTurnFacts(recoveredUser);
+    recoveredUser.resume();
+    await recoveredUser.waitForIdle();
+    expect(userFacts.turnAtEnd.get(0)).toMatchObject({
+      id: 0,
+      kind: 'resume',
+      trigger: 'normal',
+      promptIds: ['p_orig'],
+      headPromptId: 'p_orig',
+      origin: { kind: 'user' },
+      message: orig,
+    });
+    await recoveredUser.close();
+  });
+
+  it('updates LoopTurn.message on message.appending rewrite and clears headPromptId on withdrawal', async () => {
+    const appendEntered = deferred();
+    const appendRelease = deferred();
+    const loop = createLoop({
+      requester: fullRequester(() => done('ok')),
+      executor: new ToolExecutor([]),
+      hook: {
+        'message.appending': async (event) => {
+          if (event.item.kind !== 'normal') return undefined;
+          if (event.item.message.attributes?.promptId === 'p_rewrite') {
+            return {
+              message: {
+                ...event.item.message,
+                content: [{ type: 'text', text: 'rewritten text' }],
+              },
+            };
+          }
+          appendEntered.resolve();
+          await appendRelease.promise;
+          return undefined;
+        },
+      },
+    });
+    const { turnAtEnd } = observeTurnFacts(loop);
+    loop.submit(createUserMessage('original text', { promptId: 'p_rewrite', origin: { kind: 'user' } }));
+    await loop.waitForIdle();
+    expect(turnAtEnd.get(0)?.message?.content).toEqual([{ type: 'text', text: 'rewritten text' }]);
+
+    loop.submit(createUserMessage('withdrawn', { promptId: 'p_withdraw', origin: { kind: 'user' } }));
+    await appendEntered.promise;
+    loop.abort();
+    appendRelease.resolve();
+    await loop.waitForIdle();
+    expect(turnAtEnd.get(1)).toMatchObject({
+      id: 1,
+      gatePassed: false,
+      promptIds: [],
+    });
+    expect(turnAtEnd.get(1)?.headPromptId).toBeUndefined();
+    expect(turnAtEnd.get(1)?.message).toBeUndefined();
+    expect(turnAtEnd.get(1)?.origin).toBeUndefined();
+    await loop.close();
   });
 });

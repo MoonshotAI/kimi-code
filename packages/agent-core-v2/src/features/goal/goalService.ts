@@ -823,13 +823,19 @@ function launchContinuationTurn(context: GoalOperationContext, goalId: string, s
     origin: GOAL_CONTINUATION_ORIGIN,
   };
   const loop = context.runtime.get(IAgentLoopService);
-  const { id } = loop.submit({
-    role: 'user',
-    content: message.content,
-    attributes: { origin: message.origin },
-  });
-  const pending: PendingContinuation = { promptId: id, goalId };
+  const promptId = randomUUID();
+  const pending: PendingContinuation = { promptId, goalId };
   context.effects.pendingContinuation = pending;
+  try {
+    loop.submit({
+      role: 'user',
+      content: message.content,
+      attributes: { promptId, origin: message.origin },
+    });
+  } catch (error) {
+    if (context.effects.pendingContinuation === pending) context.effects.pendingContinuation = undefined;
+    throw error;
+  }
 }
 
 function canLaunchContinuation(context: GoalOperationContext): boolean {
@@ -1358,7 +1364,7 @@ const goalEffects = fromCallback(({
       const event = envelope.event;
       if (event.type === 'turn.started') {
         handlers.turnAnnounced(event.turnId, event.promptIds);
-        if (event.startBlocked !== true) launchTurn(envelope.turn);
+        launchTurn(envelope.turn);
         return;
       }
       if (event.type === 'turn.resumed') {

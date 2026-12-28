@@ -75,7 +75,6 @@ export class TurnTelemetrySubscriber extends Disposable {
 
   private onLoopEvent(event: AgentLoopEvent['event'], turn: LoopTurn | undefined): void {
     if (event.type === 'turn.started') {
-      if (event.startBlocked === true) return;
       this.activate(event.turnId);
       this.ensureStarted(event.turnId, turn);
       return;
