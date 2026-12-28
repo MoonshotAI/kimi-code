@@ -45,6 +45,7 @@ import ThreadView from '../../../src/renderer/features/projects/ThreadView.vue';
 import { waitReasonText } from '../../../src/renderer/features/projects/threadPresentation';
 import recorded from './fixtures/projectRecorded.json';
 import { projectActions } from '../../../src/renderer/client/composables/projectActions';
+import { useSessionViews } from '../../../src/renderer/client/composables/useSessionViews';
 
 
 const SESSION = 'session_atlas';
@@ -240,17 +241,41 @@ it.each([
   expect(host.querySelector('.approval-stub')).not.toBeNull();
 });
 
+const projectRow = (): Element => {
+  const { sessionStatusFor, isMainTurnActive } = useSessionViews();
+  const status = sessionStatusFor(SESSION, { busy: isMainTurnActive(SESSION) }).status;
+  return mount(ProjectRows, { projects: projectsStore().sidebarProjects.map((project) => ({ ...project, ...projectNews(project), status })) }).host.querySelector('[data-project-id="atlas"]')!;
+};
+const label = (row: Element): string => words(row.querySelector('.project-news'));
+const listSession = (over: Record<string, unknown>): void => {
+  sessionsStore().sessions = [{ id: SESSION, projectId: 'atlas', cwd: '/work', updatedAt: '2026-12-24T10:00:00.000Z', ...over }] as never;
+};
+
 it('marks a project in the sidebar only for its main session, never for interrupted or waiting sub-sessions', () => {
   const at = new Date(Date.now() + 60_000).toISOString();
-  const mark = (waitingOnYou: number, interrupted: readonly string[]): Element | null => {
-    projectsStore().projects = [{ id: 'atlas', name: 'Atlas', coordinatorSessionId: SESSION, threadCounts: { waitingOnYou, working: 0, queued: 0, idle: 0, done: 0, failed: 0, interrupted: interrupted.length }, recentFinishes: interrupted.map((threadId) => ({ threadId, at })) }] as never;
-    return mount(ProjectRows, { projects: projectsStore().sidebarProjects.map((project) => ({ ...project, ...projectNews(project) })) }).host.querySelector('.project-news');
-  };
-  expect(mark(0, [])).toBeNull();
-  expect(mark(1, ['review-a', 'review-b'])).toBeNull();
+  projectsStore().projects = [{ id: 'atlas', name: 'Atlas', coordinatorSessionId: SESSION, threadCounts: { waitingOnYou: 1, working: 1, queued: 0, idle: 0, done: 0, failed: 1, interrupted: 2 }, recentFinishes: [{ threadId: 'review-a', at }] }] as never;
+  expect(projectRow().querySelector('.project-news')).toBeNull();
   sessionViewsStore().markUnread(SESSION);
-  expect(words(mark(1, ['review-a']))).toBe('');
-  expect(mark(1, ['review-a'])!.getAttribute('aria-label')).toBe('New messages in the main session');
+  expect(label(projectRow())).toBe('');
+  expect(projectRow().querySelector('.project-news')!.getAttribute('aria-label')).toBe('New messages in the main session');
   sessionViewsStore().clearUnread(SESSION);
-  expect(mark(0, [])).toBeNull();
+  expect(projectRow().querySelector('.project-news')).toBeNull();
+});
+
+it('labels a project row like a session row: sub-session requests count, their work and failures do not', () => {
+  projectsStore().projects = [{ id: 'atlas', name: 'Atlas', coordinatorSessionId: SESSION, threadCounts: { waitingOnYou: 1, working: 2, queued: 0, idle: 0, done: 0, failed: 1, interrupted: 0 }, recentFinishes: [] }] as never;
+  expect(projectRow().querySelector('.project-news')).toBeNull();
+  sessionViewsStore().markUnread(SESSION);
+  listSession({ lastTurnReason: 'failed' });
+  expect(label(projectRow())).toBe('Failed');
+  listSession({ lastTurnReason: 'failed', mainTurnActive: true });
+  expect(projectRow().querySelector('.project-news .ui-spinner')).not.toBeNull();
+  listSession({ mainTurnActive: true, pendingInteraction: 'question' });
+  expect(label(projectRow())).toBe('Answer');
+  approvalsStore().approvalsBySession = { [SESSION]: [{ approvalId: 'a1', sessionId: SESSION, agentId: 'helper-1', toolCallId: 'c1', toolName: 'Bash', action: 'run', createdAt: '2026-12-24T10:00:00.000Z' }] } as never;
+  expect(label(projectRow())).toBe('Approve');
+  approvalsStore().approvalsBySession = {};
+  listSession({});
+  expect(projectRow().querySelector('.project-news .project-news-dot')).not.toBeNull();
+  sessionViewsStore().clearUnread(SESSION);
 });

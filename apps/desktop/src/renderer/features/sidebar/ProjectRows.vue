@@ -2,9 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onUpdated, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectColor } from '../../core/api';
-import type { DropPosition } from '../../core/lib';
+import type { DropPosition, SessionDisplayStatus } from '../../core/lib';
 import type { ProjectOrder } from '../../client/stores';
-import { Icon, IconButton, isImeKeyEvent, Menu, StatusDot } from '../../ui';
+import { Badge, Icon, IconButton, isImeKeyEvent, Menu, Spinner, StatusDot, Tooltip } from '../../ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { startProjectDrag, useRowReorder } from '../composables/useSessionDrag';
 import ProjectEmpty from '../projects/empty/ProjectEmpty.vue';
@@ -21,6 +21,7 @@ export interface SidebarProject {
   color?: AppProjectColor;
   waiting: number;
   unread?: boolean;
+  status?: SessionDisplayStatus;
   archived: boolean;
   coordinatorSessionId?: string;
 }
@@ -147,8 +148,8 @@ function onRowKeydown(event: KeyboardEvent, id: string): void {
   }
 }
 
-function newsText({ unread }: SidebarProject): string {
-  return unread === true ? t('projects.sidebar.unread') : '';
+function newsText({ status }: SidebarProject): string {
+  return status === 'unread' ? t('projects.sidebar.unread') : '';
 }
 
 function openRow(id: string): void {
@@ -254,8 +255,18 @@ defineExpose({ startRename });
             @blur="finishRename(true)"
           >
           <span v-else class="project-name" :data-hint="[project.name, newsText(project)].filter(Boolean).join('\n')" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
-          <span v-if="newsText(project)" class="project-news" role="img" :aria-label="newsText(project)">
-            <span class="project-news-dot"><StatusDot status="unread" /></span>
+          <span v-if="project.status !== undefined && project.status !== 'idle'" class="project-news" :role="newsText(project) ? 'img' : undefined" :aria-label="newsText(project) || undefined">
+            <Tooltip v-if="project.status === 'awaiting-approval'" :text="t('workspace.awaitingPermissionTitle')">
+              <Badge variant="warning" size="sm">{{ t('workspace.awaitingPermission') }}</Badge>
+            </Tooltip>
+            <Tooltip v-else-if="project.status === 'awaiting-question'" :text="t('workspace.awaitingAnswerTitle')">
+              <Badge variant="info" size="sm">{{ t('workspace.awaitingAnswer') }}</Badge>
+            </Tooltip>
+            <Tooltip v-else-if="project.status === 'aborted'" :text="t('workspace.abortedTitle')">
+              <Badge variant="danger" size="sm">{{ t('workspace.aborted') }}</Badge>
+            </Tooltip>
+            <Spinner v-else-if="project.status === 'running'" size="sm" />
+            <span v-else class="project-news-dot"><StatusDot status="unread" /></span>
           </span>
           <span v-if="localRenamingId !== project.id" class="project-acts">
             <IconButton

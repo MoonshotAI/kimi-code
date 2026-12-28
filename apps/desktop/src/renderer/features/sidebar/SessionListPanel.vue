@@ -21,6 +21,7 @@ import {
   visibleOpenGroups,
   type DropPosition,
   type PinnedInsertTarget,
+  type SessionDisplayStatus,
   type SidebarViewMode,
 } from '../../core/lib';
 import { useSidebarTabs, useAppearance } from '../../core/composables';
@@ -115,6 +116,8 @@ const {
   pinnedWorkspaceGroups,
   pinnedSessions,
   pinnedEntries: viewPinnedEntries,
+  sessionStatusFor,
+  isMainTurnActive,
 } = useSessionViews();
 const projectRowsRef = ref<InstanceType<typeof ProjectRows> | null>(null);
 const projects = projectsStore();
@@ -124,12 +127,15 @@ const sidebarProjects = computed(() =>
   sortProjects(
     projects.sidebarProjects
       .filter((project) => !project.archived)
-      .map((project) => ({ ...project, ...projectNews(project) })),
+      .map((project) => ({ ...project, ...projectNews(project), status: mainChatStatus(project.coordinatorSessionId) })),
     sidebarOrder.projectOrder,
     sidebarOrder.projectIds,
     locale.value,
   ),
 );
+function mainChatStatus(sessionId: string | undefined): SessionDisplayStatus {
+  return sessionId === undefined ? 'idle' : sessionStatusFor(sessionId, { busy: isMainTurnActive(sessionId) }).status;
+}
 const sidebarProjectIds = computed(() => sidebarProjects.value.map((project) => project.id));
 const mainChatIds = computed(() => new Map(projects.sidebarProjects.map((project) => [project.id, project.coordinatorSessionId])));
 const activeProjectId = computed(() => {

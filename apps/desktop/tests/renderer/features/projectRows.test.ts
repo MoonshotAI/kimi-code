@@ -48,7 +48,7 @@ it('shows a row per project, with no dot or count for sub-sessions that wait on 
 it('shows a blue dot without a number only while the main session is unread', () => {
   const { row } = mount({
     projects: [
-      { id: 'one', name: 'One', waiting: 2, unread: true, archived: false },
+      { id: 'one', name: 'One', waiting: 2, unread: true, status: 'unread', archived: false },
       { id: 'two', name: 'Two', waiting: 0, unread: false, archived: false },
     ],
   });
