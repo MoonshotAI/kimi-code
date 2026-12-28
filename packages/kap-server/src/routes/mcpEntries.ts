@@ -13,7 +13,11 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { withClientDisconnectSignal } from '../lib/clientDisconnect';
+import {
+  SERVER_SHUTTING_DOWN_MESSAGE,
+  withClientDisconnectSignal,
+  type RequestAbortControl,
+} from '../lib/clientDisconnect';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -168,16 +172,22 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       operationId: 'testMcpEntry',
     },
     async (req, reply) => {
-      let disconnected: AbortSignal | undefined;
+      let abortControl: RequestAbortControl | undefined;
       try {
         const cwd = req.body.project_id === undefined ? undefined : (await resolveProject(req.body.project_id)).root;
-        const result = await withClientDisconnectSignal(reply, (signal) => {
-          disconnected = signal;
+        const result = await withClientDisconnectSignal(reply, async (signal, control) => {
+          abortControl = control;
+          if (control.serverShuttingDown()) return undefined;
           return editor().test(
             { name: req.body.name, entry: req.body.entry, ...(cwd === undefined ? {} : { cwd }) },
             { signal },
           );
         });
+        if (abortControl?.clientDisconnected() === true) return;
+        if (result === undefined) {
+          reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
+          return;
+        }
         reply.send(
           okEnvelope(
             {
@@ -189,7 +199,15 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
           ),
         );
       } catch (error) {
-        if (disconnected?.aborted === true) return;
+        if (abortControl?.clientDisconnected() === true) return;
+        if (
+          !(error instanceof ProjectNotFound) &&
+          !isError2(error) &&
+          abortControl?.serverShuttingDown() === true
+        ) {
+          reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
+          return;
+        }
         sendMappedError(reply, req.id, error);
       }
     },

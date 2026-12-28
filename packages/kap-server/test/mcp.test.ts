@@ -515,5 +515,80 @@ describe('server /api/v1/mcp', () => {
       await expect(pending).rejects.toThrow();
       await vi.waitFor(() => expect(seenSignal?.aborted).toBe(true));
     });
+
+    it('aborts an in-flight auth:complete and finishes server.close() promptly when closing', async () => {
+      const stub = makeMcpStub();
+      let seenSignal: AbortSignal | undefined;
+      let reached = false;
+      stub.service.completeServerAuth = async (_handle, options) => {
+        seenSignal = options?.signal;
+        reached = true;
+        await new Promise<never>((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            'abort',
+            () => reject(new Error2(ErrorCodes.MCP_OAUTH_FAILED, 'OAuth flow cancelled during shutdown')),
+            { once: true },
+          );
+        });
+      };
+      await boot(stub);
+
+      const pending = authedFetch(server as RunningServer, base, '/api/v1/mcp/auth:complete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ flow_id: 'flow-1' }),
+      });
+      await vi.waitFor(() => expect(reached).toBe(true));
+
+      const closing = server!.close();
+      await closing;
+      server = undefined;
+
+      expect(seenSignal?.aborted).toBe(true);
+      const res = await pending;
+      expect(res.status).toBe(200);
+      expect((await res.json()) as EnvelopeWire<null>).toMatchObject({
+        code: 40929,
+        msg: 'OAuth flow cancelled during shutdown',
+        data: null,
+        request_id: expect.any(String),
+      });
+    });
+
+    it('maps a plain AbortError during server shutdown to 40929 instead of 50001', async () => {
+      const stub = makeMcpStub();
+      let reached = false;
+      stub.service.completeServerAuth = async (_handle, options) => {
+        reached = true;
+        await new Promise<never>((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+            { once: true },
+          );
+        });
+      };
+      await boot(stub);
+
+      const pending = authedFetch(server as RunningServer, base, '/api/v1/mcp/auth:complete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ flow_id: 'flow-1' }),
+      });
+      await vi.waitFor(() => expect(reached).toBe(true));
+
+      const closing = server!.close();
+      await closing;
+      server = undefined;
+
+      const res = await pending;
+      expect(res.status).toBe(200);
+      expect((await res.json()) as EnvelopeWire<null>).toMatchObject({
+        code: 40929,
+        msg: 'Server is shutting down',
+        data: null,
+        request_id: expect.any(String),
+      });
+    });
   });
 });

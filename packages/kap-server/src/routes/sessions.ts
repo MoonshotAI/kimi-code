@@ -37,6 +37,7 @@ import {
   setSessionArchived,
   toDisposable,
   Error2,
+  isError2,
   LOCAL_ENVIRONMENT_ID,
   type IAgentScopeHandle,
   type IDisposable,
@@ -109,6 +110,11 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import {
+  createRequestAbortControl,
+  SERVER_SHUTTING_DOWN_MESSAGE,
+  serverShutdownSignalOf,
+} from '../lib/clientDisconnect';
 import { requestLog } from '../lib/requestLog';
 import { requestClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
@@ -774,58 +780,68 @@ async function waitSessionAction(
       return;
     }
 
-    const raw = reply.raw;
-    const outcome = await new Promise<'settled' | 'timeout' | 'aborted'>((resolve) => {
-      let done = false;
-      const disposables: IDisposable[] = [];
-      const onClose = (): void => {
-        if (raw?.writableFinished === true) return;
-        finish('aborted');
-      };
-      const finish = (result: 'settled' | 'timeout' | 'aborted'): void => {
-        if (done) return;
-        done = true;
-        onStopPoint = () => {};
-        raw?.off('close', onClose);
-        for (const d of disposables.splice(0)) d.dispose();
-        resolve(result);
-      };
+    const abortControl = createRequestAbortControl(reply);
+    let outcome: 'settled' | 'timeout' | 'aborted' | 'shutdown';
+    try {
+      outcome = await new Promise<'settled' | 'timeout' | 'aborted' | 'shutdown'>((resolve) => {
+        let done = false;
+        const disposables: IDisposable[] = [];
+        const onAbort = (): void => {
+          finish(abortControl.clientDisconnected() ? 'aborted' : 'shutdown');
+        };
+        const finish = (result: 'settled' | 'timeout' | 'aborted' | 'shutdown'): void => {
+          if (done) return;
+          done = true;
+          onStopPoint = () => {};
+          abortControl.signal.removeEventListener('abort', onAbort);
+          for (const d of disposables.splice(0)) d.dispose();
+          resolve(result);
+        };
 
-      raw?.once('close', onClose);
-      if (raw?.destroyed === true && !raw.writableFinished) {
-        finish('aborted');
-        return;
-      }
+        abortControl.signal.addEventListener('abort', onAbort, { once: true });
+        if (abortControl.signal.aborted) {
+          onAbort();
+          return;
+        }
 
-      onStopPoint = () => finish('settled');
-      disposables.push(
-        followSessionLifecycles(core.accessor, (service) => {
-          const closeSub = service.onDidCloseSession((event) => {
-            if (event.sessionId === id) finish('settled');
-          });
-          const archiveSub = service.onDidArchiveSession((event) => {
-            if (event.sessionId === id) finish('settled');
-          });
-          return {
-            dispose: () => {
-              closeSub.dispose();
-              archiveSub.dispose();
-            },
-          };
-        }),
-      );
-      const deleteSub = core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
-        if (event.sessionId === id) finish('settled');
+        onStopPoint = () => finish('settled');
+        disposables.push(
+          followSessionLifecycles(core.accessor, (service) => {
+            const closeSub = service.onDidCloseSession((event) => {
+              if (event.sessionId === id) finish('settled');
+            });
+            const archiveSub = service.onDidArchiveSession((event) => {
+              if (event.sessionId === id) finish('settled');
+            });
+            return {
+              dispose: () => {
+                closeSub.dispose();
+                archiveSub.dispose();
+              },
+            };
+          }),
+        );
+        const deleteSub = core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
+          if (event.sessionId === id) finish('settled');
+        });
+        if (deleteSub !== undefined) disposables.push(deleteSub);
+
+        const timer = setTimeout(() => finish('timeout'), timeoutMs);
+        disposables.push(toDisposable(() => clearTimeout(timer)));
+
+        if (stopPoint?.reached() ?? true) finish('settled');
       });
-      if (deleteSub !== undefined) disposables.push(deleteSub);
-
-      const timer = setTimeout(() => finish('timeout'), timeoutMs);
-      disposables.push(toDisposable(() => clearTimeout(timer)));
-
-      if (stopPoint?.reached() ?? true) finish('settled');
-    });
+    } finally {
+      abortControl.dispose();
+    }
 
     if (outcome === 'aborted') {
+      return;
+    }
+    if (outcome === 'shutdown') {
+      if (!abortControl.clientDisconnected()) {
+        reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
+      }
       return;
     }
 
@@ -1134,14 +1150,27 @@ async function predictPromptAction(
     reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction: null }), req.id));
     return;
   }
-  const disconnected = (): boolean => req.raw?.aborted === true || reply.raw?.destroyed === true;
-  const onAborted = (): void => {
+  const disconnected = (): boolean => req.raw?.aborted === true || (reply.raw?.destroyed === true && !reply.raw.writableFinished);
+  const shutdown = serverShutdownSignalOf(reply.raw);
+  const onDisconnect = (): void => {
     service.cancel(body.prediction_id, 'disconnect');
   };
-  req.raw?.once('aborted', onAborted);
-  reply.raw?.once('close', onAborted);
+  const onReplyClose = (): void => {
+    if (reply.raw?.writableFinished === true) return;
+    onDisconnect();
+  };
+  const onShutdown = (): void => {
+    service.cancel(body.prediction_id, 'shutdown');
+  };
+  req.raw?.once('aborted', onDisconnect);
+  reply.raw?.once('close', onReplyClose);
+  shutdown?.addEventListener('abort', onShutdown, { once: true });
   try {
     if (disconnected()) return;
+    if (shutdown?.aborted === true) {
+      reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction: null }), req.id));
+      return;
+    }
     const prediction = await service.predict({
       predictionId: body.prediction_id,
       expectedTurnId: body.expected_turn_id,
@@ -1150,8 +1179,9 @@ async function predictPromptAction(
       reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction }), req.id));
     }
   } finally {
-    req.raw?.off('aborted', onAborted);
-    reply.raw?.off('close', onAborted);
+    req.raw?.off('aborted', onDisconnect);
+    reply.raw?.off('close', onReplyClose);
+    shutdown?.removeEventListener('abort', onShutdown);
   }
 }
 
@@ -1194,15 +1224,24 @@ async function takeoverSessionAction(
   if (summary === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
+  const abortControl = createRequestAbortControl(reply);
   const abort = new AbortController();
-  const onAborted = () => abort.abort();
+  const onAborted = (): void => abort.abort();
   req.raw?.once('aborted', onAborted);
+  abortControl.signal.addEventListener('abort', onAborted, { once: true });
+  if (abortControl.signal.aborted) abort.abort();
   try {
+    if (abortControl.clientDisconnected()) return;
+    if (abortControl.serverShuttingDown()) {
+      reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
+      return;
+    }
     const result = await core.accessor.get(ISessionTakeoverService).takeover(id, {
       mode: body.mode,
       ...(body.request_id === undefined ? {} : { requestId: body.request_id }),
       signal: abort.signal,
     });
+    if (abortControl.clientDisconnected()) return;
     const access = core.accessor.get(ISessionTakeoverService).sessionAccess(id);
     requestLog(req)?.info({ session_id: id, action: 'takeover', status: result.status }, 'session action completed');
     reply.send(
@@ -1211,8 +1250,17 @@ async function takeoverSessionAction(
         req.id,
       ),
     );
+  } catch (error) {
+    if (abortControl.clientDisconnected()) return;
+    if (!isError2(error) && abortControl.serverShuttingDown()) {
+      reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
+      return;
+    }
+    throw error;
   } finally {
     req.raw?.off('aborted', onAborted);
+    abortControl.signal.removeEventListener('abort', onAborted);
+    abortControl.dispose();
   }
 }
 

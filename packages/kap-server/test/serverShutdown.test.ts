@@ -1,7 +1,13 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { IFileSystemStorageService } from '@moonshot-ai/agent-core-v2';
+import {
+  IFileSystemStorageService,
+  ISessionExportService,
+  ISessionManager,
+  ProjectFsService,
+} from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { AGENT_WIRE_RECORD_KEY } from '@moonshot-ai/agent-core-v2/wire/record';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
@@ -152,4 +158,141 @@ test('after a restart the model reads that a background subagent stopped because
   expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
   const seen = model.requests('main').at(-1)!.view.messages.map((message) => message.text).join('\n');
   expect(seen).toContain('explorer was stopped. Reason: Session closed');
+});
+
+test('aborts an in-flight session :wait and finishes server.close() promptly with an error envelope', async ({ kap, model }) => {
+  model.script(held('reply', say('done')));
+  const session = await kap.createSession();
+  await kap.prompt(session.id, 'hold this turn');
+  await model.hold('reply').reached();
+
+  const waitParked = deferred();
+  const sessionManager = kap.server.core.accessor.get(ISessionManager);
+  const originalOnWillDelete = sessionManager.onWillDeleteSession?.bind(sessionManager);
+  expect(originalOnWillDelete).toBeDefined();
+  vi.spyOn(sessionManager, 'onWillDeleteSession').mockImplementation((listener) => {
+    waitParked.resolve();
+    return originalOnWillDelete!(listener);
+  });
+
+  const pendingWait = fetch(`http://127.0.0.1:${kap.server.port}/api/v1/sessions/${session.id}:wait`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${kap.server.authTokenService.getToken()}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ timeout_ms: 60_000 }),
+  });
+
+  await waitParked.promise;
+
+  const closing = kap.server.close();
+  const res = await pendingWait;
+  await closing;
+
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({
+    code: 50001,
+    msg: 'Server is shutting down',
+    data: null,
+  });
+});
+
+test('ends an active workspace fs:suggest NDJSON stream and finishes server.close() promptly', async ({ kap }) => {
+  const createdRes = await fetch(`http://127.0.0.1:${kap.server.port}/api/v1/workspaces`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${kap.server.authTokenService.getToken()}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ root: kap.home.workspace }),
+  });
+  const created = (await createdRes.json()) as { code: number; data: { id: string } };
+  expect(created.code).toBe(0);
+
+  let streamSignal: AbortSignal | undefined;
+  const streamStarted = deferred();
+  const streamSpy = vi.spyOn(ProjectFsService.prototype, 'suggestStream').mockImplementation(
+    async function* (_request, signal) {
+      streamSignal = signal;
+      yield {
+        phase: 'preview' as const,
+        response: {
+          items: [{ path: 'alpha.ts', name: 'alpha.ts', kind: 'file' as const, score: 1, match_positions: [0] }],
+          truncated: true,
+        },
+      };
+      streamStarted.resolve();
+      await new Promise<void>((resolve) => {
+        if (signal?.aborted === true) {
+          resolve();
+          return;
+        }
+        signal?.addEventListener('abort', () => resolve(), { once: true });
+      });
+    },
+  );
+  onTestFinished(() => streamSpy.mockRestore());
+
+  const response = await fetch(`http://127.0.0.1:${kap.server.port}/api/v1/workspace/fs:suggest`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${kap.server.authTokenService.getToken()}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ workspace: created.data.id, query: 'alpha', stream: true }),
+  });
+  await streamStarted.promise;
+
+  const closing = kap.server.close();
+  const bodyText = await response.text();
+  await closing;
+
+  expect(streamSignal?.aborted).toBe(true);
+  const events = bodyText.trim().split('\n').map((line) => JSON.parse(line) as { code: number; data: { phase: string } });
+  expect(events[0]?.code).toBe(0);
+  expect(events[0]?.data.phase).toBe('preview');
+});
+
+test('aborts an in-flight session export, cleans up its temp dir, and returns HTTP 500 JSON on server.close()', async ({ kap }) => {
+  const session = await kap.createSession();
+  const exportService = kap.server.core.accessor.get(ISessionExportService);
+  let exportSignal: AbortSignal | undefined;
+  const exportStarted = deferred();
+  vi.spyOn(exportService, 'export').mockImplementation(async (_request, options) => {
+    exportSignal = options?.signal;
+    exportStarted.resolve();
+    return new Promise<never>((_resolve, reject) => {
+      options?.signal?.addEventListener(
+        'abort',
+        () => reject(options.signal?.reason instanceof Error ? options.signal.reason : new Error('aborted')),
+        { once: true },
+      );
+    });
+  });
+
+  const pendingExport = fetch(`http://127.0.0.1:${kap.server.port}/api/v1/sessions/${session.id}/export`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${kap.server.authTokenService.getToken()}`,
+      'content-type': 'application/json',
+    },
+    body: '{}',
+  });
+  await exportStarted.promise;
+
+  const closing = kap.server.close();
+  const res = await pendingExport;
+  await closing;
+
+  expect(exportSignal?.aborted).toBe(true);
+  expect(res.status).toBe(500);
+  expect(await res.json()).toMatchObject({
+    code: 50001,
+    msg: 'Server is shutting down',
+    data: null,
+  });
+  const prefix = `kimi-session-export-${session.id.replaceAll(/[^A-Za-z0-9_-]/g, '_').slice(0, 48)}-`;
+  const leftovers = (await readdir(tmpdir())).filter((name) => name.startsWith(prefix));
+  expect(leftovers).toEqual([]);
 });

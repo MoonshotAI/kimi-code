@@ -46,6 +46,10 @@ import Fastify, { type FastifyInstance } from 'fastify';
 
 import { installErrorHandler } from './error-handler';
 import { trackHttpConnections } from './httpConnections';
+import {
+  bindServerShutdownSignal,
+  SERVER_SHUTTING_DOWN_MESSAGE,
+} from './lib/clientDisconnect';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
 import { documentRouteSchema } from './middleware/defineRoute';
 import { transformAsyncApiDocument, transformOpenApiDocument } from './openapi/transforms';
@@ -380,10 +384,15 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   }) as unknown as FastifyInstance;
   app.server.requestTimeout = 0;
   const httpConnections = trackHttpConnections(app.server);
+  const shutdownController = new AbortController();
   registerRequestLogging(app);
   app.setValidatorCompiler(() => () => true);
   app.setSerializerCompiler(() => (data) => JSON.stringify(data));
   installErrorHandler(app);
+  app.addHook('onRequest', (_req, reply, done) => {
+    bindServerShutdownSignal(reply.raw, shutdownController.signal);
+    done();
+  });
   const hostCheck = createHostCheck({
     boundHost: host,
     extra: [...parseAllowedHosts(process.env), ...(opts.allowedHosts ?? [])],
@@ -670,6 +679,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     connectionRegistry.closeAll('server shutting down');
     wssV1.close();
     httpConnections.closeWhenIdle();
+    shutdownController.abort(new Error(SERVER_SHUTTING_DOWN_MESSAGE));
   });
   app.addHook('onClose', async () => {
     await broadcaster.close();

@@ -66,6 +66,10 @@ import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import {
+  createRequestAbortControl,
+  SERVER_SHUTTING_DOWN_MESSAGE,
+} from '../lib/clientDisconnect';
+import {
   sendMappedError as sendSessionMappedError,
   sessionConflictErrors,
 } from './sessionErrors';
@@ -196,7 +200,14 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
     req: { id: string; headers: Record<string, unknown> },
     reply: {
       send(payload: unknown): unknown;
-      raw?: { on(event: 'close', listener: () => void): unknown; removeListener(event: 'close', listener: () => void): unknown };
+      raw?: {
+        once?(event: 'close', listener: () => void): unknown;
+        off?(event: 'close', listener: () => void): unknown;
+        on?(event: 'close', listener: () => void): unknown;
+        removeListener?(event: 'close', listener: () => void): unknown;
+        destroyed?: boolean;
+        writableFinished?: boolean;
+      };
     },
     session_id: string,
     promptId: string | undefined,
@@ -261,23 +272,23 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
           void statusPromise.then((status) => {
             attempt.succeed(projectLegacyPromptItem(outcome, status));
           });
-          const controller = new AbortController();
-          const onClose = (): void => { controller.abort(); };
-          reply.raw?.on('close', onClose);
+          const abortControl = createRequestAbortControl(reply);
           let status: PromptStatus | undefined;
           try {
             status = await Promise.race([
               statusPromise,
               new Promise<undefined>((resolve) => {
-                controller.signal.addEventListener('abort', () => resolve(undefined), { once: true });
-                if (controller.signal.aborted) resolve(undefined);
+                abortControl.signal.addEventListener('abort', () => resolve(undefined), { once: true });
+                if (abortControl.signal.aborted) resolve(undefined);
               }),
             ]);
           } finally {
-            reply.raw?.removeListener('close', onClose);
+            abortControl.dispose();
           }
           if (status !== undefined) {
             reply.send(okEnvelope(projectLegacyPromptItem(outcome, status), req.id));
+          } else if (!abortControl.clientDisconnected()) {
+            reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
           }
           return;
         }

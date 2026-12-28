@@ -9,6 +9,7 @@ import { type ExportSessionStats, type FeedbackAttachmentUploadEvent, IFileServi
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 import type { FastifyReply, FastifyRequest, RouteHandlerMethod } from 'fastify';
 
+import { createRequestAbortControl } from '../lib/clientDisconnect';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute } from '../middleware/defineRoute';
 import { errEnvelope, okEnvelope } from '../protocol/envelope';
@@ -321,15 +322,10 @@ async function withFeedback(
 }
 
 function watchClientDisconnect(reply: FastifyReply): { signal: AbortSignal; dispose: () => void } {
-  const abort = new AbortController();
-  const onClose = (): void => {
-    if (!reply.raw.writableFinished) abort.abort();
-  };
-  reply.raw.once('close', onClose);
-  if (reply.raw.destroyed) onClose();
+  const control = createRequestAbortControl(reply);
   return {
-    signal: abort.signal,
-    dispose: () => { reply.raw.off('close', onClose); },
+    signal: control.signal,
+    dispose: control.dispose,
   };
 }
 

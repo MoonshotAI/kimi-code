@@ -13,6 +13,10 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 
 import { errEnvelope } from '../../envelope';
+import {
+  SERVER_SHUTTING_DOWN_MESSAGE,
+  serverShutdownSignalOf,
+} from '../../lib/clientDisconnect';
 import { CALLER_CLIENT_KIND_HEADER } from '../../lib/requestClientKind';
 import { ErrorCode } from '../../protocol/error-codes';
 import { HOST_RPC_MAX_BODY_BYTES } from '../../transport/jsonlRpcStream';
@@ -104,68 +108,144 @@ async function proxyHttp(
     return;
   }
   const cancellation = new AbortController();
+  const shutdown = serverShutdownSignalOf(reply.raw);
   const cancel = (): void => {
     cancellation.abort();
   };
-  req.raw.once('aborted', cancel);
-  req.raw.once('close', () => {
+  const onReqClose = (): void => {
     if (!req.raw.readableEnded) cancel();
-  });
-  reply.raw.once('close', () => {
-    if (!reply.raw.writableFinished) cancel();
-  });
-  let session: HostSession;
-  try {
-    session = await resolveSession(manager, target.hostId);
-  } catch (error) {
-    if (!reply.raw.destroyed) {
-      await reply.code(502).send(
-        errEnvelope(ErrorCode.ENVIRONMENT_UNAVAILABLE, error instanceof Error ? error.message : String(error), req.id),
-      );
-    }
-    return;
-  }
-  const request = async (): Promise<void> => {
-    const declaredLength = Number(req.headers['content-length'] ?? 0);
-    if (declaredLength > HOST_RPC_MAX_BODY_BYTES) throw bodyTooLarge();
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of req.raw) {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      size += buffer.length;
-      if (size > HOST_RPC_MAX_BODY_BYTES) throw bodyTooLarge();
-      chunks.push(buffer);
-    }
-    const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
-    const response = await session.request({
-      method: req.method,
-      path: target.path,
-      headers: upstreamHeaders(req.headers, clientKind),
-      body,
-      signal: cancellation.signal,
-      timeoutMs: proxyRequestTimeout(req.method, target.path),
-    });
-    for (const [name, value] of Object.entries(response.headers)) {
-      if (value !== undefined && !HOP_BY_HOP.has(name.toLowerCase())) {
-        reply.header(name, value);
-      }
-    }
-    if (!reply.raw.destroyed) await reply.code(response.status).send(response.body);
   };
+  const onReplyClose = (): void => {
+    if (!reply.raw.writableFinished) cancel();
+  };
+  req.raw.once('aborted', cancel);
+  req.raw.once('close', onReqClose);
+  reply.raw.once('close', onReplyClose);
+  shutdown?.addEventListener('abort', cancel, { once: true });
+  if (reply.raw.destroyed && !reply.raw.writableFinished) cancel();
+  else if (shutdown?.aborted === true) cancel();
   try {
-    await request();
-  } catch (error) {
-    if (reply.raw.destroyed) return;
-    const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof HostRequestError && error.failure === 'body_too_large') {
-      await reply.code(413).send(errEnvelope(ErrorCode.FILE_TOO_LARGE, message, req.id));
+    if (cancellation.signal.aborted) {
+      if (!reply.raw.destroyed) {
+        await reply.code(shutdown?.aborted === true ? 503 : 499).send(
+          errEnvelope(
+            ErrorCode.ENVIRONMENT_UNAVAILABLE,
+            shutdown?.aborted === true ? SERVER_SHUTTING_DOWN_MESSAGE : 'host request cancelled',
+            req.id,
+          ),
+        );
+      }
       return;
     }
-    const status = error instanceof HostRequestError && error.failure === 'timeout' ? 504 : 502;
-    const cancelled = error instanceof HostRequestError && error.failure === 'cancelled';
-    await reply.code(cancelled ? 499 : status).send(
-      errEnvelope(ErrorCode.ENVIRONMENT_UNAVAILABLE, message, req.id),
-    );
+    let session: HostSession;
+    try {
+      session = await new Promise<HostSession>((resolve, reject) => {
+        const onAbort = (): void => {
+          reject(new HostRequestError('cancelled', shutdown?.aborted === true ? SERVER_SHUTTING_DOWN_MESSAGE : 'host request cancelled'));
+        };
+        cancellation.signal.addEventListener('abort', onAbort, { once: true });
+        void resolveSession(manager, target.hostId).then(
+          (resolved) => {
+            cancellation.signal.removeEventListener('abort', onAbort);
+            resolve(resolved);
+          },
+          (error: unknown) => {
+            cancellation.signal.removeEventListener('abort', onAbort);
+            reject(error instanceof Error ? error : new Error(String(error)));
+          },
+        );
+      });
+    } catch (error) {
+      if (!reply.raw.destroyed) {
+        const shuttingDown = shutdown?.aborted === true;
+        const message = shuttingDown
+          ? SERVER_SHUTTING_DOWN_MESSAGE
+          : error instanceof Error
+            ? error.message
+            : String(error);
+        await reply.code(shuttingDown ? 503 : 502).send(
+          errEnvelope(ErrorCode.ENVIRONMENT_UNAVAILABLE, message, req.id),
+        );
+      }
+      return;
+    }
+    const request = async (): Promise<void> => {
+      const declaredLength = Number(req.headers['content-length'] ?? 0);
+      if (declaredLength > HOST_RPC_MAX_BODY_BYTES) throw bodyTooLarge();
+      const chunks: Buffer[] = [];
+      let size = 0;
+      if (!req.raw.readableEnded) {
+        const abortBodyRead = (): void => {
+          if (!req.raw.readableEnded && !req.raw.destroyed) req.raw.destroy();
+        };
+        cancellation.signal.addEventListener('abort', abortBodyRead, { once: true });
+        try {
+          if (cancellation.signal.aborted) {
+            throw new HostRequestError('cancelled', shutdown?.aborted === true ? SERVER_SHUTTING_DOWN_MESSAGE : 'host request cancelled');
+          }
+          for await (const chunk of req.raw) {
+            if (cancellation.signal.aborted) {
+              throw new HostRequestError('cancelled', shutdown?.aborted === true ? SERVER_SHUTTING_DOWN_MESSAGE : 'host request cancelled');
+            }
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            size += buffer.length;
+            if (size > HOST_RPC_MAX_BODY_BYTES) throw bodyTooLarge();
+            chunks.push(buffer);
+          }
+        } catch (error) {
+          if (cancellation.signal.aborted) {
+            throw new HostRequestError('cancelled', shutdown?.aborted === true ? SERVER_SHUTTING_DOWN_MESSAGE : 'host request cancelled');
+          }
+          throw error;
+        } finally {
+          cancellation.signal.removeEventListener('abort', abortBodyRead);
+        }
+      }
+      if (cancellation.signal.aborted) {
+        throw new HostRequestError('cancelled', shutdown?.aborted === true ? SERVER_SHUTTING_DOWN_MESSAGE : 'host request cancelled');
+      }
+      const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+      const response = await session.request({
+        method: req.method,
+        path: target.path,
+        headers: upstreamHeaders(req.headers, clientKind),
+        body,
+        signal: cancellation.signal,
+        timeoutMs: proxyRequestTimeout(req.method, target.path),
+      });
+      for (const [name, value] of Object.entries(response.headers)) {
+        if (value !== undefined && !HOP_BY_HOP.has(name.toLowerCase())) {
+          reply.header(name, value);
+        }
+      }
+      if (!reply.raw.destroyed) await reply.code(response.status).send(response.body);
+    };
+    try {
+      await request();
+    } catch (error) {
+      if (reply.raw.destroyed) return;
+      if (shutdown?.aborted === true && error instanceof HostRequestError && error.failure === 'cancelled') {
+        await reply.code(503).send(
+          errEnvelope(ErrorCode.ENVIRONMENT_UNAVAILABLE, SERVER_SHUTTING_DOWN_MESSAGE, req.id),
+        );
+        return;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof HostRequestError && error.failure === 'body_too_large') {
+        await reply.code(413).send(errEnvelope(ErrorCode.FILE_TOO_LARGE, message, req.id));
+        return;
+      }
+      const status = error instanceof HostRequestError && error.failure === 'timeout' ? 504 : 502;
+      const cancelled = error instanceof HostRequestError && error.failure === 'cancelled';
+      await reply.code(cancelled ? 499 : status).send(
+        errEnvelope(ErrorCode.ENVIRONMENT_UNAVAILABLE, message, req.id),
+      );
+    }
+  } finally {
+    req.raw.off('aborted', cancel);
+    req.raw.off('close', onReqClose);
+    reply.raw.off('close', onReplyClose);
+    shutdown?.removeEventListener('abort', cancel);
   }
 }
 

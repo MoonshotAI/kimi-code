@@ -45,7 +45,11 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { withClientDisconnectSignal } from '../lib/clientDisconnect';
+import {
+  SERVER_SHUTTING_DOWN_MESSAGE,
+  withClientDisconnectSignal,
+  type RequestAbortControl,
+} from '../lib/clientDisconnect';
 import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -1473,18 +1477,13 @@ export function registerPluginsRoutes(
       operationId: 'callPluginBackend',
     },
     async (req, reply) => {
-      let disconnected = false;
+      let abortControl: RequestAbortControl | undefined;
       try {
         const hasArgs = Object.hasOwn(req.body, 'args') && req.body.args !== undefined;
-        const result = await runWithOptionalClientDisconnect(reply, (signal) => {
-          signal?.addEventListener(
-            'abort',
-            () => {
-              disconnected = true;
-            },
-            { once: true },
-          );
-          return invokePluginBackend(core, {
+        const outcome = await runWithOptionalClientDisconnect(reply, async (signal, control) => {
+          abortControl = control;
+          if (control?.serverShuttingDown() === true) return { shuttingDown: true as const };
+          const value = await invokePluginBackend(core, {
             pluginId: req.params.plugin_id,
             method: req.body.method,
             ...(hasArgs ? { args: req.body.args, hasArgs: true } : {}),
@@ -1492,12 +1491,20 @@ export function registerPluginsRoutes(
             ...(req.body.timeout_ms !== undefined ? { timeoutMs: req.body.timeout_ms } : {}),
             ...(signal !== undefined ? { signal } : {}),
           });
+          return { shuttingDown: false as const, value };
         });
-        if (!disconnected) {
-          reply.send(okEnvelope({ result: result === undefined ? null : result }, req.id));
+        if (abortControl?.clientDisconnected() === true) return;
+        if (outcome.shuttingDown) {
+          reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
+          return;
         }
+        reply.send(okEnvelope({ result: outcome.value === undefined ? null : outcome.value }, req.id));
       } catch (error) {
-        if (disconnected) return;
+        if (abortControl?.clientDisconnected() === true) return;
+        if (!isError2(error) && abortControl?.serverShuttingDown() === true) {
+          reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
+          return;
+        }
         reply.send(mapPluginError(error, req.id));
       }
     },
@@ -2228,13 +2235,13 @@ function stripHopByHopHeaders(
 
 function runWithOptionalClientDisconnect<T>(
   reply: PluginsReply,
-  run: (disconnectSignal?: AbortSignal) => Promise<T>,
+  run: (disconnectSignal?: AbortSignal, control?: RequestAbortControl) => Promise<T>,
 ): Promise<T> {
   const raw = (reply as { raw?: { once?: unknown; off?: unknown; writableFinished?: boolean } }).raw;
   if (raw && typeof raw.once === 'function' && typeof raw.off === 'function') {
-    return withClientDisconnectSignal(reply, (signal) => run(signal));
+    return withClientDisconnectSignal(reply, (signal, control) => run(signal, control));
   }
-  return run(undefined);
+  return run(undefined, undefined);
 }
 
 async function resolveEnabledUiPluginForHostRoute(
@@ -2373,7 +2380,7 @@ async function handlePluginNetFetch(
   }
   const outgoingHeaders = stripHopByHopHeaders(req.body.headers, HOP_BY_HOP_REQUEST_HEADERS);
 
-  await runWithOptionalClientDisconnect(reply, async (disconnectSignal) => {
+  await runWithOptionalClientDisconnect(reply, async (disconnectSignal, abortControl) => {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal =
       disconnectSignal !== undefined
@@ -2482,6 +2489,9 @@ async function handlePluginNetFetch(
       }
       const responseHeaders = stripHopByHopHeaders(rawResHeaders, HOP_BY_HOP_RESPONSE_HEADERS);
 
+      if (abortControl?.clientDisconnected() === true) {
+        return;
+      }
       reply.send(
         okEnvelope(
           {
@@ -2496,7 +2506,11 @@ async function handlePluginNetFetch(
         ),
       );
     } catch (error) {
-      if (disconnectSignal?.aborted) {
+      if (abortControl?.clientDisconnected() === true) {
+        return;
+      }
+      if (abortControl?.serverShuttingDown() === true) {
+        reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
         return;
       }
       reply.send(

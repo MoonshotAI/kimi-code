@@ -15,7 +15,11 @@ import type { McpServerConfigView } from '@moonshot-ai/agent-core-v2/mcpCore/con
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { withClientDisconnectSignal } from '../lib/clientDisconnect';
+import {
+  SERVER_SHUTTING_DOWN_MESSAGE,
+  withClientDisconnectSignal,
+  type RequestAbortControl,
+} from '../lib/clientDisconnect';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -519,15 +523,33 @@ export function registerMcpRoutes(app: McpRouteHost, core: Scope): void {
       tags: ['mcp'],
     },
     async (req, reply) => {
+      let abortControl: RequestAbortControl | undefined;
       try {
-        await withClientDisconnectSignal(reply, (signal) =>
-          management().completeServerAuth(
+        const result = await withClientDisconnectSignal(reply, async (signal, control) => {
+          abortControl = control;
+          if (control.serverShuttingDown()) return 'shutting-down' as const;
+          await management().completeServerAuth(
             { flowId: req.body.flow_id, timeoutMs: req.body.timeout_ms },
             { signal },
-          ),
-        );
+          );
+          return 'completed' as const;
+        });
+        if (abortControl?.clientDisconnected() === true) return;
+        if (result === 'shutting-down') {
+          reply.send(
+            errEnvelope(ErrorCode.MCP_OAUTH_FAILED, SERVER_SHUTTING_DOWN_MESSAGE, req.id),
+          );
+          return;
+        }
         reply.send(okEnvelope(null, req.id));
       } catch (error) {
+        if (abortControl?.clientDisconnected() === true) return;
+        if (!isError2(error) && abortControl?.serverShuttingDown() === true) {
+          reply.send(
+            errEnvelope(ErrorCode.MCP_OAUTH_FAILED, SERVER_SHUTTING_DOWN_MESSAGE, req.id),
+          );
+          return;
+        }
         sendMappedError(reply, req.id, error);
       }
     },
