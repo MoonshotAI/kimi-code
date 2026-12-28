@@ -285,14 +285,12 @@ describe('ProviderForm in edit mode', () => {
     await nextTick();
   }
 
-  it('shows the provider ID read-only without an edit button', async () => {
+  it('hides the immutable provider ID in edit mode', async () => {
     const manual = provider('manual', { registry: undefined });
     const { root, buttons } = await mount(manual, [manual]);
 
-    expect(root.querySelector('.pid-value')?.textContent).toBe('manual');
-    expect(root.querySelector('.pid input')).toBeNull();
+    expect(root.querySelector('.pid')).toBeNull();
     expect(buttons().some((b) => b.textContent?.trim() === 'Edit')).toBe(false);
-    expect(root.querySelector('.pid [data-icon="pencil"]')).toBeNull();
   });
 
   it('shows a model table error right under the failing row', async () => {

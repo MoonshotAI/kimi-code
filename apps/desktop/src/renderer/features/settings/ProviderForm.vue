@@ -654,7 +654,7 @@ const editTitle = computed(() =>
         />
         <p v-if="validationError === 'nameRequired'" class="provider-form__error">{{ t('providers.error.nameRequired') }}</p>
         <ProviderIdField
-          v-if="!managed"
+          v-if="!managed && props.mode !== 'edit'"
           v-model="form.id"
           :editable="props.mode !== 'edit'"
           :error="idError"
