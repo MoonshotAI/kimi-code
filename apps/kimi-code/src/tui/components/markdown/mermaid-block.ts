@@ -141,6 +141,10 @@ export class MermaidBlock extends Box implements DomComponent {
       clearTimeout(this.copyRevertTimer);
       this.copyRevertTimer = undefined;
     }
+    if (this.copyState === 'copied') {
+      this.copyState = 'idle';
+      this.updateCopyButton();
+    }
   }
 
   render(width: number): string[] {
@@ -311,9 +315,12 @@ export class MermaidBlock extends Box implements DomComponent {
   private copySource(): void {
     void copyTextToClipboard(this.fenceBody).then(
       () => {
-        if (this.copyRevertTimer !== undefined) clearTimeout(this.copyRevertTimer);
-        this.setCopyState('copied');
+        if (this.copyRevertTimer !== undefined) {
+          clearTimeout(this.copyRevertTimer);
+          this.copyRevertTimer = undefined;
+        }
         if (this.domBody !== undefined && !this.isConnected) return;
+        this.setCopyState('copied');
         this.copyRevertTimer = setTimeout(() => {
           this.copyRevertTimer = undefined;
           this.setCopyState('idle');

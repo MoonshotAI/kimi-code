@@ -1278,17 +1278,17 @@ export class ToolCallComponent extends Container implements DomComponent {
 
   [DOM_ELEMENT](): Box {
     if (this.domElement === undefined) {
-      const { root, headerRow, bodyBox } = createToolCardFrame(this.headerText[DOM_ELEMENT](), {
-        onConnect: () => {
+      const { root, headerRow, bodyBox } = createToolCardFrame(this.headerText[DOM_ELEMENT]());
+      root.addEventListener('connectchange', (event) => {
+        if (event.detail.connected) {
           this.syncStreamingProgressTimer();
           this.syncSubagentElapsedTimer();
           this.syncDetachHintTimer();
-        },
-        onDisconnect: () => {
-          this.stopStreamingProgressTimer();
-          this.stopSubagentElapsedTimer();
-          this.stopDetachHintTimer();
-        },
+          return;
+        }
+        this.stopStreamingProgressTimer();
+        this.stopSubagentElapsedTimer();
+        this.stopDetachHintTimer();
       });
       this.domElement = root;
       this.domHeaderRow = headerRow;

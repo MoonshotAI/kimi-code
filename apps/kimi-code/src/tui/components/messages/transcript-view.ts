@@ -7,7 +7,7 @@ import {
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
 import {
-  Box,
+  type Box,
   Dialog,
   DOM_ELEMENT,
   type DomComponent,
@@ -22,6 +22,7 @@ import { type GutterLayout, type GutterRows, UserSelectGutter } from '#/tui/comp
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { JumpToBottomButton } from '#/tui/components/messages/jump-to-bottom';
 import { StickyUserMessageComponent } from '#/tui/components/messages/sticky-user-message';
+import { ConnectionBox } from '#/tui/components/messages/tool-renderers/types';
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
@@ -187,31 +188,30 @@ export class TranscriptView extends VStack {
     const transcript = this.transcript[DOM_ELEMENT]();
     let box = this.contentBox;
     if (box === undefined) {
-      box = new TranscriptContentBox(
-        (connected) => {
-          this.sizes.observe(connected);
-          const scroller = this.scroller();
-          if (scroller !== undefined) this.sizes.observe(scroller);
-        },
-        () => {
+      const created = new ConnectionBox();
+      created.style.paddingTop = this.paddingTop;
+      created.addEventListener('connectchange', (event) => {
+        if (!event.detail.connected) {
           this.sizes.disconnect();
-        },
-      );
-      box.style.paddingTop = this.paddingTop;
-      this.contentBox = box;
+          return;
+        }
+        this.sizes.observe(created);
+        const scroller = this.scroller();
+        if (scroller !== undefined) {
+          scroller.style.scrollbarGutter = 'stable';
+          this.sizes.observe(scroller);
+        }
+      });
+      this.contentBox = created;
+      box = created;
     }
     if (transcript.parentElement !== box) box.append(transcript);
-    this.scroller();
     return box;
   }
 
   private scroller(): ScrollElement | undefined {
     const scroller = this.contentBox?.parentElement;
-    if (!(scroller instanceof ScrollElement)) return undefined;
-    if (scroller.style.scrollbarGutter !== 'stable') {
-      scroller.style.scrollbarGutter = 'stable';
-    }
-    return scroller;
+    return scroller instanceof ScrollElement ? scroller : undefined;
   }
 
   private followScroller(): void {
@@ -255,21 +255,4 @@ function inDialogOrPopover(element: Element): boolean {
     if (node instanceof Dialog || node instanceof Popover) return true;
   }
   return false;
-}
-
-class TranscriptContentBox extends Box {
-  constructor(
-    private readonly onConnect: (box: TranscriptContentBox) => void,
-    private readonly onDisconnect: () => void,
-  ) {
-    super();
-  }
-
-  override connectedCallback(): void {
-    this.onConnect(this);
-  }
-
-  override disconnectedCallback(): void {
-    this.onDisconnect();
-  }
 }

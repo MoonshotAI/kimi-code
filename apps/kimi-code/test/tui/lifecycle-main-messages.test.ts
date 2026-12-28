@@ -14,15 +14,22 @@ import { MermaidBlock } from '#/tui/components/markdown/mermaid-block';
 import { AgentGroupComponent } from '#/tui/components/messages/agent-group';
 import { AgentSwarmProgressComponent } from '#/tui/components/messages/agent-swarm-progress';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
+import { BackgroundAgentStatusComponent } from '#/tui/components/messages/background-agent-status';
+import { CardBranchRow, CardHeader } from '#/tui/components/messages/card-header';
+import { CronMessageComponent } from '#/tui/components/messages/cron-message';
+import { GoalMarkerComponent } from '#/tui/components/messages/goal-markers';
 import {
   GoalCompletionMessageComponent,
   GoalStatusMessageComponent,
 } from '#/tui/components/messages/goal-panel';
+import { InvocationMessageComponent } from '#/tui/components/messages/invocation-message';
 import { JumpToBottomButton } from '#/tui/components/messages/jump-to-bottom';
 import { ReadGroupComponent } from '#/tui/components/messages/read-group';
+import { ShellExecutionComponent } from '#/tui/components/messages/shell-execution';
 import { ShellRunComponent } from '#/tui/components/messages/shell-run';
 import { NoticeMessageComponent, StatusMessageComponent } from '#/tui/components/messages/status-message';
 import { StickyUserMessageComponent } from '#/tui/components/messages/sticky-user-message';
+import { SwarmModeMarkerComponent } from '#/tui/components/messages/swarm-markers';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
@@ -167,6 +174,7 @@ describe('main messages and MermaidBlock DOM component lifecycle', () => {
         screen.document.root.append(el);
         screen.renderNow();
         await vt.flush();
+        expect(button.textContent).toContain('Copy Source');
 
         button.dispatchEvent(new TuiPointerEvent('click', { x: 0, y: 0, button: 'left' }));
         await vi.waitFor(() => {
@@ -176,6 +184,7 @@ describe('main messages and MermaidBlock DOM component lifecycle', () => {
 
         el.remove();
         expect(pendingTimers.size).toBe(0);
+        expect(button.textContent).toContain('Copy Source');
       }
     } finally {
       for (const handle of pendingTimers) {
@@ -405,6 +414,84 @@ describe('main messages and MermaidBlock DOM component lifecycle', () => {
         return group[DOM_ELEMENT]();
       },
     },
+    {
+      name: 'TranscriptView content box',
+      create: (screen: TuiDomScreen) => {
+        const container = new TranscriptContainer(2, 2, screen);
+        container.addChild(new UserMessageComponent('Hello transcript'));
+        const view = new TranscriptView(container);
+        const scroller = view.children[1] as unknown as {
+          readonly children: readonly [{ [DOM_ELEMENT](): Element }];
+        };
+        return scroller.children[0][DOM_ELEMENT]();
+      },
+    },
+    {
+      name: 'BackgroundAgentStatusComponent',
+      create: () =>
+        new BackgroundAgentStatusComponent({
+          agentId: 'bg-1',
+          phase: 'completed',
+          headline: 'Background research finished',
+          detail: '12s',
+        })[DOM_ELEMENT](),
+    },
+    {
+      name: 'CardHeader',
+      create: () => {
+        const header = new CardHeader();
+        header.setParts({
+          marker: { text: '● ' },
+          title: [{ text: 'Read src/index.ts' }],
+          tail: { text: ' (12 lines)' },
+        });
+        return header;
+      },
+    },
+    {
+      name: 'CardBranchRow',
+      create: () => {
+        const row = new CardBranchRow(3);
+        row.setBranch('└ ');
+        row.setContent([{ text: '1 match' }]);
+        return row;
+      },
+    },
+    {
+      name: 'CronMessageComponent',
+      create: () =>
+        new CronMessageComponent('Check CI status', {
+          jobId: 'cron-1',
+          cron: '*/5 * * * *',
+        })[DOM_ELEMENT](),
+    },
+    {
+      name: 'GoalMarkerComponent',
+      create: () =>
+        new GoalMarkerComponent('Goal updated', 'Added acceptance test', 'primary')[DOM_ELEMENT](),
+    },
+    {
+      name: 'InvocationMessageComponent',
+      create: () =>
+        new InvocationMessageComponent('Skill ', 'write-tui', '--strict')[DOM_ELEMENT](),
+    },
+    {
+      name: 'ShellExecutionComponent',
+      create: () =>
+        new ShellExecutionComponent({
+          command: 'pnpm test',
+          showCommand: true,
+          result: {
+            tool_call_id: 'sh-1',
+            output: Array.from({ length: 12 }, (_, idx) => `line ${String(idx)}`).join('\n'),
+            is_error: false,
+          },
+        })[DOM_ELEMENT](),
+    },
+    {
+      name: 'SwarmModeMarkerComponent',
+      create: () => new SwarmModeMarkerComponent('active')[DOM_ELEMENT](),
+    },
   ])(
     '$name leaves no timers, intervals, rAFs, or document/root listeners across two mount/unmount cycles',
     async ({ create }) => {
@@ -412,8 +499,8 @@ describe('main messages and MermaidBlock DOM component lifecycle', () => {
     },
   );
 
-  it('sets scrollbarGutter stable on the transcript main ScrollView element', async () => {
-    const vt = new VirtualTerminal(80, 24);
+  it('sets scrollbarGutter stable and keeps transcript content width constant across overflow', async () => {
+    const vt = new VirtualTerminal(80, 12);
     const screen = new TuiDomScreen(vt);
     screen.document.theme = documentTheme(currentTheme.palette);
     const container = new TranscriptContainer(2, 2, screen);
@@ -428,6 +515,17 @@ describe('main messages and MermaidBlock DOM component lifecycle', () => {
       const scroller = screen.document.scrollingElement;
       expect(scroller).toBeInstanceOf(ScrollView);
       expect(scroller?.style.scrollbarGutter).toBe('stable');
+      const initialWidth = container[DOM_ELEMENT]().getBoundingClientRect().width;
+      expect(initialWidth).toBeGreaterThan(0);
+
+      for (let index = 0; index < 24; index += 1) {
+        container.addChild(new UserMessageComponent(`Overflow line ${String(index)}`));
+      }
+      screen.renderNow();
+      await vt.flush();
+
+      expect(scroller!.scrollHeight).toBeGreaterThan(scroller!.clientHeight);
+      expect(container[DOM_ELEMENT]().getBoundingClientRect().width).toBe(initialWidth);
     } finally {
       screen.stop();
     }

@@ -3,10 +3,13 @@ import {
   AnsiComponentElement,
   Box,
   DOM_ELEMENT,
+  eventMap,
   Span,
   TextBlock,
+  TuiCustomEvent,
   type DomComponent,
   type Element,
+  type ElementEventMap,
   type SpanStyle,
 } from '@moonshot-ai/pi-tui/dom';
 
@@ -212,36 +215,30 @@ export abstract class WidthAwareDomBox implements Component, CloneableDomCompone
   protected abstract populateDomBox(box: Box, width: number): void;
 }
 
+export interface ConnectionBoxEventMap extends ElementEventMap {
+  connectchange: TuiCustomEvent<{ readonly connected: boolean }>;
+}
+
+export class ConnectionBox extends Box {
+  declare readonly [eventMap]: ConnectionBoxEventMap;
+
+  override connectedCallback(): void {
+    this.dispatchEvent(new TuiCustomEvent('connectchange', { detail: { connected: true } }));
+  }
+
+  override disconnectedCallback(): void {
+    this.dispatchEvent(new TuiCustomEvent('connectchange', { detail: { connected: false } }));
+  }
+}
+
 export interface ToolCardFrame {
-  readonly root: Box;
+  readonly root: ConnectionBox;
   readonly headerRow: Box;
   readonly bodyBox: Box;
 }
 
-export interface ToolCardFrameLifecycle {
-  readonly onConnect?: () => void;
-  readonly onDisconnect?: () => void;
-}
-
-class ToolCardRootBox extends Box {
-  constructor(private readonly lifecycle?: ToolCardFrameLifecycle) {
-    super();
-  }
-
-  override connectedCallback(): void {
-    this.lifecycle?.onConnect?.();
-  }
-
-  override disconnectedCallback(): void {
-    this.lifecycle?.onDisconnect?.();
-  }
-}
-
-export function createToolCardFrame(
-  headerChild: Element,
-  lifecycle?: ToolCardFrameLifecycle,
-): ToolCardFrame {
-  const root = new ToolCardRootBox(lifecycle);
+export function createToolCardFrame(headerChild: Element): ToolCardFrame {
+  const root = new ConnectionBox();
   root.style.paddingTop = 1;
   const headerRow = new Box();
   headerRow.append(headerChild);
