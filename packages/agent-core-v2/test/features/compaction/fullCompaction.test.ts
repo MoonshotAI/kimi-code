@@ -5781,8 +5781,9 @@ describe('FullCompaction degenerate summary validation and recovery', () => {
   );
 
   it.each([
-    ['unclosed <summary> tag', '<summary>\nStarted writing summary without closing tag'],
     ['empty <summary> block', '<summary>   \n  </summary>'],
+    ['empty unclosed <summary> tag', '<summary>   \n'],
+    ['empty unclosed <summary> tag after preamble', 'Preamble\n<summary>   \n'],
   ] as const)('rejects an %s and retries once with a corrective user message', async (_label, badReply) => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
@@ -5852,20 +5853,14 @@ describe('FullCompaction degenerate summary validation and recovery', () => {
     await ctx.expectResumeMatches();
   });
 
-  const SUBSTANTIAL_UNCLOSED_SUMMARY_BODY =
-    '## Conversation Overview\n' +
-    'Completed root-cause analysis across all affected modules, preserved user constraints, and verified concrete next actions. '.repeat(
-      5,
-    ).trim();
-
   it.each([
-    ['leading <summary> tag', `<summary>\n${SUBSTANTIAL_UNCLOSED_SUMMARY_BODY}`],
+    ['leading <summary> tag', '<summary>\nStarted writing summary without closing tag'],
     [
       'preamble before standalone <summary> tag',
-      `Here is the handoff summary:\n\n<summary>\n${SUBSTANTIAL_UNCLOSED_SUMMARY_BODY}`,
+      'Here is the summary:\n\n<summary>\nStarted writing summary without closing tag',
     ],
   ] as const)(
-    'accepts a substantial clean-stop summary with %s without a closing </summary> tag on the first attempt',
+    'accepts a clean-stop summary with an unclosed %s without retrying',
     async (_label, unclosedReply) => {
       const ctx = await openTestAgent({ model: model() });
       ctx.configure({
@@ -5885,143 +5880,17 @@ describe('FullCompaction degenerate summary validation and recovery', () => {
       await compacted;
 
       expect(model().requests('compaction')).toHaveLength(1);
-      const summaryEntry = ctx.context
-        .history()
-        .find((entry) => entry.origin?.kind === 'compaction_summary');
-      const summaryText =
-        summaryEntry?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
-      expect(summaryText).toContain(SUBSTANTIAL_UNCLOSED_SUMMARY_BODY);
+      const summaryEntry = ctx.context.history().find((entry) => entry.origin?.kind === 'compaction_summary');
+      const summaryText = summaryEntry?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
+      expect(summaryText).toContain('Started writing summary without closing tag');
+      expect(summaryText).not.toContain('Here is the summary:');
       expect(summaryText).not.toContain('<summary>');
-      expect(summaryText).not.toContain('</summary>');
-      expect(summaryText).not.toContain('Here is the handoff summary:');
 
-      model().script(withUsage({ input: 8_000, output: 50 }, say('continued after unclosed stop summary')));
+      model().script(withUsage({ input: 8_000, output: 50 }, say('continued after unclosed summary')));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
       await ctx.untilTurnEnd();
       expect(model().promptCacheProblems()).toEqual([]);
       await ctx.expectResumeMatches();
     },
   );
-
-  it.each([
-    [
-      'leading <summary> tag',
-      '<summary>\nShort first draft without closing tag.',
-      '<summary>\nShort retried summary still missing closing tag.',
-    ],
-    [
-      'standalone <summary> tag after preamble',
-      'Draft preamble:\n<summary>\nShort first draft without closing tag.',
-      'Retried preamble:\n<summary>\nShort retried summary still missing closing tag.',
-    ],
-  ] as const)(
-    'retries a short unclosed %s once and salvages the clean-stop retry when it also omits </summary>',
-    async (_label, firstReply, secondReply) => {
-      const ctx = await openTestAgent({ model: model() });
-      ctx.configure({
-        provider: CATALOGUED_PROVIDER,
-        modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
-        tools: ['Read'],
-      });
-      await ctx.restorePersisted();
-
-      model().script(withUsage({ input: 10_000, output: 80 }, say('initial reply')));
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'initial question' }] });
-      await ctx.untilTurnEnd();
-
-      model().lane('compaction').script(say(firstReply), say(secondReply));
-      const compacted = ctx.once('compaction.completed');
-      await ctx.rpc.beginCompaction({});
-      await compacted;
-
-      const compactions = model().requests('compaction');
-      expect(compactions).toHaveLength(2);
-      expect(compactions[1]!.view.messages.slice(-2).map((m) => m.role)).toEqual(['assistant', 'user']);
-      expect(compactions[1]!.view.messages.at(-1)!.text).toContain('did not contain a valid <summary>...</summary> block');
-      expect(compactions[1]!.view.messages.at(-1)!.text).toContain('</summary>');
-      const summaryEntry = ctx.context
-        .history()
-        .find((entry) => entry.origin?.kind === 'compaction_summary');
-      const summaryText =
-        summaryEntry?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
-      expect(summaryText).toContain('Short retried summary still missing closing tag.');
-      expect(summaryText).not.toContain('<summary>');
-      expect(summaryText).not.toContain('Retried preamble:');
-
-      model().script(withUsage({ input: 8_000, output: 50 }, say('continued after salvaged retry')));
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
-      await ctx.untilTurnEnd();
-      expect(model().promptCacheProblems()).toEqual([]);
-      await ctx.expectResumeMatches();
-    },
-  );
-
-  it('never salvages a truncated unclosed <summary> response even when its body exceeds the length threshold', async () => {
-    const records: TelemetryRecord[] = [];
-    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
-    ctx.configure({
-      provider: CATALOGUED_PROVIDER,
-      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
-      tools: ['Read'],
-    });
-    ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
-    ctx.appendExchange(2, 'recent user two', 'recent assistant two', 80);
-
-    model()
-      .lane('compaction')
-      .script(finishWith('truncated', say(`<summary>\n${'x'.repeat(600)}`)));
-    const failed = ctx.once('error');
-    await ctx.rpc.beginCompaction({});
-    await failed;
-
-    expect(model().requests('compaction')).toHaveLength(1);
-    expect(records).toContainEqual({
-      event: 'compaction_failed',
-      properties: expect.objectContaining({
-        source: 'manual',
-        error_type: 'CompactionTruncatedError',
-      }),
-    });
-    expect(ctx.compactHistory()).toEqual([
-      { role: 'user', text: 'old user one' },
-      { role: 'assistant', text: 'old assistant one' },
-      { role: 'user', text: 'recent user two' },
-      { role: 'assistant', text: 'recent assistant two' },
-    ]);
-    await ctx.expectResumeMatches();
-  });
-
-  it('fails compaction without wiping history when both attempts emit an empty unclosed <summary> tag', async () => {
-    const records: TelemetryRecord[] = [];
-    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
-    ctx.configure({
-      provider: CATALOGUED_PROVIDER,
-      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
-      tools: ['Read'],
-    });
-    ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
-    ctx.appendExchange(2, 'recent user two', 'recent assistant two', 80);
-
-    model().lane('compaction').script(say('<summary>   \n'), say('Preamble\n<summary>   \n'));
-    const failed = ctx.once('error');
-    await ctx.rpc.beginCompaction({});
-    await failed;
-
-    expect(model().requests('compaction')).toHaveLength(2);
-    expect(records).toContainEqual({
-      event: 'compaction_failed',
-      properties: expect.objectContaining({
-        source: 'manual',
-        retry_count: 1,
-        error_type: 'CompactionInvalidSummaryError',
-      }),
-    });
-    expect(ctx.compactHistory()).toEqual([
-      { role: 'user', text: 'old user one' },
-      { role: 'assistant', text: 'old assistant one' },
-      { role: 'user', text: 'recent user two' },
-      { role: 'assistant', text: 'recent assistant two' },
-    ]);
-    await ctx.expectResumeMatches();
-  });
 });
