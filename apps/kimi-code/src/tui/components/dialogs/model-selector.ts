@@ -52,6 +52,14 @@ export function modelDisplayName(alias: string, model: ModelAlias | undefined): 
   return effective?.displayName ?? effective?.model ?? alias;
 }
 
+export function moreModelsLabel(count: number): string {
+  return t({ en: `More models (${String(count)})`, zh: `更多模型（${String(count)}）` });
+}
+
+export function lessModelsLabel(): string {
+  return t({ en: 'Less models', zh: '收起更多模型' });
+}
+
 export type ProviderNames = Readonly<Record<string, { readonly displayName?: string }>>;
 
 export function providerDisplayName(provider: string, providers?: ProviderNames): string {
@@ -147,10 +155,19 @@ function commitEffort(choice: ModelChoice, draft: ThinkingEffort): ThinkingEffor
   return draft;
 }
 
+type SelectorItem =
+  | { readonly kind: 'model'; readonly choice: ModelChoice }
+  | { readonly kind: 'more'; readonly count: number }
+  | { readonly kind: 'less' };
+
 export class ModelSelectorComponent extends DockSection implements Focusable {
   focused = false;
   private readonly opts: ModelSelectorOptions;
-  private readonly list: SearchableList<ModelChoice>;
+  private readonly allChoices: readonly ModelChoice[];
+  private readonly visibleChoices: readonly ModelChoice[];
+  private readonly foldedChoices: readonly ModelChoice[];
+  private readonly list: SearchableList<SelectorItem>;
+  private foldExpanded = false;
   private readonly thinkingOverrides = new Map<string, string>();
   private readonly minBodyRows: number;
   private readonly shownAt = Date.now();
@@ -162,20 +179,64 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     super(opts.layout);
     this.opts = opts;
     const choices = createModelChoices(opts.models, opts.providers);
-    this.minBodyRows =
-      opts.minBodyRows ??
-      (opts.layout !== undefined ? Math.min(opts.layout.maxBodyRows, choices.length) : 0);
+    this.allChoices = choices;
+    this.visibleChoices = choices.filter((choice) => choice.model.fold !== true);
+    this.foldedChoices = choices.filter((choice) => choice.model.fold === true);
     const selectedValue = opts.selectedValue ?? opts.currentValue;
-    const selectedIdx = choices.findIndex((choice) => choice.alias === selectedValue);
+    this.foldExpanded = this.foldedChoices.some((choice) => choice.alias === selectedValue);
+    const initialItems = this.buildItems(false);
+    this.minBodyRows =
+      this.foldedChoices.length > 0
+        ? Math.min(
+            opts.layout !== undefined ? opts.layout.maxBodyRows : (opts.pageSize ?? 8),
+            Math.max(opts.minBodyRows ?? 0, this.allChoices.length + 1),
+          )
+        : opts.minBodyRows ??
+          (opts.layout !== undefined ? Math.min(opts.layout.maxBodyRows, initialItems.length) : 0);
+    const selectedIdx = initialItems.findIndex(
+      (item) => item.kind === 'model' && item.choice.alias === selectedValue,
+    );
     const initialIndex = Math.max(selectedIdx, 0);
     this.list = new SearchableList({
-      items: choices,
-      toSearchText: (choice) => choice.label,
+      items: initialItems,
+      toSearchText: (item) => (item.kind === 'model' ? item.choice.label : ''),
       pageSize: opts.pageSize,
       initialIndex,
       searchable: opts.searchable === true,
     });
     this.ensureBodyVisible(initialIndex, initialIndex + 1);
+  }
+
+  private buildItems(searching: boolean): SelectorItem[] {
+    if (searching) {
+      return this.allChoices.map((choice) => ({ kind: 'model' as const, choice }));
+    }
+    const models = this.foldExpanded
+      ? [...this.visibleChoices, ...this.foldedChoices]
+      : this.visibleChoices;
+    const items: SelectorItem[] = models.map((choice) => ({ kind: 'model', choice }));
+    if (this.foldedChoices.length > 0) {
+      items.push(this.foldExpanded ? { kind: 'less' } : { kind: 'more', count: this.foldedChoices.length });
+    }
+    return items;
+  }
+
+  private syncItems(): void {
+    this.list.setItems(this.buildItems(this.list.view().query.length > 0));
+  }
+
+  private expandFolded(): void {
+    if (this.foldExpanded || this.foldedChoices.length === 0) return;
+    this.foldExpanded = true;
+    this.syncItems();
+    this.list.moveTo(this.visibleChoices.length);
+  }
+
+  private collapseFolded(): void {
+    if (!this.foldExpanded) return;
+    this.foldExpanded = false;
+    this.syncItems();
+    this.list.moveTo(this.visibleChoices.length);
   }
 
   selectedRowIndex(): number {
@@ -208,6 +269,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
   handleInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       if (this.list.clearQuery()) {
+        this.syncItems();
         const idx = this.selectedRowIndex();
         this.ensureBodyVisible(idx, idx + 1);
         return;
@@ -217,6 +279,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     }
 
     if (this.list.handleKey(data)) {
+      this.syncItems();
       const idx = this.selectedRowIndex();
       this.ensureBodyVisible(idx, idx + 1);
       return;
@@ -248,9 +311,16 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     }
 
     if (matchesKey(data, Key.enter)) {
-      const selected = this.selectedChoice();
+      const selected = this.list.selected();
+      if (selected?.kind === 'more' || selected?.kind === 'less') {
+        if (selected.kind === 'more') this.expandFolded();
+        else this.collapseFolded();
+        const idx = this.selectedRowIndex();
+        this.ensureBodyVisible(idx, idx + 1);
+        return;
+      }
       if (selected === undefined) return;
-      this.commitChoice(selected, false);
+      this.commitChoice(selected.choice, false);
       return;
     }
 
@@ -292,8 +362,13 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       focused,
       shownAt,
       regions: this.choiceRegions,
-      activate: (choice, clickEvent) => {
-        this.commitChoice(choice, clickEvent.alt);
+      activate: (item, clickEvent) => {
+        if (item.kind === 'more' || item.kind === 'less') {
+          if (item.kind === 'more') this.expandFolded();
+          else this.collapseFolded();
+          return;
+        }
+        this.commitChoice(item.choice, clickEvent.alt);
       },
     });
   }
@@ -389,7 +464,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       const emptyLines = [
         currentTheme.fg('textMuted', t({ en: '   No matches', zh: '   没有匹配项' })),
       ];
-      if (unpaged) {
+      if (unpaged || this.foldedChoices.length > 0) {
         while (emptyLines.length < this.minBodyRows) emptyLines.push('');
       }
       return finishDialogLines(emptyLines, width, this.focused);
@@ -401,20 +476,32 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     const nameCap = Math.max(8, Math.floor(width * 0.5));
     let nameWidth = 0;
     for (let i = start; i < end; i++) {
-      const choice = view.items[i];
-      if (choice !== undefined) nameWidth = Math.max(nameWidth, visibleWidth(choice.name));
+      const item = view.items[i];
+      if (item?.kind === 'model') nameWidth = Math.max(nameWidth, visibleWidth(item.choice.name));
     }
     nameWidth = Math.min(nameWidth, nameCap);
 
     const lines: string[] = [];
     const regions: MouseRowRegion[] = [];
     for (let i = start; i < end; i++) {
-      const choice = view.items[i];
-      if (choice === undefined) continue;
+      const item = view.items[i];
+      if (item === undefined) continue;
       const row = lines.length;
       const isSelected = i === view.selectedIndex;
-      const isCurrent = choice.alias === this.opts.currentValue;
       const pointer = isSelected ? SELECT_POINTER : ' ';
+      if (item.kind === 'more' || item.kind === 'less') {
+        const label = item.kind === 'more' ? moreModelsLabel(item.count) : lessModelsLabel();
+        const line =
+          currentTheme.fg(isSelected ? 'primary' : 'textDim', `  ${pointer} `) +
+          (isSelected
+            ? currentTheme.boldFg('primary', label)
+            : currentTheme.fg('textMuted', label));
+        lines.push(line);
+        regions.push({ start: row, end: lines.length, index: i });
+        continue;
+      }
+      const choice = item.choice;
+      const isCurrent = choice.alias === this.opts.currentValue;
       const truncatedName = truncateToWidth(choice.name, nameWidth, '…');
       const namePad = ' '.repeat(Math.max(0, nameWidth - visibleWidth(truncatedName)));
       let line = currentTheme.fg(isSelected ? 'primary' : 'textDim', `  ${pointer} `);
@@ -430,7 +517,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       regions.push({ start: row, end: lines.length, index: i });
     }
     this.choiceRegions = regions;
-    if (unpaged) {
+    if (unpaged || this.foldedChoices.length > 0) {
       while (lines.length < this.minBodyRows) lines.push('');
     }
     return finishDialogLines(lines, width, this.focused);
@@ -455,7 +542,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     }
 
     lines.push('');
-    const selected = this.selectedChoice();
+    const selected = this.thinkingDisplayChoice();
     if (selected !== undefined && this.opts.thinkingControl !== false) {
       const canSwitch = segmentsFor(selected.model).length > 1;
       const thinkingHeader = canSwitch
@@ -506,7 +593,17 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
   }
 
   private selectedChoice(): ModelChoice | undefined {
-    return this.list.selected();
+    const item = this.list.selected();
+    return item?.kind === 'model' ? item.choice : undefined;
+  }
+
+  private thinkingDisplayChoice(): ModelChoice | undefined {
+    return (
+      this.selectedChoice() ??
+      this.allChoices.find((choice) => choice.alias === this.opts.currentValue) ??
+      this.visibleChoices[0] ??
+      this.allChoices[0]
+    );
   }
 
   private renderThinkingControl(choice: ModelChoice): {
