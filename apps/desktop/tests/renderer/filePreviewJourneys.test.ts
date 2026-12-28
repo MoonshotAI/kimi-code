@@ -23,8 +23,20 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
   useMainTranscript: () => ({ turns: page.turns }),
 }));
 
-vi.mock('shiki', () => ({
-  codeToTokens: async (code: string) => ({ tokens: code.split('\n').map(content => [{ content, offset: 0 }]) }),
+vi.mock('../../src/renderer/features/lib/shikiHighlighter', () => ({
+  highlightBlocks: ({
+    blocks,
+    onChunk,
+    onDone,
+  }: {
+    blocks: readonly { key: string; lines: readonly string[] }[];
+    onChunk: (key: string, startLine: number, tokens: readonly (readonly { content: string }[])[]) => void;
+    onDone?: () => void;
+  }) => {
+    for (const block of blocks) onChunk(block.key, 0, block.lines.map((content) => [{ content }]));
+    onDone?.();
+    return { cancel: () => {} };
+  },
 }));
 
 import PlanPanel from '../../src/renderer/features/chat/dock/PlanPanel.vue';

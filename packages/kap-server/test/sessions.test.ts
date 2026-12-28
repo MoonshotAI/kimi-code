@@ -14,7 +14,7 @@ import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/conte
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
-import type { Message as LoopMessage } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type Message as LoopMessage } from '@moonshot-ai/core/llm/message';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
 import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, removeDirectory, slashPathOf, until } from '@moonshot-ai/testkit/fixtures';
@@ -97,7 +97,6 @@ import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvi
 import { TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
-import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import type { ConversationItem, ConversationTurnsPage } from '../src/protocol/conversation';
 import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
 import { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
@@ -115,10 +114,6 @@ import { PRODUCT_DEFAULT_READ_MODEL, settleSessionIndexReadModel } from './helpe
 import { ensureMainAgent } from '../src/transport/mainAgent';
 import { readAgentState, readContextState, readGoalState } from '../src/transport/ws/v1/agentState';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
-
-function historyEntries(messages: readonly ContextMessage[]) {
-  return messages.map(historyEntryFromContext);
-}
 
 interface Envelope<T> {
   code: number;
@@ -3282,14 +3277,10 @@ describe('server-v2 /api/v1/sessions', () => {
     await session!.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
     const main = session!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
     const loop = main.accessor.get(IAgentLoopService);
-    await loop.initializeHistory(historyEntries([
+    await loop.initializeHistory([
       ...loop.history(),
-      {
-        role: 'user',
-        content: [{ type: 'text', text: 'selected through REST' }],
-        origin: { kind: 'user' },
-      },
-    ]));
+      createUserMessage('selected through REST', { origin: { kind: 'user' } }),
+    ]);
     await main.accessor.get(IWireService).flush();
     const cron = main.accessor.get(IAgentCronService);
     const task = cron.addTask({ cron: '0 9 * * *', prompt: 'fork me', recurring: true });

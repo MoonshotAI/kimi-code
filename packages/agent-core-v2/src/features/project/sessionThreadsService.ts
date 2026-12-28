@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'pathe';
 
-import type { UserMessage } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted, StepStoppingEvent, StepStoppingVerdict, TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { onAbort } from '@moonshot-ai/core/utils/abort';
 
@@ -21,7 +21,6 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { LoopErrors } from '#/agent/loop/errors';
-import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { ISessionEventBus } from '#/app/event/eventBus';
@@ -960,6 +959,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       ...(hadWork ? { lastTurn: turn } : {}),
     }));
     if (loop !== undefined && turnId !== undefined) {
+      const beforeStart = runtime.phase === 'starting';
       runtime.stop = { turnId, by };
       const waiting = this.queues.of(threadId);
       loop.cancel(undefined, by === 'user' ? userCancellationReason() : abortError(reason ?? 'Stopped by the coordinator'), {
@@ -967,6 +967,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       });
       this.queues.drop(threadId);
       for (const item of waiting) this.queues.add(threadId, item);
+      // The loop retracts a turn that was stopped before its start without an event unless it withdrew a prompt.
+      if (beforeStart) this.afterRetractedTurn(threadId, turnId);
     } else {
       runtime.phase = 'idle';
       if (hadWork && by !== 'coordinator') void this.report(threadId, turn);
@@ -3639,11 +3641,9 @@ function queuedMessage(message: PendingProjectMessage): QueuedAgentInput {
 }
 
 function reminderEntry(text: string): UserMessage {
-  return historyEntryFromContext({
-    role: 'user',
-    content: [{ type: 'text', text: wrapSystemReminder(text) }],
-    origin: { kind: 'injection', variant: 'project_thread' },
-  }) as UserMessage;
+  return createUserMessage(wrapSystemReminder(text), {
+    origin: { kind: 'injection', variant: 'project_thread' } as PromptOrigin,
+  });
 }
 
 function isFromUser(entry: UserMessage): boolean {

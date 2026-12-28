@@ -581,7 +581,7 @@ export class SessionEventHandler {
       return;
     }
 
-    if (event.finishReason !== 'max_tokens') return;
+    if (event.providerFinishReason !== 'truncated') return;
 
     const truncatedCount = this.host.streamingUI.markStepTruncated(
       String(event.turnId),

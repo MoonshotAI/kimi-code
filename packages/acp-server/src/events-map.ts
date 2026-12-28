@@ -13,11 +13,10 @@ import {
 } from '@agentclientprotocol/sdk';
 import { isWindowsAbsolutePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
 import { isDaemonFileUrl } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
-import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
+import type { AgentEvent, ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 import type {
   AssistantDeltaEvent,
   ThinkingDeltaEvent,
-  TurnEndReason,
 } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import type {
   ToolCallDeltaEvent,
@@ -25,6 +24,7 @@ import type {
   ToolUpdatedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 
 import { type AcpImage, displayBlockToAcpContent, toolResultToAcpContent } from './convert';
 import type { AcpStopReason } from './types';
@@ -56,7 +56,11 @@ export type TurnEndAnswer =
   | { readonly stopReason: AcpStopReason }
   | { readonly error: RequestError };
 
-export function answerForTurnEnd(reason: TurnEndReason, error?: TurnEndError, truncated = false): TurnEndAnswer {
+export function answerForTurnEnd(
+  reason: Extract<AgentEvent, { type: 'turn.ended' }>['reason'],
+  error?: TurnEndError,
+  truncated = false,
+): TurnEndAnswer {
   switch (reason) {
     case 'completed':
       return { stopReason: truncated ? 'max_tokens' : 'end_turn' };
@@ -74,6 +78,19 @@ export function answerForTurnEnd(reason: TurnEndReason, error?: TurnEndError, tr
           error === undefined ? undefined : { code: error.code },
         ),
       };
+  }
+}
+
+export function answerForCoreTurnOutcome(outcome: TurnOutcome, error?: TurnEndError): TurnEndAnswer {
+  switch (outcome.type) {
+    case 'done':
+      return { stopReason: 'end_turn' };
+    case 'aborted':
+      return { stopReason: 'cancelled' };
+    case 'blocked':
+      return { stopReason: 'refusal' };
+    case 'failed':
+      return answerForTurnEnd('failed', error);
   }
 }
 

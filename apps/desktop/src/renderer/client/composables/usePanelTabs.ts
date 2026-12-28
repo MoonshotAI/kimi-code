@@ -137,6 +137,7 @@ export interface UsePanelTabsOptions {
   locale?: Ref<string>;
   onTabRemoved?: (tab: PanelTab) => void;
   storage?: PanelStorage;
+  suppressInitialOpen?: boolean;
   onBrowserSuspended?: (tab: PanelTab) => void;
   browserPersistence?: {
     load(): Promise<BrowserPanelSession[]>;
@@ -145,7 +146,7 @@ export interface UsePanelTabsOptions {
   };
 }
 
-export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBrowserSuspended, browserPersistence, storage = defaultPanelStorage() }: UsePanelTabsOptions) {
+export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBrowserSuspended, browserPersistence, storage = defaultPanelStorage(), suppressInitialOpen = false }: UsePanelTabsOptions) {
   const { viewportWidth } = useViewportWidth();
   const { activeWorkspaceId } = useWorkspaceViews();
   const { loadGitStatus } = useWorkspaceFiles();
@@ -410,6 +411,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   );
 
   function openTab(type: PanelTabType, payload?: unknown): PanelTab {
+    suppressAutoOpen = false;
     const def = panelRegistry[type];
     if (isFixedPanelTab(type)) {
       activateTab(type);
@@ -733,6 +735,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function showPanel(): void {
+    suppressAutoOpen = false;
     if (!panelAllowed.value) return;
     panelVisible.value = true;
     panelInteractionVersion.value += 1;
@@ -740,6 +743,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function toggleExpanded(): void {
+    suppressAutoOpen = false;
     if (!panelAllowed.value || !panelCanExpand.value) return;
     panelExpanded.value = !panelExpanded.value;
     if (panelExpanded.value) panelVisible.value = true;
@@ -1305,6 +1309,20 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   let nativeBrowserLayoutLoaded = false;
+  let suppressAutoOpen = suppressInitialOpen;
+  let suppressedSessionId: string | null = null;
+
+  function shouldSuppressOpenFor(contextKey: string): boolean {
+    if (!suppressAutoOpen) return false;
+    if (contextKey.startsWith(DRAFT_CONTEXT_PREFIX)) return true;
+    if (suppressedSessionId === null) {
+      suppressedSessionId = contextKey;
+      return true;
+    }
+    if (suppressedSessionId === contextKey) return true;
+    suppressAutoOpen = false;
+    return false;
+  }
 
   function withNativeBrowserTabs(snapshot: PanelSnapshot, native: readonly PanelTab[], activeBrowserId: string | null): PanelSnapshot {
     const browserIdOf = (tab: PanelTab): string => (tab.payload as BrowserTabPayload).browserId;
@@ -1374,13 +1392,14 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
         if (snap.activeIndex === index) restoredActiveId = tab.id;
       });
       const { activeFixed } = snap;
+      const suppressOpen = shouldSuppressOpenFor(sessionId);
       if (panelTabs.value.length === 0 && activeFixed === undefined) {
-        panelVisible.value = panelAllowed.value && snap.tabs.length === 0 && snap.visible;
+        panelVisible.value = !suppressOpen && panelAllowed.value && snap.tabs.length === 0 && snap.visible;
         panelExpanded.value = panelVisible.value && snap.expanded;
         return;
       }
       activeTabId.value = activeFixed ?? restoredActiveId ?? panelTabs.value.at(-1)?.id ?? null;
-      panelVisible.value = panelAllowed.value && snap.visible;
+      panelVisible.value = !suppressOpen && panelAllowed.value && snap.visible;
       panelExpanded.value = panelVisible.value && snap.expanded;
       syncAgentConversation();
     });

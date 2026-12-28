@@ -271,25 +271,120 @@ interface DetailsCursor {
   index: number;
 }
 
+interface DetailsFrame {
+  open: boolean;
+  summaryDepth: number;
+  seenSummary: boolean;
+}
+
 function resolveDetailsOpen(attrs: string, cursor?: DetailsCursor): boolean {
-  const defaultOpen = /\bopen\b/i.test(attrs);
+  const defaultOpen = /(?:^|\s)open(?=\s|=|\/|$)/i.test(attrs);
   if (!cursor) return defaultOpen;
   const saved = cursor.saved[cursor.index];
   cursor.index += 1;
   return typeof saved === 'boolean' ? saved : defaultOpen;
 }
 
-function stripHtmlTags(html: string, detailsCursor?: DetailsCursor): string {
+class DetailsTracker {
+  private readonly stack: DetailsFrame[] = [];
+
+  constructor(private readonly cursor?: DetailsCursor) {}
+
+  isVisible(): boolean {
+    const len = this.stack.length;
+    if (len === 0) return true;
+    for (let i = 0; i < len - 1; i += 1) {
+      if (!this.stack[i]!.open) return false;
+    }
+    const top = this.stack[len - 1]!;
+    return top.open || top.summaryDepth > 0;
+  }
+
+  onDetailsOpen(attrs: string): void {
+    const isOpen = resolveDetailsOpen(attrs, this.cursor);
+    this.stack.push({ open: isOpen, summaryDepth: 0, seenSummary: false });
+  }
+
+  onDetailsClose(): void {
+    this.stack.pop();
+  }
+
+  onSummaryOpen(): void {
+    const top = this.stack.at(-1);
+    if (!top) return;
+    if (!top.seenSummary) {
+      top.seenSummary = true;
+      top.summaryDepth = 1;
+    } else if (top.summaryDepth > 0) {
+      top.summaryDepth += 1;
+    }
+  }
+
+  onSummaryClose(): void {
+    const top = this.stack.at(-1);
+    if (top && top.summaryDepth > 0) top.summaryDepth -= 1;
+  }
+}
+
+const HTML_BLOCK_BREAK_TAGS = new Set([
+  'address', 'article', 'aside', 'blockquote', 'br', 'dd', 'details', 'div',
+  'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1',
+  'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol',
+  'p', 'pre', 'section', 'summary', 'table', 'tbody', 'td', 'tfoot', 'th',
+  'thead', 'tr', 'ul', 'wbr',
+]);
+
+const HTML_TAG_RE = /<(\/?)([a-z][a-z0-9-]*)(?=[\s/>])([^>]*)>|<[^>]+>/gi;
+
+function processHtmlContent(
+  html: string,
+  tracker: DetailsTracker,
+  builder: SegmentBuilder,
+  asBlock: boolean,
+): void {
   const withoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
-  const visible = withoutComments.replace(
-    /<details([^>]*)>([\s\S]*?)<\/details>/gi,
-    (_full, attrs: string, inner: string) => {
-      if (resolveDetailsOpen(attrs, detailsCursor)) return inner;
-      const summary = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(inner);
-      return summary ? summary[1]! : '';
-    },
-  );
-  return decodeHtmlEntities(visible.replace(/<[^>]+>/g, ''));
+  let pending = '';
+  let lastIndex = 0;
+
+  const flush = (): void => {
+    if (!pending) return;
+    const decoded = decodeHtmlEntities(pending);
+    pending = '';
+    if (asBlock) {
+      if (decoded.trim()) builder.pushBlock(decoded, 'collapse');
+    } else if (decoded) {
+      builder.push(decoded, 'collapse');
+    }
+  };
+
+  HTML_TAG_RE.lastIndex = 0;
+  for (let match = HTML_TAG_RE.exec(withoutComments); match !== null; match = HTML_TAG_RE.exec(withoutComments)) {
+    if (match.index > lastIndex && tracker.isVisible()) {
+      pending += withoutComments.slice(lastIndex, match.index);
+    }
+    const closing = match[1] === '/';
+    const tag = match[2]?.toLowerCase() ?? '';
+    if (tag === 'details') {
+      flush();
+      if (closing) tracker.onDetailsClose();
+      else tracker.onDetailsOpen(match[3] ?? '');
+      builder.breakBlock();
+    } else if (tag === 'summary') {
+      flush();
+      if (closing) tracker.onSummaryClose();
+      else tracker.onSummaryOpen();
+      builder.breakBlock();
+    } else if (HTML_BLOCK_BREAK_TAGS.has(tag)) {
+      flush();
+      if (tracker.isVisible()) builder.breakBlock();
+    }
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < withoutComments.length && tracker.isVisible()) {
+    pending += withoutComments.slice(lastIndex);
+  }
+  flush();
+  if (asBlock && tracker.isVisible()) builder.breakBlock();
 }
 
 interface MarkdownTokenLike {
@@ -327,10 +422,19 @@ function collectLinkText(children: readonly MarkdownTokenLike[], startIndex: num
 function pushInlineTokens(
   builder: SegmentBuilder,
   children: readonly MarkdownTokenLike[],
-  detailsCursor?: DetailsCursor,
+  tracker: DetailsTracker,
 ): void {
   for (let i = 0; i < children.length; i += 1) {
     const child = children[i]!;
+    if (child.type === 'html_inline') {
+      processHtmlContent(child.content, tracker, builder, false);
+      continue;
+    }
+    if (child.type === 'html_block') {
+      processHtmlContent(child.content, tracker, builder, true);
+      continue;
+    }
+    if (!tracker.isVisible()) continue;
     switch (child.type) {
       case 'text':
       case 'code_inline':
@@ -360,21 +464,6 @@ function pushInlineTokens(
       case 'math_inline':
         builder.push(child.content, 'collapse');
         break;
-      case 'html_inline': {
-        if (/^<\s*(?:br|hr|wbr)\b/i.test(child.content)) {
-          builder.breakBlock();
-        } else {
-          const plain = stripHtmlTags(child.content, detailsCursor);
-          if (plain) builder.push(plain, 'collapse');
-        }
-        break;
-      }
-      case 'html_block': {
-        const plain = stripHtmlTags(child.content, detailsCursor);
-        if (plain.trim()) builder.pushBlock(plain, 'collapse');
-        else builder.breakBlock();
-        break;
-      }
       default:
         break;
     }
@@ -405,80 +494,55 @@ function pushMarkdownSegment(
     return;
   }
   const tokens = md.parse(text, {}) as unknown as MarkdownTokenLike[];
-  const detailsOpenStack: boolean[] = [];
-  const inClosedDetails = () => detailsOpenStack.some((open) => !open);
+  const tracker = new DetailsTracker(detailsCursor);
   for (const token of tokens) {
     if (token.type === 'html_block') {
-      const content = token.content;
-      const openMatch = /<details([^>]*)>/i.exec(content);
-      const hasClose = /<\/details>/i.test(content);
-      if (openMatch && !hasClose) {
-        const isOpen = resolveDetailsOpen(openMatch[1]!, detailsCursor);
-        if (!inClosedDetails()) {
-          if (isOpen) {
-            const plain = stripHtmlTags(content);
-            if (plain.trim()) builder.pushBlock(plain, 'collapse');
-          } else {
-            const summaryMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(content);
-            if (summaryMatch) {
-              const plain = stripHtmlTags(summaryMatch[1]!);
-              if (plain.trim()) builder.pushBlock(plain, 'collapse');
-            }
-          }
-        }
-        detailsOpenStack.push(isOpen);
-        builder.breakBlock();
-        continue;
-      }
-      if (hasClose && !openMatch) {
-        detailsOpenStack.pop();
-        builder.breakBlock();
-        continue;
-      }
-      if (inClosedDetails()) continue;
-      const plain = stripHtmlTags(content, detailsCursor);
-      if (plain.trim()) builder.pushBlock(plain, 'collapse');
-      else builder.breakBlock();
+      processHtmlContent(token.content, tracker, builder, true);
       continue;
     }
-    if (inClosedDetails()) continue;
-    switch (token.type) {
-      case 'inline':
-        if (token.children && token.children.length > 0) {
-          pushInlineTokens(builder, token.children, detailsCursor);
-        } else if (token.content) {
-          builder.push(token.content, 'collapse');
-        }
-        break;
-      case 'fence': {
-        builder.breakBlock();
-        const info = token.info ?? '';
-        const isMd = !renderAsPre && isMarkdownFence(info);
-        let previewActive = false;
-        if (isMd && previewCursor) {
-          previewActive = previewCursor.saved.has(previewCursor.index);
-          previewCursor.index += 1;
-        }
-        if (!renderAsPre) {
-          const title = displayLanguageTitle(info);
-          if (title) builder.pushBlock(title);
-          if (isMd) {
-            builder.pushBlock(t('filePreview.markdownCode'));
-            builder.pushBlock(t('filePreview.preview'));
-          }
-        }
-        const content = token.content.endsWith('\n') ? token.content.slice(0, -1) : token.content;
-        if (previewActive) {
-          pushMarkdownSegments(builder, content, t);
-        } else if (renderAsPre) {
-          builder.pushBlock(content, 'preserve');
-        } else {
-          for (const line of content.split('\n')) {
-            builder.pushBlock(line, 'preserve');
-          }
-        }
-        break;
+    if (token.type === 'inline') {
+      if (token.children && token.children.length > 0) {
+        pushInlineTokens(builder, token.children, tracker);
+      } else if (token.content && tracker.isVisible()) {
+        builder.push(token.content, 'collapse');
       }
+      continue;
+    }
+    if (token.type === 'fence') {
+      const info = token.info ?? '';
+      const isMd = !renderAsPre && isMarkdownFence(info);
+      if (!tracker.isVisible()) {
+        if (isMd && previewCursor) previewCursor.index += 1;
+        continue;
+      }
+      builder.breakBlock();
+      let previewActive = false;
+      if (isMd && previewCursor) {
+        previewActive = previewCursor.saved.has(previewCursor.index);
+        previewCursor.index += 1;
+      }
+      if (!renderAsPre) {
+        const title = displayLanguageTitle(info);
+        if (title) builder.pushBlock(title);
+        if (isMd) {
+          builder.pushBlock(t('filePreview.markdownCode'));
+          builder.pushBlock(t('filePreview.preview'));
+        }
+      }
+      const content = token.content.endsWith('\n') ? token.content.slice(0, -1) : token.content;
+      if (previewActive) {
+        pushMarkdownSegments(builder, content, t);
+      } else if (renderAsPre) {
+        builder.pushBlock(content, 'preserve');
+      } else {
+        for (const line of content.split('\n')) {
+          builder.pushBlock(line, 'preserve');
+        }
+      }
+      continue;
+    }
+    if (!tracker.isVisible()) continue;
+    switch (token.type) {
       case 'code_block': {
         const content = token.content.endsWith('\n') ? token.content.slice(0, -1) : token.content;
         builder.pushBlock(content, 'preserve');
@@ -762,8 +826,9 @@ function isToolCardOpen(
 }
 
 function pushToolOutput(builder: SegmentBuilder, output: readonly string[] | undefined): void {
-  if (output && output.length > 0) {
-    builder.pushBlock(output.join('\n'), 'preserve');
+  if (!output || output.length === 0) return;
+  for (const line of output) {
+    builder.pushBlock(line, 'preserve');
   }
 }
 
@@ -983,7 +1048,7 @@ function pushToolCall(
       builder.pushBlock(formatMessageTime(tool.startedAt, t('conversation.yesterday')));
     }
     if (isToolCardOpen(state, tool.id, ctx.latestNotifyToolCallId === tool.id) && update.message) {
-      pushMarkdownSegments(builder, update.message, t, retainedMarkdownState(state, 'body', update.message));
+      pushMarkdownSegments(builder, update.message, t, retainedMarkdownState(state, `notify:${tool.id}`, update.message));
     }
     return;
   }
@@ -1198,10 +1263,8 @@ function pushToolCall(
     pushStats();
     if (view.showDiff && view.editDiff) {
       for (const line of view.editDiff) {
-        builder.breakBlock();
-        builder.push(diffLineSign(line), 'preserve');
-        builder.push(line.text, 'preserve');
-        builder.breakBlock();
+        builder.pushBlock(diffLineSign(line), 'preserve');
+        builder.pushBlock(line.text, 'preserve');
       }
     } else if (view.showContent && view.writeContent) {
       for (const line of splitLines(view.writeContent.content)) {
@@ -1435,8 +1498,11 @@ function pushToolCall(
     const taskId = str(rec?.task_id) ?? str(rec?.taskId);
     const parsed = tool.status === 'error' ? null : parseWaitForResult(tool.output);
     const firstLine = tool.output?.find((l) => l.trim().length > 0) ?? '';
+    const waitFinishedStatuses = new Set(['completed', 'failed', 'timed_out', 'killed', 'lost']);
     const finStatus = parsed?.finishedStatus
-      ? t(`conversation.notification.status.${parsed.finishedStatus}`)
+      ? (waitFinishedStatuses.has(parsed.finishedStatus)
+        ? t(`conversation.notification.status.${parsed.finishedStatus}`)
+        : parsed.finishedStatus)
       : '';
     const headline = tool.status === 'running'
       ? (taskId ? t('tools.waitfor.waitingTask', { id: taskId }) : t('tools.waitfor.waitingAny'))
@@ -1485,9 +1551,24 @@ function pushToolCall(
           builder.pushBlock(t('tools.waitfor.field.waited'));
           builder.pushBlock(waited);
         }
+        const timeoutText = parsed.timeoutMs === undefined ? '' : formatDuration(parsed.timeoutMs, locale);
+        if (timeoutText) {
+          builder.pushBlock(t('tools.waitfor.field.timeout'));
+          builder.pushBlock(timeoutText);
+        }
+        if (parsed.extraCount > 0) {
+          builder.pushBlock(t('tools.waitfor.field.finishedDuringWait'));
+          builder.pushBlock(String(parsed.extraCount));
+        }
+        if (parsed.runningCount > 0) {
+          builder.pushBlock(t('tools.waitfor.field.stillRunning'));
+          builder.pushBlock(String(parsed.runningCount));
+        }
         if (parsed.runningSamples.length > 0) {
           builder.pushBlock(t('tools.waitfor.field.runningTasks'));
           for (const sample of parsed.runningSamples) builder.pushBlock(sample);
+          const moreRunning = parsed.runningCount - parsed.runningSamples.length;
+          if (moreRunning > 0) builder.pushBlock(t('tools.waitfor.moreRunning', { count: moreRunning }));
         }
         if (parsed.warning) {
           builder.pushBlock(t('tools.waitfor.field.warning'));
@@ -1568,15 +1649,17 @@ function pushToolCall(
     builder.pushBlock(toolLabel(t, tool.name, tool.arg));
     if (summary) builder.pushBlock(summary);
     if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
+      const cronSchedule = (cron: string | undefined, recurring: boolean): string =>
+        cron ? (humanizeCronSchedule(t, cron, recurring) ?? '') : '';
+      const cronNextFire = (value: string | undefined): string =>
+        !value || value === 'null' ? '—' : formatZonedDateTime(locale, value);
       if (fieldSource) {
-        const schedule = fieldSource.cron ? (humanizeCronSchedule(t, fieldSource.cron, fieldSource.recurring !== 'false') ?? '') : '';
+        const schedule = cronSchedule(fieldSource.cron, fieldSource.recurring !== 'false');
         const promptVal = deleted ? (fieldSource.prompt ?? '') : promptArg;
         const recurringVal = fieldSource.recurring === undefined
           ? ''
           : t(fieldSource.recurring === 'false' ? 'tools.cron.recurring.no' : 'tools.cron.recurring.yes');
-        const nextFire = !deleted && fieldSource.nextFireAt && fieldSource.nextFireAt !== 'null'
-          ? formatZonedDateTime(locale, fieldSource.nextFireAt)
-          : '';
+        const nextFire = deleted ? '' : cronNextFire(fieldSource.nextFireAt);
         for (const [key, val] of [
           ['id', fieldSource.id ?? ''],
           ['cron', fieldSource.cron ?? ''],
@@ -1601,7 +1684,15 @@ function pushToolCall(
           }
           const jobLabel = preview || job.id;
           if (jobLabel) builder.pushBlock(jobLabel, 'preserve');
-          if (job.id) builder.pushBlock(job.id);
+          const recurring = job.recurring !== 'false';
+          const metaParts = [
+            cronSchedule(job.cron, recurring) || job.cron || '',
+            t(recurring ? 'tools.cron.recurring.yes' : 'tools.cron.recurring.no'),
+            cronNextFire(job.nextFireAt),
+            job.stale === 'true' ? t('conversation.cron.finalDelivery') : '',
+          ].filter(Boolean);
+          const metaLine = [job.id ?? '', ...metaParts].filter(Boolean).join(' · ');
+          if (metaLine) builder.pushBlock(metaLine);
         }
       }
       if (showArgs) builder.pushBlock(summaryFull, 'preserve');

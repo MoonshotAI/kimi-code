@@ -9,7 +9,7 @@ import {
   setUpdateAutoDownload,
 } from '../../release/updater';
 import { getCanaryInfo } from '../../release/canary';
-import { isCanaryChannelEnabled } from '../../release/release-channel';
+import { isPrPreviewChannelEnabled } from '../../release/release-channel';
 import {
   cancelPrPreviewDownload,
   checkPrPreviewUpdate,
@@ -132,7 +132,7 @@ export function registerReleaseIpc(): void {
 
   ipcMain.handle(IPC.canaryGetInfo, () => getCanaryInfo());
   const prPreviewAllowed = (event: { sender: WebContents }): boolean =>
-    isCanaryChannelEnabled(app.getVersion(), app.isPackaged) && isMainRendererSender(event.sender);
+    isPrPreviewChannelEnabled(app.getVersion(), app.isPackaged) && isMainRendererSender(event.sender);
   ipcMain.handle(IPC.prPreviewGetState, (event) => {
     if (!isMainRendererSender(event.sender)) {
       return {

@@ -4,9 +4,24 @@ import { imageObjectUrlBytes, retainImageObjectUrl } from '../../core/lib';
 const MAX_IMAGES = 128;
 const MAX_STRING_BYTES = 32 * 1024 * 1024;
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
+const IMAGE_RESOLVER_TOKEN = Symbol('image-resolver-token');
+
+type TaggedImageResolver = ((src: string) => Promise<string>) & {
+  [IMAGE_RESOLVER_TOKEN]?: unknown;
+};
+
+export function tagImageResolver<T extends (src: string) => Promise<string>>(fn: T, token: unknown): T {
+  (fn as TaggedImageResolver)[IMAGE_RESOLVER_TOKEN] = token;
+  return fn;
+}
+
+export function imageResolverToken(fn: ((src: string) => Promise<string>) | undefined): unknown {
+  return (fn as TaggedImageResolver | undefined)?.[IMAGE_RESOLVER_TOKEN];
+}
 
 type ImageEntry = {
   text: string;
+  resolver?: unknown;
   images: Map<string, string>;
   stringBytes: number;
   blobUrls: string[];
@@ -14,13 +29,15 @@ type ImageEntry = {
 };
 
 export interface HistoryImageCache {
-  get(key: object, text: string): ReadonlyMap<string, string> | undefined;
-  set(key: object, text: string, resolved: ReadonlyMap<string, string>): void;
+  get(key: object, text: string, resolver?: unknown): ReadonlyMap<string, string> | undefined;
+  set(key: object, text: string, resolved: ReadonlyMap<string, string>, resolver?: unknown): void;
   delete(key: object): void;
   clear(): void;
   dispose(): void;
   generation(): number;
 }
+
+let nextGeneration = 1;
 
 export function createHistoryImageCache(): HistoryImageCache {
   const entries = new Map<object, ImageEntry>();
@@ -29,7 +46,7 @@ export function createHistoryImageCache(): HistoryImageCache {
   let blobBytes = 0;
   let count = 0;
   let disposed = false;
-  let currentGeneration = 0;
+  let currentGeneration = nextGeneration++;
 
   const remove = (key: object) => {
     const entry = entries.get(key);
@@ -54,11 +71,11 @@ export function createHistoryImageCache(): HistoryImageCache {
   };
 
   return {
-    get(key: object, text: string): ReadonlyMap<string, string> | undefined {
+    get(key: object, text: string, resolver?: unknown): ReadonlyMap<string, string> | undefined {
       if (disposed) return;
       const entry = entries.get(key);
       if (!entry) return;
-      if (entry.text !== text) {
+      if (entry.text !== text || entry.resolver !== resolver) {
         remove(key);
         return;
       }
@@ -66,7 +83,7 @@ export function createHistoryImageCache(): HistoryImageCache {
       entries.set(key, entry);
       return entry.images;
     },
-    set(key: object, text: string, resolved: ReadonlyMap<string, string>): void {
+    set(key: object, text: string, resolved: ReadonlyMap<string, string>, resolver?: unknown): void {
       if (disposed) return;
       const images = new Map<string, string>();
       const blobUrls: string[] = [];
@@ -101,7 +118,7 @@ export function createHistoryImageCache(): HistoryImageCache {
       }
 
       remove(key);
-      entries.set(key, { text, images, stringBytes: entryStringBytes, blobUrls, releases });
+      entries.set(key, { text, resolver, images, stringBytes: entryStringBytes, blobUrls, releases });
       stringBytes += entryStringBytes;
       count += images.size;
       for (const url of blobUrls) {
@@ -125,12 +142,12 @@ export function createHistoryImageCache(): HistoryImageCache {
       remove(key);
     },
     clear(): void {
-      currentGeneration += 1;
+      currentGeneration = nextGeneration++;
       clearAll();
     },
     dispose(): void {
       disposed = true;
-      currentGeneration += 1;
+      currentGeneration = nextGeneration++;
       clearAll();
     },
     generation(): number {

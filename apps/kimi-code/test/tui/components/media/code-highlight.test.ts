@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 
 import chalk from 'chalk';
 import * as cliHighlight from 'cli-highlight';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   clearHighlightCache,
@@ -32,6 +32,10 @@ describe('code-highlight', () => {
   beforeEach(() => {
     clearHighlightCache();
     vi.mocked(cliHighlight.highlight).mockClear();
+  });
+
+  afterEach(() => {
+    clearHighlightCache();
   });
 
   it('maps known file extensions to supported highlight languages', () => {
@@ -247,5 +251,31 @@ describe('code-highlight', () => {
     highlightSpy.mockClear();
     highlightLines(cachedCode, 'javascript');
     expect(highlightSpy).not.toHaveBeenCalled();
+  });
+
+  it('falls back to splitPlainLines when cli-highlight throws without poisoning the cache', () => {
+    const highlightSpy = vi.mocked(cliHighlight.highlight);
+    const req = createRequire(import.meta.url);
+    const chalkV4 = req(
+      req.resolve('chalk', { paths: [dirname(req.resolve('cli-highlight'))] }),
+    ) as { level: number };
+    const previousV4Level = chalkV4.level;
+    chalkV4.level = 1;
+    try {
+      const code = 'const alpha = 1;\r\nconst beta = 2;';
+      highlightSpy.mockImplementationOnce(() => {
+        throw new Error('highlight failure');
+      });
+
+      expect(highlightLines(code, 'typescript')).toEqual(splitPlainLines(code));
+      expect(highlightSpy).toHaveBeenCalledTimes(1);
+
+      const recovered = highlightLines(code, 'typescript');
+      expect(highlightSpy).toHaveBeenCalledTimes(2);
+      expect(recovered[0]).toContain(`${ESC}[34m`);
+      expect(recovered.every((line) => !line.includes('\r'))).toBe(true);
+    } finally {
+      chalkV4.level = previousV4Level;
+    }
   });
 });

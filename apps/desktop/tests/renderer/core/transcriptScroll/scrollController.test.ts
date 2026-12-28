@@ -1271,7 +1271,7 @@ describe('randomized invariants', () => {
     expect(s.controller.state.showJump).toBe(true);
     expect(s.controller.state.activeRowKey).toBe('r3');
     expect(anchored(s).anchor.row).toBe('r2');
-    expect(rectReads).toBeLessThanOrEqual(2);
+    expect(rectReads).toBe(1);
 
     scrollUserTo(s, s.maxTop);
     expect(s.controller.state.following).toBe(true);

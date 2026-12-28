@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
-import type { ContentPart, TextPart, UserMessage } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type ContentPart, type TextPart, type UserMessage } from '@moonshot-ai/core/llm/message';
 
-import type { ProjectMessageOrigin } from '#/agent/contextMemory/types';
-import { historyEntryFromContext } from '#/agent/loop/history';
+import type { ProjectMessageOrigin, PromptOrigin } from '#/agent/contextMemory/types';
 
 import type { PendingProjectMessage } from './projectTypes';
 
@@ -47,16 +46,14 @@ export function projectMessageEntry(
     ...(message.recipients === undefined ? {} : { recipients: message.recipients }),
     ...(opts.steer ? { inTurn: true } : {}),
   };
-  return historyEntryFromContext({
-    id: message.id,
-    role: 'user',
-    content: [
+  return createUserMessage(
+    [
       { type: 'text', text: formatProjectMessageContent(message, opts.steer) },
       ...(message.attachments ?? []),
       ...replyContextPart(message),
     ],
-    origin,
-  }) as UserMessage;
+    { origin: origin as PromptOrigin, promptId: message.id },
+  );
 }
 
 function formatProjectMessageContent(message: PendingProjectMessage, steer: boolean): string {

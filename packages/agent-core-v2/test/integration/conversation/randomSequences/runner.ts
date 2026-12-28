@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
-import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
   createFakeModel,
@@ -29,7 +29,6 @@ import { appService, createCommandRunner, execEnvServices, mcpServices, MOCK_PRO
 import { RESUMED_AGENT_COMPACTED } from '../../../harness/resume-twin';
 import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/toolResultShapes';
 import type { RecordedEventEntry } from '../../../snapshot/events';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { planCompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/features/compaction/fullCompactionService';
@@ -1021,7 +1020,7 @@ export class Conversation {
     await Promise.all([...this.planFiles].map((file) => rm(file, { force: true })));
   }
 
-  private declarePendingBreaks(compaction?: { readonly prefix: readonly ContextMessage[]; readonly dropsOldest: boolean }): void {
+  private declarePendingBreaks(compaction?: { readonly prefix: readonly Message[]; readonly dropsOldest: boolean }): void {
     const dropsOldest = compaction?.dropsOldest ?? false;
     const model = this.loop().getModel();
     const baseline = this.lastMainRequest(model);
@@ -1074,8 +1073,8 @@ export class Conversation {
     return sent;
   }
 
-  private summaryPrefix(): readonly ContextMessage[] {
-    return planCompactionCut(this.loop().history()).summaryPrefix;
+  private summaryPrefix(): readonly Message[] {
+    return planCompactionCut(this.loop().previewRequestContent().messages).summaryPrefix;
   }
 
   private observeAutomaticCompaction(): void {
@@ -1084,7 +1083,7 @@ export class Conversation {
       const baseline = this.lastMainRequest(this.loop().getModel());
       if (baseline === undefined) return;
       const kept = this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
-      const capture = capturedTools(this.loop().history(), baseline.lane);
+      const capture = capturedTools(this.loop().previewRequestContent().messages, baseline.lane);
       const first = this.model.requests().length;
       void task.promise.then(() => {
         const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
@@ -1097,7 +1096,7 @@ export class Conversation {
     });
   }
 
-  private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
+  private compactionCutoff(baseline: ModelRequest, prefix: readonly Message[]): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
     const last = prefix.at(-1);
     if (last?.role !== 'assistant' && last?.role !== 'tool') return undefined;
     const messages = baseline.view.messages;

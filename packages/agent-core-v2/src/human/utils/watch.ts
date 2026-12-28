@@ -159,8 +159,14 @@ function clearChokidarThrottles(watcher: FSWatcher): void {
     if (!(action instanceof Map)) continue;
     for (const entry of action.values()) {
       if (entry === null || entry === undefined) continue;
-      if (typeof entry.clear === 'function') entry.clear();
-      else if (entry.timeoutObject !== undefined) clearTimeout(entry.timeoutObject);
+      try {
+        if (typeof entry.clear === 'function') entry.clear();
+        else if (entry.timeoutObject !== undefined) clearTimeout(entry.timeoutObject);
+      } catch {
+        try {
+          if (entry.timeoutObject !== undefined) clearTimeout(entry.timeoutObject);
+        } catch {}
+      }
     }
   }
 }

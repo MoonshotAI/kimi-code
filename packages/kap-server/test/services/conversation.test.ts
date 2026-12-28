@@ -1273,7 +1273,7 @@ const beginAttempt = (
     systemPromptHash: 'system',
     toolsHash: 'tools',
     messageCount: 1,
-    attempt: '2',
+    attempt: 2,
   });
 };
 
