@@ -256,11 +256,9 @@ export function registerBrowserOverlayMenu(
     triggerEl = options?.focusReturn ?? null;
     toggleTriggerEl = null;
     pendingRefocus = false;
-    if (!open.value) {
-      open.value = true;
-      releaseSurface = registerExternalMenuSurface();
-      document.addEventListener('mousedown', onDocumentMousedown, true);
-    }
+    open.value = true;
+    if (releaseSurface === null) releaseSurface = registerExternalMenuSurface();
+    document.addEventListener('mousedown', onDocumentMousedown, true);
     bridge.browserOverlayOpenMenu({
       menuId: nativeMenuId,
       ...(refreshing ? { refresh: true } : {}),
@@ -290,6 +288,7 @@ export function registerBrowserOverlayMenu(
       return;
     }
     closePending.value = true;
+    open.value = false;
     bridge.browserOverlayCloseMenu(nativeMenuId);
   }
 
