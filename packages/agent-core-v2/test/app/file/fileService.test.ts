@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -111,7 +110,7 @@ describe('FileServiceImpl', () => {
     expect((await readAll(got.stream())).toString()).toBe(expected.toString());
   }
 
-  it('saves a content-hashed self-describing blob and reads its bytes and metadata back', async () => {
+  it('stores one JSON-header blob at files/<fileId> and reads its bytes and metadata back', async () => {
     const meta = await store().save(readable('hello world'), 'hello.txt', {
       mimeType: 'text/plain',
     });
@@ -122,12 +121,15 @@ describe('FileServiceImpl', () => {
     expect(meta.id.startsWith('f_')).toBe(true);
     expect(meta.expires_at).toBeUndefined();
 
-    const keys = await backend.list('files');
-    expect(keys).toHaveLength(1);
-    const expectedHash = createHash('sha256').update('hello world').digest('hex').slice(0, 16);
-    expect(keys[0]).toMatch(new RegExp(`^${expectedHash}-${meta.id}-[A-Za-z0-9_-]+$`));
+    expect(await backend.list('files')).toEqual([meta.id]);
     expect(await backend.list('file')).toHaveLength(0);
     expect(await backend.read('file', 'index.json')).toBeUndefined();
+
+    const raw = (await backend.read('files', meta.id))!;
+    const newlineIndex = raw.indexOf(0x0a);
+    expect(raw[0]).toBe(0x7b);
+    expect(JSON.parse(Buffer.from(raw.subarray(0, newlineIndex)).toString('utf8'))).toEqual(meta);
+    expect(Buffer.from(raw.subarray(newlineIndex + 1)).toString()).toBe('hello world');
 
     const { meta: got, stream } = await store().get(meta.id);
     expect(got).toEqual(meta);
@@ -150,6 +152,7 @@ describe('FileServiceImpl', () => {
     const cases: Array<{ filename: string; options?: { name?: string; mimeType?: string; expiresInSec?: number } }> = [
       { filename: '季度产品规划评审会议纪要汇总（定稿）& "v2" 100%.png', options: { mimeType: 'image/png' } },
       { filename: 'with spaces + plus - dash = eq;semi,comma #hash.txt' },
+      { filename: 'with\nescaped-newline.txt' },
       { filename: '截图 📸 (1) [final].jpeg', options: { name: '重命名 预览图.jpg', mimeType: 'image/jpeg' } },
       {
         filename: 'report.bin',
@@ -171,39 +174,29 @@ describe('FileServiceImpl', () => {
     }
   });
 
-  it('round-trips a 100-character Chinese file name within the file name byte limit', async () => {
-    const stem = Array.from({ length: 100 }, (_, i) => '季度产品规划评审会议纪要汇总方案'[i % 14]).join('');
+  it('round-trips a 150-character Chinese file name and writes only files/<fileId> on disk', async () => {
+    const stem = Array.from({ length: 150 }, (_, i) => '季度产品规划评审会议纪要汇总方案'[i % 14]).join('');
     const name = `${stem}.png`;
-    expect(stem).toHaveLength(100);
+    expect(stem).toHaveLength(150);
 
-    const meta = await store().save(readable('png-bytes'), name, { mimeType: 'image/png' });
-    const keys = await backend.list('files');
-    expect(keys).toHaveLength(1);
-    expect(Buffer.byteLength(keys[0]!, 'utf8')).toBeLessThanOrEqual(225);
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-file-long-name-'));
+    try {
+      const service = openDiskStore(dir);
+      const tmpBefore = (await readdir(tmpdir())).filter((entry) => entry.startsWith('kimi-file-save-'));
+      const meta = await service.save(readable('png-bytes'), name, { mimeType: 'image/png' });
+      const second = await service.save(readable('second'), 'second.txt');
 
-    const got = await newStore().get(meta.id);
-    expect(got.meta).toEqual(meta);
-    expect(got.meta.name).toBe(name);
-  });
+      expect((await readdir(join(dir, 'files'))).toSorted()).toEqual([meta.id, second.id].toSorted());
+      expect(await readdir(join(dir, 'file')).catch(() => [])).toEqual([]);
+      expect((await readdir(tmpdir())).filter((entry) => entry.startsWith('kimi-file-save-'))).toEqual(tmpBefore);
 
-  it('rejects metadata keys that would exceed the byte limit without truncating the name or writing blobs', async () => {
-    let seed = 42;
-    const next = (): number => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_647;
-      return seed;
-    };
-    const incompressibleName = Array.from({ length: 200 }, () =>
-      String.fromCharCode(0x4e00 + (next() % 20_000)),
-    ).join('');
-    const tmpBefore = (await readdir(tmpdir())).filter((entry) => entry.startsWith('kimi-file-save-'));
-
-    await expect(store().save(readable('data'), incompressibleName)).rejects.toMatchObject({
-      code: 'validation.failed',
-    });
-    expect(await backend.list('files')).toHaveLength(0);
-    expect(await backend.list('file')).toHaveLength(0);
-    const tmpAfter = (await readdir(tmpdir())).filter((entry) => entry.startsWith('kimi-file-save-'));
-    expect(tmpAfter).toEqual(tmpBefore);
+      const got = await openDiskStore(dir).get(meta.id);
+      expect(got.meta).toEqual(meta);
+      expect(got.meta.name).toBe(name);
+      expect((await readAll(got.stream())).toString()).toBe('png-bytes');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('removes an expired staging upload on access', async () => {
@@ -239,7 +232,7 @@ describe('FileServiceImpl', () => {
     expect(await backend.list('files')).toHaveLength(2);
   });
 
-  it('sweeps expired uploads when saving a new upload', async () => {
+  it('sweeps expired uploads when saving a new upload using only bounded header reads', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const t0 = 1_700_000_000_000;
     vi.setSystemTime(t0);
@@ -248,11 +241,19 @@ describe('FileServiceImpl', () => {
     const fresh = await store().save(readable('fresh'), 'fresh.bin', { expiresInSec: 3600 });
 
     vi.setSystemTime(t0 + 61_000);
+    const listSpy = vi.spyOn(BlobStoreService.prototype, 'list');
+    const getStreamSpy = vi.spyOn(BlobStoreService.prototype, 'getStream');
+    const getSpy = vi.spyOn(BlobStoreService.prototype, 'get');
     await newStore().save(readable('trigger'), 'trigger.txt');
 
+    expect(listSpy).toHaveBeenCalledWith('files', 'f_');
+    expect(getSpy).not.toHaveBeenCalled();
+    for (const call of getStreamSpy.mock.calls) {
+      expect(call[2]).toEqual({ start: 0, end: 8_191 });
+    }
     const keys = await backend.list('files');
-    expect(keys.some((key) => key.includes(`-${expired.id}-`))).toBe(false);
-    expect(keys.some((key) => key.includes(`-${fresh.id}-`))).toBe(true);
+    expect(keys).not.toContain(expired.id);
+    expect(keys).toContain(fresh.id);
     await expectBytes(fresh.id, 'fresh');
   });
 
@@ -298,7 +299,7 @@ describe('FileServiceImpl', () => {
 
       const filesOnDisk = await readdir(join(dir, 'files'));
       expect(filesOnDisk).toHaveLength(expected.size);
-      expect(filesOnDisk.some((name) => name.includes('.tmp.') || name.endsWith('.json'))).toBe(false);
+      expect(filesOnDisk.every((name) => expected.has(name))).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -473,21 +474,16 @@ describe('FileServiceImpl', () => {
     expect(await backend.read('file', 'index.json')).toEqual(legacyBefore);
   });
 
-  it('ignores .tmp. files and non-format keys in the files directory during get and prune', async () => {
+  it('ignores .tmp. files and orphan blobs in the files directory during get, delete and prune', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const t0 = 1_700_000_000_000;
     vi.setSystemTime(t0);
 
     const good = await store().save(readable('good'), 'good.txt');
     const fakeFileId = 'f_11111111-2222-3333-4444-555555555555';
-    const tmpDecoy = `${'a'.repeat(16)}-${fakeFileId}-aGVsbG8.tmp.999.abcd1234`;
-    const strayFiles = [
-      tmpDecoy,
-      'random-note.txt',
-      'not-hex-hash-f_22222222-2222-3333-4444-555555555555-abc',
-      'f_orphan_blob',
-      `${'b'.repeat(15)}-x-f_33333333-2222-3333-4444-555555555555-abc`,
-    ];
+    const tmpDecoy = `${fakeFileId}.tmp.999.abcd1234`;
+    const orphanId = 'f_orphan_blob';
+    const strayFiles = [tmpDecoy, 'random-note.txt', orphanId];
     for (const key of strayFiles) {
       await backend.write('files', key, Buffer.from('decoy'));
     }
@@ -502,6 +498,12 @@ describe('FileServiceImpl', () => {
     await expect(service.delete(fakeFileId)).rejects.toMatchObject({
       code: FileErrors.codes.FILE_NOT_FOUND,
     });
+    await expect(service.get(orphanId)).rejects.toMatchObject({
+      code: FileErrors.codes.FILE_NOT_FOUND,
+    });
+    await expect(service.delete(orphanId)).rejects.toMatchObject({
+      code: FileErrors.codes.FILE_NOT_FOUND,
+    });
 
     for (const key of strayFiles) {
       expect(await backend.read('files', key)).toBeDefined();
@@ -510,16 +512,77 @@ describe('FileServiceImpl', () => {
     expect((await readAll(got.stream())).toString()).toBe('good');
   });
 
-  it('throws file.not_found on keys with undecodable metadata without crashing save or get', async () => {
-    const id = 'f_aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
-    const corruptKey = `${'c'.repeat(16)}-${id}-aGVsbG8`;
-    await backend.write('files', corruptKey, Buffer.from('corrupt'));
+  it('handles corrupt, oversized or mismatched JSON headers without crashing or throwing raw parse errors', async () => {
+    const ids = [
+      'f_corrupt_no_newline',
+      'f_corrupt_bad_json',
+      'f_corrupt_id_mismatch',
+      'f_corrupt_bad_shape',
+      'f_corrupt_array',
+    ];
+    const otherMeta = legacyMeta('f_other_id');
+    const payloads = [
+      Buffer.concat([Buffer.from('{"id":'), Buffer.alloc(9_000, 0x20)]),
+      Buffer.from('{"broken": json\npayload-bytes'),
+      Buffer.from(`${JSON.stringify(otherMeta)}\npayload-bytes`),
+      Buffer.from('{"id":"f_corrupt_bad_shape","name":123}\npayload-bytes'),
+      Buffer.from('[1,2,3]\npayload-bytes'),
+    ];
+    for (const [index, id] of ids.entries()) {
+      await backend.write('files', id, payloads[index]!);
+    }
 
-    await expect(store().get(id)).rejects.toMatchObject({
+    for (const id of ids) {
+      await expect(store().get(id)).rejects.toMatchObject({
+        code: FileErrors.codes.FILE_NOT_FOUND,
+      });
+      await expect(store().delete(id)).rejects.toMatchObject({
+        code: FileErrors.codes.FILE_NOT_FOUND,
+      });
+    }
+
+    await store().save(readable('still-works'), 'ok.txt');
+    for (const id of ids) {
+      expect(await backend.read('files', id)).toBeDefined();
+    }
+  });
+
+  it('falls back to legacy index.json without shifting payload bytes when the JSON header is corrupt', async () => {
+    const meta = legacyMeta('f_legacy_corrupt_new', { size: 17 });
+    await seedLegacyEntry(meta, 'raw-legacy-payload');
+    const legacyBlob = Buffer.concat([Buffer.from('{bad header\n'), (await backend.read('files', meta.id))!]);
+    await backend.write('files', meta.id, legacyBlob);
+
+    const got = await store().get(meta.id);
+    expect(got.meta).toEqual(meta);
+    expect((await readAll(got.stream())).equals(legacyBlob)).toBe(true);
+    expect((await readAll(got.stream({ start: 0, end: 2 }))).toString()).toBe('{ba');
+
+    await store().delete(meta.id);
+    expect(await backend.read('files', meta.id)).toBeUndefined();
+  });
+
+  it('never calls list during get or delete for either new-header or legacy files', async () => {
+    const saved = await store().save(readable('fast-lookup-payload'), 'fast.bin', { mimeType: 'text/plain' });
+    await seedLegacyEntry(legacyMeta('f_legacy_no_list', { size: 8 }), 'legacy-1');
+
+    const listSpy = vi.spyOn(BlobStoreService.prototype, 'list');
+    const reader = newStore();
+
+    const got = await reader.get(saved.id);
+    expect(got.meta).toEqual(saved);
+    expect((await readAll(got.stream())).toString()).toBe('fast-lookup-payload');
+
+    const legacyGot = await reader.get('f_legacy_no_list');
+    expect((await readAll(legacyGot.stream())).toString()).toBe('legacy-1');
+
+    await reader.delete(saved.id);
+    await reader.delete('f_legacy_no_list');
+    await expect(reader.get(saved.id)).rejects.toMatchObject({
       code: FileErrors.codes.FILE_NOT_FOUND,
     });
-    await store().save(readable('still-works'), 'ok.txt');
-    expect(await backend.read('files', corruptKey)).toBeDefined();
+
+    expect(listSpy).not.toHaveBeenCalled();
   });
 
   it('throws file.not_found for unknown, deleted or traversal-looking ids', async () => {
@@ -546,15 +609,34 @@ describe('FileServiceImpl', () => {
     });
   });
 
-  it('streams a multi-chunk upload and opens ranged streams', async () => {
+  it('streams a multi-chunk upload and maps ranged reads past the header offset', async () => {
     const chunks = [Buffer.from('aaa'), Buffer.from('bbbb'), Buffer.from('cc')];
     const meta = await store().save(Readable.from(chunks), 'chunked.bin');
 
     expect(meta.size).toBe(9);
-    const { stream } = await store().get(meta.id);
-    expect((await readAll(stream())).toString()).toBe('aaabbbbcc');
-    const ranged = await store().get(meta.id);
-    expect((await readAll(ranged.stream({ start: 3, end: 6 }))).toString()).toBe('bbbb');
+    const got = await store().get(meta.id);
+    expect(got.meta).toEqual(meta);
+    expect((await readAll(got.stream())).toString()).toBe('aaabbbbcc');
+    expect((await readAll(got.stream({ start: 0, end: 0 }))).toString()).toBe('a');
+    expect((await readAll(got.stream({ start: 3, end: 6 }))).toString()).toBe('bbbb');
+    expect((await readAll(got.stream({ start: 3, end: 3 }))).toString()).toBe('b');
+    expect((await readAll(got.stream({ start: 7, end: 999 }))).toString()).toBe('cc');
+    expect((await readAll(got.stream({ start: 9, end: 20 }))).toString()).toBe('');
+    expect((await readAll(got.stream({ start: -1, end: 2 }))).toString()).toBe('');
+    expect((await readAll(got.stream({ start: 5, end: 4 }))).toString()).toBe('');
+
+    const empty = await store().save(readable(Buffer.alloc(0)), 'empty.bin');
+    expect(empty.size).toBe(0);
+    const emptyGot = await newStore().get(empty.id);
+    expect(emptyGot.meta).toEqual(empty);
+    expect((await readAll(emptyGot.stream())).length).toBe(0);
+    expect((await readAll(emptyGot.stream({ start: 0, end: 0 }))).length).toBe(0);
+
+    const binary = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+    const binaryMeta = await store().save(Readable.from([binary]), 'all-bytes.bin');
+    const binaryGot = await newStore().get(binaryMeta.id);
+    expect((await readAll(binaryGot.stream())).equals(binary)).toBe(true);
+    expect((await readAll(binaryGot.stream({ start: 10, end: 10 }))).equals(binary.subarray(10, 11))).toBe(true);
   });
 
   it('keeps concurrent uploads visible to a later instance', async () => {

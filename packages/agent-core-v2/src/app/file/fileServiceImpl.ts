@@ -1,13 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
 import { IBlobStore } from '#/persistence/interface/blobStore';
-import { Error2, ErrorCodes } from '#/errors';
 import {
   IFileService,
   fileNotFoundError,
@@ -22,21 +20,20 @@ const BLOB_SCOPE = 'files';
 const INDEX_SCOPE = 'file';
 const INDEX_KEY = 'index.json';
 const PRUNE_INTERVAL_MS = 60_000;
-const MAX_BLOB_KEY_BYTES = 225;
-const HASH_HEX_LENGTH = 16;
-const FILE_ID_OFFSET = HASH_HEX_LENGTH + 1;
-const SEPARATOR = '-';
-const SAVED_KEY_PATTERN =
-  /^[0-9a-f]{16}-(f_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-([A-Za-z0-9_-]+)$/;
-const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+const HEADER_READ_BYTES = 8_192;
+const NEWLINE_BYTE = 0x0a;
+const OPEN_BRACE_BYTE = 0x7b;
 
 const textDecoder = new TextDecoder();
-
-type MetaPayload = [string, string, number, number, number | null];
 
 interface LegacyIndexFile {
   readonly version: 1;
   readonly files: FileMeta[];
+}
+
+interface HeaderMatch {
+  readonly meta: FileMeta;
+  readonly headerSize: number;
 }
 
 function isFileMeta(value: unknown): value is FileMeta {
@@ -55,68 +52,53 @@ function isFileMeta(value: unknown): value is FileMeta {
   );
 }
 
-function encodeMeta(payload: MetaPayload): string {
-  return brotliCompressSync(Buffer.from(JSON.stringify(payload), 'utf8')).toString('base64url');
+function isExpired(meta: FileMeta, now: number): boolean {
+  return meta.expires_at !== undefined && Date.parse(meta.expires_at) <= now;
 }
 
-function decodeMeta(encoded: string, fileId: string): FileMeta | undefined {
-  if (!BASE64URL_PATTERN.test(encoded)) return undefined;
+async function readHeader(blobs: IBlobStore, fileId: string): Promise<HeaderMatch | undefined> {
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of blobs.getStream(BLOB_SCOPE, fileId, {
+    start: 0,
+    end: HEADER_READ_BYTES - 1,
+  })) {
+    chunks.push(chunk);
+  }
+  const prefix = Buffer.concat(chunks);
+  if (prefix[0] !== OPEN_BRACE_BYTE) return undefined;
+  const newlineIndex = prefix.indexOf(NEWLINE_BYTE);
+  if (newlineIndex <= 0) return undefined;
   try {
-    const raw = brotliDecompressSync(Buffer.from(encoded, 'base64url'), { maxOutputLength: 65_536 });
-    const parsed: unknown = JSON.parse(textDecoder.decode(raw));
-    if (!Array.isArray(parsed) || parsed.length !== 5) return undefined;
-    const fields: unknown[] = parsed;
-    const [name, mediaType, size, createdAtMs, expiresAtMs] = fields;
-    if (typeof name !== 'string' || typeof mediaType !== 'string') return undefined;
-    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) return undefined;
-    if (typeof createdAtMs !== 'number' || !Number.isFinite(createdAtMs)) return undefined;
-    if (
-      expiresAtMs !== null &&
-      (typeof expiresAtMs !== 'number' || !Number.isFinite(expiresAtMs))
-    ) {
-      return undefined;
-    }
-    const meta: FileMeta = {
-      id: fileId,
-      name,
-      media_type: mediaType,
-      size,
-      created_at: new Date(createdAtMs).toISOString(),
-      expires_at: expiresAtMs === null ? undefined : new Date(expiresAtMs).toISOString(),
-    };
-    return isFileMeta(meta) ? meta : undefined;
+    const parsed: unknown = JSON.parse(
+      textDecoder.decode(prefix.subarray(0, newlineIndex)),
+    );
+    if (!isFileMeta(parsed) || parsed.id !== fileId) return undefined;
+    return { meta: parsed, headerSize: newlineIndex + 1 };
   } catch {
     return undefined;
   }
 }
 
-function isExpired(meta: FileMeta, now: number): boolean {
-  return meta.expires_at !== undefined && Date.parse(meta.expires_at) <= now;
-}
-
-function matchesSavedKey(key: string, fileId: string): boolean {
-  const separatorIndex = FILE_ID_OFFSET + fileId.length;
-  return (
-    key.length > separatorIndex + 1 &&
-    !key.includes('.tmp.') &&
-    key[HASH_HEX_LENGTH] === SEPARATOR &&
-    /^[0-9a-f]{16}$/.test(key.slice(0, HASH_HEX_LENGTH)) &&
-    key.slice(FILE_ID_OFFSET, separatorIndex) === fileId &&
-    key[separatorIndex] === SEPARATOR
+function payloadStream(
+  blobs: IBlobStore,
+  fileId: string,
+  size: number,
+  headerSize: number,
+  range?: FileReadRange,
+): Readable {
+  if (range === undefined) {
+    if (size === 0) return Readable.from([]);
+    return Readable.from(
+      blobs.getStream(BLOB_SCOPE, fileId, { start: headerSize, end: headerSize + size - 1 }),
+    );
+  }
+  if (range.start < 0 || range.end < range.start || range.start >= size) {
+    return Readable.from([]);
+  }
+  const end = Math.min(range.end, size - 1);
+  return Readable.from(
+    blobs.getStream(BLOB_SCOPE, fileId, { start: range.start + headerSize, end: end + headerSize }),
   );
-}
-
-function encodedMetaOffset(fileId: string): number {
-  return FILE_ID_OFFSET + fileId.length + 1;
-}
-
-function parseSavedKey(key: string): FileMeta | undefined {
-  if (key.includes('.tmp.')) return undefined;
-  const match = SAVED_KEY_PATTERN.exec(key);
-  if (match === null) return undefined;
-  const [, fileId, encoded] = match;
-  if (fileId === undefined || encoded === undefined) return undefined;
-  return decodeMeta(encoded, fileId);
 }
 
 export class FileServiceImpl implements IFileService {
@@ -132,13 +114,11 @@ export class FileServiceImpl implements IFileService {
     const tmpDir = await mkdtemp(join(tmpdir(), 'kimi-file-save-'));
     const tmpPath = join(tmpDir, 'blob');
     try {
-      const hash = createHash('sha256');
       let size = 0;
       const meter = new Transform({
         transform(chunk: Buffer | string, _encoding, callback) {
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           size += buf.byteLength;
-          hash.update(buf);
           callback(null, buf);
         },
       });
@@ -146,30 +126,30 @@ export class FileServiceImpl implements IFileService {
 
       const id = `f_${randomUUID()}`;
       const now = Date.now();
-      const expiresAtMs =
-        options.expiresInSec === undefined ? null : now + options.expiresInSec * 1000;
-      const name = options.name ?? filename;
-      const mediaType = options.mimeType ?? 'application/octet-stream';
+      const expiresAt =
+        options.expiresInSec === undefined
+          ? undefined
+          : new Date(now + options.expiresInSec * 1000).toISOString();
       const meta: FileMeta = {
         id,
-        name,
-        media_type: mediaType,
+        name: options.name ?? filename,
+        media_type: options.mimeType ?? 'application/octet-stream',
         size,
         created_at: new Date(now).toISOString(),
-        expires_at: expiresAtMs === null ? undefined : new Date(expiresAtMs).toISOString(),
+        ...(expiresAt === undefined ? {} : { expires_at: expiresAt }),
       };
-      const encodedMeta = encodeMeta([name, mediaType, size, now, expiresAtMs]);
-      const finalKey = `${hash.digest('hex').slice(0, HASH_HEX_LENGTH)}${SEPARATOR}${id}${SEPARATOR}${encodedMeta}`;
-      if (Buffer.byteLength(finalKey, 'utf8') > MAX_BLOB_KEY_BYTES) {
-        throw new Error2(ErrorCodes.VALIDATION_FAILED, 'file name or media type is too long', {
-          details: { nameLength: name.length },
-        });
-      }
+      const header = Buffer.from(`${JSON.stringify(meta)}\n`, 'utf8');
+      const body = async function* (): AsyncIterable<Uint8Array> {
+        yield header;
+        for await (const chunk of createReadStream(tmpPath)) {
+          yield chunk as Uint8Array;
+        }
+      };
 
       try {
-        await this.blobs.putStream(BLOB_SCOPE, finalKey, createReadStream(tmpPath));
+        await this.blobs.putStream(BLOB_SCOPE, id, body());
       } catch (error) {
-        await this.blobs.delete(BLOB_SCOPE, finalKey).catch(() => undefined);
+        await this.blobs.delete(BLOB_SCOPE, id).catch(() => undefined);
         throw error;
       }
       return meta;
@@ -182,24 +162,17 @@ export class FileServiceImpl implements IFileService {
     if (!isFileId(fileId)) {
       throw fileNotFoundError(fileId);
     }
-    const keys = await this.blobs.list(BLOB_SCOPE);
-    const foundKey = keys.find((key) => matchesSavedKey(key, fileId));
-    if (foundKey !== undefined) {
-      const meta = decodeMeta(foundKey.slice(encodedMetaOffset(fileId)), fileId);
-      if (meta === undefined) {
-        throw fileNotFoundError(fileId);
-      }
+    const header = await readHeader(this.blobs, fileId);
+    if (header !== undefined) {
+      const { meta, headerSize } = header;
       if (isExpired(meta, Date.now())) {
-        await this.blobs.delete(BLOB_SCOPE, foundKey).catch(() => undefined);
-        throw fileNotFoundError(fileId);
-      }
-      if (!(await this.blobs.has(BLOB_SCOPE, foundKey))) {
+        await this.blobs.delete(BLOB_SCOPE, fileId).catch(() => undefined);
         throw fileNotFoundError(fileId);
       }
       return {
         meta,
         stream: (range?: FileReadRange) =>
-          Readable.from(this.blobs.getStream(BLOB_SCOPE, foundKey, range)),
+          payloadStream(this.blobs, fileId, meta.size, headerSize, range),
       };
     }
 
@@ -221,10 +194,8 @@ export class FileServiceImpl implements IFileService {
     if (!isFileId(fileId)) {
       throw fileNotFoundError(fileId);
     }
-    const keys = await this.blobs.list(BLOB_SCOPE);
-    const foundKey = keys.find((key) => matchesSavedKey(key, fileId));
-    if (foundKey !== undefined) {
-      await this.blobs.delete(BLOB_SCOPE, foundKey);
+    if ((await readHeader(this.blobs, fileId)) !== undefined) {
+      await this.blobs.delete(BLOB_SCOPE, fileId);
       return;
     }
     if ((await this.readLegacyMeta(fileId)) === undefined) {
@@ -249,11 +220,12 @@ export class FileServiceImpl implements IFileService {
     const now = Date.now();
     if (now - this.lastPruneAt < PRUNE_INTERVAL_MS) return;
     this.lastPruneAt = now;
-    const keys = await this.blobs.list(BLOB_SCOPE);
+    const keys = await this.blobs.list(BLOB_SCOPE, 'f_');
     await Promise.all(
       keys.map(async (key) => {
-        const meta = parseSavedKey(key);
-        if (meta !== undefined && isExpired(meta, now)) {
+        if (!isFileId(key)) return;
+        const header = await readHeader(this.blobs, key).catch(() => undefined);
+        if (header !== undefined && isExpired(header.meta, now)) {
           await this.blobs.delete(BLOB_SCOPE, key).catch(() => undefined);
         }
       }),
