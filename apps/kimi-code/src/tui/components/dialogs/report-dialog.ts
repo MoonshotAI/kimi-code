@@ -17,7 +17,9 @@ import {
   type TuiKeyboardEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { BRAILLE_SPINNER_FRAMES } from '#/tui/constant/rendering';
+import { t } from '#/tui/i18n';
 import type { ColorToken } from '#/tui/theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { TUIState } from '#/tui/tui-state';
@@ -47,7 +49,7 @@ export interface ReportAction {
 export class SpinnerGlyph extends Span {
   constructor(tone: ColorToken) {
     super(BRAILLE_SPINNER_FRAMES[0]);
-    Object.assign(this.style, { color: themeColor(tone), userSelect: 'none' });
+    Object.assign(this.style, { color: themeColor(tone), ...DECORATION });
   }
 }
 
@@ -355,8 +357,11 @@ export class ReportDialog {
     const { view } = this;
     const hidden = Math.max(0, view.scrollHeight - view.clientHeight - view.scrollTop);
     let footer = '';
-    if (hidden > 0) footer = ` ▼ ${hidden} more · ↑↓ scroll `;
-    else if (view.scrollHeight > view.clientHeight) footer = ' ↑↓ scroll ';
+    if (hidden > 0) {
+      footer = t({ en: ` ▼ ${hidden} more · ↑↓ scroll `, zh: ` ▼ 还有 ${hidden} 行 · ↑↓ 滚动 ` });
+    } else if (view.scrollHeight > view.clientHeight) {
+      footer = t({ en: ' ↑↓ scroll ', zh: ' ↑↓ 滚动 ' });
+    }
     if (this.footer.textContent !== footer) {
       this.footer.textContent = footer;
       this.host.requestRender();

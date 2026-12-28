@@ -469,15 +469,41 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
         const remaining = deadline - Date.now();
         await delay(Math.min(REPLY_POLL_INTERVAL_MS, Math.max(1, remaining)), controller.signal);
       }
-      return controller.signal.aborted
-        ? { status: 'cancelled', sessionId }
-        : { status: 'timeout', sessionId };
+      if (controller.signal.aborted) return { status: 'cancelled', sessionId };
+      if (this.claimOnTimeReply(sessionId, request, replyPath, deadline)) return { status: 'accepted', sessionId };
+      return { status: 'timeout', sessionId };
     } finally {
       externalSignal?.removeEventListener('abort', forwardAbort);
       this.ownRequests.delete(requestId);
       unlinkIfExists(reqPath);
       unlinkIfExists(replyPath);
     }
+  }
+
+  private claimOnTimeReply(sessionId: string, request: TakeoverRequestFile, replyPath: string, deadline: number): boolean {
+    const reply = this.readReply(replyPath, request.requestId);
+    if (reply?.status !== 'accepted' || !Number.isSafeInteger(reply.repliedAt) || reply.repliedAt < request.requestedAt || reply.repliedAt > deadline) {
+      return false;
+    }
+    const lockPath = this.lockPath(sessionId);
+    const handoff = readJsonFile(`${lockPath}${SESSION_LOCK_HANDOFF_SUFFIX}`) as Partial<SessionLockHandoff> | undefined;
+    if (
+      handoff?.requestId !== request.requestId ||
+      handoff.targetPid !== request.pid ||
+      handoff.targetStartedAt !== request.startedAt ||
+      handoff.hostname !== request.hostname ||
+      typeof handoff.expiresAt !== 'number' ||
+      handoff.expiresAt <= Date.now()
+    ) return false;
+
+    try {
+      this.locks.hold(sessionId, { required: true });
+    } catch (error) {
+      if (!this.isOccupiedError(error)) this.log.warn('could not claim the handoff at the deadline', { sessionId, error: String(error) });
+      return false;
+    }
+    this.removeHandoffIfRequestId(lockPath, request.requestId);
+    return true;
   }
 
   private async claimAcceptedHandoff(sessionId: string, requestId: string, signal: AbortSignal): Promise<SessionTakeoverResult> {

@@ -1,5 +1,7 @@
 import type { Session, SkillSummary } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/tui/i18n';
+
 import type { KimiSlashCommand } from './types';
 
 export type SkillListSession = Pick<Session, 'listSkills'>;
@@ -35,8 +37,8 @@ function getSkillSlashCommandGroup(source: SkillSummary['source']): number {
 }
 
 export function skillSourceLabel(source: SkillSummary['source'] | undefined): string | undefined {
-  if (source === 'builtin') return 'Built-in';
-  if (source === 'user' || source === 'extra') return 'Global';
+  if (source === 'builtin') return t({ en: 'Built-in', zh: '内置' });
+  if (source === 'user' || source === 'extra') return t({ en: 'Global', zh: '全局' });
   return undefined;
 }
 

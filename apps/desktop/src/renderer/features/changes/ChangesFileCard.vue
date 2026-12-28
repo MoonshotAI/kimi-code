@@ -1,23 +1,42 @@
 <script setup lang="ts">
-import { computed, ref, toRef, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onUpdated, ref, shallowRef, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Icon, IconButton, Skeleton, Spinner, Tooltip } from '../../ui';
 import type { DiffLineRange } from '../../core/client';
+import type { DiffViewLine } from '../../core/client/types';
 import type { ChangeFileSummary } from '../../client/composables';
 import type { ChangesFileDiffState } from '../../client/stores';
-import { buildHunks, CONTEXT_RADIUS, fileStatsFromDiff, type ChangeHunk, type DiffLayout, type HiddenContextGap, type HunkStaging } from './diffModel';
+import {
+  buildHunks,
+  CONTEXT_RADIUS,
+  countHunkRows,
+  fileStatsFromDiff,
+  type ChangeHunk,
+  type DiffLayout,
+  type HiddenContextGap,
+  type HunkStaging,
+} from './diffModel';
 import ChangesDiffLines from './ChangesDiffLines.vue';
-import { oldLinesOf, pickableRuns, type CommentPick, type DiffCommentTarget } from './commentRange';
+import { oldLinesOf, pickableRuns, pickKey, type CommentPick, type DiffCommentTarget } from './commentRange';
 import { useCommentRange } from './useCommentRange';
 import { useDiffHighlighter } from './useDiffHighlighter';
 import { baseOfPath } from './changesNavigation';
 import { isOnScreen, useSlide } from './changesMotion';
+import {
+  appendHunksRangeSelection,
+  CHANGES_DEFAULT_ROW_HEIGHT,
+  CHANGES_HUNK_HEADER_HEIGHT,
+  ChangesViewportKey,
+  hunkIdOfNode,
+  type CardViewportSlice,
+} from './changesViewport';
 
 const props = withDefaults(
   defineProps<{
     file: ChangeFileSummary;
     expanded: boolean;
     diff?: ChangesFileDiffState;
+    showsPreviousBase?: boolean;
     layout: DiffLayout;
     wrap: boolean;
     wordHighlight: boolean;
@@ -31,7 +50,7 @@ const props = withDefaults(
     commentPick?: CommentPick | null;
     commentDraft?: string;
   }>(),
-  { diff: undefined, stagingScope: null, fixedContext: false, current: false, revealed: () => [], commentTarget: null, commentPick: null, commentDraft: '' },
+  { diff: undefined, showsPreviousBase: false, stagingScope: null, fixedContext: false, current: false, revealed: () => [], commentTarget: null, commentPick: null, commentDraft: '' },
 );
 
 const emit = defineEmits<{
@@ -84,7 +103,7 @@ function onToggle(): void {
 }
 
 const rawLines = computed(() => props.diff?.lines ?? []);
-const { tokensFor } = useDiffHighlighter(toRef(props.file, 'path'), rawLines);
+const viewport = inject(ChangesViewportKey, null);
 
 const commentedLines = computed(() => oldLinesOf(props.commentPick?.covered ?? []));
 const hunks = computed<ChangeHunk[]>(() =>
@@ -92,11 +111,186 @@ const hunks = computed<ChangeHunk[]>(() =>
 );
 
 const cardEl = ref<HTMLElement>();
-const { onPointerdown, onMousedown, onClickCapture, onKeydown, onFocusout } = useCommentRange(cardEl, {
+const { activeAnchorKey, syncPaint, onPointerdown, onMousedown, onClickCapture, onKeydown, onFocusout } = useCommentRange(cardEl, {
   runs: (mode) => pickableRuns(hunks.value, mode, props.hideWhitespace),
   onPreview: (pick, byKeyboard) => emit('previewRange', pick, byKeyboard),
   onPick: (pick) => emit('startRangeComment', pick),
 });
+
+const virtualEnabled = computed(() => Boolean(viewport?.enabled.value && props.expanded && hunks.value.length > 0));
+const cardSlice = computed<CardViewportSlice | null>(() => (virtualEnabled.value ? viewport!.sliceFor(props.file.path) : null));
+const hasActiveComment = computed(() => props.commentTarget !== null || props.commentPick !== null);
+const highlightActive = computed(() =>
+  props.expanded &&
+  (viewport === null || (viewport.panelActive.value && (!virtualEnabled.value || cardSlice.value !== null || hasActiveComment.value))),
+);
+const { tokensFor } = useDiffHighlighter(toRef(props.file, 'path'), rawLines, highlightActive);
+
+const measuredHunkHeights = new Map<string, number>();
+const hunkMeasureVersion = shallowRef(0);
+const pinnedSelectionHunkIds = shallowRef<ReadonlySet<string>>(new Set());
+let selectionListening = false;
+
+function syncHunkSelection(): void {
+  const card = cardEl.value;
+  if (!card || !virtualEnabled.value || typeof window === 'undefined') {
+    if (pinnedSelectionHunkIds.value.size > 0) pinnedSelectionHunkIds.value = new Set();
+    return;
+  }
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+    if (pinnedSelectionHunkIds.value.size > 0) pinnedSelectionHunkIds.value = new Set();
+    return;
+  }
+  const next = new Set<string>();
+  const collect = (node: Node | null): void => {
+    const hunkId = hunkIdOfNode(node, card);
+    if (hunkId !== undefined) next.add(hunkId);
+  };
+  collect(sel.anchorNode);
+  collect(sel.focusNode);
+  const range = sel.getRangeAt(0);
+  collect(range.startContainer);
+  collect(range.endContainer);
+
+  const prev = pinnedSelectionHunkIds.value;
+  if (prev.size === next.size && [...next].every((id) => prev.has(id))) return;
+  pinnedSelectionHunkIds.value = next;
+}
+
+function setSelectionListening(active: boolean): void {
+  if (typeof document === 'undefined' || active === selectionListening) return;
+  selectionListening = active;
+  if (active) document.addEventListener('selectionchange', syncHunkSelection);
+  else document.removeEventListener('selectionchange', syncHunkSelection);
+}
+
+watch(
+  virtualEnabled,
+  (active) => {
+    setSelectionListening(active);
+    if (!active && pinnedSelectionHunkIds.value.size > 0) pinnedSelectionHunkIds.value = new Set();
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => setSelectionListening(false));
+
+watch(
+  () => [props.file.path, props.layout, props.wrap, props.hideWhitespace, hunks.value] as const,
+  () => {
+    measuredHunkHeights.clear();
+    hunkMeasureVersion.value++;
+  },
+);
+
+watch(
+  () => [props.expanded, props.layout, props.wrap, props.hideWhitespace, hunks.value.length] as const,
+  () => {
+    viewport?.requestMeasure();
+  },
+);
+
+function onHunkHeightChange(hunkId: string, height: number): void {
+  const prev = measuredHunkHeights.get(hunkId);
+  if (prev !== undefined && Math.abs(prev - height) <= 0.5) return;
+  measuredHunkHeights.set(hunkId, height);
+  hunkMeasureVersion.value++;
+  viewport?.requestMeasure();
+}
+
+function hunkHasComment(hunk: ChangeHunk): boolean {
+  const target = props.commentTarget;
+  if (!target) return false;
+  const matches = (line: DiffViewLine): boolean => (target.side === 'old' ? line.oldNo : line.newNo) === target.line;
+  return Boolean(hunk.lead?.some(matches) || hunk.lines.some(matches));
+}
+
+function hunkHasPick(hunk: ChangeHunk, key: string | null): boolean {
+  if (key === null) return false;
+  const matches = (line: DiffViewLine): boolean =>
+    pickKey(line, 'unified') === key || pickKey(line, 'old') === key || pickKey(line, 'new') === key;
+  return Boolean(hunk.lead?.some(matches) || hunk.lines.some(matches));
+}
+
+interface RenderedHunkEntry {
+  readonly hunk: ChangeHunk;
+  readonly gapBefore: number;
+  readonly localSlice: CardViewportSlice | null | undefined;
+}
+
+const renderedHunks = computed<{
+  spaceBefore: number;
+  spaceBeforeStyle: Readonly<{ height: string }> | undefined;
+  entries: readonly RenderedHunkEntry[];
+  spaceAfter: number;
+  spaceAfterStyle: Readonly<{ height: string }> | undefined;
+}>(() => {
+  const list = hunks.value;
+  if (!virtualEnabled.value) {
+    return {
+      spaceBefore: 0,
+      spaceBeforeStyle: undefined,
+      entries: list.map((hunk) => ({ hunk, gapBefore: 0, localSlice: undefined })),
+      spaceAfter: 0,
+      spaceAfterStyle: undefined,
+    };
+  }
+  void hunkMeasureVersion.value;
+  if (list.length === 0) {
+    return { spaceBefore: 0, spaceBeforeStyle: undefined, entries: [], spaceAfter: 0, spaceAfterStyle: undefined };
+  }
+
+  const slice = cardSlice.value;
+  const pick = activeAnchorKey.value;
+  const selectedHunks = pinnedSelectionHunkIds.value;
+  let cursor = 0;
+  let spaceBefore = 0;
+  let prevEnd = 0;
+  const entries: RenderedHunkEntry[] = [];
+
+  for (let i = 0; i < list.length; i++) {
+    const hunk = list[i]!;
+    const hasHeader = Boolean(hunk.gapBefore || hunkStaging(hunk));
+    const headerHeight = hasHeader ? CHANGES_HUNK_HEADER_HEIGHT + (i > 0 ? 1 : 0) : 0;
+    const rowsHeight = measuredHunkHeights.get(hunk.id) ?? countHunkRows(hunk, props.layout, props.hideWhitespace) * CHANGES_DEFAULT_ROW_HEIGHT;
+    const top = cursor;
+    const rowsTop = top + headerHeight;
+    const bottom = rowsTop + rowsHeight;
+    cursor = bottom;
+
+    const overlaps = slice !== null && bottom >= slice.startY && top <= slice.endY;
+    const pinned = hunkHasComment(hunk) || hunkHasPick(hunk, pick) || selectedHunks.has(hunk.id);
+    if (!overlaps && !pinned) continue;
+
+    const localSlice: CardViewportSlice | null = overlaps
+      ? {
+          startY: Math.max(0, slice.startY - rowsTop),
+          endY: Math.max(0, slice.endY - rowsTop),
+        }
+      : null;
+
+    const gap = Math.max(0, top - prevEnd);
+    if (entries.length === 0) {
+      spaceBefore = gap;
+      entries.push({ hunk, gapBefore: 0, localSlice });
+    } else {
+      entries.push({ hunk, gapBefore: gap, localSlice });
+    }
+    prevEnd = bottom;
+  }
+
+  const spaceAfter = Math.max(0, cursor - prevEnd);
+  return {
+    spaceBefore,
+    spaceBeforeStyle: spaceBefore > 0 ? { height: `${spaceBefore}px` } : undefined,
+    entries,
+    spaceAfter,
+    spaceAfterStyle: spaceAfter > 0 ? { height: `${spaceAfter}px` } : undefined,
+  };
+});
+
+onUpdated(syncPaint);
 
 const stagingBadge = computed(() => {
   if (props.stagingScope === null || props.file.status === 'conflicted') return null;
@@ -151,6 +345,44 @@ function expandGap(gap: HiddenContextGap): void {
   else emit('revealLines', gap.range, Math.min(MAX_CONTEXT_LINES, contextRadius.value + extra));
 }
 
+function onCardCopy(event: ClipboardEvent): void {
+  if (event.defaultPrevented || !virtualEnabled.value) return;
+  const card = cardEl.value;
+  const clip = event.clipboardData;
+  if (!card || !clip) return;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+  const range = sel.getRangeAt(0);
+  const startId = hunkIdOfNode(range.startContainer, card);
+  const endId = hunkIdOfNode(range.endContainer, card);
+  if (startId === undefined || endId === undefined || startId === endId) return;
+
+  const list = hunks.value;
+  const startIdx = list.findIndex((h) => h.id === startId);
+  const endIdx = list.findIndex((h) => h.id === endId);
+  if (startIdx < 0 || endIdx < 0) return;
+
+  const selectSide = card.closest<HTMLElement>('.cp-list')?.dataset.selectSide;
+  const parts: string[] = [];
+  appendHunksRangeSelection(
+    parts,
+    list,
+    Math.min(startIdx, endIdx),
+    Math.max(startIdx, endIdx),
+    card,
+    range,
+    props.layout,
+    selectSide,
+    props.hideWhitespace,
+    true,
+    true,
+  );
+  if (parts.length === 0) return;
+  clip.setData('text/plain', parts.join('\n'));
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 function gapLabel(count: number): string {
   return t(count === 1 ? 'diff.showUnchangedLinesOne' : 'diff.showUnchangedLinesOther', { number: count });
 }
@@ -195,15 +427,20 @@ function gapLabel(count: number): string {
       </span>
     </div>
 
+    <div v-if="expanded && showsPreviousBase" class="cfc-pending" role="status"><span><Spinner size="sm" />{{ t('diff.loading') }}</span></div>
+
     <Transition v-bind="bodySlide">
       <div
         v-if="expanded"
         class="cfc-body"
+        :inert="showsPreviousBase || undefined"
+        :aria-busy="showsPreviousBase || undefined"
         @pointerdown="onPointerdown"
         @mousedown="onMousedown"
         @click.capture="onClickCapture"
         @keydown="onKeydown"
         @focusout="onFocusout"
+        @copy="onCardCopy"
       >
         <div v-if="!diff || (diff.loading && rawLines.length === 0 && !diff.unavailable)" class="cfc-loading">
           <Spinner v-if="diff?.loading" size="sm" />
@@ -230,44 +467,52 @@ function gapLabel(count: number): string {
             <span>{{ t('diff.fileUpdateFailed') }}</span>
             <button type="button" class="cfc-link" @click="emit('loadDiff')">{{ t('diff.retry') }}</button>
           </div>
-          <div v-for="hunk in hunks" :key="hunk.id" class="cfc-hunk">
-            <div v-if="hunk.gapBefore || hunkStaging(hunk)" class="cfc-hh" :class="hunkStaging(hunk) ? `is-${hunkStaging(hunk)}` : undefined">
-              <Tooltip v-if="hunk.gapBefore" :text="hunk.header">
-                <span v-if="fixedContext && !canReveal(hunk.gapBefore)" class="cfc-gap">{{ gapLabel(hunk.gapBefore.count) }}</span>
-                <button
-                  v-else
-                  type="button"
-                  class="cfc-exp"
-                  :disabled="!canReveal(hunk.gapBefore)"
-                  @click="expandGap(hunk.gapBefore)"
-                >
-                  <Icon name="expand" size="sm" />
-                  <span>{{ gapLabel(hunk.gapBefore.count) }}</span>
-                </button>
-              </Tooltip>
-              <span v-if="hunkStaging(hunk)" class="cfc-hstaging">
-                <Icon v-if="hunkStaging(hunk) === 'staged'" name="check" size="sm" />
-                {{ t(HUNK_STAGING_LABEL[hunkStaging(hunk)!]) }}
-              </span>
+          <div v-if="renderedHunks.spaceBefore > 0" class="cfc-vspace" aria-hidden="true" :style="renderedHunks.spaceBeforeStyle" />
+          <template v-for="entry in renderedHunks.entries" :key="entry.hunk.id">
+            <div v-if="entry.gapBefore > 0" class="cfc-vspace" aria-hidden="true" :style="{ height: `${entry.gapBefore}px` }" />
+            <div class="cfc-hunk" :data-hunk-id="entry.hunk.id">
+              <div v-if="entry.hunk.gapBefore || hunkStaging(entry.hunk)" class="cfc-hh" :class="hunkStaging(entry.hunk) ? `is-${hunkStaging(entry.hunk)}` : undefined">
+                <Tooltip v-if="entry.hunk.gapBefore" :text="entry.hunk.header">
+                  <span v-if="fixedContext && !canReveal(entry.hunk.gapBefore)" class="cfc-gap">{{ gapLabel(entry.hunk.gapBefore.count) }}</span>
+                  <button
+                    v-else
+                    type="button"
+                    class="cfc-exp"
+                    :disabled="!canReveal(entry.hunk.gapBefore)"
+                    @click="expandGap(entry.hunk.gapBefore)"
+                  >
+                    <Icon name="expand" size="sm" />
+                    <span>{{ gapLabel(entry.hunk.gapBefore.count) }}</span>
+                  </button>
+                </Tooltip>
+                <span v-if="hunkStaging(entry.hunk)" class="cfc-hstaging">
+                  <Icon v-if="hunkStaging(entry.hunk) === 'staged'" name="check" size="sm" />
+                  {{ t(HUNK_STAGING_LABEL[hunkStaging(entry.hunk)!]) }}
+                </span>
+              </div>
+              <ChangesDiffLines
+                :hunk="entry.hunk"
+                :file-name="baseName"
+                :layout="layout"
+                :wrap="wrap"
+                :word-highlight="wordHighlight"
+                :hide-whitespace="hideWhitespace"
+                :tokens-for="tokensFor"
+                :line-digits="lineDigits"
+                :comment-target="commentTarget"
+                :comment-pick="commentPick"
+                :comment-draft="commentDraft"
+                :viewport-slice="entry.localSlice"
+                :pinned-pick-key="virtualEnabled ? activeAnchorKey : null"
+                @start-comment="emit('startComment', $event)"
+                @update-comment-draft="emit('updateCommentDraft', $event)"
+                @submit-comment="emit('submitComment')"
+                @cancel-comment="emit('cancelComment')"
+                @height-change="onHunkHeightChange(entry.hunk.id, $event)"
+              />
             </div>
-            <ChangesDiffLines
-              :hunk="hunk"
-              :file-name="baseName"
-              :layout="layout"
-              :wrap="wrap"
-              :word-highlight="wordHighlight"
-              :hide-whitespace="hideWhitespace"
-              :tokens-for="tokensFor"
-              :line-digits="lineDigits"
-              :comment-target="commentTarget"
-              :comment-pick="commentPick"
-              :comment-draft="commentDraft"
-              @start-comment="emit('startComment', $event)"
-              @update-comment-draft="emit('updateCommentDraft', $event)"
-              @submit-comment="emit('submitComment')"
-              @cancel-comment="emit('cancelComment')"
-            />
-          </div>
+          </template>
+          <div v-if="renderedHunks.spaceAfter > 0" class="cfc-vspace" aria-hidden="true" :style="renderedHunks.spaceAfterStyle" />
           <div v-if="diff.truncated" class="cfc-placeholder">{{ t('diff.diffTruncated') }}</div>
         </template>
       </div>
@@ -277,7 +522,6 @@ function gapLabel(count: number): string {
 
 <style scoped>
 .cfc {
-  container-type: inline-size;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
   margin: 0 var(--space-3) var(--space-3);
@@ -288,6 +532,7 @@ function gapLabel(count: number): string {
   border-color: color-mix(in srgb, var(--color-accent) 60%, var(--color-line));
 }
 .cfc-head {
+  container-type: inline-size;
   position: sticky;
   top: 0;
   z-index: 4;
@@ -410,7 +655,7 @@ function gapLabel(count: number): string {
   flex: none;
 }
 .cfc-sp { flex: 1 0 0; }
-@container (max-width: 380px) {
+@container (max-width: 368px) {
   .cfc-dir,
   .cfc-from { display: none; }
 }
@@ -433,6 +678,32 @@ function gapLabel(count: number): string {
 }
 .cfc-body {
   min-width: 0;
+}
+.cfc-vspace {
+  pointer-events: none;
+  overflow-anchor: none;
+}
+.cfc-pending {
+  position: sticky;
+  top: 46px;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  height: 0;
+  animation: cfc-refresh-in 0s 600ms backwards;
+}
+.cfc-pending > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: max-content;
+  margin-top: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
 }
 .cfc-placeholder {
   display: flex;

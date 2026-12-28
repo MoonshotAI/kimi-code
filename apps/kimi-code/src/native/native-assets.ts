@@ -9,11 +9,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, win32 as pathWin32 } from 'node:path';
-import { join as joinPosix } from 'pathe';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { KIMI_BUILD_INFO } from '#/cli/build-info';
+import { getNativeCacheBase, type CacheBaseOptions } from './cache-base';
+import { markCacheUsed, pruneOtherVersionCaches, type PruneResult } from './cache-prune';
 import {
   NATIVE_ASSET_MANIFEST_VERSION as MANIFEST_VERSION,
   buildManifestKey,
@@ -45,13 +45,9 @@ export interface NativeAssetSource {
   getRawAsset(assetKey: string): ArrayBuffer | ArrayBufferView | Buffer | string;
 }
 
-export interface NativeAssetOptions {
+export interface NativeAssetOptions extends CacheBaseOptions {
   readonly source?: NativeAssetSource | null;
   readonly manifest?: NativeAssetManifest | null;
-  readonly cacheBase?: string;
-  readonly env?: NodeJS.ProcessEnv;
-  readonly platform?: NodeJS.Platform;
-  readonly homeDir?: string;
   readonly version?: string;
 }
 
@@ -217,11 +213,6 @@ function resolveAssetPath(cacheRoot: string, relativePath: string): string {
   return path;
 }
 
-function optionalEnvValue(env: NodeJS.ProcessEnv, key: string): string | null {
-  const value = env[key];
-  return typeof value === 'string' && value.length > 0 ? value : null;
-}
-
 function sanitizeSegment(value: string): string {
   const sanitized = value.replaceAll(/[^a-zA-Z0-9._-]/g, '_');
   return sanitized.length > 0 ? sanitized : 'unknown';
@@ -247,27 +238,6 @@ export function getEmbeddedNativeAssetManifest(
   const parsed: unknown = JSON.parse(toBuffer(raw).toString('utf-8'));
   validateNativeAssetManifest(parsed, target);
   return parsed as NativeAssetManifest;
-}
-
-export function getNativeCacheBase(options: NativeAssetOptions = {}): string {
-  if (options.cacheBase !== undefined) return options.cacheBase;
-
-  const env = options.env ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const home = options.homeDir ?? homedir();
-
-  const cacheDirEnv = optionalEnvValue(env, 'KIMI_CODE_CACHE_DIR');
-  if (cacheDirEnv !== null) return cacheDirEnv;
-
-  if (platform === 'darwin') return joinPosix(home, 'Library', 'Caches', 'kimi-code');
-  if (platform === 'win32') {
-    const localAppData = optionalEnvValue(env, 'LOCALAPPDATA');
-    return localAppData !== null
-      ? pathWin32.join(localAppData, 'kimi-code')
-      : pathWin32.join(home, 'AppData', 'Local', 'kimi-code', 'Cache');
-  }
-
-  return joinPosix(optionalEnvValue(env, 'XDG_CACHE_HOME') ?? joinPosix(home, '.cache'), 'kimi-code');
 }
 
 export function getNativeAssetCacheRoot(
@@ -466,4 +436,19 @@ export function cleanupStaleNativeCacheForCurrent(
     target: manifest.target,
     currentRoot,
   });
+}
+
+export async function pruneOtherVersionCachesForCurrent(
+  options: NativeAssetOptions = {},
+): Promise<PruneResult | null> {
+  const source = options.source ?? getSeaAssetSource();
+  if (source === null) return null;
+  const manifest = options.manifest ?? getEmbeddedNativeAssetManifest(source, currentTarget());
+  if (manifest === null) return null;
+
+  const cacheBase = getNativeCacheBase(options);
+  const version = sanitizeSegment(options.version ?? KIMI_BUILD_INFO.version ?? 'dev');
+  const target = sanitizeSegment(manifest.target);
+  markCacheUsed(join(cacheBase, 'native', version, target));
+  return pruneOtherVersionCaches({ cacheBase, version, target });
 }

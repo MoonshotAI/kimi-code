@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, markRaw, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, shallowRef, watch } from 'vue';
+import { computed, inject, markRaw, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, shallowRef, watch, type ShallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, EmptyState, focusMenuContainerItem, Icon, isImeKeyEvent, Menu, MenuItem, Spinner } from '../../ui';
 import type { DiffLineRange } from '../../core/client';
@@ -27,7 +27,7 @@ import ChangesFileCard from './ChangesFileCard.vue';
 import ChangesCommitMeta from './ChangesCommitMeta.vue';
 import ChangesCommentBox from './ChangesCommentBox.vue';
 import ChangesTip from './ChangesTip.vue';
-import { codeOf, followPick, pickOf, rangeLabel, rangePayload, samePick, targetOf, type CommentPick, type CommentRangePayload, type DiffCommentTarget } from './commentRange';
+import { codeOf, followPick, oldLinesOf, pickOf, rangeLabel, rangePayload, samePick, targetOf, type CommentPick, type CommentRangePayload, type DiffCommentTarget } from './commentRange';
 import { captureScroll, restoreScroll } from './panelScroll';
 import { extendSelectionOnSide, splitSelectionText, splitSideAt } from './splitSelection';
 import { countBranchCommits, formatCommitCount } from './branchCommits';
@@ -35,6 +35,20 @@ import { CommentSessionKey } from './commentSession';
 import { baseOfPath, groupChangeFiles, orderChangeFiles } from './changesNavigation';
 import { useSlide } from './changesMotion';
 import { useSmoothScroll } from './useSmoothScroll';
+import {
+  appendHunksRangeSelection,
+  CHANGES_CARD_CHROME_HEIGHT,
+  CHANGES_DEFAULT_ROW_HEIGHT,
+  CHANGES_OVERSCAN_PX,
+  CHANGES_REFILL_MARGIN_PX,
+  CHANGES_VIRTUALIZE_MIN_ROWS,
+  ChangesViewportKey,
+  hunkIdOfNode,
+  nextCardSlice,
+  type CardViewportSlice,
+} from './changesViewport';
+import { buildHunks, countDiffLinesForLayout } from './diffModel';
+import { hasDisplayNoneAncestor } from '../lib/virtualWindow';
 import FileTreeSidebarFrame from '../FileTreeSidebarFrame.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { useCopyFeedback } from '../composables/useCopyFeedback';
@@ -277,8 +291,12 @@ function diffKeyOf(path: string): string {
 const heldDiff = shallowRef<{ key: string; diff: ChangesFileDiffState | undefined } | null>(null);
 
 function diffFor(path: string): ChangesFileDiffState | undefined {
-  const key = diffKeyOf(path);
+  const key = cardDiffKey(path);
   return heldDiff.value?.key === key ? heldDiff.value.diff : store.diffOf(key);
+}
+
+function cardDiffKey(path: string): string {
+  return store.previousDiffKeyOf(viewKey.value, path) ?? diffKeyOf(path);
 }
 
 const PROBE_INTERVAL_MS = 1500;
@@ -426,8 +444,225 @@ function scrollToFile(path: string): void {
   }
 }
 
+const panelActive = ref(true);
+const viewportHeight = shallowRef(0);
+const hasLaidOutViewport = shallowRef(false);
+const hiddenVirtualized = shallowRef(false);
+const cardSlices = new Map<string, ShallowRef<CardViewportSlice | null>>();
+let listResizeObserver: ResizeObserver | null = null;
+let measureScheduled = false;
+let lastMeasuredActivePath: string | null = null;
+
+function sliceSlot(path: string): ShallowRef<CardViewportSlice | null> {
+  let slot = cardSlices.get(path);
+  if (slot === undefined) {
+    slot = shallowRef<CardViewportSlice | null>(null);
+    cardSlices.set(path, slot);
+  }
+  return slot;
+}
+
+function setCardSlice(path: string, next: CardViewportSlice | null): void {
+  const slot = sliceSlot(path);
+  const prev = slot.value;
+  if (prev === next) return;
+  if (prev !== null && next !== null && prev.startY === next.startY && prev.endY === next.endY) return;
+  slot.value = next;
+}
+
+const totalExpandedRows = computed(() => {
+  let total = 0;
+  for (const file of files.value) {
+    if (store.isFileCollapsed(viewKey.value, file.path)) continue;
+    const diff = diffFor(file.path);
+    if (diff) total += diff.lines.length;
+  }
+  return total;
+});
+
+const virtualEnabled = computed(
+  () => (viewportHeight.value > 0 || hiddenVirtualized.value) && totalExpandedRows.value > CHANGES_VIRTUALIZE_MIN_ROWS,
+);
+
+function updateViewportHeight(el: HTMLElement, measured: number): number {
+  if (measured > 0) {
+    hasLaidOutViewport.value = true;
+    hiddenVirtualized.value = false;
+    if (Math.abs(measured - viewportHeight.value) > 0.5) viewportHeight.value = measured;
+    return measured;
+  }
+  if (hasLaidOutViewport.value) {
+    // Panel was collapsed or hidden (`display: none`): keep last non-zero height so we never un-virtualize.
+    return 0;
+  }
+  if (hasDisplayNoneAncestor(el)) {
+    hiddenVirtualized.value = true;
+    for (const path of cardSlices.keys()) setCardSlice(path, null);
+  }
+  return 0;
+}
+
+function estimateSlicesBeforePaint(): void {
+  if (totalExpandedRows.value <= CHANGES_VIRTUALIZE_MIN_ROWS) return;
+  const list = listEl.value;
+  if (!list) return;
+  const height = updateViewportHeight(list, list.clientHeight);
+  if (height <= 0) return;
+
+  const scrollTop = list.scrollTop;
+  if (scrollTop > 0) {
+    measureViewportFromDom();
+    return;
+  }
+  const layout = effectiveLayout.value;
+  let cursor = CARD_GAP;
+  for (const section of sections.value) {
+    if (section.label) cursor += 32;
+    for (const file of section.files) {
+      const collapsed = store.isFileCollapsed(viewKey.value, file.path);
+      const diff = collapsed ? undefined : diffFor(file.path);
+      let bodyHeight = 0;
+      if (!collapsed) {
+        if (!diff || (diff.loading && diff.lines.length === 0)) bodyHeight = 96;
+        else if (diff.binary || diff.unavailable || diff.lines.length === 0) bodyHeight = 48;
+        else bodyHeight = countDiffLinesForLayout(diff.lines, layout) * CHANGES_DEFAULT_ROW_HEIGHT;
+      }
+      const cardHeight = CHANGES_CARD_CHROME_HEIGHT + bodyHeight;
+      const topInView = cursor - scrollTop;
+      const bottomInView = topInView + cardHeight;
+      const bodyTopInView = topInView + 40;
+      const prev = cardSlices.get(file.path)?.value ?? null;
+      setCardSlice(
+        file.path,
+        collapsed ? null : nextCardSlice(prev, topInView, bottomInView, bodyTopInView, bodyHeight, height),
+      );
+      cursor += cardHeight + CARD_GAP;
+    }
+  }
+}
+
+function measureViewportFromDom(): void {
+  if (totalExpandedRows.value <= CHANGES_VIRTUALIZE_MIN_ROWS) return;
+  const list = listEl.value;
+  if (!list) return;
+  const height = updateViewportHeight(list, list.clientHeight);
+  if (height <= 0) return;
+
+  const listRect = list.getBoundingClientRect();
+  if (listRect.height <= 0) {
+    estimateSlicesBeforePaint();
+    return;
+  }
+  const listTop = listRect.top;
+  const cards = list.querySelectorAll<HTMLElement>('.cfc[data-path]');
+  const updates: Array<{ path: string; next: CardViewportSlice | null }> = [];
+  let anyMeasured = false;
+  let activePath: string | null = null;
+
+  for (const card of cards) {
+    const path = card.dataset.path;
+    if (path === undefined) continue;
+    const rect = card.getBoundingClientRect();
+    if (rect.height > 0) anyMeasured = true;
+    const topInView = rect.top - listTop;
+    const bottomInView = rect.bottom - listTop;
+    if (topInView <= CARD_GAP) activePath = path;
+
+    const prev = cardSlices.get(path)?.value ?? null;
+    if (bottomInView < -CHANGES_OVERSCAN_PX || topInView > height + CHANGES_OVERSCAN_PX) {
+      if (prev !== null) updates.push({ path, next: null });
+      continue;
+    }
+    if (prev === null && (bottomInView < -CHANGES_REFILL_MARGIN_PX || topInView > height + CHANGES_REFILL_MARGIN_PX)) {
+      continue;
+    }
+    const body = card.querySelector<HTMLElement>('.cfc-body');
+    if (!body) {
+      if (prev !== null) updates.push({ path, next: null });
+      continue;
+    }
+    const bodyRect = body.getBoundingClientRect();
+    const bodyTopInView = bodyRect.top - listTop;
+    const bodyHeight = bodyRect.height > 0 ? bodyRect.height : Math.max(0, bottomInView - bodyTopInView);
+    const next = nextCardSlice(prev, topInView, bottomInView, bodyTopInView, bodyHeight, height);
+    if (next !== prev) updates.push({ path, next });
+  }
+
+  if (!anyMeasured) {
+    estimateSlicesBeforePaint();
+    return;
+  }
+
+  lastMeasuredActivePath = activePath;
+  for (const { path, next } of updates) {
+    setCardSlice(path, next);
+  }
+}
+
+function scheduleViewportMeasure(): void {
+  if (measureScheduled || totalExpandedRows.value <= CHANGES_VIRTUALIZE_MIN_ROWS) return;
+  measureScheduled = true;
+  void nextTick(() => {
+    measureScheduled = false;
+    measureViewportFromDom();
+  });
+}
+
+watch(files, (list) => {
+  const active = new Set(list.map((f) => f.path));
+  for (const path of cardSlices.keys()) {
+    if (!active.has(path)) cardSlices.delete(path);
+  }
+  estimateSlicesBeforePaint();
+  scheduleViewportMeasure();
+});
+
+watch(
+  () => [virtualEnabled.value, totalExpandedRows.value, effectiveLayout.value, prefs.value.wrap, prefs.value.hideWhitespace, prefs.value.groupByFolder] as const,
+  () => {
+    estimateSlicesBeforePaint();
+    scheduleViewportMeasure();
+  },
+);
+
+watch(
+  listEl,
+  (el) => {
+    listResizeObserver?.disconnect();
+    listResizeObserver = null;
+    if (!el) {
+      viewportHeight.value = 0;
+      hasLaidOutViewport.value = false;
+      hiddenVirtualized.value = false;
+      return;
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      listResizeObserver = new ResizeObserver((entries) => {
+        const nextHeight = entries[entries.length - 1]?.contentRect.height;
+        if (nextHeight !== undefined) updateViewportHeight(el, nextHeight);
+        if (totalExpandedRows.value > CHANGES_VIRTUALIZE_MIN_ROWS) measureViewportFromDom();
+      });
+      listResizeObserver.observe(el);
+    }
+    if (totalExpandedRows.value > CHANGES_VIRTUALIZE_MIN_ROWS) {
+      updateViewportHeight(el, el.clientHeight);
+      estimateSlicesBeforePaint();
+      measureViewportFromDom();
+    }
+  },
+  { flush: 'post' },
+);
+
+provide(ChangesViewportKey, {
+  enabled: virtualEnabled,
+  panelActive,
+  sliceFor: (path: string) => sliceSlot(path).value,
+  requestMeasure: scheduleViewportMeasure,
+});
+
 let scrollRaf = 0;
 function onListScroll(): void {
+  if (virtualEnabled.value) measureViewportFromDom();
   if (scrollRaf) return;
   scrollRaf = requestAnimationFrame(() => {
     scrollRaf = 0;
@@ -435,6 +670,10 @@ function onListScroll(): void {
     if (!list) return;
     store.setScrollTop(viewKey.value, list.scrollTop);
     if (!followScroll) return;
+    if (virtualEnabled.value) {
+      if (lastMeasuredActivePath) currentPath.value = lastMeasuredActivePath;
+      return;
+    }
     const cards = list.querySelectorAll<HTMLElement>('.cfc[data-path]');
     let active: string | null = null;
     for (const card of cards) {
@@ -637,9 +876,104 @@ function onListMousedown(event: MouseEvent): void {
   else delete list.dataset.selectSide;
 }
 
+function cardPathOfNode(node: Node | null, list: HTMLElement): string | undefined {
+  if (!node || !list.contains(node)) return undefined;
+  const el = node instanceof Element ? node : node.parentElement;
+  return el?.closest<HTMLElement>('.cfc[data-path]')?.dataset.path;
+}
+
+function reconstructListCopy(list: HTMLElement, range: Range, selectSide: string | undefined): string | null {
+  const ordered = sections.value.flatMap((section) => section.files);
+  if (ordered.length === 0) return null;
+
+  const cardEls = new Map<string, HTMLElement>();
+  for (const el of list.querySelectorAll<HTMLElement>('.cfc[data-path]')) {
+    const path = el.dataset.path;
+    if (path !== undefined) cardEls.set(path, el);
+  }
+
+  let firstCard = -1;
+  let lastCard = -1;
+  for (let i = 0; i < ordered.length; i++) {
+    const cardEl = cardEls.get(ordered[i]!.path);
+    const bodyEl = cardEl?.querySelector('.cfc-body');
+    if (!bodyEl || !range.intersectsNode(bodyEl)) continue;
+    if (firstCard < 0) firstCard = i;
+    lastCard = i;
+  }
+  if (firstCard < 0 || lastCard < 0) return null;
+
+  const startPath = cardPathOfNode(range.startContainer, list);
+  const endPath = cardPathOfNode(range.endContainer, list);
+  const firstCardEl = cardEls.get(ordered[firstCard]!.path) ?? null;
+  const lastCardEl = cardEls.get(ordered[lastCard]!.path) ?? null;
+  const startHunkId = startPath === ordered[firstCard]!.path && firstCardEl
+    ? hunkIdOfNode(range.startContainer, firstCardEl)
+    : undefined;
+  const endHunkId = endPath === ordered[lastCard]!.path && lastCardEl
+    ? hunkIdOfNode(range.endContainer, lastCardEl)
+    : undefined;
+
+  if (firstCard === lastCard && startHunkId !== undefined && endHunkId !== undefined) return null;
+
+  const layout = effectiveLayout.value;
+  const hideWhitespace = prefs.value.hideWhitespace;
+  const parts: string[] = [];
+  for (let ci = firstCard; ci <= lastCard; ci++) {
+    const file = ordered[ci]!;
+    if (store.isFileCollapsed(viewKey.value, file.path)) continue;
+    const diff = diffFor(file.path);
+    if (!diff || diff.lines.length === 0) continue;
+    const revealed = store.revealedLinesOf(cardDiffKey(file.path));
+    const commented = oldLinesOf(commentOnFile(file.path)?.pick?.covered ?? []);
+    const fileHunks = buildHunks(diff.lines, diff.stagingPatches, [...revealed, ...commented]);
+    if (fileHunks.length === 0) continue;
+
+    const cardEl = cardEls.get(file.path) ?? null;
+    const clipStart = ci === firstCard && startHunkId !== undefined;
+    const clipEnd = ci === lastCard && endHunkId !== undefined;
+    let firstHunk = 0;
+    let lastHunk = fileHunks.length - 1;
+    if (clipStart) {
+      const found = fileHunks.findIndex((h) => h.id === startHunkId);
+      if (found >= 0) firstHunk = found;
+    }
+    if (clipEnd) {
+      const found = fileHunks.findIndex((h) => h.id === endHunkId);
+      if (found >= 0) lastHunk = found;
+    }
+    appendHunksRangeSelection(
+      parts,
+      fileHunks,
+      firstHunk,
+      lastHunk,
+      cardEl,
+      range,
+      layout,
+      selectSide,
+      hideWhitespace,
+      clipStart,
+      clipEnd,
+    );
+  }
+  return parts.length > 0 ? parts.join('\n') : null;
+}
+
 function onListCopy(event: ClipboardEvent): void {
-  const side = listEl.value?.dataset.selectSide;
-  if (!listEl.value || (side !== 'old' && side !== 'new') || isEditableTarget(event.target)) return;
+  if (event.defaultPrevented || !listEl.value || isEditableTarget(event.target)) return;
+  const side = listEl.value.dataset.selectSide;
+  if (virtualEnabled.value && event.clipboardData) {
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+      const reconstructed = reconstructListCopy(listEl.value, sel.getRangeAt(0), side);
+      if (reconstructed !== null) {
+        event.clipboardData.setData('text/plain', reconstructed);
+        event.preventDefault();
+        return;
+      }
+    }
+  }
+  if (side !== 'old' && side !== 'new') return;
   const text = splitSelectionText(listEl.value, window.getSelection(), side);
   if (text === null || !event.clipboardData) return;
   event.clipboardData.setData('text/plain', text);
@@ -840,13 +1174,19 @@ onMounted(() => {
     listEl.value.scrollTop = store.scrollTopOf(viewKey.value);
     restoreScroll(panelEl.value, panelState.value.scrollMarks);
     followScroll = currentPath.value === null;
+    measureViewportFromDom();
   });
 });
 onActivated(() => {
+  panelActive.value = true;
   startProbing();
   probeNow();
+  scheduleViewportMeasure();
 });
-onDeactivated(stopProbing);
+onDeactivated(() => {
+  panelActive.value = false;
+  stopProbing();
+});
 onBeforeUnmount(() => {
   if (props.sessionId && listEl.value) store.setScrollTop(viewKey.value, listEl.value.scrollTop);
   if (props.sessionId && panelEl.value) panelState.value.scrollMarks = captureScroll(panelEl.value);
@@ -858,6 +1198,7 @@ onBeforeUnmount(() => {
   setRefreshed(false);
   stopProbing();
   resizeObserver?.disconnect();
+  listResizeObserver?.disconnect();
   if (typeof document !== 'undefined') document.removeEventListener('mousedown', onDocMousedownForTree, true);
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
 });
@@ -876,6 +1217,7 @@ onBeforeUnmount(() => {
     @compositionstart="onCompositionStart"
     @compositionend="onCompositionEnd"
     @contextmenu="openFileContextMenu($event, root ?? cwd)"
+    @copy="onListCopy"
   >
     <ChangesHeader
       :scope="scope"
@@ -949,7 +1291,7 @@ onBeforeUnmount(() => {
         <template #icon><Spinner size="md" /></template>
       </EmptyState>
       <template v-else>
-        <div ref="listEl" class="cp-list" :class="{ 'has-tree-overlay': treeOverlayOpen && files.length > 0 }" @scroll.passive="onListScroll" @wheel.passive="onUserScroll" @touchstart.passive="onUserScroll" @pointerdown.passive="onUserScroll" @keydown="onUserScroll" @mousedown.capture="onListMousedown" @copy="onListCopy">
+        <div ref="listEl" class="cp-list" :class="{ 'has-tree-overlay': treeOverlayOpen && files.length > 0 }" @scroll.passive="onListScroll" @wheel.passive="onUserScroll" @touchstart.passive="onUserScroll" @pointerdown.passive="onUserScroll" @keydown="onUserScroll" @mousedown.capture="onListMousedown">
           <ChangesCommitMeta
             v-if="scope === 'commit' && selectedCommit"
             v-model:expanded="panelState.commitExpanded"
@@ -977,7 +1319,8 @@ onBeforeUnmount(() => {
                 :staging-scope="stagingScope"
                 :fixed-context="olderHost"
                 :current="currentPath === file.path"
-                :revealed="store.revealedLinesOf(diffKeyOf(file.path))"
+                :revealed="store.revealedLinesOf(cardDiffKey(file.path))"
+                :shows-previous-base="store.previousDiffKeyOf(viewKey, file.path) !== undefined"
                 :comment-target="commentOnFile(file.path)?.target"
                 :comment-pick="commentOnFile(file.path)?.pick"
                 :comment-draft="commentDraft"

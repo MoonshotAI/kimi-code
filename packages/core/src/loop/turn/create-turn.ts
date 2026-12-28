@@ -439,6 +439,7 @@ class ActorTurn implements Turn {
     };
     this.setPhase(proc, 'stepStarting', number);
     this.currentStep = step;
+    this.requestId = undefined;
     this.runtime.transition(() => {
       this.emit({ type: 'step.started', turnId: this.id, step: number, stepId: step.id });
     });
@@ -702,7 +703,6 @@ class ActorTurn implements Turn {
 
   private requestProgress(step: TurnStep, event: LoopRequestProgress): void {
     if (!this.accepts(step) || this.phase !== 'requesting') return;
-    if (event.type === 'llm.delta.request_id') this.requestId = event.requestId;
     if (event.type === 'llm.delta.part' && (event.part.type === 'function' || event.part.type === 'tool_call_part')) {
       step.toolCallStreaming = true;
     }
@@ -713,10 +713,7 @@ class ActorTurn implements Turn {
     if (!this.current(step)) return;
     this.runtime.transition(() => {
       step.llm = outcome;
-      if (typeof outcome.requestId === 'string') this.requestId = outcome.requestId;
-      if (outcome.type === 'done' && outcome.message.toolCalls.length === 0) {
-        this.stopReason = outcome.finish?.finishReason ?? 'completed';
-      }
+      this.requestId = outcome.requestId;
       const toolCalls = outcome.type === 'done' ? outcome.message.toolCalls : [];
       step.batch.calls.push(...toolCalls.map((toolCall, index) => ({ key: `${this.id}:${this.step}:${index}`, toolCall })));
       this.emit({ type: 'llm.ended', ...this.point, outcome });
@@ -809,8 +806,10 @@ class ActorTurn implements Turn {
     if (this.currentStep !== step) return;
     const outcome = step.outcome ?? { type: 'aborted' as const };
     step.outcome = outcome;
-    if (outcome.type === 'done' && outcome.cause?.reason === 'stop_turn') {
-      this.stopReason = outcome.cause.message ?? 'stop_turn';
+    if (outcome.type === 'done') {
+      const cause = outcome.cause;
+      if (cause?.reason === 'stop_turn') this.stopReason = cause.message;
+      else if (cause?.by === 'toolDedupe') this.stopReason = cause.message ?? cause.reason;
     }
     this.runtime.transition(() => {
       this.emit(this.endedStep(step));
@@ -1015,6 +1014,7 @@ class ActorTurn implements Turn {
       outcome = { type: 'failed', error };
     }
     const stopReason = this.state.promptOnly ? 'prompt_only' : this.stopReason;
+    const requestId = this.state.promptOnly || outcome.type === 'aborted' ? undefined : this.requestId;
     this.runtime.transition(() => {
       this.closingInput = undefined;
       this.doneSettled = true;
@@ -1029,7 +1029,7 @@ class ActorTurn implements Turn {
             : []),
         durationMs: this.state.promptOnly ? 0 : Date.now() - this.startedAt,
         ...(stopReason === undefined ? {} : { stopReason }),
-        requestId: this.requestId,
+        requestId,
       });
       this.resolveDone(outcome);
       proc.defer(() => {

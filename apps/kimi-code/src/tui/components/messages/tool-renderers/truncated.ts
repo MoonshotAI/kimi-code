@@ -7,6 +7,7 @@ import {
   themeColor,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
@@ -315,15 +316,21 @@ export class TruncatedOutputComponent extends WidthAwareDomBox {
     if (this.tail) {
       const hintRow = buildExpandHintRow(
         this.indent,
-        `… (${String(remaining)} earlier lines)`,
+        t({
+          en: `… (${String(remaining)} earlier lines)`,
+          zh: `… 前面还有 ${String(remaining)} 行`,
+        }),
         this.expandHint,
       );
       box.replaceChildren(hintRow, clipBox);
       return;
     }
     const hintText = this.expandHint
-      ? `… (${String(remaining)} more lines, ctrl+o to expand)`
-      : `… (${String(remaining)} more lines)`;
+      ? t({
+          en: `… (${String(remaining)} more lines, ctrl+o to expand)`,
+          zh: `… 还有 ${String(remaining)} 行（ctrl+o 展开）`,
+        })
+      : t({ en: `… (${String(remaining)} more lines)`, zh: `… 还有 ${String(remaining)} 行` });
     const hintRow = buildExpandHintRow(this.indent, hintText, this.expandHint);
     box.replaceChildren(clipBox, hintRow);
   }
@@ -350,15 +357,24 @@ export class TruncatedOutputComponent extends WidthAwareDomBox {
     if (this.tail) {
       const shown = contentLines.slice(contentLines.length - this.maxLines);
       return [
-        this.renderHint(width, `… (${String(remaining)} earlier lines)`),
+        this.renderHint(
+          width,
+          t({
+            en: `… (${String(remaining)} earlier lines)`,
+            zh: `… 前面还有 ${String(remaining)} 行`,
+          }),
+        ),
         ...shown,
       ];
     }
 
     const shown = contentLines.slice(0, this.maxLines);
     const hint = this.expandHint
-      ? `… (${String(remaining)} more lines, ctrl+o to expand)`
-      : `… (${String(remaining)} more lines)`;
+      ? t({
+          en: `… (${String(remaining)} more lines, ctrl+o to expand)`,
+          zh: `… 还有 ${String(remaining)} 行（ctrl+o 展开）`,
+        })
+      : t({ en: `… (${String(remaining)} more lines)`, zh: `… 还有 ${String(remaining)} 行` });
     return [...shown, this.renderHint(width, hint)];
   }
 }

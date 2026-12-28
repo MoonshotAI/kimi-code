@@ -1,4 +1,4 @@
-import { TuiDomScreen, type Component, type Terminal } from '@moonshot-ai/pi-tui';
+import { Text, TuiDomScreen, type Component, type Terminal } from '@moonshot-ai/pi-tui';
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent, type Element } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal, type VirtualTerminalCell } from '@moonshot-ai/pi-tui/testing';
 import type { GoalSnapshot, McpServerInfo, PluginInfo } from '@moonshot-ai/kimi-code-sdk';
@@ -30,7 +30,7 @@ import type { AppState } from '#/tui/types';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
 import { isTurnBoundaryComponent } from '#/tui/utils/transcript-turns';
 
-import { copyRows, parityAppState, screenCells, settle, type Screen } from '../../../helpers/element-parity';
+import { copyRows, dragRows, parityAppState, screenCells, settle, type Screen } from '../../../helpers/element-parity';
 import { asLines, expectMessagesDrawnAsLines, textRows, withLook, withMessages } from '../../../helpers/message-parity';
 
 const copies = vi.hoisted(() => [] as string[]);
@@ -44,6 +44,24 @@ vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
 }));
 
 const TRANSCRIPT_GUTTER = 1;
+const NOTHING = { copied: undefined, highlighted: [] };
+const USAGE_COPY = [
+  'Session usage',
+  'kimi  input 2k  output 250  total 2.2k',
+  '',
+  'Context window',
+  '25%  (62.5k / 250k)',
+  '',
+  'Plan usage',
+  '5h limit       85% used  resets in 1h',
+  'Monthly limit  40% used  resets in 1h',
+  'kimi 30% · code 10%',
+  '',
+  'Extra Usage',
+  'Used this month  ¥ 240.99',
+  'Monthly limit    ¥3000.00',
+  'Balance          ¥ 159.01',
+].join('\n');
 const BLINK_MS = 500;
 const OBJECTIVE =
   'Move the remaining transcript messages onto elements, keep the other screens unchanged, and measure the frame time before and after.';
@@ -337,7 +355,7 @@ describe('goal, report card, compaction and chrome messages as elements', () => 
     expect(isTurnBoundaryComponent(boundary)).toBe(true);
   });
 
-  it('copy their text without bullets, bars, borders, key hints or the logo', async () => {
+  it('copy their text without bullets, bars, borders, labels, key hints or the logo', async () => {
     const marker = new GoalMarkerComponent('Goal blocked', 'the model keeps failing', 'warning');
     const shown = [
       new GoalSetMessageComponent(),
@@ -366,7 +384,6 @@ describe('goal, report card, compaction and chrome messages as elements', () => 
           'Tokens     125k',
           'Stop       after 20 turns (7/20)',
           '',
-          'Goal blocked',
           'the model keeps failing',
           'Demo (demo) 1.0.0 [local-path] [third-party] | enabled',
           'skills: 2 | 1/1 mcp',
@@ -405,14 +422,59 @@ describe('goal, report card, compaction and chrome messages as elements', () => 
           '',
           'Verification code:\tABCD-1234',
           '',
-          'Press Ctrl-C to cancel',
-          '',
-          'Compaction complete (5000 → 1000 tokens)',
           'keep the recent files',
           'Kept the plan.',
         ].join('\n'),
       );
     }, { width: 100, height: 80 });
+  });
+
+  it('copy the reason a goal is blocked without its label or key, and select nothing from a drag that starts on them', async () => {
+    const marker = new GoalMarkerComponent('Goal blocked', 'the model keeps failing the same test', 'warning');
+    await withMessages([new Text('Before the goal.', 0, 0), marker], async (screen) => {
+      for (const start of ['Goal blocked', '(ctrl+o)']) {
+        expect(await dragRows(screen, copies, start, start), start).toEqual(NOTHING);
+      }
+      marker.setExpanded(true);
+      screen.state.ui.requestRender();
+      await settle(screen);
+      expect(await dragRows(screen, copies, 'Before the goal.', 'the model keeps')).toEqual({
+        copied: 'Before the goal.\nthe model keeps failing the same test',
+        highlighted: ['Before the goal.', 'the model keeps failing the same test'],
+      });
+      expect(await dragRows(screen, copies, 'Goal blocked', 'the model keeps')).toEqual(NOTHING);
+    });
+  });
+
+  it('copy the instruction and the summary of a compaction without its title line, and select nothing from a drag that starts on it', async () => {
+    const block = compaction();
+    block.markDone(14214, 23083, 'Kept the plan.\nDropped the old logs.');
+    await withMessages([new Text('Before the compaction.', 0, 0), block], async (screen) => {
+      for (const start of ['Compaction complete', '(14214 → 23083 tokens)', '(Ctrl-O to show']) {
+        expect(await dragRows(screen, copies, start, 'keep the recent files'), start).toEqual(NOTHING);
+      }
+      block.setExpanded(true);
+      screen.state.ui.requestRender();
+      await settle(screen);
+      expect(await dragRows(screen, copies, 'Before the compaction.', 'Dropped the old logs.')).toEqual({
+        copied: 'Before the compaction.\n\nkeep the recent files\nKept the plan.\nDropped the old logs.',
+        highlighted: ['Before the compaction.', 'keep the recent files', 'Kept the plan.', 'Dropped the old logs.'],
+      });
+      expect(await dragRows(screen, copies, '(Ctrl-O to hide', 'Dropped the old logs.')).toEqual(NOTHING);
+    }, { width: 100 });
+    block.dispose();
+  });
+
+  it('copy the numbers of a /usage card without its bars or the label on its border, and select nothing from a drag that starts on them', async () => {
+    const [usage] = await reportCardsFromTheRegularScreen();
+    await withMessages([usage!], async (screen) => {
+      const across = await dragRows(screen, copies, 'Session usage', 'Balance');
+      expect(across.copied).toBe(USAGE_COPY);
+      expect(across.highlighted.join('\n')).not.toMatch(/[█░]/);
+      for (const start of ['Usage', '█', '░']) {
+        expect(await dragRows(screen, copies, start, 'Balance'), start).toEqual(NOTHING);
+      }
+    }, { width: 100, height: 60 });
   });
 
   it('cut a long row with one ellipsis colored like the text it cuts, and copy the whole row', async () => {
@@ -465,12 +527,14 @@ describe('goal, report card, compaction and chrome messages as elements', () => 
 
   it('update a compaction in place, keeping its elements and a selection over them', async () => {
     const block = compaction();
-    await withMessages([block], async (screen) => {
+    await withMessages([new Text('Before the compaction.', 0, 0), block], async (screen) => {
       const before = descendants(block);
       const rows = screen.vt.getViewport();
-      const top = rows.findIndex((row) => row.includes('Compacting'));
-      screen.vt.sendInput(`\u001B[<0;${String(rows[top]!.indexOf('Compacting') + 1)};${String(top + 1)}M`);
-      screen.vt.sendInput(`\u001B[<32;${String(rows[top + 1]!.indexOf('files') + 6)};${String(top + 2)}M`);
+      const top = rows.findIndex((row) => row.includes('Before the compaction.'));
+      const instruction = rows.findIndex((row) => row.includes('keep the recent files'));
+      const end = `${String(rows[instruction]!.indexOf('files') + 6)};${String(instruction + 1)}`;
+      screen.vt.sendInput(`\u001B[<0;${String(rows[top]!.indexOf('Before') + 1)};${String(top + 1)}M`);
+      screen.vt.sendInput(`\u001B[<32;${end}M`);
       await settle(screen);
 
       vi.advanceTimersByTime(BLINK_MS);
@@ -485,9 +549,9 @@ describe('goal, report card, compaction and chrome messages as elements', () => 
       ]);
       expect(before.every((element) => descendants(block).includes(element))).toBe(true);
 
-      screen.vt.sendInput(`\u001B[<0;${String(rows[top + 1]!.indexOf('files') + 6)};${String(top + 2)}m`);
+      screen.vt.sendInput(`\u001B[<0;${end}m`);
       for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
-      expect(copies.at(-1)).toBe('Compaction complete (5000 → 1000 tokens)\nkeep the recent files');
+      expect(copies.at(-1)).toBe('Before the compaction.\n\nkeep the recent files');
     }, { width: 100 });
     block.dispose();
   });

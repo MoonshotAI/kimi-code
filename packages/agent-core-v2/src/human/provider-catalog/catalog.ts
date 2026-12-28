@@ -51,6 +51,7 @@ export interface CatalogModelDefinition {
 }
 
 export interface CatalogProviderInfo {
+  readonly displayName?: string;
   readonly type?: string;
   readonly apiKey?: string;
   readonly apiKeyEnv?: string;

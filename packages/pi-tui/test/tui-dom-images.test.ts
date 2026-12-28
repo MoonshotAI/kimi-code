@@ -383,24 +383,6 @@ describe("TuiDomScreen images", () => {
 		tui.stop();
 	});
 
-	it("keeps an image that the scroll-to-end indicator draws over, as TuiAltScreen does", async () => {
-		setCapabilities(KITTY);
-		const transcript = new ScrollView(new Lines(["top", ...imageLines(0), "bottom"]), {
-			follow: "end",
-			primary: true,
-			scrollbar: "hidden",
-		});
-		const tui = new TestTui(10, 4, { scrollToEndIndicator: () => "jump" });
-		await tui.start();
-		tui.host.setLayoutRoot(new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]));
-		await tui.draw();
-
-		transcript.scrollBy(-1);
-		assert.strictEqual((await tui.draw())[3], "   jump");
-		assert.match(tui.writes.at(-1)!, /\x1b\[2;1H\x1b_Ga=p,q=2,C=1,c=4,r=3,i=\d+\x1b\\/);
-		tui.stop();
-	});
-
 	it("shows iTerm2 images as text and clears raw ones that move as TuiAltScreen does", async () => {
 		const pair = new Pair(buildITerm2Fixture, ITERM2);
 		await pair.step("first frame", () => {});

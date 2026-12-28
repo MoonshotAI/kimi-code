@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Component, Terminal } from '@moonshot-ai/pi-tui';
 import { Text, TuiAltScreen, TuiMainScreen } from '@moonshot-ai/pi-tui';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 
 import {
   beginScreenTakeover,
@@ -40,6 +41,11 @@ function line(text: string): Component {
   return new Text(text, 0, 0);
 }
 
+async function shown(vt: VirtualTerminal): Promise<string[]> {
+  await vt.waitForRender();
+  return vt.getViewport().map((row) => row.trimEnd());
+}
+
 describe('screen-takeover', () => {
   it('swaps and restores root children in regular mode and tracks active state', () => {
     const ui = new TuiMainScreen(stubTerminal());
@@ -60,41 +66,51 @@ describe('screen-takeover', () => {
     expect(ui.children).toEqual([transcript, editor]);
   });
 
-  it('swaps and restores the layout root in fullscreen mode and tracks active state', () => {
-    const ui = new TuiAltScreen(stubTerminal());
+  it('shows the viewer over the whole screen in fullscreen mode, and the layout root again once it ends', async () => {
+    const vt = new VirtualTerminal(20, 3);
+    const ui = new TuiAltScreen(vt);
     const mainRoot = line('main-layout');
     ui.setLayoutRoot(mainRoot);
-    expect(ui.children).toHaveLength(0);
-    expect(hasActiveScreenTakeover(ui)).toBe(false);
+    ui.start();
+    try {
+      expect(await shown(vt)).toEqual(['main-layout', '', '']);
+      expect(hasActiveScreenTakeover(ui)).toBe(false);
 
-    const viewer = line('viewer');
-    const takeover = beginScreenTakeover(ui, viewer);
-    expect(hasActiveScreenTakeover(ui)).toBe(true);
-    expect(ui.getLayoutRoot()).toBe(viewer);
+      const takeover = beginScreenTakeover(ui, line('viewer'));
+      expect(hasActiveScreenTakeover(ui)).toBe(true);
+      expect(await shown(vt)).toEqual(['viewer', '', '']);
 
-    endScreenTakeover(ui, takeover);
-    expect(hasActiveScreenTakeover(ui)).toBe(false);
-    expect(ui.getLayoutRoot()).toBe(mainRoot);
+      endScreenTakeover(ui, takeover);
+      expect(hasActiveScreenTakeover(ui)).toBe(false);
+      expect(ui.getLayoutRoot()).toBe(mainRoot);
+      expect(await shown(vt)).toEqual(['main-layout', '', '']);
+    } finally {
+      ui.stop();
+    }
   });
 
-  it('nests takeovers (viewer opened from a viewer) until all are ended', () => {
-    const ui = new TuiAltScreen(stubTerminal());
+  it('nests takeovers (viewer opened from a viewer) until all are ended', async () => {
+    const vt = new VirtualTerminal(20, 3);
+    const ui = new TuiAltScreen(vt);
     const mainRoot = line('main-layout');
     ui.setLayoutRoot(mainRoot);
+    ui.start();
+    try {
+      const first = beginScreenTakeover(ui, line('browser'));
+      const second = beginScreenTakeover(ui, line('detail'));
+      expect(hasActiveScreenTakeover(ui)).toBe(true);
+      expect(await shown(vt)).toEqual(['detail', '', '']);
 
-    const browser = line('browser');
-    const first = beginScreenTakeover(ui, browser);
-    const detail = line('detail');
-    const second = beginScreenTakeover(ui, detail);
-    expect(hasActiveScreenTakeover(ui)).toBe(true);
-    expect(ui.getLayoutRoot()).toBe(detail);
-
-    endScreenTakeover(ui, second);
-    expect(hasActiveScreenTakeover(ui)).toBe(true);
-    expect(ui.getLayoutRoot()).toBe(browser);
-    endScreenTakeover(ui, first);
-    expect(hasActiveScreenTakeover(ui)).toBe(false);
-    expect(ui.getLayoutRoot()).toBe(mainRoot);
+      endScreenTakeover(ui, second);
+      expect(hasActiveScreenTakeover(ui)).toBe(true);
+      expect(await shown(vt)).toEqual(['browser', '', '']);
+      endScreenTakeover(ui, first);
+      expect(hasActiveScreenTakeover(ui)).toBe(false);
+      expect(ui.getLayoutRoot()).toBe(mainRoot);
+      expect(await shown(vt)).toEqual(['main-layout', '', '']);
+    } finally {
+      ui.stop();
+    }
   });
 
   it('ignores duplicate or unregistered endScreenTakeover calls idempotently', () => {

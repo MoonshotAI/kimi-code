@@ -18,6 +18,7 @@ interface TuiInternals {
   syncRuntimeState(session: unknown): Promise<void>;
   createNewSession(): Promise<void>;
   handleUserInput(text: string): void;
+  applyLanguage: KimiTUI['applyLanguage'];
   toggleToolOutputExpansion(): void;
   persistInputHistory(text: string): Promise<void>;
 }

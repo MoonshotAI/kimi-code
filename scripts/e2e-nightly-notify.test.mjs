@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 
 import { parse } from 'yaml';
 
-import { ARTIFACT_JOB, COVERAGE_JOB, daytimeFailureCard, failureCard, githubClient, jobReport, notify, notifyDaytime, readResults, send, signature, triageUser, UNIT_JOBS, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
+import { ARTIFACT_JOB, briefDaytimeFailureCard, briefFailureCard, COVERAGE_JOB, daytimeFailureCard, failureCard, githubClient, jobReport, notify, notifyDaytime, readResults, send, signature, triageRequest, triageUser, UNIT_JOBS, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
 import { isNightlyRun, recentRuns, SELF_TESTS_LEFT_OUT } from './main-history.mjs';
 import { unknownNight } from './nightly-history.mjs';
 
@@ -282,6 +282,7 @@ await test('posts only when something failed, reading the jobs of the run\'s lat
   assert.equal(await notify({ runId: '42', resultsDir: missing, triage: 'triage-bot', github: red, post }), 'posted');
   assert.equal(posted.length, 1);
   assert.equal(posted[0].header.title.content, '每晚测试没通过 · 2026-11-27');
+  assertBriefCard(posted[0]);
   assert.match(posted[0].elements.at(-1).text.content, /^@triage-bot /);
 });
 
@@ -302,33 +303,35 @@ await test('still posts a card, then fails, when it cannot read the run from Git
 
 await test('marks a test card about an earlier run so nobody takes it for tonight\'s failure', async () => {
   const posted = [];
+  const summaries = [];
+  const written = [];
   const red = { ...noHistory, run: async () => ({ ...run, event: 'push' }), jobs: async () => [job('Desktop (optional, 2/2)', 'failure'), notifyJob] };
   const missing = join(tmpdir(), 'e2e-nightly-notify-missing-folder');
-  await notify({ runId: '42', resultsDir: missing, triage: 'triage-bot', rehearsal: true, github: red, post: async card => posted.push(card) });
+  await notify({ runId: '42', resultsDir: missing, triage: 'triage-bot', rehearsal: true, github: red, post: async card => posted.push(card), appendSummary: text => summaries.push(text), write: report => written.push(report) });
   assert.equal(posted[0].header.title.content, '【测试】每晚测试没通过 · 2026-11-27');
-  const [where, scorecardLine] = texts(posted[0])[0].split('\n');
-  assert.equal(where, 'main@d5263af02 · 合并后运行');
-  assert.equal(scorecardLine, '记分卡：近 1 晚全绿 0 晚（目标 80%）；已连红 1 晚；近 1 晚时红时绿的用例 0 条');
+  assertBriefCard(posted[0]);
+  assert.deepEqual(texts(posted[0])[0].split('\n'), ['main@d5263af02 · 合并后运行', '没通过作业 1 个，失败用例/错误 0 条']);
+  assert.doesNotMatch(JSON.stringify(posted[0]), /记分卡|Desktop \(optional/);
   assert.match(posted[0].elements.at(-1).text.content, /^@triage-bot 看到这条消息后/);
+  assert.equal(written[0].scorecard.headline, '记分卡：近 1 晚全绿 0 晚（目标 80%）；已连红 1 晚；近 1 晚时红时绿的用例 0 条');
+  assert.ok(summaries[0].includes(written[0].scorecard.headline));
+  assert.ok(summaries[0].includes('Desktop (optional, 2/2)'));
   assert.equal(unknownOutcomeCard({ runUrl: run.html_url, reason: 'x', rehearsal: true }).header.title.content, '【测试】每晚测试：没能读到结果');
   assert.equal(failureCard({ run, jobs: [job('Build (optional)', 'failure')], results: [] }).header.title.content, '每晚测试没通过 · 2026-11-27');
 });
 
-await test('still lists the failed jobs, and says the cases are missing, when downloading the results failed', async () => {
+await test('writes the failed jobs and missing results note to the run summary and posts a brief card when downloading the results failed', async () => {
   const posted = [];
+  const summaries = [];
   const red = { ...noHistory, run: async () => run, jobs: async () => [job('Web (optional, 1/2)', 'failure', [['Run the scenarios', 'failure']]), notifyJob] };
   const missing = join(tmpdir(), 'e2e-nightly-notify-missing-folder');
-  assert.equal(await notify({ runId: '42', resultsDir: missing, resultsDownloadFailed: true, github: red, post: async card => posted.push(card) }), 'posted');
-  assert.deepEqual(texts(posted[0]).slice(1, 9), [
-    'hr',
-    '**【E2E】**',
-    '**没通过的作业（1 个）**',
-    '· Web (optional, 1/2)：失败，在「Run the scenarios」这一步',
-    '**上次通过以来的提交**',
-    'Web (optional, 1/2)：最近 14 次每晚运行和 10 次全绿的合并后运行里都没有通过的记录，列不出候选提交',
-    'hr',
-    '结果文件没读全，有些用例没有列出\n· 下载 e2e-results-* artifact 失败',
-  ]);
+  assert.equal(await notify({ runId: '42', resultsDir: missing, resultsDownloadFailed: true, github: red, post: async card => posted.push(card), appendSummary: async text => summaries.push(text) }), 'posted');
+  assertBriefCard(posted[0]);
+  assert.match(texts(posted[0])[0], /没通过作业 1 个/);
+  assert.match(texts(posted[0])[0], /部分结果文件未读全/);
+  assert.doesNotMatch(JSON.stringify(posted[0]), /Web \(optional, 1\/2\)/);
+  assert.match(summaries[0], /· Web \(optional, 1\/2\)：失败，在「Run the scenarios」这一步/);
+  assert.match(summaries[0], /结果文件没读全，有些用例没有列出\n· 下载 e2e-results-\* artifact 失败/);
 });
 
 function rerunResults(platform, failures, policy = { repeats: 5, most: 3 }) {
@@ -401,6 +404,21 @@ function listed(...indexes) {
 function sectionsOf(card) {
   const all = texts(card);
   return all.flatMap((text, index) => (text === '**上次通过以来的提交**' ? [all.slice(index, all.indexOf('hr', index))] : []));
+}
+
+function summarySections(markdown) {
+  const all = markdown.trim().split('\n\n').slice(1);
+  return all.flatMap((text, index) => (text === '**上次通过以来的提交**' ? [all.slice(index, all.indexOf('---', index))] : []));
+}
+
+function assertBriefCard(card) {
+  const json = JSON.stringify(card);
+  assert.ok(json.length < 1500, `brief card should stay under 1500 chars, got ${json.length}`);
+  assert.deepEqual(card.elements.filter(element => element.tag === 'action'), [
+    { tag: 'action', actions: [{ tag: 'button', type: 'primary', text: { tag: 'plain_text', content: '查看运行详情' }, url: run.html_url }] },
+  ]);
+  assert.ok(!json.includes('没通过的作业（'));
+  assert.ok(!json.includes('上次通过以来'));
 }
 
 await test('lists the commits since the failed job last passed, with their pull request numbers, and links to the whole range', () => {
@@ -628,7 +646,8 @@ await test('finds, for each failed job, the newest earlier run on main it passed
     },
   });
   const posted = [];
-  assert.equal(await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card) }), 'posted');
+  const summaries = [];
+  assert.equal(await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card), appendSummary: text => summaries.push(text) }), 'posted');
   const window = { workflow: 427, currentRunId: 42, createdBefore: '2026-11-26T20:07:29Z' };
   assert.deepEqual(asked, [
     ['runs', { ...window, event: 'push', status: 'success', most: 10 }],
@@ -640,7 +659,8 @@ await test('finds, for each failed job, the newest earlier run on main it passed
     ['commits', nights[0].sha, run.head_sha],
     ['commits', nights[1].sha, run.head_sha],
   ]);
-  assert.deepEqual(sectionsOf(posted[0]), [
+  assertBriefCard(posted[0]);
+  assert.deepEqual(summarySections(summaries[0]), [
     ['**上次通过以来的提交**', since('TUI (optional)', push, 1), listed(45).join('\n'), since('Windows web (optional, 1/4)、macOS tui (optional)', nights[1], 1), listed(39).join('\n')],
     ['**上次通过以来的提交**', since(UNIT, nights[0], 1), listed(41).join('\n')],
   ]);
@@ -681,8 +701,10 @@ await test('starts from a push without self-tests only for a job whose scenarios
     },
   });
   const posted = [];
-  await notify({ runId: '42', resultsDir: dir, github, post: async card => posted.push(card) });
-  assert.deepEqual(sectionsOf(posted[0]), [
+  const summaries = [];
+  await notify({ runId: '42', resultsDir: dir, github, post: async card => posted.push(card), appendSummary: text => summaries.push(text) });
+  assertBriefCard(posted[0]);
+  assert.deepEqual(summarySections(summaries[0]), [
     ['**上次通过以来的提交**', since('Desktop (optional, 1/5)', scenarioPush, 1), listed(46).join('\n'), since('Desktop (optional, 2/5)、TUI (optional)、ACP (optional)', fullPush, 1), listed(45).join('\n')],
   ]);
 });
@@ -716,13 +738,16 @@ await test('looks through every listed run before saying a job has not passed in
     jobsOf: { 42: [job('TUI fullscreen (optional)', 'failure'), notifyJob], 41: [job('TUI fullscreen (optional)', 'failure')], 39: [job('TUI fullscreen (optional)', 'cancelled')] },
   });
   const posted = [];
-  await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card) });
+  const summaries = [];
+  await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card), appendSummary: text => summaries.push(text) });
   assert.deepEqual(asked.slice(2), [['jobs', 41, 1], ['jobs', 39, 1]]);
-  assert.deepEqual(sectionsOf(posted[0]), [['**上次通过以来的提交**', 'TUI fullscreen (optional)：最近 14 次每晚运行和 10 次全绿的合并后运行里都没有通过的记录，列不出候选提交']]);
+  assertBriefCard(posted[0]);
+  assert.deepEqual(summarySections(summaries[0]), [['**上次通过以来的提交**', 'TUI fullscreen (optional)：最近 14 次每晚运行和 10 次全绿的合并后运行里都没有通过的记录，列不出候选提交']]);
 });
 
-await test('still posts the failures of both parts when the candidate commits cannot be read, and says why in each', async () => {
+await test('still writes the failures and candidate errors of both parts to the run summary and posts a brief card when candidate commits cannot be read', async () => {
   const posted = [];
+  const summaries = [];
   const github = {
     run: async () => run,
     jobs: async () => [job('ACP (optional)', 'failure'), job(UNIT, 'failure', [], ['windows-latest']), notifyJob],
@@ -730,10 +755,11 @@ await test('still posts the failures of both parts when the candidate commits ca
       throw new Error('GET repos/example/repo/actions/workflows/427/runs failed with HTTP 502: Bad Gateway');
     },
   };
-  assert.equal(await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card) }), 'posted');
+  assert.equal(await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card), appendSummary: text => summaries.push(text) }), 'posted');
   assert.equal(posted[0].header.title.content, '每晚测试没通过 · 2026-11-27');
+  assertBriefCard(posted[0]);
   const unreadable = ['**上次通过以来的提交**', '没能读到候选提交：GET repos/example/repo/actions/workflows/427/runs failed with HTTP 502: Bad Gateway'];
-  assert.deepEqual(sectionsOf(posted[0]), [unreadable, unreadable]);
+  assert.deepEqual(summarySections(summaries[0]), [unreadable, unreadable]);
 });
 
 await test('reads the recent runs and the commits since a base through the same GitHub client', async () => {
@@ -780,8 +806,10 @@ await test('keeps apart the jobs that last passed in different runs of the same 
     },
   });
   const posted = [];
-  await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card) });
-  assert.deepEqual(sectionsOf(posted[0]), [
+  const summaries = [];
+  await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-notify-missing-folder'), github, post: async card => posted.push(card), appendSummary: text => summaries.push(text) });
+  assertBriefCard(posted[0]);
+  assert.deepEqual(summarySections(summaries[0]), [
     ['**上次通过以来的提交**', since('TUI (optional)', nights[0], 1), listed(41).join('\n'), since('ACP (optional)', nights[1], 1), '上面已列出的 1 个不再重复'],
   ]);
 });
@@ -885,12 +913,14 @@ await test('writes tonight\'s record and scorecard before deciding whether to po
     writeFileSync(join(resultsDir, 'e2e-results-web-1', 'e2e-results.json'), JSON.stringify(trackedResults('linux', [caseEntry('fresh', 'failed')])));
     const written = [];
     const posted = [];
+    const summaries = [];
     const red = { ...noHistory, run: async () => run, jobs: async () => [job('Web (optional, 1/4)', 'failure'), notifyJob] };
     const outcome = await notify({
       runId: '42',
       resultsDir,
       github: red,
       post: async card => posted.push(card),
+      appendSummary: text => summaries.push(text),
       loadHistory: async () => {
         throw new Error('gh: HTTP 403');
       },
@@ -900,12 +930,16 @@ await test('writes tonight\'s record and scorecard before deciding whether to po
     assert.equal(written.length, 1);
     assert.deepEqual(written[0].record.jobs, [{ name: 'Web (optional, 1/4)', conclusion: 'failure' }]);
     assert.deepEqual(written[0].scorecard.problems, ['没能读到前几晚的记录：gh: HTTP 403']);
-    assert.equal(texts(posted[0])[0].split('\n')[1], written[0].scorecard.headline);
+    assert.match(written[0].scorecard.headline, /^记分卡：/);
+    assertBriefCard(posted[0]);
+    assert.ok(!JSON.stringify(posted[0]).includes('fresh'));
+    assert.ok(summaries[0].includes('fresh'));
 
     const quiet = [];
-    const passing = await notify({ runId: '42', resultsDir: join(resultsDir, 'missing'), github: { ...noHistory, run: async () => run, jobs: async () => greenJobs }, post: async card => quiet.push(card), write: report => written.push(report) });
+    const passing = await notify({ runId: '42', resultsDir: join(resultsDir, 'missing'), github: { ...noHistory, run: async () => run, jobs: async () => greenJobs }, post: async card => quiet.push(card), appendSummary: text => summaries.push(text), write: report => written.push(report) });
     assert.equal(passing, 'passed');
     assert.deepEqual(quiet, []);
+    assert.equal(summaries.length, 1);
     assert.equal(written.length, 2);
     assert.equal(written[1].scorecard.metrics.find(item => item.name === 'nightly.green').value, 1);
   } finally {
@@ -1002,22 +1036,34 @@ await test('notifyDaytime posts to Feishu only when a Linux job or case failed a
   ];
   let jobSet = writeJobSet({});
   const posted = [];
+  const summaries = [];
+  const post = async card => posted.push(card);
+  const appendSummary = text => summaries.push(text);
   const github = { run: async () => run, jobs: async () => jobSet };
-  assert.equal(await notifyDaytime({ runId: '42', resultsDir: dir, github, post: async card => posted.push(card) }), 'passed');
+  assert.equal(await notifyDaytime({ runId: '42', resultsDir: dir, github, post, appendSummary }), 'passed');
   assert.equal(posted.length, 0);
+  assert.equal(summaries.length, 0);
 
   writeFileSync(join(reportDir, 'e2e-results.json'), JSON.stringify({ ...results('linux', null, [failure('tui', 'replies once')]), shard: null }));
-  assert.equal(await notifyDaytime({ runId: '42', resultsDir: dir, github, post: async card => posted.push(card) }), 'posted');
-  assert.match(JSON.stringify(posted[0]), /replies once/);
+  assert.equal(await notifyDaytime({ runId: '42', resultsDir: dir, github, post, appendSummary }), 'posted');
+  assertBriefCard(posted[0]);
+  assert.match(JSON.stringify(posted[0]), /main@d5263af02 · 白天定时 E2E/);
+  assert.doesNotMatch(JSON.stringify(posted[0]), /replies once/);
+  assert.match(summaries[0], /## 白天定时 E2E 失败详情/);
+  assert.match(summaries[0], /replies once/);
 
   jobSet = writeJobSet({ tui: 'failure' });
-  assert.equal(await notifyDaytime({ runId: '42', resultsDir: dir, github, post: async card => posted.push(card) }), 'posted');
+  assert.equal(await notifyDaytime({ runId: '42', resultsDir: dir, github, post, appendSummary }), 'posted');
   assert.equal(posted.length, 2);
+  assert.equal(summaries.length, 2);
 
   const emptyDir = join(dir, 'empty');
   jobSet = writeJobSet({ build: 'failure', tui: 'skipped' });
-  assert.equal(await notifyDaytime({ runId: '42', resultsDir: emptyDir, resultsDownloadFailed: true, github, post: async card => posted.push(card) }), 'posted');
-  assert.match(JSON.stringify(posted.at(-1)), /Build \(optional\)/);
+  assert.equal(await notifyDaytime({ runId: '42', resultsDir: emptyDir, resultsDownloadFailed: true, github, post, appendSummary }), 'posted');
+  assertBriefCard(posted.at(-1));
+  assert.doesNotMatch(JSON.stringify(posted.at(-1)), /Build \(optional\)/);
+  assert.match(summaries.at(-1), /Build \(optional\)/);
+  assert.match(summaries.at(-1), /部分结果文件没读到/);
 });
 
 await test('nightly failure candidates read the 04:07 nightly runs only and never use a daytime run as the last passing night', async () => {
@@ -1043,11 +1089,13 @@ await test('nightly failure candidates read the 04:07 nightly runs only and neve
     commitsBetween: async (base, head) => ({ status: 'ahead', total: 2, commits: [{ sha: head, subject: 'fix: change (#99)', author: { login: 'octocat' } }] }),
   };
   const posted = [];
-  await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-missing-daytime-check'), github, post: async card => posted.push(card) });
+  const summaries = [];
+  await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-missing-daytime-check'), github, post: async card => posted.push(card), appendSummary: text => summaries.push(text) });
   assert.ok(!jobsCalled.includes('99'), 'daytime run must not be inspected as a nightly candidate');
   assert.ok(jobsCalled.includes('41') && jobsCalled.includes('39'));
-  assert.match(JSON.stringify(posted[0]), new RegExp(`runs/39`));
-  assert.ok(!JSON.stringify(posted[0]).includes('runs/99'));
+  assertBriefCard(posted[0]);
+  assert.match(summaries[0], /runs\/39/);
+  assert.ok(!summaries[0].includes('runs/99'));
 });
 
 await test('the CLI --daytime mode prints or sends only the daytime card and never writes nightly record or scorecard files', t => {
@@ -1064,16 +1112,21 @@ await test('the CLI --daytime mode prints or sends only the daytime card and nev
   ].join('\n'));
   const recordOut = join(dir, 'nightly-record.json');
   const scorecardOut = join(dir, 'nightly-scorecard.json');
+  const summaryOut = join(dir, 'step-summary.md');
   const script = new URL('./e2e-nightly-notify.mjs', import.meta.url).pathname;
   const runCli = jobsList => spawnSync(process.execPath, ['--import', stub, script, '--daytime', '--dry-run', '--results-dir', join(dir, 'results'), '--run-id', '42', '--record-out', recordOut, '--scorecard-out', scorecardOut], {
-    env: { PATH: process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GH_TOKEN: 'test-token', RUN_JSON: JSON.stringify({ ...run, run_attempt: 1 }), JOBS_JSON: JSON.stringify(jobsList) },
+    env: { PATH: process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GH_TOKEN: 'test-token', GITHUB_STEP_SUMMARY: summaryOut, RUN_JSON: JSON.stringify({ ...run, run_attempt: 1 }), JOBS_JSON: JSON.stringify(jobsList) },
     encoding: 'utf8',
   });
 
   const red = runCli([job('Build (optional)', 'success'), job('Web (optional, 1/2)', 'failure'), job('Windows web (optional, 1/4)', 'skipped'), notifyJob]);
   assert.equal(red.status, 0, red.stderr);
   assert.match(red.stdout, /白天定时 E2E 没通过/);
-  assert.match(red.stdout, /Web \(optional, 1\/2\)/);
+  assert.match(red.stdout, /查看运行详情/);
+  assert.doesNotMatch(red.stdout, /Web \(optional, 1\/2\)/);
+  const summaryText = readFileSync(summaryOut, 'utf8');
+  assert.match(summaryText, /## 白天定时 E2E 失败详情/);
+  assert.match(summaryText, /Web \(optional, 1\/2\)/);
   assert.equal(existsSync(recordOut), false);
   assert.equal(existsSync(scorecardOut), false);
 
@@ -1081,6 +1134,7 @@ await test('the CLI --daytime mode prints or sends only the daytime card and nev
   assert.equal(green.status, 0, green.stderr);
   assert.match(green.stdout, /nothing was sent to Feishu/);
   assert.doesNotMatch(green.stdout, /白天定时 E2E 没通过/);
+  assert.equal(readFileSync(summaryOut, 'utf8'), summaryText);
 
   const refused = spawnSync(process.execPath, [script, '--daytime', '--results-dir', join(dir, 'results'), '--run-id', '42'], {
     env: { PATH: process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GH_TOKEN: 'test-token', FEISHU_E2E_SECRET: 's' },
@@ -1088,4 +1142,119 @@ await test('the CLI --daytime mode prints or sends only the daytime card and nev
   });
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /FEISHU_E2E_WEBHOOK/);
+});
+
+await test('briefFailureCard stays tiny under heavy failures with one run link button and optional triage, and skips green runs', () => {
+  const jobs = [
+    ...Array.from({ length: 5 }, (_, index) => job(`Web (optional, ${index + 1}/5)`, 'failure', [['Run the scenarios', 'failure']])),
+    job(UNIT, 'failure', [['Run tests', 'failure']], ['windows-latest']),
+    job('Windows desktop (optional, 1/2)', 'timed_out', [], ['windows-latest']),
+    notifyJob,
+  ];
+  const many = Array.from({ length: 150 }, (_, index) => failure('Web', `unique failing case title ${index}`, 'failed', 'long stack trace '.repeat(40)));
+  const rs = [results('linux', { current: 1, total: 5 }, many, ['suite level error']), results('win32', null, [], ['windows error'])];
+  for (const rehearsal of [false, true]) {
+    const card = briefFailureCard({ run, jobs, results: rs, triage: 'triage-bot', rehearsal });
+    const json = JSON.stringify(card);
+    assert.ok(json.length < 1500, `expected < 1500 chars, got ${json.length}`);
+    assertBriefCard(card);
+    assert.equal(card.elements.length, 3);
+    assert.equal(card.elements[0].text.tag, 'plain_text');
+    assert.deepEqual(card.header, failureCard({ run, jobs, results: rs, rehearsal }).header);
+    assert.equal(card.header.template, 'red');
+    assert.equal(card.header.title.content, `${rehearsal ? '【测试】' : ''}每晚测试没通过 · 2026-11-27`);
+    assert.deepEqual(texts(card).slice(0, 2), [
+      'main@d5263af02 · 定时运行\n没通过作业 7 个，失败用例/错误 152 条',
+      run.html_url,
+    ]);
+    assert.deepEqual(card.elements.at(-1), triageRequest('triage-bot', run.html_url));
+    assert.ok(!json.includes('unique failing case title'));
+    assert.ok(!json.includes('Web (optional'));
+    assert.ok(!json.includes('Windows desktop'));
+    assert.ok(!json.includes('long stack trace'));
+  }
+  const noTriage = briefFailureCard({ run, jobs, results: rs });
+  assert.equal(noTriage.elements.length, 2);
+  assert.equal(noTriage.elements.at(-1).tag, 'action');
+  assert.equal(JSON.stringify(noTriage).split(run.html_url).length - 1, 1);
+
+  const onlyUnreadable = briefFailureCard({ run, jobs: greenJobs, results: [{ unreadable: 'broken.json: bad json' }] });
+  assert.match(texts(onlyUnreadable)[0], /部分结果文件未读全/);
+  assert.equal(briefFailureCard({ run, jobs: greenJobs, results: [results('linux', null, [])] }), undefined);
+});
+
+await test('briefDaytimeFailureCard counts only failed daytime jobs and Linux cases and errors, and skips green or non-Linux-only failures', () => {
+  const jobs = [
+    job('Build (optional)', 'failure', [['Build', 'failure']]),
+    job('TUI (optional)', 'timed_out'),
+    job('Web (optional, 1/2)', 'cancelled'),
+    job('Windows tui (optional)', 'failure', [], ['windows-latest']),
+    job('macOS desktop (optional, 1/3)', 'failure', [], ['macos-15']),
+    job('Linux unit tests on the latest LTS Node / shard 1/6', 'failure'),
+    job('Performance (optional)', 'failure'),
+    job('Engine random sequences', 'failure'),
+    notifyJob,
+  ];
+  const rs = [
+    results('linux', null, [failure('tui', 'linux case one'), failure('tui', 'linux case two')], ['linux suite error']),
+    results('win32', null, [failure('tui', 'windows only case')]),
+    results('darwin', null, [failure('desktop', 'mac only case')]),
+  ];
+  const card = briefDaytimeFailureCard({ run, jobs, results: rs, resultsDownloadFailed: true });
+  assertBriefCard(card);
+  assert.equal(card.elements.length, 2);
+  assert.equal(card.header.title.content, '白天定时 E2E 没通过 · 2026-11-27');
+  assert.deepEqual(texts(card), [
+    'main@d5263af02 · 白天定时 E2E\n没通过作业 3 个，失败用例/错误 3 条\n部分结果文件未读全',
+    run.html_url,
+  ]);
+  const json = JSON.stringify(card);
+  for (const noise of ['Windows', 'macOS', 'unit', 'Performance', 'Engine random', 'linux case one', 'linux suite error']) {
+    assert.ok(!json.includes(noise), `unexpected ${noise} in brief daytime card`);
+  }
+  assert.equal(briefDaytimeFailureCard({
+    run,
+    jobs: [job('Windows tui (optional)', 'failure'), job('macOS desktop (optional, 1/3)', 'failure'), job('TUI (optional)', 'success'), notifyJob],
+    results: [results('win32', null, [failure('tui', 'windows only case')]), results('darwin', null, [failure('tui', 'mac only case')])],
+  }), undefined);
+  assert.equal(briefDaytimeFailureCard({ run, jobs: [job('Build (optional)', 'success'), job('TUI (optional)', 'success')], results: [results('linux', null, [])] }), undefined);
+});
+
+await test('notify awaits the full Markdown summary before posting a brief run-link card', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-brief-notify-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'e2e-results-web-1'));
+  writeFileSync(join(dir, 'e2e-results-web-1', 'e2e-results.json'), JSON.stringify(trackedResults('linux', [caseEntry('nightly case that broke', 'failed')])));
+  mkdirSync(join(dir, 'e2e-results-bad'));
+  writeFileSync(join(dir, 'e2e-results-bad', 'e2e-results.json'), '{broken json');
+  const base = baseRun(41, 'schedule', '2026-11-25T20:07:00Z');
+  const events = [];
+  const summaries = [];
+  const posted = [];
+  const github = history({
+    asked: [],
+    runs: { push: [], schedule: [base] },
+    jobsOf: {
+      42: [job('Web (optional, 1/4)', 'failure', [['Run scenarios', 'failure']]), notifyJob],
+      41: [job('Web (optional, 1/4)', 'success')],
+    },
+  });
+  assert.equal(await notify({
+    runId: '42', resultsDir: dir, triage: 'triage-bot', github,
+    post: async card => { events.push('post'); posted.push(card); },
+    appendSummary: async text => { events.push('summary'); summaries.push(text); },
+  }), 'posted');
+  assert.deepEqual(events, ['summary', 'post']);
+  assertBriefCard(posted[0]);
+  assert.deepEqual(posted[0].elements.at(-1), triageRequest('triage-bot', run.html_url));
+  const markdown = summaries[0];
+  assert.match(markdown, /^## 每晚测试失败详情$/m);
+  assert.ok(markdown.includes('nightly case that broke'));
+  assert.ok(markdown.includes('· Web (optional, 1/4)：失败，在「Run scenarios」这一步'));
+  assert.ok(markdown.includes('#5641 fix: change number 41'));
+  assert.ok(markdown.includes('结果文件没读全'));
+  assert.ok(markdown.includes(`[查看这次运行](${run.html_url})`));
+  assert.ok(markdown.includes('各作业的报告和失败附件在运行页的 Artifacts 里'));
+  assert.ok(!markdown.includes('看到这条消息后'));
+  assert.ok(!markdown.includes('@triage-bot'));
 });

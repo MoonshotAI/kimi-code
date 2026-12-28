@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createUserMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
-import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import {
@@ -9,7 +9,6 @@ import {
   coreTurnStart,
   onCoreLoopEvent,
   onCoreTurnLifecycle,
-  turnOutcomeReason,
   type CoreTurnStart,
 } from '#/agent/loop/coreLoopEvent';
 import {
@@ -63,21 +62,6 @@ describe('CoreLoopEvent', () => {
     } finally {
       bus.dispose();
     }
-  });
-});
-
-describe('turnOutcomeReason', () => {
-  it.each<[TurnOutcome, ReturnType<typeof turnOutcomeReason>]>([
-    [{ type: 'done' }, 'completed'],
-    [{ type: 'done', cause: { by: 'afterStep', reason: 'stop_turn' } }, 'completed'],
-    [{ type: 'aborted' }, 'cancelled'],
-    [{ type: 'aborted', reason: new Error('stop') }, 'cancelled'],
-    [{ type: 'failed' }, 'failed'],
-    [{ type: 'failed', error: new Error('boom') }, 'failed'],
-    [{ type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } }, 'blocked'],
-    [{ type: 'blocked', at: 'step.starting', cause: { by: 'step', reason: 'step_hook_failed' } }, 'blocked'],
-  ])('maps %j to %s', (outcome, expected) => {
-    expect(turnOutcomeReason(outcome)).toBe(expected);
   });
 });
 
@@ -697,7 +681,7 @@ describe('subscribeLegacyTurnEvents', () => {
         step: 1,
         stepId: 's5-1',
         usage,
-        finishReason: 'tool_use',
+        finishReason: 'tool_calls',
         llmFirstTokenLatencyMs: 42,
         llmStreamDurationMs: 150,
         llmRequestBuildMs: undefined,
@@ -707,6 +691,45 @@ describe('subscribeLegacyTurnEvents', () => {
         llmClientBlockedMs: undefined,
         providerFinishReason: 'tool_calls',
         rawFinishReason: 'tool_calls',
+      },
+    ]);
+  });
+
+  it('preserves core durationMs and stopReason on a promptOnly fallback turn.ended', () => {
+    const projector = setupProjector();
+    try {
+      projector.emit({
+        type: 'turn.started',
+        promptIds: ['np1'],
+        turnId: 0,
+        trigger: 'notify',
+        promptOnly: true,
+        message: createUserMessage('background done', { promptId: 'np1' }),
+      });
+      projector.emit({
+        type: 'turn.ended',
+        promptIds: ['np1'],
+        turnId: 0,
+        outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } },
+        durationMs: 0,
+        stopReason: 'prompt_only',
+        continuation: 'none',
+      });
+    } finally {
+      projector.dispose();
+    }
+
+    expect(projector.events.filter((event) => event.type === 'turn.ended')).toEqual([
+      {
+        type: 'turn.ended',
+        time: 100,
+        agentId: 'main',
+        turnId: 0,
+        reason: 'completed',
+        durationMs: 0,
+        stopReason: 'prompt_only',
+        requestId: undefined,
+        continuation: 'none',
       },
     ]);
   });

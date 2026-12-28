@@ -1,43 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { BROWSER_URL_HEAD, parseBrowserUrlParts } from '../browserToolView';
 
 const props = defineProps<{ url: string }>();
 const { t } = useI18n();
-const LONG = 32;
-const HEAD = 16;
+const HEAD = BROWSER_URL_HEAD;
 const expanded = ref<ReadonlySet<number>>(new Set());
 
-function decode(value: string, whole: boolean): string {
-  try {
-    return whole ? decodeURI(value) : decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
-const parts = computed(() => {
-  let parsed: URL;
-  try {
-    parsed = new URL(props.url);
-  } catch {
-    return undefined;
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
-  const query = parsed.search.slice(1);
-  return {
-    scheme: `${parsed.protocol}//`,
-    host: parsed.username || parsed.password ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ''}@${parsed.host}` : parsed.host,
-    path: decode(parsed.pathname, true),
-    params: query === '' ? [] : query.split('&').map((pair) => {
-      const at = pair.indexOf('=');
-      const key = decode(at === -1 ? pair : pair.slice(0, at), false);
-      const value = at === -1 ? undefined : decode(pair.slice(at + 1), false);
-      return { key, value, long: value !== undefined && value.length > LONG };
-    }),
-    hash: decode(parsed.hash, true),
-  };
-});
+const parts = computed(() => parseBrowserUrlParts(props.url));
 
 function toggle(index: number): void {
   const next = new Set(expanded.value);

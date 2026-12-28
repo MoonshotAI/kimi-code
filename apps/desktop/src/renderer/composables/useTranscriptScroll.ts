@@ -74,14 +74,14 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
     }
   }
 
-  function revealTranscriptRange(range: Range): void {
+  function revealTranscriptRange(range: Range, options?: { smooth?: boolean }): void {
     const clampWrap = range.startContainer.parentElement?.closest('.u-text-wrap.is-clamped');
     if (clampWrap) {
       clampWrap.querySelector<HTMLElement>('.u-text-toggle')?.click();
-      void nextTick(() => scroll.revealRange(range));
+      void nextTick(() => scroll.revealRange(range, options));
       return;
     }
-    scroll.revealRange(range);
+    scroll.revealRange(range, options);
   }
 
   function followAfterUserAction(): void {

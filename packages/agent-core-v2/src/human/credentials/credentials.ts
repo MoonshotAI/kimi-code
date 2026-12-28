@@ -29,9 +29,8 @@ export function createOAuthCredentialProvider(
       return apiKey === undefined ? undefined : { apiKey };
     },
     canRecover: (error) => {
-      if (typeof error === 'object' && error !== null && 'kind' in error && error.kind === 'rate_limit') {
-        return false;
-      }
+      const kind = typeof error === 'object' && error !== null && 'kind' in error ? error.kind : undefined;
+      if (kind === 'rate_limit' || kind === 'context_overflow') return false;
       if (errorStatusCode(error) !== 401) return false;
       const code = errorCode(error);
       if (code !== undefined && options?.isNonRecoverableCode?.(code) === true) return false;

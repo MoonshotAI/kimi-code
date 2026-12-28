@@ -8,6 +8,19 @@ export interface ToolStartDisplay {
   readonly kind: string;
 }
 
+export interface ToolStartPrepared {
+  readonly display?: ToolStartDisplay;
+}
+
+export interface ToolEventResult {
+  output: string | readonly ContentPart[];
+  isError?: boolean;
+  note?: string;
+  durationMs?: number;
+  stopTurn?: boolean;
+  stopTurnReason?: string;
+}
+
 export interface ToolUpdate {
   key: string;
   text: string;
@@ -39,14 +52,7 @@ export type ToolEvent =
       toolCallId: string;
       outcome: ToolCallOutcome;
       detached: boolean;
-      result?: {
-        output: string | readonly ContentPart[];
-        isError?: boolean;
-        note?: string;
-        durationMs?: number;
-        stopTurn?: boolean;
-        stopTurnReason?: string;
-      };
+      result?: ToolEventResult;
     }
   | {
       type: 'tool.async_ended';

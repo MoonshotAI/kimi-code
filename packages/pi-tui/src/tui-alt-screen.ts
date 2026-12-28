@@ -34,6 +34,7 @@ import {
 } from "./layout.ts";
 import { LayoutEffects } from "./layout-effects.ts";
 import { getLayoutNode } from "./layout-node.ts";
+import { completeScreenLabels, type ScreenLabels } from "./screen-labels.ts";
 import type { Terminal } from "./terminal.ts";
 import {
 	deleteAllKittyImages,
@@ -478,6 +479,12 @@ export interface TuiAltScreenOptions {
 	 * via an OSC 52 write.
 	 */
 	copySelection?: (text: string) => Promise<boolean | string>;
+	/**
+	 * Return the text to show in the search box and in the notices after a copy, in place of the English text. Called
+	 * each time the box opens or a notice shows, so an app can change its language while it runs. Labels left out stay in
+	 * English.
+	 */
+	labels?: () => Partial<ScreenLabels>;
 }
 
 // Terminals that forward the right-click to mouse-tracking apps and also paste
@@ -532,6 +539,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private readonly scrollToEndIndicator?: () => string;
 	private readonly openUrl?: (url: string) => void;
 	private readonly onRightClickPaste?: () => void;
+	private readonly labels: () => ScreenLabels;
 	private copyOnSelect: boolean;
 	protected readonly copySelection?: (text: string) => Promise<boolean | string>;
 
@@ -561,6 +569,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.scrollToEndIndicator = options.scrollToEndIndicator;
 		this.openUrl = options.openUrl;
 		this.onRightClickPaste = options.onRightClickPaste;
+		this.labels = () => completeScreenLabels(options.labels?.());
 		this.copyOnSelect = options.copyOnSelect ?? true;
 		this.copySelection = options.copySelection;
 		this.addInputListener((data) => this.handleViewportInput(data));
@@ -628,6 +637,11 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		super.requestViewRender();
 	}
 
+	protected override requestImmediateRender(): void {
+		if (this.layoutEffects.deferRender(false)) return;
+		super.requestImmediateRender();
+	}
+
 	override render(width: number): readonly string[] {
 		return this.layoutRoot?.render(width) ?? super.render(width);
 	}
@@ -642,6 +656,30 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	private hasSearchableScrollView(): boolean {
 		return this.layoutRoot === undefined || this.currentLayout?.primaryScrollView !== undefined;
+	}
+
+	private ensureCurrentLayout(): void {
+		if (
+			this.layoutRoot !== undefined &&
+			this.currentLayout === undefined &&
+			!this.stopped &&
+			this.modes.active &&
+			!this.layoutEffects.active
+		) {
+			this.renderNow();
+		}
+	}
+
+	private ensureLayoutForSearch(): boolean {
+		if (this.stopped || !this.modes.active || this.isTranscriptInert()) return false;
+		if (this.layoutRoot === undefined) return true;
+		this.ensureCurrentLayout();
+		return (
+			!this.stopped &&
+			this.modes.active &&
+			!this.isTranscriptInert() &&
+			this.currentLayout?.primaryScrollView !== undefined
+		);
 	}
 
 	protected override beforeTerminalStart(): void {
@@ -886,8 +924,11 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	openSearch(query?: string): void {
 		if (this.isTranscriptInert()) return;
 		const sanitized = query === undefined ? undefined : sanitizeSearchQuery(query);
+		if (!this.activeSearch && !this.ensureLayoutForSearch()) return;
 		const existing = this.activeSearch;
 		if (existing) {
+			this.ensureCurrentLayout();
+			if (this.activeSearch !== existing || this.isTranscriptInert()) return;
 			existing.box?.focus();
 			if (sanitized !== undefined) {
 				existing.component.setQuery(sanitized);
@@ -899,14 +940,14 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				existing.anchorRow = this.getPrimaryScrollView().scrollTop;
 				existing.selectionMode = "query";
 			}
-			this.requestRender();
+			this.requestImmediateRender();
 			return;
 		}
-		if (!this.hasSearchableScrollView()) return;
 
 		const component = new AltScreenSearchComponent(
 			(nextQuery) => this.updateSearchQuery(nextQuery),
 			this.searchNavigationButtonStyle,
+			this.labels(),
 		);
 		if (sanitized !== undefined) {
 			component.setQuery(sanitized);
@@ -926,7 +967,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			clearSelection: () => this.clearTextSelection(),
 			pasteOnRightClick: () => this.pasteOnRightClick(),
 		});
-		this.requestRender();
+		this.requestImmediateRender();
 	}
 
 	/**
@@ -956,14 +997,6 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		| undefined {
 		const search = this.activeSearch;
 		return search && { index: search.index, matches: search.matches, current: search.selectedIndex };
-	}
-
-	private toggleSearch(): void {
-		if (this.activeSearch) {
-			this.closeSearch();
-			return;
-		}
-		this.openSearch();
 	}
 
 	protected closeSearch(): void {
@@ -1144,7 +1177,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 		const wheelEvent = this.parseWheelEvent(data);
 		if (wheelEvent) {
-			this.handleWheelEvent(wheelEvent);
+			this.scrollUnderPointer(wheelEvent.x, wheelEvent.y, () => this.handleWheelEvent(wheelEvent));
 			this.afterPointerEvent();
 			return { consume: true };
 		}
@@ -1165,13 +1198,15 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		// full-screen component mounted as the layout root), let navigation keys
 		// fall through to the focused component instead of consuming them.
 		const primaryScrollable = this.getPrimaryScrollView().canScroll;
-		if (
-			!this.isTranscriptInert() &&
-			keybindings.matches(data, "tui.altScreen.search") &&
-			(this.activeSearch || this.hasSearchableScrollView())
-		) {
-			if (!isRelease) this.toggleSearch();
-			return { consume: true };
+		if (!this.isTranscriptInert() && keybindings.matches(data, "tui.altScreen.search")) {
+			if (this.activeSearch) {
+				if (!isRelease) this.closeSearch();
+				return { consume: true };
+			}
+			if (isRelease ? this.hasSearchableScrollView() : this.ensureLayoutForSearch()) {
+				if (!isRelease && !this.activeSearch) this.openSearch();
+				return { consume: true };
+			}
 		}
 		if (!this.isTranscriptInert() && this.activeSearch?.box?.isFocused()) {
 			if (keybindings.matches(data, "tui.altScreen.searchNext")) {
@@ -1363,6 +1398,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					? "move"
 					: "drag"
 				: "press";
+		if (type === "move" && this.movesEndPresses()) this.releaseLostPress();
 		const event = this.createMouseEvent(type, raw.button, raw.x, raw.y);
 		const route = this.handleDocumentPointer(event, this.pointerGestureActive());
 		if (route !== "host") {
@@ -1547,6 +1583,18 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	protected get insideMultiplexer(): boolean {
 		return this.modes.insideMultiplexer;
+	}
+
+	/**
+	 * Runs `scroll`, which scrolls by a turn of the wheel at the cell. A held selection stays as it is, and its release
+	 * extends it to the cell.
+	 */
+	protected scrollUnderPointer(_x: number, _y: number, scroll: () => void): void {
+		scroll();
+	}
+
+	protected movesEndPresses(): boolean {
+		return false;
 	}
 
 	/**
@@ -1795,6 +1843,14 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.requestRender();
 	}
 
+	private releaseLostPress(): void {
+		const release = this.textSelection.releaseLost();
+		if (!release) return;
+		this.stopSelectionAutoScroll();
+		if (this.copyOnSelect && release.startedSelection) void this.copySelectionToClipboard();
+		this.requestRender();
+	}
+
 	private async copySelectionToClipboard(): Promise<boolean> {
 		const text = this.textSelection.text();
 		if (!text) return false;
@@ -1809,14 +1865,15 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		if (this.copySelection) {
 			const result = await this.copySelection(text);
 			const ok = result === true;
+			const { copied, copyFailed } = this.labels();
 			this.flash(
-				ok ? "Copied!" : typeof result === "string" ? result : "Copy failed",
+				ok ? copied : typeof result === "string" ? result : copyFailed,
 				ok ? undefined : COPY_ERROR_FLASH_DURATION_MS,
 			);
 			return ok;
 		}
 		this.terminal.write(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`);
-		this.flash("Copied!");
+		this.flash(this.labels().copied);
 		return true;
 	}
 

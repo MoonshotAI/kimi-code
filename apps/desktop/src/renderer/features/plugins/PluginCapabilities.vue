@@ -44,12 +44,14 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const hasBackend = computed(() => props.capabilities?.backend !== undefined);
 const hasMcpServers = computed(() => (props.capabilities?.mcpServers.length ?? 0) > 0);
 const hasSkills = computed(() => (props.capabilities?.skills.length ?? 0) > 0);
 const visible = computed(() =>
   props.loading ||
   props.error !== undefined ||
   props.authorizationError !== undefined ||
+  hasBackend.value ||
   hasMcpServers.value ||
   hasSkills.value,
 );
@@ -138,6 +140,21 @@ function confirmReset(): void {
       </Button>
     </div>
     <template v-else>
+      <section v-if="hasBackend && capabilities?.backend" class="plugin-capabilities__group">
+        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.backend') }}</h5>
+        <ul class="plugin-capabilities__list">
+          <ExtensionRow
+            as="li"
+            variant="static"
+            icon="terminal"
+            :title="capabilities.backend.entry"
+            :description="t('settings.plugins.backendDesc')"
+            :clickable="false"
+            :hoverable="false"
+            wrap-title
+          />
+        </ul>
+      </section>
       <section v-if="hasMcpServers" class="plugin-capabilities__group">
         <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.mcp') }}</h5>
         <ul class="plugin-capabilities__list">

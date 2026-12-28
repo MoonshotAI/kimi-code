@@ -3,10 +3,11 @@ import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { log } from '../../../src/main/diagnostics/log';
-import { mimeFor, rendererUrl, rendererDevBase, handleRendererRequest, registerAppSchemes, registerRendererProtocol, createAssetFailureReporter } from '../../../src/main/app/protocol';
+import { mimeFor, rendererUrl, rendererDevBase, handleRendererRequest, registerAppSchemes, registerRendererProtocol, serveFirstPageFromDisk, createAssetFailureReporter } from '../../../src/main/app/protocol';
 
-const electronMocks = vi.hoisted(() => ({ registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() }));
-vi.mock('electron', () => ({ protocol: electronMocks }));
+const electronMocks = vi.hoisted(() => ({ registerSchemesAsPrivileged: vi.fn(), handle: vi.fn(), registerSource: vi.fn(), unhandle: vi.fn() }));
+const onErrorOccurred = vi.hoisted(() => vi.fn());
+vi.mock('electron', () => ({ protocol: electronMocks, session: { defaultSession: { webRequest: { onErrorOccurred } } } }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: { warn: vi.fn() } }));
 
 describe('registerAppSchemes', () => {
@@ -80,6 +81,58 @@ describe('rendererDevBase', () => {
   it('rejects non-http(s) and unparseable values', () => {
     expect(rendererDevBase('app://renderer')).toBeUndefined();
     expect(rendererDevBase('not a url')).toBeUndefined();
+  });
+});
+
+describe('serveFirstPageFromDisk', () => {
+  function startupSteps() {
+    const listeners = new Set<(entry: { step: string; atMs: number }) => void>();
+    return {
+      onStep: (listener: (entry: { step: string; atMs: number }) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      reach: (step: string) => { for (const listener of listeners) listener({ step, atMs: 0 }); },
+    };
+  }
+
+  it('serves the first page from disk and hands over to the request handler once it is mounted', async () => {
+    vi.clearAllMocks();
+    const root = await mkdtemp(join(tmpdir(), 'kimi-renderer-'));
+    await writeFile(join(root, 'index.html'), '<h1>ok</h1>');
+    const steps = startupSteps();
+    serveFirstPageFromDisk(() => root, steps.onStep);
+    expect(electronMocks.registerSource).toHaveBeenCalledWith('app', {
+      routes: [{
+        match: { host: 'renderer' },
+        source: { type: 'directory', root, headers: { 'document-policy': 'include-js-call-stacks-in-crash-reports' } },
+      }],
+    });
+
+    steps.reach('server-start');
+    expect(electronMocks.handle).not.toHaveBeenCalled();
+    steps.reach('ui-mounted');
+    steps.reach('load-url-done');
+    expect(electronMocks.unhandle).toHaveBeenCalledExactlyOnceWith('app');
+    expect(electronMocks.handle).toHaveBeenCalledExactlyOnceWith('app', expect.any(Function));
+  });
+
+  it('still reports app files the first page could not load', async () => {
+    vi.clearAllMocks();
+    const root = await mkdtemp(join(tmpdir(), 'kimi-renderer-'));
+    await writeFile(join(root, 'index.html'), '<h1>ok</h1>');
+    serveFirstPageFromDisk(() => root, startupSteps().onStep);
+    const [, listener] = onErrorOccurred.mock.lastCall as [unknown, (details: { error: string; url: string }) => void];
+    listener({ error: 'net::ERR_ABORTED', url: 'app://renderer/assets/cancelled.js' });
+    listener({ error: 'net::ERR_FILE_NOT_FOUND', url: 'app://renderer/assets/gone.js' });
+    expect(vi.mocked(log.warn).mock.calls).toEqual([['[asset] 404 /assets/gone.js']]);
+  });
+
+  it('uses the request handler from the start while the app files are missing', () => {
+    vi.clearAllMocks();
+    serveFirstPageFromDisk(() => join(tmpdir(), 'kimi-renderer-missing'), startupSteps().onStep);
+    expect(electronMocks.registerSource).not.toHaveBeenCalled();
+    expect(electronMocks.handle).toHaveBeenCalledTimes(1);
   });
 });
 

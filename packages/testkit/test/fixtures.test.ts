@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
@@ -40,6 +40,7 @@ import {
   osHomeEnv,
   PRODUCT_RECORD_MAX_BYTES,
   productRecords,
+  REMOVE_RETRY_BUDGET_MS,
   removeDirectory,
   shortPathOf,
   UNUSUAL_PATH_PART,
@@ -58,7 +59,7 @@ import { programStandIn } from '#/fixtures/program-stand-in';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { systemBrowserEnv } from '#/fixtures/system-browser';
-import { TIMEOUTS } from '#/fixtures/timeouts';
+import { TIMEOUTS, timeoutsFor } from '#/fixtures/timeouts';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
 import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
@@ -75,6 +76,25 @@ async function startScript(home: TestHome, source: string, options: Partial<Star
   const entry = join(home.root, `probe-${Math.random().toString(36).slice(2)}.mjs`);
   await writeFile(entry, `import { connect } from 'node:net';\n${source}\n`);
   return TestProcess.start({ label: 'probe', command: { entry }, cwd: home.workspace, env: testEnv(), logDir: home.root, ...options });
+}
+
+const EVERYONE = '*S-1-1-0';
+
+async function refuseToRemove(folder: string, link: string): Promise<() => Promise<void>> {
+  if (process.platform !== 'win32') {
+    await chmod(folder, 0o555);
+    return () => chmod(folder, 0o755);
+  }
+  const icacls = (...args: readonly string[]): void => {
+    execFileSync('icacls', args, { windowsHide: true, stdio: 'pipe' });
+  };
+  icacls(folder, '/deny', `${EVERYONE}:(DC)`);
+  icacls(link, '/deny', `${EVERYONE}:(DE)`, '/L');
+  return () => {
+    icacls(folder, '/remove:d', EVERYONE);
+    icacls(link, '/remove:d', EVERYONE, '/L');
+    return Promise.resolve();
+  };
 }
 
 const CAN_HOLD_A_PATH = process.platform === 'darwin' || process.platform === 'win32';
@@ -110,6 +130,25 @@ async function holdPathDeepIn(home: TestHome): Promise<HeldPath> {
     },
   };
 }
+
+describe('timeoutsFor', () => {
+  it('doubles every limit on Windows and leaves the other platforms alone', () => {
+    expect(timeoutsFor('linux')).toEqual({ wait: 10_000, request: 10_000, frame: 10_000, server: 30_000 });
+    expect(timeoutsFor('darwin')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('win32')).toEqual({ wait: 20_000, request: 20_000, frame: 20_000, server: 60_000 });
+  });
+
+  it('gives Windows the limits of the other platforms when TESTKIT_TIMEOUT_FACTOR is 1', () => {
+    expect(timeoutsFor('win32', '1')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('linux', '1')).toEqual(timeoutsFor('linux'));
+    expect(timeoutsFor('win32', '')).toEqual(timeoutsFor('win32'));
+  });
+
+  it('rejects any other factor, so the switch cannot lengthen a limit', () => {
+    expect(() => timeoutsFor('win32', '3')).toThrow('TESTKIT_TIMEOUT_FACTOR is "3"; set it to 1');
+    expect(() => timeoutsFor('linux', '2')).toThrow('TESTKIT_TIMEOUT_FACTOR is "2"; set it to 1');
+  });
+});
 
 describe('bashPathOf', () => {
   it('spells a Windows path the way Git Bash prints the working directory', () => {
@@ -896,6 +935,22 @@ describe('useIsolatedTestProcess', () => {
     }
   });
 
+  it('checks manually scripted models in the test that used them without obscuring earlier failures', async () => {
+    const { code, report, stderr } = await runFixtureFile('manual-model.test.ts');
+    expect(code, stderr).toBe(1);
+    expect(report.testResults[0]?.message).toContain('suite reply');
+    const failed = (message: string) => ({ status: 'failed', failureMessages: [expect.stringContaining(message)] });
+    expect(report.testResults[0]?.assertionResults).toMatchObject([
+      failed('unread server reply'),
+      failed('late reply'),
+      failed('shared reply'),
+      failed('original failure'),
+      { status: 'passed' },
+      { status: 'passed' },
+      failed('reply after reload'),
+    ]);
+  });
+
   it('reports undeclared failures, including those emitted during teardown', async () => {
     const { code, report, stderr } = await runFixtureFile('reported-failures.test.ts');
     expect(code, stderr).toBe(1);
@@ -1269,6 +1324,59 @@ describe('removeDirectory', () => {
       await home.remove();
     }
   }, 20_000);
+});
+
+describe('linkDirectory', () => {
+  async function repositoryLinkedInto(home: TestHome): Promise<{ readonly repository: TestHome; readonly source: string; readonly app: string; readonly link: string }> {
+    const repository = await createTestHome('linked-repository');
+    const source = join(repository.workspace, 'native');
+    await mkdir(join(source, 'src'), { recursive: true });
+    await writeFile(join(source, 'main.c'), 'not committed\n');
+    await writeFile(join(source, 'src', 'part.c'), 'not committed either\n');
+    const app = join(home.root, 'app');
+    await mkdir(app);
+    const link = join(app, 'native');
+    await home.linkDirectory(source, link);
+    return { repository, source, app, link };
+  }
+
+  it('reads through to the folder it points at, and removing the test home leaves that folder whole', async () => {
+    const home = await createTestHome('links');
+    const { repository, source, link } = await repositoryLinkedInto(home);
+    try {
+      const before = await snapshotDirectory(source);
+      expect(await readFile(join(link, 'main.c'), 'utf8')).toBe('not committed\n');
+
+      await home.remove();
+
+      expect(existsSync(home.root)).toBe(false);
+      expect(directoryChanges(before, await snapshotDirectory(source))).toEqual([]);
+    } finally {
+      await home.remove();
+      await repository.remove();
+    }
+  });
+
+  it('stops without touching the folder a link points at when the system refuses to remove the link', async () => {
+    const home = await createTestHome('refused-links');
+    const { repository, source, app, link } = await repositoryLinkedInto(home);
+    const release = await refuseToRemove(app, link);
+    try {
+      const before = await snapshotDirectory(source);
+      const refusals: (string | undefined)[] = [];
+
+      await expect(home.remove((error) => refusals.push(error.syscall))).rejects.toThrow(/EPERM|EACCES/u);
+
+      expect(directoryChanges(before, await snapshotDirectory(source))).toEqual([]);
+      expect(existsSync(join(link, 'main.c'))).toBe(true);
+      expect(refusals).toEqual(['unlink']);
+      await expect(rmdir(link)).rejects.toThrow(/EPERM|EACCES|ENOTDIR/u);
+    } finally {
+      await release();
+      await home.remove();
+      await repository.remove();
+    }
+  }, REMOVE_RETRY_BUDGET_MS * 3);
 });
 
 describe('snapshotDirectory', () => {
@@ -2185,6 +2293,25 @@ describe('expectGolden', () => {
     expect(jsonDifferences({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] })).toEqual([]);
     expect(jsonDifferences([1], { 0: 1 })).toEqual([{ pointer: '', expected: [1], actual: { 0: 1 } }]);
   });
+});
+
+it('serves a receipt and counts the unfinished archive only when the client disconnects', async () => {
+  const site = await startBrowserSite();
+  try {
+    const receipt = await fetch(`${site.origin}/receipt.csv`);
+    expect(receipt.headers.get('content-disposition')).toBe('attachment; filename="receipt.csv"');
+    expect(await receipt.text()).toBe('batch,items\nDecember,17\n');
+
+    const archive = await fetch(`${site.origin}/archive.bin`);
+    expect(archive.headers.get('content-disposition')).toBe('attachment; filename="archive.bin"');
+    expect(archive.headers.has('content-length')).toBe(false);
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await archive.body!.cancel();
+    await until('the server to see the archive disconnect', () => site.interruptedArchiveBytes !== undefined);
+    expect(site.interruptedArchiveBytes).toBeGreaterThan(0);
+  } finally {
+    await site.close();
+  }
 });
 
 it('records saves and uploaded file names only after the browser site receives their POSTs', async () => {

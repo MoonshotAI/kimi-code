@@ -1,7 +1,9 @@
 import { zipArchive } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
 import { useKimiServices } from '@moonshot-ai/testkit/vitest';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { setLocale } from '#/tui/i18n';
 
 import { KEY, openCommandTerminal, openConversation, writeFiles, type CommandTerminal } from './command-terminal';
 
@@ -42,6 +44,10 @@ async function terminalWithNotes(): Promise<CommandTerminal> {
   await terminal.shows('Run /new or /reload to apply plugin changes.');
   return terminal;
 }
+
+afterEach(() => {
+  setLocale('en');
+});
 
 describe('/plugins', () => {
   it('installs a plugin from a folder, shows what it brings, and switches it off and on', async () => {
@@ -171,6 +177,21 @@ describe('/plugins', () => {
     terminal.enter(`/plugins install ${url}`);
     await terminal.answer('notes-3.0.0.zip', KEY.down, KEY.enter);
     await terminal.shows('Install finished', `Migrated notes: local-path → via ${new URL(url).host} 2.0.0 → 3.0.0 (notes).`);
+  });
+
+  it('names the old and the new source of a plugin in Chinese', async () => {
+    const terminal = await terminalWithNotes();
+    setLocale('zh');
+    const { url } = services().pluginArchive(
+      'notes-3.0.0.zip',
+      zipArchive({ 'kimi.plugin.json': JSON.stringify({ name: 'notes', version: '3.0.0' }) }),
+    );
+    terminal.enter(`/plugins install ${url}`);
+    await terminal.answer('notes-3.0.0.zip', KEY.down, KEY.enter);
+    await terminal.shows('安装完成');
+    expect(terminal.screen()).toContain(
+      `已迁移 notes 1.0.0 → 3.0.0（notes），来源：本地路径 → ${new URL(url).host}。`,
+    );
   });
 
   it('runs a plugin command with what the user typed after it', async () => {

@@ -15,7 +15,7 @@ function finishTurn(live: LiveTui, turnId: number, continuation: 'none' | 'backg
     { type: 'turn.started', turnId, origin: { kind: 'user' } },
     { type: 'turn.step.started', turnId, step: 1 },
     { type: 'assistant.delta', turnId, delta: 'Done.' },
-    { type: 'turn.step.completed', turnId, step: 1, finishReason: 'stop' },
+    { type: 'turn.step.completed', turnId, step: 1, finishReason: 'completed' },
     { type: 'turn.ended', turnId, reason: 'completed', continuation },
   );
 }
@@ -200,7 +200,7 @@ describe('a reply cut off by the output limit', () => {
     { type: 'turn.started', turnId: 1, origin: { kind: 'user' } },
     { type: 'turn.step.started', turnId: 1, step: 1 },
   ] as const;
-  const cutOff = { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'max_tokens' } as const;
+  const cutOff = { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'truncated', providerFinishReason: 'truncated' } as const;
 
   it('says the tool call never ran when its arguments were cut off', async () => {
     const live = await startLiveTui();
@@ -256,7 +256,7 @@ describe('a reply blocked by the provider', () => {
     live.emit(
       { type: 'turn.started', turnId: 1, origin: { kind: 'user' } },
       { type: 'turn.step.started', turnId: 1, step: 1 },
-      { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'max_tokens', providerFinishReason: 'filtered', ...detail },
+      { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'filtered', providerFinishReason: 'filtered', ...detail },
     );
 
     expect(live.screen()).toContain('Provider safety policy blocked the response.');

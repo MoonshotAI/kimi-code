@@ -42,7 +42,7 @@ export interface IAppendLogStore {
   append<R>(scope: string, key: string, record: R, options?: AppendLogOptions): void;
   read<R>(scope: string, key: string, options?: AppendLogReadOptions): AsyncIterable<R>;
   rewrite<R>(scope: string, key: string, records: readonly R[], options?: AppendLogRewriteOptions): Promise<void>;
-  flush(): Promise<void>;
+  flush(include?: (scope: string, key: string) => boolean): Promise<void>;
   flushLog(scope: string, key: string): Promise<void>;
   close(): Promise<void>;
   acquire(scope: string, key: string): IDisposable;

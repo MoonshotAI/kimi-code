@@ -23,7 +23,7 @@ import {
   sessionWorktreeHoldsPrompts,
 } from '../../core/lib';
 import type { SessionUrlMode } from '../../core/lib';
-import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '../lib/browserReferenceSubmission';
+import { buildPromptContent, buildPromptMetadata, promptFromSentContent, skillArgsForSubmit } from '../lib/browserReferenceSubmission';
 import {
   hasUnresolvedPluginReferences,
   resolvePromptPluginReferences,
@@ -631,7 +631,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     if (opts?.throughWorktreeHold === true ? worktreeBlocksSend(sid) : queueHeld(sid)) return 'rejected';
     const busyBeforeSubmit = activity.value !== 'idle';
     const { sessionGenAtEntry, endFlight } = beginSubmitFlight(sid);
-    const { text, skills } = prompt;
+    const { text } = prompt;
     let delivery = opts?.delivery ?? 'queue';
     const tempId = nextOptimisticMsgId();
     const promptId = newPromptId();
@@ -663,6 +663,11 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         ? await resolvePromptPluginReferences(text)
         : undefined;
       const content = buildPromptContent(prompt, pluginReferences);
+      const skills = prompt.skills.map((skill) => {
+        const { args: typed, ...picked } = skill;
+        const args = typed === undefined ? undefined : skillArgsForSubmit(typed, prompt.snapshot);
+        return args === undefined ? picked : { ...picked, args };
+      });
       if (content.length === 0) return 'rejected';
       const promptMetadata = buildPromptMetadata(prompt);
       const metadata = opts?.editText === undefined ? promptMetadata : { ...promptMetadata, edit_text: opts.editText };

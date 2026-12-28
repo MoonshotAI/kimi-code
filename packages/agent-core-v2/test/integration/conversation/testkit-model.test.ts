@@ -18,6 +18,7 @@ import { expect, test as base, vi } from 'vitest';
 
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -40,6 +41,7 @@ import {
   testkitAgentFixtures,
   type TestkitAgentFixtures,
 } from '../../harness';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
@@ -799,6 +801,7 @@ base('sends back the redacted thinking the anthropic model returned with a tool 
   const model = createFakeModel();
   const agent = createTestAgent({ model }, providerServices('anthropic', PROVIDERS[2].baseUrl), permissionModeServices('yolo'));
   try {
+    agent.get(IAgentToolRegistryService).register(stubNativeTool({ name: 'LookupTool', execute: () => ({ output: 'Found.' }) }));
     model.script(
       batch(thinkRedacted('redacted-1'), call('LookupTool', {}, { id: 'toolu_1' })),
       say('done'),

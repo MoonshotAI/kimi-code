@@ -10,6 +10,7 @@ import {
 import {
   Box,
   DOM_ELEMENT,
+  ResizeObserver,
   Span,
   spansFromAnsi,
   TextBlock,
@@ -22,6 +23,7 @@ import {
 import chalk from 'chalk';
 
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { mixColors } from '#/tui/theme/color-mix';
@@ -168,12 +170,18 @@ interface MemberElementSlot {
   readonly verbBlock: TextBlock;
   readonly subjectBlock: TextBlock;
   readonly suffixBlock: TextBlock;
-  readonly padBlock: TextBlock;
   readonly detailWrapper: Box;
   item: LogicalTranscriptItem;
   form: RowForm;
   branch: Branch;
   look: PointerLook | undefined;
+  showsMemberDetail: boolean;
+}
+
+interface ExpandedElements {
+  readonly gapBox: Box;
+  readonly showLessBox: Box;
+  readonly showLessBlock: TextBlock;
 }
 
 const MARKER = '●';
@@ -185,6 +193,27 @@ function styledSpan(text: string, style: SpanStyle): Span {
   const node = new Span(text);
   Object.assign(node.style, style);
   return node;
+}
+
+function lineFeeds(text: string): string {
+  return text.replaceAll(/\r\n?/g, '\n');
+}
+
+function subjectParts(item: LogicalTranscriptItem, subject: string): readonly [string, string, string] {
+  const { target } = item.label;
+  if (item.family !== 'tool') return [lineFeeds(subject), '', ''];
+  const start = target?.start ?? 0;
+  const end = target?.end ?? subject.length;
+  return [lineFeeds(subject.slice(0, start)), lineFeeds(subject.slice(start, end)), lineFeeds(subject.slice(end))];
+}
+
+function subjectNodes(item: LogicalTranscriptItem, subject: string): Span[] {
+  const [before, target, after] = subjectParts(item, subject);
+  return [
+    styledSpan(before, { dim: true }),
+    styledSpan(target, { dim: true, userSelect: 'text' }),
+    styledSpan(after, { dim: true }),
+  ];
 }
 
 function singleLineBlock(): TextBlock {
@@ -199,7 +228,7 @@ function nowrapBlock(): TextBlock {
   return block;
 }
 
-export class TranscriptGroupComponent implements DomComponent {
+export class TranscriptGroupComponent extends Box implements DomComponent {
   private model: TranscriptGroupModel;
   private readonly header = new TruncatedHeaderLine('');
   private frame: Frame | undefined;
@@ -209,29 +238,29 @@ export class TranscriptGroupComponent implements DomComponent {
   private disposed = false;
   private readonly sweep = new TitleSweep();
   private shownThinking: ShownThinking | undefined;
+  private readonly sizes = new ResizeObserver(([entry]) => {
+    if (entry !== undefined) this.followWidth(entry.contentRect.width);
+  });
 
-  private element: Box | undefined;
   private titleBox: Box | undefined;
   private titleHeadBlock: TextBlock | undefined;
   private titleFlexBlock: TextBlock | undefined;
   private titleTailBlock: TextBlock | undefined;
-  private titlePadBlock: TextBlock | undefined;
   private titleHover: PointerLook | undefined;
   private tailHover: PointerLook | undefined;
   private tailLitWithTitle = false;
-  private gapBox: Box | undefined;
-  private showLessBox: Box | undefined;
-  private showLessBlock: TextBlock | undefined;
+  private expandedElements: ExpandedElements | undefined;
   private tailBox: Box | undefined;
   private tailBlock: TextBlock | undefined;
   private tailBlankBox: Box | undefined;
-  private memberSlots: MemberElementSlot[] = [];
+  private memberSlots = new Map<Component, MemberElementSlot>();
   private guideStyleCache: { readonly hex: string; readonly color: Color } | undefined;
 
   constructor(
     model: TranscriptGroupModel,
     private readonly interaction: TranscriptGroupInteraction,
   ) {
+    super();
     this.model = model;
     this.syncFrames();
   }
@@ -242,7 +271,7 @@ export class TranscriptGroupComponent implements DomComponent {
 
   setModel(model: TranscriptGroupModel): void {
     this.model = model;
-    if (this.element !== undefined) {
+    if (this.titleBox !== undefined) {
       this.syncElement(this.lastWidth);
     } else {
       this.syncFrames();
@@ -254,7 +283,7 @@ export class TranscriptGroupComponent implements DomComponent {
     this.frame = undefined;
     this.lastElementKey = undefined;
     for (const member of this.model.members) member.display.invalidate();
-    if (this.element !== undefined) {
+    if (this.titleBox !== undefined) {
       this.syncElement(this.lastWidth);
     }
   }
@@ -267,28 +296,31 @@ export class TranscriptGroupComponent implements DomComponent {
   }
 
   [DOM_ELEMENT](): Box {
-    const box = this.ensureElementShell();
+    this.ensureElementShell();
     this.syncElement(this.lastWidth);
-    return box;
-  }
-
-  setLayoutWidth(width: number): void {
-    const next = Math.max(1, width);
-    if (next === this.lastWidth && !this.model.expanded) return;
-    this.lastWidth = next;
-    if (this.model.expanded) this.syncElement(next);
+    return this;
   }
 
   syncElement(width: number = this.lastWidth): void {
-    if (this.element === undefined) return;
+    if (this.titleBox === undefined) return;
     const { prepared } = this.evaluateViewAt(width, monotonicNow(), true);
     this.scheduleFrames(prepared.view, prepared.now);
     this.applyElementView(prepared);
   }
 
+  followViewport(): void {
+    if (this.model.expanded) this.syncElement();
+  }
+
+  private followWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.lastWidth) return;
+    this.lastWidth = next;
+    this.syncElement(next);
+  }
+
   private applyElementView({ now, view, key }: PreparedGroupView): boolean {
-    const box = this.element;
-    if (box === undefined) return false;
+    if (this.titleBox === undefined) return false;
     if (this.lastElementKey !== undefined && sameFrameKey(this.lastElementKey, key)) {
       return false;
     }
@@ -298,9 +330,10 @@ export class TranscriptGroupComponent implements DomComponent {
     this.syncTailElement(key.tail);
 
     if (!this.model.expanded) {
-      box.style.paddingTop = 1;
-      box.style.userSelect = 'none';
-      setBoxChildren(box, [this.titleBox!, this.tailBox!]);
+      this.expandedElements = undefined;
+      this.style.paddingTop = 1;
+      this.style.userSelect = 'none';
+      setBoxChildren(this, [this.titleBox, ...this.hideSlotsShowingMemberDetails(), this.tailBox!]);
       this.applyTitleLook();
       return true;
     }
@@ -310,20 +343,30 @@ export class TranscriptGroupComponent implements DomComponent {
 
     const specs = planGroupMembers(this.model.members, body, this.lastWidth);
     const showLess = this.exceedsViewport(view, specs, this.interaction.viewportRows(), now);
-    this.syncMemberSlots(body, specs, showLess, now);
-    this.syncShowLessElement();
-    this.showLessBox!.hidden = !showLess;
-    box.style.paddingTop = 1;
-    box.style.userSelect = undefined;
-    setBoxChildren(box, [
-      this.titleBox!,
-      this.gapBox!,
-      ...this.memberSlots.map((slot) => slot.box),
-      this.showLessBox!,
+    const slots = this.syncMemberSlots(body, specs, showLess, now);
+    const expanded = (this.expandedElements ??= this.createExpandedElements());
+    this.syncShowLessElement(expanded.showLessBlock);
+    expanded.showLessBox.hidden = !showLess;
+    this.style.paddingTop = 1;
+    this.style.userSelect = undefined;
+    setBoxChildren(this, [
+      this.titleBox,
+      expanded.gapBox,
+      ...slots.map((slot) => slot.box),
+      expanded.showLessBox,
       this.tailBox!,
     ]);
     this.applyTitleLook();
     return true;
+  }
+
+  private hideSlotsShowingMemberDetails(): Box[] {
+    const members = new Set(this.model.members.map((member) => member.display));
+    for (const [display, slot] of this.memberSlots) {
+      if (slot.showsMemberDetail && members.has(display)) slot.box.hidden = true;
+      else this.memberSlots.delete(display);
+    }
+    return [...this.memberSlots.values()].map((slot) => slot.box);
   }
 
   private exceedsViewport(
@@ -355,7 +398,6 @@ export class TranscriptGroupComponent implements DomComponent {
     const headBlock = this.titleHeadBlock!;
     const flexBlock = this.titleFlexBlock!;
     const tailBlock = this.titleTailBlock!;
-    const padBlock = this.titlePadBlock!;
 
     const sweepActive = this.sweep.intensity > 0;
     const paint = sweepActive ? this.sweep.painter() : undefined;
@@ -371,20 +413,34 @@ export class TranscriptGroupComponent implements DomComponent {
       headBlock.replaceChildren(TITLE_INDENT);
     }
 
+    const titleNodes = (): (Span | string)[] => {
+      const { title } = view;
+      if (title.kind !== 'item') return paintNodes(title.text, TITLE_INDENT.length);
+      const { verb, subject } = title.item.label;
+      if (subject === undefined) return paintNodes(verb, TITLE_INDENT.length);
+      const [before, target, after] = subjectParts(title.item, subject);
+      const head = `${verb} ${before}`;
+      const targetAt = TITLE_INDENT.length + visibleWidth(head);
+      const targetSpan = styledSpan('', { userSelect: 'text' });
+      targetSpan.append(...paintNodes(target, targetAt));
+      return [
+        ...paintNodes(head, TITLE_INDENT.length),
+        targetSpan,
+        ...paintNodes(after, targetAt + visibleWidth(target)),
+      ];
+    };
     const suffixNodes = titleSuffixNodes(view, now);
     if (view.title.kind === 'item' && this.model.expanded) {
-      const { verb, subject } = view.title.item.label;
-      const full = subject === undefined ? verb : `${verb} ${subject}`;
       Object.assign(flexBlock.style, {
         flexGrow: 1,
         flexShrink: 1,
         flexBasis: 0,
         textWrap: 'wrap',
         textOverflow: undefined,
+        lineClamp: undefined,
       });
-      flexBlock.replaceChildren(...paintNodes(full, TITLE_INDENT.length), ...suffixNodes);
+      flexBlock.replaceChildren(...titleNodes(), ...suffixNodes);
       tailBlock.hidden = true;
-      padBlock.hidden = true;
       return;
     }
 
@@ -394,8 +450,9 @@ export class TranscriptGroupComponent implements DomComponent {
       flexBasis: undefined,
       textWrap: 'nowrap',
       textOverflow: 'ellipsis',
+      lineClamp: 1,
     });
-    flexBlock.replaceChildren(...paintNodes(titleText(view.title), TITLE_INDENT.length));
+    flexBlock.replaceChildren(...titleNodes());
     if (suffixNodes.length > 0) {
       tailBlock.hidden = false;
       tailBlock.replaceChildren(...suffixNodes);
@@ -403,7 +460,6 @@ export class TranscriptGroupComponent implements DomComponent {
       tailBlock.hidden = true;
       tailBlock.replaceChildren();
     }
-    padBlock.hidden = false;
   }
 
   private syncTailElement(tail: string | undefined): void {
@@ -426,10 +482,10 @@ export class TranscriptGroupComponent implements DomComponent {
     setBoxChildren(tailBox, [tailBlock]);
   }
 
-  private syncShowLessElement(): void {
-    this.showLessBlock!.replaceChildren(
+  private syncShowLessElement(block: TextBlock): void {
+    block.replaceChildren(
       styledSpan('└ ', { color: this.guideStyleColor() }),
-      styledSpan('Show less', { color: themeColor('textDim') }),
+      styledSpan(t({ en: 'Show less', zh: '收起' }), { color: themeColor('textDim') }),
     );
   }
 
@@ -438,25 +494,18 @@ export class TranscriptGroupComponent implements DomComponent {
     specs: readonly MemberSpec[],
     showLess: boolean,
     now: Instant,
-  ): void {
-    while (this.memberSlots.length < specs.length) {
-      this.memberSlots.push(this.createMemberSlot(specs[this.memberSlots.length]!.item));
-    }
-    if (this.memberSlots.length > specs.length) {
-      for (let index = specs.length; index < this.memberSlots.length; index++) {
-        this.memberSlots[index]!.look = undefined;
-      }
-      this.memberSlots.length = specs.length;
-    }
-
+  ): MemberElementSlot[] {
+    const previous = this.memberSlots;
+    this.memberSlots = new Map();
     const borderColor = this.guideStyleColor();
-    for (let index = 0; index < specs.length; index++) {
-      const spec = specs[index]!;
+    return specs.map((spec, index) => {
       const branch = memberBranch(body, index, specs.length, showLess);
-      const slot = this.memberSlots[index]!;
+      const slot = previous.get(spec.item.display) ?? this.createMemberSlot(spec.item);
+      this.memberSlots.set(spec.item.display, slot);
       slot.item = spec.item;
       slot.form = spec.form;
       slot.branch = branch;
+      slot.box.hidden = false;
 
       const slotChildren: Element[] = [];
       if (spec.form !== 'none') {
@@ -479,9 +528,11 @@ export class TranscriptGroupComponent implements DomComponent {
           slotChildren.push(slot.detailWrapper);
         }
       }
+      slot.showsMemberDetail = slotChildren.includes(slot.detailWrapper);
       setBoxChildren(slot.box, slotChildren);
       this.applySlotLook(slot);
-    }
+      return slot;
+    });
   }
 
   private syncSlotRowElement(slot: MemberElementSlot, borderColor: Color, now: Instant): void {
@@ -541,8 +592,9 @@ export class TranscriptGroupComponent implements DomComponent {
           flexBasis: undefined,
           textWrap: 'nowrap',
           textOverflow: 'ellipsis',
+          lineClamp: 1,
         });
-        slot.subjectBlock.replaceChildren(styledSpan(firstLine(subject), { dim: true }));
+        slot.subjectBlock.replaceChildren(...subjectNodes(slot.item, subject));
       } else {
         slot.subjectBlock.hidden = true;
         slot.subjectBlock.replaceChildren();
@@ -554,7 +606,6 @@ export class TranscriptGroupComponent implements DomComponent {
         slot.suffixBlock.hidden = true;
         slot.suffixBlock.replaceChildren();
       }
-      slot.padBlock.hidden = false;
       return;
     }
 
@@ -562,7 +613,6 @@ export class TranscriptGroupComponent implements DomComponent {
     const indent = visibleWidth(rowVerb) + 1;
     slot.suffixBlock.hidden = true;
     slot.suffixBlock.replaceChildren();
-    slot.padBlock.hidden = true;
 
     if (subject === undefined || inner - indent < MIN_WRAPPED_SUBJECT_WIDTH) {
       slot.subjectBlock.hidden = true;
@@ -576,7 +626,7 @@ export class TranscriptGroupComponent implements DomComponent {
       });
       slot.verbBlock.replaceChildren(
         verbSpan,
-        ...(subject === undefined ? [] : [' ', styledSpan(subject, { dim: true })]),
+        ...(subject === undefined ? [] : [' ', ...subjectNodes(slot.item, subject)]),
         ...suffixNodes,
       );
       return;
@@ -597,8 +647,9 @@ export class TranscriptGroupComponent implements DomComponent {
       flexBasis: 0,
       textWrap: 'wrap',
       textOverflow: undefined,
+      lineClamp: undefined,
     });
-    slot.subjectBlock.replaceChildren(styledSpan(subject, { dim: true }), ...suffixNodes);
+    slot.subjectBlock.replaceChildren(...subjectNodes(slot.item, subject), ...suffixNodes);
   }
 
   render(width: number): string[] {
@@ -644,7 +695,7 @@ export class TranscriptGroupComponent implements DomComponent {
       }
       if (showLess) {
         const start = lines.length;
-        lines.push(`${chalk.hex(this.guideColor())('└ ')}${currentTheme.fg('textDim', 'Show less')}`);
+        lines.push(`${chalk.hex(this.guideColor())('└ ')}${currentTheme.fg('textDim', t({ en: 'Show less', zh: '收起' }))}`);
         regions.push({ start, end: lines.length, action: { kind: 'showLess', removedLines: lines.length - 2 } });
       }
     }
@@ -659,7 +710,7 @@ export class TranscriptGroupComponent implements DomComponent {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (event.type !== 'click' || event.button !== 'left' || this.element?.isConnected === true) return undefined;
+    if (event.type !== 'click' || event.button !== 'left' || this.shownAsElement()) return undefined;
     const action = this.regionAt(event.y)?.action;
     return action === undefined ? undefined : this.run(action);
   }
@@ -692,6 +743,10 @@ export class TranscriptGroupComponent implements DomComponent {
     });
   }
 
+  private shownAsElement(): boolean {
+    return this.titleBox !== undefined && this.isConnected;
+  }
+
   private applyTitleLook(): void {
     const tailLook = this.tailLitWithTitle ? this.tailHover : undefined;
     const look: PointerLook | undefined =
@@ -699,46 +754,20 @@ export class TranscriptGroupComponent implements DomComponent {
         ? 'pressed'
         : (this.titleHover ?? tailLook);
     const background = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
-    for (const block of [
-      this.titleHeadBlock,
-      this.titleFlexBlock,
-      this.titleTailBlock,
-      this.titlePadBlock,
-    ]) {
-      if (block !== undefined) block.style.backgroundColor = background;
-    }
-    if (this.tailBlock !== undefined) {
-      this.tailBlock.style.backgroundColor = this.tailLitWithTitle ? background : undefined;
+    if (this.titleBox !== undefined) this.titleBox.style.backgroundColor = background;
+    if (this.tailBox !== undefined) {
+      this.tailBox.style.backgroundColor = this.tailLitWithTitle ? background : undefined;
     }
   }
 
   private applySlotLook(slot: MemberElementSlot): void {
-    const background = slot.look === undefined ? undefined : POINTER_BACKGROUNDS[slot.look];
-    for (const block of [
-      slot.guideBlock,
-      slot.verbBlock,
-      slot.subjectBlock,
-      slot.suffixBlock,
-      slot.padBlock,
-    ]) {
-      block.style.backgroundColor = background;
-    }
-    if (!slot.guideTeeBlock.hidden) {
-      const rows = Math.max(1, slot.rowBox.getBoundingClientRect().height);
-      slot.guideTeeBlock.textContent =
-        background !== undefined && rows > 1
-          ? ['├ ', ...Array.from<string>({ length: rows - 1 }).fill('│ ')].join('\n')
-          : '├ ';
-      slot.guideTeeBlock.style.backgroundColor = background;
-    } else {
-      slot.guideTeeBlock.style.backgroundColor = undefined;
-    }
+    slot.rowBox.style.backgroundColor = slot.look === undefined ? undefined : POINTER_BACKGROUNDS[slot.look];
   }
 
-  private ensureElementShell(): Box {
-    if (this.element !== undefined) return this.element;
-    const box = new Box();
-    box.style.paddingTop = 1;
+  private ensureElementShell(): void {
+    if (this.titleBox !== undefined) return;
+    this.style.paddingTop = 1;
+    this.sizes.observe(this);
 
     const titleBox = new Box();
     Object.assign(titleBox.style, { flexDirection: 'row', userSelect: 'none' });
@@ -748,9 +777,7 @@ export class TranscriptGroupComponent implements DomComponent {
     titleFlexBlock.style.flexShrink = 1;
     const titleTailBlock = nowrapBlock();
     titleTailBlock.style.flexShrink = 0;
-    const titlePadBlock = nowrapBlock();
-    Object.assign(titlePadBlock.style, { flexGrow: 1, flexBasis: 0 });
-    titleBox.append(titleHeadBlock, titleFlexBlock, titleTailBlock, titlePadBlock);
+    titleBox.append(titleHeadBlock, titleFlexBlock, titleTailBlock);
     this.onClick(titleBox, () => ({ kind: 'toggleGroup' }));
     bindPointerLook(titleBox, (look) => {
       this.titleHover = look;
@@ -760,27 +787,6 @@ export class TranscriptGroupComponent implements DomComponent {
     this.titleHeadBlock = titleHeadBlock;
     this.titleFlexBlock = titleFlexBlock;
     this.titleTailBlock = titleTailBlock;
-    this.titlePadBlock = titlePadBlock;
-
-    const gapBox = new Box();
-    gapBox.style.height = 1;
-    gapBox.style.userSelect = 'none';
-    this.gapBox = gapBox;
-
-    const showLessBox = new Box();
-    showLessBox.style.userSelect = 'none';
-    const showLessBlock = singleLineBlock();
-    showLessBox.append(showLessBlock);
-    this.onClick(showLessBox, () => {
-      const top = box.getBoundingClientRect().y;
-      const rect = showLessBox.getBoundingClientRect();
-      return { kind: 'showLess', removedLines: Math.max(0, rect.y - top + rect.height - 2) };
-    });
-    bindPointerLook(showLessBox, (look) => {
-      showLessBlock.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
-    });
-    this.showLessBox = showLessBox;
-    this.showLessBlock = showLessBlock;
 
     const tailBox = new Box();
     tailBox.style.userSelect = 'none';
@@ -796,9 +802,26 @@ export class TranscriptGroupComponent implements DomComponent {
     this.tailBox = tailBox;
     this.tailBlock = tailBlock;
     this.tailBlankBox = tailBlankBox;
+  }
 
-    this.element = box;
-    return box;
+  private createExpandedElements(): ExpandedElements {
+    const gapBox = new Box();
+    gapBox.style.height = 1;
+    gapBox.style.userSelect = 'none';
+
+    const showLessBox = new Box();
+    showLessBox.style.userSelect = 'none';
+    const showLessBlock = singleLineBlock();
+    showLessBox.append(showLessBlock);
+    this.onClick(showLessBox, () => {
+      const top = this.getBoundingClientRect().y;
+      const rect = showLessBox.getBoundingClientRect();
+      return { kind: 'showLess', removedLines: Math.max(0, rect.y - top + rect.height - 2) };
+    });
+    bindPointerLook(showLessBox, (look) => {
+      showLessBox.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
+    });
+    return { gapBox, showLessBox, showLessBlock };
   }
 
   private createMemberSlot(item: LogicalTranscriptItem): MemberElementSlot {
@@ -820,10 +843,8 @@ export class TranscriptGroupComponent implements DomComponent {
     subjectBlock.style.flexShrink = 1;
     const suffixBlock = nowrapBlock();
     suffixBlock.style.flexShrink = 0;
-    const padBlock = nowrapBlock();
-    Object.assign(padBlock.style, { flexGrow: 1, flexBasis: 0 });
 
-    rowBox.append(guideBox, verbBlock, subjectBlock, suffixBlock, padBlock);
+    rowBox.append(guideBox, verbBlock, subjectBlock, suffixBlock);
 
     const detailWrapper = new Box();
     const slot: MemberElementSlot = {
@@ -835,12 +856,12 @@ export class TranscriptGroupComponent implements DomComponent {
       verbBlock,
       subjectBlock,
       suffixBlock,
-      padBlock,
       detailWrapper,
       item,
       form: 'line',
       branch: 'middle',
       look: undefined,
+      showsMemberDetail: false,
     };
     this.onClick(slotBox, () =>
       bodyOf(this.model, deriveGroupView(this.model, monotonicNow())).kind === 'rows'
@@ -996,11 +1017,9 @@ export class TranscriptGroupComponent implements DomComponent {
   private readonly onFrame = (time: number): void => {
     this.frameRequest = undefined;
     if (this.disposed) return;
-    const domConnected = this.element?.isConnected === true;
+    const domConnected = this.shownAsElement();
     const lastKey = domConnected ? this.lastElementKey : this.frame?.key;
-    const checkWidth = domConnected
-      ? Math.max(1, this.element!.getBoundingClientRect().width || this.lastWidth)
-      : (lastKey?.width ?? this.lastWidth);
+    const checkWidth = domConnected ? this.lastWidth : (lastKey?.width ?? this.lastWidth);
     const { prepared, thinking } = this.evaluateViewAt(checkWidth, instant(time), false, true);
     if (domConnected) {
       if (lastKey === undefined || !sameFrameKey(lastKey, prepared.key)) {
@@ -1043,14 +1062,16 @@ interface RowFrame {
   readonly lines: string[];
 }
 
-export class TranscriptRowComponent implements DomComponent {
+export class TranscriptRowComponent extends Box implements DomComponent {
   private frame: RowFrame | undefined;
   private lastElementStatus: string | undefined;
   private lastWidth = 80;
   private frameRequest: number | undefined;
   private disposed = false;
+  private readonly sizes = new ResizeObserver(([entry]) => {
+    if (entry !== undefined) this.followWidth(entry.contentRect.width);
+  });
 
-  private element: Box | undefined;
   private rowBox: Box | undefined;
   private markerBlock: TextBlock | undefined;
   private verbBlock: TextBlock | undefined;
@@ -1063,6 +1084,7 @@ export class TranscriptRowComponent implements DomComponent {
     private timeline: TimelineReader,
     private readonly interaction: TranscriptRowInteraction,
   ) {
+    super();
     this.syncFrames();
   }
 
@@ -1073,25 +1095,14 @@ export class TranscriptRowComponent implements DomComponent {
       item.display.setDetailLayoutWidth(this.lastWidth);
     }
     this.syncFrames();
-    if (this.element !== undefined) this.syncElement();
-  }
-
-  setLayoutWidth(width: number): void {
-    const next = Math.max(1, width);
-    if (next === this.lastWidth) return;
-    this.lastWidth = next;
-    if (hasDetailLayoutWidth(this.item.display)) {
-      this.item.display.setDetailLayoutWidth(next);
-    }
-    if (isExpandedComponent(this.item.display)) this.syncElement();
-    else this.syncStatusBlock();
+    this.syncElement();
   }
 
   invalidate(): void {
     this.frame = undefined;
     this.lastElementStatus = undefined;
     this.item.display.invalidate();
-    if (this.element !== undefined) this.syncElement();
+    this.syncElement();
   }
 
   dispose(): void {
@@ -1100,14 +1111,14 @@ export class TranscriptRowComponent implements DomComponent {
   }
 
   [DOM_ELEMENT](): Box {
-    const box = this.ensureElementShell();
+    this.ensureElementShell();
     this.syncElement();
-    return box;
+    return this;
   }
 
   syncElement(now: Instant = monotonicNow()): void {
-    const box = this.element;
-    if (box === undefined) return;
+    const rowBox = this.rowBox;
+    if (rowBox === undefined) return;
     const status = rowStatusOf(this.item, this.timeline, now);
     this.lastElementStatus = statusKey(status, now);
 
@@ -1134,24 +1145,27 @@ export class TranscriptRowComponent implements DomComponent {
     verbBlock.replaceChildren(...(beside ? [verbSpan, ' '] : []));
     Object.assign(
       textBlock.style,
-      open ? { textWrap: 'wrap', textOverflow: undefined } : { textWrap: 'nowrap', textOverflow: 'ellipsis' },
+      open
+        ? { flexGrow: 1, flexBasis: 0, textWrap: 'wrap', textOverflow: undefined, lineClamp: undefined }
+        : { flexGrow: 0, flexBasis: undefined, textWrap: 'nowrap', textOverflow: 'ellipsis', lineClamp: 1 },
     );
     textBlock.replaceChildren(
       ...(beside ? [] : [verbSpan, ...(subject === undefined ? [] : [' '])]),
-      ...(subject === undefined ? [] : [styledSpan(open ? subject : firstLine(subject), { dim: true })]),
-      ...statusSuffixNodes(status, now),
+      ...(subject === undefined ? [] : subjectNodes(this.item, subject)),
+      ...(open ? statusSuffixNodes(status, now) : []),
     );
-    this.statusBlock!.replaceChildren(...statusSuffixNodes(status, now));
-    this.syncStatusBlock();
+    const statusBlock = this.statusBlock!;
+    statusBlock.replaceChildren(...(open ? [] : statusSuffixNodes(status, now)));
+    statusBlock.hidden = statusBlock.textContent.length === 0;
 
-    const children: Element[] = [this.rowBox!];
+    const children: Element[] = [rowBox];
     if (shown && hasRowDetailElement(display)) {
       if (hasDetailLayoutWidth(display)) {
         display.setDetailLayoutWidth(this.lastWidth);
       }
       children.push(display.rowDetailElement());
     }
-    setBoxChildren(box, children);
+    setBoxChildren(this, children);
     this.applyRowLook(now);
   }
 
@@ -1188,7 +1202,7 @@ export class TranscriptRowComponent implements DomComponent {
       event.type !== 'click' ||
       event.button !== 'left' ||
       event.y < 1 ||
-      this.element?.isConnected === true
+      this.shownAsElement()
     ) {
       return undefined;
     }
@@ -1202,24 +1216,24 @@ export class TranscriptRowComponent implements DomComponent {
     return !(status.kind === 'running' && this.item.detailWhile?.includes(status.kind) === true);
   }
 
-  private ensureElementShell(): Box {
-    if (this.element !== undefined) return this.element;
-    const box = new Box();
-    box.style.paddingTop = 1;
+  private ensureElementShell(): void {
+    if (this.rowBox !== undefined) return;
+    this.style.paddingTop = 1;
+    this.sizes.observe(this);
 
     const rowBox = new Box();
-    rowBox.style.flexDirection = 'row';
+    Object.assign(rowBox.style, { flexDirection: 'row', userSelect: 'none' });
     const markerBlock = nowrapBlock();
-    Object.assign(markerBlock.style, { flexShrink: 0, userSelect: 'none' });
+    markerBlock.style.flexShrink = 0;
     const verbBlock = nowrapBlock();
     verbBlock.style.flexShrink = 0;
     const textBlock = singleLineBlock();
-    Object.assign(textBlock.style, { flexGrow: 1, flexBasis: 0 });
+    textBlock.style.flexShrink = 1;
     const statusBlock = nowrapBlock();
-    Object.assign(statusBlock.style, { flexShrink: 0, userSelect: 'none' });
+    statusBlock.style.flexShrink = 0;
     rowBox.append(markerBlock, verbBlock, textBlock, statusBlock);
 
-    box.addEventListener('click', (event) => {
+    this.addEventListener('click', (event) => {
       if (event.defaultPrevented) return;
       if (this.interaction.plainClick !== undefined && !this.interaction.plainClick(event)) return;
       if (!this.canToggleAt(monotonicNow())) return;
@@ -1234,30 +1248,31 @@ export class TranscriptRowComponent implements DomComponent {
       this.applyRowLook(monotonicNow());
     });
 
-    this.element = box;
     this.rowBox = rowBox;
     this.markerBlock = markerBlock;
     this.verbBlock = verbBlock;
     this.textBlock = textBlock;
     this.statusBlock = statusBlock;
-    return box;
   }
 
-  private syncStatusBlock(): void {
-    const { textBlock, statusBlock } = this;
-    if (textBlock === undefined || statusBlock === undefined) return;
-    const columns = this.lastWidth - visibleWidth(rowMarker(this.item));
-    statusBlock.hidden =
-      isExpandedComponent(this.item.display) || visibleWidth(textBlock.textContent) <= columns;
+  private shownAsElement(): boolean {
+    return this.rowBox !== undefined && this.isConnected;
+  }
+
+  private followWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.lastWidth) return;
+    this.lastWidth = next;
+    if (hasDetailLayoutWidth(this.item.display)) {
+      this.item.display.setDetailLayoutWidth(next);
+    }
+    if (isExpandedComponent(this.item.display)) this.syncElement();
   }
 
   private applyRowLook(now: Instant): void {
+    if (this.rowBox === undefined) return;
     const active = this.rowLook !== undefined && this.canToggleAt(now);
-    const background = active ? POINTER_BACKGROUNDS[this.rowLook!] : undefined;
-    if (this.markerBlock !== undefined) this.markerBlock.style.backgroundColor = background;
-    if (this.verbBlock !== undefined) this.verbBlock.style.backgroundColor = background;
-    if (this.textBlock !== undefined) this.textBlock.style.backgroundColor = background;
-    if (this.statusBlock !== undefined) this.statusBlock.style.backgroundColor = background;
+    this.rowBox.style.backgroundColor = active ? POINTER_BACKGROUNDS[this.rowLook!] : undefined;
   }
 
   private live(now: Instant): boolean {
@@ -1282,7 +1297,7 @@ export class TranscriptRowComponent implements DomComponent {
     if (this.disposed) return;
     const now = instant(time);
     const nextStatus = statusKey(rowStatusOf(this.item, this.timeline, now), now);
-    const domConnected = this.element?.isConnected === true;
+    const domConnected = this.shownAsElement();
     const previousStatus = domConnected ? this.lastElementStatus : this.frame?.status;
     if (previousStatus !== undefined && previousStatus !== nextStatus) {
       if (domConnected) this.syncElement(now);
@@ -1344,12 +1359,20 @@ function memberBranch(
   return body.withRow ? 'indent' : 'bare';
 }
 
+function failedCount(n: number): string {
+  return t({ en: ` · ${String(n)} failed`, zh: ` · ${String(n)} 个失败` });
+}
+
+function interruptedCount(n: number): string {
+  return t({ en: ` · ${String(n)} interrupted`, zh: ` · ${String(n)} 个已中断` });
+}
+
 function titleSuffix(view: GroupView, now: Instant): string {
   const { title } = view;
   if (title.kind === 'item') return statusSuffix(title.status, now);
-  const failed = title.failed > 0 ? currentTheme.fg('error', ` · ${String(title.failed)} failed`) : '';
+  const failed = title.failed > 0 ? currentTheme.fg('error', failedCount(title.failed)) : '';
   const interrupted = title.interrupted > 0
-    ? currentTheme.fg('textDim', ` · ${String(title.interrupted)} interrupted`)
+    ? currentTheme.fg('textDim', interruptedCount(title.interrupted))
     : '';
   return `${diffText(title.added, title.removed)}${failed}${interrupted}`;
 }
@@ -1359,10 +1382,10 @@ function titleSuffixNodes(view: GroupView, now: Instant): (Span | string)[] {
   if (title.kind === 'item') return statusSuffixNodes(title.status, now);
   const nodes: (Span | string)[] = [...diffNodes(title.added, title.removed)];
   if (title.failed > 0) {
-    nodes.push(styledSpan(` · ${String(title.failed)} failed`, { color: themeColor('error') }));
+    nodes.push(styledSpan(failedCount(title.failed), { color: themeColor('error') }));
   }
   if (title.interrupted > 0) {
-    nodes.push(styledSpan(` · ${String(title.interrupted)} interrupted`, { color: themeColor('textDim') }));
+    nodes.push(styledSpan(interruptedCount(title.interrupted), { color: themeColor('textDim') }));
   }
   return nodes;
 }
@@ -1405,8 +1428,10 @@ function statusSuffix(status: RowStatus, now: Instant): string {
       const elapsed = status.since === undefined ? '' : elapsedText(status.since, now);
       return elapsed.length === 0 ? '' : currentTheme.dim(elapsed);
     }
-    case 'failed': return currentTheme.dim(' · failed');
-    case 'interrupted': return currentTheme.dim(' · interrupted');
+    case 'failed':
+      return currentTheme.dim(t({ en: ' · failed', zh: ' · 失败' }));
+    case 'interrupted':
+      return currentTheme.dim(t({ en: ' · interrupted', zh: ' · 已中断' }));
     case 'done': {
       const stat = status.stat;
       if (stat === undefined) return '';
@@ -1423,9 +1448,9 @@ function statusSuffixNodes(status: RowStatus, now: Instant): (Span | string)[] {
       return elapsed.length === 0 ? [] : [styledSpan(elapsed, { dim: true })];
     }
     case 'failed':
-      return [styledSpan(' · failed', { dim: true })];
+      return [styledSpan(t({ en: ' · failed', zh: ' · 失败' }), { dim: true })];
     case 'interrupted':
-      return [styledSpan(' · interrupted', { dim: true })];
+      return [styledSpan(t({ en: ' · interrupted', zh: ' · 已中断' }), { dim: true })];
     case 'done': {
       const stat = status.stat;
       if (stat === undefined) return [];
@@ -1451,10 +1476,6 @@ function diffNodes(added: number, removed: number): (Span | string)[] {
 
 function rowHead(item: LogicalTranscriptItem, status: RowStatus): string {
   return currentTheme.boldFg(status.kind === 'failed' ? 'error' : 'textDim', item.label.rowVerb);
-}
-
-function firstLine(subject: string): string {
-  return oneLine(subject.replaceAll('\r\n', '\n'));
 }
 
 function rowMarker(item: LogicalTranscriptItem): string {

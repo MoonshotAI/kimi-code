@@ -1668,7 +1668,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         expect(typeof feature.env).toBe('string');
         expect(typeof feature.enabled).toBe('boolean');
         expect(typeof feature.active).toBe('boolean');
-        expect(['experimental', 'beta', 'ga']).toContain(feature.stage);
+        expect(['experimental', 'beta', 'canary', 'ga']).toContain(feature.stage);
         expect(['immediate', 'next-session', 'restart']).toContain(feature.effectTiming);
       }
       const betaState = await harness.getExperimentalBetaState();

@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'));
 
-import { collectMatchRanges, isApplePlatform } from '../../../src/renderer/core/lib';
+import { collectMatchRanges, isApplePlatform, TRANSCRIPT_SEARCH_DEBOUNCE_MS } from '../../../src/renderer/core/lib';
 import { openDialogCount } from '../../../src/renderer/ui';
+import { useTurnFolding } from '../../../src/renderer/client/composables';
 import { useSessionSelection } from '../../../src/renderer/client/composables/useSessionSelection';
 import { cleanup, msg, nextMillisecond, press, screen, settle, typeInto } from './helpers/dom';
 import { addSession, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, type ConversationRig, userMessage, watchSizes } from './helpers/conversationRig';
 
-const SEARCH_DEBOUNCE_MS = 800;
+const SEARCH_DEBOUNCE_MS = TRANSCRIPT_SEARCH_DEBOUNCE_MS;
 
 class FakeHighlight {
   readonly ranges: Range[] = [];
@@ -196,7 +197,7 @@ describe('searching in the open conversation', () => {
     write(' on 9100.');
     await vi.advanceTimersByTimeAsync(20);
     typeInto(searchBox(), '9100');
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(Math.floor(SEARCH_DEBOUNCE_MS / 2));
     expect(isSearching()).toBe(true);
     expect(currentMatch()).toBe('port in Which port does the server use?');
 
@@ -399,7 +400,8 @@ describe('searching in the open conversation', () => {
       await vi.advanceTimersByTimeAsync(250);
     }
     expect(allMatches().length).toBeGreaterThan(5);
-    expect(resultCount()).toBe(`2/${allMatches().length} results`);
+    const unmountedMatches = rig.host.querySelector('[data-row-key="u2"]') ? 0 : 1;
+    expect(resultCount()).toBe(`2/${allMatches().length + unmountedMatches} results`);
   });
 
   it('stays on the current match when earlier messages with more matches come in above it', async () => {
@@ -443,7 +445,7 @@ describe('searching in the open conversation', () => {
     expect(more.getAttribute('aria-expanded')).toBe('false');
     layout.scrollTo(2);
     await searchFor('line 39');
-    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: msg('conversation.userMessage.collapse') }).getAttribute('aria-expanded')).toBe('true');
     expect(layout.messageInView()).toContain('line 39');
   });
 
@@ -482,6 +484,144 @@ describe('searching in the open conversation', () => {
     await settle();
     expect(document.activeElement).toBe(searchBox());
   });
+
+  it('keeps virtualization active on long conversations and jumps cleanly to unmounted matches', async () => {
+    const longTurns = Array.from({ length: 30 }, (_, index) => {
+      if (index === 0) return exchange(index, 'Beacon at the very start.', 'Another beacon in reply zero.');
+      if (index === 14) return exchange(index, 'Midway beacon check.', 'All clear.');
+      if (index === 29) return exchange(index, 'Final turn.', 'Closing beacon here.');
+      return exchange(index, `Question ${index}`, `Answer ${index}`);
+    });
+    const { rig, layout } = await openSearch({ turns: longTurns });
+
+    layout.scrollTo(59);
+    await settle();
+    const mountedRows = () => rig.host.querySelectorAll('[role="listitem"][data-row-key]').length;
+    expect(mountedRows()).toBeLessThan(20);
+
+    await searchFor('beacon');
+    expect(mountedRows()).toBeLessThan(20);
+    expect(resultCount()).toBe('4/4 results');
+    expect(currentMatch()).toBe('beacon in Closing beacon here.');
+
+    press(searchBox(), 'Enter');
+    await eventually(() => expect(currentMatch()).toBe('Beacon in Beacon at the very start.'));
+    expect(resultCount()).toBe('1/4 results');
+    expect(layout.messageInView()).toContain('Beacon at the very start.');
+    expect(mountedRows()).toBeLessThan(20);
+
+    press(searchBox(), 'Enter');
+    press(searchBox(), 'Enter');
+    await eventually(() => expect(currentMatch()).toBe('beacon in Midway beacon check.'));
+    expect(resultCount()).toBe('3/4 results');
+    expect(layout.messageInView()).toContain('Midway beacon check.');
+    expect(mountedRows()).toBeLessThan(20);
+
+    searchBox().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
+    await eventually(() => expect(currentMatch()).toBe('beacon in Another beacon in reply zero.'));
+    expect(resultCount()).toBe('2/4 results');
+
+    const otherId = addSession([exchange(0, 'Other session beacon.', 'Done.')]);
+    await useSessionSelection().selectSession(otherId);
+    await eventually(() => expect(resultCount()).toBe('1/1 results'));
+    expect(currentMatch()).toBe('beacon in Other session beacon.');
+
+    press(searchBox(), 'Escape');
+    await settle();
+    expect(screen.queryByRole('search')).toBeNull();
+    expect(allMatches()).toEqual([]);
+  });
+
+  it('restores focus to an originating turn control on Escape after jumping to a distant unmounted match', async () => {
+    const longTurns = Array.from({ length: 30 }, (_, index) => {
+      if (index === 0) return exchange(index, 'Origin target far above.', 'First reply.');
+      if (index === 29) {
+        const longText = Array.from({ length: 20 }, (_, line) => `tail line ${line}`).join('\n');
+        return exchange(index, longText, 'Tail reply.');
+      }
+      return exchange(index, `Question ${index}`, `Answer ${index}`);
+    });
+    const rig = await openConversation({ turns: longTurns });
+    const layout = stackMessages(rig.host);
+    layout.scrollTo(58);
+    await settle();
+
+    const originRow = rig.host.querySelector<HTMLElement>('[data-row-key="u29"]');
+    expect(originRow).not.toBeNull();
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.textContent = 'Focus origin';
+    originRow!.append(trigger);
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    pressFind(trigger);
+    await settle();
+    expect(document.activeElement).toBe(searchBox());
+
+    await searchFor('Origin target far above');
+    await eventually(() => expect(currentMatch()).toBe('Origin target far above in Origin target far above.'));
+    expect(trigger.isConnected).toBe(true);
+
+    press(searchBox(), 'Escape');
+    await settle();
+    expect(screen.queryByRole('search')).toBeNull();
+    expect(trigger.isConnected).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('invalidates cached DOM counts for unmounted turns when folding settings change', async () => {
+    const { turnFolding, setTurnFolding } = useTurnFolding();
+    const previousFolding = turnFolding.value;
+    setTurnFolding(true);
+    try {
+      const longTurns = Array.from({ length: 20 }, (_, index) => {
+        if (index === 0) {
+          return {
+            ...exchange(0, 'Ask zero', 'Final visible zero.'),
+            items: [
+              userMessage('u0', 'Ask zero'),
+              {
+                type: 'assistant_message' as const,
+                item_id: 'a0-mid',
+                status: 'ended' as const,
+                outcome: 'completed' as const,
+                created_at: '2026-01-01T00:00:00.000Z',
+                text: 'Hidden folded lantern.',
+              },
+              {
+                type: 'tool_call' as const,
+                item_id: 'tc0',
+                status: 'ended' as const,
+                outcome: 'completed' as const,
+                created_at: '2026-01-01T00:00:00.000Z',
+                started_at: '2026-01-01T00:00:00.000Z',
+                name: 'Read',
+                input: { path: 'a.ts' },
+                output: 'ok',
+              },
+              reply('a0', 'Final visible lantern.'),
+            ],
+          };
+        }
+        return exchange(index, `Q${index}`, `A${index}`);
+      });
+      const { layout } = await openSearch({ turns: longTurns });
+      layout.scrollTo(0);
+      await settle();
+      await searchFor('lantern');
+      expect(resultCount()).toBe('1/1 results');
+
+      layout.scrollTo(39);
+      await settle();
+      setTurnFolding(false);
+      await settle();
+      await searchFor('lantern');
+      expect(resultCount()).toBe('1/2 results');
+    } finally {
+      setTurnFolding(previousFolding);
+    }
+  });
 });
 
 describe('what counts as a match', () => {
@@ -507,9 +647,32 @@ describe('what counts as a match', () => {
     { name: 'characters with a meaning in patterns', html: '<p>run a.b (now) and axb</p>', query: 'a.b (', matches: ['a.b ('] },
     { name: 'another case and another spelling of a letter', html: '<p>STRASSE and Straße</p>', query: 'straße', matches: ['STRASSE', 'Straße'] },
     { name: 'text the page does not show', html: '<style>port</style><div inert>port</div><p>port</p>', query: 'port', matches: ['port'] },
+    { name: 'virtualized history navigation buttons are ignored', html: '<button class="history-navigation">Previous item</button><p>Previous item</p>', query: 'Previous item', matches: ['Previous item'] },
+    { name: 'hidden enhanced code host is ignored while fallback is visible', html: '<div data-markstream-host-hidden="true"><p>token</p></div><pre>token</pre>', query: 'token', matches: ['token'] },
   ])('$name', ({ html, query, matches }) => {
     stubBrowser();
     expect(found(html, query)).toEqual(matches);
+  });
+
+  it('finds matches inside open shadow roots without double-counting unslotted light DOM fallback', () => {
+    stubBrowser();
+    const root = document.createElement('div');
+    const host = document.createElement('diffs-container');
+    const lightFallback = document.createElement('pre');
+    lightFallback.textContent = 'const lantern = 42;';
+    host.append(lightFallback);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = '.lantern { color: red; }';
+    const pre = document.createElement('pre');
+    pre.style.whiteSpace = 'pre';
+    pre.textContent = 'const lantern = 42;';
+    shadow.append(style, pre);
+    root.append(host);
+    document.body.append(root);
+    const texts = collectMatchRanges(root, 'lantern').ranges.map((range) => range.toString());
+    root.remove();
+    expect(texts).toEqual(['lantern']);
   });
 
   it.each([
