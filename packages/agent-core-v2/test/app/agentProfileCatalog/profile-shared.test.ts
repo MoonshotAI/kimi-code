@@ -6,13 +6,10 @@ import type {
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import {
   DEFAULT_REPLY_RENDERING,
+  delegatableSubagentAllowlist,
   renderAgentProfilePrompt,
-  profileCanDelegate,
   renderPromptTemplateResult,
   renderSystemPromptResult,
-  rootDelegationExtras,
-  subagentAllowlistFor,
-  withoutDelegatingTargets,
 } from '#/app/agentProfileCatalog/profile-shared';
 import {
   ORGANIZATION_INSTRUCTIONS_HINT,
@@ -172,122 +169,143 @@ describe('renderSystemPromptResult', () => {
   });
 });
 
-describe('subagentAllowlistFor', () => {
-  const catalogWithDefault = (subagents: readonly string[] | undefined) => ({
-    getDefault: () => ({ subagents }),
-  });
+describe('delegatableSubagentAllowlist', () => {
+  interface TestProfileSpec {
+    readonly name: string;
+    readonly sourceId?: string;
+    readonly tools?: readonly string[];
+    readonly disallowedTools?: readonly string[];
+    readonly subagents?: readonly string[];
+  }
 
-  it('inherits the default profile allowlist when the caller declares none', () => {
-    expect(subagentAllowlistFor(catalogWithDefault(['coder']), { profileName: 'custom' })).toEqual([
+  function makeCatalog(
+    defaultSubagents: readonly string[] | undefined,
+    specs: readonly TestProfileSpec[] = [],
+    defaultSourceId = 'builtin',
+  ) {
+    const defaultProfile = { name: 'agent', subagents: defaultSubagents };
+    const entries = new Map<string, TestProfileSpec>(
+      specs.map((spec) => [spec.name, spec]),
+    );
+    if (!entries.has('agent')) {
+      entries.set('agent', { name: 'agent', sourceId: defaultSourceId, subagents: defaultSubagents });
+    }
+    return {
+      getDefault: () => defaultProfile,
+      get: (name: string) => entries.get(name),
+      list: () => [...entries.values()],
+      inspect: (name: string) => {
+        const found = entries.get(name);
+        return found === undefined ? undefined : { sourceId: found.sourceId ?? 'builtin' };
+      },
+    };
+  }
+
+  it('inherits the default profile allowlist and drops delegating targets when caller declares none', () => {
+    const catalog = makeCatalog(['coder', 'orchestrator', 'explore', 'missing'], [
+      { name: 'coder', tools: ['Read', 'Bash'] },
+      { name: 'orchestrator', tools: ['Agent', 'Read'] },
+      { name: 'explore', tools: ['Agent'], disallowedTools: ['Agent'] },
+    ]);
+
+    expect(delegatableSubagentAllowlist(catalog, { profileName: 'custom' })).toEqual([
       'coder',
+      'explore',
+      'missing',
     ]);
   });
 
   it('keeps an explicit empty caller allowlist instead of inheriting', () => {
+    const catalog = makeCatalog(['coder'], [{ name: 'coder', tools: ['Read'] }]);
+
     expect(
-      subagentAllowlistFor(catalogWithDefault(['coder']), { profileName: 'custom', subagents: [] }),
+      delegatableSubagentAllowlist(catalog, { profileName: 'custom', subagents: [] }),
     ).toEqual([]);
   });
 
   it('treats a lone "*" allowlist as unrestricted', () => {
+    const catalog = makeCatalog(['coder'], [{ name: 'coder', tools: ['Read'] }]);
+
     expect(
-      subagentAllowlistFor(catalogWithDefault(['coder']), {
+      delegatableSubagentAllowlist(catalog, {
         profileName: 'custom',
         subagents: ['*'],
       }),
     ).toBeUndefined();
+    expect(
+      delegatableSubagentAllowlist(makeCatalog(['*']), { isMain: true, profileName: 'agent' }),
+    ).toBeUndefined();
   });
 
-  it('unions root delegation extras over the declared allowlist', () => {
+  it('unions discovered file-sourced profiles for the main agent and excludes feature profiles', () => {
+    const catalog = makeCatalog(['coder', 'explore'], [
+      { name: 'coder', tools: ['Read'] },
+      { name: 'explore', tools: ['Read'] },
+      { name: 'tower-worker', sourceId: 'feature:tower', tools: ['Read'] },
+      { name: 'reviewer', sourceId: 'workspace', tools: ['Read'] },
+    ]);
+
     expect(
-      subagentAllowlistFor(
-        catalogWithDefault(['coder']),
-        { profileName: 'agent', subagents: ['coder'] },
-        ['reviewer'],
+      delegatableSubagentAllowlist(catalog, { isMain: true, profileName: 'agent' }),
+    ).toEqual(['coder', 'explore', 'reviewer']);
+    expect(
+      delegatableSubagentAllowlist(catalog, {
+        isMain: true,
+        profileName: 'agent',
+        subagents: ['coder', 'explore'],
+      }),
+    ).toEqual(['coder', 'explore', 'reviewer']);
+  });
+
+  it('keeps subagents without explicit allowlist on the terminal base without discovered extras', () => {
+    const catalog = makeCatalog(['coder'], [
+      { name: 'coder', tools: ['Read'] },
+      { name: 'reviewer', sourceId: 'workspace', tools: ['Read'] },
+    ]);
+
+    expect(
+      delegatableSubagentAllowlist(catalog, { isMain: false, profileName: 'coder' }),
+    ).toEqual(['coder']);
+  });
+
+  it('honors an explicit allowlist on a discovered main profile or overridden agent.md', () => {
+    const catalog = makeCatalog(['coder', 'explore'], [
+      { name: 'coder', tools: ['Read'] },
+      { name: 'explore', tools: ['Read'] },
+      { name: 'reviewer', sourceId: 'workspace', tools: ['Read'] },
+    ]);
+
+    expect(
+      delegatableSubagentAllowlist(catalog, {
+        isMain: true,
+        profileName: 'reviewer',
+        subagents: ['coder'],
+      }),
+    ).toEqual(['coder']);
+    expect(
+      delegatableSubagentAllowlist(catalog, {
+        isMain: true,
+        profileName: 'ghost',
+        subagents: ['coder'],
+      }),
+    ).toEqual(['coder']);
+
+    const overriddenCatalog = makeCatalog(
+      ['coder'],
+      [
+        { name: 'agent', sourceId: 'workspace', subagents: ['coder'] },
+        { name: 'coder', tools: ['Read'] },
+        { name: 'reviewer', sourceId: 'workspace', tools: ['Read'] },
+      ],
+      'workspace',
+    );
+    expect(
+      delegatableSubagentAllowlist(
+        overriddenCatalog,
+        { isMain: true, profileName: 'agent', subagents: ['coder'] },
+        { builtinSubagents: ['coder', 'explore', 'plan'] },
       ),
-    ).toEqual(['coder', 'reviewer']);
-  });
-
-  it('stays unrestricted for a lone "*" even with root extras', () => {
-    expect(
-      subagentAllowlistFor(catalogWithDefault(['*']), { profileName: 'agent' }, ['reviewer']),
-    ).toBeUndefined();
-  });
-});
-
-describe('rootDelegationExtras', () => {
-  const catalog = {
-    inspect: (name: string) =>
-      name === 'ghost'
-        ? undefined
-        : name === 'agent' || name === 'coder'
-          ? { sourceId: 'builtin' }
-          : name === 'tower-worker'
-            ? { sourceId: 'feature:tower' }
-            : { sourceId: 'workspace' },
-  };
-  const profiles = [
-    { name: 'agent' },
-    { name: 'coder' },
-    { name: 'tower-worker' },
-    { name: 'reviewer' },
-  ];
-
-  it('collects discovered file-sourced profiles except the default itself', () => {
-    expect(
-      rootDelegationExtras(catalog, { profileName: 'agent', subagents: ['coder'] }, profiles),
-    ).toEqual(['reviewer']);
-  });
-
-  it('honors an explicit allowlist on a discovered main profile instead of unioning', () => {
-    expect(
-      rootDelegationExtras(catalog, { profileName: 'reviewer', subagents: ['coder'] }, profiles),
-    ).toBeUndefined();
-  });
-
-  it('honors an explicit allowlist even after the profile leaves the catalog', () => {
-    expect(
-      rootDelegationExtras(catalog, { profileName: 'ghost', subagents: ['coder'] }, profiles),
-    ).toBeUndefined();
-  });
-
-  it('unions for a discovered main profile that declares no allowlist', () => {
-    expect(rootDelegationExtras(catalog, { profileName: 'reviewer' }, profiles)).toEqual([
-      'reviewer',
-    ]);
-  });
-});
-
-describe('profileCanDelegate', () => {
-  it('treats an omitted tools list as delegation-capable', () => {
-    expect(profileCanDelegate({})).toBe(true);
-  });
-
-  it('treats a tools list without Agent and AgentSwarm as terminal', () => {
-    expect(profileCanDelegate({ tools: ['Read', 'Bash'] })).toBe(false);
-  });
-
-  it('honors disallowedTools over the tools allowlist', () => {
-    expect(profileCanDelegate({ tools: ['Agent'], disallowedTools: ['Agent'] })).toBe(false);
-    expect(profileCanDelegate({ tools: ['AgentSwarm'] })).toBe(true);
-  });
-});
-
-describe('withoutDelegatingTargets', () => {
-  it('drops delegation-capable targets and keeps terminal and unknown ones', () => {
-    const catalog = {
-      get: (name: string) =>
-        name === 'coder'
-          ? { tools: ['Agent', 'Read'] as readonly string[] }
-          : name === 'explore'
-            ? { tools: ['Read'] as readonly string[] }
-            : undefined,
-    };
-
-    expect(withoutDelegatingTargets(catalog, ['coder', 'explore', 'missing'])).toEqual([
-      'explore',
-      'missing',
-    ]);
+    ).toEqual(['coder']);
   });
 });
 

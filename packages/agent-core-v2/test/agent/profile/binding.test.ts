@@ -275,7 +275,7 @@ describe('AgentProfileService.bind', () => {
     expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'code-reviewer']);
   });
 
-  it('recomputes the bound subagent allowlist when the catalog gains a profile after bind', async () => {
+  it('resolves discovered subagent profiles live from the catalog without rewriting profile.bind', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     ctx = await openTestAgent(
       {
@@ -302,7 +302,10 @@ describe('AgentProfileService.bind', () => {
     const svc = ctx.get(IAgentLoopService);
 
     await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    expect(svc.bindingSnapshot().subagents).toBeUndefined();
     await svc.applyBindingSnapshot({ ...svc.bindingSnapshot(), thinkingLevel: 'off' });
+    await ctx.get(IWireService).flush();
+    const bindCount = persistence.records.filter((record) => record.type === 'profile.bind').length;
     expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan']);
     expect(svc.bindingSnapshot().thinkingLevel).toBe('off');
     expect(svc.getEffectiveThinkingLevel()).toBe('high');
@@ -325,10 +328,13 @@ describe('AgentProfileService.bind', () => {
     await ctx.get(IWireService).flush();
 
     expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'code-reviewer']);
+    expect(svc.bindingSnapshot().subagents).toBeUndefined();
     expect(svc.bindingSnapshot().thinkingLevel).toBe('off');
     expect(svc.getEffectiveThinkingLevel()).toBe('high');
+    expect(persistence.records.filter((record) => record.type === 'profile.bind')).toHaveLength(
+      bindCount,
+    );
 
-    const bindCount = persistence.records.filter((record) => record.type === 'profile.bind').length;
     await ctx.get(ISessionAgentProfileCatalog).reload();
     await new Promise((resolve) => setTimeout(resolve, 0));
     await ctx.get(IWireService).flush();

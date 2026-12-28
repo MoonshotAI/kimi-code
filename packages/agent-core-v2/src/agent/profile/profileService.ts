@@ -62,10 +62,9 @@ import { findInactiveToolPatterns, literalToolNames, type InactiveToolPattern } 
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import {
+    delegatableSubagentAllowlist,
+    persistedSubagentAllowlist,
     renderAgentProfilePrompt,
-    rootDelegationExtras,
-    subagentAllowlistFor,
-    withoutDelegatingTargets,
 } from '#/app/agentProfileCatalog/profile-shared';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
@@ -344,32 +343,12 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     };
   }
 
-  private bindSubagents(
-    profileName: string | undefined,
-    subagents: readonly string[] | undefined,
-  ): readonly string[] | undefined {
-    if (this.scopeContext.agentId !== MAIN_AGENT_ID) return subagents;
-    const caller = { profileName, subagents };
-    const extras = rootDelegationExtras(this.catalog, caller, this.catalog.list());
-    const allowlist = subagentAllowlistFor(this.catalog, caller, extras);
-    if (allowlist === undefined) return subagents;
-    if (subagents !== undefined) return allowlist;
-    return withoutDelegatingTargets(this.catalog, allowlist);
-  }
-
-  async refreshBoundSubagentAllowlist(
-    current?: ProfileBindingSnapshot,
-  ): Promise<ProfileBindingSnapshot | undefined> {
-    if (this.scopeContext.agentId !== MAIN_AGENT_ID || current?.profileName === undefined) return undefined;
-    await this.catalog.ready;
-    const subagents = this.bindSubagents(current.profileName, current.subagents);
-    if (
-      subagents?.length !== current.subagents?.length ||
-      subagents?.some((name, index) => name !== current.subagents?.[index])
-    ) {
-      return { ...current, subagents };
-    }
-    return undefined;
+  private snapshotSubagents(profile: ResolvedAgentProfile): readonly string[] | undefined {
+    return persistedSubagentAllowlist(
+      profile,
+      this.catalog.inspect(profile.name)?.sourceId,
+      this.builtinProfiles.getDefault().subagents,
+    );
   }
 
   bind(input: BindAgentInput): Promise<ProfileBindingSnapshot> {
@@ -454,7 +433,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       agentsMdPaths: context.agentsMdPaths ?? [],
       activeToolNames: profile.tools,
       disallowedTools: profile.disallowedTools ?? [],
-      subagents: this.bindSubagents(profile.name, profile.subagents),
+      subagents: this.snapshotSubagents(profile),
     };
     if (updateDefault) {
       this.defaultBinding = snapshot;
@@ -576,9 +555,26 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       agentsMdPaths: snapshot.agentsMdPaths,
       activeToolNames: snapshot.activeToolNames === undefined ? undefined : [...snapshot.activeToolNames],
       disallowedTools: [...(snapshot.disallowedTools ?? [])],
-      subagents: snapshot.subagents === undefined ? undefined : [...snapshot.subagents],
+      subagents: this.effectiveSubagents(snapshot),
       environmentDisclosure: snapshot.environmentDisclosure,
     };
+  }
+
+  private effectiveSubagents(snapshot: ProfileBindingSnapshot): readonly string[] | undefined {
+    if (snapshot.subagents !== undefined) return [...snapshot.subagents];
+    if (this.scopeContext.agentId !== MAIN_AGENT_ID || snapshot.profileName === undefined) {
+      return undefined;
+    }
+    const allowlist = delegatableSubagentAllowlist(
+      this.catalog,
+      {
+        isMain: true,
+        profileName: snapshot.profileName,
+        subagents: snapshot.subagents,
+      },
+      { builtinSubagents: this.builtinProfiles.getDefault().subagents },
+    );
+    return allowlist === undefined ? undefined : [...allowlist];
   }
 
   getEffectiveThinkingLevel(snapshot: ProfileBindingSnapshot = this.profileState): ThinkingEffort {

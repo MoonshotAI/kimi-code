@@ -2,7 +2,6 @@ import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
-import type { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { ModelCapability } from '#/features/providerCatalog/catalog/capability';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
@@ -40,7 +39,6 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     private readonly dispatcher: IEventDispatcher,
     private readonly scopeContext: IAgentScopeContext,
     private readonly discovery: IProviderDiscoveryService,
-    private readonly catalog: ISessionAgentProfileCatalog,
     private readonly telemetry: ITelemetryService,
     private readonly systemPromptChanged: (value: string) => void,
     private readonly requesterInvalidated: () => void,
@@ -225,11 +223,6 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     this.activeToolNamesOverlay = active.filter((candidate) => candidate !== name);
   }
 
-  async refreshBoundSubagentAllowlist(): Promise<void> {
-    const snapshot = await this.profile.refreshBoundSubagentAllowlist(this.state.profile);
-    if (snapshot !== undefined) await this.setProfile(snapshot);
-  }
-
   restore(snapshot: LoopJournalSnapshot): void {
     this.state = { profile: snapshot.profile, bound: snapshot.profileBound };
     this.requesterInvalidated();
@@ -250,6 +243,5 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     const replacement = modelAlias === undefined ? undefined : this.discovery.retiredModelReplacement(modelAlias);
     if (replacement !== undefined) await this.setModel(replacement).catch(() => {});
     this.profile.afterConfigDispatch({ modelAlias: this.state.profile?.modelAlias }, this.snapshot());
-    await this.refreshBoundSubagentAllowlist();
   }
 }

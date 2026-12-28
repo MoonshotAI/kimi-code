@@ -1,13 +1,16 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { Fiber, ServiceFunctionRecipe } from '#/_base/di/fiber';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { delegatableSubagentAllowlist } from '#/app/agentProfileCatalog/profile-shared';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ReminderFold } from '#/features/reminder/types';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 
 export const SUBAGENT_ROLES_REMINDER_VARIANT = 'subagent_roles';
@@ -56,19 +59,28 @@ export const subagentRolesReminderService = Object.assign(
     const loop = fiber.get(IAgentLoopService);
     const toolPolicy = fiber.get(IAgentToolPolicyService);
     const catalog = fiber.get(ISessionAgentProfileCatalog);
+    const scopeContext = fiber.get(IAgentScopeContext);
+    const builtinProfiles = fiber.get(IBuiltinAgentProfileLoader);
+    const isMain = scopeContext.agentId === MAIN_AGENT_ID;
 
     const registration = reminder.registerState<SubagentRolesFoldState>(
       SUBAGENT_ROLES_REMINDER_VARIANT,
       subagentRolesFold,
       async (state, { signal }) => {
-        const own = loop.data();
-        if (own.profileName === undefined) return undefined;
+        const snapshot = loop.bindingSnapshot();
+        if (snapshot.profileName === undefined) return undefined;
         if (!toolPolicy.isToolActive('Agent') && !toolPolicy.isToolActive('AgentSwarm')) return undefined;
 
         await catalog.ready;
         signal?.throwIfAborted();
 
-        const next = listingEntries(visibleProfiles(catalog, own));
+        const next = listingEntries(
+          visibleProfiles(
+            catalog,
+            { isMain, profileName: snapshot.profileName, subagents: snapshot.subagents },
+            builtinProfiles.getDefault().subagents,
+          ),
+        );
         if (state.needsFull) {
           return {
             content: `Available agent types (pass via subagent_type):\n${renderRoleLines(next)}`,
@@ -95,6 +107,8 @@ export const subagentRolesReminderService = Object.assign(
       IAgentLoopService,
       IAgentToolPolicyService,
       ISessionAgentProfileCatalog,
+      IAgentScopeContext,
+      IBuiltinAgentProfileLoader,
     ],
   },
 ) as ServiceFunctionRecipe;
@@ -107,10 +121,15 @@ function originOf(message: Message): PromptOrigin | undefined {
 
 function visibleProfiles(
   catalog: ISessionAgentProfileCatalog,
-  own: { readonly profileName?: string; readonly subagents?: readonly string[] },
+  own: {
+    readonly isMain?: boolean;
+    readonly profileName?: string;
+    readonly subagents?: readonly string[];
+  },
+  builtinSubagents?: readonly string[],
 ): readonly AgentProfile[] {
   const profiles = catalog.list();
-  const allowlist = delegatableSubagentAllowlist(catalog, own);
+  const allowlist = delegatableSubagentAllowlist(catalog, own, { builtinSubagents });
   if (allowlist === undefined) return profiles;
   return profiles.filter((profile) => allowlist.includes(profile.name));
 }

@@ -7,6 +7,7 @@ import {
 } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
 import { applyProfilePromptPrefix } from '#/app/agentProfileCatalog/promptPrefix';
+import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import {
   delegatableSubagentAllowlist,
   subagentTypeNotAllowedMessage,
@@ -22,7 +23,7 @@ import { IConfigService } from '#/app/config/config';
 import { ILogService } from '#/_base/log/log';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
-import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 
 import {
   type AgentRunHandle,
@@ -74,6 +75,8 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @ILogService private readonly log: ILogService,
+    @IBuiltinAgentProfileLoader
+    private readonly builtinProfiles?: IBuiltinAgentProfileLoader,
   ) {
     super();
   }
@@ -91,12 +94,22 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
   async planSpawn(input: SubagentSpawnPlanInput): Promise<SubagentSpawnPlan> {
     const caller = this.requireCaller(input.callerAgentId);
     await this.catalog.ready;
-    const own = caller.accessor.get(IAgentLoopService).data();
+    const loop = caller.accessor.get(IAgentLoopService);
+    const own = loop.data();
+    const snapshot = loop.bindingSnapshot?.() ?? own;
     const requestedProfileName =
       input.profileName !== undefined && input.profileName.length > 0
         ? input.profileName
         : DEFAULT_PROFILE_NAME;
-    const allowlist = delegatableSubagentAllowlist(this.catalog, own);
+    const allowlist = delegatableSubagentAllowlist(
+      this.catalog,
+      {
+        isMain: caller.id === MAIN_AGENT_ID,
+        profileName: snapshot.profileName,
+        subagents: snapshot.subagents,
+      },
+      { builtinSubagents: this.builtinProfiles?.getDefault().subagents },
+    );
     if (allowlist !== undefined && !allowlist.includes(requestedProfileName)) {
       throw new Error2(
         ErrorCodes.AGENT_TYPE_NOT_ALLOWED,

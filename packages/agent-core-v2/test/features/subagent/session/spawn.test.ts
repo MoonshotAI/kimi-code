@@ -14,6 +14,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
 import { ILogService } from '#/_base/log/log';
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
@@ -206,6 +207,12 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       list: () => [stubAgentContext(CALLER_ID, 1)],
       remove: async () => {},
     } as unknown as IAgentLifecycleService);
+    ix.stub(IBuiltinAgentProfileLoader, {
+      _serviceBrand: undefined,
+      get: (name: string) => profiles.find((profile) => profile.name === name),
+      getDefault: () => profiles[0]!,
+      list: () => profiles,
+    });
     ix.stub(ISessionAgentProfileCatalog, {
       _serviceBrand: undefined,
       ready: Promise.resolve(),

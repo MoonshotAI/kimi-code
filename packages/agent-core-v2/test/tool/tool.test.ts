@@ -956,10 +956,12 @@ describe('subagent roles reminder', () => {
     const coder = testProfile({
       name: 'coder',
       description: 'Coder',
+      tools: ['Read', 'Edit'],
     });
     const explore = testProfile({
       name: 'explore',
       description: 'Explorer',
+      tools: ['Read'],
     });
     const live = mutableCatalog(agent, [coder, explore]);
     ctx = await openTestAgent(
@@ -992,6 +994,7 @@ describe('subagent roles reminder', () => {
     live.profiles[0] = testProfile({
       name: 'coder',
       description: 'Updated coder',
+      tools: ['Read', 'Edit'],
       prompt: 'coder v2',
     });
     await live.fire();
