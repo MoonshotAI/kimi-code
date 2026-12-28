@@ -77,6 +77,7 @@ import KimiLeftPanelExpand from '~icons/kimi/left-panel-expand';
 import KimiRightPanel from '~icons/kimi/right-panel';
 import KimiRightPanelExpand from '~icons/kimi/right-panel-expand';
 import KimiLightMode from '~icons/kimi/light-mode';
+import KimiHook from '~icons/kimi/hook';
 import KimiLink from '~icons/kimi/link';
 import KimiList from '~icons/kimi/list';
 import KimiMail from '~icons/kimi/mail';
@@ -211,7 +212,6 @@ import RiSparklingLine from '~icons/ri/sparkling-line';
 import RiFolderFill from '~icons/ri/folder-fill';
 import RiGitBranchLine from '~icons/ri/git-branch-line';
 import RiGitForkLine from '~icons/ri/git-fork-line';
-import RiAnchorLine from '~icons/ri/anchor-line';
 import KimiGitBranchCloud from '~icons/kimi/git-branch-cloud';
 import KimiGitForkCloud from '~icons/kimi/git-fork-cloud';
 import KimiGitForkOff from '~icons/kimi/git-fork-off';
@@ -366,6 +366,7 @@ import RawKimiLeftPanelExpand from '~icons/kimi/left-panel-expand?raw';
 import RawKimiRightPanel from '~icons/kimi/right-panel?raw';
 import RawKimiRightPanelExpand from '~icons/kimi/right-panel-expand?raw';
 import RawKimiLightMode from '~icons/kimi/light-mode?raw';
+import RawKimiHook from '~icons/kimi/hook?raw';
 import RawKimiLink from '~icons/kimi/link?raw';
 import RawKimiList from '~icons/kimi/list?raw';
 import RawKimiMail from '~icons/kimi/mail?raw';
@@ -493,7 +494,6 @@ import RawSparklingLine from '~icons/ri/sparkling-line?raw';
 import RawFolderFill from '~icons/ri/folder-fill?raw';
 import RawGitBranchLine from '~icons/ri/git-branch-line?raw';
 import RawGitForkLine from '~icons/ri/git-fork-line?raw';
-import RawAnchorLine from '~icons/ri/anchor-line?raw';
 import RawKimiGitBranchCloud from '~icons/kimi/git-branch-cloud?raw';
 import RawKimiGitForkCloud from '~icons/kimi/git-fork-cloud?raw';
 import RawKimiGitForkOff from '~icons/kimi/git-fork-off?raw';
@@ -641,7 +641,6 @@ export type IconName =
   | 'camera'
   | 'microphone'
   | 'bell'
-  | 'hook'
   | 'printer'
   | 'zoom-scan'
   | 'crosshair'
@@ -716,6 +715,7 @@ export type IconName =
   | 'mcp'
   | 'plugin'
   | 'skill'
+  | 'hook'
   | 'blocks'
   | 'database'
   | 'layout-grid'
@@ -946,7 +946,6 @@ export const ICONS: Record<IconName, IconEntry> = {
   'camera': entry(TablerCamera, RawTablerCamera),
   'microphone': entry(TablerMicrophone, RawTablerMicrophone),
   'bell': entry(TablerBell, RawTablerBell),
-  hook: entry(RiAnchorLine, RawAnchorLine),
   printer: entry(TablerPrinter, RawTablerPrinter),
   'zoom-scan': entry(TablerZoomScan, RawTablerZoomScan),
   crosshair: entry(TablerCrosshair, RawTablerCrosshair),
@@ -1021,6 +1020,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   mcp: entry(KimiMcp, RawKimiMcp),
   plugin: entry(KimiPlugin, RawKimiPlugin),
   skill: entry(KimiSkill, RawKimiSkill),
+  hook: entry(KimiHook, RawKimiHook),
   blocks: entry(TablerBlocks, RawTablerBlocks),
   database: entry(TablerDatabase, RawTablerDatabase),
   'layout-grid': entry(TablerLayoutGrid, RawTablerLayoutGrid),
