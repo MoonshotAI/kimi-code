@@ -75,6 +75,10 @@ const signal = new AbortController().signal;
 
 const hostFs = new HostFileSystem();
 
+function utf16Base64(text: string): string {
+  return Buffer.from(text, 'utf16le').toString('base64');
+}
+
 describe('AgentPermissionPolicyService chain', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
@@ -465,6 +469,177 @@ describe('AgentPermissionPolicyService chain', () => {
 
     expect(evaluation?.policyName).not.toBe('dangerous-command-ask');
     expect(evaluation?.result.kind).toBe('ask');
+  });
+
+  const deepNestedPowerShell = (() => {
+    let script = "Remove-Item -Recurse -Force 'D:\\backup-data'";
+    for (let i = 0; i < 8; i += 1) {
+      script = `powershell -NoProfile -EncodedCommand ${utf16Base64(script)}`;
+    }
+    return script;
+  })();
+
+  it.each(['manual', 'yolo'] as const)(
+    'asks before PowerShell, cmd, and recursive deletes in %s mode',
+    async (currentMode) => {
+      mode = currentMode;
+
+      const commands = [
+        'rm -r /workspace/sample-backup',
+        'rm -R /workspace/sample-backup',
+        'rm --recursive /workspace/sample-backup',
+        String.raw`powershell -NoProfile -Command "Remove-Item -Recurse -Force 'D:\backup-data'"`,
+        String.raw`powershell -NoProfile -command "Remove-Item -r 'D:\backup-data'"`,
+        String.raw`powershell -c "Remove-Item -rec 'D:\backup-data'"`,
+        String.raw`powershell -ConfigurationName SampleConfig -Command "Remove-Item -Recurse 'D:\backup-data'"`,
+        String.raw`pwsh -NoProfile -Command "Remove-Item -Recurse -Force 'D:\backup-data'"`,
+        String.raw`powershell.exe -NoProfile -Command "Remove-Item -Recurse -Force 'D:\backup-data'"`,
+        String.raw`powershell -NoProfile -Command "$p = 'D:\backup-data'; Remove-Item -Recurse -Force $p"`,
+        String.raw`powershell -NoProfile -Command "Get-ChildItem 'D:\' | Remove-Item -Recurse -Force"`,
+        String.raw`powershell -NoProfile -Command "powershell -NoProfile -Command 'Remove-Item -Recurse D:\backup-data'"`,
+        `powershell -NoProfile -EncodedCommand ${utf16Base64("Remove-Item -Recurse -Force 'D:\\backup-data'")}`,
+        `powershell -NoProfile -eC ${utf16Base64("Remove-Item -Recurse -Force 'D:\\backup-data'")}`,
+        `powershell -NoProfile -EnC ${utf16Base64("Remove-Item -Recurse -Force 'D:\\backup-data'")}`,
+        `powershell -NoProfile -ec ${utf16Base64("Remove-Item -Recurse -Force 'D:\\backup-data'")}`,
+        `powershell -NoProfile -Command "powershell -NoProfile -enc ${utf16Base64("Remove-Item -Recurse -Force 'D:\\backup-data'")}"`,
+        String.raw`cmd /c "rd /s /q D:\backup-data"`,
+        String.raw`cmd.exe /c "del /f /s /q D:\backup-data\*"`,
+        String.raw`cmd.exe /c "del /f /s /q D:\*"`,
+        String.raw`CMD.EXE /K "rmdir /s /q D:\backup-data"`,
+        String.raw`cmd //c "rd /s /q D:\backup-data"`,
+        String.raw`cmd /c "echo cleanup && rd /s /q D:\backup-data"`,
+        String.raw`cmd /c "rd /s /q D:\"`,
+        String.raw`cmd /c 'rd /s /q D:\'`,
+        String.raw`powershell -Command "Remove-Item -Recurse -Force 'D:\'"`,
+        String.raw`Remove-Item -Recurse -Force D:\backup-data`,
+        'Remove-Item -Recurse -Force D:\\',
+        'powershell -NoProfile -Command "# note\nRemove-Item -Recurse -Force D:\\backup-data"',
+        String.raw`Remove-Item -Recurse -Force 'D:\'`,
+        String.raw`Remove-Item 'D:\'`,
+        String.raw`Remove-Item "D:/"`,
+        'rm -f /etc',
+        'rm /usr',
+        'rm -r /etc',
+        'rm -f /',
+        'rm -f ~',
+        'rm -f $HOME',
+        'rm -f "$HOME"',
+        String.raw`rm -f %USERPROFILE%`,
+        String.raw`del /f /s /q D:\backup-data`,
+        String.raw`rd /s /q D:\backup-data`,
+        'powershell -NoProfile -EncodedCommand "not-valid-base64!!!"',
+        'powershell -NoProfile -enc "@@=="',
+        'powershell -NoProfile -enc ""',
+        `powershell -NoProfile -enc ${Buffer.from('abc').toString('base64')}`,
+        `powershell -NoProfile -enc ${Buffer.from('Remove-Item -Recurse D:\\backup').toString('base64')}`,
+        'powershell -NoProfile -Command',
+        deepNestedPowerShell,
+      ];
+
+      for (const command of commands) {
+        await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } }), command).resolves.toMatchObject({
+          policyName: 'dangerous-command-ask',
+          result: { kind: 'ask', reviewable: 'always' },
+        });
+      }
+    },
+  );
+
+  it.each(['manual', 'yolo'] as const)(
+    'does not route read-only or non-recursive file commands to dangerous-command-ask in %s mode',
+    async (currentMode) => {
+      mode = currentMode;
+
+      const commands = [
+        String.raw`Get-ChildItem -Recurse 'D:\'`,
+        'dir /s',
+        'ls -la',
+        String.raw`powershell -Command "Get-ChildItem -Recurse 'D:\'"`,
+        String.raw`powershell -Command "Get-ChildItem 'D:\' | Select-Object Name"`,
+        String.raw`powershell -ConfigurationName SampleConfig -Command "Get-ChildItem 'D:\'"`,
+        'powershell -ConfigurationName SampleConfig',
+        String.raw`powershell -c "Get-ChildItem -Path 'D:\work'"`,
+        String.raw`Remove-Item 'D:\work\single-file.txt'`,
+        String.raw`Remove-Item 'D:\foo'`,
+        String.raw`powershell -Command "Remove-Item -Force 'D:\work\single-file.txt'"`,
+        'Remove-Item -Force notes.txt',
+        String.raw`powershell -Command "Write-Output 'Remove-Item -Recurse -Force D:\'"`,
+        'echo "Remove-Item -Recurse -Force sample-backup"',
+        'rm -r /tmp/sample-cache',
+        'rm -f file.txt',
+        'rm file.txt',
+        String.raw`powershell -Command "# Remove-Item -Recurse -Force 'D:\'; Write-Output ok"`,
+        String.raw`powershell -Command "Remove-Item -Recurse:$false 'D:\work\file.txt'"`,
+      ];
+
+      for (const command of commands) {
+        const evaluation = await evaluate({ toolName: 'Bash', args: { command, timeout: 60 } });
+        expect(evaluation?.policyName, command).not.toBe('dangerous-command-ask');
+      }
+    },
+  );
+
+  it('labels dangerous command reasons after the actual command rather than rm -rf', async () => {
+    mode = 'yolo';
+
+    for (const [command, dangerous] of [
+      ['rm -r /workspace/sample-backup', 'rm -r'],
+      [String.raw`powershell -Command "Remove-Item -Recurse -Force 'D:\backup-data'"`, 'Remove-Item -Recurse'],
+      [String.raw`cmd /c "rd /s /q D:\backup-data"`, 'rd /s'],
+    ] as const) {
+      await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({
+        policyName: 'dangerous-command-ask',
+        result: { kind: 'ask', reason: { dangerous_command: dangerous } },
+      });
+    }
+  });
+
+  it.each(['manual', 'yolo'] as const)(
+    'keeps session approvals literal to one command in %s mode',
+    async (currentMode) => {
+      mode = currentMode;
+      const approved = String.raw`powershell -NoProfile -Command "Remove-Item -Recurse -Force 'D:\backup-a'"`;
+      sessionApprovalRulePatterns.push(literalRulePattern('Bash', approved));
+
+      await expect(evaluate({ toolName: 'Bash', args: { command: approved, timeout: 60 } })).resolves.toMatchObject({
+        policyName: 'session-approval-history',
+        result: { kind: 'approve' },
+      });
+
+      for (const other of [
+        String.raw`powershell -NoProfile -Command "Remove-Item -Recurse -Force 'D:\backup-b'"`,
+        String.raw`cmd /c "rd /s /q D:\backup-a"`,
+        'rm -r /workspace/other',
+      ]) {
+        await expect(evaluate({ toolName: 'Bash', args: { command: other, timeout: 60 } })).resolves.toMatchObject({
+          policyName: 'dangerous-command-ask',
+          result: { kind: 'ask' },
+        });
+      }
+
+      sessionApprovalRulePatterns.push(literalRulePattern('Bash', 'rm -r /workspace/[ab]*'));
+      await expect(
+        evaluate({ toolName: 'Bash', args: { command: 'rm -r /workspace/a1', timeout: 60 } }),
+      ).resolves.toMatchObject({
+        policyName: 'dangerous-command-ask',
+        result: { kind: 'ask' },
+      });
+    },
+  );
+
+  it.each([
+    String.raw`powershell -NoProfile -Command "Remove-Item -Recurse -Force 'D:\backup-data'"`,
+    'rm -r /workspace/sample-backup',
+    String.raw`cmd /c "rd /s /q D:\backup-data"`,
+    'rm -rf build',
+  ])('skips dangerous-command-ask in non-interactive yolo for `%s`', async (command) => {
+    hostArgs = { ...hostArgs, nonInteractive: true };
+    mode = 'yolo';
+
+    await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({
+      policyName: 'yolo-mode-approve',
+      result: { kind: 'approve' },
+    });
   });
 
   it('approves a heredoc command containing a single quote in yolo mode', async () => {

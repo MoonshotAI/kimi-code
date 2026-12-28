@@ -1,4 +1,6 @@
-import { delimiter, dirname } from 'node:path';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { delimiter, dirname, join } from 'node:path';
 
 import {
   bash,
@@ -27,6 +29,7 @@ import {
   openTestAgent,
   permissionModeServices,
   permissionRulesServices,
+  realHostServices,
   telemetryServices,
   useTestkitModel,
   type TestAgentContext,
@@ -160,6 +163,51 @@ describe('before a tool call runs', () => {
     expect(decisions).toEqual([
       expect.objectContaining({ policy_name: 'dangerous-command-ask', decision: 'ask', dangerous_command: expect.anything() }),
     ]);
+  });
+
+  it.each([
+    String.raw`powershell -NoProfile -Command "Remove-Item -Recurse -Force 'D:\sample-backup'"`,
+    `powershell -NoProfile -EncodedCommand ${Buffer.from("Remove-Item -Recurse -Force 'D:\\sample-backup'", 'utf16le').toString('base64')}`,
+    String.raw`cmd /c "rd /s /q D:\sample-backup"`,
+    'rm -r /workspace/sample-backup',
+  ])('asks before the command `%s` runs in yolo mode and never runs it when rejected', async (command) => {
+    const { ran, asked, decisions } = await attempt(bash(command), {
+      mode: 'yolo',
+      answer: { decision: 'rejected' },
+    });
+    expect(asked).toMatchObject({ toolName: 'Bash', display: { kind: 'command', command } });
+    expect(ran).toBe(false);
+    expect(decisions).toEqual([
+      expect.objectContaining({ policy_name: 'dangerous-command-ask', decision: 'ask' }),
+    ]);
+  });
+
+  it('leaves files on disk while a recursive rm -r approval is pending in yolo mode', async () => {
+    const root = await mkdtemp(join(process.cwd(), 'kc-danger-guard-'));
+    const target = join(root, 'sample-backup');
+    await mkdir(target);
+    await writeFile(join(target, 'notes.txt'), 'keep me');
+    const session = await openTestAgent(
+      { cwd: root },
+      permissionModeServices('yolo'),
+      await realHostServices(),
+      { model: model() },
+    );
+    try {
+      model().script(bash(`rm -r '${target}'`), say('Done.'));
+      const approval = session.takeApprovalRequest();
+      const ended = session.untilTurnEnd();
+      await session.rpc.prompt({ input: [{ type: 'text', text: 'Clean up the sample folder.' }] });
+      const request = await Promise.race([approval, ended.then(() => undefined)]);
+      expect(request).toBeDefined();
+      expect(existsSync(join(target, 'notes.txt'))).toBe(true);
+      request!.respond({ decision: 'rejected' });
+      await ended;
+      expect(existsSync(join(target, 'notes.txt'))).toBe(true);
+    } finally {
+      await session.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('a rejected call does not run, and the model gets the feedback', async () => {

@@ -42,6 +42,25 @@ describe('approval adapter', () => {
     ]);
   });
 
+  it.each([
+    ['rm -r /workspace/sample-backup', 'recursive delete'],
+    [String.raw`powershell -NoProfile -Command "Remove-Item -Recurse -Force 'D:\sample-backup'"`, 'recursive delete'],
+    [String.raw`cmd /c "rd /s /q D:\sample-backup"`, 'recursive delete'],
+    ['Get-ChildItem -Recurse D:\\', undefined],
+    ['Remove-Item D:\\sample.txt', undefined],
+  ] as const)('labels danger for `%s` as %s', (command, danger) => {
+    const adapted = adaptApprovalRequest({
+      toolCallId: 'tc-cmd',
+      toolName: 'Bash',
+      action: 'run',
+      display: { kind: 'command', command },
+    });
+
+    expect(adapted.display).toEqual([
+      expect.objectContaining({ type: 'shell', command, danger }),
+    ]);
+  });
+
   it('emits only a diff block for Edit — no separate file_op title row', () => {
     const adapted = adaptApprovalRequest(
       {
