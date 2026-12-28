@@ -18,8 +18,10 @@ import { createSubagentRestrictionResolver } from './subagentRestrictionPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
+import { IAgentToolRegistryService, type ToolReference } from '#/agent/toolRegistry/toolRegistry';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -188,6 +190,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly turns: AgentTurnProjection;
   private readonly notifications = new AgentNotificationProjection();
   private readonly profileAdapter: AgentLoopProfileAdapter;
+  private pendingToolDescriptions: ReadonlyMap<string, string> | undefined;
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
@@ -293,12 +296,17 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       discovery,
       catalog,
       telemetry,
-      (value) => {
+      (systemPrompt, toolDescriptions) => {
         if (!this.released) {
-          this.loop.seedProfile({ ...this.loop.state.profile, systemPrompt: value });
+          this.pendingToolDescriptions ??= toolDescriptions;
+          this.loop.seedProfile({ ...this.loop.state.profile, systemPrompt });
           return;
         }
-        this.loop.setSystemPrompt(value);
+        this.loop.setSystemPrompt(systemPrompt);
+        // A session started without a default model binds for the first time on /model.
+        if (toolDescriptions !== undefined) {
+          this.loop.setTools(this.applyToolDescriptions(this.baselineTools(), toolDescriptions));
+        }
       },
       () => this.syncRequester(),
     );
@@ -350,7 +358,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     );
     loop.policy.addResolver(createBashToolSchemaResolver());
     if (this.scopeContext.agentId === MAIN_AGENT_ID) {
-      loop.policy.addResolver(createSubagentRestrictionResolver());
+      loop.policy.addResolver(createSubagentRestrictionResolver((name) =>
+        this.toolReferences().some((entry) => entry.name === name && entry.source === 'builtin'),
+      ));
     }
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
@@ -442,6 +452,22 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private activeToolDescriptions(): readonly Tool[] {
     return this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolActivationService).activeToolDescriptions());
+  }
+
+  private toolReferences(): readonly ToolReference[] {
+    return this.states.get(toolSelectKey).initial ??
+      this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolRegistryService).listReferences());
+  }
+
+  private applyToolDescriptions(tools: readonly Tool[], descriptions: ReadonlyMap<string, string>): readonly Tool[] {
+    const builtins = new Set(
+      this.toolReferences().filter((entry) => entry.source === 'builtin').map((entry) => entry.name),
+    );
+    return tools.map((tool) => {
+      if (tool.deferred || !builtins.has(tool.name)) return tool;
+      const description = descriptions.get(tool.name);
+      return description === undefined ? tool : { ...tool, description };
+    });
   }
 
   private get toolSelect(): IAgentToolSelectService {
@@ -715,7 +741,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       if (this.disposing) return;
       const loop = this.loop;
       const initialTools = this.seed.current?.initialTools;
-      const tools = initialTools ?? loop.state.profile.tools ?? this.activeToolDescriptions();
+      const inherited = initialTools ?? loop.state.profile.tools;
+      const descriptions = this.pendingToolDescriptions;
+      this.pendingToolDescriptions = undefined;
+      let tools = inherited ?? this.activeToolDescriptions();
+      if (inherited === undefined && descriptions !== undefined) {
+        tools = this.applyToolDescriptions(tools, descriptions);
+      }
       if (this.disposing) return;
       this.released = true;
       this.syncRequester();
@@ -728,7 +760,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       for (const completion of completions) loop.recordNotification(completion);
       if (loop.state.status === 'interrupted') loop.resume();
       else if (loop.state.inbox.normal.length > 0 || loop.state.inbox.notify.length > 0) loop.start();
-      if (initialTools !== undefined) this.journal.settleTools(tools);
+      if (initialTools !== undefined || descriptions !== undefined) this.journal.settleTools(tools);
       await this.taskReconciliation;
     } finally {
       lease?.release();

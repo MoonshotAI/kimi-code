@@ -71,6 +71,8 @@ export interface ProfileBindingSnapshot {
   readonly profileName?: string;
   readonly thinkingLevel: string;
   readonly systemPrompt: string;
+  /** Consumed on first bind. Only the resulting tools are persisted in tools.settled. */
+  readonly toolDescriptions?: ReadonlyMap<string, string>;
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration?: number;
   readonly agentsMdPaths?: readonly string[];

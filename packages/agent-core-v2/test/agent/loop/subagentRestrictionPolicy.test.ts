@@ -147,4 +147,10 @@ describe('subagent restriction policy', () => {
 
     expect(await resolver.resolve(request, ctl)).toBe(request);
   });
+
+  it('leaves a user tool named Agent without the built-in anchor untouched', async () => {
+    const { request } = makeRequest('k3.1-pro', 'Custom prompt.', 'User-provided description.');
+    const resolver = createSubagentRestrictionResolver(() => false);
+    expect(await resolver.resolve(request, ctl)).toBe(request);
+  });
 });

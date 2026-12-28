@@ -49,8 +49,11 @@ export class ModelSystemPromptService extends Disposable implements IModelSystem
     if (config === undefined) return undefined;
     const { platform, version } = this.bootstrap.clientIdentity;
     const rule = matchModelSystemPromptRule(config, { platform, version, model: model.spec.name });
-    return rule === undefined
-      ? undefined
-      : { systemPrompt: rule.system_prompt, configVersion: config.version };
+    if (rule === undefined) return undefined;
+    return {
+      systemPrompt: rule.system_prompt,
+      toolDescriptions: rule.tool_descriptions,
+      configVersion: config.version,
+    };
   }
 }

@@ -42,7 +42,7 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
     private readonly discovery: IProviderDiscoveryService,
     private readonly catalog: ISessionAgentProfileCatalog,
     private readonly telemetry: ITelemetryService,
-    private readonly systemPromptChanged: (value: string) => void,
+    private readonly profileChanged: (systemPrompt: string, toolDescriptions?: ReadonlyMap<string, string>) => void,
     private readonly requesterInvalidated: () => void,
   ) {}
 
@@ -127,8 +127,9 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
       subagents: profile.subagents,
     });
     const dispatched = this.dispatcher.dispatch(event);
+    const firstBinding = this.state.profile?.profileName === undefined;
     this.state = { profile: reduceLoopProfileBind(this.state.profile, event), bound: true };
-    this.systemPromptChanged(this.getSystemPrompt());
+    this.profileChanged(this.getSystemPrompt(), firstBinding ? profile.toolDescriptions : undefined);
     this.requesterInvalidated();
     this.profile.afterConfigDispatch({
       modelAlias: profile.modelAlias,
@@ -179,7 +180,7 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
         profile: reduceLoopActiveTools(this.snapshot(), plan.tools instanceof ToolsSetActiveTools ? plan.tools.names : undefined),
       };
     }
-    this.systemPromptChanged(this.getSystemPrompt());
+    this.profileChanged(this.getSystemPrompt());
     this.requesterInvalidated();
     if (plan.config !== undefined) {
       const { activeToolNames: _activeToolNames, ...configChanged } = changed;
