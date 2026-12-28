@@ -8,6 +8,7 @@ import {
 	wordAround,
 } from "../alt-screen-selection.ts";
 import type { ScrollView as ScrollViewComponent } from "../components/scroll-view.ts";
+import type { LayoutFrame } from "../layout.ts";
 import { isImageLine } from "../terminal-image.ts";
 import { getGraphemeCellRange, sliceByColumn, stripTerminalSequences, visibleWidth } from "../utils.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
@@ -18,6 +19,7 @@ import {
 	firstVisibleChild,
 	forEachVisibleChild,
 	MANY_CHILDREN,
+	notifyDocumentSelectionChange,
 	placeChild,
 	pointerTargetAt,
 	type TuiDocument,
@@ -44,6 +46,7 @@ import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { hitTest } from "./pointer.ts";
 import {
 	inDocumentFrame,
+	observesTextBlockSymbol,
 	type RowEllipsis,
 	rowEllipsis,
 	type SelectableText,
@@ -51,6 +54,8 @@ import {
 	Span,
 	spanAt,
 	TextBlock,
+	type TextChangeObserver,
+	textReplacedSymbol,
 	textSweepSymbol,
 } from "./text.ts";
 import { TextControl } from "./text-control.ts";
@@ -154,7 +159,7 @@ function isContain(element: Element): element is Box {
 }
 
 function closestContain(element: Element, base: Box): Box {
-	for (let at = element; at !== base; at = at.parent!) if (isContain(at)) return at;
+	for (let at = element; at !== base; at = at.parentElement!) if (isContain(at)) return at;
 	return base;
 }
 
@@ -185,9 +190,9 @@ function placementIn(root: Box, element: Element): Placed | undefined {
 	const chain: Element[] = [];
 	let base = element;
 	while (base !== root && !base[layoutSymbol].topLayer) {
-		if (base.parent === null) return undefined;
+		if (base.parentElement === null) return undefined;
 		chain.push(base);
-		base = base.parent;
+		base = base.parentElement;
 	}
 	const rect = base[layoutSymbol].rect;
 	if (rect === EMPTY_RECT) return undefined;
@@ -206,7 +211,7 @@ function placementIn(root: Box, element: Element): Placed | undefined {
 function pathTo(scope: Box, leaf: Element): number[] | undefined {
 	const path: number[] = [];
 	for (let child = leaf; child !== scope; ) {
-		const parent = child.parent;
+		const parent = child.parentElement;
 		if (!parent) return undefined;
 		path.push(parent[layoutSymbol].children.indexOf(child));
 		child = parent;
@@ -217,8 +222,10 @@ function pathTo(scope: Box, leaf: Element): number[] | undefined {
 function treeOrder(a: Element, b: Element): number | undefined {
 	if (a === b) return 0;
 	const branches = new Map<Element, Element>();
-	for (let child = a, parent = a.parent; parent; child = parent, parent = parent.parent) branches.set(parent, child);
-	for (let child = b, parent = b.parent; parent; child = parent, parent = parent.parent) {
+	for (let child = a, parent = a.parentElement; parent; child = parent, parent = parent.parentElement) {
+		branches.set(parent, child);
+	}
+	for (let child = b, parent = b.parentElement; parent; child = parent, parent = parent.parentElement) {
 		const branch = branches.get(parent);
 		if (branch === undefined) continue;
 		const siblings = parent[layoutSymbol].children;
@@ -239,7 +246,7 @@ function overInertContent(document: TuiDocument, x: number, y: number): boolean 
 }
 
 function hrefAround(element: Element): string | undefined {
-	for (let at: Element | null = element; at instanceof Span; at = at.parent) {
+	for (let at: Element | null = element; at instanceof Span; at = at.parentElement) {
 		if (at.href) return at.href;
 	}
 	return undefined;
@@ -247,8 +254,10 @@ function hrefAround(element: Element): string | undefined {
 
 function commonAncestor(a: Element, b: Element): Box | undefined {
 	const ancestors = new Set<Element>();
-	for (let at = a.parent; at; at = at.parent) ancestors.add(at);
-	for (let at = b.parent; at; at = at.parent) if (ancestors.has(at)) return at instanceof Box ? at : undefined;
+	for (let at = a.parentElement; at; at = at.parentElement) ancestors.add(at);
+	for (let at = b.parentElement; at; at = at.parentElement) {
+		if (ancestors.has(at)) return at instanceof Box ? at : undefined;
+	}
 	return undefined;
 }
 
@@ -489,7 +498,7 @@ function selectionHitAt(scope: Box, { rect, clip, bound }: Placed, x: number, y:
 
 /** Whether the parent of an element in the scope lets its children be selected, when the scope's parent does or not. */
 function selectableIn(scope: Box, element: Element, selectable: boolean): boolean {
-	for (let at = element === scope ? null : element.parent; at; at = at === scope ? null : at.parent) {
+	for (let at = element === scope ? null : element.parentElement; at; at = at === scope ? null : at.parentElement) {
 		const value = at[layoutSymbol].style.userSelect;
 		if (value !== undefined) return value !== "none";
 	}
@@ -525,7 +534,7 @@ function startsSelection({ element, rect, selectable }: Hit, x: number, y: numbe
 	if (element instanceof TextControl) return false;
 	let pressed: Element = element;
 	if (element instanceof TextBlock) pressed = spanAt(element, x - rect.x, y - rect.y) ?? element;
-	while (pressed !== element && pressed[layoutSymbol].style.userSelect === undefined) pressed = pressed.parent!;
+	while (pressed !== element && pressed[layoutSymbol].style.userSelect === undefined) pressed = pressed.parentElement!;
 	return selectableBy(pressed[layoutSymbol].style.userSelect, selectable);
 }
 
@@ -648,60 +657,133 @@ function textEdgeIn(element: Element, selectable: boolean, scope: Box, atEnd: bo
 	return row < 0 ? undefined : rowBoundary(scope, element, row, atEnd ? rowWidth(element, row) : 0);
 }
 
-function isInScope(point: ElementPoint): boolean {
-	return point.scope.contains(elementOf(point)) && point.scope.isConnected;
+function isLeaving(element: Element, parent: Element, leaves: (child: Element) => boolean): boolean {
+	for (let current: Element | null = element; current; current = current.parentElement) {
+		if (current.parentElement === parent) return leaves(current);
+	}
+	return false;
 }
 
 /**
- * Where a point in a child of `parent` that `leaves` picks can go once the child leaves the document, best first. As a
- * browser moves an end of a range out of a node it removes, the point goes to the end of the nearest selectable text
- * before the child in its scope, or else to the start of the nearest one after it. Text in a sibling that leaves too
- * goes first, for when the sibling is put back. Undefined for any other point, and for one whose scope leaves too.
+ * Where a point inside a child of `parent` picked by `leaves` moves synchronously per WHATWG Live Range removal
+ * semantics: the end of the nearest non-leaving selectable text before it in its scope, or else the start of the
+ * nearest non-leaving one after it. Undefined when its scope also leaves or no selectable text remains in the scope.
  */
-function removalPoints(
+function removalPoint(
+	point: ElementPoint,
+	parent: Element,
+	leaves: (child: Element) => boolean,
+): ElementPoint | undefined {
+	const { scope } = point;
+	if (isLeaving(scope, parent, leaves)) return undefined;
+	let removed = elementOf(point);
+	while (removed.parentElement !== parent) {
+		if (removed === scope || removed.parentElement === null) return undefined;
+		removed = removed.parentElement;
+	}
+	if (removed === scope || !leaves(removed)) return undefined;
+	return textBeside(scope, removed, leaves, true) ?? textBeside(scope, removed, leaves, false);
+}
+
+/** The edge of the nearest non-leaving selectable text on one side of `removed` in its scope. */
+function textBeside(
+	scope: Box,
+	removed: Element,
+	leaves: (child: Element) => boolean,
+	before: boolean,
+): ElementPoint | undefined {
+	const step = before ? -1 : 1;
+	for (let at = removed; at !== scope; ) {
+		const parent = at.parentElement;
+		if (parent === null) return undefined;
+		const siblings = parent[layoutSymbol].children;
+		const selectable = selectableWithin(parent);
+		for (let index = siblings.indexOf(at) + step; index >= 0 && index < siblings.length; index += step) {
+			const sibling = siblings[index]!;
+			if (at === removed && leaves(sibling)) continue;
+			const point = textEdgeIn(sibling, selectable, scope, before);
+			if (point) return point;
+		}
+		at = parent;
+	}
+	return undefined;
+}
+
+/**
+ * Candidate fallback points for a volatile LegacyComponentBridge container (`legacy-bridge.ts:setChildren`), which
+ * notifies removal of all children before immediately re-attaching surviving ones within the same synchronous layout.
+ */
+function bridgeRemovalPoints(
 	point: ElementPoint,
 	parent: Element,
 	leaves: (child: Element) => boolean,
 ): ElementPoint[] | undefined {
 	const { scope } = point;
 	let removed = elementOf(point);
-	while (removed.parent !== parent) {
-		if (removed === scope || removed.parent === null) return undefined;
-		removed = removed.parent;
+	while (removed.parentElement !== parent) {
+		if (removed === scope || removed.parentElement === null) return undefined;
+		removed = removed.parentElement;
 	}
 	if (removed === scope || !leaves(removed)) return undefined;
 	const points: ElementPoint[] = [];
-	if (!addTextBeside(points, scope, removed, leaves, true)) addTextBeside(points, scope, removed, leaves, false);
+	const collect = (before: boolean): boolean => {
+		const step = before ? -1 : 1;
+		for (let at = removed; at !== scope; ) {
+			const container = at.parentElement;
+			if (container === null) return false;
+			const siblings = container[layoutSymbol].children;
+			const selectable = selectableWithin(container);
+			for (let index = siblings.indexOf(at) + step; index >= 0 && index < siblings.length; index += step) {
+				const sibling = siblings[index]!;
+				const edge = textEdgeIn(sibling, selectable, scope, before);
+				if (!edge) continue;
+				points.push(edge);
+				if (at !== removed || !leaves(sibling)) return true;
+			}
+			at = container;
+		}
+		return false;
+	};
+	if (!collect(true)) collect(false);
 	return points;
 }
 
-/**
- * Adds the edges of the selectable text on one side of the removed child in its scope, nearest first, up to the first
- * one that stays in the document, and returns whether there was such a one.
- */
-function addTextBeside(
-	points: ElementPoint[],
-	scope: Box,
-	removed: Element,
-	leaves: (child: Element) => boolean,
-	before: boolean,
-): boolean {
-	const step = before ? -1 : 1;
-	for (let at = removed; at !== scope; ) {
-		const parent = at.parent;
-		if (parent === null) return false;
-		const siblings = parent[layoutSymbol].children;
-		const selectable = selectableWithin(parent);
-		for (let index = siblings.indexOf(at) + step; index >= 0 && index < siblings.length; index += step) {
-			const sibling = siblings[index]!;
-			const point = textEdgeIn(sibling, selectable, scope, before);
-			if (!point) continue;
-			points.push(point);
-			if (at !== removed || !leaves(sibling)) return true;
-		}
-		at = parent;
+function shiftTextPoint(
+	point: TextPoint,
+	block: TextBlock,
+	start: number,
+	deleted: number,
+	inserted: number,
+): TextPoint {
+	if (point.leaf !== block) return point;
+	const { offset, boundary } = point;
+	if (offset < start || (offset === start && (boundary || deleted === 0))) return point;
+	if (offset > start + deleted) return { ...point, offset: offset + inserted - deleted };
+	return { ...point, offset: start, boundary: true };
+}
+
+function samePoint(a: ElementPoint, b: ElementPoint): boolean {
+	if (a === b) return true;
+	if (a.kind !== b.kind || a.scope !== b.scope) return false;
+	if (a.kind === "text" && b.kind === "text") {
+		return a.leaf === b.leaf && a.offset === b.offset && a.boundary === b.boundary;
+	}
+	if (a.kind === "row" && b.kind === "row") {
+		return a.leaf === b.leaf && a.row === b.row && a.col === b.col && a.boundary === b.boundary;
+	}
+	if (a.kind === "edge" && b.kind === "edge") {
+		return a.box === b.box && a.after === b.after;
 	}
 	return false;
+}
+
+function sameRange(
+	a: SelectionRange<ElementPoint> | undefined,
+	b: SelectionRange<ElementPoint> | undefined,
+): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return samePoint(a.start, b.start) && samePoint(a.end, b.end);
 }
 
 function hasSelectableBefore(children: readonly Element[], first: number, selectable: boolean): boolean {
@@ -712,7 +794,7 @@ function hasSelectableBefore(children: readonly Element[], first: number, select
 }
 
 function isInside(element: Element, box: Box): boolean {
-	for (let at = element.parent; at; at = at.parent) if (at === box) return true;
+	for (let at = element.parentElement; at; at = at.parentElement) if (at === box) return true;
 	return false;
 }
 
@@ -858,6 +940,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	private readonly cells: () => CellBuffer | undefined;
 	private readonly onLegacyScrollbar: (x: number, y: number) => boolean;
 	private readonly linesBeforeEffects = new Map<AnsiComponentElement, readonly string[]>();
+	private removing: { readonly parent: Element; readonly leaves: (child: Element) => boolean } | undefined;
 
 	constructor(
 		document: TuiDocument,
@@ -867,6 +950,16 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		this.document = document;
 		this.cells = cells;
 		this.onLegacyScrollbar = onLegacyScrollbar;
+	}
+
+	withRemoving<T>(parent: Element, leaves: (child: Element) => boolean, run: () => T): T {
+		const outer = this.removing;
+		this.removing = { parent, leaves };
+		try {
+			return run();
+		} finally {
+			this.removing = outer;
+		}
 	}
 
 	pressAt(x: number, y: number, overOverlay: boolean): ElementPoint | undefined {
@@ -880,7 +973,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		return this.inFrame(() => {
 			const pressed =
 				pointerTargetAt(base, placed.rect, clip, placed.bound, column, row) ?? { ...placed, element: base };
-			const selectable = selectableWithin(pressed.element.parent);
+			const selectable = selectableWithin(pressed.element.parentElement);
 			if (!startsSelection({ ...pressed, selectable }, column, row)) return undefined;
 			let point = this.pointIn(closestContain(pressed.element, base), column, row, undefined);
 			// A press beside a box set to contain starts at the nearest text in it, as on any margin. From the box's edge, a
@@ -896,7 +989,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	}
 
 	scrollViewOf(point: ElementPoint): ScrollViewComponent | undefined {
-		for (let at = elementOf(point).parent; at; at = at.parent) {
+		for (let at = elementOf(point).parentElement; at; at = at.parentElement) {
 			if (at instanceof ScrollView) return scrollViewComponentOf(at);
 			if (at[layoutSymbol].topLayer) return undefined;
 		}
@@ -905,7 +998,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 
 	/** The element of the top layer the selection is in, which paints over it; undefined for a selection on the page. */
 	layerOf({ start }: SelectionRange<ElementPoint>): Element | undefined {
-		for (let at: Element | null = start.scope; at; at = at.parent) if (at[layoutSymbol].topLayer) return at;
+		for (let at: Element | null = start.scope; at; at = at.parentElement) if (at[layoutSymbol].topLayer) return at;
 		return undefined;
 	}
 
@@ -956,7 +1049,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		const bounds = placed && boundsOf(start, end);
 		if (!placed || !bounds) return undefined;
 		const collector = new TextCollector(this.document.root, start, end, bounds);
-		this.inFrame(() => collector.visit(scope, placed.rect, 0, true, true, selectableWithin(scope.parent)));
+		this.inFrame(() => collector.visit(scope, placed.rect, 0, true, true, selectableWithin(scope.parentElement)));
 		return collector.text === "" ? undefined : collector.text;
 	}
 
@@ -970,9 +1063,12 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 
 	isAttached(point: ElementPoint): boolean {
 		const element = elementOf(point);
+		if (this.removing && isLeaving(element, this.removing.parent, this.removing.leaves)) return false;
 		if (!element.isConnected || pathTo(point.scope, element) === undefined) return false;
 		// A selection in a dialog ends when the dialog closes, also when the dialog stays in the document to open again.
-		for (let at: Element | null = point.scope; at; at = at.parent) if (at instanceof Dialog && !at.open) return false;
+		for (let at: Element | null = point.scope; at; at = at.parentElement) {
+			if (at instanceof Dialog && !at.open) return false;
+		}
 		return true;
 	}
 
@@ -1044,7 +1140,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 			);
 		};
 		this.inFrame(() =>
-			visit(scope, placed.rect, placed.clip, placed.bound, 0, true, true, selectableWithin(scope.parent)),
+			visit(scope, placed.rect, placed.clip, placed.bound, 0, true, true, selectableWithin(scope.parentElement)),
 		);
 	}
 
@@ -1058,7 +1154,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		const { clip } = placed;
 		const column = clamp(x, clip.x, clip.x + clip.width - 1);
 		const row = clamp(y, clip.y, clip.y + clip.height - 1);
-		const selectable = selectableWithin(scope.parent);
+		const selectable = selectableWithin(scope.parentElement);
 		const hit = selectionHitAt(scope, placed, column, row, selectable);
 		const { element } = hit;
 		if (anchor && element !== scope && isContain(element)) return edgeToward(anchor, element);
@@ -1077,7 +1173,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 
 	private nearestOnRow(scope: Box, placed: Placed, column: number, row: number): ElementPoint | undefined {
 		const segments: RowSegment[] = [];
-		someVisibleLeaf(scope, rowsIn(placed, row, row + 1), selectableWithin(scope.parent), (leaf) => {
+		someVisibleLeaf(scope, rowsIn(placed, row, row + 1), selectableWithin(scope.parentElement), (leaf) => {
 			const segment = segmentOf(leaf, row, scope);
 			if (segment) segments.push(segment);
 			return false;
@@ -1088,7 +1184,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	}
 
 	private nearestOffRow(scope: Box, placed: Placed, row: number): ElementPoint | undefined {
-		const selectable = selectableWithin(scope.parent);
+		const selectable = selectableWithin(scope.parentElement);
 		const { clip } = placed;
 		let point: ElementPoint | undefined;
 		someVisibleLeaf(scope, rowsIn(placed, row + 1, clip.y + clip.height), selectable, (leaf) => {
@@ -1166,27 +1262,61 @@ function highlightRows(
 }
 
 /** The selection in the text of a document, outside its text controls. */
-export class PageSelection extends TextSelection<ElementPoint> implements SelectionHolder {
+export class PageSelection extends TextSelection<ElementPoint> implements SelectionHolder, TextChangeObserver {
 	private readonly document: TuiDocument;
+	private readonly elementModel: ElementSelectionModel;
+	private notifiedRange: SelectionRange<ElementPoint> | undefined;
 	/**
-	 * For each point the selection holds whose element left the document since the selection last settled, where it can
-	 * go instead, best first. It settles on the first of itself and these that is in the document by then.
+	 * Candidate edges collected during a volatile LegacyComponentBridge container projection, settled synchronously by
+	 * `dropDetached()` at the end of the same `layoutFrame()` pass. Never used for real DOM mutations.
 	 */
-	private fallbacks: Map<ElementPoint, readonly ElementPoint[]> | undefined;
+	private bridgeFallbacks: Map<ElementPoint, readonly ElementPoint[]> | undefined;
 
 	constructor(document: TuiDocument, model: ElementSelectionModel) {
 		super(model);
 		this.document = document;
+		this.elementModel = model;
 	}
 
 	override pressAt(x: number, y: number, overOverlay: boolean): void {
+		this.bridgeFallbacks = undefined;
 		takeSelection(this.document.root, this);
 		super.pressAt(x, y, overOverlay);
+		this.notifyIfChanged();
+	}
+
+	override dragTo(x: number, y: number): void {
+		super.dragTo(x, y);
+		this.notifyIfChanged();
+	}
+
+	override extendAfterScroll(x: number, y: number, scrollView: ScrollViewComponent): void {
+		super.extendAfterScroll(x, y, scrollView);
+		this.notifyIfChanged();
+	}
+
+	override extendAcrossScroll(x: number, y: number, scroll: () => void): void {
+		super.extendAcrossScroll(x, y, scroll);
+		this.notifyIfChanged();
 	}
 
 	override releaseAt(x: number, y: number): SelectionRelease | undefined {
-		this.settle();
-		return super.releaseAt(x, y);
+		this.settleBridge();
+		const release = super.releaseAt(x, y);
+		this.notifyIfChanged();
+		return release;
+	}
+
+	override releaseLost(): SelectionRelease | undefined {
+		const release = super.releaseLost();
+		this.notifyIfChanged();
+		return release;
+	}
+
+	override clear(): void {
+		this.bridgeFallbacks = undefined;
+		super.clear();
+		this.notifyIfChanged();
 	}
 
 	protected override releaseExtends(inPlace: boolean): boolean {
@@ -1194,46 +1324,86 @@ export class PageSelection extends TextSelection<ElementPoint> implements Select
 	}
 
 	override dropDetached(): void {
-		this.settle();
+		this.settleBridge();
 		super.dropDetached();
+		if (!this.pressing && this.range() === undefined) {
+			this.clear();
+			return;
+		}
+		this.notifyIfChanged();
+	}
+
+	override afterEffects(layout: LayoutFrame): void {
+		super.afterEffects(layout);
+		this.notifyIfChanged();
 	}
 
 	[collapseSelectionSymbol](): void {
 		this.clear();
 	}
 
-	// The DOM standard moves a live range end to (parent, index) as soon as its node is removed. Here an end moves in a
-	// microtask, or at a frame or a release that comes first, and stays where it was when its node is put back
-	// synchronously, because updates still move elements by taking them out and putting them back.
-	[removingChildrenSymbol](parent: Element, leaves: (child: Element) => boolean): void {
-		inDocumentFrame(this.document[textSweepSymbol], () => {
-			for (const point of this.points()) {
-				// When what the point would settle on now leaves, where that can go replaces the fallbacks after it.
-				const chain = [point, ...(this.fallbacks?.get(point) ?? [])];
-				const current = chain.findIndex(isInScope);
-				const next = current < 0 ? undefined : removalPoints(chain[current]!, parent, leaves);
-				if (!next) continue;
-				if (!this.fallbacks) {
-					this.fallbacks = new Map();
-					queueMicrotask(() => this.settle());
-				}
-				this.fallbacks.set(point, [...chain.slice(1, current + 1), ...next]);
-			}
-		});
+	[observesTextBlockSymbol](block: TextBlock): boolean {
+		return this.points().some((point) => point.kind === "text" && point.leaf === block);
 	}
 
-	/**
-	 * Moves each point whose element left the document to the first of its fallbacks in the document, as a browser
-	 * moves a range, and ends the selection if one has none.
-	 */
-	private settle(): void {
-		const { fallbacks } = this;
-		if (!fallbacks) return;
-		this.fallbacks = undefined;
-		// Rather than moved, a press that has selected nothing yet goes with its element, so its release is a click.
-		if (!this.pressSelectedNothing) {
-			this.movePoints((point) => [point, ...(fallbacks.get(point) ?? [])].find(isInScope) ?? point);
+	[textReplacedSymbol](block: TextBlock, start: number, deleted: number, inserted: number): void {
+		this.movePoints((point) => (point.kind === "text" ? shiftTextPoint(point, block, start, deleted, inserted) : point));
+		if (!this.pressing && this.range() === undefined) {
+			this.clear();
+			return;
 		}
-		super.dropDetached();
+		this.notifyIfChanged();
+	}
+
+	[removingChildrenSymbol](parent: Element, leaves: (child: Element) => boolean): void {
+		if (parent[layoutSymbol].extras?.layoutChanges === "volatile") {
+			inDocumentFrame(this.document[textSweepSymbol], () => {
+				for (const point of this.points()) {
+					const chain = [point, ...(this.bridgeFallbacks?.get(point) ?? [])];
+					const current = chain.findIndex((candidate) => this.elementModel.isAttached(candidate));
+					const next = current < 0 ? undefined : bridgeRemovalPoints(chain[current]!, parent, leaves);
+					if (!next) continue;
+					this.bridgeFallbacks ??= new Map();
+					this.bridgeFallbacks.set(point, [...chain.slice(1, current + 1), ...next]);
+				}
+			});
+			return;
+		}
+		this.elementModel.withRemoving(parent, leaves, () => {
+			inDocumentFrame(this.document[textSweepSymbol], () => {
+				if (!this.pressSelectedNothing) {
+					this.movePoints((point) =>
+						isLeaving(elementOf(point), parent, leaves) ? (removalPoint(point, parent, leaves) ?? point) : point,
+					);
+				}
+			});
+			super.dropDetached();
+		});
+		if (!this.pressing && this.range() === undefined) {
+			this.clear();
+			return;
+		}
+		this.notifyIfChanged();
+	}
+
+	private settleBridge(): void {
+		const { bridgeFallbacks } = this;
+		if (!bridgeFallbacks) return;
+		this.bridgeFallbacks = undefined;
+		if (!this.pressSelectedNothing) {
+			this.movePoints(
+				(point) =>
+					[point, ...(bridgeFallbacks.get(point) ?? [])].find((candidate) =>
+						this.elementModel.isAttached(candidate),
+					) ?? point,
+			);
+		}
+	}
+
+	private notifyIfChanged(): void {
+		const current = this.range();
+		if (sameRange(this.notifiedRange, current)) return;
+		this.notifiedRange = current;
+		notifyDocumentSelectionChange(this.document);
 	}
 }

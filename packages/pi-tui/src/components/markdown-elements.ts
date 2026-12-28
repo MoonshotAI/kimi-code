@@ -15,7 +15,7 @@ import {
 	type PaintContext,
 } from "../dom/element.ts";
 import { intrinsicWidth, naturalHeight } from "../dom/layout.ts";
-import { moveTextWhileLayingOut, replaceTextWhileLayingOut, Span, TextBlock } from "../dom/text.ts";
+import { moveTextWhileLayingOut, reconcileTextWhileLayingOut, Span, TextBlock } from "../dom/text.ts";
 import { visibleWidth } from "../utils.ts";
 
 type InlineNode = Span | string;
@@ -428,8 +428,8 @@ export class CodeBlockElement extends Box {
 
 	/** Each of `lines` holds the ANSI text of a code line's margin and of its code. */
 	update(opening: string, lines: readonly (readonly [margin: string, code: string])[], closing: string): void {
-		replaceTextWhileLayingOut(this.opening, spansFromAnsi(opening));
-		replaceTextWhileLayingOut(this.closing, spansFromAnsi(closing));
+		reconcileTextWhileLayingOut(this.opening, spansFromAnsi(opening));
+		reconcileTextWhileLayingOut(this.closing, spansFromAnsi(closing));
 		const nodes: InlineNode[] = [];
 		for (const [index, [margin, code]] of lines.entries()) {
 			if (index > 0) nodes.push("\n");
@@ -443,6 +443,6 @@ export class CodeBlockElement extends Box {
 			nodes.push(...spansFromAnsi(code));
 		}
 		this.code[layoutSymbol].style.minHeight = lines.length;
-		replaceTextWhileLayingOut(this.code, nodes);
+		reconcileTextWhileLayingOut(this.code, nodes);
 	}
 }

@@ -26,10 +26,12 @@ import {
 	dispatchEvent,
 	Element,
 	EMPTY_RECT,
+	ensureFreshLayout,
 	hooksSymbol,
 	hostOf,
 	insetsOf,
 	invalidateLayout,
+	isFocusedElement,
 	layoutSymbol,
 	type PaintContext,
 	type Rect,
@@ -42,7 +44,7 @@ import {
 	scrollMetricsSymbol,
 	takeSelection,
 } from "./element.ts";
-import { type ElementEventMap, type ListenerOptions, TuiEvent, type TuiKeyboardEvent } from "./events.ts";
+import { type ElementEventMap, eventMap, TuiEvent, type TuiKeyboardEvent } from "./events.ts";
 import { TAB_WIDTH, TEXT_ATTRIBUTES } from "./text.ts";
 
 const graphemeSegmenter = getGraphemeSegmenter();
@@ -62,10 +64,10 @@ export interface TextControlStyle extends BoxStyle, CharStyle {
 	/** The color of ghostText. Without one it is drawn in the text color, dimmed. */
 	ghostTextColor?: StyleColor;
 	/**
-	 * The scroll bar of a TextArea. "auto", the default, gives it a column while the text is taller than the control.
-	 * "thin" keeps no room and draws only the thumb, as in a ScrollView. "none" draws no bar. An Input never has one.
+	 * Whether a TextArea always reserves the 1-column scrollbar gutter ("stable") or only when its content overflows
+	 * vertically ("auto", the default). An Input never has a scrollbar.
 	 */
-	scrollbarWidth?: "auto" | "thin" | "none";
+	scrollbarGutter?: "auto" | "stable";
 	/** Whether a turn of the wheel that the control cannot scroll by goes on to the views around it, as in a ScrollView. */
 	overscrollBehavior?: "auto" | "contain";
 }
@@ -78,15 +80,15 @@ export interface OpaqueRange {
 	getBoundingClientRect(): Rect;
 }
 
-export interface TextControlEventMap<TSelf extends Element = TextControl> extends ElementEventMap<TSelf> {
-	/** Sent after a key, a paste, a cut, undo() or redo() changed the text, not after code set it. Bubbles. */
-	input: TuiEvent<TSelf, TSelf>;
+export interface TextControlEventMap extends ElementEventMap {
 	/**
 	 * Sent when a TextArea scrolled by the wheel, its scroll bar or a drag, or to keep the caret in view. After an edit or
 	 * a new size, the next frame scrolls to the caret, and the event comes after that frame. Unlike in a browser,
 	 * assigning scrollTop sends none, and an Input sends none. Does not bubble.
 	 */
-	scroll: TuiEvent<TSelf, TSelf>;
+	scroll: TuiEvent<TextControl, TextControl>;
+	/** Sent when selectionStart, selectionEnd, or selectionDirection changes. Does not bubble. */
+	selectionchange: TuiEvent<TextControl, TextControl>;
 }
 
 /**
@@ -770,6 +772,7 @@ function scrollLeftWithin(layout: ControlLayout, width: number, scrollLeft: numb
  * inside a character or an atomic mark. Sizes and scroll positions are in cells.
  */
 export abstract class TextControl extends Element {
+	declare readonly [eventMap]: TextControlEventMap;
 	declare readonly style: TextControlStyle;
 	/** @internal */
 	readonly [scrollMetricsSymbol]: ScrollMetrics = {
@@ -791,10 +794,13 @@ export abstract class TextControl extends Element {
 	};
 
 	protected rawValue = "";
+	private committedValue = "";
 	private currentPlaceholder = "";
 	private currentGhostText = "";
 	protected anchorOffset = 0;
 	protected focusOffset = 0;
+	private notifiedAnchor = 0;
+	private notifiedFocus = 0;
 	protected currentScrollTop = 0;
 	protected currentScrollLeft = 0;
 	protected lastWrapWidth = 80;
@@ -823,6 +829,12 @@ export abstract class TextControl extends Element {
 	constructor() {
 		super();
 		this[layoutSymbol].focusable = true;
+		this.addEventListener("focus", () => {
+			this.committedValue = this.rawValue;
+		});
+		this.addEventListener("blur", () => {
+			this.commitValueChange();
+		});
 	}
 
 	protected abstract isSingleLine(): boolean;
@@ -830,7 +842,7 @@ export abstract class TextControl extends Element {
 
 	/**
 	 * The text. Assigning it puts the caret at the end, clears the undo history and a TextArea's marks, and sends no
-	 * input event. Control characters are dropped, and in an Input newlines too.
+	 * input or change event. Control characters are dropped, and in an Input newlines too.
 	 */
 	get value(): string {
 		return this.rawValue;
@@ -839,12 +851,14 @@ export abstract class TextControl extends Element {
 	set value(next: string) {
 		const normalized = this.normalizeText(next);
 		this.rawValue = normalized;
+		this.committedValue = normalized;
 		this.undoStack.length = 0;
 		this.redoStack.length = 0;
 		this.markList = EMPTY_MARKS;
 		this.lastEditKind = null;
 		this.placeSelection(normalized.length);
 		this.textEdited();
+		this.notifySelectionChange();
 	}
 
 	/** Shown while the value is empty. */
@@ -883,8 +897,21 @@ export abstract class TextControl extends Element {
 		return Math.max(this.anchorOffset, this.focusOffset);
 	}
 
+	/** The direction in which the selection was made: "forward", "backward", or "none" when collapsed. */
+	get selectionDirection(): "forward" | "backward" | "none" {
+		if (this.focusOffset < this.anchorOffset) return "backward";
+		if (this.focusOffset > this.anchorOffset) return "forward";
+		return "none";
+	}
+
+	/** Selects all text in the control. */
+	select(): void {
+		this.setSelectionRange(0, this.rawValue.length);
+	}
+
 	/** The rows a TextArea is scrolled by. The next layout brings what is set into range. An Input stays at 0. */
 	get scrollTop(): number {
+		ensureFreshLayout(this);
 		return this.currentScrollTop;
 	}
 
@@ -902,6 +929,7 @@ export abstract class TextControl extends Element {
 	 * stays at 0.
 	 */
 	get scrollLeft(): number {
+		ensureFreshLayout(this);
 		return this.currentScrollLeft;
 	}
 
@@ -914,38 +942,55 @@ export abstract class TextControl extends Element {
 		invalidateLayout(this)?.requestRender();
 	}
 
-	/** The rows of the text, padding included, as of the last layout. */
+	/** The rows of the text, padding included, never less than clientHeight. */
 	get scrollHeight(): number {
-		return Math.max(0, this[scrollMetricsSymbol].contentHeight - this.borderRows());
+		ensureFreshLayout(this);
+		if (this[layoutSymbol].rect === EMPTY_RECT || !rendered(this)) return 0;
+		const metrics = this[scrollMetricsSymbol];
+		return Math.max(0, Math.max(metrics.contentHeight, metrics.viewportHeight) - this.borderRows());
 	}
 
-	/** The columns of the widest row of the text, padding included, as of the last layout. */
+	/** The columns of the widest row of the text, padding included, never less than clientWidth. */
 	get scrollWidth(): number {
-		return Math.max(0, this[scrollMetricsSymbol].contentWidth - this.borderColumns());
+		ensureFreshLayout(this);
+		if (this[layoutSymbol].rect === EMPTY_RECT || !rendered(this)) return 0;
+		const metrics = this[scrollMetricsSymbol];
+		return Math.max(0, Math.max(metrics.contentWidth, metrics.viewportWidth) - this.borderColumns());
 	}
 
-	/** The rows inside the border, as of the last layout. */
+	/** The rows inside the border. */
 	get clientHeight(): number {
+		ensureFreshLayout(this);
+		if (this[layoutSymbol].rect === EMPTY_RECT || !rendered(this)) return 0;
 		return Math.max(0, this[scrollMetricsSymbol].viewportHeight - this.borderRows());
 	}
 
-	/** The columns inside the border, less the one a scroll bar takes, as of the last layout. */
+	/** The columns inside the border, less the one a scroll bar takes. */
 	get clientWidth(): number {
+		ensureFreshLayout(this);
+		if (this[layoutSymbol].rect === EMPTY_RECT || !rendered(this)) return 0;
 		return Math.max(0, this[scrollMetricsSymbol].viewportWidth - this.borderColumns());
 	}
 
 	/**
 	 * Selects the text between two offsets and scrolls its end into view; equal offsets place the caret. Unlike in a
-	 * browser, a start after the end selects the text between them too, and there is no direction to give.
+	 * browser, a start after the end selects the text between them too.
 	 */
-	setSelectionRange(start: number, end: number): void {
+	setSelectionRange(start: number, end: number, direction?: "forward" | "backward" | "none"): void {
 		const safeStart = finiteInt(start, this.selectionStart);
 		const safeEnd = finiteInt(end, safeStart);
 		const low = Math.min(safeStart, safeEnd);
 		const high = Math.max(safeStart, safeEnd);
-		if (low === high) this.moveSelection(this.snapOffset(low, 0));
-		else this.moveSelection(this.snapOffset(low, -1), this.snapOffset(high, 1));
+		if (low === high) {
+			this.moveSelection(this.snapOffset(low, 0));
+		} else {
+			const snappedLow = this.snapOffset(low, -1);
+			const snappedHigh = this.snapOffset(high, 1);
+			if (direction === "backward") this.moveSelection(snappedHigh, snappedLow);
+			else this.moveSelection(snappedLow, snappedHigh);
+		}
 		this.ensureCaretVisible();
+		this.notifySelectionChange();
 	}
 
 	/**
@@ -1004,13 +1049,13 @@ export abstract class TextControl extends Element {
 			}
 		}
 		this.textEdited();
+		this.notifySelectionChange();
 	}
 
 	/**
-	 * A range over `value` from `start` to `end`, to ask where that text is, as a browser's createValueRange() gives.
-	 * Fractions are dropped, and an end before the start gives an empty range at the start. An offset below 0 or past
-	 * the end of the value throws a RangeError, where a browser throws an IndexSizeError. A password counts as the
-	 * characters it shows.
+	 * A range over `value` from `start` to `end`, to ask where that text is. Fractions are truncated toward zero and
+	 * offsets are clamped to `[0, value.length]` (`NaN` -> `0`), and an end before the start gives an empty range at
+	 * the start. A password counts as the characters it shows.
 	 *
 	 * Text scrolled out of the control still has a position, outside the control's box. While the control is hidden or
 	 * not laid out, the range has no rects and a box of zeros.
@@ -1020,20 +1065,17 @@ export abstract class TextControl extends Element {
 	 * when the text changes: it reads the text and the layout each time it is asked, so make a new one after an edit.
 	 */
 	createValueRange(start: number, end: number): OpaqueRange {
-		const from = this.checkedOffset(start);
-		const to = this.checkedOffset(end);
+		const from = this.clampedOffset(start);
+		const to = this.clampedOffset(end);
 		return {
 			getClientRects: () => this.textRects(from, to),
 			getBoundingClientRect: () => boxAround(this.textRects(from, to)) ?? this.caretBox(from),
 		};
 	}
 
-	private checkedOffset(offset: number): number {
+	private clampedOffset(offset: number): number {
 		const whole = Math.trunc(offset) || 0;
-		if (whole < 0 || whole > this.rawValue.length) {
-			throw new RangeError(`Offset ${offset} is outside the value, which has ${this.rawValue.length} characters`);
-		}
-		return whole;
+		return Math.max(0, Math.min(this.rawValue.length, whole));
 	}
 
 	private textRects(from: number, to: number): Rect[] {
@@ -1098,30 +1140,16 @@ export abstract class TextControl extends Element {
 		to.push(this.captureSnapshot());
 		const valueChanged = snapshot.value !== this.rawValue;
 		this.restoreSnapshot(snapshot);
-		if (valueChanged) dispatchEvent(this, new TuiEvent("input"), true);
+		if (valueChanged) dispatchEvent(this, new TuiEvent("input", { bubbles: true }), true);
+		this.notifySelectionChange();
 		return true;
-	}
-
-	override addEventListener<K extends keyof TextControlEventMap<this>>(
-		type: K,
-		listener: (event: TextControlEventMap<this>[K]) => void,
-		options?: ListenerOptions,
-	): void {
-		super.addEventListener(type as keyof ElementEventMap<this>, listener as never, options);
-	}
-
-	override removeEventListener<K extends keyof TextControlEventMap<this>>(
-		type: K,
-		listener: (event: TextControlEventMap<this>[K]) => void,
-		options?: { readonly capture?: boolean },
-	): void {
-		super.removeEventListener(type as keyof ElementEventMap<this>, listener as never, options);
 	}
 
 	/** @internal */
 	[collapseSelectionSymbol](): boolean {
 		if (this.anchorOffset === this.focusOffset) return false;
 		this.moveSelection(this.focusOffset);
+		this.notifySelectionChange();
 		return true;
 	}
 
@@ -1133,7 +1161,8 @@ export abstract class TextControl extends Element {
 		this.lastEditKind = null;
 		const previous = this.rawValue;
 		this.replaceText(this.selectionStart, this.selectionEnd, clean);
-		if (this.rawValue !== previous) dispatchEvent(this, new TuiEvent("input"), true);
+		if (this.rawValue !== previous) dispatchEvent(this, new TuiEvent("input", { bubbles: true }), true);
+		this.notifySelectionChange();
 		return true;
 	}
 
@@ -1143,12 +1172,26 @@ export abstract class TextControl extends Element {
 		return (
 			this.handleHistoryKey(data) ||
 			this.handleClipboardKey(data) ||
+			this.handleCommitKey(event) ||
 			this.handleNewLineKey(data) ||
 			this.handleSelectionKey(data) ||
 			this.handleCursorKey(data) ||
 			this.handleDeleteKey(data) ||
 			this.handleTextKey(event)
 		);
+	}
+
+	private handleCommitKey(event: TuiKeyboardEvent): boolean {
+		if (!this.isSingleLine() || event.defaultPrevented) return false;
+		if (!matchesKey(event.sequence, "enter")) return false;
+		return this.commitValueChange();
+	}
+
+	private commitValueChange(): boolean {
+		if (this.rawValue === this.committedValue) return false;
+		this.committedValue = this.rawValue;
+		dispatchEvent(this, new TuiEvent("change", { bubbles: true }), true);
+		return true;
 	}
 
 	private handleHistoryKey(data: string): boolean {
@@ -1172,6 +1215,7 @@ export abstract class TextControl extends Element {
 	private handleClipboardKey(data: string): boolean {
 		if (matchesKey(data, "super+a") || matchesKey(data, "ctrl+shift+a")) {
 			this.moveSelection(0, this.rawValue.length);
+			this.notifySelectionChange();
 			return true;
 		}
 
@@ -1418,6 +1462,7 @@ export abstract class TextControl extends Element {
 			}
 		}
 		hostOf(this)?.requestRender();
+		this.notifySelectionChange();
 	}
 
 	/** @internal */
@@ -1439,6 +1484,7 @@ export abstract class TextControl extends Element {
 		if (this.dragMode === "char") this.followPointer(screenX);
 		else if (this.isSingleLine()) this.ensureCaretVisible();
 		hostOf(this)?.requestRender();
+		this.notifySelectionChange();
 	}
 
 	/** What a drag that comes to a cell takes there: the character, or with a double or triple click its word or line. */
@@ -1640,6 +1686,7 @@ export abstract class TextControl extends Element {
 	private moveCaretTo(nextOffset: number, extendSelection: boolean): void {
 		this.moveSelection(extendSelection ? this.anchorOffset : nextOffset, nextOffset);
 		this.ensureCaretVisible();
+		this.notifySelectionChange();
 	}
 
 	private moveVertically(deltaRows: number, extendSelection: boolean, fromOffset = this.focusOffset): void {
@@ -1723,7 +1770,8 @@ export abstract class TextControl extends Element {
 	/** Makes an edit of the user's and tells the listeners. What undo and the next edit go by has to be set before. */
 	private commitEdit(start: number, end: number, replacement: string, marks = EMPTY_MARKS): void {
 		this.replaceText(start, end, replacement, marks);
-		dispatchEvent(this, new TuiEvent("input"), true);
+		dispatchEvent(this, new TuiEvent("input", { bubbles: true }), true);
+		this.notifySelectionChange();
 	}
 
 	/** Replaces the text between two offsets with text that has `marks` in it, and places the caret after it. */
@@ -1751,12 +1799,21 @@ export abstract class TextControl extends Element {
 		this.takeSelectionIfShown();
 	}
 
+	protected notifySelectionChange(): void {
+		const anchor = this.anchorOffset;
+		const focus = this.focusOffset;
+		if (anchor === this.notifiedAnchor && focus === this.notifiedFocus) return;
+		this.notifiedAnchor = anchor;
+		this.notifiedFocus = focus;
+		dispatchEvent(this, new TuiEvent("selectionchange"), false);
+	}
+
 	/**
 	 * Only the control with the focus shows what is selected in it, and so holds the selection of the document. The
 	 * others remember theirs for when they get the focus, as in a browser.
 	 */
 	private takeSelectionIfShown(): void {
-		if (this.anchorOffset !== this.focusOffset && this.isFocused) takeSelection(rootOf(this), this);
+		if (this.anchorOffset !== this.focusOffset && isFocusedElement(this)) takeSelection(rootOf(this), this);
 	}
 
 	protected applySplice(start: number, end: number, replacement: string): void {
@@ -1822,7 +1879,7 @@ export abstract class TextControl extends Element {
 		this.dragOrigin = { start: this.focusOffset, end: this.focusOffset };
 		this.pressedCaret = undefined;
 		this.pendingCaretReveal = true;
-		if (this.isFocused) requestFocusReveal(this);
+		if (isFocusedElement(this)) requestFocusReveal(this);
 		invalidateLayout(this)?.requestRender();
 	}
 
@@ -1867,7 +1924,7 @@ export abstract class TextControl extends Element {
 	 * the control has the focus, the views around it scroll too.
 	 */
 	private ensureCaretVisible(): void {
-		if (this.isFocused) revealFocus(this);
+		if (isFocusedElement(this)) revealFocus(this);
 		else this.scrollTextToCaret();
 	}
 
@@ -1971,7 +2028,8 @@ export abstract class TextControl extends Element {
 	}
 
 	private measureWidth(_availableWidth: number): number {
-		const insets = insetsOf(this[layoutSymbol].style);
+		const style = this[layoutSymbol].style as TextControlStyle;
+		const insets = insetsOf(style);
 		const layout = this.getLayout(0x3fffffff);
 		let placeholderWidth = 0;
 		if (this.currentPlaceholder.length > 0) {
@@ -1980,13 +2038,17 @@ export abstract class TextControl extends Element {
 			}
 		}
 		const content = Math.max(1, layout.segmented.maxLineWidth + 1, placeholderWidth);
-		return insets.left + content + insets.right;
+		const gutter = !this.isSingleLine() && style.scrollbarGutter === "stable" ? 1 : 0;
+		return insets.left + content + insets.right + gutter;
 	}
 
 	private measureHeight(width: number): number {
-		const insets = insetsOf(this[layoutSymbol].style);
+		const style = this[layoutSymbol].style as TextControlStyle;
+		const insets = insetsOf(style);
 		if (this.isSingleLine()) return insets.top + 1 + insets.bottom;
-		const innerWidth = Math.max(1, width - insets.left - insets.right);
+		const reserveGutter = style.scrollbarGutter === "stable" && width - insets.left - insets.right > 1;
+		const availableWidth = reserveGutter ? width - 1 : width;
+		const innerWidth = Math.max(1, availableWidth - insets.left - insets.right);
 		const wrapWidth = this.wrapWidthFor(innerWidth);
 		this.lastWrapWidth = wrapWidth;
 		const layout = this.getLayout(wrapWidth);
@@ -2020,24 +2082,26 @@ export abstract class TextControl extends Element {
 			return;
 		}
 
-		const fullInnerWidth = Math.max(1, rect.width - insets.left - insets.right);
-		let wrapWidth = this.wrapWidthFor(fullInnerWidth);
+		const canReserveGutter = rect.width - insets.left - insets.right > 1;
+		const stableGutter = style.scrollbarGutter === "stable";
+		let viewportWidth = stableGutter && canReserveGutter ? rect.width - 1 : rect.width;
+		let wrapWidth = this.wrapWidthFor(Math.max(1, viewportWidth - insets.left - insets.right));
 		let layout = this.getLayout(wrapWidth);
-		let viewportWidth = rect.width;
-		const scrollbarMode = style.scrollbarWidth ?? "auto";
-		if (
-			scrollbarMode === "auto" &&
-			insets.top + layout.rowCount + insets.bottom > rect.height &&
-			rect.width - insets.left - insets.right > 1
-		) {
+		if (!stableGutter && canReserveGutter && insets.top + layout.rowCount + insets.bottom > rect.height) {
 			viewportWidth = rect.width - 1;
 			wrapWidth = this.wrapWidthFor(Math.max(1, viewportWidth - insets.left - insets.right));
 			layout = this.getLayout(wrapWidth);
 		}
+		let maxRowWidth = 0;
+		for (const rows of layout.lineRows) {
+			for (const row of rows) {
+				if (row.width > maxRowWidth) maxRowWidth = row.width;
+			}
+		}
 		this.lastWrapWidth = wrapWidth;
 		metrics.viewportWidth = viewportWidth;
 		metrics.viewportHeight = rect.height;
-		metrics.contentWidth = insets.left + layout.segmented.maxLineWidth + insets.right;
+		metrics.contentWidth = insets.left + maxRowWidth + insets.right;
 		metrics.contentHeight = insets.top + layout.rowCount + insets.bottom;
 		this.takeLayout({
 			layout,
@@ -2088,7 +2152,7 @@ export abstract class TextControl extends Element {
 		const y = line - this.currentScrollTop;
 		const areaWidth = this.caretAreaWidth(innerWidth);
 		const visible =
-			this.isFocused &&
+			isFocusedElement(this) &&
 			y >= 0 &&
 			y < innerHeight &&
 			x >= 0 &&
@@ -2113,7 +2177,7 @@ export abstract class TextControl extends Element {
 	): void {
 		const style = this[layoutSymbol].style as TextControlStyle;
 		const insets = insetsOf(style);
-		const focused = this.isFocused;
+		const focused = isFocusedElement(this);
 		const { rowCells } = this;
 		const hintSource =
 			focused && this.currentGhostText.length > 0 ? this.currentGhostText : this.currentPlaceholder;
@@ -2159,7 +2223,7 @@ export abstract class TextControl extends Element {
 		const hasThaiAm = !this.isPassword() && THAI_LAO_AM_REGEX.test(this.rawValue);
 		const selStart = this.selectionStart;
 		const selEnd = this.selectionEnd;
-		const hasSelection = this.isFocused && selStart < selEnd;
+		const hasSelection = isFocusedElement(this) && selStart < selEnd;
 		const { rowCells } = this;
 		const singleLineGhost =
 			this.currentGhostText.length > 0 && !hasSelection
@@ -2303,6 +2367,7 @@ export class TextArea extends TextControl {
 			this.placeSelection(this.snapOffset(this.anchorOffset, 0), this.snapOffset(this.focusOffset, 0));
 		}
 		invalidateLayout(this)?.requestRender();
+		this.notifySelectionChange();
 		return mark;
 	}
 

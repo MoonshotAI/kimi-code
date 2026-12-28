@@ -1058,7 +1058,7 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
-	it("keeps a selection whose end row changes its style or its text, and ends it where a replaced end row was", async () => {
+	it("keeps a selection whose end row changes its style or appends text, and collapses replaced text or removed rows synchronously", async () => {
 		const screen = new Screen(40, 7);
 		try {
 			const { list, steps, copying } = await showProgress(screen);
@@ -1072,11 +1072,13 @@ describe("TuiDomScreen text selection", () => {
 			assert.strictEqual((await screen.tui.draw())[4], "    ⠋ Copying files");
 			assert.deepStrictEqual(screen.highlighted(), highlighted);
 
-			copying.replaceChildren("Copied 3 files");
-			await screen.tui.draw();
-			assert.strictEqual(await screen.copy(), "worktree demo\nChecked repo\nCreated worktree\nCopied ");
+			// Appending past the end of the selection preserves it per Live Range
+			copying.append("...");
+			assert.strictEqual(await screen.copy(), "worktree demo\nChecked repo\nCreated worktree\nCopying");
 
-			list.replaceChildren(steps[0]!, steps[1]!, step("✓", block("Copied 3 files")));
+			// Replacing all children of the end TextBlock collapses the offset in it to 0 synchronously
+			copying.replaceChildren("Copied 3 files");
+			assert.strictEqual(await screen.copy(), "worktree demo\nChecked repo\nCreated worktree");
 			await screen.tui.draw();
 			assert.deepStrictEqual(screen.highlighted().slice(1, 5), [
 				"worktree demo",
@@ -1084,7 +1086,22 @@ describe("TuiDomScreen text selection", () => {
 				"Created worktree",
 				"",
 			]);
+
+			// Removing only steps[2] keeps steps[0..1]; list.replaceChildren removes all children of list synchronously
+			assert.strictEqual(
+				await screen.select([11, 1], [12, 4]),
+				"worktree demo\nChecked repo\nCreated worktree\nCopied ",
+			);
+			steps[2]!.remove();
+			list.append(step("✓", block("Copied 3 files")));
 			assert.strictEqual(await screen.copy(), "worktree demo\nChecked repo\nCreated worktree");
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.highlighted().slice(1, 5), [
+				"worktree demo",
+				"Checked repo",
+				"Created worktree",
+				"",
+			]);
 		} finally {
 			screen.stop();
 		}
@@ -1111,19 +1128,22 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
-	it("ends a selection whose two ends leave the document, and goes on from where they were while the button is held", async () => {
+	it("ends a selection whose two ends leave the document synchronously, and goes on from where they were while the button is held", async () => {
 		const screen = new Screen(40, 7);
 		try {
 			const { list, steps } = await showProgress(screen);
 			assert.strictEqual(await screen.select([4, 4], [10, 4]), "Copying");
-			list.replaceChildren(steps[0]!, steps[1]!, step("✓", block("Copied 3 files")));
-			await screen.tui.draw();
+			const replacement1 = step("✓", block("Copied 3 files"));
+			steps[2]!.remove();
 			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			list.append(replacement1);
+			await screen.tui.draw();
 			assert.deepStrictEqual(screen.highlighted(), Array(7).fill(""));
 			assert.strictEqual(await screen.copy(), undefined);
 
 			await screen.input(press([4, 4]), drag([10, 4]));
-			list.replaceChildren(steps[0]!, steps[1]!, step("✓", block("Copied all files")));
+			replacement1.remove();
+			list.append(step("✓", block("Copied all files")));
 			await screen.tui.draw();
 			assert.deepStrictEqual(screen.highlighted(), Array(7).fill(""));
 			await screen.input(drag([3, 5]), release([3, 5]));
@@ -1164,7 +1184,8 @@ describe("TuiDomScreen text selection", () => {
 				"Created worktree",
 				"Copying",
 			]);
-			list.replaceChildren(steps[0]!, steps[1]!, step("✓", block("Copied 3 files")));
+			steps[2]!.remove();
+			list.append(step("✓", block("Copied 3 files")));
 			await screen.tui.draw();
 			assert.deepStrictEqual(screen.highlighted().slice(1, 5), [
 				"worktree demo",
@@ -1254,52 +1275,58 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
-	it("keeps a selection in rows that an update takes out and puts back, and moves an end whose row stays out to the first row put back", async () => {
+	it("synchronously clears a selection when its nodes are removed and re-inserted, and keeps it when only unkept rows are removed", async () => {
 		const screen = new Screen(40, 5);
 		try {
 			const [first, middle, latest, newest] = [block("first entry"), block("middle entry"), block("latest"), block("newest")];
 			const transcript = box({}, first, middle, latest);
 			await screen.show(transcript);
-			// As a transcript that drops its oldest rows takes them all out, and puts back the ones it keeps.
-			const keep = (...rows: Element[]) => {
-				for (const row of [...transcript.children]) row.remove();
-				for (const row of rows) transcript.insertBefore(row, null);
-			};
-			assert.strictEqual(await screen.select([0, 1], [5, 2]), "middle entry\nlatest");
-			keep(middle, latest, newest);
-			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), ["middle entry", "latest", "newest"]);
-			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["middle entry", "latest", ""]);
-			assert.strictEqual(await screen.copy(), "middle entry\nlatest");
 
+			// Removing all rows then re-inserting synchronously clears the selection per WHATWG Live Range
+			assert.strictEqual(await screen.select([0, 1], [5, 2]), "middle entry\nlatest");
+			for (const row of [...transcript.children]) row.remove();
+			for (const row of [middle, latest, newest]) transcript.insertBefore(row, null);
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			assert.strictEqual(await screen.copy(), undefined);
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), ["middle entry", "latest", "newest"]);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["", "", ""]);
+
+			// Removing only the row before the selection keeps the selection intact; removing its start row shifts start to the next sibling synchronously
 			assert.strictEqual(await screen.select([7, 0], [2, 1]), "entry\nlat");
-			keep(latest, newest, block("newer"));
-			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), ["latest", "newest", "newer"]);
-			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["lat", "", ""]);
+			middle.remove();
 			assert.strictEqual(await screen.copy(), "lat");
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 2), ["latest", "newest"]);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["lat", ""]);
 		} finally {
 			screen.stop();
 		}
 	});
 
-	it("keeps a selection in a row that an update moves, with append, insertBefore or replaceChildren", async () => {
+	it("synchronously collapses a selection when its node is moved via append, insertBefore, or replaceChildren", async () => {
 		const screen = new Screen(40, 4);
 		try {
 			const [first, second, third] = [block("first"), block("second"), block("third")];
 			const list = box({}, first, second, third);
 			await screen.show(list);
+
 			assert.strictEqual(await screen.select([0, 0], [4, 0]), "first");
 			list.append(first);
-			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), ["second", "third", "first"]);
-			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["", "", "first"]);
-			assert.strictEqual(await screen.copy(), "first");
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			assert.strictEqual(await screen.copy(), undefined);
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["", "", ""]);
+
+			assert.strictEqual(await screen.select([0, 2], [4, 2]), "first");
 			list.insertBefore(first, second);
-			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), ["first", "second", "third"]);
-			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["first", "", ""]);
-			assert.strictEqual(await screen.copy(), "first");
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			assert.strictEqual(await screen.copy(), undefined);
+			await screen.tui.draw();
+
+			assert.strictEqual(await screen.select([0, 0], [4, 0]), "first");
 			list.replaceChildren(third, second, first);
-			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), ["third", "second", "first"]);
-			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["", "", "first"]);
-			assert.strictEqual(await screen.copy(), "first");
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			assert.strictEqual(await screen.copy(), undefined);
+			await screen.tui.draw();
 		} finally {
 			screen.stop();
 		}
@@ -2345,7 +2372,7 @@ describe("TuiDomScreen text selection", () => {
 			const screen = new Screen(20, 6);
 			try {
 				const view = new ScrollView();
-				Object.assign(view.style, { height: 4, flexShrink: 0, overflowX: "auto", scrollbarWidth: "none" });
+				Object.assign(view.style, { height: 4, flexShrink: 0, overflowX: "auto" });
 				view.append(...lineTexts(1, 10).map((text) => block(text)));
 				await screen.show(view, block("after"));
 				const { terminal } = screen.tui;
@@ -2366,6 +2393,123 @@ describe("TuiDomScreen text selection", () => {
 			} finally {
 				screen.stop();
 			}
+		}
+	});
+
+	it("dispatches non-bubbling selectionchange on TuiDocument when page selection changes, without duplicates", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			const first = block("alpha beta gamma");
+			const second = block("delta epsilon");
+			await screen.show(first, second);
+
+			const events: Array<{ targetIsDoc: boolean; bubbles: boolean; active: boolean }> = [];
+			screen.tui.document.addEventListener("selectionchange", (event) => {
+				events.push({
+					targetIsDoc: event.target === screen.tui.document && event.currentTarget === screen.tui.document,
+					bubbles: event.bubbles,
+					active: screen.tui.host.hasActiveSelection(),
+				});
+			});
+
+			// Click with no existing selection -> no selectionchange
+			await screen.click([0, 0]);
+			assert.strictEqual(events.length, 0);
+
+			// Drag to create selection -> fires on drag, not again on release in place
+			await screen.input(press([0, 0]), drag([4, 0]));
+			assert.deepStrictEqual(events, [{ targetIsDoc: true, bubbles: false, active: true }]);
+			await screen.input(drag([4, 0]), release([4, 0]));
+			assert.strictEqual(events.length, 1);
+
+			// Double click selects a word -> changes range
+			await screen.click([7, 0], 2);
+			assert.strictEqual(events.at(-1)!.active, true);
+			const afterWord = events.length;
+
+			// Triple click expands to full line -> changes range
+			await screen.click([7, 0], 1);
+			assert.strictEqual(events.length, afterWord + 1);
+
+			// Removing selected row synchronously clears selection and fires selectionchange immediately
+			const beforeRemove = events.length;
+			first.remove();
+			assert.strictEqual(events.length, beforeRemove + 1);
+			assert.deepStrictEqual(events.at(-1), { targetIsDoc: true, bubbles: false, active: false });
+			await screen.tui.draw();
+
+			// Selecting in second row then clicking to clear fires selectionchange
+			await screen.select([0, 0], [4, 0]);
+			const afterSelect = events.length;
+			assert.strictEqual(events.at(-1)!.active, true);
+			await screen.click([15, 0]);
+			assert.strictEqual(events.length, afterSelect + 1);
+			assert.strictEqual(events.at(-1)!.active, false);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("preserves and shifts Live Range offsets across TextBlock prepend, append, and Span mutations", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			const mid = new Span("world");
+			const line = block("Hello ", mid, "!");
+			await screen.show(line);
+
+			// Select "world" (offsets 6..11)
+			assert.strictEqual(await screen.select([6, 0], [10, 0]), "world");
+
+			// Appending after selection preserves "world"
+			line.append(" tail");
+			assert.strictEqual(await screen.copy(), "world");
+
+			// Prepending before selection shifts offsets to keep "world"
+			line.prepend(">> ");
+			await screen.tui.draw();
+			assert.strictEqual(await screen.copy(), "world");
+			assert.deepStrictEqual(screen.highlighted()[0], "world");
+
+			// Inserting at selection start leaves start offset at start (offset <= start) and shifts end (offset > start);
+			// inserting after selection leaves both endpoints unchanged
+			mid.before("[");
+			mid.after("]");
+			await screen.tui.draw();
+			assert.strictEqual(await screen.copy(), "[world");
+			assert.deepStrictEqual(screen.highlighted()[0], "[world");
+
+			// Removing mid synchronously collapses selection to "["
+			mid.remove();
+			assert.strictEqual(await screen.copy(), "[");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("preserves selection on prefix text when streamed Markdown closes **bold** formatting", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			const markdown = new Markdown("Hello **wor", 0, 0, defaultMarkdownTheme);
+			await screen.show(markdown[DOM_ELEMENT]());
+			assert.strictEqual(screen.tui.screen()[0], "Hello **wor");
+
+			// Select "Hello" before the bold delimiter closes
+			assert.strictEqual(await screen.select([0, 0], [4, 0]), "Hello");
+			let selectionChanges = 0;
+			screen.tui.document.addEventListener("selectionchange", () => selectionChanges++);
+
+			// Stream until **bold** closes — setText updates DOM synchronously without calling [DOM_ELEMENT]()
+			for (const next of ["Hello **worl", "Hello **world", "Hello **world*", "Hello **world**"]) {
+				markdown.setText(next);
+				assert.strictEqual(await screen.copy(), "Hello", `synchronously after ${JSON.stringify(next)}`);
+				await screen.tui.draw();
+				assert.deepStrictEqual(screen.highlighted()[0], "Hello", `highlighted after ${JSON.stringify(next)}`);
+			}
+			assert.strictEqual(screen.tui.screen()[0], "Hello world");
+			assert.strictEqual(screen.tui.cell(6, 0).bold, true);
+			assert.strictEqual(selectionChanges, 0);
+		} finally {
+			screen.stop();
 		}
 	});
 });

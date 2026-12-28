@@ -31,6 +31,8 @@ describe("TextBlock lineClamp", () => {
 		document.root.append(block, new TextBlock("after"));
 		assert.deepStrictEqual(paint(), ["one", "two…", "after", ""]);
 		assert.strictEqual(block.textContent, "one\ntwo\nthree");
+		assert.strictEqual(block.clientHeight, 2);
+		assert.strictEqual(block.scrollHeight, 3);
 
 		block.style.lineClamp = 3;
 		assert.deepStrictEqual(paint(), ["one", "two", "three", "after"]);

@@ -580,6 +580,9 @@ export class Markdown implements DomComponent {
 	setText(text: string): void {
 		this.text = text;
 		this.clearRenderCache();
+		if (this.elementRoot && !this.elementsShowLines && this.elementText !== this.text) {
+			this.updateElements(this.elementRoot);
+		}
 	}
 
 	/** Shows the text in `theme` from the next render on, in the elements it shows it in now where they can take it. */
