@@ -65,19 +65,14 @@ onBeforeUnmount(() => {
   height: 100%;
   border-radius: 50%;
   background: conic-gradient(from 210deg, transparent 0deg, currentColor 330deg, transparent 330deg);
-  -webkit-mask: radial-gradient(
+  --spinner-mask: radial-gradient(
     farthest-side,
     transparent calc(100% - var(--spinner-inset) - var(--spinner-thickness) - 0.5px),
     black calc(100% - var(--spinner-inset) - var(--spinner-thickness)),
     black calc(100% - var(--spinner-inset) - 0.5px),
     transparent calc(100% - var(--spinner-inset))
   );
-  mask: radial-gradient(
-    farthest-side,
-    transparent calc(100% - var(--spinner-inset) - var(--spinner-thickness) - 0.5px),
-    black calc(100% - var(--spinner-inset) - var(--spinner-thickness)),
-    black calc(100% - var(--spinner-inset) - 0.5px),
-    transparent calc(100% - var(--spinner-inset))
-  );
+  -webkit-mask: var(--spinner-mask);
+  mask: var(--spinner-mask);
 }
 </style>
