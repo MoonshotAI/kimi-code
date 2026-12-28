@@ -1596,6 +1596,7 @@ GET /api/v1/sessions param query:archived_only: boolean optional
 GET /api/v1/sessions param query:before_id: string minLength=1 optional
 GET /api/v1/sessions param query:busy: boolean optional
 GET /api/v1/sessions param query:exclude_empty: boolean optional
+GET /api/v1/sessions param query:exclude_project_chats: boolean optional
 GET /api/v1/sessions param query:fields: string optional
 GET /api/v1/sessions param query:group_page_size: integer minimum=1 maximum=10000 optional
 GET /api/v1/sessions param query:has_prompt: boolean optional

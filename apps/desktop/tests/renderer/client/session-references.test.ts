@@ -79,6 +79,7 @@ describe('sessionMentionCandidates', () => {
         session('archived', { archived: true }),
         session('remote', { hostId: 'devbox' }),
         session('unscoped', { workspaceId: undefined }),
+        session('tower-chat', { projectId: 'atlas-reader', updatedAt: '2026-01-07T00:00:00.000Z' }),
       ],
       activeSessionId: 'active',
       activeWorkspaceId: APP_WORKSPACE,
@@ -177,7 +178,7 @@ describe('session mentions lab switch', () => {
     expect(localStorage.getItem('kimi-web.session-mentions')).toBeNull();
     expect(useSessionMentionSearch().sessionMentionCandidates.value.map((candidate) => candidate.id)).toEqual(['loaded']);
     expect((await useSessionMentionSearch().searchSessionMentions('found', { signal })).map((candidate) => candidate.id)).toEqual(['found']);
-    expect(listSessions).toHaveBeenCalledWith(expect.objectContaining({ query: 'found', localOnly: true }), { signal });
+    expect(listSessions).toHaveBeenCalledWith(expect.objectContaining({ query: 'found', localOnly: true, excludeProjectChats: true }), { signal });
   });
 });
 

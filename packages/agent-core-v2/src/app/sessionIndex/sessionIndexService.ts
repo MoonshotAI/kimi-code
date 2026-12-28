@@ -19,7 +19,7 @@ import {
   SESSION_INDEX_SCOPE,
   readSessionIndexEntries,
 } from '#/app/project/projectAlias';
-import { isVisibleToClient, listedVisibility, lostProjectId, PROJECT_CHAT_CLIENTS } from '#/app/clientKind/clientKind';
+import { isProjectChat, isVisibleToClient, listedVisibility, lostProjectId, PROJECT_CHAT_CLIENTS } from '#/app/clientKind/clientKind';
 import { isError2 } from '#/errors';
 import { databaseBaseEnabled } from '#/persistence/configSection';
 import { sqliteErrorType } from '#/persistence/sqliteError';
@@ -94,7 +94,7 @@ const LEGACY_GROUP_CHUNK_SIZE = 500;
 
 type SharedSessionQuery = Pick<
   SessionListQuery,
-  'projectIds' | 'includeArchived' | 'visibility'
+  'projectIds' | 'includeArchived' | 'visibility' | 'excludeProjectChats'
 >;
 
 function applySharedQueryFilters(
@@ -108,10 +108,14 @@ function applySharedQueryFilters(
         : { $in: [...query.projectIds] };
   }
   if (query.includeArchived !== true) filter['archived'] = false;
-  if (query.visibility === undefined) return;
+  const excluded = query.excludeProjectChats === true ? [{ $nor: [PROJECT_CHAT_FILTER] }] : [];
+  if (query.visibility === undefined) {
+    if (excluded.length > 0) filter['$and'] = excluded;
+    return;
+  }
   const visible = { visibility: { $visibleTo: query.visibility } };
   filter['$and'] = PROJECT_CHAT_CLIENTS.includes(query.visibility)
-    ? [{ $or: [visible, PROJECT_CHAT_FILTER] }]
+    ? [{ $or: [visible, PROJECT_CHAT_FILTER] }, ...excluded]
     : [visible, { $nor: [PROJECT_CHAT_FILTER] }];
 }
 
@@ -126,6 +130,7 @@ function matchesSharedQuery(
     return false;
   }
   if (query.includeArchived !== true && summary.archived) return false;
+  if (query.excludeProjectChats === true && isProjectChat(summary)) return false;
   return isVisibleToClient(listedVisibility(summary), query.visibility);
 }
 

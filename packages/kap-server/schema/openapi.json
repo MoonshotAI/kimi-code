@@ -27417,6 +27417,14 @@
           },
           {
             "in": "query",
+            "name": "exclude_project_chats",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "hosts",
             "required": false,
             "schema": {

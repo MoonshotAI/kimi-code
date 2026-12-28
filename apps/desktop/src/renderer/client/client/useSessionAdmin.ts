@@ -60,6 +60,7 @@ export function buildSessionAdminQuery(
     updatedBefore:
       filters.updatedTo !== '' ? new Date(dayEndMs(filters.updatedTo)).toISOString() : undefined,
     sort: 'updated_at_desc',
+    excludeProjectChats: true,
     page,
     pageSize,
   };
@@ -74,6 +75,7 @@ export function buildSessionAdminIdsQuery(filters: SessionAdminFilters): ListSes
     updatedBefore:
       filters.updatedTo !== '' ? new Date(dayEndMs(filters.updatedTo)).toISOString() : undefined,
     sort: 'updated_at_desc',
+    excludeProjectChats: true,
   };
 }
 

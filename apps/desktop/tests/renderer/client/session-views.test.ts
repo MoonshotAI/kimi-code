@@ -607,8 +607,10 @@ describe('recentSessionsForWorkspace', () => {
       sessionRow('s1', { updatedAt: T2 }),
       sessionRow('s2', { updatedAt: T3 }),
       sessionRow('s3', { workspaceId: 'ws-b', cwd: '/repo/b', updatedAt: T3 }),
+      sessionRow('tower-open', { projectId: 'atlas-reader', updatedAt: T3 }),
     ]);
     const done = [
+      sessionRow('tower-done', { projectId: 'atlas-reader', updatedAt: T2, archived: true }),
       sessionRow('d1', { updatedAt: T1, archived: true }),
       sessionRow('d2', { workspaceId: 'ws-b', cwd: '/repo/b', updatedAt: T1, archived: true }),
     ];

@@ -38,6 +38,8 @@ export interface SessionListQuery {
   readonly before?: string;
   readonly after?: string;
   readonly visibility?: VisibilityClientKind;
+  /** Leave out Tower Project chats, for lists that show them as ordinary sessions. */
+  readonly excludeProjectChats?: boolean;
 }
 
 export interface SessionCountQuery {

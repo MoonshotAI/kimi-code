@@ -82,7 +82,7 @@ import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import type { AppConfig } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from './core/lib';
 import { isAllowedRemotePluginInstallSource, parsePluginInstallQuery, stripPluginInstallQuery } from './core/lib';
-import { useSessionMentions, useAppearance } from './core/composables';
+import { useHostProfile, useSessionMentions, useAppearance } from './core/composables';
 import { Icon, IconButton, inAppMenuOpen, inAppTooltipOpen, StatusDot } from './ui';
 import { isBrowserHostFloatingOccluded, isBrowserHostModalOccluded } from './lib/browserHostOcclusion';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from './core/lib';
@@ -844,6 +844,11 @@ function openBrowserPage(browserId: string): void {
   const page = panel.panelTabs.value.find((tab) => tab.type === 'browser' && (tab.payload as BrowserTabPayload).browserId === browserId);
   if (page !== undefined) panel.activateTab(page.id);
 }
+
+const { towerProjectsAvailable, towerProjectsRuledOut } = useHostProfile();
+watch([mainView, towerProjectsRuledOut], ([view, ruledOut]) => {
+  if (view === 'projects' && ruledOut) mainView.value = 'chat';
+}, { immediate: true });
 
 if (isMobile.value) {
   watch(mainView, (view) => { if (view === 'projects') mainView.value = 'chat'; }, { immediate: true, flush: 'sync' });
@@ -1889,6 +1894,7 @@ function openPr(url: string): void {
     >
       <template #tower="{ active }">
         <TowerProjectsView
+          v-if="towerProjectsAvailable"
           embedded
           :active="active"
           @open="void projectShell.openProject($event)"
@@ -1967,7 +1973,7 @@ function openPr(url: string): void {
     />
 
     <TowerProjectsView
-      v-if="!isMobile"
+      v-if="!isMobile && towerProjectsAvailable"
       v-show="mainView === 'projects' && activePluginPageKey === null"
       :active="mainView === 'projects'"
       @open="void projectShell.openProject($event)"

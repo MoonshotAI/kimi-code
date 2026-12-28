@@ -117,6 +117,8 @@ export const listSessionsQuerySchema = z
     include_archive: booleanQueryParam,
     exclude_empty: booleanQueryParam,
     archived_only: booleanQueryParam,
+    /** Leave out Tower Project chats, for lists that would show them as ordinary sessions. */
+    exclude_project_chats: booleanQueryParam,
     hosts: z.literal('include').optional(),
   })
   .superRefine((value, ctx) => {

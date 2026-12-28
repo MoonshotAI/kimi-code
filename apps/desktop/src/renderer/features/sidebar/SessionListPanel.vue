@@ -23,7 +23,7 @@ import {
   type PinnedInsertTarget,
   type SidebarViewMode,
 } from '../../core/lib';
-import { useSidebarTabs, useAppearance } from '../../core/composables';
+import { useHostProfile, useSidebarTabs, useAppearance } from '../../core/composables';
 import { SESSIONS_EXPAND_BATCH } from '../../client/client';
 import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot, whenActiveSessionShown, projectActions } from '../../client/composables';
 import { cliSessionImportStore, hostsStore, projectNewsStore, projectsStore, sessionViewsStore, sidebarOrderStore, sortProjects, sessionsStore, workspacesStore, sessionListStore, type ProjectOrder } from '../../client/stores';
@@ -117,6 +117,7 @@ const {
   pinnedEntries: viewPinnedEntries,
 } = useSessionViews();
 const projectRowsRef = ref<InstanceType<typeof ProjectRows> | null>(null);
+const { towerProjectsAvailable } = useHostProfile();
 const projects = projectsStore();
 const sidebarOrder = sidebarOrderStore();
 const projectsSectionCollapsed = computed(() => sidebarOrder.projectsCollapsed);
@@ -932,7 +933,7 @@ defineExpose({
         </template>
       </PinnedSessionList>
       <ProjectRows
-        v-if="statusTab === 'open'"
+        v-if="statusTab === 'open' && towerProjectsAvailable"
         ref="projectRowsRef"
         :projects="sidebarProjects"
         :loaded="projects.listLoaded"

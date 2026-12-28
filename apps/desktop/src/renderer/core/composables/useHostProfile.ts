@@ -16,6 +16,8 @@ export function useHostProfile() {
   return {
     serverHostProfile: readonly(serverHostProfileState),
     isDesktopHost,
+    towerProjectsAvailable: isDesktopHost,
+    towerProjectsRuledOut: computed(() => !isDesktopHost.value && serverHostProfileState.value !== null),
     visibilityKind: computed<AppVisibilityClientKind>(() => (isDesktopHost.value ? 'desktop' : 'cli')),
     setServerHostProfile,
   };

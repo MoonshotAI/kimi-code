@@ -391,6 +391,20 @@ describe('FileSessionIndex (legacy)', () => {
     expect(await store.count({ projectIds: [projectId], visibility: 'cli' })).toBe(3);
   });
 
+  it('leaves Tower Project chats out of legacy pagination and count on request', async () => {
+    await seedSession('chat', { createdAt: 3, updatedAt: 30, clientKind: 'desktop', visibility: ['acp'], kimiProjectId: 'atlas' });
+    await seedSession('marked', { createdAt: 2, updatedAt: 20, clientKind: 'desktop', visibility: ['acp'] });
+    await seedSession('gui', { createdAt: 1, updatedAt: 10, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    const store = build();
+
+    const all = await store.listRecent({ projectIds: [projectId], visibility: 'desktop' });
+    expect(all.items.map((s) => s.id)).toEqual(['chat', 'marked', 'gui']);
+    const page = await store.listRecent({ projectIds: [projectId], visibility: 'desktop', excludeProjectChats: true, limit: 1 });
+    expect(page.items.map((s) => s.id)).toEqual(['gui']);
+    expect(page.nextCursor).toBeUndefined();
+    expect((await store.listRecent({ projectIds: [projectId], excludeProjectChats: true })).items.map((s) => s.id)).toEqual(['gui']);
+  });
+
   it('listByDirectory filters legacy candidates to un-widened top-level CLI sessions with a prompt', async () => {
     await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] });
     await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 4, updatedAt: 40, lastPrompt: 'p', archived: true, clientKind: 'cli', visibility: ['cli'] });
@@ -1204,6 +1218,26 @@ describe('FileSessionIndex (read model)', () => {
 
     await mirror.drain();
     expect(await store.count({ projectIds: [projectId], visibility: 'desktop' })).toBe(3);
+  });
+
+  it('leaves Tower Project chats out of read model pagination, count and the mirror queue on request', async () => {
+    await seedSession('chat', { createdAt: 4, updatedAt: 40, clientKind: 'desktop', visibility: ['acp'], kimiProjectId: 'atlas' });
+    await seedSession('marked', { createdAt: 3, updatedAt: 30, clientKind: 'desktop', visibility: ['acp'] });
+    await seedSession('gui', { createdAt: 2, updatedAt: 20, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    await seedSession('legacy', { createdAt: 1, updatedAt: 10 });
+
+    const store = build();
+    await store.prepare();
+
+    const excluded = { projectIds: [projectId], visibility: 'desktop', excludeProjectChats: true } as const;
+    expect(await walkPages(store, { projectIds: [projectId], visibility: 'desktop' }, 1)).toEqual(['chat', 'marked', 'gui', 'legacy']);
+    expect(await walkPages(store, excluded, 1)).toEqual(['gui', 'legacy']);
+    expect(await walkPages(store, { projectIds: [projectId], excludeProjectChats: true }, 1)).toEqual(['gui', 'legacy']);
+    expect(await store.count({ projectIds: [projectId], visibility: 'desktop' })).toBe(4);
+
+    mirror.record(summary('queued', { createdAt: 5, updatedAt: 50, clientKind: 'desktop', visibility: ['acp'], kimiProjectId: 'atlas' }));
+    expect(await walkPages(store, excluded, 2)).toEqual(['gui', 'legacy']);
+    expect(await walkPages(store, { projectIds: [projectId], visibility: 'desktop' }, 2)).toEqual(['queued', 'chat', 'marked', 'gui', 'legacy']);
   });
 
   it('listByDirectory pushes candidate filters, including the prompt requirement, to SQLite and drops pending mirror widening immediately', async () => {
