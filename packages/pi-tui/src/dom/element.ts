@@ -1512,10 +1512,9 @@ export abstract class Element {
 				break;
 			}
 			if (parent instanceof ScrollView) {
-				const maxLeft = parent.scrollWidth - parent.clientWidth;
-				const maxTop = parent.scrollHeight - parent.clientHeight;
-				x -= parent.scrollLeft > 0 ? Math.min(parent.scrollLeft, Math.max(0, maxLeft)) : 0;
-				y -= parent.scrollTop > 0 ? Math.min(parent.scrollTop, Math.max(0, maxTop)) : 0;
+				const offset = clampedScrollOffset(parent);
+				x -= offset.left;
+				y -= offset.top;
 			}
 			element = parent;
 		}
@@ -1770,6 +1769,20 @@ export class ScrollView extends Box {
 		const maxScrollTop = contentHeight - viewportHeight;
 		this.currentScrollTop = this.currentScrollTop > 0 ? Math.min(this.currentScrollTop, Math.max(0, maxScrollTop)) : 0;
 	}
+}
+
+export function clampedScrollOffset(box: Box): { readonly left: number; readonly top: number } {
+	if (!(box instanceof ScrollView)) return { left: 0, top: 0 };
+	const metrics = box[scrollMetricsSymbol];
+	const clampAxis = (scroll: number, max: number): number => (scroll > 0 ? Math.min(scroll, Math.max(0, max)) : 0);
+	const left = clampAxis(box.scrollLeft, box.scrollWidth - box.clientWidth);
+	const top =
+		metrics.contentHeight === 0 && metrics.viewportHeight === 0
+			? box.scrollTop > 0 && Number.isFinite(box.scrollTop)
+				? box.scrollTop
+				: 0
+			: clampAxis(box.scrollTop, box.scrollHeight - box.clientHeight);
+	return { left, top };
 }
 
 export function reportScrollIfMoved(view: ScrollView): void {
