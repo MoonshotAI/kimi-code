@@ -97,11 +97,12 @@ const OVERFLOW_STATUS_RECOVERY_RATIO = 0.5;
 const MAX_COMPACTION_OVERFLOW_SHRINK_ATTEMPTS = 3;
 const COMPACTION_OVERFLOW_SHRINK_RATIOS = [0.7, 0.5, 0.35] as const;
 const MAX_COMPACTION_SUMMARY_CORRECTIONS = 1;
+const MIN_UNCLOSED_STOP_SUMMARY_CHARS = 400;
 const MAX_SUMMARY_WRAPPER_OVERHEAD_CHARS = 32;
 const COMPACTION_TOOL_CALL_REJECTION_TEXT =
   '<system>ERROR: Tool execution is disabled during context compaction.</system>\nDo NOT call any tools. Every message before the compaction prompt is historical conversation to summarize — do NOT answer or execute it. Output ONLY the complete handoff summary wrapped in <summary>...</summary> tags.';
 const COMPACTION_INVALID_SUMMARY_RETRY_TEXT =
-  'Your previous reply did not contain a valid <summary>...</summary> block. Every message before the compaction prompt is historical conversation to summarize — do NOT answer or execute it, and do NOT call any tools. Output ONLY the complete handoff summary wrapped in <summary>...</summary> tags.';
+  'Your previous reply did not contain a valid <summary>...</summary> block. Every message before the compaction prompt is historical conversation to summarize — do NOT answer or execute it, and do NOT call any tools. Output ONLY the complete handoff summary wrapped in <summary>...</summary> tags, and make sure to close the block with a matching </summary> tag before stopping.';
 
 type CompactionTelemetryProperties = Pick<
   CompactionFinishedEvent,
@@ -1068,7 +1069,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       let correctionCount = 0;
       const validate: LlmResponseValidator = ({ message, finish }) => {
         if (finish?.finishReason === 'truncated') return truncation;
-        const parsed = parseCompactionSummary(message, finish);
+        const parsed = parseCompactionSummary(message, finish, {
+          allowUnclosedOnStop: correctionCount >= MAX_COMPACTION_SUMMARY_CORRECTIONS,
+        });
         if (parsed.ok) return undefined;
         if (parsed.reason === 'empty') {
           const empty: LlmErrorMessage = {
@@ -1586,6 +1589,7 @@ type ParsedCompactionSummary =
 function parseCompactionSummary(
   message: AssistantMessage,
   finish: FinishInfo | undefined,
+  options?: { readonly allowUnclosedOnStop?: boolean },
 ): ParsedCompactionSummary {
   if (message.toolCalls.length > 0 || finish?.finishReason === 'tool_calls') {
     return { ok: false, reason: 'tool_calls' };
@@ -1597,10 +1601,22 @@ function parseCompactionSummary(
   if (rawText.length === 0) {
     return { ok: false, reason: 'empty' };
   }
+  const stoppedCleanly = finish?.finishReason === 'completed';
   const leadingOpen = /^<summary>\s*/i.exec(rawText);
   if (leadingOpen !== null) {
     const lastClose = findLastClosingSummaryTag(rawText, leadingOpen[0].length);
-    if (lastClose < 0) return { ok: false, reason: 'malformed_summary' };
+    if (lastClose < 0) {
+      const unclosedBody = rawText.slice(leadingOpen[0].length).trim();
+      if (
+        stoppedCleanly &&
+        unclosedBody.length > 0 &&
+        (options?.allowUnclosedOnStop === true ||
+          unclosedBody.length >= MIN_UNCLOSED_STOP_SUMMARY_CHARS)
+      ) {
+        return { ok: true, summary: unclosedBody, rawText };
+      }
+      return { ok: false, reason: 'malformed_summary' };
+    }
     const summary = rawText.slice(leadingOpen[0].length, lastClose).trim();
     if (summary.length === 0) return { ok: false, reason: 'malformed_summary' };
     return { ok: true, summary, rawText };
@@ -1622,6 +1638,17 @@ function parseCompactionSummary(
     !isInsideMarkdownFence(rawText, standaloneOpen.index) &&
     findLastClosingSummaryTag(rawText, standaloneOpen.index + standaloneOpen[0].length) < 0
   ) {
+    const unclosedBody = rawText
+      .slice(standaloneOpen.index + standaloneOpen[0].length)
+      .trim();
+    if (
+      stoppedCleanly &&
+      unclosedBody.length > 0 &&
+      (options?.allowUnclosedOnStop === true ||
+        unclosedBody.length >= MIN_UNCLOSED_STOP_SUMMARY_CHARS)
+    ) {
+      return { ok: true, summary: unclosedBody, rawText };
+    }
     return { ok: false, reason: 'malformed_summary' };
   }
   return { ok: true, summary: rawText, rawText };
@@ -1662,7 +1689,7 @@ function collectSummary(
   const hasThinking =
     thinkingEffort !== 'off' ||
     outcome.message.content.some((part) => part.type === 'think');
-  const parsed = parseCompactionSummary(outcome.message, outcome.finish);
+  const parsed = parseCompactionSummary(outcome.message, outcome.finish, { allowUnclosedOnStop: true });
   const summary = parsed.ok ? parsed.summary : '';
   const wrapperOverheadChars = parsed.ok ? parsed.rawText.length - parsed.summary.length : 0;
   const summaryOutputTokens =
