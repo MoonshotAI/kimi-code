@@ -459,7 +459,7 @@ const siblingOrder = computed<string[]>(() => {
     const pinnedSiblingIds = pinnedEntries.value.flatMap((entry) =>
       entry.kind === 'workspace' ? visibleGroupRowIds(entry.group) : [entry.session.id],
     );
-    const projectSiblingIds = projectsSectionCollapsed.value
+    const projectSiblingIds = projectsSectionCollapsed.value || !towerProjectsAvailable.value
       ? []
       : sidebarProjects.value.flatMap((project) => [
           ...(project.coordinatorSessionId === undefined ? [] : [project.coordinatorSessionId]),

@@ -790,51 +790,59 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     if (wsStore.sessionsHasMoreByWorkspace[workspaceId] === false) return;
     wsStore.setSessionLoadingMore(workspaceId, true);
     try {
-      let beforeId = wsStore.sessionsCursorByWorkspace[workspaceId];
-      let page: { items: AppSession[]; hasMore: boolean } | undefined;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        page = await getClientApi().listSessions({
-          workspaceId,
-          pageSize: SESSIONS_EXPAND_BATCH,
-          beforeId,
-          hasPrompt: true,
-        });
-        if (wsStore.sessionsCursorByWorkspace[workspaceId] === beforeId) {
-          const listedAt = beforeId === undefined ? undefined : cursorTimes.get(beforeId);
-          if (
-            beforeId === undefined ||
-            listedAt === undefined ||
-            page.items.every((s) => Date.parse(s.updatedAt) <= listedAt)
-          ) {
-            break;
-          }
-          reanchorCursor(workspaceId, listedAt);
-        }
-        page = undefined;
-        beforeId = wsStore.sessionsCursorByWorkspace[workspaceId];
-      }
-      if (page === undefined) return;
-      const existing = new Set(sessionsStore().sessions.map((s) => s.id));
-      const fresh = page.items
-        .filter(
-          (s) =>
-            !existing.has(s.id) &&
-            !archivedTombstoneIds.has(s.id) &&
-            !deletedTombstoneIds.has(s.id),
-        )
-        .map(withFallbackSessionTitle);
-      for (const s of fresh) poolInsertsDuringLoad.add(s.id);
-      if (fresh.length > 0) sessionsStore().setSessions([...sessionsStore().sessions, ...fresh]);
-      const pageTail = page.items
-        .filter((s) => !archivedTombstoneIds.has(s.id) && !deletedTombstoneIds.has(s.id))
-        .at(-1);
-      wsStore.setSessionCursor(workspaceId, noteCursorTime(pageTail) ?? beforeId);
-      wsStore.setSessionHasMore(workspaceId, page.hasMore);
+      while (await loadMoreSessionsPage(workspaceId) === 'only-project-chats');
     } catch (err) {
       sessionListHooks?.pushOperationFailure('loadMoreSessions', err);
     } finally {
       wsStore.setSessionLoadingMore(workspaceId, false);
     }
+  }
+
+  async function loadMoreSessionsPage(workspaceId: string): Promise<'done' | 'only-project-chats'> {
+    const wsStore = workspacesStore();
+    let beforeId = wsStore.sessionsCursorByWorkspace[workspaceId];
+    let page: { items: AppSession[]; hasMore: boolean } | undefined;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      page = await getClientApi().listSessions({
+        workspaceId,
+        pageSize: SESSIONS_EXPAND_BATCH,
+        beforeId,
+        hasPrompt: true,
+      });
+      if (wsStore.sessionsCursorByWorkspace[workspaceId] === beforeId) {
+        const listedAt = beforeId === undefined ? undefined : cursorTimes.get(beforeId);
+        if (
+          beforeId === undefined ||
+          listedAt === undefined ||
+          page.items.every((s) => Date.parse(s.updatedAt) <= listedAt)
+        ) {
+          break;
+        }
+        reanchorCursor(workspaceId, listedAt);
+      }
+      page = undefined;
+      beforeId = wsStore.sessionsCursorByWorkspace[workspaceId];
+    }
+    if (page === undefined) return 'done';
+    const existing = new Set(sessionsStore().sessions.map((s) => s.id));
+    const fresh = page.items
+      .filter(
+        (s) =>
+          !existing.has(s.id) &&
+          !archivedTombstoneIds.has(s.id) &&
+          !deletedTombstoneIds.has(s.id),
+      )
+      .map(withFallbackSessionTitle);
+    for (const s of fresh) poolInsertsDuringLoad.add(s.id);
+    if (fresh.length > 0) sessionsStore().setSessions([...sessionsStore().sessions, ...fresh]);
+    const pageTail = page.items
+      .filter((s) => !archivedTombstoneIds.has(s.id) && !deletedTombstoneIds.has(s.id))
+      .at(-1);
+    const nextCursor = noteCursorTime(pageTail) ?? beforeId;
+    wsStore.setSessionCursor(workspaceId, nextCursor);
+    wsStore.setSessionHasMore(workspaceId, page.hasMore);
+    const onlyProjectChats = page.items.some((s) => Boolean(s.projectId)) && !fresh.some((s) => !s.projectId);
+    return page.hasMore && onlyProjectChats && nextCursor !== beforeId ? 'only-project-chats' : 'done';
   }
 
   function loadedInWorkspace(workspaceId: string): AppSession[] {

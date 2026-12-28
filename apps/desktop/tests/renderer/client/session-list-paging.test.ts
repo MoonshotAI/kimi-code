@@ -10,8 +10,10 @@ import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeK
 
 const WS = 'ws1';
 let updatedAt: Map<string, number>;
+let towerChats: Set<string>;
 
 beforeEach(async () => {
+  towerChats = new Set();
   updatedAt = new Map(Array.from({ length: 20 }, (_, i) => [`s${i + 1}`, 1_700_000_000_000 - i * 1000]));
   setKimiClientDeps({ t: (key) => key });
   setSessionListHooks({
@@ -56,7 +58,7 @@ afterEach(() => {
 function newestFirst(): AppSession[] {
   return [...updatedAt]
     .toSorted(([, a], [, b]) => b - a)
-    .map(([id, ms]) => ({ id, workspaceId: WS, cwd: '/repo', lastPrompt: 'hi', updatedAt: new Date(ms).toISOString() }) as AppSession);
+    .map(([id, ms]) => ({ id, workspaceId: WS, cwd: '/repo', lastPrompt: 'hi', updatedAt: new Date(ms).toISOString(), ...(towerChats.has(id) ? { projectId: 'atlas-reader' } : {}) }) as AppSession);
 }
 
 function continueSession(id: string, seenHere = true): void {
@@ -107,4 +109,23 @@ it('fills the gap with the next session after the last listed one is continued a
   continueSession('s10');
   await sessionListStore().archiveSession('s10');
   await vi.waitFor(() => expect(listed()).toEqual(upTo(15).filter((id) => id !== 's10')));
+});
+
+it('keeps loading past pages that hold only Tower chats until an ordinary session arrives', async () => {
+  towerChats = new Set(['s6', 's7', 's8', 's9', 's10', 's11', 's12', 's13', 's14', 's15']);
+  await showMore();
+  expect(listed()).toEqual(upTo(20));
+});
+
+it('loads one page at a time when a page holds an ordinary session', async () => {
+  towerChats = new Set(['s6', 's7', 's8', 's9']);
+  await showMore();
+  expect(listed()).toEqual(upTo(10));
+});
+
+it('also keeps loading past a page whose ordinary sessions were already listed elsewhere', async () => {
+  towerChats = new Set(['s6', 's7', 's8', 's9']);
+  sessionsStore().setSessions([...sessionsStore().sessions, newestFirst().find((s) => s.id === 's10')!]);
+  await showMore();
+  expect(listed()).toEqual(upTo(15));
 });

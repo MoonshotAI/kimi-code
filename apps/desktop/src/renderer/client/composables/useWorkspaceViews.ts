@@ -84,6 +84,12 @@ function createWorkspaceViews() {
     );
   });
 
+  const towerChatWorkspaceIds = computed<ReadonlySet<string>>(() => new Set(
+    filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value)
+      .filter((s) => !s.parentSessionId && s.projectId)
+      .map((s) => store.workspaceIdForSession(s)),
+  ));
+
   const workspaceById = computed<ReadonlyMap<string, WorkspaceView>>(
     () => new Map(workspacesView.value.map((w) => [w.id, w])),
   );
@@ -149,6 +155,7 @@ function createWorkspaceViews() {
     workspacesView,
     workspaceById,
     towerOnlyWorkspaceIds,
+    towerChatWorkspaceIds,
     visibleWorkspaceIds,
     activeWorkspaceId,
     firstAvailableWorkspaceId,

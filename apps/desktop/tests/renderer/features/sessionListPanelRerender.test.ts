@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { createApp, defineComponent, h, nextTick, reactive, ref, type App } from 'vue';
+import { setServerHostProfile } from '../../../src/renderer/core/composables';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Session, WorkspaceGroup as WorkspaceGroupView } from '../../../src/renderer/core/client/types';
 import { loadCollapsedWorkspaces, loadSidebarViewMode, saveCollapsedWorkspaces, saveSidebarViewMode } from '../../../src/renderer/core/lib';
@@ -881,6 +882,8 @@ describe('SessionListPanel re-render scope', () => {
 describe('review: chats of a project other than its current one', () => {
   it('sit under their project, whose own row opens the current one', async () => {
     app?.unmount();
+    setServerHostProfile('desktop');
+    onTestFinished(() => setServerHostProfile(null));
     fakes.projects.sidebarProjects = [{ id: 'atlas', name: 'Atlas', waiting: 0, archived: false, coordinatorSessionId: 's-0-98' }, { id: 'old', name: 'Old', waiting: 0, archived: true }];
     onTestFinished(() => { fakes.projects.sidebarProjects = []; });
     fakes.views.projectSessions = [{ ...session(0, 98), projectId: 'atlas' }, { ...session(0, 99), projectId: 'atlas' }, { ...session(0, 97), projectId: 'old' }];

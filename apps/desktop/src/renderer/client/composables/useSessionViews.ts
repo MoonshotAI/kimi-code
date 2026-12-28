@@ -27,12 +27,13 @@ import { formatTime, sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { SESSIONS_INITIAL_PAGE_SIZE, workspacesStore } from '../stores/workspaces';
 import { useMainAgentState } from './useMainAgentState';
+import { folderShowsMore } from './useTowerOnlyFolders';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
 function createSessionViews() {
   const views = sessionViewsStore();
   const { isMainCompactingOrStarting } = useMainAgentState();
-  const { towerOnlyWorkspaceIds, visibleWorkspaceIds, workspaceById, workspacesView } = useWorkspaceViews();
+  const { towerChatWorkspaceIds, towerOnlyWorkspaceIds, visibleWorkspaceIds, workspaceById, workspacesView } = useWorkspaceViews();
 
   const sessionById = computed<ReadonlyMap<string, AppSession>>(
     () => new Map(sessionsStore().sessions.map((session) => [session.id, session])),
@@ -292,7 +293,7 @@ function createSessionViews() {
         workspace: w,
         sessions: unavailable ? [] : byId.get(w.id) ?? [],
         pinnedCount: unavailable ? 0 : pinnedCountByWorkspace.get(w.id) ?? 0,
-        hasMore: !unavailable && (workspacesStore().sessionsHasMoreByWorkspace[w.id] ?? false),
+        hasMore: !unavailable && folderShowsMore(w.id, towerChatWorkspaceIds.value.has(w.id)),
         loadingMore: !unavailable && (workspacesStore().sessionsLoadingMoreByWorkspace[w.id] ?? false),
         initialCount: workspacesStore().sessionsInitialCountByWorkspace[w.id] ?? SESSIONS_INITIAL_PAGE_SIZE,
       };
