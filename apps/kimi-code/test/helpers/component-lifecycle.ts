@@ -116,10 +116,13 @@ export async function inspectComponentLifecycle(
     origCancelRaf(id);
   };
 
+  const onceWrappers = new WeakMap<object, Map<string, (event: never) => void>>();
   const wrapAdd = <TFn>(origAdd: TFn, bucket: Set<string>): TFn =>
     ((type: string, listener: (event: never) => void, options?: ListenerOptions) => {
+      const capture = options?.capture ?? false;
+      const token = keyFor(type, listener, capture);
+      let registered = listener;
       if (tracking && options?.signal?.aborted !== true) {
-        const token = keyFor(type, listener, options?.capture ?? false);
         bucket.add(token);
         options?.signal?.addEventListener(
           'abort',
@@ -128,17 +131,47 @@ export async function inspectComponentLifecycle(
           },
           { once: true },
         );
+        if (options?.once === true) {
+          const mapKey = `${type}:${String(capture)}`;
+          let byKey = onceWrappers.get(listener);
+          if (byKey === undefined) {
+            byKey = new Map();
+            onceWrappers.set(listener, byKey);
+          }
+          const existing = byKey.get(mapKey);
+          if (existing !== undefined) {
+            registered = existing;
+          } else {
+            registered = (event: never) => {
+              bucket.delete(token);
+              byKey.delete(mapKey);
+              listener(event);
+            };
+            byKey.set(mapKey, registered);
+          }
+        }
       }
-      (origAdd as (t: string, l: (e: never) => void, o?: ListenerOptions) => void)(type, listener, options);
+      (origAdd as (t: string, l: (e: never) => void, o?: ListenerOptions) => void)(
+        type,
+        registered,
+        options,
+      );
     }) as TFn;
 
   const wrapRemove = <TFn>(origRemove: TFn, bucket: Set<string>): TFn =>
     ((type: string, listener: (event: never) => void, options?: { readonly capture?: boolean }) => {
-      const token = keyFor(type, listener, options?.capture ?? false);
+      const capture = options?.capture ?? false;
+      const token = keyFor(type, listener, capture);
       bucket.delete(token);
+      const mapKey = `${type}:${String(capture)}`;
+      const byKey = onceWrappers.get(listener);
+      const wrapped = byKey?.get(mapKey);
+      if (wrapped !== undefined) {
+        byKey?.delete(mapKey);
+      }
       (origRemove as (t: string, l: (e: never) => void, o?: { readonly capture?: boolean }) => void)(
         type,
-        listener,
+        wrapped ?? listener,
         options,
       );
     }) as TFn;

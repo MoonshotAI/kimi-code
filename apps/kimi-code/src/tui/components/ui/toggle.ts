@@ -11,6 +11,11 @@ import {
   CONTROL_ACTIVE_BG,
   CONTROL_DISABLED_OPACITY,
   CONTROL_HOVER_BG,
+  hasCommandModifier,
+  interceptDisabledPointer,
+  PRIMARY_ACTIVE_BG,
+  PRIMARY_BG,
+  PRIMARY_HOVER_BG,
   styleControlLabel,
   styleInlinePillBox,
 } from './styles';
@@ -19,6 +24,7 @@ export interface ToggleOptions {
   label?: string;
   pressed?: boolean;
   disabled?: boolean;
+  tabbable?: boolean;
 }
 
 export interface ToggleEventMap extends ElementEventMap {
@@ -38,6 +44,7 @@ export class Toggle extends Box {
     styleInlinePillBox(this);
     styleControlLabel(this.#labelNode);
     this.append(this.#labelNode);
+    interceptDisabledPointer(this, () => this.#disabled);
 
     this.addEventListener('click', (event) => {
       if (event.button !== 'left') {
@@ -47,6 +54,9 @@ export class Toggle extends Box {
     });
 
     this.addEventListener('keydown', (event) => {
+      if (this.#disabled || hasCommandModifier(event)) {
+        return;
+      }
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         this.#activate();
@@ -56,6 +66,7 @@ export class Toggle extends Box {
     this.label = options.label ?? '';
     this.pressed = options.pressed ?? false;
     this.disabled = options.disabled ?? false;
+    this.tabbable = options.tabbable ?? true;
   }
 
   get label(): string {
@@ -104,7 +115,7 @@ export class Toggle extends Box {
   #syncVisualState(): void {
     this.style.opacity = this.#disabled ? CONTROL_DISABLED_OPACITY : undefined;
     this.style.cursor = this.#disabled ? 'default' : 'pointer';
-    this.style.backgroundColor = this.#pressed ? themeColor('primary') : undefined;
+    this.style.backgroundColor = this.#pressed ? PRIMARY_BG : undefined;
     this.#labelNode.style.color = this.#disabled
       ? themeColor('textDim')
       : this.#pressed
@@ -112,15 +123,17 @@ export class Toggle extends Box {
         : themeColor('textMuted');
     this.#labelNode.style.bold = this.#pressed && !this.#disabled;
 
-    if (this.#disabled || this.#pressed) {
+    if (this.#disabled) {
       this.style['&:hover'] = undefined;
       this.style['&:focus-visible'] = undefined;
       this.style['&:active'] = undefined;
       return;
     }
 
-    this.style['&:hover'] = { backgroundColor: CONTROL_HOVER_BG };
-    this.style['&:focus-visible'] = { backgroundColor: CONTROL_HOVER_BG };
-    this.style['&:active'] = { backgroundColor: CONTROL_ACTIVE_BG };
+    const hoverBg = this.#pressed ? PRIMARY_HOVER_BG : CONTROL_HOVER_BG;
+    const activeBg = this.#pressed ? PRIMARY_ACTIVE_BG : CONTROL_ACTIVE_BG;
+    this.style['&:hover'] = { backgroundColor: hoverBg };
+    this.style['&:focus-visible'] = { backgroundColor: hoverBg };
+    this.style['&:active'] = { backgroundColor: activeBg };
   }
 }

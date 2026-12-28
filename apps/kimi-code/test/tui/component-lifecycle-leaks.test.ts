@@ -1,4 +1,4 @@
-import { Box } from '@moonshot-ai/pi-tui/dom';
+import { Box, TuiEvent, type TuiDocument } from '@moonshot-ai/pi-tui/dom';
 import { describe, expect, it } from 'vitest';
 
 import { Button, Switch, Tabs, Toggle } from '#/tui/components/ui';
@@ -7,6 +7,15 @@ import {
   expectCleanComponentLifecycle,
   inspectComponentLifecycle,
 } from '../helpers/component-lifecycle';
+
+class FiredOnceListenerBox extends Box {
+  override connectedCallback(): void {
+    this.ownerDocument?.addEventListener('selectionchange', () => {}, { once: true });
+    this.ownerDocument?.dispatchEvent(
+      new TuiEvent<TuiDocument, TuiDocument, 'selectionchange'>('selectionchange'),
+    );
+  }
+}
 
 class WellBehavedAnimatedBox extends Box {
   #abort: AbortController | null = null;
@@ -60,6 +69,7 @@ describe('universal DOM component mount/unmount leak harness', () => {
 
   it('passes when timers, animation frames, and document listeners clean up on disconnect and re-connect', async () => {
     await expectCleanComponentLifecycle(() => new WellBehavedAnimatedBox());
+    await expectCleanComponentLifecycle(() => new FiredOnceListenerBox());
   });
 
   it.each([

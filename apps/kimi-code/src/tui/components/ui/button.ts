@@ -1,6 +1,5 @@
 import {
   Box,
-  colorMix,
   TextBlock,
   themeColor,
   TuiPointerEvent,
@@ -15,6 +14,11 @@ import {
   CONTROL_ACTIVE_BG,
   CONTROL_DISABLED_OPACITY,
   CONTROL_HOVER_BG,
+  hasCommandModifier,
+  interceptDisabledPointer,
+  PRIMARY_ACTIVE_BG,
+  PRIMARY_BG,
+  PRIMARY_HOVER_BG,
   styleControlLabel,
   styleInlinePillBox,
 } from './styles';
@@ -30,9 +34,6 @@ export interface ButtonOptions {
 
 const DANGER_HOVER = withAlpha(themeColor('error'), POINTER_TEXT_ALPHA.hovered);
 const DANGER_ACTIVE = withAlpha(themeColor('error'), POINTER_TEXT_ALPHA.pressed);
-const PRIMARY_BG = themeColor('primary');
-const PRIMARY_HOVER = colorMix(PRIMARY_BG, themeColor('textStrong'), 0.14);
-const PRIMARY_ACTIVE = colorMix(PRIMARY_BG, themeColor('textDim'), 0.2);
 
 export class Button extends Box {
   readonly #labelNode = new TextBlock();
@@ -45,23 +46,10 @@ export class Button extends Box {
 
     styleInlinePillBox(this);
     styleControlLabel(this.#labelNode);
-
-    this.addEventListener('pointerdown', (event) => {
-      if (this.#disabled) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-    });
-
-    this.addEventListener('click', (event) => {
-      if (this.#disabled) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-    });
+    interceptDisabledPointer(this, () => this.#disabled);
 
     this.addEventListener('keydown', (event) => {
-      if (this.#disabled) {
+      if (this.#disabled || hasCommandModifier(event)) {
         return;
       }
       if (event.key === 'Enter' || event.key === ' ') {
@@ -152,8 +140,8 @@ function variantColors(variant: ButtonVariant): {
     return {
       bg: PRIMARY_BG,
       fg: themeColor('primaryForeground'),
-      hover: PRIMARY_HOVER,
-      active: PRIMARY_ACTIVE,
+      hover: PRIMARY_HOVER_BG,
+      active: PRIMARY_ACTIVE_BG,
     };
   }
   if (variant === 'danger') {

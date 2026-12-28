@@ -13,6 +13,8 @@ import {
   CONTROL_ACTIVE_BG,
   CONTROL_DISABLED_OPACITY,
   CONTROL_HOVER_BG,
+  hasCommandModifier,
+  interceptDisabledPointer,
   styleControlLabel,
 } from './styles';
 
@@ -21,6 +23,7 @@ export interface SwitchOptions {
   onLabel?: string;
   offLabel?: string;
   disabled?: boolean;
+  tabbable?: boolean;
 }
 
 export interface SwitchEventMap extends ElementEventMap {
@@ -55,37 +58,27 @@ export class Switch extends Box {
     this.#onSegment.append(this.#onText);
     this.#offSegment.append(this.#offText);
     this.append(this.#onSegment, this.#offSegment);
-
-    this.#onSegment.addEventListener('click', (event) => {
-      if (event.button === 'left') {
-        event.stopPropagation();
-        this.#requestChecked(true);
-      }
-    });
-
-    this.#offSegment.addEventListener('click', (event) => {
-      if (event.button === 'left') {
-        event.stopPropagation();
-        this.#requestChecked(false);
-      }
-    });
+    interceptDisabledPointer(this, () => this.#disabled);
 
     this.addEventListener('click', (event) => {
-      if (event.button === 'left') {
+      if (this.#disabled || event.button !== 'left') {
+        return;
+      }
+      const target = event.target;
+      if (target !== null && this.#onSegment.contains(target)) {
+        this.#requestChecked(true);
+      } else if (target !== null && this.#offSegment.contains(target)) {
+        this.#requestChecked(false);
+      } else {
         this.#requestChecked(!this.#checked);
       }
     });
 
     this.addEventListener('keydown', (event) => {
-      if (this.#disabled) {
+      if (this.#disabled || hasCommandModifier(event)) {
         return;
       }
-      if (
-        event.key === ' ' ||
-        event.key === 'Enter' ||
-        event.key === 'ArrowLeft' ||
-        event.key === 'ArrowRight'
-      ) {
+      if (event.key === ' ' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
         this.#requestChecked(!this.#checked);
       }
@@ -99,6 +92,7 @@ export class Switch extends Box {
     }
     this.checked = options.checked ?? false;
     this.disabled = options.disabled ?? false;
+    this.tabbable = options.tabbable ?? true;
   }
 
   get checked(): boolean {

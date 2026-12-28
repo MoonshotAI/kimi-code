@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import { TuiDomScreen } from '@moonshot-ai/pi-tui';
-import { Box, Input, TextArea, TextBlock } from '@moonshot-ai/pi-tui/dom';
+import { Box, Input, Popover, ScrollView, TextArea, TextBlock } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -125,10 +125,12 @@ describe('UI design system primitives', () => {
   });
 
   describe('Toggle', () => {
-    it('updates pressed silently via setter and dispatches cancelable non-bubbling pressedchange on user action', async () => {
+    it('updates pressed silently via setter, retains focus-visible when pressed, and blocks disabled pointer events', async () => {
+      const input = new Input();
       const toggle = new Toggle({ label: 'Pin' });
       const events: boolean[] = [];
       let parentHeard = false;
+      let parentClicks = 0;
       let allowNext = true;
 
       toggle.addEventListener('pressedchange', (event) => {
@@ -139,16 +141,20 @@ describe('UI design system primitives', () => {
         }
       });
 
-      const { vt, flushFrame, stop } = mountInScreen((root) => {
+      const { vt, screen, flushFrame, stop } = mountInScreen((root) => {
         root.addEventListener('pressedchange' as never, () => {
           parentHeard = true;
         });
-        root.append(toggle);
+        root.addEventListener('click', () => {
+          parentClicks += 1;
+        });
+        root.append(input, toggle);
       });
       try {
         await flushFrame();
         toggle.pressed = true;
         expect(events).toEqual([]);
+        expect(toggle.style['&:focus-visible']).toBeDefined();
 
         toggle.focus();
         vt.sendInput(' ');
@@ -162,6 +168,15 @@ describe('UI design system primitives', () => {
         await flushFrame();
         expect(events).toEqual([false, true]);
         expect(toggle.pressed).toBe(false);
+
+        toggle.disabled = true;
+        input.focus();
+        const rect = toggle.getBoundingClientRect();
+        vt.sendInput(`\u001B[<0;${String(rect.x + 1)};${String(rect.y + 1)}M`);
+        vt.sendInput(`\u001B[<0;${String(rect.x + 1)};${String(rect.y + 1)}m`);
+        await flushFrame();
+        expect(screen.document.activeElement).toBe(input);
+        expect(parentClicks).toBe(0);
       } finally {
         stop();
       }
@@ -169,9 +184,11 @@ describe('UI design system primitives', () => {
   });
 
   describe('Switch', () => {
-    it('renders [ On ] / [ Off ] segments, toggles on keyboard or segment click, and supports preventDefault', async () => {
+    it('renders [ On ] / [ Off ] segments, toggles on keyboard or segment click, blocks disabled pointer, and supports preventDefault', async () => {
+      const input = new Input();
       const sw = new Switch({ checked: false, onLabel: 'On', offLabel: 'Off' });
       const seen: boolean[] = [];
+      let parentClicks = 0;
       let veto = false;
       sw.addEventListener('checkedchange', (event) => {
         seen.push(event.detail.checked);
@@ -180,24 +197,27 @@ describe('UI design system primitives', () => {
         }
       });
 
-      const { vt, flushFrame, stop } = mountInScreen((root) => {
-        root.append(sw);
+      const { vt, screen, flushFrame, stop } = mountInScreen((root) => {
+        root.addEventListener('click', () => {
+          parentClicks += 1;
+        });
+        root.append(input, sw);
       });
       try {
         let rows = await flushFrame();
-        expect(rows[0]).toContain('On  [ Off ]');
+        expect(rows[1]).toContain('On  [ Off ]');
 
         sw.checked = true;
         expect(seen).toEqual([]);
         rows = await flushFrame();
-        expect(rows[0]).toContain('[ On ]  Off');
+        expect(rows[1]).toContain('[ On ]  Off');
 
         sw.focus();
         vt.sendInput(RIGHT);
         rows = await flushFrame();
         expect(sw.checked).toBe(false);
         expect(seen).toEqual([false]);
-        expect(rows[0]).toContain('On  [ Off ]');
+        expect(rows[1]).toContain('On  [ Off ]');
 
         const rect = sw.getBoundingClientRect();
         vt.sendInput(`\u001B[<0;${String(rect.x + 1)};${String(rect.y + 1)}M`);
@@ -205,13 +225,22 @@ describe('UI design system primitives', () => {
         rows = await flushFrame();
         expect(sw.checked).toBe(true);
         expect(seen).toEqual([false, true]);
-        expect(rows[0]).toContain('[ On ]  Off');
+        expect(rows[1]).toContain('[ On ]  Off');
+        expect(parentClicks).toBe(1);
 
         veto = true;
         vt.sendInput(' ');
         await flushFrame();
         expect(sw.checked).toBe(true);
         expect(seen).toEqual([false, true, false]);
+
+        sw.disabled = true;
+        input.focus();
+        vt.sendInput(`\u001B[<0;${String(rect.x + 1)};${String(rect.y + 1)}M`);
+        vt.sendInput(`\u001B[<0;${String(rect.x + 1)};${String(rect.y + 1)}m`);
+        await flushFrame();
+        expect(screen.document.activeElement).toBe(input);
+        expect(parentClicks).toBe(1);
       } finally {
         stop();
       }
@@ -219,16 +248,19 @@ describe('UI design system primitives', () => {
   });
 
   describe('Tabs', () => {
-    it('keeps constant tab widths across selection, navigates via arrows/wheel/click, skips disabled tabs, and supports veto', async () => {
+    it('picks first enabled item by default, keeps constant tab widths, blocks disabled tab clicks, and navigates via wheel/arrows', async () => {
+      const input = new Input();
       const tabs = new Tabs({
         items: [
+          { value: 'locked', label: 'Locked', disabled: true },
           { value: 'all', label: 'All' },
-          { value: 'disabled', label: 'Locked', disabled: true },
           { value: 'openai', label: 'openai' },
         ],
-        value: 'all',
       });
+      expect(tabs.value).toBe('all');
+
       const changes: string[] = [];
+      let parentClicks = 0;
       let veto = false;
       tabs.addEventListener('valuechange', (event) => {
         changes.push(event.detail.value);
@@ -237,27 +269,70 @@ describe('UI design system primitives', () => {
         }
       });
 
-      const { vt, flushFrame, stop } = mountInScreen((root) => {
-        root.append(tabs);
+      const { vt, screen, flushFrame, stop } = mountInScreen((root) => {
+        root.addEventListener('click', () => {
+          parentClicks += 1;
+        });
+        root.append(input, tabs);
       });
       try {
-        const beforeRows = await flushFrame();
+        await flushFrame();
         const widthBefore = tabs.getBoundingClientRect().width;
-        expect(beforeRows[0]).toBe(' All   Locked   openai');
+
+        input.focus();
+        const lockedRect = tabs.children[0]!.getBoundingClientRect();
+        vt.sendInput(`\u001B[<0;${String(lockedRect.x + 1)};${String(lockedRect.y + 1)}M`);
+        vt.sendInput(`\u001B[<0;${String(lockedRect.x + 1)};${String(lockedRect.y + 1)}m`);
+        await flushFrame();
+        expect(tabs.value).toBe('all');
+        expect(parentClicks).toBe(0);
+        expect(screen.document.activeElement).toBe(input);
+
+        const allRect = tabs.children[1]!.getBoundingClientRect();
+        vt.sendInput(`\u001B[<65;${String(allRect.x + 1)};${String(allRect.y + 1)}M`);
+        await flushFrame();
+        expect(tabs.value).toBe('openai');
+        expect(changes).toEqual(['openai']);
 
         tabs.focus();
         vt.sendInput(RIGHT);
-        const afterRows = await flushFrame();
-        expect(tabs.value).toBe('openai');
-        expect(changes).toEqual(['openai']);
+        await flushFrame();
+        expect(tabs.value).toBe('all');
         expect(tabs.getBoundingClientRect().width).toBe(widthBefore);
-        expect(afterRows[0]).toBe(' All   Locked   openai');
 
         veto = true;
         vt.sendInput(LEFT);
         await flushFrame();
-        expect(tabs.value).toBe('openai');
-        expect(changes).toEqual(['openai', 'all']);
+        expect(tabs.value).toBe('all');
+        expect(changes).toEqual(['openai', 'all', 'openai']);
+      } finally {
+        stop();
+      }
+    });
+
+    it('yields horizontal wheel events to an overflowing horizontal ScrollView ancestor', async () => {
+      const scroller = new ScrollView();
+      scroller.style.width = 20;
+      scroller.style.overflowX = 'auto';
+      scroller.style.flexDirection = 'row';
+      const tabs = new Tabs({
+        items: [
+          { value: 'all', label: 'All' },
+          { value: 'openai', label: 'openai-models-extended' },
+        ],
+      });
+      scroller.append(tabs);
+
+      const { vt, flushFrame, stop } = mountInScreen((root) => {
+        root.append(scroller);
+      });
+      try {
+        await flushFrame();
+        const tabRect = tabs.children[0]!.getBoundingClientRect();
+        vt.sendInput(`\u001B[<67;${String(tabRect.x + 1)};${String(tabRect.y + 1)}M`);
+        await flushFrame();
+        expect(tabs.value).toBe('all');
+        expect(scroller.scrollLeft).toBeGreaterThan(0);
       } finally {
         stop();
       }
@@ -265,15 +340,19 @@ describe('UI design system primitives', () => {
   });
 
   describe('Tab/Shift+Tab and vertical form focus navigation', () => {
-    it('moves focus across form controls with Tab, Shift+Tab, and ArrowUp/ArrowDown while respecting multiline TextArea lines', async () => {
+    it('respects soft-wrapped TextArea visual rows, skips closed Popover controls, and steps from non-tabbable active controls', async () => {
       const form = new Box();
+      form.style.width = 20;
       const first = new Input();
       const notes = new TextArea();
-      notes.value = 'line1\nline2';
+      notes.value = 'a'.repeat(30);
+      const closedPopover = new Popover();
+      const hiddenPopoverBtn = new Button({ label: 'PopoverAction' });
+      closedPopover.append(hiddenPopoverBtn);
       const skipped = new Button({ label: 'Help', tabbable: false });
       const disabled = new Button({ label: 'Disabled', disabled: true });
       const submit = new Button({ label: 'Save' });
-      form.append(first, notes, skipped, disabled, submit);
+      form.append(first, notes, closedPopover, skipped, disabled, submit);
       bindVerticalFocusNavigation(form);
 
       const { vt, screen, flushFrame, stop } = mountInScreen((root) => {
@@ -300,8 +379,14 @@ describe('UI design system primitives', () => {
         vt.sendInput(DOWN);
         await flushFrame();
         expect(screen.document.activeElement).toBe(notes);
+        expect(notes.selectionStart).toBeGreaterThan(0);
 
-        notes.setSelectionRange(notes.value.length, notes.value.length);
+        vt.sendInput(DOWN);
+        await flushFrame();
+        expect(screen.document.activeElement).toBe(submit);
+
+        skipped.focus();
+        expect(screen.document.activeElement).toBe(skipped);
         vt.sendInput(DOWN);
         await flushFrame();
         expect(screen.document.activeElement).toBe(submit);

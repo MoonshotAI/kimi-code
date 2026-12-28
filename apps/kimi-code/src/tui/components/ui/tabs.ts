@@ -13,6 +13,8 @@ import {
   CONTROL_ACTIVE_BG,
   CONTROL_DISABLED_OPACITY,
   CONTROL_HOVER_BG,
+  hasCommandModifier,
+  interceptDisabledPointer,
   styleControlLabel,
 } from './styles';
 
@@ -26,6 +28,7 @@ export interface TabsOptions {
   items?: readonly TabItem[];
   value?: string;
   disabled?: boolean;
+  tabbable?: boolean;
 }
 
 export interface TabsEventMap extends ElementEventMap {
@@ -53,9 +56,10 @@ export class Tabs extends Box {
     this.style.flexDirection = 'row';
     this.style.gap = 1;
     this.style.userSelect = 'none';
+    interceptDisabledPointer(this, () => this.#disabled);
 
     this.addEventListener('keydown', (event) => {
-      if (this.#disabled) {
+      if (this.#disabled || hasCommandModifier(event)) {
         return;
       }
       if (event.key === 'ArrowRight') {
@@ -74,11 +78,14 @@ export class Tabs extends Box {
     });
 
     this.addEventListener('wheel', (event) => {
-      if (this.#disabled || event.defaultPrevented || isInsideOverflowingScrollView(this)) {
-        return;
-      }
-      const delta = event.deltaX !== 0 ? event.deltaX : event.deltaY;
-      if (delta === 0) {
+      const horizontal = event.deltaX !== 0;
+      const delta = horizontal ? event.deltaX : event.deltaY;
+      if (
+        this.#disabled ||
+        event.defaultPrevented ||
+        delta === 0 ||
+        isInsideOverflowingScrollView(this, horizontal)
+      ) {
         return;
       }
       event.preventDefault();
@@ -86,8 +93,9 @@ export class Tabs extends Box {
     });
 
     this.items = options.items ?? [];
-    this.value = options.value ?? this.#items[0]?.value ?? '';
+    this.value = options.value ?? this.#enabledItems()[0]?.value ?? this.#items[0]?.value ?? '';
     this.disabled = options.disabled ?? false;
+    this.tabbable = options.tabbable ?? true;
   }
 
   get items(): readonly TabItem[] {
@@ -151,6 +159,7 @@ export class Tabs extends Box {
     box.append(label);
 
     const node: TabNode = { box, label, value: '', disabled: false };
+    interceptDisabledPointer(box, () => this.#disabled || node.disabled);
     box.addEventListener('click', (event) => {
       if (event.button !== 'left' || this.#disabled || node.disabled) {
         return;
@@ -233,9 +242,16 @@ export class Tabs extends Box {
   }
 }
 
-function isInsideOverflowingScrollView(element: Element): boolean {
+function isInsideOverflowingScrollView(element: Element, horizontal: boolean): boolean {
   for (let current = element.parentElement; current !== null; current = current.parentElement) {
-    if (current instanceof ScrollView && current.scrollHeight > current.clientHeight) {
+    if (!(current instanceof ScrollView)) {
+      continue;
+    }
+    if (horizontal) {
+      if (current.style.overflowX === 'auto' && current.scrollWidth > current.clientWidth) {
+        return true;
+      }
+    } else if (current.style.overflowY !== 'hidden' && current.scrollHeight > current.clientHeight) {
       return true;
     }
   }
