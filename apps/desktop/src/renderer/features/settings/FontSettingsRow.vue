@@ -1,19 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  FONT_FOLLOWS,
-  FONT_SIZE_MAX,
-  FONT_SIZE_MIN,
-  useFontPrefs,
-  type FontTarget,
-} from '../../core/composables';
-import { Icon, NumberInput } from '../../ui';
+import { FONT_FOLLOWS, useFontPrefs, type FontTarget } from '../../core/composables';
+import { Icon } from '../../ui';
 import { FONT_HINT_KEYS, FONT_TITLE_KEYS, useFontFamilyLabel } from './fontSettingsLabels';
 import { SettingsRow } from './ui';
-import { useFontSizePref } from './useFontSizePref';
-
-const TERMINAL_SIZE_PLACEHOLDER = 13;
 
 const props = defineProps<{ target: FontTarget }>();
 const emit = defineEmits<{ open: [target: FontTarget, origin: HTMLElement] }>();
@@ -21,10 +12,8 @@ const emit = defineEmits<{ open: [target: FontTarget, origin: HTMLElement] }>();
 const { t } = useI18n();
 const { fontPrefs } = useFontPrefs();
 const displayFamily = useFontFamilyLabel();
-const onSize = useFontSizePref(props.target);
 
 const prefs = computed(() => fontPrefs.value[props.target]);
-const showSizeInput = computed(() => props.target === 'terminal');
 const followLabel = computed(() =>
   t(FONT_FOLLOWS[props.target] === 'code' ? 'settings.fontFollowCode' : 'settings.fontFollowUi'),
 );
@@ -91,17 +80,6 @@ function onOpen(event: MouseEvent): void {
     @click="onOpen"
   >
     <template #trail>
-      <span v-if="showSizeInput" class="fs-size" @click.stop>
-        <NumberInput
-          size="sm"
-          :model-value="prefs.size"
-          :min="FONT_SIZE_MIN"
-          :max="FONT_SIZE_MAX"
-          :placeholder="TERMINAL_SIZE_PLACEHOLDER"
-          :aria-label="t('settings.fontBaseSize')"
-          @update:model-value="onSize"
-        />
-      </span>
       <span ref="summaryRef" class="fs-summary">
         <span class="fs-summary-fonts">{{ summaryText }}</span>
       </span>
@@ -111,11 +89,6 @@ function onOpen(event: MouseEvent): void {
 </template>
 
 <style scoped>
-.fs-size {
-  display: inline-flex;
-  width: 96px;
-  flex: none;
-}
 .fs-summary {
   display: flex;
   flex-direction: column;

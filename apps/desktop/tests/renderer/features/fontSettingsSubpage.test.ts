@@ -82,17 +82,16 @@ describe('font settings child page', () => {
     expect(row('ui').querySelector('[data-icon="chevron-right"]')).not.toBeNull();
   });
 
-  it('edits the terminal font size inline without opening the child page', async () => {
+  it('keeps the terminal font size off the row and edits it on the child page', async () => {
+    useFontPrefs().setFontPref('terminal', { size: 16 });
     const { row, page } = mount();
-    const input = row('terminal').querySelector<HTMLInputElement>('input[role="spinbutton"]')!;
-    input.click();
-    input.value = '16';
-    input.dispatchEvent(new Event('input'));
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
     await flush();
-    expect(useFontPrefs().fontPrefs.value.terminal.size).toBe(16);
-    expect(page()).toBeNull();
-    expect(row('ui').querySelector('input[role="spinbutton"]')).toBeNull();
+    expect(row('terminal').querySelector('input[role="spinbutton"]')).toBeNull();
+    expect(row('terminal').textContent).toContain('Same as code font');
+    expect(row('terminal').textContent).not.toContain('16px');
+    row('terminal').click();
+    await flush();
+    expect(page()?.querySelector('input[role="spinbutton"]')).not.toBeNull();
   });
 
   it('opens the child page from a row and focuses its back link', async () => {
