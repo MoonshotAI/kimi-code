@@ -1,29 +1,27 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
-
-vi.mock('../../src/renderer/markdown', () => ({
-  Markdown: defineComponent({ render: () => h('div') }),
-  HistoryImageCacheKey: Symbol('HistoryImageCache'),
-  createHistoryImageCache: () => ({}),
-}));
+import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, startKimiClient } from '../../src/renderer/client/client';
+import { useInlineSlashTrigger } from '../../src/renderer/client/composables';
+import { clientPinia, configStore } from '../../src/renderer/client/stores';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { KimiI18nKey } from '../../src/renderer/i18n';
+import { i18n } from '../../src/renderer/locale';
+import SettingsDialog from '../../src/renderer/components/settings/SettingsDialog.vue';
+import { IconResolverKey } from '../../src/renderer/ui';
 
 const KEY = 'kimi-web.inline-slash-trigger';
 let app: App | null = null;
 let stopClient: () => void = () => {};
 
-afterEach(async () => {
+afterEach(() => {
   stopClient();
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
-  const { useInlineSlashTrigger } = await import('../../src/renderer/client/composables');
   useInlineSlashTrigger().setInlineSlashTrigger(true);
   localStorage.clear();
-  const { configStore } = await import('../../src/renderer/client/stores');
   configStore().resetConfig();
-  const { resetClientApi, resetKimiClientDeps } = await import('../../src/renderer/client/client');
   resetClientApi();
   resetKimiClientDeps();
 });
@@ -34,14 +32,6 @@ async function flush(): Promise<void> {
 
 async function mountSettings() {
   vi.stubGlobal('kimiDesktop', undefined);
-  const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('../../src/renderer/i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
-  const { clientPinia } = await import('../../src/renderer/client/stores');
-  const { default: i18n } = await import('../../src/renderer/locale');
-  const { default: SettingsDialog } = await import(
-    '../../src/renderer/components/settings/SettingsDialog.vue'
-  );
   i18n.global.locale.value = 'zh';
   initClientApi(createFakeKimiWebApi({ setConfig: vi.fn().mockResolvedValue({ providers: {} }), getMeta: vi.fn().mockResolvedValue(null) } as never));
   setKimiClientDeps({ t: (key: string) => key } as never);
@@ -69,7 +59,6 @@ async function mountSettings() {
 
 describe('SettingsDialog Composer inline slash switch', () => {
   async function openComposerSection(): Promise<HTMLElement> {
-    const { default: i18n } = await import('../../src/renderer/locale');
     const agentLabel = i18n.global.t('settings.tabs.agent');
     const agentTab = [...document.querySelectorAll<HTMLButtonElement>('button.tab')].find((btn) =>
       btn.textContent?.includes(agentLabel),
