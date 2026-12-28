@@ -1,25 +1,17 @@
-import { IBootstrapService, IOAuthService, type Scope } from '@moonshot-ai/agent-core-v2';
-import { abortable } from '@moonshot-ai/agent-core-v2/_base/utils/abort';
-import { resolveManagedKimiCodeAuth } from '@moonshot-ai/agent-core-v2/app/kimiCodeClientConfig/kimiCodeClientConfigService';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
-import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import type { Scope } from '@moonshot-ai/agent-core-v2';
+import { IKimiCodeClientConfigService } from '@moonshot-ai/agent-core-v2/app/kimiCodeClientConfig/kimiCodeClientConfig';
 import {
   CLIENT_CONFIG_SCHEMAS,
-  requestClientConfigs,
   isRegisteredClientConfig as isProductClientConfig,
-  resolveClientConfigsBaseUrl,
   type RegisteredClientConfigName,
-} from '@moonshot-ai/kimi-code-product/client-configs/node';
+} from '@moonshot-ai/kimi-code-product/client-configs/common';
 
 import { FEEDBACK_FORM_CONFIG_NAME, feedbackFormSchema } from '../protocol/feedback-reasons';
-
-const FETCH_TIMEOUT_MS = 5000;
 
 export {
   EFFORT_SWITCH_CONFIG_NAME,
   MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-} from '@moonshot-ai/kimi-code-product/client-configs/node';
+} from '@moonshot-ai/kimi-code-product/client-configs/common';
 
 export function isRegisteredClientConfig(
   name: string,
@@ -33,33 +25,13 @@ export interface ClientConfigsService {
 }
 
 export function createClientConfigsService(core: Scope): ClientConfigsService {
-  const bootstrap = core.accessor.get(IBootstrapService);
-  const auth = core.accessor.get(IOAuthService);
-  const providers = core.accessor.get(IProviderCatalogService);
-
-  function anonymousBaseUrl(): string {
-    return resolveClientConfigsBaseUrl(
-      kimiRegionProfile(auth.getRegion()).baseUrl,
-      bootstrap.getEnv('KIMI_CODE_BASE_URL') ?? process.env['KIMI_CODE_BASE_URL'],
-    );
-  }
+  const clientConfigs = core.accessor.get(IKimiCodeClientConfigService);
 
   async function getMany(names: readonly string[]): Promise<Record<string, unknown>> {
     const result: Record<string, unknown> = Object.fromEntries(names.map((name) => [name, undefined]));
     const registered = [...new Set(names)].filter(isRegisteredClientConfig);
     if (registered.length === 0) return result;
-    const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
-    const managed = resolveManagedKimiCodeAuth({ bootstrap, oauth: auth, providers });
-    const tokenProvider = managed && auth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, managed.oauthRef);
-    const token = tokenProvider
-      ? await abortable(tokenProvider.getAccessToken(), signal).catch(() => undefined)
-      : undefined;
-    const response = await requestClientConfigs(managed?.baseUrl ?? anonymousBaseUrl(), registered, {
-      accessToken: token?.trim() ? token : undefined,
-      headers: bootstrap.args.requestHeaders,
-      signal,
-      timeoutMs: FETCH_TIMEOUT_MS,
-    });
+    const response = await clientConfigs.fetch(registered);
     if (!response.ok) return result;
     for (const name of registered) {
       const raw = response.configs[name];
