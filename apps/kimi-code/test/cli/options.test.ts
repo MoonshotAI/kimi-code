@@ -781,6 +781,7 @@ describe('CLI options parsing', () => {
         'rc',
         'login',
         'doctor',
+        'config',
         'vis',
         'install-desktop',
         'app',

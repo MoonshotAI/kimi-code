@@ -144,6 +144,10 @@ Each entry in the `providers` table defines an API provider, keyed by a unique n
 | `custom_headers` | `table<string, string>` | No | Custom HTTP headers attached to each request |
 | `registry` | `string` | No | Id of the [`provider_registries`](#provider-registries) entry this provider was imported from. Written by the api.json import; the provider then reads its credential from that registry. Its own `api_key` and `api_key_env` are only a copy for older versions and are ignored; it must not set `oauth` |
 
+::: tip
+When `/update-config` inspects or edits `config.toml`, it masks secret values (`api_key`, secret headers and env entries, URL passwords and keys) before they reach the model, and restores them locally via [`kimi config`](../reference/kimi-command.md#kimi-config) when applying changes. Prefer `api_key_env` when you want to avoid storing a literal API key in the file at all.
+:::
+
 **`env` sub-table**: You can write provider-conventional key names (such as `KIMI_API_KEY`) inside `[providers.<name>.env]` as a fallback source for `api_key` / `base_url`. This sub-table is **read only from the config file** and does not modify the shell environment:
 
 ```toml

@@ -313,6 +313,49 @@ kimi doctor tui ./tui.toml
 
 `kimi upgrade` 和后台 npm 更新会在安装前检查写入位置，安装后核对版本和命令。在 macOS 和 Linux 上，它们不会移动 Python 启动器。
 
+### `kimi config`
+
+在把 `config.toml` 和 `tui.toml` 交给模型查看或编辑之前，先将密钥值脱敏。这是 `/update-config` 斜杠命令底层使用的命令组，运行时不会启动 TUI。默认路径遵循 `KIMI_CODE_HOME`（未设置时为 `~/.kimi-code`），与 [`kimi doctor`](#kimi-doctor) 一致。
+
+`draft` 会把密钥值替换为占位符 token（如 `"__KIMI_SECRET_a1b2c3_1__"`），覆盖范围包括：`api_key` 字段、敏感请求头（`Authorization`、`X-Api-Key` 等）、`env` 中的敏感环境变量值、URL 密码和敏感查询参数，以及字符串中常见的 token 或私钥格式。非密钥设置、注释、模型名、`api_key_env`（环境变量名）、`oauth` 引用和非敏感请求头保持可见，方便正常修改配置。
+
+| 命令 | 说明 |
+| --- | --- |
+| `kimi config draft [target]` | 在源文件旁写入脱敏候选 TOML 文件和本地非密钥元数据，不改动源文件 |
+| `kimi config draft [target] --print` | 将脱敏后的 TOML 输出到标准输出（stdout，程序的标准文本输出通道），不在磁盘写入任何文件 |
+| `kimi config apply [target]` | 在内存中本地回填占位符、校验、备份并原子替换源文件 |
+
+`[target]` 为 `config`（默认）或 `tui`。
+
+| 选项 | 所属子命令 | 说明 |
+| --- | --- | --- |
+| `--path <path>` | `draft`、`apply` | 源 TOML 路径，默认为当前的 `config.toml` 或 `tui.toml` |
+| `--candidate <path>` | `draft`、`apply` | 候选文件路径，默认为源文件旁的 `<name>-new.toml`（如 `config-new.toml`） |
+| `--print` | `draft` | 将脱敏 TOML 输出到标准输出，不写文件 |
+
+`/update-config` 斜杠命令会自动按下面的流程处理。手动执行时，只编辑 `draft` 生成的候选文件，不要直接改原始 `config.toml`：
+
+1. 运行 `kimi config draft` 生成 `<dir>/config-new.toml`。`draft` 会打印候选文件路径、用于辨认是哪把密钥的非密钥预览（如 `sk-...wxyz`，短密钥显示为 `********`），以及下一步要执行的 `kimi doctor` 和 `kimi config apply` 完整命令。
+2. 编辑候选文件：想保留的现有密钥对应的 `__KIMI_SECRET_...__` 占位符保持原样不动。复用同一个占位符可以让多处共用同一把密钥；把占位符替换成新值则是轮换密钥。切勿把 `sk-...wxyz` 这类预览文本写进文件。
+3. 用 `kimi doctor config <candidate>`（或 `kimi doctor tui <candidate>`）校验候选文件，再运行 `draft` 打印的 `kimi config apply ...` 命令。
+
+`apply` 在本地执行以下安全规则，且绝不向标准输出或标准错误打印密钥值：
+
+- 要求存在 `draft` 写入的本地 `.mask.json` 元数据，并核对源文件的 SHA-256 哈希自 `draft` 运行以来未变化；若源文件被外部改过，会拒绝执行而不是覆盖外部修改。
+- 拒绝未知占位符、非法 TOML 或不满足 schema 的值（使用与 `kimi doctor` 相同的校验），并对错误信息里可能带出的密钥值做脱敏。失败时源文件和候选文件都保持原样，退出码为 `1`。
+- 成功时先写入唯一的时间戳备份（`config.toml.YYYYMMDD-HHMMSS.bak`，重名时追加 `.bak.1` 等；从不覆盖旧备份；仅当源文件原本不存在时跳过备份），保留原文件权限（新文件为 `0600`），原子写入目标文件，删除候选文件和 `.mask.json`，并以 `0` 退出。
+- 只打印发生变化的键路径摘要（`+`、`-`、`~`，不含具体值）以及重载命令：`config.toml` 用 `/reload`，`tui.toml` 用 `/reload-tui`。
+
+```sh
+# 只读查看脱敏配置，不写任何文件
+kimi config draft --print
+
+# 生成脱敏草稿并校验，随后运行打印出来的 apply 命令
+kimi config draft config
+kimi doctor config ~/.kimi-code/config-new.toml
+kimi config apply config
+```
+
 ### `kimi export`
 
 把一个会话打包成 ZIP 文件，便于分享、归档或提交问题反馈。

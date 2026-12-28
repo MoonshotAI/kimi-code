@@ -144,6 +144,10 @@ timeout = 5
 | `custom_headers` | `table<string, string>` | 否 | 每次请求附加的自定义 HTTP 头 |
 | `registry` | `string` | 否 | 该供应商导入自哪个 [`provider_registries`](#provider-registries) 条目，由 api.json 导入写入。设置后供应商从这个源读取凭证，自身的 `api_key`、`api_key_env` 只是供旧版本读取的副本，会被忽略；不能设置 `oauth` |
 
+::: tip
+`/update-config` 查看或编辑 `config.toml` 时，会在内容交给模型前把密钥值（`api_key`、敏感请求头与 `env` 项、URL 密码与密钥参数）脱敏，并在应用修改时通过 [`kimi config`](../reference/kimi-command.md#kimi-config) 在本地回填原值。如果完全不想在文件里存明文 API 密钥，优先用 `api_key_env`。
+:::
+
 **`env` 子表**：可以把供应商惯用的键名（如 `KIMI_API_KEY`）写在 `[providers.<name>.env]` 里，作为 `api_key` / `base_url` 的备用来源。这个子表**只在配置文件里读取**，不会修改 shell 环境：
 
 ```toml

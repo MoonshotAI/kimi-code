@@ -313,6 +313,49 @@ The recovery command in Getting Started passes the Bash or Zsh lookup results fo
 
 `kimi upgrade` and background npm updates check the destination before installing and verify the version and command afterward. On macOS and Linux, neither moves Python launchers.
 
+### `kimi config`
+
+Inspect and edit `config.toml` and `tui.toml` with secret values masked before they reach the model. This is the command group behind the `/update-config` command, and it runs without starting the TUI. Default paths follow `KIMI_CODE_HOME` (or `~/.kimi-code` when unset), matching [`kimi doctor`](#kimi-doctor).
+
+`draft` replaces secret values with placeholder tokens such as `"__KIMI_SECRET_a1b2c3_1__"`: `api_key` fields, secret headers (`Authorization`, `X-Api-Key`, etc.), secret `env` entries, URL passwords and secret query parameters, and common token or private-key patterns inside strings. Non-secret settings, comments, model names, `api_key_env` (the environment variable name), `oauth` references, and non-secret headers stay visible.
+
+| Command | Description |
+| --- | --- |
+| `kimi config draft [target]` | Write a masked candidate TOML file and local non-secret metadata next to it, leaving the source untouched |
+| `kimi config draft [target] --print` | Print the masked TOML to stdout and write nothing to disk |
+| `kimi config apply [target]` | Restore placeholders locally in memory, validate, back up, and atomically update the source file |
+
+`[target]` is `config` (default) or `tui`.
+
+| Option | Subcommand | Description |
+| --- | --- | --- |
+| `--path <path>` | `draft`, `apply` | Source TOML path; defaults to the active `config.toml` or `tui.toml` |
+| `--candidate <path>` | `draft`, `apply` | Candidate path; defaults to `<name>-new.toml` next to the source (such as `config-new.toml`) |
+| `--print` | `draft` | Print masked TOML to stdout without writing files |
+
+The `/update-config` slash command follows this flow for you. To run the steps manually, edit only the candidate file produced by `draft`, never the raw `config.toml`:
+
+1. Run `kimi config draft` to create `<dir>/config-new.toml`. `draft` prints the candidate path, non-secret previews such as `sk-...wxyz` (`********` for short secrets) for identifying which key is which, and the exact `kimi doctor` and `kimi config apply` commands to run next.
+2. Edit the candidate and keep `__KIMI_SECRET_...__` tokens unchanged where you want to preserve the current secret. Reusing a token shares that secret with another field; replacing a token with a new value sets a new secret. Never write preview text like `sk-...wxyz` into the file.
+3. Validate the candidate with `kimi doctor config <candidate>` (or `kimi doctor tui <candidate>`), then run the `kimi config apply ...` command printed by `draft`.
+
+`apply` enforces these safety rules locally and never prints secret values to stdout or stderr:
+
+- Requires the local `.mask.json` metadata written by `draft` and verifies the source file's SHA-256 hash is unchanged since `draft` ran; external edits cause a refusal instead of being overwritten.
+- Rejects unknown placeholder tokens, invalid TOML, or schema-invalid values (the same validation as `kimi doctor`) and scrubs any echoed secret values from error messages. On failure, both the source and the candidate are left in place and the exit code is `1`.
+- On success, writes a unique timestamped backup (`config.toml.YYYYMMDD-HHMMSS.bak`, adding `.bak.1` etc. on collision; never overwrites old backups; skipped only if the source did not exist), preserves the original file mode (`0600` for new files), writes atomically, removes the candidate and `.mask.json`, and exits with `0`.
+- Prints only a summary of changed key paths (`+`, `-`, `~` without values) and the reload command: `/reload` for `config.toml`, `/reload-tui` for `tui.toml`.
+
+```sh
+# Read masked config only, with no files written
+kimi config draft --print
+
+# Create a masked draft, validate it, then apply the printed apply command
+kimi config draft config
+kimi doctor config ~/.kimi-code/config-new.toml
+kimi config apply config
+```
+
 ### `kimi export`
 
 Package a session into a ZIP file for sharing, archiving, or submitting bug reports.
