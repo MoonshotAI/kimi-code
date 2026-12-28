@@ -158,8 +158,8 @@ function archiveTime(iso: string): string {
           :aria-label="t('settings.archivedAllWorkspaces')"
           @update:model-value="archiveWsFilter = $event as string"
         >
-          <template #option-icon="{ option }">
-            <Icon :name="option.value === 'all' ? 'folder-tree' : 'folder-closed'" size="sm" />
+          <template #option-icon>
+            <Icon name="folder-closed" size="sm" />
           </template>
         </Select>
       </div>
