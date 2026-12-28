@@ -1175,6 +1175,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			this.stopScrollbarDrag();
 			this.clearComponentMouseGesture();
 			this.lastComponentClick = undefined;
+			this.wheelGesture = undefined;
 			this.pointerLeftTerminal();
 			if (droppedSelection) this.requestRender();
 			// Do not consume focus reports: app-level input listeners (terminal
@@ -1402,6 +1403,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	private handleMouseEvent(raw: SgrMouseEvent): void {
+		this.wheelGesture = undefined;
 		const isMotion = (raw.button & 32) !== 0;
 		const type: TuiMouseEvent["type"] = raw.release
 			? "release"

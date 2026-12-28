@@ -1114,11 +1114,11 @@ describe("A gesture of the wheel over nested ScrollViews", () => {
 			render();
 			return [outer.scrollTop, inner.scrollTop];
 		};
-		return { inner, outer, render, wheel };
+		return { inner, outer, pointer, render, wheel };
 	}
 
 	it("stays with the view it scrolled first until it pauses, turns back or the pointer moves", (t) => {
-		const { wheel } = nested(t);
+		const { inner, outer, pointer, render, wheel } = nested(t);
 		assert.deepStrictEqual(wheel(0), [1, 0]);
 		assert.deepStrictEqual(wheel(200), [2, 0]);
 		assert.deepStrictEqual(wheel(200), [3, 0]);
@@ -1126,6 +1126,23 @@ describe("A gesture of the wheel over nested ScrollViews", () => {
 		assert.deepStrictEqual(wheel(16, 1, 1, 3), [4, 1]);
 		assert.deepStrictEqual(wheel(16, -1, 1, 3), [3, 1]);
 		assert.deepStrictEqual(wheel(16, -1, 1, 0), [3, 0]);
+
+		outer.scrollTop = 0;
+		inner.scrollTop = 0;
+		render();
+		assert.deepStrictEqual(wheel(300), [1, 0]);
+		assert.deepStrictEqual(wheel(50), [2, 0]);
+		pointer.handle(input("move", 2, 0), false);
+		pointer.handle(input("move", 1, 0), false);
+		assert.deepStrictEqual(wheel(50), [2, 1]);
+
+		outer.scrollTop = 0;
+		inner.scrollTop = 0;
+		render();
+		assert.deepStrictEqual(wheel(300), [1, 0]);
+		assert.deepStrictEqual(wheel(50), [2, 0]);
+		pointer.leave();
+		assert.deepStrictEqual(wheel(50), [2, 1]);
 	});
 
 	it("leaves a view that is at its end, hidden or removed for the one under the pointer", (t) => {
@@ -1182,6 +1199,40 @@ describe("A gesture of the wheel on TuiDomScreen", () => {
 		assert.deepStrictEqual(await wheel(100), [3, 0]);
 		assert.deepStrictEqual(await wheel(201), [3, 1]);
 		assert.deepStrictEqual(await wheel(100), [3, 2]);
+		tui.stop();
+	});
+
+	it("ends the wheel latch when the pointer moves away and back or leaves the terminal", async (t) => {
+		let now = 1000;
+		t.mock.method(performance, "now", () => now);
+		const inner = scrollView({ height: 3, flexShrink: 0, scrollbarWidth: "none" });
+		inner.append(...Array.from({ length: 9 }, (_, index) => text(`inner ${index}`)));
+		const root = new Box();
+		root.append(text("head 0"), text("head 1"), inner, ...Array.from({ length: 12 }, (_, index) => text(`tail ${index}`)));
+		const tui = await mount(root, 12, 5, { wheelScrollLines: 1 });
+		const page = tui.document.scrollingElement!;
+		const wheel = async (after: number) => {
+			now += after;
+			tui.terminal.sendInput("\x1b[<65;2;1M");
+			await tui.draw();
+			return [page.scrollTop, inner.scrollTop];
+		};
+		page.scrollTop = 0;
+		await tui.draw();
+
+		assert.deepStrictEqual(await wheel(0), [1, 0]);
+		assert.deepStrictEqual(await wheel(50), [2, 0]);
+		tui.terminal.sendInput("\x1b[<35;5;2M");
+		tui.terminal.sendInput("\x1b[<35;2;1M");
+		assert.deepStrictEqual(await wheel(50), [2, 1]);
+
+		page.scrollTop = 0;
+		inner.scrollTop = 0;
+		await tui.draw();
+		assert.deepStrictEqual(await wheel(300), [1, 0]);
+		assert.deepStrictEqual(await wheel(50), [2, 0]);
+		tui.terminal.sendInput("\x1b[O");
+		assert.deepStrictEqual(await wheel(50), [2, 1]);
 		tui.stop();
 	});
 });
