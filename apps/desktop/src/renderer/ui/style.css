@@ -529,6 +529,8 @@ html[data-color-scheme="dark"] {
   /* Chat prose (Markdown message bodies). */
   --leading-prose: 1.6;
   --leading-relaxed: 1.7;
+  --leading-settings-body: calc(20px * var(--ui-density));
+  --leading-settings-caption: calc(18px * var(--ui-density));
   --weight-regular: 400;
   --weight-caption: 450; /* caption labels (DockIconPicker options) */
   --weight-option-label: 475;

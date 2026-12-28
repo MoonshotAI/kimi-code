@@ -52,7 +52,7 @@ const isDot = computed(
   height: 18px;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   white-space: nowrap;
   color: var(--color-text-muted);
 }

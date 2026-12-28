@@ -138,7 +138,7 @@ function formatContext(size: string): string {
 .mpv-value {
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   color: var(--color-text-muted);
 }
 .mpv-value-faint { color: var(--color-text-faint); }
@@ -162,7 +162,7 @@ function formatContext(size: string): string {
   min-width: 0;
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   color: var(--color-text);
 }
 .mpv-models-head :deep(.ui-icon-button--sm svg) {
@@ -180,7 +180,7 @@ function formatContext(size: string): string {
   background: var(--color-fill-2);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   white-space: nowrap;
 }
 .mpv-chip-name {

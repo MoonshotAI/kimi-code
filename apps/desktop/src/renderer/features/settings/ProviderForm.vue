@@ -797,9 +797,8 @@ const editTitle = computed(() =>
 .provider-form__ghost.is-loading:disabled { color: var(--color-text-muted); }
 .pf-delete-msg {
   margin: 0;
-  font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   color: var(--color-text);
 }
 .pf-registry-banner {

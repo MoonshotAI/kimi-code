@@ -672,7 +672,7 @@ onUnmounted(() => {
 .bsp-date-title {
   margin-bottom: var(--space-1-5);
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 .bsp-section {
@@ -681,12 +681,12 @@ onUnmounted(() => {
 .bsp-row-title {
   color: var(--color-text);
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
 }
 .bsp-row-hint {
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
 }
 .bsp-item :deep(.settings-row__main) {
   gap: var(--space-3);
@@ -706,7 +706,7 @@ onUnmounted(() => {
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-regular);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -715,7 +715,7 @@ onUnmounted(() => {
   overflow: hidden;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -754,7 +754,7 @@ onUnmounted(() => {
   margin-top: var(--space-1);
   color: var(--color-text);
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   overflow-wrap: anywhere;
   word-break: break-all;
 }

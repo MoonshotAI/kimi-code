@@ -219,7 +219,7 @@ function onNoQuotaOpenChange(open: boolean): void {
 .qr-history-link {
   gap: var(--space-1);
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
 }
 .qr-sec :deep(.settings-row__hint) {
   font-variant-numeric: tabular-nums;
@@ -241,14 +241,13 @@ function onNoQuotaOpenChange(open: boolean): void {
   list-style-type: disc;
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   color: var(--color-text);
 }
 .qr-no-quota-msg {
   margin: 0;
-  font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   color: var(--color-text);
 }
 </style>

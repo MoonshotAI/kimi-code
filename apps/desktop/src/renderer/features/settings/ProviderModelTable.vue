@@ -229,13 +229,13 @@ function confirmAdvanced(
 }
 .pmt-head {
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 .pmt-error {
   margin: 0;
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-danger);
 }
 .pmt-fold { padding: 2px 0; }

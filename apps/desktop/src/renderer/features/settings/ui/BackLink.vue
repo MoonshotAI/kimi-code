@@ -28,7 +28,7 @@ defineExpose({ el });
   color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   white-space: nowrap;
   cursor: pointer;
   transition: var(--motion-hover);

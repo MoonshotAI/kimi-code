@@ -502,7 +502,7 @@ onUnmounted(() => {
   color: var(--color-text);
   font: inherit;
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   cursor: pointer;
   transition: background var(--duration-base) var(--ease-out);
 }
@@ -581,7 +581,7 @@ onUnmounted(() => {
   padding: var(--space-2) var(--menu-item-padding-inline) var(--space-1);
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -599,7 +599,7 @@ onUnmounted(() => {
   color: var(--color-text);
   font: inherit;
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   text-align: left;
   cursor: pointer;
 }
@@ -621,21 +621,20 @@ onUnmounted(() => {
 .mpm-row__label--all {
   flex: none;
 }
-.mpm-row__meta {
+.mpm-row__meta,
+.mpm-row__label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.mpm-row__meta {
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 .mpm-row__label {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .mpm-hit {
   color: var(--color-accent);
@@ -644,6 +643,6 @@ onUnmounted(() => {
   padding: var(--space-1) var(--menu-item-padding-inline) var(--space-2);
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
 }
 </style>

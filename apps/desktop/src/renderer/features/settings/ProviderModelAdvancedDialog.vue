@@ -341,6 +341,6 @@ function confirm(): void {
   border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
   color: var(--color-text);
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
 }
 </style>

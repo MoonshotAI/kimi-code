@@ -381,7 +381,7 @@ async function submitRegistry(): Promise<void> {
     @keydown="onKeydown"
   >
     <header class="ap-head settings-subpage-head-sticky">
-      <div class="ap-headline">
+      <div class="settings-subpage-headline">
         <BackLink
           class="ap-back"
           :label="t('settings.tabs.providers')"
@@ -635,13 +635,6 @@ async function submitRegistry(): Promise<void> {
   min-width: 0;
 }
 .ap-head { margin-bottom: var(--space-6); }
-.ap-headline {
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  min-height: var(--space-8);
-  padding-bottom: calc(var(--space-8) - 26px * var(--ui-density));
-}
 .ap-back {
   flex: none;
   margin-left: calc(-1 * var(--space-1));
@@ -651,7 +644,7 @@ async function submitRegistry(): Promise<void> {
   height: 26px;
   padding-right: var(--space-2);
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   white-space: nowrap;
 }
 .ap-crumb:hover {
@@ -689,13 +682,13 @@ async function submitRegistry(): Promise<void> {
 }
 .ap-empty-title {
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   color: var(--color-text-muted);
 }
 .ap-empty-hint {
   margin-top: var(--space-1-5);
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 
@@ -711,7 +704,7 @@ async function submitRegistry(): Promise<void> {
 .ap-row :deep(.settings-row__main) { gap: var(--space-2); }
 .ap-name {
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -726,7 +719,7 @@ async function submitRegistry(): Promise<void> {
 .ap-reason {
   flex: none;
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
   white-space: nowrap;
 }
@@ -743,7 +736,7 @@ async function submitRegistry(): Promise<void> {
   padding: 20px var(--space-2) var(--space-1-5);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   font-weight: var(--weight-regular);
   color: var(--color-text-muted);
 }

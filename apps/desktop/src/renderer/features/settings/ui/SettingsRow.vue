@@ -104,7 +104,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 .settings-row__title {
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   color: var(--color-text);
 }
 .settings-row__hint {
@@ -112,7 +112,7 @@ function onKeydown(event: KeyboardEvent): void {
   align-items: flex-start;
   gap: var(--space-1);
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 .settings-row__hint-icon {

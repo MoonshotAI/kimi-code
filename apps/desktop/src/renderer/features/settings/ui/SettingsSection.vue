@@ -51,13 +51,13 @@ defineProps<{
   margin-left: var(--space-2);
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 .settings-section__description {
   margin: calc(2px * var(--ui-density)) 0 0;
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 .settings-section__action {

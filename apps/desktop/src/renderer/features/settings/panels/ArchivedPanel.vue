@@ -208,7 +208,7 @@ function archiveTime(iso: string): string {
   margin: 0;
   max-width: 560px;
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 .panel-desc--standalone {
@@ -238,7 +238,7 @@ function archiveTime(iso: string): string {
   text-align: center;
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   color: var(--color-text-muted);
 }
 .archive-state__spinner {
@@ -267,7 +267,7 @@ function archiveTime(iso: string): string {
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
 }
 .archive-workspace svg {
   width: 18px;
@@ -285,7 +285,7 @@ function archiveTime(iso: string): string {
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
 }
 .archive-workspace-path {
   color: var(--color-text-faint);
@@ -302,7 +302,7 @@ function archiveTime(iso: string): string {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-base);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   color: var(--color-text);
 }
 .archive-match {
@@ -312,7 +312,7 @@ function archiveTime(iso: string): string {
 .archive-time {
   margin-top: 2px;
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 @media (max-width: 640px) {

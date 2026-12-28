@@ -150,7 +150,7 @@ const quotaResetCards = useQuotaResetCards({
 .account-name {
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
-  line-height: calc(20px * var(--ui-density));
+  line-height: var(--leading-settings-body);
   color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -159,7 +159,7 @@ const quotaResetCards = useQuotaResetCards({
 .account-sub {
   margin-top: 2px;
   font-size: var(--text-xs);
-  line-height: calc(18px * var(--ui-density));
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
   overflow: hidden;
   text-overflow: ellipsis;

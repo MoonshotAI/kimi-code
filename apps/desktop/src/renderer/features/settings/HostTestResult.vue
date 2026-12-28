@@ -76,7 +76,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.etr { min-width: 0; color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-xs); line-height: calc(18px * var(--ui-density)); }
+.etr { min-width: 0; color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-settings-caption); }
 .etr-line { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
 .etr-line--running { align-items: center; }
 .etr-marker { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 18px; color: var(--color-text-faint); }
