@@ -1007,7 +1007,9 @@ describe('SessionTakeoverService', () => {
 
       const confirmed = await b.service.takeover(SID, { mode: 'kill_background' });
       expect(spec.tasks?.[0]?.status).toBe('killed');
-      expect(confirmed).not.toEqual({ status: 'declined', sessionId: SID, reason: 'background_tasks', backgroundTasks: [] });
+      expect(confirmed).toEqual({ status: 'accepted', sessionId: SID });
+      expect(a.closed).toEqual([SID]);
+      expect(b.locks.held(SID)).toBe(true);
     } finally {
       Object.defineProperty(process, 'platform', { value: platform });
       vi.unstubAllEnvs();
