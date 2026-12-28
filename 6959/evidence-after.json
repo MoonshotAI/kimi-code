@@ -1,0 +1,82 @@
+{
+  "label": "after",
+  "steps": {
+    "A": {
+      "url": "http://127.0.0.1:58631/?mTab=devices",
+      "cardTitle": "本机",
+      "cardSub": "本地直连",
+      "rows": [
+        "远程 Linux 工作站Linux · 在线",
+        "本机 WindowsWindows · 离线"
+      ],
+      "currentTags": [],
+      "buttons": [
+        "切换设备"
+      ]
+    },
+    "B": {
+      "url": "http://127.0.0.1:58631/?mTab=devices",
+      "sheetText": "在线设备将通过官方远程控制页面打开远程 Linux 工作站在线本机 Windows离线",
+      "rows": [
+        {
+          "text": "远程 Linux 工作站在线",
+          "disabled": false
+        },
+        {
+          "text": "本机 Windows离线",
+          "disabled": true
+        }
+      ]
+    },
+    "C": {
+      "url": "https://code-rc.kimi.com/devices/dev-remote-linux-01/?rc=1&return_origin=http%3A%2F%2F127.0.0.1%3A58631&mTab=devices",
+      "cardTitle": "远程 Linux 工作站",
+      "cardSub": "在线· 当前正在查看这台设备的会话",
+      "currentButtons": [
+        "查看二维码 / 链接",
+        "切换设备",
+        "返回本机（127.0.0.1:58631）"
+      ],
+      "sessionReqOrigins": [
+        "https://code-rc.kimi.com"
+      ],
+      "wsOrigins": []
+    },
+    "D": {
+      "url": "https://code-rc.kimi.com/devices/dev-remote-linux-01/?rc=1&return_origin=http%3A%2F%2F127.0.0.1%3A58631&mTab=devices",
+      "rows": [
+        {
+          "text": "返回本机127.0.0.1:58631",
+          "disabled": false
+        },
+        {
+          "text": "远程 Linux 工作站当前",
+          "disabled": true
+        },
+        {
+          "text": "本机 Windows离线",
+          "disabled": true
+        }
+      ],
+      "returnClick": {
+        "finalUrl": "http://127.0.0.1:58631/",
+        "bodySnippet": "对话\n新建会话\n平铺\n按项目\n本地示例会话B\n刚刚\n示例工作区B\n你好，这是本地示例会话B的第一条消息（本地工作区）。\n本地示例会话A\n刚刚\n示例工作区A\n你好，这是本地示例会话A的第一条消息（本地工作区）。\n对话\n项目\n设备"
+      }
+    },
+    "E": {
+      "url": "http://127.0.0.1:58631/?mTab=devices",
+      "cardTitle": "本机",
+      "cardSub": "本地直连"
+    },
+    "F": {
+      "url": "http://127.0.0.1:58631/?mView=device&mId=dev-remote-linux-01",
+      "clipboard": "https://code-rc.kimi.com/devices/dev-remote-linux-01/?rc=1",
+      "qrPresent": 1,
+      "detailSwitchUrl": "https://code-rc.kimi.com/devices/dev-remote-linux-01/?rc=1&return_origin=http://127.0.0.1:58631"
+    },
+    "globalRegion": {
+      "interceptedFirst": "https://code-rc.kimi.ai/devices/dev-remote-linux-01/?rc=1&return_origin=http%3A%2F%2F127.0.0.1%3A58631",
+      "pageUrl": "https://code-rc.kimi.ai/devices/dev-remote-linux-01/?rc=1&return_origin=http%3A%2F%2F127.0.0.1%3A58631"
+    }
+  }
+}

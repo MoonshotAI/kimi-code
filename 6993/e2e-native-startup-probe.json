@@ -1,0 +1,99 @@
+{
+  "homeDir": "/workspace/repro-6993-e2e/probe-home",
+  "runsPerCase": 8,
+  "discardedWarmups": 1,
+  "cases": {
+    "after_version": {
+      "bin": "/workspace/repro-6993-e2e/after/apps/kimi-code/dist-native/bin/linux-x64/kimi",
+      "args": [
+        "--version"
+      ],
+      "samplesMs": [
+        653.67,
+        651.97,
+        640.53,
+        637.49,
+        724.42,
+        673.39,
+        694.4,
+        696.72
+      ],
+      "medianMs": 663.53,
+      "minMs": 637.49,
+      "maxMs": 724.42,
+      "exitCodes": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "sampleStdout": "2.11.0"
+    },
+    "after_ensure_daemon_probe": {
+      "bin": "/workspace/repro-6993-e2e/after/apps/kimi-code/dist-native/bin/linux-x64/kimi",
+      "args": [
+        "server",
+        "ensure-daemon",
+        "--probe"
+      ],
+      "samplesMs": [
+        707.44,
+        702.87,
+        662.47,
+        689.44,
+        647.16,
+        694.2,
+        679.17,
+        665.75
+      ],
+      "medianMs": 684.31,
+      "minMs": 647.16,
+      "maxMs": 707.44,
+      "exitCodes": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "sampleStdout": "__KIMI_ENSURE_DAEMON__{\"protocol\":1,\"api_level\":2,\"version\":\"2.11.0\"}"
+    },
+    "before_version": {
+      "bin": "/workspace/repro-6993-e2e/before/apps/kimi-code/dist-native/bin/linux-x64/kimi",
+      "args": [
+        "--version"
+      ],
+      "samplesMs": [
+        683.42,
+        717.44,
+        665.83,
+        682.98,
+        664.59,
+        709.76,
+        748.91,
+        662.17
+      ],
+      "medianMs": 683.2,
+      "minMs": 662.17,
+      "maxMs": 748.91,
+      "exitCodes": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "sampleStdout": "2.11.0"
+    }
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "label": "before",
+  "steps": {
+    "A": {
+      "url": "http://127.0.0.1:58631/?mTab=devices",
+      "cardTitle": "设备",
+      "cardSub": "在线· 当前正在查看这台设备的会话",
+      "rows": [
+        "远程 Linux 工作站Linux · 在线",
+        "本机 WindowsWindows · 离线"
+      ],
+      "currentTags": [],
+      "buttons": [
+        "查看二维码 / 链接",
+        "切换设备"
+      ]
+    },
+    "B": {
+      "url": "http://127.0.0.1:58631/?mTab=devices",
+      "sheetText": "远程 Linux 工作站在线本机 Windows离线",
+      "rows": [
+        {
+          "text": "远程 Linux 工作站在线",
+          "disabled": false
+        },
+        {
+          "text": "本机 Windows离线",
+          "disabled": true
+        }
+      ]
+    },
+    "C": {
+      "url": "http://127.0.0.1:58631/devices/dev-remote-linux-01/?mTab=devices",
+      "cardTitle": "远程 Linux 工作站",
+      "cardSub": "在线· 当前正在查看这台设备的会话",
+      "currentButtons": [
+        "查看二维码 / 链接",
+        "切换设备"
+      ],
+      "sessionReqOrigins": [
+        "http://127.0.0.1:58631"
+      ],
+      "wsOrigins": [
+        "ws://127.0.0.1:58631/api/v1/ws"
+      ]
+    },
+    "D": {
+      "url": "http://127.0.0.1:58631/devices/dev-remote-linux-01/?mTab=devices",
+      "rows": [
+        {
+          "text": "远程 Linux 工作站当前",
+          "disabled": true
+        },
+        {
+          "text": "本机 Windows离线",
+          "disabled": true
+        }
+      ],
+      "clickLocalRowResultUrl": "http://127.0.0.1:58631/devices/dev-remote-linux-01/?mTab=devices"
+    },
+    "E": {
+      "url": "http://127.0.0.1:58631/devices/dev-remote-linux-01/?mTab=devices",
+      "cardTitle": "远程 Linux 工作站",
+      "cardSub": "在线· 当前正在查看这台设备的会话"
+    },
+    "F": {
+      "url": "http://127.0.0.1:58631/?mView=device&mId=dev-remote-linux-01",
+      "clipboard": "http://127.0.0.1:58631/devices/dev-remote-linux-01/?rc=1",
+      "qrPresent": 1,
+      "detailSwitchUrl": "http://127.0.0.1:58631/devices/dev-remote-linux-01/"
+    }
+  }
+}
