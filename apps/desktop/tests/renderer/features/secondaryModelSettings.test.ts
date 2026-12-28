@@ -237,38 +237,47 @@ async function confirmDialogClick(label: string): Promise<void> {
 }
 
 describe('SecondaryModelSettings', () => {
-  it('starts unconfigured with no model list or rule action, locks follow until a model is picked, then fixes on a single model', async () => {
-    mount(undefined);
-    expect(trigger().textContent?.trim()).toBe('跟随主模型');
-    expect(host.textContent).toContain('子智能体使用与主会话相同的模型');
-    expect(host.querySelector('.sm-models')).toBeNull();
-    expect(host.querySelector('.sm-rule-trigger')).toBeNull();
-    expect(host.querySelector('.settings-section__description')).toBeNull();
+  it('starts unconfigured, allows unchecking follow first into a blocked empty state, then fixes on a single model', async () => {
+    vi.useFakeTimers();
+    try {
+      mount(undefined);
+      expect(trigger().textContent?.trim()).toBe('跟随主模型');
+      expect(host.textContent).toContain('子智能体使用与主会话相同的模型');
+      expect(host.querySelector('.sm-models')).toBeNull();
+      expect(host.querySelector('.sm-rule-trigger')).toBeNull();
+      expect(host.querySelector('.settings-section__description')).toBeNull();
 
-    await openDropdown();
-    const followOption = menuOption('跟随主模型');
-    expect(followOption.disabled).toBe(true);
-    followOption.click();
-    await nextTick();
-    expect(updates).toHaveLength(0);
+      await openDropdown();
+      const followOption = menuOption('跟随主模型');
+      expect(followOption.disabled).toBe(false);
+      followOption.click();
+      await nextTick();
 
-    menuOption('Kimi K2').click();
-    await nextTick();
-    expect(updates.at(-1)).toEqual({ followMain: true, models: { 'kimi/k2': '' } });
-    expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
-    expect(rowNames()).toEqual(['跟随主模型', 'Kimi K2']);
-    expect(host.querySelector('.sm-rule-trigger')?.textContent?.trim()).toBe('添加');
+      expect(updates).toHaveLength(0);
+      expect(trigger().textContent?.trim()).toBe('请选择至少一项');
+      expect(host.querySelector('.mpm')?.classList.contains('is-placeholder')).toBe(true);
+      expect(host.textContent).toContain('请至少选择一个候选模型');
 
-    menuOption('跟随主模型').click();
-    await nextTick();
-    expect(updates.at(-1)).toEqual({ models: { 'kimi/k2': '' } });
-    expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
-    expect(host.textContent).toContain('子智能体固定使用 Kimi K2');
-    expect(rowNames()).toEqual(['Kimi K2']);
+      trigger().click();
+      await nextTick();
+      expect(menu()).not.toBeNull();
+      expect(host.querySelector('.mpm')?.classList.contains('is-flashing')).toBe(true);
 
-    trigger().click();
-    await nextTick();
-    expect(menu()).toBeNull();
+      menuOption('Kimi K2').click();
+      await nextTick();
+      expect(host.querySelector('.mpm')?.classList.contains('is-flashing')).toBe(false);
+      expect(updates.at(-1)).toEqual({ models: { 'kimi/k2': '' } });
+      expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
+      expect(rowNames()).toEqual(['Kimi K2']);
+      expect(host.textContent).toContain('子智能体固定使用 Kimi K2');
+      expect(host.querySelector('.sm-rule-trigger')?.textContent?.trim()).toBe('添加');
+
+      trigger().click();
+      await nextTick();
+      expect(menu()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('closes the menu on Escape, outside pointerdown, ancestor hide, and unmount without touching the saved selection', async () => {
@@ -375,42 +384,67 @@ describe('SecondaryModelSettings', () => {
     expect(menu()!.querySelector('.mpm-note')?.textContent?.trim()).toBe('没有匹配的模型');
   });
 
-  it('confirms switching back to follow-main when unchecking the last concrete model in the menu or removing the last row', async () => {
-    mount({ models: { 'kimi/k2': '' } });
-    await openDropdown();
-    menuOption('Kimi K2').click();
-    await nextTick();
+  it('replaces the sole model in the menu via an unsaved empty state, while removing the last row falls back to follow-only', async () => {
+    vi.useFakeTimers();
+    try {
+      mount({
+        rule: '复杂任务用 K2',
+        models: { 'kimi/k2': { description: '擅长推理', effort: 'max' } },
+      });
+      await openDropdown();
+      menuOption('Kimi K2').click();
+      await nextTick();
 
-    expect(useConfirmDialog().current.value?.title).toBe('切回跟随主模型');
-    expect(updates).toHaveLength(0);
-    await confirmDialogClick('取消');
-    expect(updates).toHaveLength(0);
-    expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
-    expect(rowNames()).toEqual(['Kimi K2']);
+      expect(useConfirmDialog().current.value).toBeNull();
+      expect(updates).toHaveLength(0);
+      expect(menu()).not.toBeNull();
+      expect(trigger().textContent?.trim()).toBe('请选择至少一项');
+      expect(menuOption('跟随主模型').getAttribute('aria-selected')).toBe('false');
 
-    if (!menu()) await openDropdown();
-    expect(menuOption('Kimi K2').getAttribute('aria-selected')).toBe('true');
-    menuOption('Kimi K2').click();
-    await nextTick();
-    expect(useConfirmDialog().current.value?.title).toBe('切回跟随主模型');
-    await confirmDialogClick('切回');
-    expect(updates.at(-1)).toBeNull();
-    expect(trigger().textContent?.trim()).toBe('跟随主模型');
-    expect(host.querySelector('.sm-models')).toBeNull();
+      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      document.body.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(10);
+      await nextTick();
+      expect(menu()).not.toBeNull();
+      expect(host.querySelector('.mpm')?.classList.contains('is-flashing')).toBe(true);
+
+      trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await nextTick();
+      expect(menu()).toBeNull();
+      expect(updates).toHaveLength(0);
+      expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
+      expect(modelRow('Kimi K2').textContent).toContain('擅长推理');
+
+      await openDropdown();
+      menuOption('Kimi K2').click();
+      await nextTick();
+      expect(trigger().textContent?.trim()).toBe('请选择至少一项');
+      menuOption('Kimi Highspeed').click();
+      await nextTick();
+      expect(updates.at(-1)).toEqual({ rule: '复杂任务用 K2', models: { 'kimi/highspeed': '' } });
+      expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
+
+      menuOption('Kimi Highspeed').click();
+      await nextTick();
+      expect(trigger().textContent?.trim()).toBe('请选择至少一项');
+      app!.unmount();
+      app = null;
+      expect(updates).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
 
     updates = [];
     mount({ rule: '复杂任务用 K2', models: { 'kimi/k2': '推理' } });
     modelRow('Kimi K2').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
     await nextTick();
-    expect(useConfirmDialog().current.value?.title).toBe('切回跟随主模型');
-    expect(updates).toHaveLength(0);
-    await confirmDialogClick('切回');
+    expect(useConfirmDialog().current.value).toBeNull();
     expect(updates.at(-1)).toEqual({ followMain: true, rule: '复杂任务用 K2' });
     expect(trigger().textContent?.trim()).toBe('跟随主模型');
     expect(host.querySelector('.sm-rule-body')?.textContent).toContain('复杂任务用 K2');
   });
 
-  it('confirms switching back to follow-main when unchecking the last provider-wide selection', async () => {
+  it('enters an unsaved empty state instead of confirming when unchecking the last provider-wide selection', async () => {
     mount({ providers: ['managed:kimi-code'] });
     const allProviderRow = (): HTMLButtonElement =>
       menu()!.querySelector<HTMLElement>('.mpm-row__label--all')!.closest('button')!;
@@ -418,18 +452,16 @@ describe('SecondaryModelSettings', () => {
     allProviderRow().click();
     await nextTick();
 
-    expect(useConfirmDialog().current.value?.title).toBe('切回跟随主模型');
+    expect(useConfirmDialog().current.value).toBeNull();
     expect(updates).toHaveLength(0);
-    await confirmDialogClick('取消');
-    expect(updates).toHaveLength(0);
+    expect(menu()).not.toBeNull();
+    expect(trigger().textContent?.trim()).toBe('请选择至少一项');
 
-    if (!menu()) await openDropdown();
-    expect(allProviderRow().getAttribute('aria-selected')).toBe('true');
-    allProviderRow().click();
+    trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await nextTick();
-    await confirmDialogClick('切回');
-    expect(updates.at(-1)).toBeNull();
-    expect(trigger().textContent?.trim()).toBe('跟随主模型');
+    expect(menu()).toBeNull();
+    expect(updates).toHaveLength(0);
+    expect(trigger().textContent?.trim()).not.toBe('请选择至少一项');
   });
 
   it('collapses a long selected-model list by default and toggles it with ExpandToggle', async () => {
@@ -935,7 +967,7 @@ describe('SecondaryModelSettings', () => {
     expect(updates).toHaveLength(0);
     expect(trigger().textContent?.trim()).toBe('跟随主模型');
     expect(host.querySelector('.sm-models')).toBeNull();
-    expect(menuOption('跟随主模型').disabled).toBe(true);
+    expect(menuOption('跟随主模型').disabled).toBe(false);
     expect(menuOption('Beta X').getAttribute('aria-selected')).toBe('false');
 
     menuOption('Beta X').click();

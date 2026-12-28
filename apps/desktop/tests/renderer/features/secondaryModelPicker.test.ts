@@ -10,6 +10,7 @@ let followToggles: number;
 let openChanges: boolean[];
 let modelToggles: string[];
 let providerToggles: string[];
+let discards: number;
 
 beforeEach(() => {
   host = document.createElement('div');
@@ -18,6 +19,7 @@ beforeEach(() => {
   openChanges = [];
   modelToggles = [];
   providerToggles = [];
+  discards = 0;
   Element.prototype.scrollIntoView = vi.fn();
 });
 
@@ -31,7 +33,7 @@ afterEach(() => {
 function mount(options?: {
   summary?: string;
   followMain?: boolean;
-  followDisabled?: boolean;
+  preventClose?: boolean;
   selected?: string[];
   allProviders?: string[];
   withEmptyProvider?: boolean;
@@ -41,7 +43,7 @@ function mount(options?: {
       h(ModelPoolMenu, {
         summary: options?.summary ?? '跟随主模型',
         followMain: options?.followMain ?? true,
-        followDisabled: options?.followDisabled ?? false,
+        preventClose: options?.preventClose ?? false,
         selected: options?.selected ?? [],
         allProviders: options?.allProviders ?? [],
         groups: [
@@ -59,6 +61,9 @@ function mount(options?: {
           ...(options?.withEmptyProvider ? [{ provider: 'empty', options: [] }] : []),
         ],
         onOpenChange: (isOpen: boolean) => openChanges.push(isOpen),
+        onDiscard: () => {
+          discards += 1;
+        },
         onToggleFollow: () => {
           followToggles += 1;
         },
@@ -149,16 +154,33 @@ describe('ModelPoolMenu', () => {
     expect(menu()).not.toBeNull();
   });
 
-  it('disables the follow-main row when it is the only candidate', async () => {
-    mount({ followMain: true, followDisabled: true, selected: [] });
-    await openMenu();
+  it('keeps the menu open with a flash on trigger or outside clicks while preventClose is set, and discards on Escape', async () => {
+    vi.useFakeTimers();
+    try {
+      mount({ followMain: false, preventClose: true, selected: [] });
+      await openMenu();
 
-    const follow = option('跟随主模型');
-    expect(follow.disabled).toBe(true);
-    follow.click();
-    await nextTick();
-    expect(followToggles).toBe(0);
-    expect(menu()).not.toBeNull();
+      trigger().click();
+      await nextTick();
+      expect(menu()).not.toBeNull();
+      expect(host.querySelector('.mpm')?.classList.contains('is-flashing')).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(500);
+      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      document.body.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(10);
+      await nextTick();
+      expect(menu()).not.toBeNull();
+      expect(host.querySelector('.mpm')?.classList.contains('is-flashing')).toBe(true);
+      expect(discards).toBe(0);
+
+      trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await nextTick();
+      expect(menu()).toBeNull();
+      expect(discards).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('closes on outside pointerdown, Escape, and when an ancestor hides the trigger', async () => {

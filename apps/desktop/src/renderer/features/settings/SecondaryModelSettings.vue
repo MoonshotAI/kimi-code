@@ -71,8 +71,10 @@ const ruleTextareaRef = ref<InstanceType<typeof Textarea> | null>(null);
 const ruleSavedTextRef = ref<HTMLElement | null>(null);
 
 const descTruncated = ref<Record<string, boolean>>({});
+const pickerOpen = ref(false);
 
 let lastEmitted: { value: AppConfig['secondaryModel']; sig: string } | null = null;
+let lastSyncedSig: string | null = null;
 
 const optionById = computed(() => {
   const map: Record<string, { label: string; provider: string }> = {};
@@ -92,6 +94,9 @@ const menuGroups = computed<ModelPoolGroup[]>(() => [
 ]);
 
 const selectedAliases = computed(() => items.value.map((item) => item.alias));
+const isEmptySelection = computed(
+  () => !followMain.value && items.value.length === 0 && allProviders.value.length === 0,
+);
 const isUnconfigured = computed(
   () => followMain.value && items.value.length === 0 && allProviders.value.length === 0,
 );
@@ -118,6 +123,7 @@ function emptyProvidersSummary(): string {
 }
 
 const summaryText = computed(() => {
+  if (isEmptySelection.value) return t('settings.secondaryModelSelectAtLeastOne');
   if (items.value.length === 0 && allProviders.value.length > 0) {
     const emptySummary = emptyProvidersSummary();
     return followMain.value
@@ -129,6 +135,7 @@ const summaryText = computed(() => {
 });
 
 const candidatesHint = computed(() => {
+  if (isEmptySelection.value) return t('settings.secondaryModelHintSelectAtLeastOne');
   if (isUnconfigured.value) return t('settings.secondaryModelHintFollowOnly');
   if (candidateCount.value === 0) return t('settings.secondaryModelHintEmptyProvider');
   if (!followMain.value && items.value.length === 1 && allProviders.value.length === 0) {
@@ -189,6 +196,15 @@ function committedConfig(): AppConfig['secondaryModel'] {
   return lastEmitted === null ? props.config : lastEmitted.value;
 }
 
+function restoreCommittedSelection(): void {
+  if (!isEmptySelection.value) return;
+  const selection = readSecondaryModelSelection(committedConfig(), props.groups);
+  followMain.value = selection.followMain;
+  allProviders.value = selection.allProviders;
+  items.value = selection.items;
+  void nextTick(measureRuleClamp);
+}
+
 function emitConfig(next: AppConfig['secondaryModel']): void {
   const base = committedConfig();
   const sig = signatureOf(next);
@@ -199,6 +215,13 @@ function emitConfig(next: AppConfig['secondaryModel']): void {
 }
 
 function emitSelection(): void {
+  if (isEmptySelection.value) {
+    if (pickerOpen.value) {
+      void nextTick(measureRuleClamp);
+      return;
+    }
+    followMain.value = true;
+  }
   allProviders.value = allProviders.value.filter(
     (provider) => (props.groups.find((group) => group.provider === provider)?.options.length ?? 0) > 0,
   );
@@ -216,10 +239,19 @@ function emitSelection(): void {
 function syncFromConfig(next: AppConfig['secondaryModel']): void {
   const nextSig = signatureOf(next);
   if (lastEmitted !== null) {
-    if (nextSig === lastEmitted.sig) lastEmitted = null;
-    items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
+    if (nextSig === lastEmitted.sig) {
+      lastEmitted = null;
+      lastSyncedSig = nextSig;
+    }
+    if (!isEmptySelection.value) {
+      items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
+    }
     return;
   }
+  if (pickerOpen.value && isEmptySelection.value && nextSig === lastSyncedSig) {
+    return;
+  }
+  lastSyncedSig = nextSig;
 
   const selection = readSecondaryModelSelection(next, props.groups);
   followMain.value = selection.followMain;
@@ -241,29 +273,8 @@ watch([() => props.config, () => props.groups], () => syncFromConfig(props.confi
   deep: true,
 });
 
-function isLastProviderCandidate(provider: string): boolean {
-  if (followMain.value) return false;
-  const group = props.groups.find((entry) => entry.provider === provider);
-  const groupIds = new Set(group?.options.map((option) => option.id) ?? []);
-  if (items.value.some((item) => !groupIds.has(item.alias))) return false;
-  return !allProviders.value.some((id) => {
-    if (id === provider) return false;
-    const other = props.groups.find((entry) => entry.provider === id);
-    return (other?.options.length ?? 0) > 0;
-  });
-}
-
-async function onToggleProvider(provider: string): Promise<void> {
+function onToggleProvider(provider: string): void {
   if (allProviders.value.includes(provider)) {
-    if (isLastProviderCandidate(provider)) {
-      if (!(await confirmSwitchToFollow()) || !isLastProviderCandidate(provider)) return;
-      editingDescAlias.value = null;
-      followMain.value = true;
-      allProviders.value = [];
-      items.value = [];
-      emitSelection();
-      return;
-    }
     const group = props.groups.find((entry) => entry.provider === provider);
     const groupIds = new Set(group?.options.map((option) => option.id) ?? []);
     if (editingDescAlias.value !== null && groupIds.has(editingDescAlias.value)) {
@@ -279,7 +290,6 @@ async function onToggleProvider(provider: string): Promise<void> {
 }
 
 function onToggleFollow(): void {
-  if (followMain.value && items.value.length === 0) return;
   followMain.value = !followMain.value;
   emitSelection();
 }
@@ -297,35 +307,7 @@ function onToggleModel(alias: string): void {
   emitSelection();
 }
 
-function isLastCandidate(alias: string): boolean {
-  if (followMain.value) return false;
-  if (items.value.some((item) => item.alias !== alias)) return false;
-  return !allProviders.value.some((provider) => {
-    const group = props.groups.find((entry) => entry.provider === provider);
-    return (group?.options ?? []).some((option) => option.id !== alias);
-  });
-}
-
-async function confirmSwitchToFollow(): Promise<boolean> {
-  return confirm({
-    title: t('settings.secondaryModelSwitchToFollowTitle'),
-    message: t('settings.secondaryModelSwitchToFollowMessage'),
-    confirmLabel: t('settings.secondaryModelSwitchToFollowConfirm'),
-    cancelLabel: t('common.cancel'),
-    variant: 'primary',
-  });
-}
-
 async function removeModel(alias: string, confirmProviderRelease = false): Promise<void> {
-  if (isLastCandidate(alias)) {
-    if (!(await confirmSwitchToFollow()) || !isLastCandidate(alias)) return;
-    if (editingDescAlias.value === alias) editingDescAlias.value = null;
-    followMain.value = true;
-    allProviders.value = [];
-    items.value = [];
-    emitSelection();
-    return;
-  }
   if (items.value.find((item) => item.alias === alias)?.providerLocked === true) {
     await releaseProviderModel(alias, confirmProviderRelease);
     return;
@@ -493,6 +475,7 @@ function onDescPointerEnter(alias: string, event: PointerEvent): void {
 }
 
 function openRuleEditor(): void {
+  if (pickerOpen.value && isEmptySelection.value) return;
   saveDesc();
   ruleEditOriginal = rule.value;
   ruleDraft.value = rule.value;
@@ -554,6 +537,7 @@ measureOnResize(ruleSavedTextRef, measureRuleClamp);
 void document.fonts?.ready.then(measureRuleClamp);
 
 onBeforeUnmount(() => {
+  restoreCommittedSelection();
   saveDesc();
   saveRule();
 });
@@ -576,12 +560,15 @@ onBeforeUnmount(() => {
             <ModelPoolMenu
               v-if="menuGroups.length > 0"
               :summary="summaryText"
+              :placeholder="isEmptySelection"
+              :prevent-close="isEmptySelection"
               :error="hasInvalidEmptyPool"
               :follow-main="followMain"
-              :follow-disabled="followMain && items.length === 0"
               :selected="selectedAliases"
               :all-providers="allProviders"
               :groups="menuGroups"
+              @open-change="pickerOpen = $event"
+              @discard="restoreCommittedSelection"
               @toggle-follow="onToggleFollow"
               @toggle-model="onToggleModel"
               @toggle-provider="onToggleProvider"

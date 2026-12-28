@@ -20,15 +20,17 @@ export type ModelPoolGroup = { provider: string; options: Array<{ id: string; la
 const props = withDefaults(
   defineProps<{
     summary: string;
+    placeholder?: boolean;
+    preventClose?: boolean;
     followMain: boolean;
-    followDisabled?: boolean;
     selected: readonly string[];
     allProviders?: readonly string[];
     groups: ModelPoolGroup[];
     error?: boolean;
   }>(),
   {
-    followDisabled: false,
+    placeholder: false,
+    preventClose: false,
     allProviders: () => [],
     error: false,
   },
@@ -36,6 +38,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   openChange: [open: boolean];
+  discard: [];
   toggleFollow: [];
   toggleModel: [alias: string];
   toggleProvider: [provider: string];
@@ -46,6 +49,7 @@ const ALL_PREFIX = '__all__:';
 const MENU_WIDTH = 240;
 const MENU_GAP = 4;
 const VIEWPORT_MARGIN = 8;
+const FLASH_DURATION_MS = 450;
 
 const { t } = useI18n();
 const providerCatalog = modelsStore();
@@ -56,12 +60,16 @@ const menuSurfaceRef = ref<InstanceType<typeof Menu> | null>(null);
 const searchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
 const menuRef = computed(() => menuSurfaceRef.value?.el ?? null);
 const open = ref(false);
+const flashing = ref(false);
 const flipUp = ref(false);
 const menuStyle = ref<Record<string, string>>({});
 const query = ref('');
 const activeIndex = ref(0);
 const menuId = `model-pool-${Math.random().toString(36).slice(2, 9)}`;
 let pointerInMenu = false;
+let outsidePointerPending = false;
+let outsideCloseCheckTimer: ReturnType<typeof setTimeout> | undefined;
+let flashTimer: ReturnType<typeof setTimeout> | undefined;
 
 const selectedSet = computed(() => new Set(props.selected));
 const allProviderSet = computed(() => new Set(props.allProviders));
@@ -182,24 +190,65 @@ function openMenu(): void {
   });
 }
 
+function clearFlash(): void {
+  if (flashTimer !== undefined) {
+    clearTimeout(flashTimer);
+    flashTimer = undefined;
+  }
+  flashing.value = false;
+}
+
+function clearOutsideCloseCheck(): void {
+  outsidePointerPending = false;
+  if (outsideCloseCheckTimer !== undefined) {
+    clearTimeout(outsideCloseCheckTimer);
+    outsideCloseCheckTimer = undefined;
+  }
+}
+
+function rejectClose(): void {
+  if (flashTimer !== undefined) clearTimeout(flashTimer);
+  flashing.value = true;
+  rootRef.value?.getAnimations?.({ subtree: true }).forEach((animation) => {
+    animation.cancel();
+    animation.play();
+  });
+  flashTimer = setTimeout(() => {
+    flashTimer = undefined;
+    flashing.value = false;
+  }, FLASH_DURATION_MS);
+}
+
 function closeMenu({ restoreFocus = false } = {}): void {
   if (!open.value) return;
+  clearOutsideCloseCheck();
+  clearFlash();
   open.value = false;
   query.value = '';
   pointerInMenu = false;
   if (restoreFocus) void nextTick(() => triggerRef.value?.focus());
 }
 
+function discardAndClose({ restoreFocus = false } = {}): void {
+  if (!open.value) return;
+  const shouldDiscard = props.preventClose;
+  closeMenu({ restoreFocus });
+  if (shouldDiscard) emit('discard');
+}
+
 function toggleMenu(): void {
-  if (open.value) closeMenu();
-  else openMenu();
+  if (open.value) {
+    if (props.preventClose) rejectClose();
+    else closeMenu();
+  } else {
+    openMenu();
+  }
 }
 
 function activate(id: string): void {
   const index = optionIds.value.indexOf(id);
   if (index >= 0) activeIndex.value = index;
   if (id === FOLLOW_ID) {
-    if (props.followDisabled) return;
     emit('toggleFollow');
     return;
   }
@@ -225,8 +274,13 @@ function onKeydown(event: KeyboardEvent): void {
     }
     return;
   }
+  if (event.key === 'Tab' && props.preventClose) {
+    event.preventDefault();
+    rejectClose();
+    return;
+  }
   handleMenuKeydown(event, {
-    close: closeMenu,
+    close: discardAndClose,
     moveActive,
     moveEdge: (edge) => {
       if (optionIds.value.length > 0) {
@@ -250,24 +304,47 @@ function onDocumentPointerDown(event: PointerEvent): void {
   if (!open.value) return;
   const target = event.target as Node;
   if (rootRef.value?.contains(target) || menuRef.value?.contains(target)) return;
+  if (props.preventClose) {
+    outsidePointerPending = true;
+    return;
+  }
   closeMenu();
 }
 
 function onPointerSettled(): void {
-  if (!pointerInMenu) return;
+  const wasInMenu = pointerInMenu;
   pointerInMenu = false;
-  if (!open.value) return;
-  const active = document.activeElement;
-  if (active && (rootRef.value?.contains(active) || menuRef.value?.contains(active))) return;
-  searchRef.value?.focus();
+  if (wasInMenu && open.value) {
+    const active = document.activeElement;
+    if (!active || (!rootRef.value?.contains(active) && !menuRef.value?.contains(active))) {
+      searchRef.value?.focus();
+    }
+    return;
+  }
+  if (!outsidePointerPending) return;
+  outsidePointerPending = false;
+  if (!open.value || !props.preventClose) return;
+  if (outsideCloseCheckTimer !== undefined) clearTimeout(outsideCloseCheckTimer);
+  outsideCloseCheckTimer = setTimeout(() => {
+    outsideCloseCheckTimer = undefined;
+    if (!open.value || !props.preventClose) return;
+    if (triggerHidden()) {
+      discardAndClose();
+      return;
+    }
+    rejectClose();
+    searchRef.value?.focus({ preventScroll: true });
+  }, 0);
 }
 
 const { onFocusOut, onDocumentScroll, onWindowResize } = useMenuDismiss({
   open,
   rootRef,
   menuRef,
-  inMenuGesture: () => pointerInMenu,
-  close: () => closeMenu(),
+  inMenuGesture: () => pointerInMenu || props.preventClose,
+  close: () => {
+    if (!props.preventClose) closeMenu();
+  },
   reposition: () => positionMenu(),
 });
 
@@ -287,8 +364,18 @@ function disconnectOpenObservers(): void {
 }
 
 function closeIfHidden(): void {
-  if (open.value && triggerHidden()) closeMenu();
+  if (open.value && triggerHidden()) discardAndClose();
 }
+
+watch(
+  () => props.preventClose,
+  (blocked) => {
+    if (!blocked) {
+      clearOutsideCloseCheck();
+      clearFlash();
+    }
+  },
+);
 
 watch(query, () => {
   activeIndex.value = 0;
@@ -296,7 +383,7 @@ watch(query, () => {
 });
 
 watch(
-  () => [props.summary, props.groups, props.selected.length],
+  () => [props.summary, props.groups, props.selected.length, props.allProviders.length],
   () => {
     if (open.value) void nextTick(positionMenu);
   },
@@ -309,7 +396,7 @@ watch(open, (isOpen) => {
   if (triggerRef.value && typeof ResizeObserver !== 'undefined') {
     triggerResizeObserver = new ResizeObserver(() => {
       if (!open.value) return;
-      if (triggerHidden()) closeMenu();
+      if (triggerHidden()) discardAndClose();
       else positionMenu();
     });
     triggerResizeObserver.observe(triggerRef.value);
@@ -336,12 +423,16 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   if (open.value) {
+    const shouldDiscard = props.preventClose;
     open.value = false;
     emit('openChange', false);
+    if (shouldDiscard) emit('discard');
   }
 });
 onUnmounted(() => {
   disconnectOpenObservers();
+  clearOutsideCloseCheck();
+  clearFlash();
   document.removeEventListener('pointerdown', onDocumentPointerDown);
   document.removeEventListener('pointerup', onPointerSettled);
   document.removeEventListener('pointercancel', onPointerSettled);
@@ -353,7 +444,16 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="mpm" :class="{ 'is-open': open, 'has-error': error }">
+  <div
+    ref="rootRef"
+    class="mpm"
+    :class="{
+      'is-open': open,
+      'is-placeholder': placeholder,
+      'is-flashing': flashing,
+      'has-error': error,
+    }"
+  >
     <button
       ref="triggerRef"
       class="mpm-trigger"
@@ -361,7 +461,7 @@ onUnmounted(() => {
       role="combobox"
       :aria-controls="menuId"
       :aria-expanded="open"
-      :aria-invalid="error || undefined"
+      :aria-invalid="error || flashing || undefined"
       aria-haspopup="listbox"
       :aria-label="t('settings.secondaryModelCandidates')"
       @click="toggleMenu"
@@ -408,13 +508,12 @@ onUnmounted(() => {
               type="button"
               role="option"
               :aria-selected="followMain"
-              :disabled="followDisabled"
               @mousedown.prevent
               @mouseenter="activeIndex = optionIds.indexOf(FOLLOW_ID)"
               @focus="activeIndex = optionIds.indexOf(FOLLOW_ID)"
               @click="activate(FOLLOW_ID)"
             >
-              <Checkbox :model-value="followMain" :disabled="followDisabled" decorative />
+              <Checkbox :model-value="followMain" decorative />
               <span class="mpm-row__label">{{ t('settings.followMainModel') }}</span>
             </button>
             <div class="mpm-divider" role="separator" />
@@ -516,6 +615,22 @@ onUnmounted(() => {
 }
 .mpm.has-error .mpm-trigger {
   color: var(--color-danger);
+}
+.mpm.is-placeholder .mpm-trigger__text {
+  color: var(--color-text-faint);
+}
+@keyframes mpm-ring-flash {
+  0%,
+  45% {
+    box-shadow: 0 0 0 var(--p-focus-ring-w) var(--color-danger-soft);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+.mpm.is-flashing .mpm-trigger {
+  box-shadow: 0 0 0 var(--p-focus-ring-w) var(--color-danger-soft);
+  animation: mpm-ring-flash 0.44s var(--ease-out) forwards;
 }
 .mpm-trigger__text {
   min-width: 0;
