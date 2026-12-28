@@ -183,8 +183,8 @@ describe('thinking protocol encoding', () => {
     const stripped: Message = stripPrefixBoundSignatures({
       role: 'assistant',
       content: [
-        { type: 'think', think: 'Summary thought.', encrypted: 'enc_blob', detailsIndex: 0 },
-        { type: 'think', think: '', encrypted: 'enc_only', detailsIndex: 1 },
+        { type: 'think', think: 'Summary thought.', detailsIndex: 0, reasoningKey: 'reasoning_details' },
+        { type: 'think', think: '', encrypted: 'enc_only', detailsIndex: 1, reasoningKey: 'reasoning_details' },
         { type: 'text', text: 'Answer.' },
       ],
       toolCalls: [],
@@ -204,5 +204,61 @@ describe('thinking protocol encoding', () => {
     expect(assistant['reasoning_details']).toBeUndefined();
     expect(assistant['reasoning_content']).toBe('Summary thought.');
     expect(assistant['content']).toBe('Answer.');
+  });
+
+  it('strips thought_signature from OpenAI passthrough blocks and drops blank signature carriers', () => {
+    const key = 'https://relay.example.com/v1#gemini-3-pro';
+    const stripped: Message = stripPrefixBoundSignatures({
+      role: 'assistant',
+      content: [
+        {
+          type: 'text',
+          text: '',
+          passthrough: { [key]: { extra_content: { google: { thought_signature: 'sig-blank' } } } },
+        },
+        {
+          type: 'text',
+          text: 'Calling weather.',
+          passthrough: {
+            [key]: {
+              extra_content: { google: { thought_signature: 'sig-text' } },
+              x_vendor: { tag: 'keep' },
+            },
+          },
+        },
+      ],
+      toolCalls: [
+        {
+          type: 'function',
+          id: 'call_1',
+          name: 'weather',
+          arguments: '{"city":"Paris"}',
+          extras: { thought_signature_b64: 'sig-extras' },
+          passthrough: {
+            [key]: {
+              extra_content: { google: { thought_signature: 'sig-tool' } },
+              x_vendor: { source: 'call' },
+            },
+          },
+        },
+      ],
+    });
+
+    expect(stripped.content).toEqual([
+      {
+        type: 'text',
+        text: 'Calling weather.',
+        passthrough: { [key]: { x_vendor: { tag: 'keep' } } },
+      },
+    ]);
+    expect(stripped.toolCalls).toEqual([
+      {
+        type: 'function',
+        id: 'call_1',
+        name: 'weather',
+        arguments: '{"city":"Paris"}',
+        passthrough: { [key]: { x_vendor: { source: 'call' } } },
+      },
+    ]);
   });
 });

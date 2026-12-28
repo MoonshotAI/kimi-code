@@ -647,16 +647,12 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
 
   private latestStepHasUnloadedDynamicToolCall(history: readonly Message[]): boolean {
     if (!this.toolSelect.enabled()) return false;
-    const step = history[findLatestCommittedAssistantIndex(history)];
-    if (step?.role !== 'assistant' || step.toolCalls.length === 0) return false;
-    const callable = new Set(this.toolSelect.defaultTools(true).map((tool) => tool.name));
-    const unloadedDynamic = new Set(
-      this.toolSelect
-        .defaultTools(false)
-        .map((tool) => tool.name)
-        .filter((name) => !callable.has(name)),
+    return (
+      this.toolSelect.hasUnloadedDynamicToolCall?.(
+        history,
+        findLatestCommittedAssistantIndex(history),
+      ) ?? false
     );
-    return step.toolCalls.some((call) => unloadedDynamic.has(call.name));
   }
 
   private computeCut(
@@ -1257,15 +1253,37 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
               (shrunk.length === 0 ||
                 (isContextOverflow && !this.computeCut(originalHistory, true, keepThinking).preserveLatestStep))
             ) {
-              includeLatestStep();
-              shrunk = shrinkCompactionHistoryAfterOverflow(
-                historyForModel,
-                shrinkCount + 1,
-                tokenProfile.estimateMessage,
-              );
+              if (shrinkCount === 0 && shrunk.length === 0) {
+                includeLatestStep();
+                shrunk = shrinkCompactionHistoryAfterOverflow(
+                  historyForModel,
+                  1,
+                  tokenProfile.estimateMessage,
+                );
+              } else {
+                let failedTokens = 0;
+                for (const message of historyForModel) {
+                  failedTokens += tokenProfile.estimateMessage(message);
+                }
+                const prevDropped = droppedCount;
+                cut = this.computeCut(originalHistory, false, keepThinking);
+                const remainingPrefix = dropLeadingToolResults(cut.summaryPrefix.slice(prevDropped));
+                const ratio = COMPACTION_OVERFLOW_SHRINK_RATIOS[
+                  Math.min(shrinkCount, COMPACTION_OVERFLOW_SHRINK_RATIOS.length - 1)
+                ]!;
+                const stubTokens = this.estimateHistoryMessages(cut.toolStubs, keepThinking);
+                const budget = Math.max(0, Math.floor(failedTokens * ratio) - stubTokens);
+                shrunk = remainingPrefix.length <= 1
+                  ? []
+                  : takeRecentMessagesWithinTokenBudget(
+                      remainingPrefix,
+                      budget,
+                      tokenProfile.estimateMessage,
+                    );
+              }
             }
             if (shrunk.length === 0) return undefined;
-            droppedCount += historyForModel.length - shrunk.length;
+            droppedCount = cut.summaryPrefix.length - shrunk.length;
             historyForModel = shrunk;
             shrinkCount += 1;
             attemptsUsed += 1;
@@ -1408,9 +1426,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             throw this.discardForChangedHistory(active);
           }
           const currentHistory = currentRaw;
-          const protectedTailStart = retryingWithLatestStep
-            ? cut.compactedCount
-            : compactionProtectedTailStart(currentHistory, originalRaw.length);
+          const protectedTailStart = compactionProtectedTailStart(currentHistory, originalRaw.length);
           const { target, limit } = this.postCompactionBudgets();
           const enforceWindow = hasPreservedTail || retryingWithLatestStep;
           const committed = currentHistory.filter(
@@ -1449,7 +1465,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
               Math.min(target, limit) - externalWireTokens + thinkingDelta,
             );
             postCompactionBudget = baseDefaultBudget;
-            if (hasPreservedTail && Number.isFinite(limit)) {
+            if (retainedSlice.length > 0 && Number.isFinite(limit)) {
               const prefix = committed.slice(0, cut.compactedCount);
               const boundedDropped = Math.min(Math.max(droppedCount, 0), prefix.length);
               const unsummarizedUsers = collectCompactableUserMessages(prefix.slice(0, boundedDropped));

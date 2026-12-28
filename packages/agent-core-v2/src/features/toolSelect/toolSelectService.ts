@@ -4,6 +4,7 @@ import {
   TOOL_LIFECYCLE_PART_KIND,
   readToolLifecycleMeta,
   type ContentPart,
+  type Message,
   type ToolDescription as Tool,
 } from '@moonshot-ai/core/llm/message';
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
@@ -682,6 +683,22 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     return shaped ?? messages;
   }
 
+  hasUnloadedDynamicToolCall(history: readonly Message[], stepIndex: number): boolean {
+    if (!this.enabled() || stepIndex < 0) return false;
+    const step = history[stepIndex];
+    if (step?.role !== 'assistant' || step.toolCalls.length === 0) return false;
+    const current = this.currentTools();
+    const prefix = history.slice(0, stepIndex) as readonly ContextMessage[];
+    const loaded = collectCurrentDynamicTools(prefix, current);
+    const pendingUpdates = collectPendingSchemaUpdateNames(prefix, current);
+    return step.toolCalls.some((call) => {
+      if (call.name === SELECT_TOOLS_TOOL_NAME) return false;
+      const info = current.find((entry) => entry.name === call.name);
+      if (info === undefined || !this.isDynamicallyLoadable(info)) return false;
+      return !loaded.has(call.name) || pendingUpdates.has(call.name);
+    });
+  }
+
   private withPreservedDynamicSchemas(
     messages: readonly ContextMessage[],
   ): readonly ContextMessage[] {
@@ -693,14 +710,10 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     const declaredBefore = new Set(
       collectLoadedDynamicTools(messages.slice(0, preservedAssistantIndex)).keys(),
     );
-    let removedAfter: Set<string> | undefined;
     const carried: Tool[] = [];
     for (const call of preserved.toolCalls) {
       if (call.name === SELECT_TOOLS_TOOL_NAME || declaredBefore.has(call.name)) continue;
-      const schema = this.dynamicSchemaForPreservedCall(call.name, () => {
-        removedAfter ??= collectRemovedNamesAfter(messages.slice(preservedAssistantIndex + 1));
-        return removedAfter;
-      });
+      const schema = this.dynamicSchemaForPreservedCall(call.name);
       if (schema === undefined) continue;
       declaredBefore.add(call.name);
       carried.push(schema);
@@ -721,30 +734,14 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     ];
   }
 
-  private dynamicSchemaForPreservedCall(
-    name: string,
-    removedAfter: () => ReadonlySet<string>,
-  ): Tool | undefined {
-    const current = this.currentTools().find((entry) => entry.name === name);
-    if (current !== undefined) {
-      if (!this.isDynamicallyLoadable(current)) return undefined;
-      return {
-        name: current.name,
-        description: current.description,
-        parameters: current.parameters,
-      };
-    }
-    if (!removedAfter().has(name)) return undefined;
-    const state = this.modelState();
-    const historical = [
-      ...state.changes.flatMap((change) => [...change.removed, ...change.added]).toReversed(),
-      ...(state.initial ?? []),
-    ].find((entry) => entry.name === name);
-    if (historical === undefined || !this.isDynamicallyLoadable(historical)) return undefined;
+  private dynamicSchemaForPreservedCall(name: string): Tool | undefined {
+    const snapshot = this.modelState().atCompaction ?? this.initialToolInfos();
+    const tool = snapshot.find((entry) => entry.name === name);
+    if (tool === undefined || !this.isDynamicallyLoadable(tool)) return undefined;
     return {
-      name: historical.name,
-      description: historical.description,
-      parameters: historical.parameters,
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
     };
   }
 
@@ -961,28 +958,4 @@ function inactiveLoadedToolOutput(name: string): string {
     `Tool "${name}" was loaded but is no longer active. ` +
     'Ask the user to enable it before calling it again.'
   );
-}
-
-const PRESERVED_TOOLS_REMOVED_BLOCK = /<tools_removed>\n?([\s\S]*?)\n?<\/tools_removed>/g;
-
-function collectRemovedNamesAfter(messages: readonly ContextMessage[]): Set<string> {
-  const removed = new Set<string>();
-  for (const message of messages) {
-    for (const part of message.content) {
-      const lifecycle = readToolLifecycleMeta(part);
-      if (lifecycle !== undefined) {
-        for (const name of lifecycle.removed) removed.add(name);
-      }
-    }
-    if (!isLoadableToolsAnnouncement(message)) continue;
-    const text = message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
-    PRESERVED_TOOLS_REMOVED_BLOCK.lastIndex = 0;
-    for (const match of text.matchAll(PRESERVED_TOOLS_REMOVED_BLOCK)) {
-      for (const line of (match[1] ?? '').split('\n')) {
-        const name = line.trim();
-        if (name.length > 0) removed.add(name);
-      }
-    }
-  }
-  return removed;
 }

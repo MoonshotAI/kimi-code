@@ -14,10 +14,11 @@ const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures({
 }));
 
 test.for([
-  { scenario: 'borrows space for the latest reply and pending prompt', summaryChars: 8_500, retryChars: undefined },
-  { scenario: 'summarizes the latest reply when the handoff exceeds the window', summaryChars: 19_000, retryChars: 0 },
-  { scenario: 'protects pending input even when the second summary is long', summaryChars: 19_000, retryChars: 28_000 },
-])('$scenario', async ({ summaryChars, retryChars }, { agent, model }) => {
+  { scenario: 'borrows space for the latest reply and pending prompt', summaryChars: 8_500, retryChars: undefined, latestChars: 16_000, pendingChars: 0 },
+  { scenario: 'summarizes the latest reply when the handoff exceeds the window', summaryChars: 19_000, retryChars: 0, latestChars: 16_000, pendingChars: 0 },
+  { scenario: 'protects pending input even when the second summary is long', summaryChars: 19_000, retryChars: 28_000, latestChars: 16_000, pendingChars: 0 },
+  { scenario: 'truncates an oversized pending prompt after falling back to summarize the latest reply', summaryChars: 20_000, retryChars: 28_000, latestChars: 2_000, pendingChars: 14_000 },
+])('$scenario', async ({ summaryChars, retryChars, latestChars, pendingChars }, { agent, model }) => {
   agent.configure({
     provider: { type: 'kimi', model: 'kimi-code', apiKey: 'test-key', baseUrl: 'https://api.example/v1' },
     modelCapabilities: {
@@ -30,7 +31,7 @@ test.for([
       expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
     );
   };
-  const latest = `latest reply ${'r'.repeat(16_000)}`;
+  const latest = `latest reply ${'r'.repeat(latestChars)}`;
   model.script(
     withUsage({ input: 20_300, output: 50 }, say('first reply')),
     withUsage({ input: 22_400, output: 5_600 }, say(latest)),
@@ -44,7 +45,8 @@ test.for([
   const finalSummary = `Summary including the latest reply. ${'s'.repeat(retryChars ?? 0)}`.trim();
   model.lane('compaction').script(say(firstSummary));
   if (fallback) model.lane('compaction').script(say(finalSummary));
-  const pending = 'please read the next file';
+  const pendingHead = 'please read the next file';
+  const pending = pendingChars > 0 ? `${pendingHead} ${'p'.repeat(pendingChars)} TAIL_END` : pendingHead;
   await prompt(pending);
 
   const summaries = model.requests('compaction');
@@ -53,7 +55,13 @@ test.for([
   expect(summaries[1]?.texts('assistant').includes(latest) ?? false).toBe(fallback);
   const request = model.requests('main').at(-1)!;
   const userText = request.texts('user').join('\n');
-  expect(request.texts('user').at(-1)).toContain(pending);
+  if (pendingChars > 0) {
+    expect(request.texts('user').at(-1)).toContain(pendingHead);
+    expect(request.texts('user').at(-1)).toContain('TAIL_END');
+    expect(request.texts('user').at(-1)).toContain('User input trimmed to fit context after compaction');
+  } else {
+    expect(request.texts('user').at(-1)).toContain(pending);
+  }
   expect(userText).toContain(fallback ? finalSummary : firstSummary);
   expect(request.texts('assistant').includes(latest)).toBe(!fallback);
   await agent.expectResumeMatches();

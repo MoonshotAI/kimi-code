@@ -6309,6 +6309,189 @@ describe('FullCompaction default-threshold invariants', () => {
     expect(wireTags.indexOf('preserved')).toBeGreaterThan(wireTags.indexOf('carried'));
     await ctx.expectResumeMatches();
   });
+
+  it('falls back to K = 0 when the latest step calls an unloaded runtime-added dynamic tool', async () => {
+    const runtimeTool = 'mcp__late__search';
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { reservedContextSize: 0 } },
+    });
+    ctx.get(IAgentToolSelectAnnouncementsService);
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, dynamically_loaded_tools: true },
+    });
+    await ctx.restorePersisted();
+    await ctx.rpc.setPermission({ mode: 'yolo' });
+
+    model().script(withUsage({ input: 2_000, output: 40 }, say('Initial turn complete.')));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'start session' }] });
+    await ctx.untilTurnEnd();
+
+    ctx.get(IAgentToolRegistryService).register(
+      mcpTool(runtimeTool, { type: 'object', properties: { query: { type: 'string' } } }),
+      { source: 'mcp', disclosure: 'deferred' },
+    );
+    await ctx.get(IAgentToolSelectService).prepareForRequest();
+
+    ctx.appendUserMessage([{ type: 'text', text: 'try runtime tool without loading' }]);
+    appendContext(
+      ctx.context,
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Calling unloaded runtime tool.' }],
+        toolCalls: [{ type: 'function', id: 'call_unloaded_runtime', name: runtimeTool, arguments: '{}' }],
+        usage: { inputOther: 6_000, output: 50, inputCacheRead: 0, inputCacheCreation: 0 },
+      },
+      { role: 'tool', toolCallId: 'call_unloaded_runtime', content: [{ type: 'text', text: 'not loaded' }] },
+    );
+
+    model().lane('compaction').script(say('Summarized through unloaded runtime tool step.'));
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    expect(ctx.context.history().some((entry) => entry.role === 'assistant')).toBe(false);
+    expect(ctx.get(IAgentToolSelectService).load([runtimeTool]).toLoad).toEqual([runtimeTool]);
+    await ctx.expectResumeMatches();
+  });
+
+  it('freezes carried dynamic tool schemas at the compaction snapshot when tools change later', async () => {
+    const deferredTool = LARGE_MCP_TOOL;
+    const lateTool = 'mcp__late__after_compact';
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { reservedContextSize: 0 } },
+    });
+    ctx.get(IAgentToolSelectAnnouncementsService);
+    const registry = ctx.get(IAgentToolRegistryService);
+    let reg = registry.register(
+      mcpTool(deferredTool, { type: 'object', properties: { query: { type: 'string' } } }),
+      { source: 'mcp', disclosure: 'deferred' },
+    );
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, dynamically_loaded_tools: true },
+    });
+    await ctx.restorePersisted();
+    await ctx.rpc.setPermission({ mode: 'yolo' });
+
+    const prompt = async (text: string) => {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text }] });
+      await ctx.untilTurnEnd();
+    };
+    model().script(
+      withUsage({ input: 5_000, output: 80 }, call('select_tools', { names: [deferredTool] }, { id: 'call_sel_v1' })),
+      withUsage({ input: 6_000, output: 60 }, say('Loaded v1.')),
+    );
+    await prompt('load deferred tool');
+
+    ctx.appendUserMessage([{ type: 'text', text: 'run preserved step' }]);
+    appendContext(
+      ctx.context,
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Calling v1 and unknown.' }],
+        toolCalls: [
+          { type: 'function', id: 'call_v1_preserved', name: deferredTool, arguments: '{"query":"v1"}' },
+          { type: 'function', id: 'call_unknown_before', name: lateTool, arguments: '{}' },
+        ],
+        usage: { inputOther: 10_000, output: 80, inputCacheRead: 0, inputCacheCreation: 0 },
+      },
+      { role: 'tool', toolCallId: 'call_v1_preserved', content: [{ type: 'text', text: 'v1-ok' }] },
+      { role: 'tool', toolCallId: 'call_unknown_before', content: [{ type: 'text', text: 'unknown' }] },
+    );
+
+    model().lane('compaction').script(say('Summary before v1 preserved step.'));
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    model().script(withUsage({ input: 5_000, output: 40 }, say('Post-compaction turn one.')));
+    await prompt('turn one after compaction');
+
+    reg.dispose();
+    reg = registry.register(
+      mcpTool(deferredTool, {
+        type: 'object',
+        properties: { query: { type: 'string' }, limit: { type: 'number' } },
+        required: ['query', 'limit'],
+      }),
+      { source: 'mcp', disclosure: 'deferred' },
+    );
+    const lateReg = registry.register(
+      mcpTool(lateTool, { type: 'object', properties: { id: { type: 'string' } } }),
+      { source: 'mcp', disclosure: 'deferred' },
+    );
+    try {
+      model().script(withUsage({ input: 5_400, output: 40 }, say('Post-compaction turn two.')));
+      await prompt('turn two after schema update and late registration');
+
+      expect(model().promptCacheProblems()).toEqual([]);
+      const lastBody = model().requests('main').at(-1)!.body as {
+        readonly messages: readonly {
+          readonly role: string;
+          readonly tools?: readonly {
+            readonly function?: { readonly name?: string; readonly parameters?: Record<string, unknown> };
+          }[];
+        }[];
+      };
+      const carriedSystem = lastBody.messages.find((m) => m.role === 'system' && (m.tools?.length ?? 0) > 0);
+      expect(carriedSystem?.tools?.map((t) => t.function?.name)).toEqual([deferredTool]);
+      expect(carriedSystem?.tools?.[0]?.function?.parameters).toEqual({
+        type: 'object',
+        properties: { query: { type: 'string' } },
+      });
+      await ctx.expectResumeMatches();
+    } finally {
+      reg.dispose();
+      lateReg.dispose();
+    }
+  });
+
+  it('shrinks monotonically below the failed request when falling back to K = 0 on a second compaction overflow', async () => {
+    const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 262_144 },
+    });
+    await ctx.restorePersisted();
+
+    for (let i = 1; i <= 5; i++) {
+      ctx.appendExchange(
+        i,
+        `user chunk ${i} ${'u '.repeat(14_000)}`,
+        `assistant chunk ${i} ${'a '.repeat(14_000)}`,
+        i * 25_000,
+      );
+    }
+    ctx.appendExchange(
+      6,
+      `latest user ${'u '.repeat(4_000)}`,
+      `latest step ${'r '.repeat(22_000)}`,
+      160_000,
+    );
+
+    model().lane('compaction').script(
+      httpError(400, { message: 'Context length exceeded' }),
+      httpError(400, { message: 'Context length exceeded' }),
+      say('Summary after monotonic multi-shrink fallback to K = 0.'),
+    );
+
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(3);
+    expect(sentTexts(compactions[0]!).some((t) => t.includes('latest step'))).toBe(false);
+    expect(sentTexts(compactions[1]!).some((t) => t.includes('latest step'))).toBe(false);
+    expect(sentTexts(compactions[2]!).some((t) => t.includes('latest step'))).toBe(true);
+    expect(compactions[1]!.rawBody.length).toBeLessThan(compactions[0]!.rawBody.length);
+    expect(compactions[2]!.rawBody.length).toBeLessThan(compactions[1]!.rawBody.length);
+    expect(ctx.context.history().some((entry) => entry.role === 'assistant')).toBe(false);
+    await ctx.expectResumeMatches();
+  });
 });
 
 describe('FullCompaction degenerate summary validation and recovery', () => {

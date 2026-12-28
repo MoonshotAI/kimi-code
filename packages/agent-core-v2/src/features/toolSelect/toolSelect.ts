@@ -1,6 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { ContentPart, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import type { ToolInfo } from '#/tool/toolContract';
 
 import type { ToolSelectTool } from './toolSelectOps';
@@ -82,6 +82,8 @@ export interface IAgentToolSelectService {
     lastDisclosure?: ToolSelectAnnouncementDisclosure,
     includeSnapshot?: boolean,
   ): ToolSelectAnnouncement | undefined;
+
+  hasUnloadedDynamicToolCall(history: readonly Message[], stepIndex: number): boolean;
 
 }
 
