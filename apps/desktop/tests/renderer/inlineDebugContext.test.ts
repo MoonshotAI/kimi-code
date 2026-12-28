@@ -183,11 +183,11 @@ function mountPane(render: () => VNode): HTMLDivElement {
   return target;
 }
 
-function mountStream(): HTMLDivElement {
+function mountStream(stream: ConversationTurn[] = STREAM): HTMLDivElement {
   return mountPane(() =>
     h(ChatPane, {
       sessionId: 's_debug',
-      turns: conversationToTurns(STREAM, { sessionId: 's_debug' }),
+      turns: conversationToTurns(stream, { sessionId: 's_debug' }),
       windowHistory: false,
     }),
   );
@@ -264,6 +264,23 @@ describe('ChatPane in debug mode', () => {
     expect(pane.querySelector('.request-debug')?.getAttribute('title')).toMatch(
       /^provider my-gateway\nprotocol openai\nmodel kimi-k3\nrequest_id req_example_1\n/,
     );
+  });
+
+  it('appends thinking effort to the request debug identity line and tooltip only when present', async () => {
+    const withEffort: ConversationTurn[] = STREAM.map((turn) => ({
+      ...turn,
+      items: turn.items.map((item) => (
+        item.type === 'tool_call' && item.debug !== undefined
+          ? { ...item, debug: { ...item.debug, model: 'example-model', thinking_effort: 'high' } }
+          : item
+      )),
+    }));
+    const pane = mountStream(withEffort);
+
+    await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug-line')).toHaveLength(2));
+    const [, identity] = [...pane.querySelectorAll('.request-debug-line')].map((line) => line.textContent);
+    expect(identity).toBe('my-gateway/example-model · openai · req_example_1 · thinking high');
+    expect(pane.querySelector('.request-debug')?.getAttribute('title')).toContain('thinking_effort high');
   });
 
   it('does not read the context inspector endpoints, which belong to the Beta context usage feature', async () => {
