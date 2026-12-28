@@ -1,4 +1,4 @@
-import type { ContentPart, SdkMessage, ToolInputDisplay } from './v1-dto';
+import type { ContentPart, EngineTaskOrigin, SdkMessage, ToolInputDisplay } from './v1-dto';
 
 import type { BackgroundTaskStatus } from '#/task';
 
@@ -91,6 +91,7 @@ export type PromptOrigin =
   | CompactionSummaryOrigin
   | SystemTriggerOrigin
   | BackgroundTaskOrigin
+  | EngineTaskOrigin
   | CronJobOrigin
   | CronMissedOrigin
   | HookResultOrigin

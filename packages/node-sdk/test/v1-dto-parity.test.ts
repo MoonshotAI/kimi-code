@@ -42,8 +42,8 @@ import type { AgentReplayRecordPayload as SdkReplayPayload } from '#/replay';
 import type * as Own from '../src/v1-dto';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2)
-  ? ((<T>() => T extends B ? 1 : 2) extends (<T>() => T extends A ? 1 : 2) ? true : never)
-  : never;
+  ? ((<T>() => T extends B ? 1 : 2) extends (<T>() => T extends A ? 1 : 2) ? true : false)
+  : false;
 type Assert<T extends true> = T;
 
 type _Event = Assert<Equal<Own.Event, EngineEvent>>;
@@ -69,9 +69,17 @@ type _AutoReview = Assert<Equal<Own.AutoReviewCompletedEvent, EngineAutoReviewCo
 type _SkillActivated = Assert<Equal<Own.SkillActivatedEvent, EngineSkillActivatedEvent>>;
 type _ToolInputDisplay = Assert<Equal<Own.ToolInputDisplay, EngineToolInputDisplay>>;
 type _ReplayNonMessage = Assert<Equal<Own.NonMessageReplayRecordPayload, Exclude<EngineReplayPayload, { type: 'message' | 'config_updated' }>>>;
-type _SdkReplayCoversEngine = Assert<EngineReplayPayload extends SdkReplayPayload ? true : never>;
-type _SdkContextCoversEngine = Assert<EngineContextMessage extends SdkContextMessage ? true : never>;
-type _PromptOriginHasBackgroundTask = Assert<Extract<SdkPromptOrigin, { kind: 'background_task' }> extends never ? never : true>;
+type _SdkReplayCoversEngine = Assert<
+  (Exclude<EngineReplayPayload, { type: 'message' }> | { type: 'message'; message: SdkContextMessage; turnId?: number }) extends SdkReplayPayload
+    ? true
+    : false
+>;
+type _SdkContextCoversEngine = Assert<
+  (Omit<Extract<EngineContextMessage, { role: 'system' | 'user' | 'tool' }>, 'toolCalls'> & { readonly toolCalls: EngineToolCall[] }) extends SdkContextMessage
+    ? (Extract<EngineContextMessage, { role: 'assistant' }> extends SdkContextMessage ? true : false)
+    : false
+>;
+type _PromptOriginHasBackgroundTask = Assert<Extract<SdkPromptOrigin, { kind: 'background_task' }> extends never ? false : true>;
 type _McpOAuthData = Assert<Equal<Own.McpOAuthAuthorizationUrlUpdateData, EngineMcpOAuthData>>;
 type _ContentPart = Assert<Equal<Own.ContentPart, EngineContentPart>>;
 type _Role = Assert<Equal<Own.Role, EngineRole>>;
@@ -88,7 +96,14 @@ describe('node-sdk self-owned v1 DTO parity', () => {
       _McpServerStatus, _HookResult, _AutoReview, _SkillActivated, _ToolInputDisplay,
       _ReplayNonMessage, _SdkReplayCoversEngine, _SdkContextCoversEngine, _PromptOriginHasBackgroundTask,
       _McpOAuthData, _ContentPart, _Role, _ToolCall, _ThinkingEffort, _SdkMessage,
-    ] = Array.from({ length: 32 }, () => true) as never;
+    ] = [
+      true, true, true, true, true, true, true,
+      true, true, true, true, true,
+      true, true, true, true, true,
+      true, true, true, true, true,
+      true, true, true, true,
+      true, true, true, true, true, true,
+    ];
     expect(checks).toHaveLength(32);
   });
 });

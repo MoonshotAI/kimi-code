@@ -230,6 +230,8 @@ function turnOutcomeOf(record: TurnEnded): TurnOutcome {
         at: 'turn.starting',
         cause: { by: 'hook', reason: 'blocked', message: record.error?.message },
       };
+    default:
+      return { type: 'failed', error: record.error ?? new Error('Turn failed') };
   }
 }
 
@@ -641,7 +643,8 @@ function decode1xEntries(
         if (!Number.isInteger(ended.turnId)) break;
         closeStep(time, ended.reason === 'cancelled');
         flushStepBuffer();
-        const promptIds = Array.isArray(ended.promptIds)
+        const hasExplicitPromptIds = Array.isArray(ended.promptIds);
+        const promptIds = hasExplicitPromptIds
           ? ended.promptIds.filter((id): id is string => typeof id === 'string')
           : [];
         const turn = ensureTurn(ended.turnId, openTurn?.trigger ?? 'normal', openTurn?.promptIds ?? promptIds, time);
@@ -655,11 +658,12 @@ function decode1xEntries(
             ...(ended.modelSteps === undefined ? {} : { modelSteps: ended.modelSteps }),
           }, time);
         }
+        const endedPromptIds = turn.promptIds.length > 0 ? turn.promptIds : promptIds;
         emit({
           type: 'turn.ended',
           turnId: ended.turnId,
           outcome: turnOutcomeOf(ended),
-          promptIds: turn.promptIds.length > 0 ? turn.promptIds : promptIds,
+          ...(hasExplicitPromptIds || endedPromptIds.length > 0 ? { promptIds: endedPromptIds } : {}),
           ...(ended.durationMs === undefined ? {} : { durationMs: ended.durationMs }),
           ...(ended.continuation === undefined ? {} : { continuation: ended.continuation }),
         }, time);
@@ -765,7 +769,7 @@ function decode1xEntries(
       case 'config.update':
         profile = reduceLoopConfigUpdate(profile ?? EMPTY_LOOP_PROFILE, record as WireRecord & ConfigUpdatePayload);
         syncProfile(time);
-        emit(plainDomainFrame(record), time);
+        bufferOrEmit(plainDomainFrame(record), time);
         break;
       case 'tools.set_active_tools':
         profile = reduceLoopActiveTools(profile ?? EMPTY_LOOP_PROFILE, record['names'] as readonly string[]);
@@ -807,7 +811,7 @@ function decode1xEntries(
         break;
       case 'tools.update_store':
         if (typeof record['key'] === 'string') toolStore[record['key']] = record['value'];
-        emit(plainDomainFrame(record), time);
+        bufferOrEmit(plainDomainFrame(record), time);
         break;
       case 'prompt.completed':
       case 'prompt.aborted': {
@@ -835,7 +839,7 @@ function decode1xEntries(
       case 'permission.set_mode':
       case 'permission.record_approval_result':
       case 'forked':
-        emit(plainDomainFrame(record), time);
+        bufferOrEmit(plainDomainFrame(record), time);
         break;
       default:
         break;

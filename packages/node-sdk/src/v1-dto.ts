@@ -1,3 +1,4 @@
+// jscpd:ignore-start
 import type {
   PassthroughFields,
   ToolCall,
@@ -7,6 +8,7 @@ import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { ToolExecutionStatus } from '@moonshot-ai/core/tool/types';
+import type { ErrorCode, KimiErrorCode as EngineKimiErrorCode } from '@moonshot-ai/agent-core-v2/errors';
 import type { CompactionResult } from '@moonshot-ai/agent-core-v2/features/compaction/types';
 import type { GoalChange, GoalSnapshot } from '@moonshot-ai/agent-core-v2/features/goal/types';
 import type {
@@ -159,7 +161,7 @@ export type ToolInputDisplay =
     };
 
 export interface TurnErrorPayload {
-  readonly code: string;
+  readonly code: ErrorCode;
   readonly message: string;
   readonly name?: string;
   readonly details?: Readonly<Record<string, unknown>>;
@@ -295,26 +297,25 @@ export type EnginePromptOrigin =
   | EngineHookResultOrigin
   | EngineRetryOrigin;
 
+type MediaContentSource =
+  | { kind: 'url'; url: string; id?: string }
+  | { kind: 'base64'; media_type: string; data: string }
+  | { kind: 'file'; file_id: string }
+  | { kind: 'session_media'; file_id: string }
+  | { kind: 'path'; path: string };
+
 export type MessageContent =
   | { type: 'text'; text: string }
   | { type: 'tool_use'; tool_call_id: string; tool_name: string; input: unknown }
   | { type: 'tool_result'; tool_call_id: string; output: unknown; is_error?: boolean }
-  | {
-      type: 'image' | 'video';
-      source:
-        | { kind: 'url'; url: string; id?: string }
-        | { kind: 'base64'; media_type: string; data: string }
-        | { kind: 'file'; file_id: string }
-        | { kind: 'session_media'; file_id: string }
-        | { kind: 'path'; path: string };
-      name?: string;
-    }
+  | { type: 'image'; source: MediaContentSource; name?: string }
+  | { type: 'video'; source: MediaContentSource; name?: string }
   | { type: 'file'; file_id?: string; path?: string; name?: string; media_type?: string; size?: number }
   | { type: 'thinking'; thinking: string; signature?: string };
 
 export interface ErrorEvent {
   readonly type: 'error';
-  readonly code: string;
+  readonly code: EngineKimiErrorCode;
   readonly message: string;
   readonly name?: string;
   readonly details?: Record<string, unknown>;
@@ -689,16 +690,16 @@ export interface ToolResultEvent {
 
 export interface AutoReviewCompletedEvent {
   readonly type: 'auto_review.decision';
-  readonly turnId: number;
-  readonly toolCallId: string;
-  readonly toolName: string;
-  readonly triggerPolicy: string;
-  readonly model: string;
-  readonly decision: 'allow' | 'deny' | 'escalate' | 'failed';
-  readonly risk?: 'low' | 'medium' | 'high';
-  readonly failureKind?: 'unavailable' | 'config';
-  readonly reason?: string;
-  readonly durationMs: number;
+  turnId: number;
+  toolCallId: string;
+  toolName: string;
+  triggerPolicy: string;
+  model: string;
+  decision: 'allow' | 'deny' | 'escalate' | 'failed';
+  risk?: 'low' | 'medium' | 'high';
+  failureKind?: 'unavailable' | 'config';
+  reason?: string;
+  durationMs: number;
 }
 
 export interface ShellOutputEvent {
@@ -933,10 +934,10 @@ export type AgentEvent =
 export type Event = AgentEvent & { agentId: string; sessionId: string };
 
 export interface ReplayApprovalResponse {
-  decision: 'approved' | 'rejected' | 'cancelled';
-  scope?: 'session';
-  feedback?: string;
-  selectedLabel?: string;
+  readonly decision: 'approved' | 'rejected' | 'cancelled';
+  readonly scope?: 'session';
+  readonly feedback?: string;
+  readonly selectedLabel?: string;
 }
 
 export interface ReplayApprovalResultRecord {
@@ -955,3 +956,4 @@ export type NonMessageReplayRecordPayload =
   | { type: 'permission_updated'; mode: PermissionMode }
   | { type: 'approval_result'; record: ReplayApprovalResultRecord }
   | { type: 'turn_ended'; turnId: number; reason: TurnEndReason; error?: TurnErrorPayload };
+// jscpd:ignore-end

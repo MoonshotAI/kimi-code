@@ -164,9 +164,19 @@ function turnReasonOf(outcome: TurnOutcome): TurnEndReason {
   }
 }
 
+function isSerializedErrorPayload(value: unknown): value is TurnErrorPayload {
+  return typeof value === 'object'
+    && value !== null
+    && typeof (value as Record<string, unknown>)['code'] === 'string'
+    && typeof (value as Record<string, unknown>)['message'] === 'string'
+    && typeof (value as Record<string, unknown>)['retryable'] === 'boolean';
+}
+
 function turnErrorOf(outcome: TurnOutcome): TurnErrorPayload | undefined {
   if (outcome.type === 'failed') {
-    return toKimiErrorPayload(outcome.error ?? new Error('Turn failed')) as TurnErrorPayload;
+    const error = outcome.error;
+    if (isSerializedErrorPayload(error)) return error;
+    return toKimiErrorPayload(error ?? new Error('Turn failed')) as TurnErrorPayload;
   }
   if (outcome.type === 'blocked') {
     return toKimiErrorPayload(turnStartingBlockedError(outcome.cause)) as TurnErrorPayload;
@@ -222,6 +232,7 @@ export function framesToReplayRecords(frames: readonly CanonicalReplayFrame[]): 
   const stepStartTimes = new Map<string, number>();
   const endedToolIsErrorById = new Map<string, boolean | undefined>();
   let goal: FoldGoalState | undefined;
+  let inStep = false;
 
   const push = (payload: AgentReplayRecordPayload, time: number): void => {
     records.push({ ...payload, time });
@@ -241,6 +252,7 @@ export function framesToReplayRecords(frames: readonly CanonicalReplayFrame[]): 
     records.push(...queued);
   };
   const resetOpenState = (): void => {
+    inStep = false;
     openToolCallIds.clear();
     deferred.length = 0;
     stepStartTimes.clear();
@@ -265,7 +277,14 @@ export function framesToReplayRecords(frames: readonly CanonicalReplayFrame[]): 
       case 'step.started': {
         if (!('step' in event)) break;
         const step = event as Extract<LoopEmitted, { type: 'step.started' }>;
+        inStep = true;
         stepStartTimes.set(`${step.turnId}:${step.step}`, time);
+        break;
+      }
+      case 'step.ended': {
+        inStep = false;
+        openToolCallIds.clear();
+        flushDeferred();
         break;
       }
       case 'tool.started': {
@@ -345,7 +364,7 @@ export function framesToReplayRecords(frames: readonly CanonicalReplayFrame[]): 
             assistantIndexByCall.set(call.id, ownerIndex);
             if (!seenCallIds.has(call.id)) {
               seenCallIds.add(call.id);
-              openToolCallIds.add(call.id);
+              if (inStep && appended.source === 'llm') openToolCallIds.add(call.id);
             }
             flushApprovalsFor(call.id);
           }
@@ -452,11 +471,15 @@ export function framesToReplayRecords(frames: readonly CanonicalReplayFrame[]): 
       }
       case 'turn.ended': {
         if (!('outcome' in event)) break;
-        const ended = event as Extract<LoopEmitted, { type: 'turn.ended' }>;
+        const ended = event as Extract<LoopEmitted, { type: 'turn.ended' }> & { readonly promptIds?: unknown };
+        inStep = false;
+        openToolCallIds.clear();
+        flushDeferred();
         if (ended.outcome.type === 'aborted' && ended.outcome.reason === CRASHED) break;
         if (ended.outcome.type === 'done' && ended.outcome.cause?.by === 'loop' && ended.outcome.cause.reason === 'implicit') break;
+        if (Array.isArray(ended.promptIds) && ended.promptIds.length === 0) break;
         const error = turnErrorOf(ended.outcome);
-        pushOrDefer({
+        push({
           type: 'turn_ended',
           turnId: ended.turnId,
           reason: turnReasonOf(ended.outcome),
@@ -567,23 +590,32 @@ function goalSnapshotOf(state: FoldGoalState): GoalSnapshot {
   };
 }
 
-function goalBudgetReportOf(state: FoldGoalState): GoalBudgetReport {
-  const tokenBudget = state.budgetLimits.tokenBudget ?? null;
-  const turnBudget = state.budgetLimits.turnBudget ?? null;
-  const wallClockBudgetMs = state.budgetLimits.wallClockBudgetMs ?? null;
-  const tokenBudgetReached = tokenBudget !== null && state.tokensUsed >= tokenBudget;
-  const turnBudgetReached = turnBudget !== null && state.turnsUsed >= turnBudget;
-  const wallClockBudgetReached = wallClockBudgetMs !== null && state.wallClockMs >= wallClockBudgetMs;
+function budgetMetric(
+  used: number,
+  limit: number | undefined,
+): { readonly budget: number | null; readonly remaining: number | null; readonly reached: boolean } {
+  const budget = limit ?? null;
   return {
-    tokenBudget,
-    turnBudget,
-    wallClockBudgetMs,
-    remainingTokens: tokenBudget === null ? null : Math.max(0, tokenBudget - state.tokensUsed),
-    remainingTurns: turnBudget === null ? null : Math.max(0, turnBudget - state.turnsUsed),
-    remainingWallClockMs: wallClockBudgetMs === null ? null : Math.max(0, wallClockBudgetMs - state.wallClockMs),
-    tokenBudgetReached,
-    turnBudgetReached,
-    wallClockBudgetReached,
-    overBudget: tokenBudgetReached || turnBudgetReached || wallClockBudgetReached,
+    budget,
+    remaining: budget === null ? null : Math.max(0, budget - used),
+    reached: budget !== null && used >= budget,
+  };
+}
+
+function goalBudgetReportOf(state: FoldGoalState): GoalBudgetReport {
+  const tokens = budgetMetric(state.tokensUsed, state.budgetLimits.tokenBudget);
+  const turns = budgetMetric(state.turnsUsed, state.budgetLimits.turnBudget);
+  const wallClock = budgetMetric(state.wallClockMs, state.budgetLimits.wallClockBudgetMs);
+  return {
+    tokenBudget: tokens.budget,
+    turnBudget: turns.budget,
+    wallClockBudgetMs: wallClock.budget,
+    remainingTokens: tokens.remaining,
+    remainingTurns: turns.remaining,
+    remainingWallClockMs: wallClock.remaining,
+    tokenBudgetReached: tokens.reached,
+    turnBudgetReached: turns.reached,
+    wallClockBudgetReached: wallClock.reached,
+    overBudget: tokens.reached || turns.reached || wallClock.reached,
   };
 }
