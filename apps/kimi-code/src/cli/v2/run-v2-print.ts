@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 import {
@@ -650,7 +651,7 @@ async function runNativeTurn(
   const subscription = bus.subscribe((event: Event2<any>) => {
     dispatchNativeEvent(writer, event, stderr, toolStatuses);
   });
-  let promptId: string | undefined;
+  const promptId = randomUUID();
   let turnId: number | undefined;
   let sawOutputStep = false;
   let finishTurnOutcome!: (outcome: LoopRunResult) => void;
@@ -660,10 +661,14 @@ async function runNativeTurn(
     failTurnOutcome = reject;
   });
   const promptSubscription = bus.subscribe(AgentLoopEvent, (envelope) => {
-    if (envelope.agentId !== agent.id || promptId === undefined) return;
+    if (envelope.agentId !== agent.id) return;
     const { event } = envelope;
     if (event.type === 'turn.started') {
       if (event.promptIds.includes(promptId)) turnId = event.turnId;
+      return;
+    }
+    if (event.type === 'message.appended' && (event.source === 'normal' || event.source === 'notify')) {
+      if (event.promptId === promptId && turnId === undefined) turnId = event.turnId;
       return;
     }
     if (event.type === 'step.started' && turnId !== undefined && event.turnId === turnId) {
@@ -675,6 +680,17 @@ async function runNativeTurn(
         ? event.turnId === turnId
         : (envelope.turn?.promptIds.includes(promptId) ?? false);
       if (!mine) return;
+      if (
+        event.turnId === turnId &&
+        envelope.turn !== undefined &&
+        !envelope.turn.gatePassed &&
+        !envelope.turn.startBlocked &&
+        !envelope.turn.promptIds.includes(promptId) &&
+        loop.promptSnapshot(promptId)?.state === 'pending'
+      ) {
+        turnId = undefined;
+        return;
+      }
       if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') {
         failTurnOutcome(new Error(
           event.outcome.cause.reason === 'blocked'
@@ -706,17 +722,17 @@ async function runNativeTurn(
       }
       return;
     }
-    if (event.type === 'prompt.canceled' && event.canceled && turnId === undefined && event.promptId === promptId) {
+    if (event.type === 'prompt.canceled' && event.canceled && !sawOutputStep && event.promptId === promptId) {
       finishTurnOutcome({ type: 'cancelled', steps: 0, reason: undefined });
     }
   });
   try {
     await loop.ready();
-    ({ id: promptId } = loop.submit({
+    loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],
-      attributes: { origin: { kind: 'user' } },
-    }));
+      attributes: { promptId, origin: { kind: 'user' } },
+    });
     const result = await turnOutcome;
 
     writer.flushAssistant();

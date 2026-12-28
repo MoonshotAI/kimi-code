@@ -579,7 +579,7 @@ it('a message can be taken back until it has been answered', async () => {
   expect(loop().cancel({ promptId: 'sent' })).toBe(true);
   command!.finished.resolve(0);
   await loop().settled();
-  expect(events('turn.ended')).toMatchObject([{ turnId: 0, reason: 'completed' }]);
+  expect(events('turn.ended')).toMatchObject([{ turnId: 1, reason: 'completed' }]);
   expect(conversation()).toEqual(['user: first', 'assistant: ', expect.stringContaining('the command ran')]);
   send('refused');
   await loop().settled();
@@ -604,7 +604,7 @@ it('a message can be taken back until it has been answered', async () => {
   for (const promptId of ['seen by the model', 'unknown']) expect(() => loop().cancel({ promptId })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
   expect(client('prompt.aborted').map(({ promptId }) => promptId)).toEqual(['while a script checks it', 'while it waits', 'sent', 'seen by the model']);
   expect((await saved('turn.prompt')).map(({ promptId }) => promptId)).toEqual(['first', 'second', 'seen by the model', 'third']);
-  expect(await saved('turn.cancel')).toMatchObject([{ target: 'queued', turnId: 0 }, { target: 'active', reason: 'user_cancelled' }]);
+  expect(await saved('turn.cancel')).toMatchObject([{ target: 'active', reason: 'user_cancelled' }]);
 });
 
 it('reports an idle snapshot inside synchronous AgentLoopEvent turn.ended listeners', async () => {

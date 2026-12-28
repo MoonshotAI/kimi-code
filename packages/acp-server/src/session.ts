@@ -436,6 +436,7 @@ export class AcpSession {
         });
       }),
       onLoopEvent(bus, 'turn.ended', (event) => {
+        this.notifyTurnCandidates.delete(event.turnId);
         this.dispatchTurnEvent(event.turnId, () => {
           for (const key of this.streamAttempts.keys()) {
             if (key.startsWith(`${event.turnId}:`)) this.streamAttempts.delete(key);
@@ -444,7 +445,7 @@ export class AcpSession {
       }),
       onLoopEvent(bus, 'turn.started', (event) => {
         if (this.continueHandedOffTurn(event.turnId)) return;
-        if (event.trigger === 'notify' && event.startBlocked !== true) {
+        if (event.trigger === 'notify') {
           this.notifyTurnCandidates.add(event.turnId);
         }
         this.bindCoreTurnPromptIds(event.turnId, coreEventPromptIds(event));
@@ -468,8 +469,24 @@ export class AcpSession {
         if (driver === undefined || driver.settled || !driver.steeredPromptIds.has(promptId)) return;
         this.attachSteeredTurn(driver, event.turnId, promptId);
       }),
-      onLoopEvent(bus, 'turn.ended', (event) => {
+      onLoopEvent(bus, 'turn.ended', (event, envelope) => {
         this.notifyTurnCandidates.delete(event.turnId);
+        const driver = this.driver;
+        if (
+          driver !== undefined &&
+          !driver.settled &&
+          driver.turnId === event.turnId &&
+          envelope.turn !== undefined &&
+          !envelope.turn.gatePassed &&
+          !envelope.turn.startBlocked
+        ) {
+          if (envelope.turn.promptIds.includes(driver.promptId)) {
+            this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
+          } else {
+            driver.turnId = undefined;
+          }
+          return;
+        }
         if (continuesInNextTurn(event) && this.driver !== undefined) this.driver.handedOffTurnId = event.turnId;
       }),
       onLoopEvent(bus, 'prompt.canceled', (event) => {
@@ -480,7 +497,7 @@ export class AcpSession {
           this.settleAbandonedSteerDriver(driver);
           return;
         }
-        if (event.promptId !== driver.promptId || driver.turnId !== undefined) return;
+        if (event.promptId !== driver.promptId) return;
         this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
       }),
     );

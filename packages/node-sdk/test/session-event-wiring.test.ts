@@ -430,12 +430,17 @@ describe('SessionEventWiring status snapshot fold', () => {
     const emitCore = (event: Record<string, unknown>, time = 100): void => {
       if (event['type'] === 'turn.started') {
         const promptIds = event['promptIds'] as string[];
-        const startBlocked = event['startBlocked'] === true;
         turns.set(event['turnId'] as number, {
           id: event['turnId'] as number, kind: 'prompt', trigger: event['trigger'] as 'normal',
-          step: 0, bypassMaxSteps: false, promptOnly: false, pending: [], announced: true,
-          startBlocked, gatePassed: !startBlocked, promptIds, headPromptId: promptIds[0],
+          step: 0, bypassMaxSteps: false, promptOnly: false, pending: [], starting: false,
+          startBlocked: false, gatePassed: false, promptIds, headPromptId: promptIds[0],
         });
+      } else if (event['type'] === 'turn.ended') {
+        const turn = turns.get(event['turnId'] as number);
+        const outcome = event['outcome'] as { type?: string; at?: string } | undefined;
+        if (turn !== undefined && outcome?.type === 'blocked' && outcome.at === 'turn.starting') {
+          turns.set(turn.id, { ...turn, startBlocked: true, gatePassed: false });
+        }
       } else if (event['type'] === 'message.appended' && event['source'] === 'normal') {
         const turn = turns.get(event['turnId'] as number);
         const message = event['message'] as NonNullable<AgentLoopEvent['turn']>['message'];
@@ -457,7 +462,6 @@ describe('SessionEventWiring status snapshot fold', () => {
         type: 'turn.started',
         turnId: 5,
         trigger: 'normal',
-        startBlocked: true,
         promptIds: ['blocked-prompt'],
       });
       emitCore({

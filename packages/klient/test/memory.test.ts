@@ -67,12 +67,12 @@ describe('memory dispatcher specifics', () => {
       const turns: Record<number, NonNullable<AgentLoopEvent['turn']>> = {
         3: {
           id: 3, kind: 'resume', trigger: 'normal', step: 2, bypassMaxSteps: false, promptOnly: false,
-          pending: [], announced: true, startBlocked: false, gatePassed: true,
+          pending: [], starting: false, startBlocked: false, gatePassed: true,
           promptIds: ['p-resume'], headPromptId: 'p-resume', origin: resumed.attributes.origin, message: resumed,
         },
         4: {
           id: 4, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
-          pending: [], announced: true, startBlocked: true, gatePassed: false,
+          pending: [], starting: false, startBlocked: true, gatePassed: false,
           promptIds: ['p-block'], headPromptId: 'p-block',
         },
       };
@@ -82,7 +82,7 @@ describe('memory dispatcher specifics', () => {
       };
       emit({ type: 'turn.resumed', turnId: 3, step: 2, trigger: 'normal', promptIds: ['p-resume'] });
       emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
-      emit({ type: 'turn.started', turnId: 4, trigger: 'normal', promptIds: ['p-block'], startBlocked: true });
+      emit({ type: 'turn.started', turnId: 4, trigger: 'normal', promptIds: ['p-block'] });
       emit({
         type: 'turn.ended',
         turnId: 4,

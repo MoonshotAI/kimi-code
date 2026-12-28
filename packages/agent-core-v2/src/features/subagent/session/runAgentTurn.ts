@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { APIProviderRateLimitError, isProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 
 import { userCancellationReason } from '#/_base/utils/abort';
@@ -59,7 +61,7 @@ export async function runAgentTurn(
   }
 
   const output = collectRunOutput(bus);
-  let promptId: string | undefined;
+  const id = randomUUID();
   let boundTurnId: number | undefined;
   let sawOutputStep = false;
   let endedWithoutOutput = false;
@@ -76,8 +78,6 @@ export async function runAgentTurn(
   };
   const bindingSubscription = bus.subscribe(AgentLoopEvent, (envelope) => {
     const event = envelope.event;
-    const id = promptId;
-    if (id === undefined) return;
     if (event.type === 'turn.started') {
       if (event.promptIds.includes(id)) bindTurn(event.turnId);
       return;
@@ -92,6 +92,15 @@ export async function runAgentTurn(
       return;
     }
     if (event.type === 'turn.ended' && boundTurnId !== undefined && event.turnId === boundTurnId && !sawOutputStep) {
+      if (
+        envelope.turn !== undefined &&
+        !envelope.turn.gatePassed &&
+        !envelope.turn.startBlocked &&
+        !envelope.turn.promptIds.includes(id)
+      ) {
+        boundTurnId = undefined;
+        return;
+      }
       endedWithoutOutput = true;
       return;
     }
@@ -102,17 +111,16 @@ export async function runAgentTurn(
   try {
     await loop.ready();
     options.signal.throwIfAborted();
-    promptId = loop.submit({
+    loop.submit({
       role: 'user',
       content: [{ type: 'text', text: request.prompt }],
-      attributes: { origin: AGENT_RUN_PROMPT_ORIGIN },
-    }).id;
+      attributes: { promptId: id, origin: AGENT_RUN_PROMPT_ORIGIN },
+    });
   } catch (error) {
     bindingSubscription.dispose();
     output.dispose();
     throw error;
   }
-  const id = promptId;
 
   const completion = watchRunCompletion(target, options.signal, {
     promptId: id,

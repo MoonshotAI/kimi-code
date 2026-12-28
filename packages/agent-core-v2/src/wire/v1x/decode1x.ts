@@ -1001,9 +1001,8 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
   }
   const sliced = decoded.frames.slice(sliceStart);
   const windowNextTurnId = sliced.reduce((max, frame) => {
-    const event = frame.event as { turnId?: number; startingTurnId?: number };
-    const ids = [event.turnId, event.startingTurnId].filter((id): id is number => typeof id === 'number');
-    return ids.length === 0 ? max : Math.max(max, ...ids.map((id) => id + 1));
+    const event = frame.event as { turnId?: number };
+    return typeof event.turnId === 'number' ? Math.max(max, event.turnId + 1) : max;
   }, 0);
   return { frames: sliced, nextTurnId: windowNextTurnId, toolStore: decoded.toolStore, ...extras };
 }

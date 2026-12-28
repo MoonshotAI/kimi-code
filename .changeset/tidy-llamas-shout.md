@@ -2,4 +2,4 @@
 "@moonshot-ai/core": patch
 ---
 
-Expose first-hand turn lifecycle facts on `LoopState.turn`, tag `prompt.steered` with `activeTurnId`, and emit volatile in-memory `turn.retracted` when an unannounced turn aborts during `turn.starting`.
+Expose first-hand turn lifecycle facts on `LoopState.turn` (replacing `announced` with `starting`), tag `prompt.steered` with `activeTurnId`, and unify turn lifecycle so every activated turn emits `turn.started`/`turn.resumed` and `turn.ended` (removing `turn.retracted`, `prompt.canceled.startingTurnId`, and `turn.started.startBlocked`).

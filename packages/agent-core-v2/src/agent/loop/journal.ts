@@ -25,7 +25,7 @@ import type { LlmTiming } from '@moonshot-ai/core/llm/response';
 
 import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 import type { TurnResult } from './loop';
-import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt } from './turnOps';
+import { ToolsSettled, TurnEnded, turnInterruptReason, TurnPrompt } from './turnOps';
 import type {
   LoopEmitted,
   RemindMessage,
@@ -190,11 +190,6 @@ export class LoopJournal implements IDisposable {
         if (event.canceled) {
           const index = this.normal.findIndex((entry) => entry.attributes?.promptId === event.promptId);
           if (index >= 0) this.normal.splice(index, 1);
-          if (event.startingTurnId !== undefined) {
-            const cancellation = { agentId: this.agentId, turnId: event.startingTurnId, target: 'queued' as const };
-            if (this.dispatcher === undefined) this.write({ type: 'turn.cancel', ...cancellation });
-            else void this.dispatcher.dispatch(new TurnCancel(cancellation));
-          }
         }
         return;
       case 'prompt.steered': {
@@ -207,8 +202,6 @@ export class LoopJournal implements IDisposable {
         this.notify.push(...entries);
         return;
       }
-      case 'turn.retracted':
-        return;
       case 'turn.started':
         this.turnId = event.turnId;
         this.lastStopReason = event.promptOnly === true ? 'prompt_only' : undefined;
@@ -342,7 +335,14 @@ export class LoopJournal implements IDisposable {
         return;
       }
       case 'turn.ended': {
-        if (this.dispatcher !== undefined) return;
+        if (this.dispatcher !== undefined) {
+          this.turn = undefined;
+          return;
+        }
+        if (this.turn !== undefined && !this.turn.recorded && event.outcome.type === 'aborted') {
+          this.turn = undefined;
+          return;
+        }
         if (!isTurnStartingBlocked(event.outcome)) this.writeTurnPrompt();
         const promptIds = this.unrecordedPromptIds(event);
         this.turn = undefined;

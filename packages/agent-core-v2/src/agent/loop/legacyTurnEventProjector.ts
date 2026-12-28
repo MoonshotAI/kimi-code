@@ -180,23 +180,12 @@ export function subscribeLegacyTurnEvents(
     const { event } = envelope;
     switch (event.type) {
       case 'turn.started': {
-        if (event.startBlocked === true) {
-          pendingTurnId = event.turnId;
-          turnMessage = undefined;
-          turnOrigin = undefined;
-          turnPromptId = event.promptIds[0];
-          promptOnlyPending = false;
-          return;
-        }
         pendingTurnId = event.turnId;
         turnMessage = envelope.turn?.message;
         turnTrigger = event.trigger;
         turnOrigin = envelope.turn?.origin as PromptOrigin | undefined;
         turnPromptId = envelope.turn?.headPromptId;
         promptOnlyPending = event.promptOnly === true;
-        if (promptOnlyPending || event.trigger !== 'continue' || activeTurnId === event.turnId) return;
-        emitPrompt(envelope, event.turnId, event.trigger, event.trigger === 'continue' ? undefined : turnMessage);
-        emitStart(envelope, event.turnId, turnMessage, turnOrigin, turnPromptId);
         return;
       }
       case 'turn.resumed': {
@@ -414,17 +403,26 @@ export function subscribeLegacyTurnEvents(
       }
       case 'turn.ended': {
         if (pendingTurnId === event.turnId && activeTurnId === undefined) {
-          if (promptOnlyPending) {
+          const blockedAtStart = isTurnStartingBlocked(event.outcome);
+          if (!blockedAtStart && envelope.turn?.gatePassed !== true) {
+            pendingTurnId = undefined;
+            turnMessage = undefined;
+            turnTrigger = undefined;
+            turnOrigin = undefined;
+            turnPromptId = undefined;
+            promptOnlyPending = false;
+            return;
+          }
+          if (promptOnlyPending || !blockedAtStart) {
             const trigger = turnTrigger ?? 'normal';
             emitPrompt(envelope, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
           }
-          const blockedAtStart = isTurnStartingBlocked(event.outcome);
           emitStart(
             envelope,
             event.turnId,
             promptOnlyPending || !blockedAtStart ? turnMessage : undefined,
-            turnOrigin,
-            turnPromptId,
+            blockedAtStart ? undefined : turnOrigin,
+            blockedAtStart ? (envelope.turn !== undefined ? envelope.turn.promptIds[0] : turnPromptId) : turnPromptId,
           );
         }
         if (pendingTurnId === event.turnId) {
@@ -480,7 +478,6 @@ export function subscribeLegacyTurnEvents(
       case 'prompt.reminded':
       case 'prompt.steered':
       case 'prompt.submitted':
-      case 'turn.retracted':
       case 'system_prompt.settled':
       case 'tool.async_ended':
       case 'tool.delta':
