@@ -355,7 +355,6 @@ function onClearDiagnostics(): void {
           </div>
           <div class="pugs-select-wrap">
             <Select
-              variant="outlined"
               size="sm"
               :model-value="currentScopeValue"
               :options="scopeOptions"
@@ -415,7 +414,6 @@ function onClearDiagnostics(): void {
 
             <div v-else-if="setting.type === 'select'" class="pugs-select-wrap">
               <Select
-                variant="outlined"
                 size="sm"
                 :model-value="selectValue(setting)"
                 :options="setting.options ?? []"

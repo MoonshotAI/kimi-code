@@ -306,7 +306,6 @@ function setSessionRatingPrompts(enabled: boolean): void {
           <template #trail>
             <div class="general-select">
               <Select
-                variant="outlined"
                 size="sm"
                 menu-align="end"
                 :model-value="preventSleepState.system"
@@ -405,7 +404,6 @@ function setSessionRatingPrompts(enabled: boolean): void {
           <template #trail>
             <div class="general-select">
               <Select
-                variant="outlined"
                 size="sm"
                 menu-align="end"
                 :model-value="openInSelectValue"
