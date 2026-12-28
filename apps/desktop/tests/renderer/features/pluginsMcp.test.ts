@@ -204,6 +204,18 @@ function serversJson(names: readonly string[]): string {
   });
 }
 
+function holdNextParse(): () => void {
+  let release!: () => void;
+  apiMock.parseMcpEntries.mockImplementationOnce((text: string) => new Promise((resolve) => {
+    const parsed = JSON.parse(text) as { mcpServers: Record<string, Record<string, unknown>> };
+    release = () => resolve({
+      servers: Object.entries(parsed.mcpServers).map(([name, value]) => ({ name, transport: 'stdio' as const, entry: value })),
+      errors: [],
+    });
+  }));
+  return () => release();
+}
+
 async function openAddMcpDialog(): Promise<void> {
   host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
   await settle();
@@ -922,6 +934,59 @@ describe('ExtensionsView MCP tab', () => {
       ],
       undefined,
     );
+  });
+
+  it('saves only the servers checked when save was clicked even if the last one is unchecked while validating', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs', 'remote-api']));
+    serverRows()[1]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+
+    const releaseParse = holdNextParse();
+    dialogButton('保存').click();
+    await settle();
+    serverRows()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+    expect(serverRows().map((row) => row.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked)).toEqual([false, false]);
+
+    releaseParse();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
+      { scope: 'global' },
+      'create',
+      [{ name: 'docs', entry: { url: 'https://docs.example.com/mcp' } }],
+      undefined,
+    );
+  });
+
+  it('tests only the servers checked when test was clicked even if the last one is unchecked while parsing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson(serversJson(['docs', 'remote-api']));
+    serverRows()[1]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+
+    const releaseParse = holdNextParse();
+    dialogButton('测试连接').click();
+    await settle();
+    serverRows()[0]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+
+    releaseParse();
+    await settle();
+
+    expect(apiMock.testMcpEntry.mock.calls.map(([name]) => name)).toEqual(['docs']);
   });
 
   it('tests the edited server from the footer-left button and shows the failure banner', async () => {

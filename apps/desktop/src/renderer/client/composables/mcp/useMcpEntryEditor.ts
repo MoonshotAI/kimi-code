@@ -264,9 +264,16 @@ export function useMcpEntryEditor(options: {
     testResult.value = null;
   }
 
-  function serversToActOn(servers: readonly AppMcpParsedServer[]): AppMcpParsedServer[] {
-    if (isEdit.value || selectedNames.value.length === 0) return [...servers];
-    return servers.filter((server) => selectedNames.value.includes(server.name));
+  function selectionSnapshot(): ReadonlySet<string> | null {
+    return recognizedServers.value.length === 0 ? null : new Set(selectedNames.value);
+  }
+
+  function serversToActOn(
+    servers: readonly AppMcpParsedServer[],
+    selection: ReadonlySet<string> | null,
+  ): AppMcpParsedServer[] {
+    if (isEdit.value || selection === null) return [...servers];
+    return servers.filter((server) => selection.has(server.name));
   }
 
   async function parseDraft(
@@ -292,6 +299,7 @@ export function useMcpEntryEditor(options: {
     testing.value = true;
     testResult.value = null;
     submitError.value = null;
+    const selection = selectionSnapshot();
     try {
       const draft = await parseDraft(controller);
       if (draft === null || !draft.valid) return false;
@@ -300,7 +308,7 @@ export function useMcpEntryEditor(options: {
         recognizedServers.value = draft.servers;
         selectedNames.value = draft.servers.map((server) => server.name);
       }
-      const servers = serversToActOn(draft.servers);
+      const servers = serversToActOn(draft.servers, selection);
       if (servers.length === 0) return false;
       const target = currentEntry === null ? { scope: 'global' as const } : mcpTargetOf(currentEntry);
       const results = await Promise.all(servers.map(async (server) => {
@@ -434,6 +442,7 @@ export function useMcpEntryEditor(options: {
     activeController = controller;
     submitting.value = true;
     submitError.value = null;
+    const selection = selectionSnapshot();
 
     try {
       const draft = await parseDraft(controller);
@@ -447,7 +456,7 @@ export function useMcpEntryEditor(options: {
       const currentEntry = toValue(options.entry);
       const mode: 'create' | 'update' = currentEntry !== null ? 'update' : 'create';
       const target = currentEntry === null ? { scope: 'global' as const } : mcpTargetOf(currentEntry);
-      const servers = serversToActOn(draft.servers).map((server) => ({
+      const servers = serversToActOn(draft.servers, selection).map((server) => ({
         name: server.name,
         transport: server.transport,
         entry: server.entry,
