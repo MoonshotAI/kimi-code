@@ -2306,12 +2306,40 @@ it('serves a receipt and counts the unfinished archive only when the client disc
     expect(archive.headers.get('content-disposition')).toBe('attachment; filename="archive.bin"');
     expect(archive.headers.has('content-length')).toBe(false);
     expect(site.interruptedArchiveBytes).toBeUndefined();
+    const interrupted = site.waitForArchiveInterruption();
     await archive.body!.cancel();
-    await until('the server to see the archive disconnect', () => site.interruptedArchiveBytes !== undefined);
+    const bytes = await interrupted;
     expect(site.interruptedArchiveBytes).toBeGreaterThan(0);
+    expect(bytes).toBe(site.interruptedArchiveBytes);
+    await expect(site.waitForArchiveInterruption()).resolves.toBe(bytes);
   } finally {
     await site.close();
   }
+});
+
+it('distinguishes a missing archive request from a transfer still open at the deadline', async () => {
+  const site = await startBrowserSite();
+  try {
+    await expect(site.waitForArchiveInterruption({ timeoutMs: 0 })).rejects.toThrow('request /archive.bin');
+    const archive = await fetch(`${site.origin}/archive.bin`);
+    await expect(site.waitForArchiveInterruption({ timeoutMs: 0 })).rejects.toThrow(/disconnect from \/archive\.bin \(wrote [1-9]\d* bytes\)/);
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await archive.body!.cancel();
+    await expect(site.waitForArchiveInterruption()).resolves.toBeGreaterThan(0);
+  } finally {
+    await site.close();
+  }
+});
+
+it('does not count closing the site as the browser interrupting the archive', async () => {
+  const site = await startBrowserSite();
+  const pending = expect(site.waitForArchiveInterruption()).rejects.toThrow('Browser site closed');
+  try {
+    await fetch(`${site.origin}/archive.bin`);
+  } finally {
+    await Promise.all([pending, site.close()]);
+  }
+  expect(site.interruptedArchiveBytes).toBeUndefined();
 });
 
 it('records saves and uploaded file names only after the browser site receives their POSTs', async () => {
