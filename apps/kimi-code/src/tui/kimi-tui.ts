@@ -490,6 +490,7 @@ export class KimiTUI {
   private isShuttingDown = false;
   private backgroundRefreshPromise: Promise<void> | undefined;
   private startupCommands: Promise<unknown> | undefined;
+  private earlyKeysReplayed = false;
   private startupInputHistory: Promise<void> | undefined;
   private readonly migrationPlan: MigrationPlan | null;
   private readonly migrateOnly: boolean;
@@ -971,7 +972,11 @@ export class KimiTUI {
         throw error;
       }
       startupSpinner.dismiss();
-      if (earlyInputShown && !this.isShuttingDown) this.startEventLoop();
+      if (earlyInputShown && !this.isShuttingDown) {
+        if (!early.mayNeedCommandsOrHistory) this.replayEarlyKeysNow();
+        this.startEventLoop();
+        this.state.ui.renderNow();
+      }
       startupTrace('initMainTui:end');
       if (process.env['KIMI_TUI_INPUT_LATENCY']) this.inputLatencyProbe = installInputLatencyProbe(this.state.ui);
       startupTrace('eventLoop:started');
@@ -1098,21 +1103,27 @@ export class KimiTUI {
     early.letPromptAnswer();
   }
 
-  private async replayEarlyKeys(): Promise<void> {
+  private replayEarlyKeysNow(): void {
     const early = getEarlyInput();
-    if (early === undefined) return;
-    if (early.mayNeedCommandsOrHistory) {
-      const loaded = Promise.all([this.startupCommands, this.startupInputHistory]).then(() => {});
-      await raceWithTimeout(loaded, EARLY_COMMANDS_TIMEOUT_MS);
-    }
-    if (this.isShuttingDown) return;
+    if (early === undefined || this.earlyKeysReplayed || this.isShuttingDown) return;
+    this.earlyKeysReplayed = true;
     const { editor } = this.state;
     early.replay(editor, {
       canSubmit: () =>
         editorSlotComponent(this.state) === editor && this.state.ui.getFocusedComponent() === editor,
       disablePasteBurst: this.state.appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
     });
-    this.state.ui.requestRender();
+    this.state.ui.renderNow();
+  }
+
+  private async replayEarlyKeys(): Promise<void> {
+    const early = getEarlyInput();
+    if (early === undefined || this.earlyKeysReplayed) return;
+    if (early.mayNeedCommandsOrHistory) {
+      const loaded = Promise.all([this.startupCommands, this.startupInputHistory]).then(() => {});
+      await raceWithTimeout(loaded, EARLY_COMMANDS_TIMEOUT_MS);
+    }
+    this.replayEarlyKeysNow();
   }
 
   private startupProgressLabel(): string {

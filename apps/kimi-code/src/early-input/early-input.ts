@@ -1,20 +1,6 @@
-import {
-  Editor,
-  isKeyRelease,
-  Key,
-  matchesKey,
-  TuiAltScreen,
-  VStack,
-  type Component,
-  type TUI,
-} from '@moonshot-ai/pi-tui';
+import { isKeyRelease, Key, matchesKey } from '@moonshot-ai/pi-tui';
 
-import {
-  injectPromptSymbol,
-  PROMPT_PADDING_X,
-  wrapWithSideBorders,
-} from '#/tui/components/editor/prompt-frame';
-import { CTRL_C_HINT, CTRL_D_HINT, EXIT_CONFIRM_WINDOW_MS } from '#/tui/constant/exit-confirm';
+import { EXIT_CONFIRM_WINDOW_MS } from '#/tui/constant/exit-confirm';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { OSC11_QUERY } from '#/tui/constant/terminal';
 import { t } from '#/tui/i18n';
@@ -24,10 +10,8 @@ import { currentTheme } from '#/tui/theme/theme';
 import { disableFlowControl, type RestoreFlowControl } from '#/utils/flow-control';
 
 import { EarlyTerminal } from './early-terminal';
-import { editsText, KeyLog } from './key-log';
+import { KeyLog } from './key-log';
 import { QuietGate } from './quiet-gate';
-
-export const EARLY_FOOTER_ROWS = 2;
 
 const ESCAPE_SEQUENCE = /\u001B(?:\][^\u0007\u001B]*(?:\u0007|\u001B\\)|\[[0-9;:?<>=]*[ -/]*[@-~]|[@-Z\\^_=>78])/gu;
 
@@ -57,43 +41,17 @@ export interface ReplayTarget {
   setDisablePasteBurst(disabled: boolean): void;
 }
 
-class EarlyEditor extends Editor {
-  constructor(tui: TUI) {
-    const paint = (text: string): string => text;
-    super(
-      tui,
-      {
-        borderColor: paint,
-        selectList: { selectedPrefix: paint, selectedText: paint, description: paint, scrollInfo: paint, noMatch: paint },
-      },
-      { paddingX: PROMPT_PADDING_X },
-    );
-  }
-
-  override render(width: number): string[] {
-    const lead = ' '.repeat(CHROME_GUTTER);
-    const lines = super.render(Math.max(1, width - CHROME_GUTTER * 2));
-    const first = lines[1];
-    if (first !== undefined) lines[1] = injectPromptSymbol(first) ?? first;
-    return wrapWithSideBorders(lines, (text) => currentTheme.fg('border', text)).map((line) => `${lead}${line}`);
-  }
-}
-
 export class EarlyInput {
   readonly terminal = new EarlyTerminal();
   readonly background: Promise<ResolvedTheme | null>;
   readonly backgroundAskedAt = performance.now();
 
-  private readonly ui: TuiAltScreen;
-  private readonly editor: EarlyEditor;
   private readonly log: KeyLog;
   private readonly restoreFlowControl: RestoreFlowControl | undefined;
   private readonly cleanups: (() => void)[] = [];
   private state: 'shown' | 'taken' | 'withdrawn' = 'shown';
   private holding = true;
   private pressed = false;
-  private drawn = true;
-  private echoing = true;
   private gate: QuietGate | undefined;
   private flowControlClaimed = false;
   private pendingExit: ExitKind | undefined;
@@ -103,25 +61,10 @@ export class EarlyInput {
   constructor(options: EarlyInputOptions) {
     this.log = new KeyLog(options.disablePasteBurst);
     this.restoreFlowControl = disableFlowControl();
-    this.ui = new TuiAltScreen(this.terminal);
-    this.editor = new EarlyEditor(this.ui);
     this.terminal.onKey = (data) => this.receiveKey(data);
-    const root = new VStack();
-    const filler: Component = { render: () => [], invalidate: () => {} };
-    const footer: Component = {
-      render: () => Array.from({ length: EARLY_FOOTER_ROWS }, (_, row) => (row === 0 ? this.hint() : '')),
-      invalidate: () => {},
-    };
-    root.addChild(filler, { basis: 0, grow: 1, shrink: 1, minSize: 0 });
-    root.addChild(this.editor, { shrink: 1, minSize: 3 });
-    root.addChild(footer, { shrink: 0, minSize: EARLY_FOOTER_ROWS });
-    this.ui.setLayoutRoot(root);
-    this.ui.setFocus(this.editor);
-    this.ui.setSuspendSignalHandler(() => {});
     this.watchProcess();
-    this.ui.start();
+    this.terminal.start(() => {}, () => {});
     this.background = options.detectTheme ? this.queryBackground() : Promise.resolve(null);
-    this.ui.renderNow();
   }
 
   get isShown(): boolean {
@@ -148,9 +91,6 @@ export class EarlyInput {
     this.terminal.acceptsMouse = false;
     this.unwatchProcess();
     onKeyboardProtocol(this.terminal.kittyProtocolActive);
-    this.terminal.handOver(() => {
-      this.ui.stop();
-    });
   }
 
   withdraw(): void {
@@ -159,16 +99,13 @@ export class EarlyInput {
     this.unwatchProcess();
     this.clearPendingExit();
     this.log.keepTextOnly();
-    this.ui.stop();
+    this.terminal.stop();
   }
 
   async drawWaitingKeys(): Promise<void> {
     await new Promise((resolve) => {
       setImmediate(resolve);
     });
-    if (this.state !== 'shown' || this.drawn) return;
-    this.drawn = true;
-    this.ui.renderNow();
   }
 
   async takeWaitingKeys(): Promise<boolean> {
@@ -251,37 +188,25 @@ export class EarlyInput {
       if (exitKind === 'ctrl-c') this.log.clear();
       if (this.log.isEmpty) return false;
     }
-    this.drawn = false;
     this.gate?.touch();
     if (this.state === 'shown' && exitKind !== undefined && this.handleExitKey(exitKind)) return true;
     this.clearPendingExit();
-    const key = this.log.add(data);
-    if (this.state !== 'shown' || !this.echoing) return true;
-    if (editsText(key)) {
-      this.terminal.deliver(key);
-    } else {
-      this.echoing = false;
-      this.ui.requestRender();
-    }
+    this.log.add(data);
     return true;
   }
 
   private handleExitKey(kind: ExitKind): boolean {
-    if (kind === 'ctrl-d' && (!this.echoing || this.editor.getText().length > 0)) return false;
+    if (kind === 'ctrl-d' && !this.log.isEmpty) return false;
     if (this.pendingExit === kind) {
       this.exit();
       return true;
     }
     this.clearPendingExit();
     this.log.clear();
-    this.editor.setText('');
-    this.echoing = true;
     this.pendingExit = kind;
     this.pendingExitTimer = setTimeout(() => {
       this.clearPendingExit();
-      if (this.state === 'shown') this.ui.requestRender();
     }, EXIT_CONFIRM_WINDOW_MS);
-    this.ui.requestRender();
     return true;
   }
 
@@ -301,28 +226,13 @@ export class EarlyInput {
     this.pendingExit = undefined;
   }
 
-  private hint(): string {
-    const text =
-      this.pendingExit === undefined
-        ? this.echoing
-          ? ''
-          : t({ en: 'Preparing Kimi Code…', zh: '正在启动 Kimi Code…' })
-        : this.pendingExit === 'ctrl-c'
-          ? t(CTRL_C_HINT)
-          : t(CTRL_D_HINT);
-    return text === '' ? '' : `${' '.repeat(CHROME_GUTTER)}${currentTheme.fg('textMuted', text)}`;
-  }
-
   private queryBackground(): Promise<ResolvedTheme | null> {
     return new Promise((resolve) => {
       this.terminal.onReport = (data) => {
         const theme = parseOsc11BackgroundTheme(data);
         if (theme === null) return;
         this.terminal.onReport = undefined;
-        if (this.state === 'shown') {
-          currentTheme.setPalette(getBuiltInPalette(theme));
-          this.ui.requestRender(true);
-        }
+        if (this.state === 'shown') currentTheme.setPalette(getBuiltInPalette(theme));
         resolve(theme);
       };
       this.terminal.write(OSC11_QUERY);

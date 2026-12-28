@@ -10,7 +10,9 @@ import { spawn } from 'node-pty';
 const TIMEOUT_MS = 60_000;
 const PAUSE_MS = 1500;
 const KEYS = ['y', '\r', ' ', '\u001B[A', '\t', '\u001B[B', '1', '\n', 'n', '2', '\u001B[C'];
-const SCREEN_RESTORED = ['\u001B[?1049l', '\u001B[?2004l', '\u001B[?25h'];
+const EARLY_TERMINAL_STARTED = '\u001B[?2004h';
+const ALT_SCREEN_ENTERED = '\u001B[?1049h';
+const BRACKETED_PASTE_OFF = '\u001B[?2004l';
 
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
@@ -61,6 +63,15 @@ function open(executable, home, env) {
       }
       check(false, `never showed "${text}"`, app);
     },
+    async waitsForOutput(text) {
+      const until = Date.now() + TIMEOUT_MS;
+      while (Date.now() < until) {
+        if (output.includes(text)) return;
+        check(exit === undefined, `exited before output contained ${JSON.stringify(text)}`, app);
+        await pause(2);
+      }
+      check(false, `output never contained ${JSON.stringify(text)}`, app);
+    },
     async ends() {
       const status = await Promise.race([closed, pause(TIMEOUT_MS)]);
       check(status !== undefined, 'did not exit', app);
@@ -104,7 +115,6 @@ async function startService(policy) {
 }
 
 async function promptIgnoresEarlyKeys(app, text) {
-  await app.shows('│ > ');
   const stop = pressKeys(app);
   try {
     await app.shows(text);
@@ -117,6 +127,7 @@ async function promptIgnoresEarlyKeys(app, text) {
   check(app.exit() === undefined && app.view().includes(text), `keys pressed early answered "${text}"`, app);
   await pause(PAUSE_MS);
 }
+
 
 export async function runEarlyInputSmoke(executable) {
   const model = await startFakeModel({ checkRequests: false, checkMessages: false, checkPromptCache: false, checkCalls: false });
@@ -144,13 +155,47 @@ export async function runEarlyInputSmoke(executable) {
     async 'the window can change size while loading'(home) {
       const app = open(executable, home, { KIMI_CODE_BASE_URL: service.url });
       try {
-        await app.shows('│ > ');
+        await app.waitsForOutput(EARLY_TERMINAL_STARTED);
         app.child.write('kept');
         app.child.resize(70, 20);
         app.screen.resize(70, 20);
         await app.shows(ready);
         await app.shows('> kept');
+        await app.shows('Welcome to Kimi Code!');
         check(app.screen.getViewport().some((line) => /^ ╰─{66}╯/u.test(line)), 'the box does not fit the new size', app);
+        check(app.output().indexOf('kept') > app.output().indexOf(ALT_SCREEN_ENTERED), 'typed text was echoed before the formal interface', app);
+      } finally {
+        await app.kill();
+      }
+    },
+    async 'the first frame is the full interface with text typed while loading'(home, env = {}) {
+      const app = open(executable, home, { KIMI_CODE_BASE_URL: service.url, ...env });
+      try {
+        await app.waitsForOutput(EARLY_TERMINAL_STARTED);
+        app.child.write('你好');
+        app.child.write('\u007F');
+        app.child.write('early');
+        await app.shows('Welcome to Kimi Code!');
+        await app.shows(ready);
+        await app.screen.flush();
+        const view = app.view();
+        check(view.includes('你early'), `replayed text missing from the input box\n${view}`, app);
+        check(!view.includes('你好early'), 'backspace did not apply during loading', app);
+        check(app.output().indexOf('你early') > app.output().indexOf(ALT_SCREEN_ENTERED), 'text echoed before the first full frame', app);
+      } finally {
+        await app.kill();
+      }
+    },
+    async 'Ctrl-C clears text typed while loading'(home) {
+      const app = open(executable, home, { KIMI_CODE_BASE_URL: service.url });
+      try {
+        await app.waitsForOutput(EARLY_TERMINAL_STARTED);
+        app.child.write('discardme');
+        app.child.write('\u0003');
+        app.child.write('keepme');
+        await app.shows('Welcome to Kimi Code!');
+        await app.shows('keepme');
+        check(!app.view().includes('discardme'), 'Ctrl-C did not clear earlier keys', app);
       } finally {
         await app.kill();
       }
@@ -188,12 +233,15 @@ export async function runEarlyInputSmoke(executable) {
     async 'pressing Ctrl-C twice leaves while loading'(home) {
       const app = open(executable, home, { KIMI_CODE_BASE_URL: service.url });
       try {
-        await app.shows('│ > ');
+        await app.waitsForOutput(EARLY_TERMINAL_STARTED);
         app.child.write('\u0003');
-        await app.shows('Press Ctrl+C again to exit');
+        await pause(30);
+        check(app.exit() === undefined, 'exited after a single Ctrl-C', app);
+        check(!app.view().includes('Press Ctrl+C again'), 'draw a hint while still loading', app);
         app.child.write('\u0003');
         check((await app.ends()).exitCode === 0, 'Ctrl-C did not exit normally', app);
-        for (const sequence of SCREEN_RESTORED) check(app.output().includes(sequence), `${JSON.stringify(sequence)} was not sent`, app);
+        check(app.output().includes(BRACKETED_PASTE_OFF), `${JSON.stringify(BRACKETED_PASTE_OFF)} was not sent`, app);
+        check(!app.output().includes(ALT_SCREEN_ENTERED), 'entered the alternate screen while loading', app);
       } finally {
         await app.kill();
       }
@@ -205,7 +253,7 @@ export async function runEarlyInputSmoke(executable) {
         await Promise.race([app.shows('config.toml'), app.ends()]);
         await app.screen.flush();
         check(app.output().includes('config.toml'), 'the error was not shown', app);
-        if (app.exit() !== undefined) for (const sequence of SCREEN_RESTORED) check(app.output().includes(sequence), `${JSON.stringify(sequence)} was not sent`, app);
+        if (app.exit() !== undefined) check(app.output().includes(BRACKETED_PASTE_OFF), 'bracketed paste was not disabled', app);
       } finally {
         await app.kill();
       }
@@ -215,17 +263,20 @@ export async function runEarlyInputSmoke(executable) {
     cases['SIGTERM while loading gives the terminal back'] = async (home) => {
       const app = open(executable, home, { KIMI_CODE_BASE_URL: service.url });
       try {
-        await app.shows('│ > ');
+        await app.waitsForOutput(EARLY_TERMINAL_STARTED);
         app.child.kill('SIGTERM');
         check((await app.ends()).exitCode === 143, 'SIGTERM did not end the program', app);
-        for (const sequence of SCREEN_RESTORED) check(app.output().includes(sequence), `${JSON.stringify(sequence)} was not sent`, app);
+        check(app.output().includes(BRACKETED_PASTE_OFF), `${JSON.stringify(BRACKETED_PASTE_OFF)} was not sent`, app);
+        check(!app.output().includes(ALT_SCREEN_ENTERED), 'entered the alternate screen while loading', app);
       } finally {
         await app.kill();
       }
     };
   }
   const typed = 'typed text reaches the model, in order';
+  const firstFrame = 'the first frame is the full interface with text typed while loading';
   cases[`${typed}, with the new fullscreen renderer`] = (home) => cases[typed](home, { KIMI_CODE_EXPERIMENTAL_TUI_DOM: '1' });
+  cases[`${firstFrame}, with the new fullscreen renderer`] = (home) => cases[firstFrame](home, { KIMI_CODE_EXPERIMENTAL_TUI_DOM: '1' });
   const failures = [];
   try {
     for (const [name, run] of Object.entries(cases)) {

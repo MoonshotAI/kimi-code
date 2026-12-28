@@ -4780,6 +4780,34 @@ describe('KimiTUI startup', () => {
       await started;
     });
 
+    it('draws no bare input box and puts pre-typed text in the first formal frame', async () => {
+      const { stdio, driver } = earlyStartup({});
+      stdio.type('hello first frame');
+      const started = driver.start();
+      const outAtStart = stdio.output();
+      expect(outAtStart).not.toContain('hello first frame');
+      expect(outAtStart).not.toContain('\u001B[?1049h');
+      expect(outAtStart).not.toMatch(/[╭╰]/u);
+
+      const bursts: string[] = [];
+      const renderNow = driver.state.ui.renderNow.bind(driver.state.ui);
+      vi.spyOn(driver.state.ui, 'renderNow').mockImplementation((force?: boolean) => {
+        const mark = stdio.output().length;
+        renderNow(force);
+        bursts.push(stripVTControlCharacters(stdio.output().slice(mark)));
+      });
+      await started;
+      const painted = bursts.filter((burst) => burst.trim().length > 0);
+      expect(painted.length).toBeGreaterThan(0);
+      expect(painted[0]).toContain('hello first frame');
+      expect(painted[0]).toContain('Welcome to Kimi Code');
+      expect(driver.state.editor.getText()).toBe('hello first frame');
+      const out = stdio.output();
+      const altIndex = out.indexOf('\u001B[?1049h');
+      expect(altIndex).toBeGreaterThan(-1);
+      expect(out.slice(0, altIndex)).not.toContain('hello first frame');
+    });
+
     it('are sent or typed as pressed when nothing asks a question', async () => {
       const { stdio, driver } = earlyStartup({});
       const send = vi.spyOn(driver, 'sendNormalUserInput').mockResolvedValue();
