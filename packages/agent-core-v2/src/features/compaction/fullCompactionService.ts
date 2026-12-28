@@ -29,8 +29,7 @@ import { retryBackoffDelay } from '#/_base/utils/retry';
 import { IAgentLoopService, type LoopSuspensionBarrier } from '#/agent/loop/loop';
 import { newMessageId } from '#/agent/contextMemory/messageId';
 import type { StepStoppingEvent, StepStoppingVerdict } from '@moonshot-ai/core/loop/index';
-import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
-import { IAgentPromptService, onTurnStarted } from '#/agent/prompt/promptService';
+import { onLoopEvent, onLoopTurnStarted } from '#/agent/loop/agentLoopEvent';
 import { isAbortError } from '#/_base/utils/abort';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 import { agentContextOfScope, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -211,7 +210,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IEventBus private readonly eventBus: IEventBus,
     @IAgentLoopService private readonly loopService: IAgentLoopService,
-    @IAgentPromptService private readonly prompts: IAgentPromptService,
     @IAgentStateService private readonly states: IAgentStateService,
     @IWireService private readonly wire: IWireService,
     @ISessionRunGate private readonly runGate: ISessionRunGate,
@@ -236,9 +234,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         this.normalizeAfterReplay();
       }),
     );
-    this._register(onTurnStarted(this.eventBus, this.prompts, (view) => this.resetForTurnOnce(view.turnId)));
-    this._register(onLoopEvent(this.eventBus, 'turn.ended', (event) => {
-      const view = this.prompts.turnView(event.turnId);
+    this._register(onLoopTurnStarted(this.eventBus, (turn) => this.resetForTurnOnce(turn.id)));
+    this._register(onLoopEvent(this.eventBus, 'turn.ended', (_event, envelope) => {
+      const view = envelope.turn;
       if (view === undefined || view.startBlocked || !view.gatePassed) return;
       this.activeTurnId = undefined;
       this.resetTurnId = undefined;

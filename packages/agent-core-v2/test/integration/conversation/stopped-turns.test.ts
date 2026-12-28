@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { abortError } from '#/_base/utils/abort';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentLoopService, IEventBus, IEventDispatcher, interactions, ISessionRequestAttributionService, ITelemetryService, subscribeLegacyTurnEvents, type ProjectedTurnEvent, IAgentPromptService } from '#/index';
+import { IAgentLoopService, IEventBus, IEventDispatcher, interactions, ISessionRequestAttributionService, ITelemetryService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { AgentErrorEvent } from '#/features/mcp/agent/mcpEvents';
 
@@ -39,7 +39,6 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
   shown = [];
   subscribeLegacyTurnEvents(session.get(IEventBus), {
     agentId: 'main',
-    turnView: (turnId) => session.get(IAgentPromptService).turnView(turnId),
     isTurnEnding: () => loop().snapshot().turn?.ending === true,
     snapshot: () => loop().snapshot(),
     turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),

@@ -144,17 +144,6 @@ export class PromptSubmitted extends AgentEvent2<PromptSubmittedPayload> {
 }
 export interface PromptSubmitted extends PromptSubmittedPayload {}
 
-export interface PromptStartedPayload {
-  readonly agentId: string;
-  readonly promptId: string;
-}
-
-export class PromptStarted extends AgentEvent2<PromptStartedPayload> {
-  static override readonly type = 'prompt.started';
-  static override readonly observable = true;
-}
-export interface PromptStarted extends PromptStartedPayload {}
-
 registerEvent2Class(PromptCompleted);
 registerEvent2Class(PromptAborted);
 registerEvent2Class(PromptSteered);

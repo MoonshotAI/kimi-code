@@ -16,7 +16,6 @@ import {
   PromptSteered,
   type PromptOrigin,
   subscribeLegacyTurnEvents,
-  IAgentPromptService,
 } from '#/index';
 
 import {
@@ -51,7 +50,7 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
   session = await openTestAgent(permissionModeServices('yolo'), ...inputs, { model: model() });
   await session.restorePersisted();
   ended = [];
-  subscribeLegacyTurnEvents(session.get(IEventBus), { agentId: 'main', turnView: (turnId) => session.get(IAgentPromptService).turnView(turnId), onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event.reason); } });
+  subscribeLegacyTurnEvents(session.get(IEventBus), { agentId: 'main', onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event.reason); } });
 }
 
 async function reopen(): Promise<void> {
@@ -157,17 +156,13 @@ it('messages sent while the model is working are answered one by one, in the ord
   expect(loop().cancel({ promptId: 'dropped' })).toBe(true);
   expect(waiting()).toEqual(['second', 'third', 'fourth']);
   expect(told('aborted')).toMatchObject([{ promptId: 'dropped' }]);
-  expect(told('started')).toMatchObject([{ promptId: 'first' }]);
 
   command.finish();
   await loop().settled();
   expect(asked()).toEqual([['first'], [], ['second'], ['<skill>review</skill>third'], ['fourth']]);
-  expect(told('started').map(({ promptId }) => promptId)).toEqual(['first', 'second', 'third', 'fourth']);
   expect(told('completed').map(({ promptId, reason }) => [promptId, reason])).toEqual([
     ['first', 'completed'], ['second', 'completed'], ['third', 'completed'], ['fourth', 'completed'],
   ]);
-  const progress = session.allEvents.flatMap(({ type, event, args }) => (type !== '[wire]' && ['prompt.started', 'prompt.completed'].includes(event) ? [(args as Told).promptId] : []));
-  expect(progress).toEqual(['first', 'first', 'second', 'second', 'third', 'third', 'fourth', 'fourth']);
   expect(ended).toEqual(['completed', 'completed', 'completed', 'completed']);
   expect(loop().snapshot().activePromptId).toBeUndefined();
 });
@@ -192,13 +187,11 @@ it('messages sent into the running turn reach the model next, ahead of the waiti
     { activePromptId: 'active', promptIds: ['two'], messageId: 'two', content: [text('same words')] },
     { activePromptId: 'active', promptIds: [direct.prompt_id], messageId: direct.prompt_id, content: [text('directly')] },
   ]);
-  expect(told('started')).toMatchObject([{ promptId: 'active' }]);
 
   command.finish();
   await loop().settled();
   expect(asked()).toEqual([['active'], ['same words', '<skill>review</skill>same words', 'directly'], ['last']]);
   const order = ['active', 'one', 'two', direct.prompt_id, 'last'];
-  expect(told('started').map(({ promptId }) => promptId)).toEqual(order);
   expect(told('completed').map(({ promptId }) => promptId)).toEqual(order);
   expect(order.map((promptId) => loop().promptSnapshot(promptId)?.state)).toEqual(order.map(() => 'completed'));
   const prompts = (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.prompt');
@@ -251,7 +244,6 @@ it('a message sent into the running turn cuts the answer short, but not a tool c
   const interrupted: unknown[] = [];
   subscribeLegacyTurnEvents(session.get(IEventBus), {
     agentId: 'main',
-    turnView: (turnId) => session.get(IAgentPromptService).turnView(turnId),
     onEvent: (event) => {
       if (event.type === 'assistant.delta') answering.resolve();
       if (event.type === 'tool.call.delta') calling.resolve();
@@ -414,7 +406,6 @@ it('a message the prompt hook refuses ends once and leaves nothing behind', asyn
   expect(loop().cancel({ turnId: loop().snapshot().activeTurnId! - 1 })).toBe(false);
   model().hold('answer').release();
   await loop().settled();
-  expect(told('started').map(({ promptId }) => promptId)).toEqual(['kept']);
   expect(told('completed').map(({ promptId, reason }) => [promptId, reason])).toEqual([['refused', 'blocked'], ['kept', 'completed']]);
   expect(told('aborted')).toEqual([]);
   for (const promptId of ['refused', 'kept']) expect(() => loop().cancel({ promptId })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
@@ -539,8 +530,8 @@ it('each finished background command is reported to the model once, and no messa
   await expect.poll(() => model().requests('main').length, WAIT).toBe(5);
   await loop().settled();
   expect(heardOf()).toEqual(['build failed', 'lint completed']);
-  const [lint] = told('started').filter(({ promptId }) => promptId?.startsWith('task:') && promptId.endsWith(':completed'));
-  for (const kind of ['submitted', 'started', 'completed']) expect(told(kind).filter(({ promptId }) => promptId === lint?.promptId)).toHaveLength(1);
+  const [lint] = told('completed').filter(({ promptId }) => promptId?.startsWith('task:') && promptId.endsWith(':completed'));
+  for (const kind of ['submitted', 'completed']) expect(told(kind).filter(({ promptId }) => promptId === lint?.promptId)).toHaveLength(1);
 
   await session.rpc.undoHistory({ count: 1 });
   model().expectCacheBreak('the last message was taken back', { at: 'history' });
@@ -684,7 +675,6 @@ it('messages sent while the last one is taken back or the conversation is summar
   await expect(loop().steer(['a'])).rejects.toMatchObject({ code: 'prompt.not_found' });
   expect(loop().cancel({ promptId: 'b' })).toBe(true);
   expect(waiting()).toEqual(['a', 'c']);
-  expect(told('started').map(({ promptId }) => promptId)).toEqual(['one', 'two', 'three', 'sent halfway', 'instead of three']);
   model().hold('summary').release();
   await loop().settled();
   expect(model().requests('main').at(-2)!.view.messages.some(({ text }) => text.includes('They counted to two.'))).toBe(true);

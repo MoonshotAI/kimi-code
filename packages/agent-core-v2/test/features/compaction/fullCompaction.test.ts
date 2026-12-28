@@ -36,7 +36,7 @@ import {
 import { DEFAULT_COMPACTION_CONFIG } from '#/features/compaction/strategy';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
-import { IAgentPromptService } from '#/agent/prompt/promptService';
+import { stubTurnFacts } from '../../agent/loop/turnFactsStub';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentStateService } from '#/agent/state/agentState';
 import {
@@ -2193,10 +2193,19 @@ describe('FullCompaction', () => {
     async ({ agent: ctx }) => {
       const states = ctx.get(IAgentStateService);
       const bus = ctx.get(IEventBus);
-      const prompts = ctx.get(IAgentPromptService);
+      const endedTurns = new Map<number, ReturnType<typeof stubTurnFacts>>();
       const emit = (event: LoopEmitted): void => {
-        prompts.observe(event);
-        bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
+        if (event.type === 'turn.started') {
+          endedTurns.set(event.turnId, stubTurnFacts(event));
+        } else if (event.type === 'turn.ended') {
+          const prior = endedTurns.get(event.turnId);
+          if (prior !== undefined) {
+            const startBlocked = event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting';
+            endedTurns.set(event.turnId, { ...prior, startBlocked, gatePassed: !startBlocked && event.outcome.type !== 'aborted' });
+          }
+        }
+        const turn = 'turnId' in event ? endedTurns.get(event.turnId) : undefined;
+        bus.publish(new AgentLoopEvent({ agentId: 'main', event, ...(turn === undefined ? {} : { turn }) }));
       };
       states.set(fullCompactionLastCompactedTokenCountKey, 123);
       states.set(fullCompactionConsecutiveOverflowCompactionsKey, 1);

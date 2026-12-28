@@ -16,7 +16,6 @@ import type { Event2 } from '#/app/event/event2';
 import { IFlagService } from '#/app/flag/flag';
 import { LifecycleScope } from '#/app/scopes';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentPromptService } from '#/agent/prompt/promptService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
 import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
@@ -994,7 +993,7 @@ describe('runAgentTurn engine lifecycle', () => {
       const turnOrigins: string[] = [];
       const subscription = child.accessor.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
         if (envelope.event.type !== 'turn.started') return;
-        const origin = child.accessor.get(IAgentPromptService).turnView(envelope.event.turnId)?.origin;
+        const origin = envelope.turn?.origin;
         turnOrigins.push(origin?.kind ?? 'unknown');
       });
       try {
