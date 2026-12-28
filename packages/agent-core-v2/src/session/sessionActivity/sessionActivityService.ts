@@ -151,7 +151,7 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     subscriptions.add(
       bus.subscribe(AgentLoopEvent, (envelope) => {
         const event = envelope.event;
-        if (event.type === 'prompt.submitted') {
+        if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
           this.syncLoopWork(handle.id);
           return;
         }
@@ -216,7 +216,7 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
           if (!fold.background.has(event.info.taskId)) return fold;
           const background = new Set(fold.background);
           background.delete(event.info.taskId);
-          return { ...fold, background };
+          return { ...fold, ...this.readLoopWork(handle.id, fold.turnActive), background };
         }),
       ),
     );
@@ -263,9 +263,10 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     const state = tryGet(handle, IAgentLoopService)?.loop?.state;
     if (state === undefined) return { turnActive: eventTurnActive, queueBusy: false };
     const unannouncedTurn = state.turn !== undefined && !eventTurnActive;
+    const pendingNotify = !state.held && state.inbox.notify.length > 0;
     return {
       turnActive: eventTurnActive,
-      queueBusy: state.inbox.normal.length > 0 || unannouncedTurn,
+      queueBusy: state.inbox.normal.length > 0 || pendingNotify || unannouncedTurn,
     };
   }
 
@@ -355,7 +356,11 @@ function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
   const loopState = loop?.loop?.state;
   return {
     turnActive: loop?.snapshot().state === 'running',
-    queueBusy: loopState !== undefined && (loopState.inbox.normal.length > 0 || loopState.status === 'running'),
+    queueBusy:
+      loopState !== undefined &&
+      (loopState.inbox.normal.length > 0 ||
+        (!loopState.held && loopState.inbox.notify.length > 0) ||
+        loopState.status === 'running'),
     background: new Set(toolExecutor?.handlers().flatMap((handler) =>
       handler.snapshot().fields.task === undefined ? [] : [handler.taskId]
     ) ?? []),

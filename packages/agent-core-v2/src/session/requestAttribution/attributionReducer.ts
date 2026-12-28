@@ -241,11 +241,14 @@ export function reduceAttribution(
       }
     }
     return;
-  } else if (event.type === 'llm.requested') {
+  } else if (event.type === 'llm.requested' || event.type === 'llm.retry') {
     const turn = state.openTurns.get(agentId);
     if (turn !== undefined && turn.turnId === event.turnId) {
       const step = turn.steps.get(event.step);
-      if (step !== undefined) step.streamRequestId = undefined;
+      if (step !== undefined) {
+        step.streamRequestId = undefined;
+        step.request.requestId = undefined;
+      }
       turn.projectionRequestId = undefined;
       patchAgent(state, agentId, { activeRequestId: undefined });
     }
@@ -271,15 +274,14 @@ export function reduceAttribution(
     const errorRequestId = outcome.type === 'failed' ? apiRequestId(outcome.error) : undefined;
     turn.projectionRequestId = outcome.requestId ?? errorRequestId ?? turn.projectionRequestId;
     const settledRequestId = outcome.type === 'done'
-      ? normalizeRequestId(outcome.requestId)
+      ? normalizeRequestId(outcome.requestId ?? observed?.streamRequestId)
       : outcome.type === 'failed'
         ? normalizeRequestId(outcome.requestId ?? errorRequestId ?? observed?.streamRequestId)
         : undefined;
     if (observed !== undefined) observed.request.requestId = settledRequestId;
-    const outcomeRequestId = normalizeRequestId(outcome.requestId);
     turn.maxStepWithLlmEnded = {
       step: event.step,
-      ...(outcomeRequestId === undefined ? {} : { requestId: outcomeRequestId }),
+      ...(settledRequestId === undefined ? {} : { requestId: settledRequestId }),
     };
     const meta = agentMeta(state, agentId);
     patchAgent(state, agentId, {
@@ -400,7 +402,8 @@ export function summarizeTurn(
   const suppressTerminal = aborted || promptOnly || startBlocked;
   const requestId = suppressTerminal ? undefined : turn.maxStepWithLlmEnded?.requestId;
   const modelSteps = expandModelSteps(turn);
-  const replyModel = modelSteps !== undefined &&
+  const replyModel = !suppressTerminal &&
+    modelSteps !== undefined &&
     turn.replyCandidate !== undefined &&
     turn.replyCandidate.requestId === requestId
     ? turn.replyCandidate.model

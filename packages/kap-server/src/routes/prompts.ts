@@ -643,10 +643,10 @@ function steeredPromptIds(event: { readonly type: string }): readonly unknown[] 
 }
 
 function turnCarriesPrompt(
-  event: Extract<LoopEmitted, { type: 'turn.started' | 'turn.resumed' | 'turn.ended' }>,
+  event: Extract<LoopEmitted, { type: 'turn.started' | 'turn.resumed' }>,
   promptId: string,
 ): boolean {
-  return event.type !== 'turn.ended' && event.promptIds.includes(promptId);
+  return event.promptIds.includes(promptId);
 }
 
 function legacyEndStatus(outcome: Extract<LoopEmitted, { type: 'turn.ended' }>['outcome']): PromptStatus {
@@ -687,7 +687,7 @@ export function waitForLegacyPromptStatus(
         return;
       }
       if (event.type === 'turn.ended') {
-        if (event.turnId === boundTurnId || turnCarriesPrompt(event, promptId)) finish(legacyEndStatus(event.outcome));
+        if (event.turnId === boundTurnId) finish(legacyEndStatus(event.outcome));
         return;
       }
       if (event.type === 'prompt.canceled' && event.canceled && event.promptId === promptId) finish('queued');
@@ -698,12 +698,18 @@ export function waitForLegacyPromptStatus(
         onCoreEvent(event.event);
         return;
       }
+      if (event.type === 'prompt.completed' && promptEventId(event) === promptId) {
+        const reason = (event as { readonly reason?: unknown }).reason;
+        finish(reason === 'blocked' ? 'blocked' : reason === 'failed' ? 'failed' : 'running');
+        return;
+      }
       if (event.type === 'prompt.aborted' && promptEventId(event) === promptId) {
         finish('queued');
         return;
       }
       if (event.type === 'prompt.steered' && steeredPromptIds(event).includes(promptId)) finish('running');
     });
+    boundTurnId = loop.promptSnapshot(promptId)?.turnId;
     const status = snapshotPromptStatus(loop, promptId);
     if (status !== undefined) finish(status);
   });
@@ -989,14 +995,11 @@ export function watchPromptSettlements(events: IEventBus): {
   const settledIds = new Set<string>();
   const turnOf = new Map<string, number>();
   const endedTurnIds = new Set<number>();
-  const parentOf = new Map<string, string>();
   let armed: { id: string; discard: () => void | Promise<void> } | undefined;
   const isSettled = (promptId: string): boolean => {
     if (settledIds.has(promptId)) return true;
     const turnId = turnOf.get(promptId);
-    if (turnId !== undefined && endedTurnIds.has(turnId)) return true;
-    const parentId = parentOf.get(promptId);
-    return parentId !== undefined && parentId !== promptId && isSettled(parentId);
+    return turnId !== undefined && endedTurnIds.has(turnId);
   };
   const release = (): void => {
     if (armed === undefined || !isSettled(armed.id)) return;
@@ -1031,15 +1034,7 @@ export function watchPromptSettlements(events: IEventBus): {
       onCoreEvent(event.event);
       return;
     }
-    if (event.type === 'prompt.steered') {
-      const activePromptId = (event as { readonly activePromptId?: unknown }).activePromptId;
-      if (typeof activePromptId !== 'string') return;
-      for (const childId of steeredPromptIds(event)) {
-        if (typeof childId === 'string') parentOf.set(childId, activePromptId);
-      }
-      return;
-    }
-    if (event.type !== 'prompt.aborted') return;
+    if (event.type !== 'prompt.completed' && event.type !== 'prompt.aborted') return;
     const id = promptEventId(event);
     if (id === undefined) return;
     settledIds.add(id);

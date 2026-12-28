@@ -38,13 +38,13 @@ export interface TurnUndoCutResult extends TurnUndoProjection {
 
 export function projectTurnUndo(
   records: readonly WireLine[],
-  pairedLegacyUndoLines: ReadonlySet<number> = new Set(),
+  _pairedLegacyUndoLines: ReadonlySet<number> = new Set(),
 ): TurnUndoProjection {
   let anchors: TurnUndoAnchor[] = [];
   let stoppedAtCompaction = false;
   const clock = new WireTurnClock();
   for (let index = 0; index < records.length; index++) {
-    const { record, line } = records[index]!;
+    const { record } = records[index]!;
     if (record.type === 'context.clear') {
       anchors = [];
       stoppedAtCompaction = false;
@@ -55,13 +55,7 @@ export function projectTurnUndo(
       stoppedAtCompaction = true;
       continue;
     }
-    if (record.type === 'context.undo') {
-      if (pairedLegacyUndoLines.has(line)) continue;
-      const count = record['count'];
-      if (typeof count !== 'number' || !isValidUndoCount(count) || count > anchors.length) continue;
-      anchors = anchors.slice(0, anchors.length - count);
-      continue;
-    }
+    if (record.type === 'context.undo') continue;
     if (record.type === 'turn.cancel') {
       const turnId = record['turnId'];
       if (record['target'] !== undefined && typeof turnId === 'number') clock.cancelQueued(turnId);

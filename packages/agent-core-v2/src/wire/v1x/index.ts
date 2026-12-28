@@ -7,6 +7,7 @@ export {
   type CanonicalReplayFrame,
   type CompactionLifecycleFrame,
   type Decode1xFileOptions,
+  type Decode1xOptions,
   type Decoded1x,
   type DecodedLoopState1x,
   decodeLoopState1x,

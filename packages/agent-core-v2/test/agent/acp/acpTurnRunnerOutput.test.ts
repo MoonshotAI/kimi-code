@@ -131,8 +131,9 @@ describe('AcpTurnRunnerService external tool streaming', () => {
 
     const deltas = emitted.filter((event) => event.type === 'tool.delta');
     const streamedText = deltas.map((event) => event.output?.text ?? '').join('');
-    expect(streamedText).toBe('Progress 10% -> 40% done');
+    expect(streamedText).toBe('Progress 10% -> 40%');
     expect(deltas.some((event) => (event.fields as { output?: string } | undefined)?.output === 'Rewritten 80%')).toBe(true);
+    expect(deltas.some((event) => (event.fields as { output?: string } | undefined)?.output === 'Rewritten 80% done')).toBe(true);
 
     const toolMessage = emitted.find((event) => event.type === 'message.appended' && event.source === 'tool');
     expect(JSON.stringify(toolMessage)).toContain('Rewritten 80% done');

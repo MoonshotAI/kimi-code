@@ -354,9 +354,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
       this.attribution.observe(this.scopeContext.agentId, event, { parentAgentId: this.requestMetadata.parentAgentId() });
-      this.attribution.observe(this.scopeContext.agentId, event, { parentAgentId: this.requestMetadata.parentAgentId() });
       this.prompts.observe(event);
-      if (event.type === 'turn.ended') this.turns.beginTurnEnded(event.turnId);
+      if (event.type === 'turn.ended') this.turnRuntime.beginTurnEnded(event.turnId);
       this.publishLoopEvent(event);
       this.notifications.project(event);
       this.projectRuntimeEvent(event);
@@ -401,16 +400,18 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   get hasPersistedState(): boolean {
-    const restored = this.restoreWire();
-    return restored.profileBound || restored.input.messages.length > 0 || restored.input.nextTurnId > 0;
+    const decoded = decode1xRecords(this.wire.readLoopChain().map(({ record }) => record));
+    const state = decodeLoopState1x(decoded);
+    return state.profileBound || state.input.messages.length > 0 || state.input.nextTurnId > 0;
   }
 
   private restoreWire(): DecodedLoopState1x & { readonly decoded: Decoded1x } {
     const decoded = decode1xRecords(this.wire.readLoopChain().map(({ record }) => record));
     const state = decodeLoopState1x(decoded);
+    const attributionDecoded = decode1xRecords(this.wire.readJournalChain(), { pruneHistory: false });
     this.attribution.restoreAgent(
       this.scopeContext.agentId,
-      decoded.frames.map((frame) => frame.event),
+      attributionDecoded.frames.map((frame) => frame.event),
       this.requestMetadata.parentAgentId(),
     );
     this.journal.syncRestoredTools(state.input.profile?.tools);

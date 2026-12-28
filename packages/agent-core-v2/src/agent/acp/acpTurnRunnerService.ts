@@ -645,16 +645,28 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
     return managed;
   }
 
-  private readonly externalToolStreams = new Map<string, { readonly ctx: ToolExecuteContext; text: string }>();
+  private readonly externalToolStreams = new Map<
+    string,
+    { readonly ctx: ToolExecuteContext; written: string; lastSnapshot: string; diverged: boolean }
+  >();
 
   private pushRunningToolOutput(state: ExternalToolState): void {
     const stream = this.externalToolStreams.get(state.loopToolCallId);
     if (stream === undefined) return;
-    if (state.outputText.startsWith(stream.text) && state.outputText.length > stream.text.length) {
-      stream.ctx.write(state.outputText.slice(stream.text.length));
+    if (!stream.diverged) {
+      if (state.outputText.startsWith(stream.written)) {
+        if (state.outputText.length > stream.written.length) {
+          stream.ctx.write(state.outputText.slice(stream.written.length));
+          stream.written = state.outputText;
+        }
+      } else {
+        stream.diverged = true;
+      }
     }
-    stream.text = state.outputText;
-    stream.ctx.set({ output: state.outputText });
+    if (state.outputText !== stream.lastSnapshot) {
+      stream.lastSnapshot = state.outputText;
+      stream.ctx.set({ output: state.outputText });
+    }
   }
 
   private ensureVirtualToolRegistered(toolName: string): void {
@@ -676,7 +688,7 @@ export class AcpTurnRunnerService extends Service implements IAcpTurnRunnerServi
       execute: async (ctx) => {
         const state = this.externalToolsByLoopId.get(ctx.call.id);
         if (state === undefined) return textToolReturn('');
-        const stream = { ctx, text: '' };
+        const stream = { ctx, written: '', lastSnapshot: '', diverged: false };
         this.externalToolStreams.set(ctx.call.id, stream);
         try {
           this.pushRunningToolOutput(state);

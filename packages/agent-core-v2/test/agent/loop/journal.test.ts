@@ -986,11 +986,31 @@ describe('restored context undo boundaries', () => {
     return { type: 'context.undo', count };
   }
 
+  function switchedUndo(baseLine: number, legacyUndoLine: number, turns: number): WireRecord[] {
+    return [
+      { type: 'agent.switched', branch: 'b1', reason: 'undo', base: { branch: 'main', line: baseLine }, turns, legacyUndoLine },
+      undo(turns),
+      { type: 'context.undone', turns, fromTurnId: 0 },
+    ];
+  }
+
   function texts(messages: readonly ContextMessage[]): string[] {
     return messages.map((message) =>
       message.content.map((part) => (part.type === 'text' ? part.text : `[${part.type}]`)).join(''),
     );
   }
+
+  it('ignores unpaired legacy context.undo records without agent.switched', () => {
+    const messages = restore1x([
+      appendMessage(userMessage('message A')),
+      appendMessage(assistantMessage('reply A')),
+      turnPrompt('message B'),
+      appendMessage(userMessage('message B')),
+      appendMessage(assistantMessage('reply B')),
+      undo(1),
+    ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
+    expect(texts(messages)).toEqual(['message A', 'reply A', 'message B', 'reply B']);
+  });
 
   it('undo without compaction keeps the earlier exchange intact', () => {
     const messages = restore1x([
@@ -999,7 +1019,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('message B'),
       appendMessage(userMessage('message B')),
       appendMessage(assistantMessage('reply B')),
-      undo(1),
+      ...switchedUndo(2, 7, 1),
     ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
     expect(texts(messages)).toEqual(['message A', 'reply A']);
   });
@@ -1016,7 +1036,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('undo me', 'prompt-1'),
       appendMessage({ ...userMessage('undo me', { kind: 'user' }), id: 'prompt-1' }),
       appendMessage(assistantMessage('undone answer')),
-      undo(1),
+      ...switchedUndo(0, 6, 1),
       appendMessage(userMessage('keep me', { kind: 'user' })),
       appendMessage(assistantMessage('kept answer')),
     ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
@@ -1046,7 +1066,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('u2', 'p2'),
       appendMessage({ ...userMessage('u2', { kind: 'user' }), id: 'p2' }),
       ...assistantStep('s2', 'a2'),
-      undo(2),
+      ...switchedUndo(0, 14, 2),
     ];
     const messages = restore1x(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
     expect(messages).toEqual([]);
@@ -1073,7 +1093,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('u2', 'shared'),
       appendMessage({ ...userMessage('u2', { kind: 'user' }), id: 'shared' }),
       ...assistantStep('s2', 'a2'),
-      undo(1),
+      ...switchedUndo(5, 13, 1),
     ];
     const messages = restore1x(records).input.messages!.map((entry) => contextFromHistoryEntry(entry));
     expect(texts(messages)).toEqual(['injA', 'u1', 'a1']);
@@ -1097,7 +1117,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('u1'),
       appendMessage(userMessage('u1')),
       appendMessage(assistantMessage('a1')),
-      undo(1),
+      ...switchedUndo(1, 6, 1),
     ]).input.messages!.map((entry) => contextFromHistoryEntry(entry));
     expect(texts(messages)).toEqual(['note']);
   });
@@ -1112,7 +1132,7 @@ describe('restored context undo boundaries', () => {
       turnPrompt('u3'),
       appendMessage(userMessage('u3')),
       ...assistantStep('s3', 'a3'),
-      undo(1),
+      ...switchedUndo(9, 16, 1),
     ];
     const messages = restore1x(records).input.messages!;
     expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);

@@ -142,7 +142,9 @@ describe('Agent resume', () => {
       await ctx.restorePersisted();
 
       expect(ctx.context.messages()).not.toContainEqual(
-        expect.objectContaining({ origin: { kind: 'injection', variant: 'interruption' } }),
+        expect.objectContaining({
+          attributes: expect.objectContaining({ origin: { kind: 'injection', variant: 'interruption' } }),
+        }),
       );
       modelOf(ctx).script(say('Fresh response after resume.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Fresh prompt after resume' }] });
@@ -150,7 +152,7 @@ describe('Agent resume', () => {
       expect(ctx.context.messages()).not.toContainEqual(
         expect.objectContaining({
           role: 'user',
-          origin: { kind: 'injection', variant: 'interruption' },
+          attributes: expect.objectContaining({ origin: { kind: 'injection', variant: 'interruption' } }),
         }),
       );
       expect(persistence.appended).not.toContainEqual(
@@ -283,7 +285,9 @@ describe('Agent resume', () => {
       await ctx.untilTurnEnd();
 
       expect(ctx.context.messages()).not.toContainEqual(
-        expect.objectContaining({ origin: { kind: 'injection', variant: 'interruption' } }),
+        expect.objectContaining({
+          attributes: expect.objectContaining({ origin: { kind: 'injection', variant: 'interruption' } }),
+        }),
       );
     } finally {
       await ctx.dispose();
