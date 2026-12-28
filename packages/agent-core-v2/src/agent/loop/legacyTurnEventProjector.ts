@@ -15,8 +15,6 @@ import { retryErrorFields } from '#/_base/utils/retry';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
 import type { IEventBus } from '#/app/event/eventBus';
 import type { TurnAttributionSummary } from '#/session/requestAttribution/requestAttribution';
-import type { TurnGateView,
-} from '#/agent/prompt/promptService';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
 import {
   isTurnStartingBlocked,
@@ -61,7 +59,6 @@ export interface LegacyTurnEventProjectorOptions {
   readonly isTurnEnding?: () => boolean;
   readonly snapshot?: () => LoopSnapshot | undefined;
   readonly turnSummary?: (turnId: number) => TurnAttributionSummary | undefined;
-  readonly turnView?: (turnId: number) => TurnGateView | undefined;
   readonly onEvent: (event: ProjectedTurnEvent) => void;
 }
 
@@ -192,11 +189,10 @@ export function subscribeLegacyTurnEvents(
           return;
         }
         pendingTurnId = event.turnId;
-        const view = options.turnView?.(event.turnId);
-        turnMessage = view?.message;
+        turnMessage = envelope.turn?.message;
         turnTrigger = event.trigger;
-        turnOrigin = view?.origin;
-        turnPromptId = view?.promptId;
+        turnOrigin = envelope.turn?.origin as PromptOrigin | undefined;
+        turnPromptId = envelope.turn?.headPromptId;
         promptOnlyPending = event.promptOnly === true;
         if (promptOnlyPending || event.trigger !== 'continue' || activeTurnId === event.turnId) return;
         emitPrompt(envelope, event.turnId, event.trigger, event.trigger === 'continue' ? undefined : turnMessage);
@@ -205,10 +201,9 @@ export function subscribeLegacyTurnEvents(
       }
       case 'turn.resumed': {
         pendingTurnId = event.turnId;
-        const view = options.turnView?.(event.turnId);
-        turnMessage = view?.message;
-        turnOrigin = view?.origin;
-        turnPromptId = view?.promptId;
+        turnMessage = envelope.turn?.message;
+        turnOrigin = envelope.turn?.origin as PromptOrigin | undefined;
+        turnPromptId = envelope.turn?.headPromptId;
         turnTrigger = event.trigger;
         promptOnlyPending = false;
         if (activeTurnId === event.turnId) return;
@@ -447,7 +442,7 @@ export function subscribeLegacyTurnEvents(
         activeTurnId = undefined;
         const step = lastStep;
         lastStep = undefined;
-        const payload = fallbackTurnEnded(agentId, event, options.turnView?.(event.turnId)?.promptIds ?? [], lastStepStopReason);
+        const payload = fallbackTurnEnded(agentId, event, envelope.turn?.promptIds ?? [], lastStepStopReason);
         lastStepStopReason = undefined;
         const summary = options.turnSummary?.(event.turnId);
         if (step !== undefined && isInterruptedStepOutcome(step.outcome)) {
@@ -485,6 +480,7 @@ export function subscribeLegacyTurnEvents(
       case 'prompt.reminded':
       case 'prompt.steered':
       case 'prompt.submitted':
+      case 'turn.retracted':
       case 'system_prompt.settled':
       case 'tool.async_ended':
       case 'tool.delta':

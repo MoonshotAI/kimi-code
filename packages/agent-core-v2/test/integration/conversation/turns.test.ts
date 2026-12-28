@@ -10,7 +10,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   AgentLoopEvent, ISessionRequestAttributionService, IAgentEnvironmentService, IAgentLifecycleService, IAgentLoopService, IAgentToolExecutorService, IConfigService, IEventBus, IFileService, IFileSystemStorageService, ISessionMetadata, subscribeLegacyTurnEvents,
   type ProjectedTurnEvent, type PromptOrigin,
-  IAgentPromptService,
 } from '#/index';
 import { FILE_MUTATION_NOTE } from '#/agent/tools/fileMutation';
 import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
@@ -41,7 +40,7 @@ function follow(): void {
   told = [];
   const agents = session.get(IAgentLifecycleService);
   const attribution = session.get(ISessionRequestAttributionService);
-  const listen = (agentId: string) => subscribeLegacyTurnEvents(agents.handleOf(agentId)!.accessor.get(IEventBus), { agentId, turnSummary: (turnId) => attribution.turnSummary(agentId, turnId), turnView: (turnId) => agents.handleOf(agentId)!.accessor.get(IAgentPromptService).turnView(turnId), onEvent: (event) => told.push(event) });
+  const listen = (agentId: string) => subscribeLegacyTurnEvents(agents.handleOf(agentId)!.accessor.get(IEventBus), { agentId, turnSummary: (turnId) => attribution.turnSummary(agentId, turnId), onEvent: (event) => told.push(event) });
   listen('main');
   agents.onDidCreate(({ agentId }) => listen(agentId));
 }

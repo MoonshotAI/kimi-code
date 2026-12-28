@@ -1,4 +1,3 @@
-import { IAgentPromptService } from '#/index';
 import { call, httpError, networkError, rawResponse, say, withResponseId, withUsage, type ViewMessage } from '@moonshot-ai/testkit/model';
 import type {
   Message,
@@ -358,9 +357,7 @@ describe('LLMRequester service migration coverage', () => {
     it('preserves indexed tool-call deltas through AgentLoopService protocol events', async () => {
       const deltas: Array<Record<string, unknown>> = [];
       subscribeLegacyTurnEvents(ctx.get(IEventBus), {
-        agentId: 'main',
-        turnView: (turnId) => ctx.get(IAgentPromptService).turnView(turnId),
-        onEvent: (event) => {
+        agentId: 'main', onEvent: (event) => {
           if (event.type !== 'tool.call.delta') return;
           const { type: _type, ...fields } = event;
           deltas.push(fields);

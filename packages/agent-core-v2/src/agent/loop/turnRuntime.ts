@@ -54,7 +54,6 @@ export interface TurnRuntimeOptions {
   readonly agentId: string;
   readonly isGatePassed: (turnId: number) => boolean;
   readonly onActivate?: (turnId: number) => void;
-  readonly onGatePassed?: (turnId: number) => void;
   readonly recordStreamPart: (turnId: number, step: number, block: number) => void;
   readonly warn: (message: string, details: Record<string, unknown>) => void;
 }
@@ -68,7 +67,6 @@ export class AgentTurnRuntime {
   private endingTurn: ActiveTurnRuntime | undefined;
   private turnWatch: { timer: NodeJS.Timeout; signature: string; since: number; lastWarnAt: number } | undefined;
   private readonly promptOnlyTurnIds = new Set<number>();
-  private gateNotifiedTurnId: number | undefined;
   lastResult: TurnResult | undefined;
 
   constructor(private readonly options: TurnRuntimeOptions) {}
@@ -123,7 +121,6 @@ export class AgentTurnRuntime {
     const transition = this.reduce(event);
     if (event.type === 'turn.ended') {
       this.promptOnlyTurnIds.delete(event.turnId);
-      if (this.gateNotifiedTurnId === event.turnId) this.gateNotifiedTurnId = undefined;
     }
     return transition;
   }
@@ -173,29 +170,20 @@ export class AgentTurnRuntime {
     };
   }
 
-  private notifyGatePassed(turnId: number): void {
-    if (this.gateNotifiedTurnId === turnId || !this.options.isGatePassed(turnId)) return;
-    this.gateNotifiedTurnId = turnId;
-    this.options.onGatePassed?.(turnId);
-  }
-
   private reduce(event: LoopEmitted): TurnRuntimeTransition {
     if (event.type === 'turn.started') {
       if (event.promptOnly === true) this.promptOnlyTurnIds.add(event.turnId);
       if (event.startBlocked === true || this.active !== undefined) return undefined;
       this.activate(event.turnId);
-      this.notifyGatePassed(event.turnId);
       return undefined;
     } else if (event.type === 'turn.resumed') {
       if (this.active !== undefined) return undefined;
       this.activate(event.turnId);
-      this.notifyGatePassed(event.turnId);
       return undefined;
     } else if (event.type === 'step.started') {
       if (this.active === undefined) this.activate(event.turnId);
       const turn = this.active;
       if (turn === undefined || turn.id !== event.turnId) return undefined;
-      this.notifyGatePassed(event.turnId);
       const step = createStepState(event.step, turn.controller.signal, event.stepId);
       turn.current = step;
       turn.stepIds.set(step.number, step.uuid);
@@ -255,9 +243,6 @@ export class AgentTurnRuntime {
       turn.current = undefined;
       return undefined;
     } else if (event.type === 'message.appended') {
-      if ((event.source === 'normal' || event.source === 'notify') && this.active?.id === event.turnId) {
-        this.notifyGatePassed(event.turnId);
-      }
       if (event.source !== 'llm') return undefined;
       const turn = this.active;
       const step = turn?.current;
@@ -311,7 +296,6 @@ export class AgentTurnRuntime {
           this.clearActive();
           return { kind: 'dropped', turnId: event.turnId };
         }
-        this.notifyGatePassed(event.turnId);
         const result = this.resultOf(turn, outcome);
         this.lastResult = result;
         this.clearActive();

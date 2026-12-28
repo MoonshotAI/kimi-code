@@ -9,8 +9,6 @@ import type {
   SkillActivationOrigin,
 } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPromptService,
-} from '#/agent/prompt/promptService';
 import { TurnCancel } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventService } from '#/app/event/event';
@@ -66,7 +64,6 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
   constructor(
     @ISessionSkillCatalog private readonly catalog: ISessionSkillCatalog,
     @IAgentLoopService private readonly loop: IAgentLoopService,
-    @IAgentPromptService private readonly prompts: IAgentPromptService,
     @ISessionMetadata private readonly metadata: ISessionMetadata,
     @IEventService private readonly eventService: IEventService,
     @ISessionContext private readonly sessionContext: ISessionContext,
@@ -80,7 +77,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     if (typeof this.loop.loop?.subscribe === 'function') {
       const unsubscribeLoop = this.loop.loop.subscribe((event) => {
         if (event.type === 'turn.started') {
-          this.rememberOriginParent(this.prompts.turnView(event.turnId)?.origin, event.turnId);
+          this.rememberOriginParent(this.loop.loop.state.turn?.origin as PromptOrigin | undefined, event.turnId);
           return;
         }
         if (event.type !== 'message.appended' || event.source !== 'notify' || event.message?.role !== 'user') return;

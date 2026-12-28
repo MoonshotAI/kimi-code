@@ -22,7 +22,7 @@ import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPromptService, PromptService } from '#/agent/prompt/promptService';
+import { stubTurnFacts } from '../../agent/loop/turnFactsStub';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
@@ -299,7 +299,6 @@ describe('AgentTowerService', () => {
     });
     stubMainAgentScope(ix);
     registerTestEventDispatcher(ix);
-    ix.set(IAgentPromptService, new SyncDescriptor(PromptService));
     ix.set(IAgentTowerService, new SyncDescriptor(AgentTowerService));
   });
   afterEach(() => disposables.dispose());
@@ -3212,7 +3211,6 @@ describe('AgentTowerService', () => {
         const turn = loop.startTurn();
         publishCoreTurnStarted(turn.id, wakeOrigin);
         const ended = { type: 'turn.ended', promptIds: [], turnId: turn.id, outcome: { type: 'done' } } as const;
-        ix.get(IAgentPromptService).observe(ended);
         publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event: ended }));
       }
       expect(tower.autoWakeState()).toEqual({
@@ -3300,7 +3298,6 @@ describe('AgentTowerService', () => {
           publishCoreTurnStarted(100 + index, wakeOrigin);
           tower.noteProgress();
           const ended = { type: 'turn.ended', promptIds: [], turnId: 100 + index, outcome: { type: 'done' } } as const;
-          ix.get(IAgentPromptService).observe(ended);
           publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event: ended }));
         }
 
@@ -3341,7 +3338,6 @@ describe('AgentTowerService', () => {
         for (let index = 0; index < TOWER_AUTO_WAKE_LIMIT; index += 1) {
           publishCoreTurnStarted(200 + index, wakeOrigin);
           const ended = { type: 'turn.ended', promptIds: [], turnId: 200 + index, outcome: { type: 'done' } } as const;
-          ix.get(IAgentPromptService).observe(ended);
           publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event: ended }));
         }
 
@@ -4567,25 +4563,24 @@ describe('AgentTowerService', () => {
     }
 
     function publishCoreTurnStarted(turnId: number, origin: PromptSubmitted['origin']): void {
-      const prompts = ix.get(IAgentPromptService);
       const promptId = `wake-${String(turnId)}`;
       const message = {
         role: 'user' as const,
         content: [{ type: 'text' as const, text: 'wake' }],
         attributes: { promptId, origin },
       };
-      const emit = (event: LoopEmitted): void => {
-        prompts.observe(event);
-        publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event }));
-      };
-      emit({ type: 'prompt.notified', message });
-      emit({ type: 'turn.started', promptIds: [promptId], turnId, trigger: 'notify' });
-      emit({ type: 'message.appended', turnId, source: 'notify', promptId, message });
+      const started: LoopEmitted = { type: 'turn.started', promptIds: [promptId], turnId, trigger: 'notify' };
+      const baseTurn = stubTurnFacts(started, message)!;
+      const activeTurn = { ...baseTurn, gatePassed: true, step: 1 };
+      publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event: { type: 'prompt.notified', message } }));
+      publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event: started, turn: baseTurn }));
+      publishAsMain(ix, new AgentLoopEvent({ agentId: 'main', event: { type: 'message.appended', turnId, source: 'notify', promptId, message }, turn: activeTurn }));
       publishAsMain(
         ix,
         new AgentLoopEvent({
           agentId: 'main',
           event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
+          turn: activeTurn,
         }),
       );
     }

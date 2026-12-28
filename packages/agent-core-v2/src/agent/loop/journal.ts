@@ -207,6 +207,8 @@ export class LoopJournal implements IDisposable {
         this.notify.push(...entries);
         return;
       }
+      case 'turn.retracted':
+        return;
       case 'turn.started':
         this.turnId = event.turnId;
         this.lastStopReason = event.promptOnly === true ? 'prompt_only' : undefined;

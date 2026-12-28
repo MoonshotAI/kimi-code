@@ -6,7 +6,7 @@ import { bash, call, held, say } from '@moonshot-ai/testkit/model';
 import { join } from 'pathe';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { HostProcessService, IAgentLoopService, IConfigService, IEventBus, subscribeLegacyTurnEvents, IAgentPromptService } from '#/index';
+import { HostProcessService, IAgentLoopService, IConfigService, IEventBus, subscribeLegacyTurnEvents } from '#/index';
 
 import { createCommandRunner, execEnvServices, openTestAgent, useTestkitModel, type TestAgentContext } from '../../harness';
 
@@ -88,9 +88,7 @@ async function open(hooks: readonly Hook[]): Promise<void> {
   await session.rpc.setPermission({ mode: 'auto' });
   ended = [];
   subscribeLegacyTurnEvents(session.get(IEventBus), {
-    agentId: 'main',
-    turnView: (turnId) => session.get(IAgentPromptService).turnView(turnId),
-    onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event.reason === 'blocked' ? event.error?.message : event.reason); },
+    agentId: 'main', onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event.reason === 'blocked' ? event.error?.message : event.reason); },
   });
 }
 
