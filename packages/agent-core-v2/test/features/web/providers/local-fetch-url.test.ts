@@ -297,6 +297,36 @@ describe('LocalFetchURLProvider html extraction', () => {
     expect(result.content).toContain('|');
   });
 
+  it('omits bare URLs for empty-text links while keeping named links', async () => {
+    const html =
+      '<article><p>正文内容若干字，足够长避免空。</p><a href="/vote?id=1"><img src="arrow.gif" alt=""></a><a href="/item?id=1">真实条目</a></article>';
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/list');
+
+    expect(result.content).not.toContain('vote?id=1');
+    expect(result.content).toContain('[真实条目](https://example.com/item?id=1)');
+  });
+
+  it('renders tables nested inside layout tables on separate lines', async () => {
+    const html =
+      '<center><table id="layout"><tr><td><table class="data"><tr><td>Alpha</td><td>10</td></tr><tr><td>Beta</td><td>20</td></tr></table></td></tr></table></center>';
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/nested-table');
+
+    const lines = result.content.split('\n');
+    const alphaLine = lines.findIndex((line) => line.includes('Alpha'));
+    const betaLine = lines.findIndex((line) => line.includes('Beta'));
+    expect(alphaLine).toBeGreaterThanOrEqual(0);
+    expect(betaLine).toBeGreaterThan(alphaLine);
+    expect(result.content).toContain('10');
+    expect(result.content).toContain('20');
+    expect(result.content).not.toContain('Alpha10');
+  });
+
   it('resolves relative links against the page URL and keeps href', async () => {
     const html =
       '<article><p>正文内容若干字，足够长避免空。</p><a href="./detail/1.html">查看详情</a></article>';

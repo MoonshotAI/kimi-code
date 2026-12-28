@@ -87,6 +87,7 @@ const BLOCK_TAGS = new Set([
   'h4',
   'h5',
   'h6',
+  'center',
 ]);
 
 const NON_CONTENT_LINK_SCHEMES = ['javascript:', 'data:', 'mailto:', 'tel:'];
@@ -344,6 +345,11 @@ function renderInlineContent(el: DomElementLike, baseUrl: string, depth: number)
       parts.push(' ');
       continue;
     }
+    if (BLOCK_TAGS.has(tag)) {
+      const block = renderBlockElement(child, tag, baseUrl, depth + 1);
+      if (block.length > 0) parts.push(`\n${block}\n`);
+      continue;
+    }
     parts.push(renderInlineElement(child, tag, baseUrl, depth + 1));
   }
   return parts.join('');
@@ -377,7 +383,7 @@ function renderInlineElement(
     .replace(/([()])/g, '\\$1')
     .replace(/\s+/g, '%20');
   const escapedText = text.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
-  return escapedText.length > 0 ? `[${escapedText}](${escapedUrl})` : escapedUrl;
+  return escapedText.length > 0 ? `[${escapedText}](${escapedUrl})` : '';
 }
 
 function renderBlocks(
@@ -493,19 +499,22 @@ function renderTable(el: DomElementLike, baseUrl: string, depth: number): string
   const hasSpan = cellGroups.some((cells) => cells.some(isCellSpanning));
   const rows = cellGroups
     .map((cells) =>
-      cells.map((cell) =>
-        collapseInlineText(renderInlineContent(cell, baseUrl, depth + 1)).replace(
-          /(?<!\\)\|/g,
-          '\\|',
-        ),
-      ),
+      cells.map((cell) => {
+        const text = renderBlocks(
+          Array.from(cell.childNodes ?? []),
+          baseUrl,
+          depth + 1,
+        ).join('\n');
+        return text.includes('\n') ? text : text.replace(/(?<!\\)\|/g, '\\|');
+      }),
     )
     .filter((row) => row.some((cell) => cell.length > 0));
 
   if (rows.length === 0) return '';
   const columnCount = rows[0]!.length;
   const rectangular = columnCount > 0 && rows.every((row) => row.length === columnCount);
-  if (!hasSpan && rectangular) {
+  const singleLine = rows.every((row) => row.every((cell) => !cell.includes('\n')));
+  if (!hasSpan && rectangular && singleLine) {
     const header = rows[0]!;
     const lines = [
       `| ${header.join(' | ')} |`,
