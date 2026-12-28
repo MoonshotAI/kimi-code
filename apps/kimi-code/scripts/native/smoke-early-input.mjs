@@ -128,6 +128,10 @@ async function promptIgnoresEarlyKeys(app, text) {
   await pause(PAUSE_MS);
 }
 
+function checkTerminalRestored(app) {
+  check(app.output().includes(BRACKETED_PASTE_OFF), `${JSON.stringify(BRACKETED_PASTE_OFF)} was not sent`, app);
+  check(!app.output().includes(ALT_SCREEN_ENTERED), 'entered the alternate screen while loading', app);
+}
 
 export async function runEarlyInputSmoke(executable) {
   const model = await startFakeModel({ checkRequests: false, checkMessages: false, checkPromptCache: false, checkCalls: false });
@@ -240,8 +244,7 @@ export async function runEarlyInputSmoke(executable) {
         check(!app.view().includes('Press Ctrl+C again'), 'draw a hint while still loading', app);
         app.child.write('\u0003');
         check((await app.ends()).exitCode === 0, 'Ctrl-C did not exit normally', app);
-        check(app.output().includes(BRACKETED_PASTE_OFF), `${JSON.stringify(BRACKETED_PASTE_OFF)} was not sent`, app);
-        check(!app.output().includes(ALT_SCREEN_ENTERED), 'entered the alternate screen while loading', app);
+        checkTerminalRestored(app);
       } finally {
         await app.kill();
       }
@@ -266,8 +269,7 @@ export async function runEarlyInputSmoke(executable) {
         await app.waitsForOutput(EARLY_TERMINAL_STARTED);
         app.child.kill('SIGTERM');
         check((await app.ends()).exitCode === 143, 'SIGTERM did not end the program', app);
-        check(app.output().includes(BRACKETED_PASTE_OFF), `${JSON.stringify(BRACKETED_PASTE_OFF)} was not sent`, app);
-        check(!app.output().includes(ALT_SCREEN_ENTERED), 'entered the alternate screen while loading', app);
+        checkTerminalRestored(app);
       } finally {
         await app.kill();
       }
