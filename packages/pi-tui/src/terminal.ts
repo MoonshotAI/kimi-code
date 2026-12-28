@@ -20,8 +20,10 @@ const DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS = 7;
 const KEYBOARD_PROTOCOL_RESPONSE_FRAGMENT_TIMEOUT_MS = 150;
 const KITTY_KEYBOARD_PROTOCOL_QUERY = `\x1b[>${DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS}u\x1b[?u`;
 const DEVICE_ATTRIBUTES_QUERY = "\x1b[c";
+const EXIT_BARRIER_QUERY = "\x1b[>c";
 export const DISABLE_MOUSE_AND_FOCUS_SEQUENCE = "\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
-const PRIMARY_DA_RESPONSE_REGEX = /\x1b\[\?[\d;]*c/;
+const SECONDARY_DA_RESPONSE_GLOBAL_REGEX = /\x1b\[>[\d;]*c/g;
+const SECONDARY_DA_RESPONSE_EXACT_REGEX = /^\x1b\[>[\d;]*c$/;
 
 function formatProgramStatusOutput(status: ProgramStatus): string {
 	const formatted = formatProgramStatus(status);
@@ -178,6 +180,7 @@ export class ProcessTerminal implements Terminal {
 	private keyboardProtocolPushed = false;
 	/** DA1 replies owed to keyboard protocol queries. Later DA1 replies answer other queries and are forwarded. */
 	private pendingKeyboardProtocolDeviceAttributes = 0;
+	private pendingExitDeviceAttributes = 0;
 	private keyboardProtocolNegotiationBuffer = "";
 	private keyboardProtocolBufferFlushTimer?: ReturnType<typeof setTimeout>;
 	private stdinBuffer?: StdinBuffer;
@@ -258,6 +261,10 @@ export class ProcessTerminal implements Terminal {
 
 		// Forward individual sequences to the input handler
 		this.stdinBuffer.on("data", (sequence) => {
+			if (this.pendingExitDeviceAttributes > 0 && SECONDARY_DA_RESPONSE_EXACT_REGEX.test(sequence)) {
+				this.pendingExitDeviceAttributes -= 1;
+				return;
+			}
 			if (isProgramStatusReply(sequence)) {
 				if (this.programStatusQueryPending) {
 					this.programStatusQueryPending = false;
@@ -481,9 +488,6 @@ export class ProcessTerminal implements Terminal {
 		const previousHandler = this.inputHandler;
 		this.inputHandler = undefined;
 
-		// Primary Device Attributes (\x1b[c -> \x1b[?...c) acts as an in-band drain barrier on TTYs:
-		// unlike DSR (\x1b[5n -> \x1b[0n), it cannot collide with TuiDomScreen's per-frame DSR flow-control replies,
-		// and waiting up to maxMs without a 50ms idle cutoff prevents leaking the barrier reply on high-RTT SSH links.
 		const useDaBarrier = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 		let barrierBuffer = "";
 		let settled = false;
@@ -510,9 +514,19 @@ export class ProcessTerminal implements Terminal {
 			if (settled) return;
 			if (useDaBarrier) {
 				barrierBuffer += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-				if (PRIMARY_DA_RESPONSE_REGEX.test(barrierBuffer)) {
-					finish();
-					return;
+				let count = 0;
+				let lastEnd = 0;
+				for (const match of barrierBuffer.matchAll(SECONDARY_DA_RESPONSE_GLOBAL_REGEX)) {
+					count += 1;
+					lastEnd = (match.index ?? 0) + match[0].length;
+				}
+				if (count > 0) {
+					barrierBuffer = barrierBuffer.slice(lastEnd);
+					this.pendingExitDeviceAttributes = Math.max(0, this.pendingExitDeviceAttributes - count);
+					if (this.pendingExitDeviceAttributes === 0) {
+						finish();
+						return;
+					}
 				}
 				if (barrierBuffer.length > 64) {
 					barrierBuffer = barrierBuffer.slice(-32);
@@ -528,7 +542,8 @@ export class ProcessTerminal implements Terminal {
 
 		try {
 			if (useDaBarrier) {
-				process.stdout.write(DEVICE_ATTRIBUTES_QUERY);
+				this.pendingExitDeviceAttributes += 1;
+				process.stdout.write(EXIT_BARRIER_QUERY);
 			}
 			if (!settled) {
 				await new Promise<void>((resolve) => {
