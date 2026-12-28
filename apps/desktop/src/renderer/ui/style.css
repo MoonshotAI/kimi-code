@@ -284,9 +284,9 @@ html[data-color-scheme="dark"] {
   --menu-pad: 3.5px;
   --radius-menu-item: calc(var(--radius-lg) - var(--menu-pad) - var(--p-hairline));
   /* Select-family options (Select listbox, ModelPoolMenu menus):
-     --radius-md frame + --space-1 pad + hairline border — concentric:
-     8px − 4px − 0.5px = 3.5px. */
-  --radius-select-option: calc(var(--radius-md) - var(--space-1) - var(--p-hairline));
+     --radius-lg frame + --space-1 pad + hairline border — concentric:
+     12px − 4px − 0.5px = 7.5px. */
+  --radius-select-option: calc(var(--radius-lg) - var(--space-1) - var(--p-hairline));
   /* Composer dropdown (model / permission) and workspace picker rows:
      --radius-lg frame + --space-1 pad + hairline border — concentric:
      12px − 4px − 0.5px = 7.5px. */

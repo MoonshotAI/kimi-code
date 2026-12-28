@@ -557,7 +557,7 @@ onUnmounted(() => {
   max-height: 260px;
   overflow: hidden;
   border: var(--p-hairline) solid var(--color-line-strong);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--color-menu-bg);
   -webkit-backdrop-filter: var(--p-menu-backdrop);
   backdrop-filter: var(--p-menu-backdrop);

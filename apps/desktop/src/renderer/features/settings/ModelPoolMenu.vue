@@ -614,7 +614,6 @@ onUnmounted(() => {
 }
 .mpm-row__label--all {
   flex: none;
-  font-weight: var(--weight-medium);
 }
 .mpm-row__meta {
   min-width: 0;
