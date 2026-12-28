@@ -10,7 +10,6 @@ import {
   FormCard,
   FormDialogContainer,
   isCancelKey,
-  PanelGap,
   promptedRow,
   renderFramedCard,
   syncControlFocus,
@@ -189,7 +188,9 @@ export class CustomRegistryImportDialogComponent extends FormDialogContainer<Reg
   protected override createDom(): RegistryDomElements {
     const url = this.createFieldBox('url', t(URL_LABEL));
     const token = this.createFieldBox('token', t(TOKEN_LABEL));
-    const root = new FormCard({ title: t(TITLE), fields: [url, new PanelGap(), token] });
+    const gap = new Box();
+    gap.style.height = 1;
+    const root = new FormCard({ title: t(TITLE), fields: [url, gap, token] });
     bindPanelKeys(root, (data) => {
       if (this.done) return false;
       if (matchesKey(data, Key.enter)) this.confirmField();

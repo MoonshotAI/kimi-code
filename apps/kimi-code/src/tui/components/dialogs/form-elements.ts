@@ -13,17 +13,19 @@ import {
 import {
   Box,
   DOM_ELEMENT,
+  eventMap,
   Input as DomInput,
   ScrollView,
   TextArea,
   TextBlock,
   TextControl,
   themeColor,
+  TuiCustomEvent,
   withAlpha,
   type Dialog,
   type DomComponent,
   type Element,
-  type ScrollStyle,
+  type ElementEventMap,
   type TuiKeyboardEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
@@ -47,38 +49,10 @@ import type { LegacyTextInput, TextField } from './text-field';
 export const HOVER_BG = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered);
 export const PRESS_BG = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pressed);
 
-export class PanelLine extends TextBlock {
-  constructor(text = '') {
-    super(text);
-    this.style.textWrap = 'nowrap';
-    this.style.textOverflow = 'ellipsis';
-  }
-}
-
-export class PanelGap extends Box {
-  constructor() {
-    super();
-    this.style.height = 1;
-  }
-}
-
-export interface PanelInsetOptions {
-  left?: number;
-}
-
-export class PanelInset extends Box {
-  constructor(options: PanelInsetOptions = {}) {
-    super();
-    this.left = options.left ?? 0;
-  }
-
-  get left(): number {
-    return this.style.paddingLeft ?? 0;
-  }
-
-  set left(value: number) {
-    this.style.paddingLeft = value;
-  }
+function createGapBox(): Box {
+  const gap = new Box();
+  gap.style.height = 1;
+  return gap;
 }
 
 export interface FieldLabelOptions {
@@ -88,12 +62,14 @@ export interface FieldLabelOptions {
   hoverable?: boolean;
 }
 
-export class FieldLabel extends PanelLine {
+export class FieldLabel extends TextBlock {
   #activeTone: ColorToken = 'accent';
   #active = false;
 
   constructor(options: FieldLabelOptions = {}) {
     super();
+    this.style.textWrap = 'nowrap';
+    this.style.textOverflow = 'ellipsis';
     this.style.userSelect = 'none';
     this.text = options.text ?? '';
     this.activeTone = options.activeTone ?? 'accent';
@@ -182,40 +158,6 @@ export function unfocusedContainerMouse(
     focusTarget: result.focus === true ? component : undefined,
     target: mouseTarget(component, event),
   };
-}
-
-function setHoverBg(node: Element, bg: typeof HOVER_BG | undefined): void {
-  if (node instanceof TextBlock) {
-    node.style.backgroundColor = bg;
-    return;
-  }
-  for (const child of node.children) {
-    setHoverBg(child, bg);
-  }
-}
-
-export function bindHoverBackground(element: Element, active: () => boolean): () => void {
-  let hovered = false;
-  const paint = (): void => {
-    setHoverBg(element, hovered && active() ? HOVER_BG : undefined);
-  };
-  element.addEventListener('pointerenter', (event) => {
-    if (event.buttons === 0) {
-      hovered = true;
-      paint();
-    }
-  });
-  element.addEventListener('pointermove', (event) => {
-    if (event.buttons === 0 && !hovered) {
-      hovered = true;
-      paint();
-    }
-  });
-  element.addEventListener('pointerleave', () => {
-    hovered = false;
-    paint();
-  });
-  return paint;
 }
 
 export function isMultilineSubmitKey(sequence: string): boolean {
@@ -388,7 +330,9 @@ export function promptedRow(control: DomInput | TextArea): Box {
   control.style.paddingLeft = 2;
   control.style.color = themeColor('text');
   control.style.placeholderColor = themeColor('textDim');
-  const prompt = new PanelLine('> ');
+  const prompt = new TextBlock('> ');
+  prompt.style.textWrap = 'nowrap';
+  prompt.style.textOverflow = 'ellipsis';
   prompt.style.position = 'absolute';
   prompt.style.top = 0;
   prompt.style.left = 0;
@@ -397,12 +341,6 @@ export function promptedRow(control: DomInput | TextArea): Box {
   const row = new Box();
   row.append(prompt, control);
   return row;
-}
-
-export function scrollingFrame(style: ScrollStyle): ScrollView {
-  const frame = new ScrollView();
-  Object.assign(frame.style, style);
-  return frame;
 }
 
 export interface FormCardOptions {
@@ -415,7 +353,7 @@ export interface FormCardOptions {
 
 export class FormCard extends Box {
   readonly #frame = new ScrollView();
-  readonly #title = new PanelLine();
+  readonly #title = new TextBlock();
   readonly #subtitleRows = new Box();
   readonly #hint = new KeyHints('textDim', { flexShrink: 0 });
   #subtitles: readonly string[] = [];
@@ -430,9 +368,11 @@ export class FormCard extends Box {
     this.#frame.style.paddingTop = 1;
     this.#frame.style.paddingBottom = 1;
     this.#frame.style.paddingLeft = 2;
+    this.#title.style.textWrap = 'nowrap';
+    this.#title.style.textOverflow = 'ellipsis';
     this.#title.style.color = themeColor('textStrong');
     this.#title.style.bold = true;
-    this.append(new PanelGap(), this.#frame, new PanelGap());
+    this.append(createGapBox(), this.#frame, createGapBox());
 
     this.title = options.title ?? '';
     this.subtitleTone = options.subtitleTone ?? 'textDim';
@@ -477,11 +417,11 @@ export class FormCard extends Box {
     this.#fields = value;
     this.#frame.replaceChildren(
       this.#title,
-      new PanelGap(),
+      createGapBox(),
       this.#subtitleRows,
-      new PanelGap(),
+      createGapBox(),
       ...value,
-      new PanelGap(),
+      createGapBox(),
       this.#hint.element,
     );
   }
@@ -618,12 +558,19 @@ export interface TabStripItem {
 }
 
 export interface DomTabStripOptions {
-  readonly tone: ColorToken;
-  readonly separator?: string;
-  readonly shownAt: number;
-  readonly active: () => boolean;
-  readonly onSelect: (index: number) => void;
-  readonly onWheelStep?: (delta: 1 | -1) => void;
+  tone?: ColorToken;
+  separator?: string;
+  shownAt?: number;
+  disabled?: boolean;
+  wheelSteppable?: boolean;
+  items?: readonly TabStripItem[];
+  activeIndex?: number;
+  availableWidth?: number;
+}
+
+export interface DomTabStripEventMap extends ElementEventMap {
+  tabselect: TuiCustomEvent<{ readonly index: number }>;
+  wheelstep: TuiCustomEvent<{ readonly delta: 1 | -1 }>;
 }
 
 function isInOverflowingView(element: Element): boolean {
@@ -633,49 +580,158 @@ function isInOverflowingView(element: Element): boolean {
   return false;
 }
 
-class TabStripCell extends PanelLine {
-  constructor(text = '') {
-    super(text);
-    this.style.flexShrink = 0;
-    this.style.userSelect = 'none';
-  }
+function createTabCell(text = ''): TextBlock {
+  const cell = new TextBlock(text);
+  cell.style.textWrap = 'nowrap';
+  cell.style.textOverflow = 'ellipsis';
+  cell.style.flexShrink = 0;
+  cell.style.userSelect = 'none';
+  return cell;
 }
 
 export class DomTabStrip extends Box {
-  readonly #options: DomTabStripOptions;
-  readonly #separator: string;
+  declare readonly [eventMap]: DomTabStripEventMap;
+
+  #tone: ColorToken = 'textMuted';
+  #separator = ' ';
+  #shownAt = 0;
+  #disabled = false;
+  #wheelSteppable = false;
+  #items: readonly TabStripItem[] = [];
+  #activeIndex = 0;
+  #availableWidth = 0;
   #shown = '';
 
-  constructor(options: DomTabStripOptions) {
+  constructor(options: DomTabStripOptions = {}) {
     super();
 
-    this.#options = options;
-    this.#separator = options.separator ?? ' ';
     this.style.flexDirection = 'row';
     this.style.userSelect = 'none';
     this.addEventListener('wheel', (event) => {
-      const { active, onWheelStep } = this.#options;
-      if (onWheelStep === undefined || !active()) return;
+      if (!this.#wheelSteppable || this.#disabled) return;
       if (event.deltaY === 0 || isInOverflowingView(this)) return;
       event.preventDefault();
-      onWheelStep(event.deltaY > 0 ? 1 : -1);
+      const delta: 1 | -1 = event.deltaY > 0 ? 1 : -1;
+      this.dispatchEvent(new TuiCustomEvent('wheelstep', { detail: { delta } }));
     });
+
+    this.tone = options.tone ?? 'textMuted';
+    this.separator = options.separator ?? ' ';
+    this.shownAt = options.shownAt ?? 0;
+    this.disabled = options.disabled ?? false;
+    this.wheelSteppable = options.wheelSteppable ?? false;
+    this.items = options.items ?? [];
+    this.activeIndex = options.activeIndex ?? 0;
+    this.availableWidth = options.availableWidth ?? 0;
   }
 
-  get box(): this {
-    return this;
+  get tone(): ColorToken {
+    return this.#tone;
+  }
+
+  set tone(value: ColorToken) {
+    if (value === this.#tone) return;
+    this.#tone = value;
+    this.#render();
+  }
+
+  get separator(): string {
+    return this.#separator;
+  }
+
+  set separator(value: string) {
+    if (value === this.#separator) return;
+    this.#separator = value;
+    this.#render();
+  }
+
+  get shownAt(): number {
+    return this.#shownAt;
+  }
+
+  set shownAt(value: number) {
+    this.#shownAt = value;
+  }
+
+  get disabled(): boolean {
+    return this.#disabled;
+  }
+
+  set disabled(value: boolean) {
+    if (value === this.#disabled) return;
+    this.#disabled = value;
+    this.#render();
+  }
+
+  get wheelSteppable(): boolean {
+    return this.#wheelSteppable;
+  }
+
+  set wheelSteppable(value: boolean) {
+    this.#wheelSteppable = value;
+  }
+
+  get items(): readonly TabStripItem[] {
+    return this.#items;
+  }
+
+  set items(value: readonly TabStripItem[]) {
+    this.#items = value;
+    this.#render();
+  }
+
+  get activeIndex(): number {
+    return this.#activeIndex;
+  }
+
+  set activeIndex(value: number) {
+    if (value === this.#activeIndex) return;
+    this.#activeIndex = value;
+    this.#render();
+  }
+
+  get availableWidth(): number {
+    return this.#availableWidth;
+  }
+
+  set availableWidth(value: number) {
+    if (value === this.#availableWidth) return;
+    this.#availableWidth = value;
+    this.#render();
   }
 
   sync(items: readonly TabStripItem[], activeIndex: number, availableWidth: number): void {
-    const width = availableWidth > 0 ? availableWidth : Number.MAX_SAFE_INTEGER;
+    this.#items = items;
+    this.#activeIndex = activeIndex;
+    this.#availableWidth = availableWidth;
+    this.#render();
+  }
+
+  #render(): void {
+    if (this.#items.length === 0) {
+      if (this.#shown !== '') {
+        this.#shown = '';
+        this.replaceChildren();
+      }
+      return;
+    }
+    const width = this.#availableWidth > 0 ? this.#availableWidth : Number.MAX_SAFE_INTEGER;
     const { line, hitRanges } = layoutStyledTabStrip({
-      segments: items.map((item) => item.text),
-      activeIndex,
+      segments: this.#items.map((item) => item.text),
+      activeIndex: this.#activeIndex,
       width,
       separator: this.#separator,
       styleMarker: (text) => text,
     });
-    const shown = JSON.stringify([activeIndex, width, items, hitRanges]);
+    const shown = JSON.stringify([
+      this.#activeIndex,
+      width,
+      this.#tone,
+      this.#separator,
+      this.#disabled,
+      this.#items,
+      hitRanges,
+    ]);
     if (shown === this.#shown) return;
     this.#shown = shown;
 
@@ -683,37 +739,42 @@ export class DomTabStrip extends Box {
     const left = line.startsWith('< ') ? ranges.shift() : undefined;
     const right = line.endsWith(' >') ? ranges.pop() : undefined;
     const cells = [
-      left === undefined ? new TabStripCell(' ') : this.#createButton('< ', left.index),
+      left === undefined ? createTabCell(' ') : this.#createButton('< ', left.index),
     ];
     for (const [position, { index, start, end }] of ranges.entries()) {
-      if (position > 0) cells.push(new TabStripCell(this.#separator));
-      const item = items[index];
+      if (position > 0) cells.push(createTabCell(this.#separator));
+      const item = this.#items[index];
       const text = truncateToWidth(item?.text ?? '', Math.max(1, end - start), '…');
       cells.push(
-        index === activeIndex ? createActiveTab(text) : this.#createButton(text, index, item?.tone),
+        index === this.#activeIndex
+          ? createActiveTab(text)
+          : this.#createButton(text, index, item?.tone),
       );
     }
     if (right !== undefined) cells.push(this.#createButton(' >', right.index));
     this.replaceChildren(...cells);
   }
 
-  #createButton(text: string, index: number, tone = this.#options.tone): TabStripCell {
-    const button = new TabStripCell(text);
+  #createButton(text: string, index: number, tone = this.#tone): TextBlock {
+    const button = createTabCell(text);
     button.style.color = themeColor(tone);
-    button.style['&:hover'] = { backgroundColor: HOVER_BG };
-    button.style['&:active'] = { backgroundColor: PRESS_BG };
+    if (!this.#disabled) {
+      button.style['&:hover'] = { backgroundColor: HOVER_BG };
+      button.style['&:active'] = { backgroundColor: PRESS_BG };
+    }
     button.addEventListener('click', (event) => {
-      const { active, shownAt, onSelect } = this.#options;
-      if (!active()) return;
+      if (this.#disabled) return;
       event.preventDefault();
-      if (!isSettlingClick(shownAt)) onSelect(index);
+      if (!isSettlingClick(this.#shownAt)) {
+        this.dispatchEvent(new TuiCustomEvent('tabselect', { detail: { index } }));
+      }
     });
     return button;
   }
 }
 
-function createActiveTab(text: string): TabStripCell {
-  const tab = new TabStripCell(text);
+function createActiveTab(text: string): TextBlock {
+  const tab = createTabCell(text);
   tab.style.backgroundColor = themeColor('primary');
   tab.style.color = themeColor('primaryForeground');
   tab.style.bold = true;

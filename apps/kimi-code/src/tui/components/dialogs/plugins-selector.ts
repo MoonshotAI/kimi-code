@@ -1141,9 +1141,13 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     const tabs = new DomTabStrip({
       tone: 'textMuted',
       shownAt: this.shownAt,
-      active: () => this.isFocused && this.installing === undefined,
-      onSelect: (index) => this.selectTabIndex(index, true),
-      onWheelStep: (delta) => this.selectTabIndex(this.activeTabIndex + delta, true),
+      wheelSteppable: true,
+    });
+    tabs.addEventListener('tabselect', (event) => {
+      this.selectTabIndex(event.detail.index, true);
+    });
+    tabs.addEventListener('wheelstep', (event) => {
+      this.selectTabIndex(this.activeTabIndex + event.detail.delta, true);
     });
     const list = buildListView();
     const customView = this.buildCustomView();
@@ -1154,7 +1158,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
       makeTitle(),
       hint.element,
       makeSpacer(),
-      tabs.box,
+      tabs,
       makeSpacer(),
       list.listView,
       customView,
@@ -1242,6 +1246,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
       Math.max(1, Math.min(freeRows, hintRows(dom.hint.text, at - 1)));
     dom.hint.element.style.height = shownHintRows(textWidth);
     const chromeRows = PLUGINS_PANEL_CHROME_LINES + shownHintRows(width);
+    dom.tabs.disabled = !this.isFocused || this.installing !== undefined;
     dom.tabs.sync(
       PLUGINS_PANEL_TABS.map((entry) => ({ text: ` ${t(entry.label)} ` })),
       this.activeTabIndex,

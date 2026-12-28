@@ -457,7 +457,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const { state, dom, vt } = await startDomHost({ width: 100, height: 32 });
     const { models, providers } = buildTenProviderCatalog();
 
-    const dialog = openModelPickerDialog(dom, state, {
+    openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
@@ -687,7 +687,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       models[id] = makeModel(`Model-${String(i).padStart(2, '0')}`, 'managed:kimi-code');
     }
 
-    const dialog = openModelPickerDialog(dom, state, {
+    openModelPickerDialog(dom, state, {
       models,
       currentValue: 'm-04',
       selectedValue: 'm-04',
@@ -814,7 +814,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const { state, dom, vt } = await startDomHost({ width: 80, height: 24 });
     const { models, providers } = buildTenProviderCatalog();
 
-    const dialog = openModelPickerDialog(dom, state, {
+    openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
@@ -896,7 +896,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const { state, dom, vt } = await startDomHost({ width: 110, height: 32 });
     const { models, providers } = buildTenProviderCatalog();
 
-    const dialog = openModelPickerDialog(dom, state, {
+    openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
@@ -1217,7 +1217,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const { state, dom, vt } = await startDomHost({ width: 100, height: 30, light: false });
     const { models, providers } = buildTenProviderCatalog();
 
-    const dialog = openModelPickerDialog(dom, state, {
+    openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',

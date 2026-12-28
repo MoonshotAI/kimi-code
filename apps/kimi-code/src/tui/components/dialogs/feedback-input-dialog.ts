@@ -37,6 +37,7 @@ import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 
 import { readKey } from '../editor/composer-keys';
 import { foldedPasteLabel, newlineInsteadOfSubmit, textToPaste } from '../editor/prompt-text';
+import { DialogTitleRow } from './choice-picker';
 import { showText } from './dialog-elements';
 import { KeyHints } from './key-hints';
 import {
@@ -46,9 +47,6 @@ import {
   HOVER_BG,
   isCancelKey,
   isMultilineSubmitKey,
-  PanelGap,
-  PanelInset,
-  PanelLine,
   syncControlFocus,
 } from './form-elements';
 import { legacyInput, TextField, type LegacyTextInput } from './text-field';
@@ -209,12 +207,6 @@ class FeedbackView extends ScrollView {
     this.style.borderBottomStyle = 'solid';
     this.style.borderColor = themeColor('primary');
 
-    const title = new PanelLine(t(TITLE));
-    title.style.color = themeColor('primary');
-    title.style.bold = true;
-    const titleRow = new PanelInset({ left: 1 });
-    titleRow.append(title);
-
     this.#subtitle.style.userSelect = 'none';
     this.#contactError.style.color = themeColor('error');
     this.#contentFrame = new FieldFrame(content);
@@ -222,17 +214,23 @@ class FeedbackView extends ScrollView {
     this.#contentFrame.style.minHeight = MIN_FIELD_LINES + 2;
     this.#contactFrame = new FieldFrame(contact);
     this.#contactErrorRow = this.#createFieldRow('contact', this.#contactError);
+    const gap1 = new Box();
+    gap1.style.height = 1;
+    const gap2 = new Box();
+    gap2.style.height = 1;
+    const gap3 = new Box();
+    gap3.style.height = 1;
     this.append(
-      titleRow,
+      new DialogTitleRow({ title: t(TITLE) }),
       this.#hint.element,
-      new PanelGap(),
+      gap1,
       this.#createFieldRow('content', this.#subtitle),
       this.#contentFrame,
-      new PanelGap(),
+      gap2,
       this.#createFieldRow('contact', this.#contactLabel),
       this.#contactFrame,
       this.#contactErrorRow,
-      new PanelGap(),
+      gap3,
     );
   }
 
@@ -255,7 +253,8 @@ class FeedbackView extends ScrollView {
   }
 
   #createFieldRow(field: FeedbackDialogField, text: TextBlock): Box {
-    const row = new PanelInset({ left: 1 });
+    const row = new Box();
+    row.style.paddingLeft = 1;
     row.append(text);
     row.addEventListener('pointerdown', (event) => {
       if (event.button !== 'left') return;

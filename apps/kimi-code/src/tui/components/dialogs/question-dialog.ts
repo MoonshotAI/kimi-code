@@ -43,9 +43,6 @@ import {
   handleDockKey,
   HOVER_BG,
   laidOutWidth,
-  PanelGap,
-  PanelInset,
-  PanelLine,
   syncControlFocus,
   type TabStripItem,
 } from './form-elements';
@@ -108,14 +105,22 @@ function appendWrapped(
   }
 }
 
+function createGap(): Box {
+  const gap = new Box();
+  gap.style.height = 1;
+  return gap;
+}
+
 class PrefixedRow extends Box {
-  readonly #prefix = new PanelLine();
+  readonly #prefix = new TextBlock();
   readonly #text = new TextBlock();
 
   constructor(prefix = '', text = '') {
     super();
 
     this.style.flexDirection = 'row';
+    this.#prefix.style.textWrap = 'nowrap';
+    this.#prefix.style.textOverflow = 'ellipsis';
     this.#prefix.style.flexShrink = 0;
     this.#prefix.style.userSelect = 'none';
     this.#prefix.style.pointerEvents = 'none';
@@ -141,16 +146,20 @@ class PrefixedRow extends Box {
 function insetText(left: number, text: string, tone: ColorToken): Box {
   const block = new TextBlock(text);
   block.style.color = themeColor(tone);
-  const row = new PanelInset({ left });
+  const row = new Box();
+  row.style.paddingLeft = left;
   row.append(block);
   return row;
 }
 
 function insetTitle(text: string, tone: ColorToken): Box {
-  const title = new PanelLine(text);
+  const title = new TextBlock(text);
+  title.style.textWrap = 'nowrap';
+  title.style.textOverflow = 'ellipsis';
   title.style.color = themeColor(tone);
   title.style.bold = true;
-  const row = new PanelInset({ left: 1 });
+  const row = new Box();
+  row.style.paddingLeft = 1;
   row.append(title);
   return row;
 }
@@ -190,11 +199,13 @@ function paintOption({ tone, bold }: OptionLook, text: string): string {
 }
 
 class OtherAnswerRow extends Box {
-  readonly #prefix = new PanelLine();
+  readonly #prefix = new TextBlock();
 
   constructor(answer: DomInput) {
     super();
     this.style.flexDirection = 'row';
+    this.#prefix.style.textWrap = 'nowrap';
+    this.#prefix.style.textOverflow = 'ellipsis';
     this.#prefix.style.flexShrink = 0;
     this.#prefix.style.userSelect = 'none';
     this.append(this.#prefix, answer);
@@ -255,7 +266,7 @@ class QuestionView extends Box {
       questionRow(' ? ', 'primary', question, 'primary'),
       this.#guide,
       ...body,
-      new PanelGap(),
+      createGap(),
       ...options,
       this.#range.element,
     );
@@ -276,11 +287,13 @@ class QuestionView extends Box {
 }
 
 class SubmitActionRow extends Box {
-  readonly #line = new PanelLine();
+  readonly #line = new TextBlock();
 
   constructor(readonly index: number) {
     super();
     this.style.userSelect = 'none';
+    this.#line.style.textWrap = 'nowrap';
+    this.#line.style.textOverflow = 'ellipsis';
     this.append(this.#line);
   }
 
@@ -309,14 +322,14 @@ class SubmitView extends Box {
     this.append(
       title,
       this.#warning,
-      new PanelGap(),
+      createGap(),
       ...this.#answers.flatMap((answer, index) => [
         questionRow(prefix, 'textDim', questions[index] ?? '', 'text'),
         answer,
       ]),
-      new PanelGap(),
+      createGap(),
       insetText(1, t(SUBMIT_PROMPT), 'text'),
-      new PanelGap(),
+      createGap(),
       ...actions,
     );
   }
@@ -448,21 +461,21 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
       tone: 'textDim',
       separator: '  ',
       shownAt: this.shownAt,
-      active: () => this.isFocused,
-      onSelect: (targetTab) => {
-        this.gotoTab(targetTab);
-        this.syncDom(true);
-      },
-      onWheelStep: (delta) => {
-        this.gotoTab(this.currentTab + delta);
-        this.syncDom(true);
-      },
+      wheelSteppable: true,
+    });
+    tabs.addEventListener('tabselect', (event) => {
+      this.gotoTab(event.detail.index);
+      this.syncDom(true);
+    });
+    tabs.addEventListener('wheelstep', (event) => {
+      this.gotoTab(this.currentTab + event.detail.delta);
+      this.syncDom(true);
     });
     head.append(
       insetTitle(t({ en: 'question', zh: '提问' }), 'primary'),
-      new PanelGap(),
+      createGap(),
       tabs,
-      new PanelGap(),
+      createGap(),
     );
 
     const body = new Box();
@@ -480,7 +493,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     const foot = new Box();
     foot.style.borderBottomStyle = 'solid';
     const hint = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0 });
-    foot.append(new PanelGap(), hint.element);
+    foot.append(createGap(), hint.element);
 
     return {
       head,
@@ -571,6 +584,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
 
     const headWidth =
       dom.laidOutHeadWidth > 0 ? dom.laidOutHeadWidth : dom.head.getBoundingClientRect().width;
+    dom.tabs.disabled = !this.isFocused;
     dom.tabs.sync(this.buildDomTabItems(), this.currentTab, headWidth);
 
     const bodyWidth = laidOutWidth(dom.body, dom.laidOutBodyWidth);
@@ -619,8 +633,8 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     const { visible, hiddenCount } = this.visibleQuestionBodySlice(questionIdx);
     if (visible.length === 0) return [];
     const rows = [
-      new PanelGap(),
-      ...visible.map((line) => (line === '' ? new PanelGap() : insetText(3, line, 'textDim'))),
+      createGap(),
+      ...visible.map((line) => (line === '' ? createGap() : insetText(3, line, 'textDim'))),
     ];
     if (hiddenCount > 0) {
       const more = t({

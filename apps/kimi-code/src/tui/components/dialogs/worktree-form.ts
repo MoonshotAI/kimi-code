@@ -36,8 +36,6 @@ import {
   FieldLabel,
   HOVER_BG,
   isCancelKey,
-  PanelInset,
-  PanelLine,
   PRESS_BG,
   syncControlFocus,
 } from './form-elements';
@@ -95,12 +93,14 @@ function activePillText(label: string): string {
   return `[ ${label} ]`;
 }
 
-class SessionPill extends PanelLine {
+class SessionPill extends TextBlock {
   constructor(
     readonly choice: WorktreeSessionAction,
     readonly label: string,
   ) {
     super();
+    this.style.textWrap = 'nowrap';
+    this.style.textOverflow = 'ellipsis';
     this.style.flexShrink = 0;
     this.style.userSelect = 'none';
     this.style['&:hover'] = { backgroundColor: HOVER_BG };
@@ -163,7 +163,9 @@ class WorktreeFormView extends ScrollView {
       card.append(row);
     }
 
-    const title = new PanelLine(` ${t(TITLE)} `);
+    const title = new TextBlock(` ${t(TITLE)} `);
+    title.style.textWrap = 'nowrap';
+    title.style.textOverflow = 'ellipsis';
     title.style.position = 'absolute';
     title.style.top = 0;
     title.style.left = 2;
@@ -172,7 +174,8 @@ class WorktreeFormView extends ScrollView {
     title.style.userSelect = 'none';
     const titledCard = new Box();
     titledCard.append(card, title);
-    const statusRow = new PanelInset({ left: 1 });
+    const statusRow = new Box();
+    statusRow.style.paddingLeft = 1;
     statusRow.append(this.#status);
     this.append(titledCard, this.#hint.element, statusRow);
   }
@@ -213,7 +216,9 @@ class WorktreeFormView extends ScrollView {
         this.dispatchEvent(new TuiCustomEvent('choiceclick', { detail: { choice } }));
       });
     }
-    const gap = new PanelLine(OPTION_GAP);
+    const gap = new TextBlock(OPTION_GAP);
+    gap.style.textWrap = 'nowrap';
+    gap.style.textOverflow = 'ellipsis';
     gap.style.flexShrink = 0;
     gap.style.userSelect = 'none';
     gap.style.pointerEvents = 'none';

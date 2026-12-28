@@ -938,5 +938,83 @@ describe('ReportDialog as an element', () => {
       expect(events.at(-1)).toBe('close');
     });
     expect(state.activeDialog).toBeNull();
+    state.ui.stop();
+  });
+
+  it('paints native hover and active backgrounds on the action button and only invokes on an inside release', async () => {
+    const { state, vt } = await start();
+    const screen = domScreen(state);
+    vt.sendInput('\u001B]11;rgb:1818/1818/1818\u0007');
+    vt.sendInput('\u001B[?1;2c');
+    await new Promise<void>((resolve) => process.nextTick(resolve));
+    screen.renderNow();
+    await vt.flush();
+    const ran: string[] = [];
+    const page = new TextBlock(
+      Array.from({ length: 6 }, (_, line) => `report line ${String(line)}`).join('\n'),
+    );
+    const dialog = openReportDialog(screen, state, {
+      title: 'Report',
+      pages: [[page]],
+      actionLabel: 'reload',
+    });
+    dialog.addEventListener('actioninvoke', () => ran.push('reload'));
+    await settle(vt, shows('R reload'));
+
+    const rows = vt.getViewport();
+    const actionY = rows.findIndex((row) => row.includes('R reload'));
+    const actionX = rows[actionY]!.indexOf('R reload');
+    const offY = rows.findIndex((row) => row.includes('report line 2'));
+    const offX = rows[offY]!.indexOf('report line 2');
+    const on = { x: actionX, y: actionY };
+    const off = { x: offX, y: offY };
+    const bgAtAction = (): string => {
+      const cell = vt.getCell(on.x, on.y);
+      return `${String(cell.bgMode)}:${String(cell.bg)}`;
+    };
+    const gestures = [
+      [35, 'M', on],
+      [0, 'M', on],
+      [32, 'M', off],
+      [32, 'M', on],
+      [0, 'm', on],
+      [35, 'M', off],
+      [35, 'M', on],
+      [0, 'M', on],
+      [32, 'M', off],
+      [0, 'm', off],
+      [35, 'M', on],
+      [0, 'M', on],
+      [0, 'm', on],
+    ] as const;
+
+    const looks: string[] = [];
+    for (const [code, final, pos] of gestures) {
+      vt.sendInput(`\u001B[<${String(code)};${String(pos.x + 1)};${String(pos.y + 1)}${final}`);
+      screen.renderNow();
+      await vt.flush();
+      looks.push(bgAtAction());
+    }
+
+    const [hovered, pressed, , , , idle] = looks;
+    expect(new Set([hovered, pressed, idle]).size).toBe(3);
+    expect(idle).toBe('0:-1');
+    expect(looks).toEqual([
+      hovered,
+      pressed,
+      pressed,
+      pressed,
+      hovered,
+      idle,
+      hovered,
+      pressed,
+      pressed,
+      idle,
+      hovered,
+      pressed,
+      hovered,
+    ]);
+    expect(ran).toEqual(['reload', 'reload']);
+    state.ui.stop();
   });
 });

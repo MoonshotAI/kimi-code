@@ -77,15 +77,14 @@ function loadingReport(): ReportDialog {
 }
 
 function tabStrip(): DomTabStrip {
-  const strip = new DomTabStrip({
+  return new DomTabStrip({
     tone: 'textDim',
     shownAt: 0,
-    active: () => true,
-    onSelect: vi.fn(),
-    onWheelStep: vi.fn(),
+    wheelSteppable: true,
+    items: [{ text: ' One ' }, { text: ' Two ' }],
+    activeIndex: 0,
+    availableWidth: 40,
   });
-  strip.sync([{ text: ' One ' }, { text: ' Two ' }], 0, 40);
-  return strip;
 }
 
 async function startScreen(): Promise<{ readonly vt: VirtualTerminal; readonly screen: TuiDomScreen }> {

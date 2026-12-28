@@ -6,7 +6,6 @@ import {
   Span,
   TextBlock,
   themeColor,
-  type BoxStyle,
   type DomComponent,
   type Element,
   type SpanStyle,
@@ -22,12 +21,6 @@ import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 export const UNFOCUSED_OPACITY = 0.55;
 
-export function span(text: string, style: SpanStyle): Span {
-  const node = new Span(text);
-  Object.assign(node.style, style);
-  return node;
-}
-
 export const ONE_ROW = { textWrap: 'nowrap', textOverflow: 'ellipsis' } as const satisfies Partial<TextBlockStyle>;
 
 export const DECORATION = {
@@ -35,75 +28,14 @@ export const DECORATION = {
   pointerEvents: 'none',
 } as const satisfies SpanStyle;
 
-export function singleLine(text: string, style: Partial<TextBlockStyle> = {}): TextBlock {
-  const block = new TextBlock(text);
-  Object.assign(block.style, ONE_ROW, style);
-  return block;
-}
-
-export function multiLine(text: string, style: Partial<TextBlockStyle> = {}): TextBlock {
-  const block = new TextBlock(text);
-  Object.assign(block.style, style);
-  return block;
-}
-
 export function textRows(text: string, width: number): number {
   return wrapTextWithAnsi(text, Math.max(1, width)).length;
 }
 
-export function wrappingRow(style: Partial<BoxStyle>, ...items: Element[]): Box {
-  const row = new Box();
-  Object.assign(row.style, { flexDirection: 'row', flexWrap: 'wrap', ...style });
-  row.append(...items);
-  return row;
-}
-
-export function blankRow(): Box {
-  const box = new Box();
-  box.style.height = 1;
-  return box;
-}
-
-export function wrapped(text: string, tone: ColorToken): TextBlock | undefined {
-  const words = text.trim().split(/\s+/).join(' ');
-  if (words.length === 0) return undefined;
-  const block = new TextBlock(words);
-  block.style.color = themeColor(tone);
-  return block;
-}
-
-export function wrappedText(indent: number, text: string, tone: ColorToken): Box[] {
-  const block = wrapped(text, tone);
-  return block === undefined ? [] : [indented(indent, block)];
-}
-
-export function indented(indent: number, block: TextBlock): Box {
-  const box = new Box();
-  box.style.paddingLeft = indent;
-  box.append(block);
-  return box;
-}
-
-export function indentedLine(text: string, style: Partial<TextBlockStyle>): Box {
-  const shown = text.trimStart();
-  return indented(text.length - shown.length, singleLine(shown, style));
-}
-
-export const RULED_FRAME_STYLE = {
-  borderTopStyle: 'solid',
-  borderBottomStyle: 'solid',
-  borderColor: themeColor('primary'),
-} as const satisfies BoxStyle;
-
-export function ruledFrame(): Box {
-  const frame = new Box();
-  Object.assign(frame.style, RULED_FRAME_STYLE, { flexShrink: 0 });
-  return frame;
-}
-
 export function listView(): ScrollView {
   const view = new ScrollView();
-  Object.assign(view.style, { flexShrink: 1, minHeight: 1 });
+  view.style.flexShrink = 1;
+  view.style.minHeight = 1;
   return view;
 }
 
@@ -112,20 +44,11 @@ export function revealRow(row: Element | undefined): void {
   row?.children[0]?.scrollIntoView({ block: 'nearest' });
 }
 
-export function ruledHead(): Box {
-  const head = new Box();
-  Object.assign(head.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
-  return head;
-}
-
-export function ruledFoot(): Box {
-  const foot = new Box();
-  Object.assign(foot.style, { borderBottomStyle: 'solid', borderColor: themeColor('primary') });
-  return foot;
-}
-
 export function pointerSpan(): Span {
-  return span('', DECORATION);
+  const node = new Span('');
+  node.style.userSelect = 'none';
+  node.style.pointerEvents = 'none';
+  return node;
 }
 
 export interface ChoiceLine {
@@ -137,7 +60,9 @@ export interface ChoiceLine {
 export function choiceLine(label: string): ChoiceLine {
   const pointer = pointerSpan();
   const text = new Span(label);
-  const line = singleLine('');
+  const line = new TextBlock('');
+  line.style.textWrap = 'nowrap';
+  line.style.textOverflow = 'ellipsis';
   line.append(pointer, text);
   return { line, pointer, label: text };
 }
@@ -176,9 +101,15 @@ export interface SpinnerLine {
 }
 
 export function spinnerLine(): SpinnerLine {
-  const spinner = span('', { color: themeColor('accent'), ...DECORATION });
-  const text = span('', { color: themeColor('text') });
-  const line = singleLine('');
+  const spinner = new Span('');
+  spinner.style.color = themeColor('accent');
+  spinner.style.userSelect = 'none';
+  spinner.style.pointerEvents = 'none';
+  const text = new Span('');
+  text.style.color = themeColor('text');
+  const line = new TextBlock('');
+  line.style.textWrap = 'nowrap';
+  line.style.textOverflow = 'ellipsis';
   line.append(spinner, text);
   return { line, spinner, text };
 }

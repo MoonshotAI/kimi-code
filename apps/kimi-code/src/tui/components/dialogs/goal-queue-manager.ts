@@ -7,7 +7,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, ScrollView, Span, TextArea, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Box, ScrollView, Span, TextArea, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -22,6 +22,7 @@ import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { moreBelowLabel, SearchableList } from '#/tui/utils/searchable-list';
 
+import { DialogTitleRow } from './choice-picker';
 import {
   ElementDialog,
   listView,
@@ -33,9 +34,6 @@ import {
 } from './dialog-elements';
 import {
   isMultilineSubmitKey,
-  PanelGap,
-  PanelInset,
-  PanelLine,
   renderFramedCard,
   SingleFieldCardDialog,
 } from './form-elements';
@@ -86,7 +84,7 @@ const MOVING_STATE: LocalizedText = { en: '  selected', zh: '  已选中' };
 class GoalRow extends Box {
   readonly #pointer = pointerSpan();
   readonly #text = new Span();
-  readonly #state = new PanelLine(t(MOVING_STATE));
+  readonly #state = new TextBlock(t(MOVING_STATE));
 
   constructor(
     readonly goal: UpcomingGoal,
@@ -100,8 +98,12 @@ class GoalRow extends Box {
     number.style.userSelect = 'none';
     number.style.pointerEvents = 'none';
     this.#text.append(number, formatListObjective(goal.objective));
-    const label = new PanelLine();
+    const label = new TextBlock();
+    label.style.textWrap = 'nowrap';
+    label.style.textOverflow = 'ellipsis';
     label.append(this.#pointer, this.#text);
+    this.#state.style.textWrap = 'nowrap';
+    this.#state.style.textOverflow = 'ellipsis';
     this.#state.style.color = themeColor('success');
     this.#state.style.flexShrink = 0;
     this.#state.style.userSelect = 'none';
@@ -127,19 +129,20 @@ class GoalQueueView extends ScrollView {
     this.style.borderTopStyle = 'solid';
     this.style.borderBottomStyle = 'solid';
     this.style.borderColor = themeColor('primary');
-    const title = new PanelLine(t({ en: 'Upcoming goals', zh: '后续目标' }));
-    title.style.color = themeColor('primary');
-    title.style.bold = true;
-    const titleRow = new PanelInset({ left: 1 });
-    titleRow.append(title);
-    this.#more.append(new PanelGap(), this.#moreNote.element);
+    const moreGap = new Box();
+    moreGap.style.height = 1;
+    this.#more.append(moreGap, this.#moreNote.element);
+    const topGap = new Box();
+    topGap.style.height = 1;
+    const bottomGap = new Box();
+    bottomGap.style.height = 1;
     this.append(
-      titleRow,
+      new DialogTitleRow({ title: t({ en: 'Upcoming goals', zh: '后续目标' }) }),
       this.#hint.element,
-      new PanelGap(),
+      topGap,
       this.#list,
       this.#more,
-      new PanelGap(),
+      bottomGap,
     );
   }
 
@@ -167,9 +170,12 @@ class GoalQueueView extends ScrollView {
 }
 
 function createEmptyNote(): Box {
-  const note = new PanelLine(t(NO_UPCOMING_GOALS));
+  const note = new TextBlock(t(NO_UPCOMING_GOALS));
+  note.style.textWrap = 'nowrap';
+  note.style.textOverflow = 'ellipsis';
   note.style.color = themeColor('textMuted');
-  const row = new PanelInset({ left: 2 });
+  const row = new Box();
+  row.style.paddingLeft = 2;
   row.append(note);
   return row;
 }

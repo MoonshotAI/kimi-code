@@ -49,9 +49,6 @@ import {
   handleDockKey,
   HOVER_BG,
   laidOutWidth,
-  PanelGap,
-  PanelInset,
-  PanelLine,
   syncControlFocus,
 } from './form-elements';
 import { paintHoverRow } from './hover-row';
@@ -274,8 +271,10 @@ function toned(text: string, tone: ColorToken): Span {
   return part;
 }
 
-function cutLine(text: string, tone: ColorToken): PanelLine {
-  const line = new PanelLine(text);
+function cutLine(text: string, tone: ColorToken): TextBlock {
+  const line = new TextBlock(text);
+  line.style.textWrap = 'nowrap';
+  line.style.textOverflow = 'ellipsis';
   line.style.color = themeColor(tone);
   return line;
 }
@@ -286,8 +285,10 @@ function wrappedLine(text: string, tone: ColorToken): TextBlock {
   return line;
 }
 
-function taggedLine(tag: string, text: string): PanelLine {
-  const line = new PanelLine();
+function taggedLine(tag: string, text: string): TextBlock {
+  const line = new TextBlock();
+  line.style.textWrap = 'nowrap';
+  line.style.textOverflow = 'ellipsis';
   line.append(toned(tag, 'accent'), toned(text, 'textStrong'));
   return line;
 }
@@ -304,9 +305,13 @@ function diffElements(block: DiffDisplayBlock): Element[] {
   });
   const [head, ...rows] = lines;
   if (head === undefined) return [];
-  const header = new PanelLine();
+  const header = new TextBlock();
+  header.style.textWrap = 'nowrap';
+  header.style.textOverflow = 'ellipsis';
   header.append(...spansFromAnsi(head));
-  const diff = new PanelLine();
+  const diff = new TextBlock();
+  diff.style.textWrap = 'nowrap';
+  diff.style.textOverflow = 'ellipsis';
   for (const [index, row] of rows.entries()) {
     const plain = row.replaceAll(ANSI_SGR_RE, '');
     const nodes = spansFromAnsi(row);
@@ -330,7 +335,9 @@ function diffElements(block: DiffDisplayBlock): Element[] {
 function fileContentElements(block: FileContentDisplayBlock): Element[] {
   const lines = highlightLines(block.content, block.language ?? langFromPath(block.path));
   const shown = lines.slice(0, CONTENT_SUMMARY_MAX_LINES);
-  const code = new PanelLine();
+  const code = new TextBlock();
+  code.style.textWrap = 'nowrap';
+  code.style.textOverflow = 'ellipsis';
   for (const [index, line] of shown.entries()) {
     const number = decoration(`${String(index + 1).padStart(4)}  `);
     number.style.color = themeColor('diffGutter');
@@ -375,7 +382,8 @@ function shellElements(block: Extract<DisplayBlock, { type: 'shell' }>): Element
     elements.push(row);
   }
   if (hasText(block.description)) {
-    const description = new PanelInset({ left: 2 });
+    const description = new Box();
+    description.style.paddingLeft = 2;
     description.append(wrappedLine(block.description, 'textDim'));
     elements.push(description);
   }
@@ -439,7 +447,14 @@ function displayBlockElements(block: DisplayBlock): Element[] {
 }
 
 function paragraphs(text: string, tone: ColorToken): Element[] {
-  return text.split('\n').map((line) => (line === '' ? new PanelGap() : wrappedLine(line, tone)));
+  return text.split('\n').map((line) => {
+    if (line === '') {
+      const gap = new Box();
+      gap.style.height = 1;
+      return gap;
+    }
+    return wrappedLine(line, tone);
+  });
 }
 
 function normalizeApprovalText(text: string): string {
@@ -505,12 +520,12 @@ interface ApprovalChoiceState {
 }
 
 class ApprovalChoiceRow extends Box {
-  readonly normalRow = new PanelInset({ left: 2 });
-  readonly #line = new PanelLine();
+  readonly normalRow = new Box();
+  readonly #line = new TextBlock();
   readonly #pointer = new Span();
   readonly #label: Span;
-  readonly #description = new PanelInset({ left: 7 });
-  readonly #feedbackRow = new PanelInset({ left: 2 });
+  readonly #description = new Box();
+  readonly #feedbackRow = new Box();
 
   constructor(
     readonly choice: ApprovalPanelChoice,
@@ -519,6 +534,11 @@ class ApprovalChoiceRow extends Box {
   ) {
     super();
 
+    this.normalRow.style.paddingLeft = 2;
+    this.#line.style.textWrap = 'nowrap';
+    this.#line.style.textOverflow = 'ellipsis';
+    this.#description.style.paddingLeft = 7;
+    this.#feedbackRow.style.paddingLeft = 2;
     const text = `${String(index + 1)}. ${choice.label}`;
     this.#label = new Span(text);
     this.#pointer.style.color = themeColor('accent');
@@ -561,10 +581,13 @@ class ChoiceDescription extends Box {
 
   constructor() {
     super();
-    const area = new PanelInset({ left: 2 });
+    const area = new Box();
+    area.style.paddingLeft = 2;
     area.style.userSelect = 'none';
     area.append(...this.#lines);
-    this.append(new PanelGap(), area);
+    const gap = new Box();
+    gap.style.height = 1;
+    this.append(gap, area);
   }
 
   show(rows: readonly string[], height: number, width: number): void {
@@ -662,7 +685,8 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
   }
 
   protected override createDom(): ApprovalDomElements {
-    const body = new PanelInset({ left: 2 });
+    const body = new Box();
+    body.style.paddingLeft = 2;
     body.append(...this.bodyElements());
 
     const foot = new Box();
@@ -678,7 +702,11 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
     choices.append(...rows);
     const description = new ChoiceDescription();
     const hint = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0 });
-    foot.append(new PanelGap(), choices, description, new PanelGap(), hint.element);
+    const topGap = new Box();
+    topGap.style.height = 1;
+    const bottomGap = new Box();
+    bottomGap.style.height = 1;
+    foot.append(topGap, choices, description, bottomGap, hint.element);
     bindPanelKeys(foot, (data) => {
       if (!this.handleKey(data)) {
         if (!matchesKey(data, Key.enter)) return false;
@@ -710,16 +738,23 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
     mark.style.bold = true;
     const question = toned(headerFor(toolName), 'borderFocus');
     question.style.bold = true;
-    const title = new PanelLine();
+    const title = new TextBlock();
+    title.style.textWrap = 'nowrap';
+    title.style.textOverflow = 'ellipsis';
     title.append(mark, question);
     if (environment !== undefined) title.append(toned(`  ${environment}`, 'textDim'));
     if (subagent !== undefined) title.append(toned(`  ${subagentLabel(subagent)}`, 'textDim'));
-    const titleRow = new PanelInset({ left: 2 });
+    const titleRow = new Box();
+    titleRow.style.paddingLeft = 2;
     titleRow.append(title);
     const head = new Box();
     head.style.borderTopStyle = 'solid';
     head.append(titleRow);
-    if (this.visibleBlocks().length > 0 || description) head.append(new PanelGap());
+    if (this.visibleBlocks().length > 0 || description) {
+      const gap = new Box();
+      gap.style.height = 1;
+      head.append(gap);
+    }
     return head;
   }
 
