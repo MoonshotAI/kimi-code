@@ -3891,6 +3891,25 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(sessionWarningsResponseSchema.parse(body.data)).toEqual({ warnings: [] });
   });
 
+  it('returns the paths of unavailable session directories for localized warnings', async () => {
+    const cwd = home as string;
+    const extra = join(cwd, 'notes, 归档');
+    await mkdir(extra);
+    const { id } = (await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } })).body.data;
+    const core = (server as RunningServer).core.accessor;
+    await resumeSessionById(core, id, { additionalDirs: [extra] });
+    await closeSessionById(core, id);
+    await rm(extra, { recursive: true });
+
+    const { body } = await getJson<unknown>(`/api/v1/sessions/${id}/warnings`);
+    expect(sessionWarningsResponseSchema.parse(body.data).warnings).toContainEqual({
+      code: 'additional-dirs-missing',
+      severity: 'warning',
+      message: expect.stringContaining(slashPathOf(extra)),
+      details: { project_paths: [], session_paths: [slashPathOf(extra)] },
+    });
+  });
+
   it('returns 40401 for warnings of a missing session', async () => {
     const { body } = await getJson<null>('/api/v1/sessions/sess_missing_warnings/warnings');
     expect(body.code).toBe(40401);

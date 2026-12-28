@@ -90,6 +90,8 @@ import {
 } from '#/constant/app';
 import { drainStdio, readerGone, tolerateClosedReader } from '#/cli/headless-exit';
 import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
+import { formatSessionWarning } from '#/tui/utils/session-warning';
 import { currentKimiProfile, currentKimiRegionResolution } from '#/utils/region';
 import { isDirectory, resumeElsewhereHint } from '#/utils/session-directory';
 
@@ -296,6 +298,13 @@ export async function runV2Print(
     flushWires = () => flushSessionWires(resolved.session, resolved.agent);
     sessionJournalScope = `${resolved.session.accessor.get(ISessionContext).scope('agents')}/`;
 
+    const { missingWarning } = resolved.session.accessor.get(ISessionAdditionalDirs);
+    if (missingWarning !== undefined) {
+      const { readTuiConfigFile } = await import('#/tui/config');
+      setLocale((await readTuiConfigFile())?.language ?? DEFAULT_LOCALE);
+      stderr.write(`${formatSessionWarning(missingWarning)}\n`);
+    }
+
     telemetryService.setContext({ session_id: resolved.session.id, model: resolved.telemetryModel });
     setTelemetryContext({ sessionId: resolved.session.id });
     setTelemetryModel(resolved.telemetryModel);
@@ -478,8 +487,6 @@ async function resolveNativeSession(
     if (session === undefined) {
       throw new Error(`Session "${id}" not found.`);
     }
-    const { missingWarning } = session.accessor.get(ISessionAdditionalDirs);
-    if (missingWarning !== undefined) stderr.write(`Warning: ${missingWarning}\n`);
     return session;
   };
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { createComposerSnapshot, parseComposerSnapshot, textToDoc, type ComposerDocumentSnapshot, reviveQuoteBlockLinks } from '../../editor/model';
-import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch, type ComponentPublicInstance } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch, watchEffect, type ComponentPublicInstance } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
@@ -9,6 +9,9 @@ import { useSidebarTabs } from '../../core/composables';
 import { BottomSheet, canChoose, ChatPane, choiceText, JumpToBottomPill, ModelSwitchLine, openQuestions, openWrapUpQuestion, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches, WrapUpChoicesKey, ErrorBoundary, Composer, WorkspaceTrustDialog, WorkspaceRecentSessions, ConversationToc, type ConversationTocItem, KimiCodeWordmark, KimiMascotPeek, CreateEnvironmentPicker, CreateSourceBranchPicker, turnHasOutput, turnTocTitle, type WrapUpKeyFocus } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon, WorkspacePickMenu } from '../../features/support';
 import { hostsStore, configStore, sessionShellStore, promptStore, approvalsStore, sessionRuntimeStore } from '../../client/stores';
+import { firstPromptsFor, settleFirstPrompt } from '../../client/lib/firstPromptDrafts';
+import { useMainConversation } from '../../client/composables/useMainConversation';
+import { findPromptTurn } from '../../core/conversation';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
 import ChatDock from './ChatDock.vue';
@@ -175,14 +178,29 @@ function gateSubmit(): boolean {
 }
 
 
-const isEmptyDraft = computed(() => turns.value.length === 0 && !sessionLoading.value);
+const firstPrompts = computed(() => firstPromptsFor(activeWorkspaceId.value, props.sessionId, draftEntryNonce.value));
+const firstSend = computed(() => firstPrompts.value.find(item => item.status === 'pending'));
+const { activeMainConversation } = useMainConversation();
+watchEffect(() => {
+  const sid = props.sessionId;
+  if (!sid) return;
+  for (const item of firstPrompts.value) {
+    if (item.status !== 'unknown' || !item.promptId || !item.original) continue;
+    const conversation = activeMainConversation();
+    if ((conversation?.sessionId === sid && findPromptTurn(conversation.view.turns, item.promptId)) ||
+        promptStore().queueBySession[sid]?.some(queued => queued.promptId === item.promptId)) {
+      settleFirstPrompt(item, 'accepted');
+    }
+  }
+});
+const isEmptyDraft = computed(() => turns.value.length === 0 && !sessionLoading.value && !firstSend.value);
 const showTrustDialog = computed(
   () => trustDenied.value && (trustGateOpen.value || (isEmptyDraft.value && !trustRejected.value)),
 );
 
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
-  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value && !isProjectSession.value,
+  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value && Boolean(props.sessionId) && !isProjectSession.value,
 );
 const conversationWidth = computed(() => props.conversationWidth ?? 0);
 const activeSessionId = computed(() => props.sessionId);
@@ -1030,7 +1048,14 @@ defineExpose({ revealMessage, sendAsUser, sendBlocked, sessionLoading, loadCompo
         @touchmove.passive="onPanesTouchMove"
       >
         <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="contentWrapStyle">
-          <template v-if="turns.length === 0 && !sessionLoading">
+          <div v-if="firstSend && turns.length === 0" class="pending-first" role="status">
+            <div class="pending-first-text">{{ firstSend.original?.text || t('composer.firstAttachments') }}</div>
+            <span class="empty-hint-title is-starting">
+              <Spinner size="sm" />
+              {{ t('conversation.starting') }}
+            </span>
+          </div>
+          <template v-else-if="isEmptyDraft">
             <div class="empty-spacer" />
             <WorkspaceHome
               v-if="showWorkspaceHome"
@@ -1188,7 +1213,7 @@ defineExpose({ revealMessage, sendAsUser, sendBlocked, sessionLoading, loadCompo
         </div>
       </div>
       <ChatDock
-        v-if="!(turns.length === 0 && !sessionLoading)"
+        v-if="!isEmptyDraft"
         :ref="bindChatDock"
         :interrupt-armed="escInterruptArmed"
         :style="chatDockStyle"
@@ -1507,6 +1532,25 @@ defineExpose({ revealMessage, sendAsUser, sendBlocked, sessionLoading, loadCompo
   }
 }
 
+.pending-first {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  font-size: var(--text-sm);
+  padding: var(--space-4) var(--space-3);
+}
+.pending-first-text {
+  justify-self: end;
+  max-width: 85%;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--color-surface);
+  color: var(--color-text);
+  user-select: text;
+}
+.pending-first .empty-hint-title { font-size: inherit; }
 .empty-spacer { flex: 1; }
 .empty-tail {
   min-height: 0;

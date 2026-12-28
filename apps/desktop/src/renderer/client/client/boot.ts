@@ -13,8 +13,7 @@ import { isMobileDeviceFamily } from '../composables/useIsMobile';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
 import { connectionStore } from '../stores/connection';
-import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
-import { effortSwitchStore } from '../stores/effortSwitch';
+import { refreshSwitchConfigs } from '../composables/switchConfigs';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
@@ -400,8 +399,7 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
         if (authResolved) {
           initialized.value = true;
           whenIdle(run.signal, () => {
-            void modelSwitchConfirmStore().refresh({ signal: run.signal });
-            void effortSwitchStore().refresh({ signal: run.signal });
+            void refreshSwitchConfigs({ signal: run.signal });
           });
         }
       }

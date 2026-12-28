@@ -92,6 +92,7 @@ const ModelAliasBaseSchema = z.object({
   offEffort: z.string().optional(),
   betaApi: z.boolean().optional(),
   baseUrl: z.string().optional(),
+  fold: z.boolean().optional(),
   upgrade: ModelUpgradeSchema.optional(),
 });
 
@@ -101,6 +102,7 @@ export const ModelAliasOverrideSchema = ModelAliasBaseSchema.omit({
   protocol: true,
   betaApi: true,
   baseUrl: true,
+  fold: true,
   upgrade: true,
 }).partial();
 

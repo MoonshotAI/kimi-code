@@ -166,6 +166,342 @@ describe('LocalFetchURLProvider requests', () => {
     expect(result.content).toBe('ok');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
+
+  it('passes through application/json with charset verbatim', async () => {
+    const body = '{"标题":"中文内容","snippet":"<tr><td>单元格</td></tr>","quote":"他说\\"你好\\""}';
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(htmlResponse(body, 'application/json; charset=utf-8'));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/data.json');
+
+    expect(result.content).toBe(body);
+    expect(result.kind).toBe('passthrough');
+  });
+
+  it('passes through +json media types verbatim', async () => {
+    const body = '{"data":[{"id":"1","type":"article","attributes":{"title":"Hello"}}]}';
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(htmlResponse(body, 'application/vnd.api+json'));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/api/articles');
+
+    expect(result.content).toBe(body);
+    expect(result.kind).toBe('passthrough');
+  });
+
+  it('passes through an empty JSON object verbatim', async () => {
+    const body = '{}';
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(htmlResponse(body, 'application/json'));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/empty-object');
+
+    expect(result.content).toBe(body);
+    expect(result.kind).toBe('passthrough');
+  });
+
+  it('passes through an empty JSON array verbatim', async () => {
+    const body = '[]';
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(htmlResponse(body, 'application/json'));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/empty-array');
+
+    expect(result.content).toBe(body);
+    expect(result.kind).toBe('passthrough');
+  });
+
+  it('passes through JSON over 50,000 characters without truncation', async () => {
+    const body = JSON.stringify(
+      Array.from({ length: 3000 }, (_, index) => ({
+        id: index,
+        label: `row-${String(index).padStart(6, '0')}`,
+      })),
+    );
+    expect(body.length).toBeGreaterThan(60000);
+    expect(body).not.toContain('\n');
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(htmlResponse(body, 'application/json'));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/large.json');
+
+    expect(result.content).toBe(body);
+    expect(result.kind).toBe('passthrough');
+  });
+});
+
+describe('LocalFetchURLProvider html extraction', () => {
+  function htmlPage(
+    body: string,
+    status = 200,
+    contentType = 'text/html; charset=utf-8',
+  ): Response {
+    return new Response(body, { status, headers: { 'content-type': contentType } });
+  }
+
+  it('separates table cells so columns do not concatenate', async () => {
+    const html =
+      '<table><tr><th>名称</th><th>超时</th><th>次数</th></tr><tr><td>甲</td><td>30</td><td>5</td></tr></table>';
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/table');
+
+    expect(result.kind).toBe('extracted');
+    expect(result.content).toContain('30');
+    expect(result.content).toContain('5');
+    expect(result.content).toContain('|');
+    expect(result.content).toContain('| 30 | 5 |');
+    expect(result.content).not.toContain('305');
+  });
+
+  it('separates colspan cells without losing merged cell text', async () => {
+    const html =
+      '<table><tr><th colspan="2">合并</th></tr><tr><td>值A</td><td>值B</td></tr></table>';
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/colspan-table');
+
+    expect(result.kind).toBe('extracted');
+    expect(result.content).toContain('合并');
+    expect(result.content).toContain('值A');
+    expect(result.content).toContain('值B');
+    expect(result.content).toContain('值A | 值B');
+    expect(result.content).toContain('|');
+  });
+
+  it('separates non-rectangular rows without losing cells', async () => {
+    const html =
+      '<table><tr><th>列一</th><th>列二</th></tr><tr><td>值A</td><td>值B</td></tr><tr><td>单格</td></tr></table>';
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/ragged-table');
+
+    expect(result.kind).toBe('extracted');
+    expect(result.content).toContain('值A');
+    expect(result.content).toContain('值B');
+    expect(result.content).toContain('单格');
+    expect(result.content).toContain('值A | 值B');
+    expect(result.content).toContain('|');
+  });
+
+  it('omits bare URLs for empty-text links while keeping named links', async () => {
+    const html =
+      '<article><p>正文内容若干字，足够长避免空。</p><a href="/vote?id=1"><img src="arrow.gif" alt=""></a><a href="/item?id=1">真实条目</a></article>';
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/list');
+
+    expect(result.content).not.toContain('vote?id=1');
+    expect(result.content).toContain('[真实条目](https://example.com/item?id=1)');
+  });
+
+  it('renders tables nested inside layout tables on separate lines', async () => {
+    const html =
+      '<center><table id="layout"><tr><td><table class="data"><tr><td>Alpha</td><td>10</td></tr><tr><td>Beta</td><td>20</td></tr></table></td></tr></table></center>';
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/nested-table');
+
+    const lines = result.content.split('\n');
+    const alphaLine = lines.findIndex((line) => line.includes('Alpha'));
+    const betaLine = lines.findIndex((line) => line.includes('Beta'));
+    expect(alphaLine).toBeGreaterThanOrEqual(0);
+    expect(betaLine).toBeGreaterThan(alphaLine);
+    expect(result.content).toContain('10');
+    expect(result.content).toContain('20');
+    expect(result.content).not.toContain('Alpha10');
+  });
+
+  it('resolves relative links against the page URL and keeps href', async () => {
+    const html =
+      '<article><p>正文内容若干字，足够长避免空。</p><a href="./detail/1.html">查看详情</a></article>';
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/docs/guide/index.html');
+
+    expect(result.kind).toBe('extracted');
+    expect(result.content).toContain(
+      '[查看详情](https://example.com/docs/guide/detail/1.html)',
+    );
+  });
+
+  it('resolves relative links against the post-redirect final URL', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://cdn.example.com/new/dir/' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        htmlPage(
+          '<article><p>正文内容若干字，足够长避免空</p><a href="item.html">条目</a></article>',
+        ),
+      );
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/start');
+
+    expect(result.kind).toBe('extracted');
+    expect(result.content).toContain('https://cdn.example.com/new/dir/item.html');
+    expect(result.content).toContain('[条目](https://cdn.example.com/new/dir/item.html)');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('prefers base href when resolving relative links', async () => {
+    const html =
+      '<html><head><base href="https://static.example.com/root/"></head><body><article><p>正文内容若干字，足够长避免空</p><a href="a.html">链接A</a></article></body></html>';
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/origin/page.html');
+
+    expect(result.kind).toBe('extracted');
+    expect(result.content).toContain('https://static.example.com/root/a.html');
+    expect(result.content).toContain('[链接A](https://static.example.com/root/a.html)');
+  });
+
+  it('escapes parentheses and whitespace in markdown link targets', async () => {
+    const html =
+      '<article><p>正文内容若干字，足够长避免空</p><a href="/a(b)c">括号链接</a> <a href="/a b">空格链接</a></article>';
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/links');
+
+    expect(result.kind).toBe('extracted');
+    expect(result.content).toContain('a\\(b\\)c');
+    expect(result.content).toContain('a%20b');
+    expect(result.content).toContain('[括号链接](https://example.com/a\\(b\\)c)');
+    expect(result.content).toContain('[空格链接](https://example.com/a%20b)');
+  });
+
+  it('preserves pre line breaks, indentation and a non-closing code fence', async () => {
+    const code = 'line1\n\n\n  indented: 2\n```\nafter: 3';
+    const html = `<article><p>正文内容若干字，足够长避免空</p><pre><code class="language-ts">${code}</code></pre></article>`;
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/code');
+
+    expect(result.kind).toBe('extracted');
+    expect(result.content).toContain('line1\n\n\n  indented: 2');
+    expect(result.content).toContain('after: 3');
+    expect(result.content).toContain('````');
+    expect(result.content).toMatch(
+      /`{4,}[^\n]*\nline1\n\n\n {2}indented: 2\n```\nafter: 3\n`{4,}/,
+    );
+  });
+
+  it('keeps role=alert once and keeps role=status text outside the Alerts block', async () => {
+    const html =
+      '<html><body><div role="alert">同步超时，仅展示部分数据</div><div role="status">本周六系统维护公告</div><article><h1>报告</h1><p>正文内容若干字，足够长避免空，这里是完整的同步报告正文段落。</p></article></body></html>';
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(htmlPage(html));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/report');
+
+    expect(result.kind).toBe('extracted');
+    expect(result.content).toContain('同步超时，仅展示部分数据');
+    expect(result.content.split('同步超时，仅展示部分数据').length - 1).toBe(1);
+    expect(result.content).toContain('本周六系统维护公告');
+    const alertsSection = result.content.includes('Alerts:\n')
+      ? result.content.split('Alerts:\n')[1]!.split('\n\n')[0]!
+      : '';
+    expect(alertsSection).not.toContain('本周六系统维护公告');
+  });
+
+  it('rejects empty shell pages with the existing extraction error', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(htmlPage('<html><body><div id="app"></div></body></html>'));
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    await expect(provider.fetch('https://example.com/shell')).rejects.toThrow(
+      /Failed to extract meaningful content/,
+    );
+  });
+
+  it('rejects a stream exceeding maxBytes without content-length', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array(200));
+        c.close();
+      },
+    });
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(stream, { status: 200, headers: { 'content-type': 'text/plain' } }),
+    );
+    const provider = new LocalFetchURLProvider({ fetchImpl, maxBytes: 100 });
+
+    await expect(provider.fetch('https://example.com/stream-big')).rejects.toThrow(
+      'exceeds maxBytes',
+    );
+  });
+
+  it('cancels oversized streams early instead of reading all chunks', async () => {
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulls += 1;
+        c.enqueue(new Uint8Array(200));
+        if (pulls >= 50) c.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(stream, { status: 200, headers: { 'content-type': 'text/plain' } }),
+    );
+    const provider = new LocalFetchURLProvider({ fetchImpl, maxBytes: 100 });
+
+    await expect(provider.fetch('https://example.com/stream-cancel')).rejects.toThrow(
+      'exceeds maxBytes',
+    );
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(50);
+  });
+
+  it('reads chunked text/plain streams completely within maxBytes', async () => {
+    const text = '第一段，中文内容完整拼接；第二段结束。';
+    const bytes = new TextEncoder().encode(text);
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(bytes.subarray(0, 5));
+        c.enqueue(bytes.subarray(5, 19));
+        c.enqueue(bytes.subarray(19));
+        c.close();
+      },
+    });
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(stream, { status: 200, headers: { 'content-type': 'text/plain' } }),
+    );
+    const provider = new LocalFetchURLProvider({ fetchImpl });
+
+    const result = await provider.fetch('https://example.com/chunked-text');
+
+    expect(result.kind).toBe('passthrough');
+    expect(result.content).toBe(text);
+  });
 });
 
 describe('LocalFetchURLProvider connection safety', () => {

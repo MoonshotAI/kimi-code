@@ -2164,7 +2164,7 @@ function openPr(url: string): void {
       @open-browser-url="openBrowserUrlFromSettings"
       @manage-project="showSettings = false; settingsInitialTab = undefined; projectShell.openSettings($event, 'worktrees')"
       @create-project="showSettings = false; settingsInitialTab = undefined; requestWorkspaceDialog($event)"
-      @open-extensions="closeSettings(); openExtensions()"
+      @open-extensions="closeSettings(); openExtensions({ tab: 'installed' })"
       @login="() => { showSettings = false; openLogin(); }"
       @logout="confirmLogout"
       @close="closeSettings"

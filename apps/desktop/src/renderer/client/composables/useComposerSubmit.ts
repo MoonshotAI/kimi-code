@@ -51,6 +51,7 @@ export interface ComposerSubmitDeps extends AttachmentParts, DecisionParts {
   running: () => boolean;
   skillsWhileRunning?: () => boolean;
   sending: () => boolean;
+  blocked?: () => boolean;
   runningSendMode: () => 'steer' | 'queue';
   sessionBlocked: () => boolean;
   deferReset: () => boolean;
@@ -111,6 +112,7 @@ export function useComposerSubmit({
   running,
   skillsWhileRunning,
   sending,
+  blocked,
   runningSendMode,
   sessionBlocked,
   deferReset,
@@ -212,6 +214,7 @@ export function useComposerSubmit({
   }
 
   function sendWhileRunning(delivery: 'steer' | 'queue'): void {
+    if (blocked?.()) return;
     if (runInstantPluginCommand()) return;
     if (sending()) return;
     const decision = currentSubmitDecision();
@@ -277,6 +280,7 @@ export function useComposerSubmit({
   }
 
   function submitComposer(): void {
+    if (blocked?.()) return;
     if (runInstantPluginCommand()) return;
     const decision = currentSubmitDecision();
     if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;

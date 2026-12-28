@@ -241,20 +241,27 @@ describe('catalog entries', () => {
   it('keeps the thinking levels a model offers', () => {
     const wire = modelCatalogItemSchema.parse({
       provider: 'kimi', model: 'kimi/k2', display_name: 'K2', max_context_size: 256_000,
-      capabilities: ['image'], support_efforts: ['low', 'high'], default_effort: 'high',
+      capabilities: ['image'], support_efforts: ['low', 'high'], default_effort: 'high', fold: false,
     });
     expect(toAppModel(wire)).toEqual({
       id: 'kimi/k2', provider: 'kimi', model: 'kimi/k2', displayName: 'K2', maxContextSize: 256_000,
-      capabilities: ['image'], supportEfforts: ['low', 'high'], defaultEffort: 'high',
+      capabilities: ['image'], supportEfforts: ['low', 'high'], defaultEffort: 'high', fold: false,
     });
   });
 
   it('keeps where a retiring model points and when it retires, without the provider markdown', () => {
     const wire = modelCatalogItemSchema.parse({
-      provider: 'free', model: 'free/old', max_context_size: 1_048_576,
+      provider: 'free', model: 'free/old', max_context_size: 1_048_576, fold: false,
       upgrade: { model: 'free/new', migration_markdown: 'old is retiring', retirement_at: '2026-12-22T16:00:00Z' },
     });
     expect(toAppModel(wire).upgrade).toStrictEqual({ model: 'free/new', retirementAt: '2026-12-22T16:00:00Z' });
+  });
+
+  it('keeps a folded model flag from the catalog wire item', () => {
+    const wire = modelCatalogItemSchema.parse({
+      provider: 'kimi', model: 'kimi/hidden', max_context_size: 256_000, fold: true,
+    });
+    expect(toAppModel(wire).fold).toBe(true);
   });
 
   it('keeps every translation of a marketplace plugin', () => {

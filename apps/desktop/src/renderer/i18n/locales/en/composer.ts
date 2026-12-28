@@ -1,4 +1,13 @@
 export default {
+  draftWhileWaiting: 'Draft your next message…',
+  firstUnknown: 'Delivery unconfirmed. Check the conversation before sending again.',
+  firstFailed: 'Message not sent',
+  nextDraft: 'Unsent draft',
+  firstRestore: 'Restore',
+  firstDismiss: 'Dismiss',
+  firstOccupied: 'Clear the input to restore this draft.',
+  firstStorageError: 'This tab could not save your draft. Copy it before reloading.',
+  firstAttachments: 'Message with attachments',
   inputLabel: 'Message input',
   placeholder: 'Type a message…',
   placeholderHints: "Type <kbd>{'@'}</kbd> to reference files, or start with <kbd>/</kbd> for commands and skills",

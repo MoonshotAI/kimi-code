@@ -44,7 +44,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
 
   const queueFlushFailures = new Map<string, { key: string; count: number }>();
   const unsettledCompactionSessions = new Set<string>();
-  const startingFirstPromptWorkspaces = reactive(new Set<string>());
+  const startingFirstPromptWorkspaces = reactive(new Map<string, 'direct' | 'composer'>());
   const continueStartingSessions = reactive(new Set<string>());
   const continueStartingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const compactStartingSessions = reactive(new Set<string>());
@@ -52,6 +52,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
   let queueEntryCounter = 0;
 
   const isStartingFirstPrompt = computed(() => startingFirstPromptWorkspaces.size > 0);
+  const isStartingWithoutDraft = computed(() => [...startingFirstPromptWorkspaces.values()].includes('direct'));
 
   function showQueue(sid: string, inputs: readonly AppQueuedInput[]): void {
     queueBySession.value = { ...queueBySession.value, [sid]: inputs };
@@ -304,9 +305,9 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     return heldFirstPromptBySession.value[sid] !== undefined;
   }
 
-  function tryBeginStartingFirstPrompt(workspaceId: string): boolean {
+  function tryBeginStartingFirstPrompt(workspaceId: string, source: 'direct' | 'composer' = 'direct'): boolean {
     if (startingFirstPromptWorkspaces.has(workspaceId)) return false;
-    startingFirstPromptWorkspaces.add(workspaceId);
+    startingFirstPromptWorkspaces.set(workspaceId, source);
     return true;
   }
 
@@ -418,6 +419,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     draftEntry,
     draftEntryNonce,
     isStartingFirstPrompt,
+    isStartingWithoutDraft,
     showQueue,
     setQueue,
     clearQueue,

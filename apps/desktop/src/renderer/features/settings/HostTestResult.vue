@@ -104,8 +104,8 @@ onUnmounted(() => {
 .etr-hint { color: var(--color-text-muted); }
 .etr-action { display: inline-flex; align-items: center; align-self: flex-start; gap: var(--space-1); padding: 0; border: none; background: none; color: var(--color-text-faint); font: inherit; cursor: pointer; }
 .etr-action:hover { color: var(--color-text); }
-.etr-command { display: inline; color: var(--color-text-muted); vertical-align: baseline; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
-.etr-hint + .etr-command { margin-inline-start: var(--space-2); }
+.etr-command { display: inline; margin-inline-start: var(--space-2); color: var(--color-link); vertical-align: baseline; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.etr-command:hover { color: var(--color-link-hover); }
 .etr-action:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--p-focus-ring); }
 .etr-detail-block { display: flex; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; max-height: min(160px, 30vh); align-items: flex-start; gap: var(--space-3); padding: var(--space-2) var(--space-3); overflow: auto; border-radius: var(--radius-md); background: var(--color-bg); color: var(--color-text-muted); }
 .etr-detail { flex: 1 1 0; width: 0; min-width: 0; margin: 0; font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

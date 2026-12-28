@@ -6,6 +6,7 @@ import type {
   FeedbackSubmitResult,
 } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
+import type { MissingDirectoryDetails } from '@moonshot-ai/agent-core-v2';
 import type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
 import type { SwarmModeTrigger } from '@moonshot-ai/agent-core-v2/features/swarm/agent/swarm';
 
@@ -202,6 +203,7 @@ export interface ReconnectMcpServerRpcInput extends SessionIdRpcInput {
 }
 
 export interface SessionWarningInfo {
+  readonly details?: MissingDirectoryDetails;
   readonly code: string;
   readonly message: string;
   readonly severity: 'info' | 'warning' | 'error';

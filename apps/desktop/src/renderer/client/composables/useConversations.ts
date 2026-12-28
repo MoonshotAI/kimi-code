@@ -18,6 +18,7 @@ import { agentStatesStore } from '../stores/agentStates';
 import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { useDebugContextOverlay } from './useDebugContextOverlay';
+import { useMainAgentState } from './useMainAgentState';
 import { useWarningActions } from './useWarningActions';
 
 const OLDER_PAGE_SIZE = 20;
@@ -365,6 +366,7 @@ function createConversations() {
     listener: forwardListener(() => conversationHooks?.auxiliary),
   });
 
+  const { isMainCompactingOrStarting } = useMainAgentState();
   const mainConversationProjector = createConversationProjector();
 
   const mainConversations = createConversationPool({
@@ -372,7 +374,7 @@ function createConversations() {
     connection,
     debugContext: () => showDebugContext.value,
     maxParked: 3,
-    retain: (entry) => hasPendingLocalWork(entry.sessionId),
+    retain: (entry) => hasPendingLocalWork(entry.sessionId) || isMainCompactingOrStarting(entry.sessionId),
     listener: { ...forwardListener(() => conversationHooks?.main), onLoadFailed: reportConversationLoadFailure },
     onEvicted: (entry) => {
       mainConversationProjector.forget(entry.sessionId);

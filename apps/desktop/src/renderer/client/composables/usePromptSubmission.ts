@@ -1,3 +1,5 @@
+import { deliverFirstPrompt } from '../lib/firstPromptDrafts';
+import { promptStore } from '../stores/prompt';
 import { sendFlowHost, type SendFlowHost } from './sendFlowHost';
 import { useActiveSession } from './useActiveSession';
 import { usePromptPipeline } from './usePromptPipeline';
@@ -94,11 +96,13 @@ export function createPromptSubmission({ host, drafts, gates, pipeline }: Prompt
         : drafts.nextGeneration();
     if (!gateSid && gateWsId) {
       release();
-      drafts.clearAfterDispatch(payload.snapshot);
-      const started = await pipeline.startSessionAndSendPrompt(gateWsId, prompt);
-      if (started.promptRejected || started.promptStopped === true || (started.sessionId === null && started.concurrent !== true)) {
-        drafts.restoreUnsent(generation, started.sessionId ?? undefined, payload);
-      }
+      await deliverFirstPrompt(
+        gateWsId,
+        promptStore().draftEntryNonce,
+        { text: payload.restoreText ?? payload.text, snapshot: prompt.snapshot },
+        () => drafts.clearAfterDispatch(payload.snapshot),
+        first => pipeline.startSessionAndSendPrompt(gateWsId, prompt, first),
+      );
       return;
     }
     if (!gateSid) {

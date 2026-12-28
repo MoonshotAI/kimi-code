@@ -2235,7 +2235,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         @dragover="onQueueDragOver(qi, $event)"
         @drop="onQueueDrop(qi, $event)"
       >
-        <Tooltip v-if="qi === 0 && !worktreeHoldsPrompts && !isProjectChat" :text="queueSteerLabel">
+        <Tooltip v-if="qi === 0 && !worktreeHoldsPrompts && !isCompacting && !isProjectChat" :text="queueSteerLabel">
           <button
             type="button"
             class="q-send"

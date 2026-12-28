@@ -1,4 +1,5 @@
 import { anthropicProtocol } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/index';
+import { shouldPreserveUnsignedThinking } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/legalize';
 import { googleGenAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/google-genai/index';
 import { openAIProtocol } from '@moonshot-ai/core/llm/builtin/protocol/openai/index';
 import { openAIResponsesProtocol } from '@moonshot-ai/core/llm/builtin/protocol/openai-responses/index';
@@ -28,6 +29,12 @@ const PROTOCOL_BASES: readonly ProtocolBaseDefinition[] = [
 
 export function getProtocolBase(id: ProtocolBaseId): ProtocolBaseDefinition | undefined {
   return PROTOCOL_BASES.find((definition) => definition.id === id);
+}
+
+export function protocolKeepsUnsignedThinking(protocol: Protocol | undefined, modelName: string): boolean {
+  if (protocol === 'openai_responses') return false;
+  if (protocol === 'anthropic') return shouldPreserveUnsignedThinking(modelName);
+  return true;
 }
 
 export function listProtocolBases(): readonly ProtocolBaseDefinition[] {

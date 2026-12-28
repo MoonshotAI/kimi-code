@@ -49,6 +49,7 @@ import type {
   AppMcpEntryConfig,
   AppMcpEntryContent,
   AppMcpParseResult,
+  AppMcpTestResult,
   AppMcpServerLocator,
   AppExportedPluginPackage,
   AppPluginCapabilities,
@@ -224,6 +225,18 @@ const CAPABILITY_PERMISSIONS_TIMEOUT_MS = 250_000;
 
 const WORKTREE_SLOW_REQUEST_TIMEOUT_MS = 2 * 60_000;
 
+const MCP_DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
+const MCP_TEST_TIMEOUT_MARGIN_MS = 10_000;
+const MCP_TEST_TIMEOUT_MAX_MS = 2_147_483_647;
+
+function mcpTestTimeoutMs(entry: AppMcpEntryConfig): number {
+  const configured = entry['startupTimeoutMs'];
+  const startup = typeof configured === 'number' && Number.isFinite(configured) && configured > 0
+    ? configured
+    : MCP_DEFAULT_STARTUP_TIMEOUT_MS;
+  return Math.min(startup + MCP_TEST_TIMEOUT_MARGIN_MS, MCP_TEST_TIMEOUT_MAX_MS);
+}
+
 function fromWireManagedError(data: {
   message: string;
   status?: number;
@@ -362,6 +375,7 @@ import type {
   WireMcpEntry,
   WireMcpEntryContent,
   WireMcpParseResult,
+  WireMcpTestResult,
   WireMcpServerAuthInspection,
   WireManagedWorkspacesResult,
   WireModel,
@@ -785,6 +799,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async createSession(input: {
+    waitForPromptOnRecovery?: boolean;
     title?: string;
     cwd?: string;
     model?: string;
@@ -819,6 +834,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
       if (!isDaemonTimeoutError(error) || sigOpt(input).signal?.aborted) throw error;
       const made = await this.findCreatedSession(createId, input.worktree === undefined ? input.workspaceId : undefined);
       if (made === undefined) throw error;
+      if (input.waitForPromptOnRecovery) {
+        await this.http.get(`/sessions/${encodeURIComponent(made.id)}/prompts`, undefined, sigOpt(input));
+      }
       return toAppSession(made);
     }
   }
@@ -2223,6 +2241,24 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppMcpParseResult(data);
   }
 
+  async testMcpEntry(
+    name: string,
+    entry: AppMcpEntryConfig,
+    target: AppMcpEditTarget = { scope: 'global' },
+    options?: ReadRequestOptions,
+  ): Promise<AppMcpTestResult> {
+    const data = await this.http.post<WireMcpTestResult>('/mcp/entries:test', {
+      name,
+      entry,
+      ...(target.scope === 'project' ? { project_id: target.projectId } : {}),
+    }, { ...options, sensitive: true, timeoutMs: mcpTestTimeoutMs(entry) });
+    return {
+      status: data.status,
+      message: data.message,
+      ...(data.tool_count === undefined ? {} : { toolCount: data.tool_count }),
+    };
+  }
+
   async saveMcpEntries(
     target: AppMcpEditTarget,
     mode: 'create' | 'update',
@@ -3210,6 +3246,18 @@ export class DaemonKimiWebApi implements KimiWebApi {
       cloudRead(options),
     );
     return data.config ?? null;
+  }
+
+  async getClientConfigs(
+    names: readonly string[],
+    options?: ReadRequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const data = await this.http.post<{ configs: Record<string, unknown> }>(
+      '/client-configs/batch',
+      { names: [...names] },
+      cloudRead(options),
+    );
+    return data.configs;
   }
 
   async getResourceConfigItem(

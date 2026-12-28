@@ -3619,6 +3619,9 @@
             "minLength": 1,
             "type": "string"
           },
+          "fold": {
+            "type": "boolean"
+          },
           "max_context_size": {
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -3662,7 +3665,8 @@
         "required": [
           "provider",
           "model",
-          "max_context_size"
+          "max_context_size",
+          "fold"
         ],
         "type": "object"
       },
@@ -3940,6 +3944,33 @@
           "ref"
         ],
         "type": "object"
+      },
+      "GetPluginsResponseOkHooks": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string"
+            },
+            "matcher": {
+              "type": "string"
+            },
+            "timeout": {
+              "maximum": 600,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "command"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "GetPluginsResponseOkMcpServers": {
         "items": {
@@ -18441,6 +18472,9 @@
                             "backend": {
                               "$ref": "#/components/schemas/GetPluginsResponseOkBackend"
                             },
+                            "hooks": {
+                              "$ref": "#/components/schemas/GetPluginsResponseOkHooks"
+                            },
                             "mcp_servers": {
                               "$ref": "#/components/schemas/GetPluginsResponseOkMcpServers"
                             },
@@ -21098,6 +21132,9 @@
                             },
                             "hook_count": {
                               "type": "number"
+                            },
+                            "hooks": {
+                              "$ref": "#/components/schemas/GetPluginsResponseOkHooks"
                             },
                             "host_version": {
                               "type": "string"
@@ -33153,6 +33190,28 @@
                                 "properties": {
                                   "code": {
                                     "type": "string"
+                                  },
+                                  "details": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "project_paths": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "session_paths": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      }
+                                    },
+                                    "required": [
+                                      "project_paths",
+                                      "session_paths"
+                                    ],
+                                    "type": "object"
                                   },
                                   "message": {
                                     "type": "string"

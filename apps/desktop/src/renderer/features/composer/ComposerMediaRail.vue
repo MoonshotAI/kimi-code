@@ -365,6 +365,7 @@ onUnmounted(() => finishDrag(false));
 }
 
 .composer-media-rail :deep(.media-thumb) {
+  will-change: transform;
   transition: transform var(--duration-fast) var(--ease-in-out);
 }
 

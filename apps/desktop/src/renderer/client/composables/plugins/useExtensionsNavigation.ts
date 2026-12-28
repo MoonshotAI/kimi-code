@@ -1,10 +1,16 @@
+import { ref } from 'vue';
 import { getStandaloneMainViewRoute } from '../../client/sessionRoute';
 import { sessionShellStore } from '../../stores/sessionShell';
-import { requestMarketplaceFocus } from './pluginDetailsFocus';
+import { clearMarketplaceFocus, requestMarketplaceFocus } from './pluginDetailsFocus';
+import type { PluginSourceView } from './usePluginDetails';
+
+const requestedTab = ref<PluginSourceView | null>(null);
 
 export function useExtensionsNavigation() {
-  function openExtensions(): void {
-    requestMarketplaceFocus();
+  function openExtensions(options?: { tab?: PluginSourceView }): void {
+    requestedTab.value = options?.tab ?? null;
+    if (options?.tab === undefined) requestMarketplaceFocus();
+    else clearMarketplaceFocus();
     getStandaloneMainViewRoute()?.open('extensions');
   }
 
@@ -13,5 +19,11 @@ export function useExtensionsNavigation() {
     getStandaloneMainViewRoute()?.close();
   }
 
-  return { openExtensions, closeExtensions };
+  function consumeRequestedTab(): PluginSourceView | null {
+    const tab = requestedTab.value;
+    requestedTab.value = null;
+    return tab;
+  }
+
+  return { openExtensions, closeExtensions, requestedTab, consumeRequestedTab };
 }

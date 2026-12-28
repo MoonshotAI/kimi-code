@@ -4,7 +4,7 @@ import { join, normalize } from 'pathe';
 import { parse as parseToml } from 'smol-toml';
 
 import { type CollectionView } from '#/_base/di/collection';
-import { Disposable } from '#/_base/di/lifecycle';
+import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { withoutByteOrderMark } from '#/_base/text/encoding';
 import { TimeoutTimer } from '#/_base/utils/timer';
@@ -22,6 +22,7 @@ import {
   type ConfigDiagnostic,
   type ConfigSectionChangedEvent,
   type ConfigEffectiveOverlay,
+  type ConfigSectionFallback,
   type ConfigInspectValue,
   type ConfigMerge,
   type ConfigOverlayRegisteredEvent,
@@ -330,9 +331,9 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
     return (schema === undefined ? value : schema.parse(value)) as T;
   }
 
-  merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined {
-    const merge = this.sections.get(domain)?.merge ?? deepMerge;
-    return merge(base, patch) as T | undefined;
+  merge<T>(domain: string, base: T | undefined, patch: unknown, fallback?: T): T | undefined {
+    const merge: ConfigMerge<unknown> = this.sections.get(domain)?.merge ?? deepMerge;
+    return merge(base, patch, fallback) as T | undefined;
   }
 
   defaultValue<T>(domain: string): T | undefined {
@@ -362,6 +363,7 @@ export class ConfigService extends Disposable implements IConfigService {
   private effective: ResolvedConfig = {};
   private memory: ResolvedConfig = {};
   private delivered: ResolvedConfig = {};
+  private readonly sectionFallbacks = new Map<string, ConfigSectionFallback>();
   private readonly diagnosticsList: ConfigDiagnostic[] = [];
   private lastDiagnosticsSnapshot = '[]';
   private readonly configKey: string;
@@ -402,17 +404,39 @@ export class ConfigService extends Disposable implements IConfigService {
     );
   }
 
+  registerSectionFallback<T>(
+    domain: string,
+    fallback: ConfigSectionFallback<T>,
+  ): IDisposable & { refresh(): void } {
+    if (this.sectionFallbacks.has(domain)) {
+      throw new BugIndicatingError(`A fallback is already registered for '${domain}'`);
+    }
+    const refresh = () => {
+      if (!deepEqual(this.delivered[domain], this.get(domain))) this.commit('reload', [domain]);
+    };
+    this.sectionFallbacks.set(domain, fallback);
+    refresh();
+    return {
+      refresh,
+      dispose: () => {
+        if (this.sectionFallbacks.get(domain) !== fallback) return;
+        this.sectionFallbacks.delete(domain);
+        refresh();
+      },
+    };
+  }
+
   get<T = unknown>(domain: string): T {
     const managed = this.managedPolicy?.managedConfig;
     const hasMemory = Object.prototype.hasOwnProperty.call(this.memory, domain);
     if (managed !== undefined && Object.prototype.hasOwnProperty.call(managed, domain)) {
-      const base = hasMemory ? this.memory[domain] : this.freshEffective()[domain];
+      const base = hasMemory ? this.memory[domain] : this.freshEffective(domain)[domain];
       return this.registry.merge<T>(domain, base as T, managed[domain]) as T;
     }
     if (hasMemory) {
       return this.memory[domain] as T;
     }
-    return this.freshEffective()[domain] as T;
+    return this.freshEffective(domain)[domain] as T;
   }
 
   inspect<T = unknown>(domain: string): ConfigInspectValue<T> {
@@ -486,10 +510,15 @@ export class ConfigService extends Disposable implements IConfigService {
     this.emitDiagnosticsIfChanged();
   }
 
-  private freshEffective(): ResolvedConfig {
+  private freshEffective(domain?: string): ResolvedConfig {
     const effective: ResolvedConfig = { ...this.validated };
     this.applySectionEnvBindings(effective, false);
     this.applyEnvOverlay(effective, false);
+    for (const [key, fallback] of this.sectionFallbacks) {
+      if (domain !== undefined && domain !== key) continue;
+      const value = fallback.provide(effective[key]);
+      if (value !== undefined) effective[key] = value;
+    }
     return effective;
   }
 
@@ -539,7 +568,9 @@ export class ConfigService extends Disposable implements IConfigService {
     await this.enqueueStateTransition(async () => {
       this.assertPersistable();
       await this.persist(domain, (stagedRaw, stagedRawSnake) => {
-        const next = this.registry.merge(domain, stagedRaw[domain], patch);
+        const local = stagedRaw[domain];
+        const fallback = this.sectionFallbacks.get(domain)?.provide(local);
+        const next = this.registry.merge(domain, local, patch, fallback);
         const validated = next === undefined ? undefined : this.registry.validate(domain, next);
         const stripped = this.stripEnv(domain, validated, stagedRaw, stagedRawSnake);
         if (stripped === undefined) {
@@ -1088,6 +1119,7 @@ export class ConfigService extends Disposable implements IConfigService {
     }
     this.rawSnake = stagedRawSnake;
     this.raw = stagedRaw;
+    for (const domain of domains) this.sectionFallbacks.get(domain)?.onDidPersist?.(stagedRaw[domain]);
     this.diagnosticsList.length = 0;
     this.collectRawDiagnostics(stagedRawSnake);
   }

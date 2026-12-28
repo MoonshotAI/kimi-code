@@ -452,3 +452,34 @@ it('shows onboarding once the server confirms it was never completed', async () 
     onboardedSource.read = () => true;
   }
 });
+
+it('saves the first input before clearing it in a newly trusted workspace', async () => {
+  const { createComposerSnapshot, textToDoc } = await import('../../../src/renderer/editor/model');
+  const data = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    setItem: (key: string, value: string) => data.set(key, value),
+    removeItem: (key: string) => data.delete(key),
+  });
+  try {
+    trustState.activeWorkspaceTrust.value = true;
+    trustState.ensureWorkspaceTrust.mockResolvedValue(undefined);
+    const before = vi.fn(() => {
+      expect([...data.values()].some(value => value.includes('Please check this'))).toBe(true);
+    });
+    const dialogs = useAppDialogs({ restorePendingComposer: vi.fn(), beforePendingPromptSend: before });
+    const text = 'Please check this';
+    const snapshot = createComposerSnapshot(textToDoc(text), [], []);
+    dialogs.pendingWorkspaceSubmit.value = { prompt: { text, snapshot, attachments: [], skills: [] } };
+    client.startSessionAndSendPrompt.mockImplementation(async (ws, _prompt, first) => {
+      expect(before).toHaveBeenCalledOnce();
+      expect(ws).toBe('workspace:new');
+      expect(first).toMatchObject({ status: 'pending', original: { text }, workspace: 'workspace:new' });
+      return { sessionId: 'created', promptRejected: false };
+    });
+    await dialogs.completeWorkspaceCreation();
+    expect(client.startSessionAndSendPrompt).toHaveBeenCalledOnce();
+    expect(data.size).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

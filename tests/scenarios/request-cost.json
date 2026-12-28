@@ -37,9 +37,9 @@
         "toolCount": 23
       },
       {
-        "bytes": 61236,
+        "bytes": 61714,
         "lane": "compaction",
-        "messageBytes": 9175,
+        "messageBytes": 9653,
         "messageCount": 7,
         "systemBytes": 8081,
         "toolBytes": 43719,

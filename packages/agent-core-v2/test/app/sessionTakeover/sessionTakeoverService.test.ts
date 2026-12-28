@@ -1049,4 +1049,38 @@ describe('SessionTakeoverService', () => {
       await exited;
     }
   }, 15_000);
+
+  it('does not refuse the takeover over background tasks it already stopped when the process of one is slow to exit', async () => {
+    const home = tempHome();
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });
+    const pid = child.pid!;
+    const exited = new Promise((resolve) => { child.once('exit', resolve); });
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    vi.stubEnv('SystemRoot', 'C:\\Windows');
+    vi.mocked(execFileSync).mockImplementation(((program: string, args: string[], options: object) => {
+      if (!program.includes('taskkill')) return originalExecFileSync(program, args, options);
+      throw new Error(`spawnSync ${program} ETIMEDOUT`);
+    }) as typeof execFileSync);
+    try {
+      const spec: FakeSessionSpec = {
+        tasks: [{ taskId: 'slow-to-exit', kind: 'process', description: 'watch the kiln', status: 'running', startedAt: Date.now(), pid }],
+      };
+      const a = createInstance(home, 'kimi_code_cli', new Map([[SID, makeLiveWithLockRef(SID, spec, home)]]));
+      a.locks.hold(SID);
+      const b = createInstance(home, 'kimi_code_desktop', new Map());
+
+      const confirmed = await b.service.takeover(SID, { mode: 'kill_background' });
+      expect(spec.tasks?.[0]?.status).toBe('killed');
+      expect(confirmed).toEqual({ status: 'accepted', sessionId: SID });
+      expect(a.closed).toEqual([SID]);
+      expect(b.locks.held(SID)).toBe(true);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.unstubAllEnvs();
+      vi.mocked(execFileSync).mockImplementation(originalExecFileSync);
+      child.kill('SIGKILL');
+      await exited;
+    }
+  }, 15_000);
 });

@@ -77,7 +77,7 @@ export function parseTodoItems(arg: string): TodoItem[] {
 
 export function parseBashToolArgs(arg: string): { command: string; cwd: string } {
   const d = parseArgRecord(arg);
-  const cmd = str(d?.command) ?? str(d?.cmd) ?? str(d?.script);
+  const cmd = str(d?.command) ?? str(d?.cmd) ?? str(d?.script) ?? str(d?.CommandLine);
   return {
     command: (cmd ?? argFallbackText(arg)).trim(),
     cwd: str(d?.cwd) ?? str(d?.workdir) ?? str(d?.directory) ?? '',
