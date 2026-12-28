@@ -1,11 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { IOAuthService } from '@moonshot-ai/agent-core-v2';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import { KIMI_CODE_PROVIDER_NAME, resolveKimiCodeOAuthRef } from '@moonshot-ai/kimi-code-account';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -46,14 +46,14 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
     }
   });
 
-  async function boot(): Promise<void> {
+  async function boot(env: NodeJS.ProcessEnv = { KIMI_CODE_BASE_URL: cloud.baseUrl }): Promise<void> {
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      env: { ...process.env, KIMI_CODE_BASE_URL: cloud.baseUrl },
+      env: { ...process.env, ...env },
     });
     base = `http://127.0.0.1:${server.port}`;
   }
@@ -299,6 +299,27 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
         [EFFORT_SWITCH_CONFIG_NAME]: null,
       },
     });
+    cloud.verify();
+  });
+
+  it('uses the saved provider URL and its OAuth token without an environment override', async ({ onTestFinished }) => {
+    const oauth = resolveKimiCodeOAuthRef({ baseUrl: cloud.baseUrl });
+    await writeFile(join(home!, 'config.toml'), `
+[providers."${KIMI_CODE_PROVIDER_NAME}"]
+type = "kimi"
+base_url = "${cloud.baseUrl}"
+oauth = { storage = "file", key = "${oauth.key}" }
+`);
+    await boot({});
+    const auth = server!.core.accessor.get(IOAuthService);
+    const spy = vi.spyOn(auth, 'resolveTokenProvider').mockReturnValue({
+      getAccessToken: async () => 'saved-provider-token',
+    });
+    onTestFinished(() => spy.mockRestore());
+
+    await postBatch([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME]);
+    expect(spy).toHaveBeenCalledWith(KIMI_CODE_PROVIDER_NAME, oauth);
+    expect(cloud.requests('client-configs')[0]?.headers['authorization']).toBe('Bearer saved-provider-token');
     cloud.verify();
   });
 

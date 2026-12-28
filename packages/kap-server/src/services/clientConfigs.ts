@@ -37,20 +37,11 @@ export function createClientConfigsService(core: Scope): ClientConfigsService {
   const auth = core.accessor.get(IOAuthService);
   const providers = core.accessor.get(IProviderCatalogService);
 
-  function baseUrl(): string {
+  function anonymousBaseUrl(): string {
     return resolveClientConfigsBaseUrl(
       kimiRegionProfile(auth.getRegion()).baseUrl,
       bootstrap.getEnv('KIMI_CODE_BASE_URL') ?? process.env['KIMI_CODE_BASE_URL'],
     );
-  }
-
-  async function resolveAccessToken(signal: AbortSignal): Promise<string | undefined> {
-    const managed = resolveManagedKimiCodeAuth({ bootstrap, oauth: auth, providers });
-    if (managed === undefined) return undefined;
-    const tokenProvider = auth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, managed.oauthRef);
-    if (tokenProvider === undefined) return undefined;
-    const token = await abortable(tokenProvider.getAccessToken(), signal).catch(() => undefined);
-    return token !== undefined && token.trim().length > 0 ? token : undefined;
   }
 
   async function getMany(names: readonly string[]): Promise<Record<string, unknown>> {
@@ -58,8 +49,13 @@ export function createClientConfigsService(core: Scope): ClientConfigsService {
     const registered = [...new Set(names)].filter(isRegisteredClientConfig);
     if (registered.length === 0) return result;
     const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
-    const response = await requestClientConfigs(baseUrl(), registered, {
-      accessToken: await resolveAccessToken(signal),
+    const managed = resolveManagedKimiCodeAuth({ bootstrap, oauth: auth, providers });
+    const tokenProvider = managed && auth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, managed.oauthRef);
+    const token = tokenProvider
+      ? await abortable(tokenProvider.getAccessToken(), signal).catch(() => undefined)
+      : undefined;
+    const response = await requestClientConfigs(managed?.baseUrl ?? anonymousBaseUrl(), registered, {
+      accessToken: token?.trim() ? token : undefined,
       headers: bootstrap.args.requestHeaders,
       signal,
       timeoutMs: FETCH_TIMEOUT_MS,
