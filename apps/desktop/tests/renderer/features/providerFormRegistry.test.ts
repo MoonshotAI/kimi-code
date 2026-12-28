@@ -295,7 +295,7 @@ describe('ProviderForm in edit mode', () => {
     expect(root.querySelector('.pid [data-icon="pencil"]')).toBeNull();
   });
 
-  it('shows a model table error both in the top banner and right under the failing row', async () => {
+  it('shows a model table error right under the failing row', async () => {
     const manual = provider('manual', { registry: undefined });
     const { root, button } = await mount(manual, [manual]);
 
@@ -304,7 +304,6 @@ describe('ProviderForm in edit mode', () => {
     button('Save').click();
     await nextTick();
 
-    expect(root.querySelector('.pf [role="status"]')?.textContent).toContain('Model ID cannot be empty');
     const rows = [...root.querySelectorAll<HTMLElement>('.pmt-row')];
     expect(rows[0]!.querySelector('.pmt-error')).toBeNull();
     expect(rows[1]!.querySelector('.pmt-grid')?.nextElementSibling?.textContent).toBe('Model ID cannot be empty');

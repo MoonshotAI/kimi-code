@@ -34,7 +34,7 @@ import {
   type ProviderFormState,
   type ProviderPreset,
 } from '../../core/lib';
-import { Badge, Banner, Button, Dialog, Icon, IconButton, Input, Select, Spinner } from '../../ui';
+import { Badge, Banner, Button, Dialog, IconButton, Input, Select, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
@@ -166,7 +166,6 @@ function onIdCancel(): void {
   idEdited.value = false;
   if (validationError.value === 'idRequired' || validationError.value === 'idInvalid') {
     validationError.value = null;
-    error.value = '';
   }
   if (props.mode === 'add') {
     form.id = providerIdFromName(
@@ -397,18 +396,24 @@ async function runFetchModels(): Promise<void> {
 
 /* ================= 提交 / 删除 ================= */
 
-const error = ref('');
 const validationError = ref<ProviderFormError | null>(null);
 const submitting = ref(false);
 const confirmingDelete = ref(false);
 const deleting = ref(false);
 const restoring = ref(false);
 
-const errorBox = ref<HTMLElement>();
-function showError(message: string, code: ProviderFormError | null = null): void {
-  error.value = message;
+const formRoot = ref<HTMLElement>();
+function showValidationError(code: ProviderFormError): void {
   validationError.value = code;
-  void nextTick(() => errorBox.value?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  void nextTick(() =>
+    formRoot.value
+      ?.querySelector<HTMLElement>('.provider-form__error, .pid-error, .pmt-error, [aria-invalid="true"]')
+      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
+  );
+}
+
+function showError(message: string): void {
+  showBarToast({ tone: 'danger', title: message });
 }
 
 const modelTableError = computed(() => {
@@ -450,9 +455,8 @@ async function submit(): Promise<void> {
     requireBaseUrl: true,
     editing: props.mode === 'edit',
   });
-  if (invalid !== null) return showError(t(`providers.error.${invalid}`), invalid);
+  if (invalid !== null) return showValidationError(invalid);
 
-  error.value = '';
   validationError.value = null;
   submitting.value = true;
   try {
@@ -613,14 +617,7 @@ const editTitle = computed(() =>
       </Badge>
     </template>
 
-    <div class="pf provider-form">
-      <div v-if="error" ref="errorBox" class="provider-form__banner">
-        <Banner tone="danger">
-          <template #icon><Icon name="exclamation" size="md" /></template>
-          {{ error }}
-        </Banner>
-      </div>
-
+    <div ref="formRoot" class="pf provider-form">
       <Banner v-if="registry !== undefined" class="provider-form__banner" tone="info">
         <span class="pf-registry-banner">
           <span>{{ t('providers.registry.managedBy', { host: registryHost }) }}</span>
