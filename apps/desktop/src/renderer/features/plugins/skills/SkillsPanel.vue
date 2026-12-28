@@ -11,10 +11,12 @@ import {
 import EnableSwitch from '../EnableSwitch.vue';
 import ExtensionRow from '../ExtensionRow.vue';
 import ListState from '../ListState.vue';
+import OverrideInfoIcon from '../OverrideInfoIcon.vue';
 import RowMenu from '../RowMenu.vue';
 import SectionList from '../SectionList.vue';
 import SourceTag from '../SourceTag.vue';
-import StatusBadge from '../StatusBadge.vue';
+
+const EMPTY_NAMES: ReadonlySet<string> = new Set();
 
 const props = withDefaults(defineProps<{
   search?: string;
@@ -26,6 +28,7 @@ const props = withDefaults(defineProps<{
   busy?: Record<string, boolean>;
   customTitle?: string;
   projectNameOf?: (projectId: string | undefined) => string | undefined;
+  enabledGlobalNames?: ReadonlySet<string>;
   canManagePlugin?: (entry: AppSkillEntry) => boolean;
   expansion?: SectionExpansion;
 }>(), {
@@ -36,6 +39,7 @@ const props = withDefaults(defineProps<{
   errorKind: null,
   busy: undefined,
   projectNameOf: undefined,
+  enabledGlobalNames: undefined,
   canManagePlugin: undefined,
   expansion: undefined,
 });
@@ -54,7 +58,7 @@ const {
   emptyCustomText,
   searching,
   projectLabel,
-  overriddenTooltip,
+  overrideHint,
   menuItems,
   onMenuSelect,
 } = useSkillsPanel({
@@ -62,6 +66,7 @@ const {
   groups: () => props.groups,
   customTitle: () => props.customTitle,
   projectNameOf: () => props.projectNameOf,
+  enabledGlobalNames: () => props.enabledGlobalNames ?? EMPTY_NAMES,
   canManagePlugin: () => props.canManagePlugin,
   onOpenDetails: (entry) => emit('openDetails', entry),
   onManagePlugin: (pluginId) => emit('managePlugin', pluginId),
@@ -101,12 +106,7 @@ const {
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
-            <StatusBadge
-              v-if="entry.overriddenBy"
-              tone="muted"
-              :text="t('plugins.skills.overridden')"
-              :tooltip="overriddenTooltip(entry)"
-            />
+            <OverrideInfoIcon v-if="overrideHint(entry)" :text="overrideHint(entry)!" />
           </template>
           <template #actions>
             <RowMenu
@@ -115,18 +115,12 @@ const {
               @select="onMenuSelect(entry, $event)"
             />
             <EnableSwitch
-              v-if="entry.toggleable && !entry.overriddenBy"
+              v-if="entry.toggleable"
               :model-value="entry.enabled"
               :disabled="entry.path !== undefined && busy?.[entry.path] === true"
               :label="t('plugins.skills.enableSkill')"
               :tooltip="t(entry.enabled ? 'plugins.clickToDisable' : 'plugins.clickToEnable')"
               @update:model-value="emit('toggle', entry, $event)"
-            />
-            <EnableSwitch
-              v-else-if="entry.toggleable"
-              :model-value="false"
-              disabled
-              :label="t('plugins.skills.enableSkill')"
             />
           </template>
         </ExtensionRow>

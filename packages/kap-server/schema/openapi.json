@@ -3678,6 +3678,33 @@
         ],
         "type": "object"
       },
+      "GetPluginsResponseOkHooks": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string"
+            },
+            "matcher": {
+              "type": "string"
+            },
+            "timeout": {
+              "maximum": 600,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "command"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "GetPluginsResponseOkMcpServers": {
         "items": {
           "additionalProperties": false,
@@ -15834,6 +15861,9 @@
                             "backend": {
                               "$ref": "#/components/schemas/GetPluginsResponseOkBackend"
                             },
+                            "hooks": {
+                              "$ref": "#/components/schemas/GetPluginsResponseOkHooks"
+                            },
                             "mcp_servers": {
                               "$ref": "#/components/schemas/GetPluginsResponseOkMcpServers"
                             },
@@ -18491,6 +18521,9 @@
                             },
                             "hook_count": {
                               "type": "number"
+                            },
+                            "hooks": {
+                              "$ref": "#/components/schemas/GetPluginsResponseOkHooks"
                             },
                             "host_version": {
                               "type": "string"
