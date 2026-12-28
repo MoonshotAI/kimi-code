@@ -164,6 +164,87 @@ describe('KimiCodeClientConfigService', () => {
     expect(refreshes()[0]).toMatchObject({ name: NAME, outcome: 'success' });
   });
 
+  it('notifies onDidChange and serves peek snapshots without triggering background network fetches', async () => {
+    services.clientConfig(NAME, 'V1');
+    const startup = services.holdNext('client-configs');
+    const config = create();
+    const changes: Array<string | undefined> = [];
+    disposables.add(
+      config.onDidChange(() => {
+        changes.push(config.peek()?.config);
+      }),
+    );
+
+    expect(config.peek()).toBeUndefined();
+    await startup.reached();
+    startup.release();
+    await config.ready;
+
+    expect(config.peek()?.config).toBe('V1');
+    expect(config.peek()?.config).toBe('V1');
+    expect(changes).toEqual(['V1']);
+    expect(services.requests('client-configs')).toHaveLength(1);
+
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
+    expect(config.peek()).toBeUndefined();
+    expect(changes).toEqual(['V1', undefined]);
+  });
+
+  it('bounds background retries after a missing config and refreshes immediately on login', async () => {
+    vi.useFakeTimers();
+    try {
+      services.clientConfig(NAME, serviceError(404));
+      const config = create({ minRefreshIntervalMs: 60_000 });
+      await config.ready;
+      config.refreshInBackground();
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(getAccessToken).toHaveBeenCalledTimes(1);
+
+      services.clientConfig(NAME, 'V1');
+      await vi.advanceTimersByTimeAsync(1);
+      config.refreshInBackground();
+      await vi.waitFor(() => expect(config.peek()?.config).toBe('V1'));
+      config.refreshInBackground();
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(getAccessToken).toHaveBeenCalledTimes(2);
+
+      services.clientConfig(NAME, 'V2');
+      identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
+      await vi.waitFor(() => expect(config.peek()?.config).toBe('V2'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('signals identity changes even when the initial fetch failed', async () => {
+    services.clientConfig(NAME, serviceError(503));
+    const config = create();
+    await config.ready;
+    const changed = vi.fn();
+    disposables.add(config.onDidChange(changed));
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('includes the authenticated account userId and cached businessId in snapshot identityKey', async () => {
+    ix.stub(IBootstrapService, { ...host('kimi_code_cli'), homeDir } as unknown as IBootstrapService);
+    services.clientConfig(NAME, 'V1');
+    getAccessToken.mockResolvedValue(jwt({ user_id: 'user-a' }));
+    const configA = create();
+    await configA.ready;
+    const keyA = configA.peek()?.identityKey;
+    expect(keyA).toBeDefined();
+    configA.dispose();
+
+    services.clientConfig(NAME, 'V1');
+    getAccessToken.mockResolvedValue(jwt({ user_id: 'user-b' }));
+    const configB = create();
+    await configB.ready;
+    const keyB = configB.peek()?.identityKey;
+    expect(keyB).toBeDefined();
+    expect(keyB).not.toBe(keyA);
+  });
+
   it('waits for the startup fetch only, then serves the held value while refreshing in the background', async () => {
     services.clientConfig(NAME, 'V1');
     const startup = services.holdNext('client-configs');

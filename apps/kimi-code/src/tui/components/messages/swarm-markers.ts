@@ -1,8 +1,9 @@
 import { truncateToWidth } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
 
-import { singleLine, span } from '#/tui/components/dialogs/dialog-elements';
+import { DECORATION, singleLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
 export type SwarmModeMarkerState = 'active' | 'inactive' | 'ended';
@@ -11,7 +12,7 @@ export class SwarmModeMarkerComponent extends Box implements DomComponent {
   constructor(private readonly state: SwarmModeMarkerState) {
     super();
     const line = singleLine('', { bold: true, color: themeColor(swarmMarkerToken(state)) });
-    line.append(span(STATUS_BULLET, { userSelect: 'none' }), swarmMarkerLabel(state));
+    line.append(span(STATUS_BULLET, DECORATION), swarmMarkerLabel(state));
     this.style.paddingTop = 1;
     this.append(line);
   }
@@ -40,10 +41,10 @@ function swarmMarkerToken(state: SwarmModeMarkerState): 'textDim' | 'success' {
 function swarmMarkerLabel(state: SwarmModeMarkerState): string {
   switch (state) {
     case 'active':
-      return 'Swarm activated';
+      return t({ en: 'Swarm activated', zh: 'Swarm 模式已开启' });
     case 'inactive':
-      return 'Swarm deactivated';
+      return t({ en: 'Swarm deactivated', zh: 'Swarm 模式已关闭' });
     case 'ended':
-      return 'Swarm ended';
+      return t({ en: 'Swarm ended', zh: 'Swarm 已结束' });
   }
 }

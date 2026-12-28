@@ -50,6 +50,7 @@ export interface PromptInput extends Component, Focusable, PromptInputFields {
   getCursor(): TextPoint;
   setText(text: string): void;
   insertTextAtCursor(text: string): void;
+  typeKey(data: string): void;
   setInputMode(mode: InputMode): void;
 
   addToHistory(text: string): void;

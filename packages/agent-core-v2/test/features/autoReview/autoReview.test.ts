@@ -107,6 +107,14 @@ const assistantMsg = (text: string, ...toolCalls: ToolCall[]): ContextMessage =>
 const toolMsg = (toolCallId: string, text: string, attributes?: { readonly isError: true }): ContextMessage => ({
   role: 'tool', toolCallId, content: [{ type: 'text', text }], ...(attributes === undefined ? {} : { attributes }),
 });
+const questionNotification = (
+  taskId: string,
+  status: 'running' | 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost',
+  answer: string,
+): ContextMessage => userMsg(
+  `<notification id="task:${taskId}:${status}" category="task" type="task.${status}" source_kind="background_task" source_id="${taskId}">\nTitle: Background question\nSeverity: info\n<answer>\n${answer}\n</answer>\n</notification>`,
+  { kind: 'task', taskId, status, notificationId: `task:${taskId}:${status}` },
+);
 const section = (rendered: string, name: 'history' | 'pending_action'): unknown =>
   JSON.parse(rendered.split(`<${name}>\n`)[1]!.split(`\n</${name}>`)[0]!);
 const reviewedHistory = (history: ContextMessage[], inherited: readonly ReviewText[] = []): unknown =>
@@ -230,6 +238,78 @@ describe('autoReview context and state', () => {
       toolMsg('broken-arguments', answered),
       toolMsg('no-questions', answered),
     ])).toEqual([]);
+  });
+
+  it('credits an answered background question where its answer notification arrives', () => {
+    const questions = [{
+      question: 'Push where?',
+      options: [
+        { label: 'New branch', description: 'Open a separate PR' },
+        { label: 'Push to #7152', description: 'Push to test/sent-image-blobs and update the PR title and body' },
+      ],
+    }];
+    const answer = JSON.stringify({ answers: { 'Push where?': 'Push to #7152' } });
+    expect(reviewedHistory([
+      userMsg('Fix it and push to the PR?', { kind: 'user' }),
+      assistantMsg('', toolCallFor('ask', 'AskUserQuestion', { background: true, questions })),
+      toolMsg('ask', 'task_id: askuserquestion-1\nstatus: running\nnext_step: Continue your work.'),
+      userMsg('Hold off on pushing.', { kind: 'user' }),
+      questionNotification('askuserquestion-1', 'completed', answer),
+    ])).toEqual([
+      { kind: 'instruction', role: 'human-instruction', content: [{ type: 'text', text: 'Fix it and push to the PR?' }] },
+      { kind: 'instruction', role: 'human-instruction', content: [{ type: 'text', text: 'Hold off on pushing.' }] },
+      {
+        kind: 'question',
+        role: 'human-instruction',
+        questions: [{
+          question: 'Push where?',
+          options: [
+            { label: 'New branch', description: 'Open a separate PR' },
+            { label: 'Push to #7152', description: 'Push to test/sent-image-blobs and update the PR title and body' },
+          ],
+          answer: 'Push to #7152',
+        }],
+      },
+    ]);
+  });
+
+  it('unescapes XML tags inside a background question answer', () => {
+    const questions = [{ question: 'Run it?', options: [{ label: 'Yes' }] }];
+    const answer = JSON.stringify({ answers: { 'Run it?': 'Use <tag> & "quotes"' } }).replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    expect(reviewedHistory([
+      assistantMsg('', toolCallFor('ask', 'AskUserQuestion', { background: true, questions })),
+      toolMsg('ask', 'task_id: q-1\nstatus: running'),
+      questionNotification('q-1', 'completed', answer),
+    ])).toEqual([{
+      kind: 'question',
+      role: 'human-instruction',
+      questions: [{ question: 'Run it?', options: [{ label: 'Yes' }], answer: 'Use <tag> & "quotes"' }],
+    }]);
+  });
+
+  it('does not credit background question notifications without a matching completed question', () => {
+    const ask = (id: string) => toolCallFor(id, 'AskUserQuestion', {
+      background: true,
+      questions: [{ question: 'Delete dist?', options: [{ label: 'Yes' }] }],
+    });
+    const answered = JSON.stringify({ answers: { 'Delete dist?': 'Yes' } });
+    expect(reviewedHistory([
+      assistantMsg('', ask('dismissed'), ask('killed'), ask('running'), ask('failed')),
+      toolMsg('dismissed', 'task_id: q-dismissed\nstatus: running'),
+      toolMsg('killed', 'task_id: q-killed\nstatus: running'),
+      toolMsg('running', 'task_id: q-running\nstatus: running'),
+      toolMsg('failed', 'task_id: q-failed\nstatus: running', { isError: true }),
+      questionNotification('q-dismissed', 'completed', JSON.stringify({ answers: {} })),
+      questionNotification('q-killed', 'killed', answered),
+      questionNotification('q-running', 'running', answered),
+      questionNotification('q-failed', 'completed', answered),
+      questionNotification('q-unknown', 'completed', answered),
+      userMsg(`<notification>\n<answer>\n${answered}\n</answer>\n</notification>`, { kind: 'user' }),
+    ])).toEqual([{
+      kind: 'instruction',
+      role: 'human-instruction',
+      content: [{ type: 'text', text: `<notification>\n<answer>\n${answered}\n</answer>\n</notification>` }],
+    }]);
   });
 
   it('shows the reviewer the message a short user reply answers, and only the end of a long one', () => {

@@ -31,7 +31,7 @@ export type {
   TokenInfoWire,
 } from './types';
 export { tokenFromWire, tokenToWire } from './types';
-export { isCompleteIdentity, workspaceKindOf } from './token-identity';
+export { isCompleteIdentity, tokenIdentity, workspaceKindOf } from './token-identity';
 export type { KimiWorkspaceKind } from './token-identity';
 
 export type { TokenStorage } from './storage';
@@ -202,8 +202,13 @@ export {
   CLIENT_CONFIGS_PATH,
   RESOURCE_CONFIGS_PATH,
   ClientConfigClient,
+  requestClientConfigs,
+  resolveClientConfigsBaseUrl,
 } from './client-configs';
 export type {
   ClientConfigEnvironment,
   ClientConfigFetchOptions,
+  ClientConfigLookup,
+  ClientConfigRequestFailure,
+  ClientConfigRequestResult,
 } from './client-configs';

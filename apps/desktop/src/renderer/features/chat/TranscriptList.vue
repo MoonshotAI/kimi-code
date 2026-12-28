@@ -16,7 +16,8 @@ const props = withDefaults(defineProps<{
   tail?: number;
   overscan?: number;
   renderAll?: boolean;
-}>(), { tail: 2, overscan: 1.5, renderAll: false });
+  pinnedKey?: string | null;
+}>(), { tail: 2, overscan: 1.5, renderAll: false, pinnedKey: null });
 
 type Slot = { key: string; index: number; gapBefore: boolean };
 type View = { slots: Slot[]; trailing: boolean };
@@ -126,6 +127,7 @@ function computeView(source: TranscriptRefreshSource): View {
   const mode = host.controller.value?.state.mode ?? { kind: 'follow' as const };
   const keep = new Set(interaction.value);
   if (requested.value !== null) keep.add(requested.value);
+  if (props.pinnedKey !== null) keep.add(props.pinnedKey);
   const scrolled = source === 'scroll' ? modelViewTop() : null;
   let top: number;
   if (mode.kind === 'follow') {
@@ -272,6 +274,11 @@ watch(() => props.items, () => {
 }, { flush: 'post' });
 
 watch(() => props.renderAll, () => refresh('scroll'));
+
+watch(() => props.pinnedKey, (next, prev) => {
+  if (prev !== null && next === null) protectInteraction();
+  refresh('scroll');
+});
 
 function measureFresh(): void {
   if (!host || !fresh.size) return;

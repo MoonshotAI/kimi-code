@@ -8,6 +8,7 @@ import { useConfirmDialog } from '../../../src/renderer/client/composables';
 import { hostsStore, type HostAccount } from '../../../src/renderer/client/stores';
 import HostsPanel from '../../../src/renderer/features/settings/HostsPanel.vue';
 import HostTestResult from '../../../src/renderer/features/settings/HostTestResult.vue';
+import hostTestResultSource from '../../../src/renderer/features/settings/HostTestResult.vue?raw';
 
 let app: App | undefined;
 let host: HTMLDivElement;
@@ -175,6 +176,44 @@ describe('HostTestResult', () => {
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(command));
     await vi.waitFor(() => expect(button.textContent).toContain('Copied'));
   });
+
+  it('separates the command link from the hint text with spacing and link color', async () => {
+    const styleEl = document.createElement('style');
+    const styleBlock = /<style[^>]*>([\s\S]*?)<\/style>/.exec(hostTestResultSource)?.[1] ?? '';
+    styleEl.textContent = styleBlock;
+    document.head.append(styleEl);
+    try {
+      const hint = 'Update Kimi Code CLI on devbox, then reconnect';
+      app = createApp({
+        render: () => h(HostTestResult, {
+          state: 'failed',
+          endpoint: 'devbox',
+          failure: 'executor_outdated',
+          hint,
+        }),
+      });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.mount(host);
+
+      const hintEl = host.querySelector<HTMLElement>('.etr-hint')!;
+      const button = host.querySelector<HTMLElement>('.etr-solution .etr-command')!;
+      expect(hintEl.textContent).toBe(hint);
+
+      const rules = [...styleEl.sheet!.cssRules]
+        .filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule && button.matches(rule.selectorText))
+        .map((rule) => rule.style);
+      const prop = (name: string): string => {
+        const declarations = rules.map((style) => style.getPropertyValue(name)).filter(Boolean);
+        return declarations[declarations.length - 1] ?? '';
+      };
+      expect(prop('margin-inline-start')).toBe('var(--space-2)');
+      expect(prop('color')).toBe('var(--color-link)');
+      expect(prop('text-decoration')).toContain('underline');
+      expect(prop('cursor')).toBe('pointer');
+    } finally {
+      styleEl.remove();
+    }
+  });
 });
 
 describe('HostsPanel', () => {
@@ -255,6 +294,26 @@ describe('HostsPanel', () => {
     host.querySelector<HTMLButtonElement>('.re-row-failure .re-row-edit')!.click();
     await nextTick();
     expect(host.querySelector('.re-page-title')?.textContent).toContain('devbox');
+  });
+
+  it('copies the update command inline from the expanded card without reconnecting', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const { connect } = mountPanel({
+      hosts: [sshHost('devbox', { status: 'disconnected', connectError: 'too old', connectFailure: 'executor_outdated' })],
+    });
+    await flush();
+
+    await expandFailure();
+    const solution = host.querySelector<HTMLElement>('.re-row-failure .etr-solution')!;
+    expect(solution.querySelector('.etr-hint')?.textContent).toBeTruthy();
+    expect(solution.querySelector('.etr-command')).not.toBeNull();
+    expect(host.querySelector('.re-row-failure-actions .re-row-reconnect')).not.toBeNull();
+    expect(host.querySelector('.re-row-failure-actions .re-row-edit')).not.toBeNull();
+
+    host.querySelector<HTMLButtonElement>('.re-row-failure .etr-update-command')!.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('kimi upgrade'));
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it('renames a host without testing it, and omits the name when an unnamed host is unchanged', async () => {

@@ -2,7 +2,8 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
-import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
+import { estimateContextUsagePrefixTokens, estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
+import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
   createFakeModel,
@@ -29,15 +30,20 @@ import { appService, createCommandRunner, execEnvServices, mcpServices, MOCK_PRO
 import { RESUMED_AGENT_COMPACTED } from '../../../harness/resume-twin';
 import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/toolResultShapes';
 import type { RecordedEventEntry } from '../../../snapshot/events';
-import type { ContextMessage } from '#/agent/contextMemory/types';
 import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
-import { planCompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/features/compaction/fullCompactionService';
+import {
+  planCompactionCut,
+  type CompactionCut,
+  shrinkCompactionHistoryAfterOverflow,
+} from '#/features/compaction/fullCompactionService';
+import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { HookResult } from '#/features/externalHooks/internal/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { shouldKeepUnsignedThinking } from '#/features/tokenCounting/agent/tokenCounting';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { IHostClock } from '#/os/interface/hostClock';
@@ -80,8 +86,8 @@ const BACKGROUND_OUTPUT = 'counted 4 shapes\n';
 const KILLED_EXIT_CODE = 143;
 export const MCP_SERVER = 'docs';
 export const MCP_SEARCH = 'search';
-export const MAIN_MODEL = MOCK_PROVIDER.model;
-export const OTHER_MODEL = `${MOCK_PROVIDER.model}-b`;
+const SIGNATURE_CHECKED_MODELS = { main: 'gemini-3.6-flash', other: 'gemini-3.8-flash' };
+const MOCK_MODELS = { main: MOCK_PROVIDER.model, other: `${MOCK_PROVIDER.model}-b` };
 
 const HOOKED_EVENTS: ReadonlySet<string> = new Set(['PreToolUse', 'PostToolUse', 'UserPromptSubmit']);
 const HOOK_FAILURE: HookResult = { action: 'allow', exitCode: 1, stderr: 'check-shapes.sh: line 3: jq: command not found' };
@@ -133,6 +139,10 @@ export interface SequenceConfig {
   readonly smallWindow: boolean;
   readonly toolLoading: boolean;
   readonly hooks: boolean;
+}
+
+export function sequenceModels({ provider, images }: Pick<SequenceConfig, 'provider' | 'images'>): { readonly main: string; readonly other: string } {
+  return provider === 'google-genai' && !images ? SIGNATURE_CHECKED_MODELS : MOCK_MODELS;
 }
 
 export interface ConversationOptions {
@@ -622,8 +632,9 @@ export class Conversation {
       dynamically_loaded_tools: config.toolLoading,
       ...(config.smallWindow ? { maxContextSize: SMALL_WINDOW } : {}),
     };
-    const provider = { ...MOCK_PROVIDER, type: config.provider };
-    agent.configureRuntimeModel({ ...provider, model: OTHER_MODEL }, modelCapabilities, true);
+    const models = sequenceModels(config);
+    const provider = { ...MOCK_PROVIDER, type: config.provider, model: models.main };
+    agent.configureRuntimeModel({ ...provider, model: models.other }, modelCapabilities, true);
     agent.configure({ provider, modelCapabilities });
     const loop = agent.get(IAgentLoopService);
     loop.update({ systemPrompt: loop.data().systemPrompt, environmentDisclosure: { cwd: agent.get(ISessionContext).cwd } });
@@ -795,12 +806,19 @@ export class Conversation {
   }
 
   canRejectCompaction(): boolean {
-    return this.summaryPrefix().length > 1;
+    return this.planCut().summaryPrefix.length > 1;
   }
 
   async compact(rejected = false): Promise<boolean> {
-    const prefix = this.summaryPrefix();
-    const dropsOldest = rejected && prefix.length > 1 && shrinkCompactionHistoryAfterOverflow(prefix, 1).length > 0;
+    const keepThinking = shouldKeepUnsignedThinking(this.loop());
+    const estimate = (message: Message): number =>
+      estimateMessageTokens(message, { keepThinking });
+    const cut = this.planCut();
+    const prefix = cut.summaryPrefix;
+    const dropsOldest =
+      rejected &&
+      prefix.length > 1 &&
+      shrinkCompactionHistoryAfterOverflow(prefix, 1, estimate).length > 0;
     const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
     if (!cannotComplete) this.declarePendingBreaks({ prefix, dropsOldest });
@@ -1016,7 +1034,7 @@ export class Conversation {
     await Promise.all([...this.planFiles].map((file) => rm(file, { force: true })));
   }
 
-  private declarePendingBreaks(compaction?: { readonly prefix: readonly ContextMessage[]; readonly dropsOldest: boolean }): void {
+  private declarePendingBreaks(compaction?: { readonly prefix: readonly Message[]; readonly dropsOldest: boolean }): void {
     const dropsOldest = compaction?.dropsOldest ?? false;
     const model = this.loop().getModel();
     const baseline = this.lastMainRequest(model);
@@ -1069,8 +1087,15 @@ export class Conversation {
     return sent;
   }
 
-  private summaryPrefix(): readonly ContextMessage[] {
-    return planCompactionCut(this.loop().history()).summaryPrefix;
+  private planCut(): CompactionCut {
+    const loop = this.loop();
+    const { systemPrompt, tools, messages } = loop.previewRequestContent();
+    const overhead = estimateContextUsagePrefixTokens({ systemPrompt, tools: tools.filter(tool => !tool.deferred) });
+    const strategy = new RuntimeCompactionStrategy(() => loop.resolveModelContext());
+    return planCompactionCut([...messages, ...loop.loop.state.inbox.remind], {
+      keepThinking: shouldKeepUnsignedThinking(loop),
+      postCompactionBudget: strategy.postCompactionMessageBudget(overhead),
+    });
   }
 
   private observeAutomaticCompaction(): void {
@@ -1078,8 +1103,9 @@ export class Conversation {
       if (task.trigger !== 'auto') return;
       const baseline = this.lastMainRequest(this.loop().getModel());
       if (baseline === undefined) return;
-      const kept = this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
-      const capture = capturedTools(this.loop().history(), baseline.lane);
+      const cut = this.planCut();
+      const kept = this.compactionCutoff(baseline, cut.summaryPrefix)?.kept;
+      const capture = capturedTools(this.loop().previewRequestContent().messages, baseline.lane, cut);
       const first = this.model.requests().length;
       void task.promise.then(() => {
         const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
@@ -1092,27 +1118,38 @@ export class Conversation {
     });
   }
 
-  private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
+  private compactionCutoff(baseline: ModelRequest, prefix: readonly Message[]): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
     const last = prefix.at(-1);
-    if (last?.role !== 'assistant' && last?.role !== 'tool') return undefined;
+    if (last === undefined) return undefined;
     const messages = baseline.view.messages;
     const replies = prefix.filter((message) => message.role === 'assistant');
     const anchor = replies.at(-1);
-    const sent = messages.filter((message) => message.role === 'assistant')[replies.length - 1];
+    const sent = anchor === undefined ? undefined : messages.filter((message) => message.role === 'assistant')[replies.length - 1];
     if (anchor === undefined || sent === undefined) return undefined;
     let position = messages.indexOf(sent) + 1;
+    const anchorPos = prefix.lastIndexOf(anchor);
     if (anchor.toolCalls.length === 0) {
       const text = anchor.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
       if (text === '' || sent.text !== text || sent.calls.length !== 0) return undefined;
     } else {
       const ids = new Set(anchor.toolCalls.map((call) => call.rawId ?? call.id));
       if (sent.calls.length !== ids.size || !sent.calls.every((call) => ids.has(call.id))) return undefined;
-      if (last.role === 'tool') {
+      if (prefix[anchorPos + 1]?.role === 'tool') {
         while (ids.size > 0) {
           const result = messages[position++];
           if (result?.role !== 'tool' || result.callId === undefined || !ids.delete(result.callId)) return undefined;
         }
       }
+    }
+    const trailingUsers = prefix.slice(anchorPos + 1).filter((message) => message.role !== 'tool');
+    for (const user of trailingUsers) {
+      const text = user.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+      if (text === '') continue;
+      while (position < messages.length && messages[position]?.role === 'user' && !messages[position]!.text.includes(text)) {
+        position += 1;
+      }
+      if (messages[position]?.role !== 'user' || !messages[position]!.text.includes(text)) return undefined;
+      position += 1;
     }
     const omitted = messages[position];
     if (omitted === undefined) return undefined;

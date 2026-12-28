@@ -37,11 +37,14 @@ jobs:
           --coverage --coverage.reportOnFailure --coverage.reporter=json-summary --coverage.reporter=json --coverage.reportsDirectory=.tmp/unit-coverage
           --reporter=default --reporter=json --outputFile.json=.tmp/unit-tests/vitest.json
       - name: Run the pi-tui suite, which Vitest cannot run, with coverage
+        id: pi_tui
         continue-on-error: true
         working-directory: packages/pi-tui
+        env:
+          PI_TUI_TEST_RESULTS: ${{ runner.temp }}/pi-tui.json
         run: >-
           node --test --experimental-test-coverage --test-coverage-include='src/**/*.ts'
-          --test-reporter=dot --test-reporter-destination=stdout
+          --test-reporter=../../scripts/unit-coverage-node.mjs --test-reporter-destination=stdout
           --test-reporter=lcov --test-reporter-destination="$RUNNER_TEMP/pi-tui.lcov"
           'test/*.test.ts'
       - name: Summarize coverage per package and list the lines no unit test ran
@@ -49,6 +52,7 @@ jobs:
           node scripts/unit-coverage-summary.mjs
           --summary .tmp/unit-coverage/coverage-summary.json --tests .tmp/unit-tests/vitest.json
           --detail .tmp/unit-coverage/coverage-final.json --node-lcov "packages/pi-tui=$RUNNER_TEMP/pi-tui.lcov"
+          --node-tests "$RUNNER_TEMP/pi-tui.json" --node-outcome "${{ steps.pi_tui.outcome }}"
           --metrics-out .tmp/nightly-metrics/metrics.json --list-out .tmp/unit-coverage/never-executed.tsv
           --uncovered-out .tmp/unit-coverage/uncovered-lines.tsv
       - uses: actions/upload-artifact@v7

@@ -102,3 +102,58 @@ test('keeps each replay under recordings by its hash and gives it the moment it 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('points from the failure note to the exact step and the member inside the reporting shard', () => {
+  const file = 'surfaces/acp-driver.spec.ts';
+  const privateText = '@user\n::warning::keep-private';
+  let trial = 0;
+  function report(source: string, failedFile: string, { action = 'expectReply', testFile = file, overlap = false, ambiguous = false } = {}) {
+    const directory = test.info().outputPath(String(++trial));
+    const summary = join(directory, 'summary.md');
+    const lines: string[] = [];
+    const reporter = new RunRecords({ directory, summary, progressSource: source, diagnostic: message => lines.push(message) });
+    reporter.onBegin({ rootDir: directory, shard: null, projects: [{ name: 'acp', use: { surface: 'acp' } }] });
+    const { test: item, result } = attemptOf(testFile, []);
+    const error = { message: privateText };
+    const step = { category: 'test.step', title: privateText, startTime: result.startTime, duration: 2, steps: [], attachments: [] };
+    reporter.onTestEnd(item, {
+      ...result, status: 'failed', errors: [error],
+      steps: [
+        { ...step, location: { file, line: 12 }, params: { action: 'send' }, error: ambiguous ? error : undefined },
+        { ...step, startTime: new Date(result.startTime.getTime() + (overlap ? 1 : 3)), location: { file: failedFile, line: 17 }, params: { action }, error },
+      ],
+    });
+    expect(reporter.onEnd()).toBeUndefined();
+    const member = readdirSync(join(directory, 'records', 'acp')).find(name => name.endsWith('.json'))!;
+    const outputs = [lines.join(''), readFileSync(summary, 'utf8')];
+    for (const output of outputs) {
+      expect(output).toContain('E2E 失败定位');
+      expect(output).toContain('acp/' + member);
+      expect(output).not.toMatch(/@user|warning|private|runner/);
+    }
+    return outputs;
+  }
+  for (const output of report('e2e-results-windows-acp', 'C:\\runner\\tests\\e2e\\' + file)) {
+    expect(output).toContain(file + ':17');
+    expect(output).toContain('e2e-records-windows-acp → acp/');
+  }
+  for (const output of report('e2e-results-repeat-tui-acp', 'support/scenario.ts', { action: 'closing' })) {
+    expect(output).toContain('第 1 步已通过');
+    expect(output).toContain(file + ':12');
+    expect(output).not.toContain(':17');
+    expect(output).toContain('e2e-records-repeat-tui-acp → acp/');
+  }
+  for (const output of [
+    ...report('e2e-results-acp', 'support/scenario.ts', { overlap: true }),
+    ...report('e2e-results-acp', file, { ambiguous: true }),
+  ]) {
+    expect(output).toContain(file);
+    expect(output).not.toContain(file + ':');
+  }
+  for (const source of ['', 'e2e-results-acp' + privateText]) {
+    for (const output of report(source, '/private/runner/log.ts', { testFile: '/private/runner/foo.spec.ts' })) {
+      expect(output).toContain('records/acp/');
+      expect(output).not.toContain('e2e-records-');
+    }
+  }
+});

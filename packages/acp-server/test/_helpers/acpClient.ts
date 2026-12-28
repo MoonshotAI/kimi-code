@@ -23,6 +23,7 @@ export type RequestHandler = (params: unknown) => unknown | Promise<unknown>;
 export interface TestClient {
   send(method: string, params?: unknown): Promise<unknown>;
   notify(method: string, params?: unknown): void;
+  inOneWrite<T>(send: () => T): T;
   cancelRequest(method: string): void;
   readonly received: readonly RpcMessage[];
   sessionUpdates(): readonly RpcMessage[];
@@ -30,6 +31,7 @@ export interface TestClient {
   waitForLoadCommands(): Promise<void>;
   onRequest(method: string, handler: RequestHandler): void;
   readonly server: RunningAcpServer;
+  disconnect(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -54,6 +56,20 @@ export async function createTestClient(opts: {
     agentFiles: opts.agentFiles,
     agentProfile: opts.agentProfile,
   });
+
+  let joined: string[] | undefined;
+  const write = (line: string): void => {
+    if (joined === undefined) toAgent.write(line);
+    else joined.push(line);
+  };
+
+  function inOneWrite<T>(sendAll: () => T): T {
+    joined = [];
+    const answers = sendAll();
+    toAgent.write(joined.join(''));
+    joined = undefined;
+    return answers;
+  }
 
   let nextId = 1;
   const pending = new Map<
@@ -139,13 +155,13 @@ export async function createTestClient(opts: {
     const request = { jsonrpc: '2.0', id, method, params: params ?? {} };
     return new Promise((resolve, reject) => {
       pending.set(id, { method, params, resolve, reject });
-      toAgent.write(`${JSON.stringify(request)}\n`);
+      write(`${JSON.stringify(request)}\n`);
     });
   }
 
   function notify(method: string, params?: unknown): void {
     const notification = { jsonrpc: '2.0', method, params: params ?? {} };
-    toAgent.write(`${JSON.stringify(notification)}\n`);
+    write(`${JSON.stringify(notification)}\n`);
   }
 
   function cancelRequest(method: string): void {
@@ -201,9 +217,15 @@ export async function createTestClient(opts: {
     await reader;
   }
 
+  async function disconnect(): Promise<void> {
+    toAgent.end();
+    await server.conn.closed;
+    await close();
+  }
+
   function onRequest(method: string, handler: RequestHandler): void {
     requestHandlers.set(method, handler);
   }
 
-  return { send, notify, cancelRequest, received, sessionUpdates, waitForSessionUpdate, waitForLoadCommands, onRequest, server, close };
+  return { send, notify, inOneWrite, cancelRequest, received, sessionUpdates, waitForSessionUpdate, waitForLoadCommands, onRequest, server, disconnect, close };
 }

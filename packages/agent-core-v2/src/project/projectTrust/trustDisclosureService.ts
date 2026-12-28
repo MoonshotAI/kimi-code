@@ -148,7 +148,7 @@ export class ProjectTrustDisclosureService implements IProjectTrustDisclosure {
     dirs: readonly string[];
     sources: readonly string[];
   }> {
-    const result = await this.localConfig.readAdditionalDirs(this.projectDirs.primary);
+    const result = await this.localConfig.readAdditionalDirs(this.projectDirs.primary, 'skipUnavailable');
     const realRoot = await realpathOrSelf(this.fs, result.projectRoot);
     const dirs: string[] = [];
     for (const dir of result.additionalDirs) {

@@ -33,8 +33,6 @@ const props = withDefaults(
     activeWorkspaceId: string | null;
     activeId: string;
     mainView?: MainView;
-    attentionBySession?: Record<string, number>;
-    unreadBySession?: Record<string, boolean>;
     pinnedIds?: string[];
     pinnedEntries?: PinnedEntry[];
     status: ConversationStatus;
@@ -51,8 +49,6 @@ const props = withDefaults(
   {
     flatHasMore: false,
     flatLoadingMore: false,
-    attentionBySession: () => ({}),
-    unreadBySession: () => ({}),
     pinnedIds: () => [],
     pinnedEntries: () => [],
     workspaceName: '',
@@ -477,8 +473,6 @@ const listSharedProps = computed(() => ({
   flatLoadingMore: props.flatLoadingMore,
   activeWorkspaceId: props.activeWorkspaceId,
   activeId: props.activeId,
-  attentionBySession: props.attentionBySession,
-  unreadBySession: props.unreadBySession,
   onSelect: onPickSession,
   onCreateInWorkspace: onCreateInWorkspace,
   onMenuProject: openProjectMenu,
@@ -1193,6 +1187,13 @@ body.m-duo-wide .app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
   flex: 1;
   margin: 0;
   align-items: center;
+}
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:is(.has-media, :has(.mode-chips), :has(.ph[data-wm='true'])) .cin-wrap {
+  grid-column: 1 / -1;
+  padding: 12px 16px 8px;
+}
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:is(.has-media, :has(.mode-chips), :has(.ph[data-wm='true'])) :is(.composer-attach, .send, .stop) {
+  grid-row: 3;
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .ph {
   min-height: 24px;

@@ -81,6 +81,7 @@ export class StagingLeaseTracker {
     const candidates = [...this.leases].filter(
       (candidate) =>
         !candidate.released && candidate.turnId === undefined &&
+        (event.promptId === undefined || candidate.submissionId === undefined) &&
         candidate.origin === kind && candidate.agentId === agentId,
     );
     if (candidates.length > 1) {

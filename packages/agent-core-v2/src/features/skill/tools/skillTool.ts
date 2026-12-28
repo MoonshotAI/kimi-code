@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
-import type { ContextMessage, SkillActivationOrigin } from '#/agent/contextMemory/types';
-import { historyEntryFromContext } from '#/agent/loop/history';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
+import type { SkillActivationOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
@@ -127,23 +127,17 @@ export async function executeModelSkill(
     preserve: preserveInTaskOutputs(taskOutputs, 'Skill'),
   });
   const limitedContent = typeof limited.body === 'string' ? limited.body : skillContent;
-  const message: ContextMessage = {
-    role: 'user',
-    content: [
-      {
-        type: 'text',
-        text: renderModelToolSkillPrompt({
-          skillName: skill.name,
-          skillArgs,
-          skillContent: limitedContent,
-          skillSource: skill.source,
-          skillDir: skill.dir,
-        }),
-      },
-    ],
-    origin,
-  };
+  const message = createUserMessage(
+    renderModelToolSkillPrompt({
+      skillName: skill.name,
+      skillArgs,
+      skillContent: limitedContent,
+      skillSource: skill.source,
+      skillDir: skill.dir,
+    }),
+    { origin },
+  );
   skillService.recordModelToolActivation(origin);
-  loop.remind(historyEntryFromContext(message));
+  loop.remind(message);
   return textToolReturn(`Skill "${skill.name}" loaded inline. Follow its instructions.`);
 }

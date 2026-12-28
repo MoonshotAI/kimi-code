@@ -11,6 +11,7 @@ const SHELL_OPENERS: Readonly<Partial<Record<NodeJS.Platform, string>>> = { darw
 export interface StandInBrowser {
   env(current: Readonly<Record<string, string>>): Readonly<Record<string, string>>;
   opened(): readonly string[];
+  outcomeOf(url: string): { readonly problem?: string } | undefined;
 }
 
 function shellQuote(value: string): string {
@@ -35,6 +36,12 @@ export async function standInBrowser(root: string): Promise<StandInBrowser> {
       return { [key]: [bin, current[key] ?? ''].join(delimiter), ...systemBrowserEnv(log) };
     },
     opened: () => openedIn(log),
+    outcomeOf: (url) => {
+      const lines = openedIn(log);
+      if (lines.includes(url)) return {};
+      const problem = lines.find((line) => !URL.canParse(line));
+      return problem === undefined ? undefined : { problem };
+    },
   };
 }
 

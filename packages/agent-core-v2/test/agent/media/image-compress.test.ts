@@ -286,20 +286,23 @@ describe('compressImageForModel — byte budget', () => {
   it(
     'downscales only when even the lowest JPEG quality at native resolution exceeds the budget',
     async () => {
-      const png = await randomNoisePng(1920, 1080);
+      const png = await randomNoisePng(640, 360);
       const probe = await Jimp.fromBuffer(Buffer.from(png));
       const nativeLowestSize = (await probe.getBuffer('image/jpeg', { quality: 1 })).length;
-      probe.resize({ w: 1440, h: 810 });
+      probe.resize({ w: 480, h: 270 });
       const stepLowestSize = (await probe.getBuffer('image/jpeg', { quality: 1 })).length;
       expect(nativeLowestSize).toBeGreaterThan(stepLowestSize + 256);
+
+      const atLimit = await compressImageForModel(png, 'image/png', { byteBudget: nativeLowestSize });
+      expect(atLimit).toMatchObject({ mimeType: 'image/jpeg', width: 640, height: 360, finalByteLength: nativeLowestSize });
 
       const result = await compressImageForModel(png, 'image/png', {
         byteBudget: nativeLowestSize - 1,
       });
       expect(result.changed).toBe(true);
       expect(result.mimeType).toBe('image/jpeg');
-      expect(result.width).toBe(1440);
-      expect(result.height).toBe(810);
+      expect(result.width).toBe(480);
+      expect(result.height).toBe(270);
       expect(result.finalByteLength).toBeLessThan(nativeLowestSize);
     },
     20_000,
@@ -357,13 +360,13 @@ describe('compressImageForModel — byte budget', () => {
   it(
     'resizes each fallback size from the capped image and searches its JPEG quality again',
     async () => {
-      const png = await randomNoisePng(1920, 1080);
+      const png = await randomNoisePng(640, 360);
       const capped = await Jimp.fromBuffer(Buffer.from(png));
       const firstStep = capped.clone();
-      firstStep.resize({ w: 1440, h: 810 });
+      firstStep.resize({ w: 480, h: 270 });
       const firstStepLowestSize = (await firstStep.getBuffer('image/jpeg', { quality: 1 })).length;
       const secondStep = capped.clone();
-      secondStep.resize({ w: 1080, h: 608 });
+      secondStep.resize({ w: 360, h: 203 });
       const secondStepLowestSize = (await secondStep.getBuffer('image/jpeg', { quality: 1 })).length;
       expect(firstStepLowestSize).toBeGreaterThan(secondStepLowestSize + 256);
 
@@ -374,15 +377,30 @@ describe('compressImageForModel — byte budget', () => {
         telemetrySource: 'read_media',
       });
       expect(result.mimeType).toBe('image/jpeg');
-      expect(result.width).toBe(1080);
-      expect(result.height).toBe(608);
+      expect(result.width).toBe(360);
+      expect(result.height).toBe(203);
+      expect(result.finalByteLength).toBeLessThan(firstStepLowestSize);
       const quality = events[0]!.props['jpeg_quality'] as number;
       expect(quality).toBeGreaterThan(1);
       const expected = await secondStep.getBuffer('image/jpeg', { quality });
+      const chained = firstStep.resize({ w: 360, h: 203 });
+      expect(expected.equals(await chained.getBuffer('image/jpeg', { quality }))).toBe(false);
       expect(Buffer.from(result.data).equals(expected)).toBe(true);
     },
     20_000,
   );
+
+  it('caps a full HD noise PNG directly from the original before fitting the JPEG byte budget', async () => {
+    const png = await randomNoisePng(1920, 1080);
+    const capped = await Jimp.fromBuffer(Buffer.from(png));
+    capped.resize({ w: 1080, h: 608 });
+    const expected = await capped.getBuffer('image/jpeg', { quality: 90 });
+    expect(png.length).toBeGreaterThan(expected.length);
+
+    const result = await compressImageForModel(png, 'image/png', { maxEdge: 1080, byteBudget: expected.length });
+    expect(result).toMatchObject({ changed: true, mimeType: 'image/jpeg', width: 1080, height: 608 });
+    expect(Buffer.from(result.data).equals(expected)).toBe(true);
+  });
 
   it('writes opaque PNG output without an alpha channel so more images stay lossless', async () => {
     const png = await texturedPng(800, 600);

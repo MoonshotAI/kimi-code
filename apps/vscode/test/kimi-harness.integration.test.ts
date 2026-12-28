@@ -1205,6 +1205,32 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     expect(runtime.isBusy).toBe(false);
   });
 
+  it("stays busy while a message inserted into the running answer is worked on", async () => {
+    const rig = await createRuntimeRig();
+    rig.replies.script(
+      held("first-answer", say(["Looking ", "around"]), 1),
+      held("inserted-answer", say("Done")),
+    );
+    const ctx = streamChatContext(rig);
+    const first = chatHandlers[Methods.StreamChat]?.({ content: "Look around", model: MODEL_ALIAS, effort: "off" }, ctx);
+    await rig.provider.hold("first-answer").reached();
+
+    await chatHandlers[Methods.SteerChat]?.({ content: "Fix the build first" }, ctx);
+    await rig.provider.hold("inserted-answer").reached();
+    await first;
+
+    const progress = () =>
+      streamEvents(rig.broadcasts)
+        .map((event) => (event as { type: string }).type)
+        .filter((type) => ["TurnBegin", "TurnContinue", "StepInterrupted", "stream_complete"].includes(type));
+    expect(ctx.getSession()?.isBusy).toBe(true);
+    expect(progress()).toEqual(["TurnBegin", "stream_complete", "TurnContinue"]);
+
+    rig.provider.hold("inserted-answer").release();
+    await ctx.getSession()?.whenIdle();
+    expect(progress().at(-1)).toBe("stream_complete");
+  });
+
   it("stops a running init command without surfacing its late result", async () => {
     const rig = await createRuntimeRig();
     const blocked = scriptBlockedReply(rig);

@@ -68,6 +68,7 @@ test('reads a reply from the side lane', async ({ model }) => {
 - **协议特有的字段和分块**可以断言 `request.body`、`rawBody` 或 SDK 解析出的事件。OpenAI 工具参数是字符串。Anthropic 流可携带分段参数文本，非流式的 `tool_use.input` 和 Google 的 `functionCall.args` 要求 JSON 对象。要构造畸形 SSE 或 JSON 文本，用 `rawResponse({ chunks: [...] })` 提供字符串块。[官方 SDK 的协议测试](../test/protocols.test.ts)
 - **验证 OpenAI 的思考签名**时，用 `thinkSigned('分析', 'sig-1', say('回答'))` 安排回复。流式请求读取 `choices[0].delta.reasoning_details`，非流式请求读取 `choices[0].message.reasoning_details`。在数组中找到 `type: 'encrypted'` 的项，再核对它的 `encrypted` 是否等于传入的签名。
 - **流的时序**可以用 `held('after-first', say(['A', 'B']), 1)` 把流停在第一块之后。发起流式请求后，等待 `model.hold('after-first').reached()`，确认模型已发出第一块。再从 SDK 流中读到文本 `A`，就能断言客户端也收到了它。调用 `release()` 后再读完余下的流，或用 `cut()` 测试服务端断流。客户端主动中止时请求记录为 `aborted`，脚本主动切断时记录为 `cut`。[命名挂起点用例](../test/model.test.ts#L177)
+- **挂起点等待超时**时，`model.holdTimeout(error)` 接受这次 `reached()` 抛出的原始错误，返回等待开始、定时器触发和挂起点到达时间，时钟与 `ModelRequest.receivedAt` 相同。调用时按剧本中的挂起点查找唯一请求。请求可能在报错后才到，收尾时可再读取。另一个模型、同名错误的副本、关闭引起的拒绝或有歧义的关联返回 `undefined`。读取不会释放挂起点。
 
 ## 读懂严格校验的失败
 

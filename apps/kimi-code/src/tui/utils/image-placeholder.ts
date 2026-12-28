@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { PromptPart } from '@moonshot-ai/kimi-code-sdk';
 import { buildDaemonFileUrl, buildMediaPathTag } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { t } from '#/tui/i18n';
 import { getCacheDir } from '#/utils/paths';
 
 import { MEDIA_FILE_REF_MIN_REMAINING_MS } from '../constant/media';
@@ -340,12 +341,23 @@ function videoPartForAttachment(att: VideoAttachment): PromptPart {
     };
   }
   if (att.pending !== undefined) {
-    throw new Error(`Video "${att.label}" is still uploading; try again in a moment.`);
+    throw new Error(
+      t({
+        en: `Video "${att.label}" is still uploading; try again in a moment.`,
+        zh: `视频「${att.label}」还在上传，稍后再试。`,
+      }),
+    );
   }
   throw new Error(
     expired
-      ? `Video "${att.label}" expired before it was sent; paste it again.`
-      : `Video "${att.label}" could not be uploaded; paste it again.`,
+      ? t({
+          en: `Video "${att.label}" expired before it was sent; paste it again.`,
+          zh: `视频「${att.label}」发送前已过期，请重新粘贴。`,
+        })
+      : t({
+          en: `Video "${att.label}" could not be uploaded; paste it again.`,
+          zh: `视频「${att.label}」上传失败，请重新粘贴。`,
+        }),
   );
 }
 

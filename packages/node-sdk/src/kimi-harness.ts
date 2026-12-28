@@ -193,9 +193,7 @@ export class KimiHarness {
       ...resumeInput
     } = stripLegacyKaosOptions(input);
     if (active !== undefined && !active.isClosed) {
-      if (input.agentProfile !== undefined) {
-        await this.rpc.resumeSession({ ...resumeInput, id });
-      }
+      active.useSummary(await this.rpc.resumeSession({ ...resumeInput, id }));
       return active;
     }
 

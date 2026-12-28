@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { notify } from '../e2e-nightly-notify.mjs';
+import { scorecardMarkdown } from '../nightly-scorecard.mjs';
 
 const fromE2E = createRequire(new URL('../../tests/e2e/package.json', import.meta.url));
 const source = 'e2e-results-acp';
@@ -105,8 +106,10 @@ for (const [kind, { stuck, reportsAfterStop }] of Object.entries(stuckCases)) aw
   assert.equal(child.status, 1, child.stderr);
   let saved;
   let card;
+  let summary = '';
   await notify({
     runId: String(run.id), resultsDir, catalog, write: value => { saved = value; }, post: async value => { card = JSON.stringify(value); },
+    appendSummary: text => { summary += text; },
     github: {
       run: async () => run,
       jobs: async () => [{ name: 'ACP (optional)', id: 2, status: 'completed', conclusion: 'failure' }],
@@ -114,7 +117,40 @@ for (const [kind, { stuck, reportsAfterStop }] of Object.entries(stuckCases)) aw
     },
   });
   assert.equal(saved.scorecard.execution.complete, false);
-  assert.match(card, /共 4 条，跑完 2 条，1 条没开始，停下时正在跑：started/);
-  assert.match(card, /broken.*a real failure/);
-  assert.doesNotMatch(card, /Timed out waiting/);
+  assert.match(summary, /共 4 条，跑完 2 条，1 条没开始，停下时正在跑：started/);
+  assert.match(summary, /broken.*a real failure/);
+  assert.doesNotMatch(summary, /Timed out waiting/);
+  assert.ok(card.length < 2000);
+  assert.doesNotMatch(card, /a real failure|Timed out waiting/);
+});
+
+await test('a real Playwright record keeps first-send evidence through the nightly report, including a failed send', async t => {
+  const { child, resultsDir } = playwrightProject(t, `
+    const observe = firstSend => test.info().attach('e2e-record-data', {
+      body: JSON.stringify({ firstSend, setup: { secret: 'private fixture text' } }), contentType: 'application/json',
+    });
+    test('first', async () => observe({ state: 'received', returnedMs: 8413, receivedMs: 30697, replyStartedMs: 30699 }));
+    test('broken', async () => {
+      await observe({ state: 'no-request', web: { enterMs: 57 } });
+      throw new Error('no submitted message');
+    });
+    test('started', async () => observe({ state: 'unmatched', returnedMs: 102 }));
+    test('last', async () => observe(null));
+  `);
+  assert.equal(child.status, 1, child.stderr);
+  let saved;
+  await notify({
+    runId: String(run.id), resultsDir, catalog, write: value => { saved = value; }, post: async () => {},
+    github: {
+      run: async () => run,
+      jobs: async () => [{ name: 'ACP (optional)', id: 2, status: 'completed', conclusion: 'failure' }],
+      recentRuns: async () => [],
+    },
+  });
+  const summary = scorecardMarkdown(saved.scorecard);
+  assert.equal(saved.scorecard.execution.complete, true);
+  assert.equal(saved.scorecard.execution.groups.scenario.failed, 1);
+  assert.match(summary, /模型收件 30697.*发送返回后至收件 22284/);
+  assert.match(summary, /发回车 57.*未见请求.*发送未完成/);
+  assert.doesNotMatch(JSON.stringify(saved), /private fixture text/);
 });

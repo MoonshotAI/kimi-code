@@ -31,6 +31,11 @@ interface StartupSide {
   readonly home: TestHome;
 }
 
+async function bundleBytes(entry: string): Promise<number> {
+  const files = [entry, join(dirname(entry), 'app.mjs')].filter((file) => existsSync(file));
+  return (await Promise.all(files.map((file) => stat(file)))).reduce((total, file) => total + file.size, 0);
+}
+
 describe('startup performance against the last release', () => {
   const report = new PerfReport('startup');
   const homes: TestHome[] = [];
@@ -63,8 +68,8 @@ describe('startup performance against the last release', () => {
       else release = side;
     }
     report.add({
-      name: 'cli.bundle_bytes', value: (await stat(currentEntry)).size, unit: 'bytes', kind: 'count',
-      baseline: (await stat(entry)).size, labels: { against: releaseVersion },
+      name: 'cli.bundle_bytes', value: await bundleBytes(currentEntry), unit: 'bytes', kind: 'count',
+      baseline: await bundleBytes(entry), labels: { against: releaseVersion },
     });
   });
 

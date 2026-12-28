@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
+import { createApp, defineComponent, h, nextTick, reactive, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
@@ -806,13 +806,12 @@ describe('Mobile session list mark unread', () => {
   }
 
   it('shows an unread dot on unread rows and mark-unread in the row menu', async () => {
-    const sUnread = { ...makeSession('u1', 'Unread Chat', '2026-12-16T12:00:00.000Z'), busy: false };
+    const sUnread = { ...makeSession('u1', 'Unread Chat', '2026-12-16T12:00:00.000Z'), status: 'unread' as const, unread: true };
     const sRead = makeSession('r1', 'Read Chat', '2026-12-16T11:00:00.000Z');
     const onToggleUnread = vi.fn();
     mountList({
       groups: [makeGroup('w1', 'Project A', [sUnread, sRead])],
       flatSessions: [sUnread, sRead],
-      unreadBySession: { u1: true },
       onToggleUnread,
     });
 
@@ -837,13 +836,12 @@ describe('Mobile session list mark unread', () => {
   });
 
   it('shows mark-read in menu for an unread session rendered inside MobileSessionGroup', async () => {
-    const s1 = makeSession('s1', 'Group Chat', '2026-12-16T10:00:00.000Z');
+    const s1 = { ...makeSession('s1', 'Group Chat', '2026-12-16T10:00:00.000Z'), status: 'unread' as const, unread: true };
     const group = makeGroup('w1', 'Project A', [s1]);
     const onToggleUnread = vi.fn();
     mountList({
       groups: [group],
       flatSessions: [s1],
-      unreadBySession: { s1: true },
       onToggleUnread,
     });
 
@@ -866,13 +864,34 @@ describe('Mobile session list mark unread', () => {
     expect(onToggleUnread).toHaveBeenCalledWith('s1');
   });
 
+  it('reflects live unread changes in the open row action sheet', async () => {
+    const rows = reactive<Session[]>([
+      { ...makeSession('s1', 'Live Chat', '2026-12-16T10:00:00.000Z'), status: 'unread', unread: true },
+    ]);
+    mountList({ flatSessions: rows });
+    const unreadAction = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('.msl-sheet-menu .m-sheet-row'))[1]?.textContent?.trim();
+
+    host.querySelector<HTMLButtonElement>('.msl-scroll .s-more')!.click();
+    await nextTick();
+    expect(unreadAction()).toBe('标记为已读');
+
+    rows[0]!.unread = false;
+    rows[0]!.status = 'idle';
+    await nextTick();
+    expect(unreadAction()).toBe('标记为未读');
+
+    rows[0]!.unread = true;
+    await nextTick();
+    expect(unreadAction()).toBe('标记为已读');
+  });
+
   it('keeps busy spinner and approval badge priority above the unread dot', () => {
-    const sBusy = { ...makeSession('b1', 'Busy Chat', '2026-12-16T12:00:00.000Z'), busy: true };
-    const sApproval = { ...makeSession('a1', 'Approval Chat', '2026-12-16T11:00:00.000Z'), pendingInteraction: 'approval' };
+    const sBusy = { ...makeSession('b1', 'Busy Chat', '2026-12-16T12:00:00.000Z'), status: 'running' as const, busy: true, unread: true };
+    const sApproval = { ...makeSession('a1', 'Approval Chat', '2026-12-16T11:00:00.000Z'), status: 'awaiting-approval' as const, approvals: 1, pendingInteraction: 'approval', unread: true };
     mountList({
       groups: [],
       flatSessions: [sBusy, sApproval],
-      unreadBySession: { b1: true, a1: true },
     });
 
     const items = host.querySelectorAll('.msl-scroll > .slist .s-item');
@@ -882,10 +901,10 @@ describe('Mobile session list mark unread', () => {
     expect(items[1]!.querySelector('.s-unread-dot')).toBeNull();
   });
 
-  it('wires unreadBySession and toggleUnread between MobileAppShell and the list', async () => {
+  it('wires unread state and toggleUnread between MobileAppShell and the list', async () => {
     setupViewportForShell(false);
     window.history.replaceState(null, '', '/?rc=1');
-    const s1 = makeSession('s1', 'Session One', '2026-12-16T10:00:00.000Z');
+    const s1 = { ...makeSession('s1', 'Session One', '2026-12-16T10:00:00.000Z'), status: 'unread' as const, unread: true };
     const onToggleUnread = vi.fn();
     app = createApp({
       render: () =>
@@ -893,7 +912,6 @@ describe('Mobile session list mark unread', () => {
           groups: [makeGroup('w1', 'Project A', [s1])],
           flatSessions: [s1],
           pinnedSessions: [],
-          unreadBySession: { s1: true },
           onToggleUnread,
           activeWorkspaceId: 'w1',
           activeId: '',

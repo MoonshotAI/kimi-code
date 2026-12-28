@@ -39,11 +39,10 @@ import {
   type ToolCallDupType,
 } from './toolExecutor';
 import { ToolCallStarted, ToolUpdated, ToolResultEvent } from './toolExecutorEvents';
-import { splitSettledToolContent, type ToolOutputContent } from './toolResult';
+import { toolOutputContent, type ToolOutputContent } from './toolResult';
 import {
   isSyntheticToolResult,
   progressToolFields,
-  settledToolNote,
   telemetryToolDurationMs,
   toolExecutionMetadata,
   type AgentToolPreparation,
@@ -379,7 +378,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     const settled = snapshot.result;
     const output = settled === undefined
       ? snapshot.error?.reason ?? ''
-      : splitSettledToolContent(settled, settledToolNote(snapshot)).output;
+      : toolOutputContent(settled.content);
     const outcome = snapshot.error?.outcome ?? 'success';
     void this.dispatcher.dispatch(new ToolResultEvent({
       agentId: this.scopeContext.agentId,

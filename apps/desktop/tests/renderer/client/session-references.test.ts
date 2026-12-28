@@ -17,7 +17,7 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { startKimiClient } from '../../../src/renderer/client/client';
-import { buildPromptContent } from '../../../src/renderer/client/lib/browserReferenceSubmission';
+import { buildPromptContent, skillArgsForSubmit } from '../../../src/renderer/client/lib/browserReferenceSubmission';
 import {
   hasUnresolvedSessionReferences,
   resolveSessionReferences,
@@ -230,6 +230,20 @@ describe('withSessionReferences', () => {
       `<session id="session_9" title="Elsewhere" log="${logPath(API_WORKSPACE, 'session_9')}" />`,
       '</referenced_sessions>',
     ].join('\n'));
+  });
+
+  it('lists a session mentioned in the arguments of a skill, with or without the composer content', () => {
+    const args = `compare with ${mention('session_1', 'Fix login')}`;
+    const listed = [
+      args,
+      '',
+      '<referenced_sessions>',
+      `<session id="session_1" title="Fix login" log="${logPath(APP_WORKSPACE, 'session_1')}" />`,
+      '</referenced_sessions>',
+    ].join('\n');
+    expect(skillArgsForSubmit(args)).toBe(listed);
+    const snapshot = { version: 1, doc: { type: 'doc', content: [{ type: 'paragraph' }] }, attachments: [], attachmentOrder: [] };
+    expect(skillArgsForSubmit(args, snapshot as never)).toBe(listed);
   });
 
   it('leaves the prompt untouched until the server has reported its data directory', () => {

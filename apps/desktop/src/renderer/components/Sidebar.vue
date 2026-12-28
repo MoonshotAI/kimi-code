@@ -14,6 +14,7 @@ import {
 import { logWarn } from '../core/lib';
 import {
   openTabAttention,
+  summarizeSessionStatuses,
   canDropWorkspaceFolders,
   extractDroppedFolderPaths,
   looksLikeFolderDrag,
@@ -23,7 +24,7 @@ import UpdateIndicator from './UpdateIndicator.vue';
 import DebugMenu from './DebugMenu.vue';
 import UserMenu from './UserMenu.vue';
 import HistoryNavButtons from './window/HistoryNavButtons.vue';
-import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '../features';
+import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu, useSidebarHighlight } from '../features';
 import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '../core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
@@ -33,7 +34,7 @@ import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcut
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useExtensionsNavigation, useSessionViews, useWorkspaceViews, useSidebarSessionLists } from '../client/composables';
 import { useUiPlugins, type UiPluginPageEntry } from '../client/plugins';
-import { sessionViewsStore, sessionsStore, workspacesStore, sessionListStore, configStore, warningsStore, sessionShellStore } from '../client/stores';
+import { sessionsStore, workspacesStore, sessionListStore, configStore, warningsStore, sessionShellStore } from '../client/stores';
 import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '../ui';
@@ -101,7 +102,6 @@ const { backend } = storeToRefs(configStore());
 const { pushWarning } = warningsStore();
 const { flatSessions, doneSessions } = useSidebarSessionLists();
 const { loadAllSessions, ensureDoneSessions } = sessionListStore();
-const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 const { pages: pluginPages, activePluginPageKey, openPluginPage, closePluginPage } = useUiPlugins();
@@ -130,12 +130,11 @@ function onPluginPageContextMenu(event: MouseEvent, page: UiPluginPageEntry): vo
 const {
   sessionsForView: sessions,
   pinnedSessions,
-  pendingBySession,
   workspaceGroups,
 } = useSessionViews();
-const unreadBySession = computed(() => sessionViews.unreadBySession);
 const { activeWorkspaceId } = useWorkspaceViews();
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
+const { activeSessionId: highlightedSessionId } = useSidebarHighlight();
 
 const panelRef = ref<InstanceType<typeof SessionListPanel> | null>(null);
 
@@ -195,29 +194,11 @@ watch(sidebarTabs, (on) => {
 });
 
 const openAttention = computed(() =>
-  openTabAttention(
-    [...pinnedSessions.value, ...flatSessions.value].map((s) => ({
-      busy: s.busy,
-      unread: unreadBySession.value[s.id] ?? false,
-      questionCount: pendingBySession.value[s.id]?.questions ?? 0,
-      approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
-      pendingInteraction: s.pendingInteraction,
-      lastTurnReason: s.lastTurnReason,
-    })),
-  ),
+  openTabAttention(summarizeSessionStatuses([...pinnedSessions.value, ...flatSessions.value])),
 );
 
 const doneAttention = computed(() =>
-  openTabAttention(
-    doneSessions.value.map((s) => ({
-      busy: s.busy,
-      unread: unreadBySession.value[s.id] ?? false,
-      questionCount: pendingBySession.value[s.id]?.questions ?? 0,
-      approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
-      pendingInteraction: s.pendingInteraction,
-      lastTurnReason: s.lastTurnReason,
-    })),
-  ),
+  openTabAttention(summarizeSessionStatuses(doneSessions.value)),
 );
 
 const TAB_ATTENTION_SWATCH = 'var(--color-accent)';
@@ -604,7 +585,7 @@ function onLogoClick(): void {
       v-if="showSearch"
       :sessions="sessions"
       :workspaces="searchWorkspaces"
-      :active-id="activeId"
+      :active-id="highlightedSessionId"
       @select="onSearchSelectSession"
       @select-workspace="onSearchSelectWorkspace"
       @close="showSearch = false"

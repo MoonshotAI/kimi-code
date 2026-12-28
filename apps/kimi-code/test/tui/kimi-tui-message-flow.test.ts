@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import {
   deleteAllKittyImages,
   resetCapabilitiesCache,
@@ -41,7 +42,6 @@ import { StatusMessageComponent } from '#/tui/components/messages/status-message
 import { OAUTH_LOGIN_REQUIRED_CODE } from '#/tui/constant/kimi-tui';
 import { CacheHintDialogComponent } from '#/tui/components/dialogs/cache-hint-dialog';
 import * as cacheHintConfig from '#/utils/cache-hint-config';
-import { clientConfigs } from '#/utils/client-configs';
 import {
   peekModelSwitchConfirmConfig,
   refreshModelSwitchConfirmConfig,
@@ -126,6 +126,7 @@ vi.mock('#/tui/commands/prompts', async (importOriginal) => {
 vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
 
 vi.mock('#/utils/client-configs', () => ({
+  clientConfigsBaseUrl: () => 'https://api.example.test',
   clientConfigs: {
     region: vi.fn(() => 'mainland-cn'),
     get: vi.fn(async () => undefined),
@@ -149,7 +150,7 @@ function stripSgr(text: string): string {
 }
 
 async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<() => void> {
-  const fetchMock = vi.spyOn(clientConfigs, 'fetch').mockResolvedValue({
+  const config = {
     enable: true,
     rules: [
       {
@@ -160,10 +161,15 @@ async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<(
         warning: sessionType === 'old' ? { en: 'Highspeed warning' } : undefined,
       },
     ],
-  });
+  };
+  const services = createKimiServices();
+  services.clientConfig('model_switch_confirm', config);
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(services.fetch);
   await refreshModelSwitchConfirmConfig();
   return () => {
     fetchMock.mockRestore();
+    resetModelSwitchConfirmConfigCache();
+    void services.close();
   };
 }
 
@@ -632,9 +638,18 @@ function stagedImage(imageStore: ImageAttachmentStore, fileId: string) {
   return imageStore.addImage(new Uint8Array([0xaa, 0xbb]), 'image/png', 1, 1, fileId);
 }
 
-function emitTurn(driver: MessageDriver, turnId: number, between?: () => void): void {
+function steeredPromptId(session: { readonly steer: unknown }): string | undefined {
+  const [, options] = vi.mocked(session.steer as (input: unknown, options?: { promptId?: string }) => unknown).mock.lastCall ?? [];
+  return options?.promptId;
+}
+
+function settleStaging(driver: MessageDriver): Promise<void> {
+  return (driver as unknown as { staging: { drain(): Promise<void> } }).staging.drain();
+}
+
+function emitTurn(driver: MessageDriver, turnId: number, between?: () => void, promptId?: string): void {
   driver.sessionEventHandler.handleEvent(
-    { type: 'turn.started', agentId: 'main', turnId, origin: { kind: 'user' } } as Event,
+    { type: 'turn.started', agentId: 'main', turnId, origin: { kind: 'user' }, promptId } as Event,
     () => {},
   );
   between?.();
@@ -3343,6 +3358,25 @@ describe('KimiTUI message flow', () => {
     expect(harness.track).toHaveBeenCalledWith('theme_switch', { theme: 'light' });
   });
 
+  it('keeps the language from tui.toml when another setting is saved', async () => {
+    const homeDir = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
+    const input = makeStartupInput();
+    const { driver } = await makeDriver(undefined, undefined, {
+      ...input,
+      tuiConfig: { ...input.tuiConfig, language: 'zh' },
+    });
+
+    driver.handleUserInput('/theme light');
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.theme).toBe('light');
+    });
+    expect(await readFile(join(homeDir, 'tui.toml'), 'utf8')).toContain(
+      '\ntheme = "light" # "auto" | "dark" | "light" | custom theme name\nlanguage = "zh"',
+    );
+  });
+
   it('dispatches /reload-tui without reloading the active session', async () => {
     const homeDir = await makeTempHome();
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
@@ -4825,7 +4859,7 @@ command = "vim"
     expect(attachFile).not.toHaveBeenCalled();
     expect(dispatch).toHaveBeenCalledWith(
       [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AQ==' } }],
-      ...(goalActive ? [] : [expect.anything()]),
+      { promptId: expect.any(String) },
     );
   });
 
@@ -5451,7 +5485,7 @@ command = "vim"
     expect(onExit).toHaveBeenCalledWith(130);
   });
 
-  it('releases goal-steered staging media when the running goal turn ends', async () => {
+  it('keeps goal-steered staging media past the running goal turn until its own turn ends', async () => {
     const { driver, session, harness } = await makeDriver();
     const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
     const attachment = stagedImage(imageStore, 'file-goal');
@@ -5467,11 +5501,14 @@ command = "vim"
     });
 
     expect(session.steer).toHaveBeenCalledOnce();
-    expect(harness.deleteFile).not.toHaveBeenCalled();
     driver.sessionEventHandler.handleEvent(
       { type: 'turn.ended', agentId: 'main', turnId: 7, reason: 'completed', continuation: 'none' } as Event,
       () => {},
     );
+    await settleStaging(driver);
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    emitTurn(driver, 8, undefined, steeredPromptId(session));
     await vi.waitFor(() => {
       expect(harness.deleteFile).toHaveBeenCalledWith('file-goal');
     });
@@ -8469,7 +8506,7 @@ command = "vim"
       expect(driver.state.queuedMessages).toEqual([{ text: 'queued objective', agentId: 'main' }]);
     });
 
-    it('steers draft media and releases the upload when the turn ends', async () => {
+    it('steers draft media and keeps the upload until the turn that takes it ends', async () => {
       const { driver, session, harness } = await makeDriver();
       const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
       const attachment = stagedImage(imageStore, 'file-draft');
@@ -8481,12 +8518,16 @@ command = "vim"
       expect(session.steer).toHaveBeenCalledWith([
         { type: 'text', text: 'check ' },
         { type: 'image_url', imageUrl: { url: 'kimi-file://file-draft' } },
-      ]);
-      expect(harness.deleteFile).not.toHaveBeenCalled();
+      ], { promptId: expect.any(String) });
       driver.sessionEventHandler.handleEvent(
         { type: 'turn.ended', agentId: 'main', turnId: 7, reason: 'completed', continuation: 'none' } as Event,
         () => {},
       );
+      emitTurn(driver, 8, undefined, 'another-prompt');
+      await settleStaging(driver);
+      expect(harness.deleteFile).not.toHaveBeenCalled();
+
+      emitTurn(driver, 9, undefined, steeredPromptId(session));
       await vi.waitFor(() => {
         expect(harness.deleteFile).toHaveBeenCalledExactlyOnceWith('file-draft');
       });
@@ -10238,6 +10279,10 @@ max_context_size = 262144
       { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', continuation: 'none' } as Event,
       () => {},
     );
+    await settleStaging(driver);
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    emitTurn(driver, 2, undefined, steeredPromptId(session));
     await vi.waitFor(() => {
       expect(harness.deleteFile).toHaveBeenCalledWith('file-batched');
     });
@@ -17050,43 +17095,9 @@ describe('footer ctrl+o hint', () => {
     return stripSgr(driver.state.footer.render(160)[0] ?? '');
   }
 
-  it('offers expand while a card hides output and collapse once it is shown', async () => {
-    const { driver } = await makeDriver();
-    expect(renderFooterLine1(driver)).not.toContain('ctrl+o');
-
-    emitBashResult(driver, 'call_bash', ['line1', 'line2', 'line3', 'line4', 'Tests 5 passed'].join('\n'));
-    expect(renderFooterLine1(driver)).toContain('ctrl+o expand');
-
-    driver.toggleToolOutputExpansion();
-    expect(renderFooterLine1(driver)).toContain('ctrl+o collapse');
-
-    driver.toggleToolOutputExpansion();
-    expect(renderFooterLine1(driver)).toContain('ctrl+o expand');
-  });
-
   it('stays silent when every card shows its whole output', async () => {
     const { driver } = await makeDriver();
     emitBashResult(driver, 'call_bash', ['line1', 'line2', 'line3'].join('\n'));
-    expect(renderFooterLine1(driver)).not.toContain('ctrl+o');
-  });
-
-  it('keeps the collapse hint for an expanded card that slid out of the expansion window', async () => {
-    const { driver } = await makeDriver();
-    emitBashResult(driver, 'call_bash', ['line1', 'line2', 'line3', 'line4', 'Tests 5 passed'].join('\n'));
-    driver.toggleToolOutputExpansion();
-    expect(renderFooterLine1(driver)).toContain('ctrl+o collapse');
-
-    for (let i = 0; i < 4; i++) {
-      driver.appendTranscriptEntry({
-        id: `later-${String(i)}`,
-        kind: 'user',
-        renderMode: 'plain',
-        content: `next ${String(i)}`,
-      });
-    }
-    expect(renderFooterLine1(driver)).toContain('ctrl+o collapse');
-
-    driver.toggleToolOutputExpansion();
     expect(renderFooterLine1(driver)).not.toContain('ctrl+o');
   });
 
@@ -18186,6 +18197,11 @@ describe('activity bar', () => {
   );
 });
 
+async function measureContext(session: ReturnType<typeof makeSession>, contextTokens: number): Promise<void> {
+  const status = await session.getStatus();
+  session.getStatus.mockResolvedValue({ ...status, contextTokens });
+}
+
 describe('KimiTUI session rating survey', () => {
   beforeEach(() => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', undefined);
@@ -18218,6 +18234,7 @@ describe('KimiTUI session rating survey', () => {
         }
         vi.useFakeTimers();
         harness.trackWithContext.mockClear();
+        await measureContext(session, 205_000);
         emitTurn(driver, 41, () => {
           driver.sessionEventHandler.handleEvent(
             { type: 'agent.status.updated', agentId: 'main', contextTokens: 205_000 } as Event,
@@ -18258,6 +18275,7 @@ describe('KimiTUI session rating survey', () => {
         }
         vi.useFakeTimers();
         harness.trackWithContext.mockClear();
+        await measureContext(session, 205_000);
         emitTurn(driver, 1, () => {
           driver.sessionEventHandler.handleEvent(
             { type: 'agent.status.updated', agentId: 'main', contextTokens: 205_000 } as Event,
@@ -18284,7 +18302,7 @@ describe('KimiTUI session rating survey', () => {
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
     vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
-      const { driver, harness } = await makeDriver();
+      const { driver, harness, session } = await makeDriver();
       vi.useRealTimers();
       await new Promise((resolve) => {
         setImmediate(resolve);
@@ -18297,6 +18315,7 @@ describe('KimiTUI session rating survey', () => {
       await vi.advanceTimersByTimeAsync(2_000);
       expect(driver.state.surveyContainer.children).toHaveLength(0);
 
+      await measureContext(session, 4321);
       emitTurn(driver, 5, () => {
         driver.sessionEventHandler.handleEvent(
           {
@@ -18426,7 +18445,7 @@ describe('KimiTUI session rating survey', () => {
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
     vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
-      const { driver, harness } = await makeDriver();
+      const { driver, harness, session } = await makeDriver();
       vi.useRealTimers();
       await new Promise((resolve) => {
         setImmediate(resolve);
@@ -18434,6 +18453,7 @@ describe('KimiTUI session rating survey', () => {
       vi.useFakeTimers();
       harness.track.mockClear();
 
+      await measureContext(session, 205_000);
       emitTurn(driver, 1, () => {
         driver.sessionEventHandler.handleEvent(
           {

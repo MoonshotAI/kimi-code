@@ -32,7 +32,6 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       installedRows: computed(() => []),
       installedGroups: computed(() => ({ marketplace: [], custom: [] })),
       installRow: vi.fn(),
-      reinstallPlugin: vi.fn(),
       loadPluginCapabilities: fakes.loadPluginCapabilities,
       getGovernance: vi.fn(),
       approvePendingPermissions: vi.fn(),
@@ -260,6 +259,10 @@ describe('Plugin debug window entry points', () => {
     const moreBtn = el.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
     moreBtn?.click();
     await nextTick();
+
+    const menuLabels = [...document.body.querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')]
+      .map((item) => item.textContent?.trim());
+    expect(menuLabels).toEqual(['查看详情', '重载', '调试窗口', '卸载插件']);
 
     const reloadMenuItem = document.body.querySelector<HTMLButtonElement>(
       '[data-testid="plugin-menu-reload"]',

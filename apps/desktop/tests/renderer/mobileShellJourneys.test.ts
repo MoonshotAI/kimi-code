@@ -257,7 +257,13 @@ describe('the list of chats on a phone', () => {
   });
 
   it('acts on the chat whose menu was opened', async () => {
-    const { sent } = await openShell({ props: { unreadBySession: { 's-cache': true } } });
+    const unreadCache = { ...cache, status: 'unread' as const, unread: true };
+    const { sent } = await openShell({
+      props: {
+        groups: [group('web', [login]), group('api', [unreadCache, guide])],
+        flatSessions: [guide, login, unreadCache],
+      },
+    });
     await tapNear('Add cache', 'Options');
     expect(sheet().getAttribute('aria-label')).toBe('Add cache');
     press(document.body, 'Escape');

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { createGitRepository, slashPathOf, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
@@ -15,7 +15,9 @@ import {
   updateGoal,
 } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { expect, test as base, vi } from 'vitest';
+import { expect, onTestFinished, test as base, vi } from 'vitest';
+
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 
 import { interruptiblePrintProcess, preparePrintRun, printRecords, restoreAfterPrintRuns, startPrint } from '../helpers/print-run';
 
@@ -44,6 +46,26 @@ test('kimi -p wraps replies to the terminal width, indents their lines, and keep
     /^kimi version 1\.2\.3-test\n• weigh the op\n {2}tions\n\ntool-output\nTo resume this session: kimi -r \S+\n$/,
   );
   expect(process.exitCode).toBeUndefined();
+});
+
+test('kimi -p --continue reports a missing saved directory in the configured language only on stderr', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  model.script(say('Ready'), say('Continued'));
+  await preparePrintRun(testHome, model);
+  const directory = join(testHome.root, '研究, 归档');
+  await mkdir(directory);
+  await startPrint('one', { addDirs: [directory] }).done;
+  await rmdir(directory);
+  await writeFile(join(testHome.dataDir, 'tui.toml'), 'language = "zh"\n');
+  onTestFinished(() => setLocale(DEFAULT_LOCALE));
+
+  const run = startPrint('two', { continue: true, outputFormat: 'stream-json' });
+  await run.done;
+
+  expect(run.stderr.text()).toContain('警告：已跳过无法访问的附加目录');
+  expect(run.stderr.text()).toContain(`当前会话：${slashPathOf(directory)}`);
+  expect(run.stderr.text().split('研究, 归档')).toHaveLength(2);
+  expect(run.stderr.text()).toContain('下次恢复会话时会重试');
+  expect(printRecords(run.stdout.text())).toContainEqual({ role: 'assistant', content: 'Continued' });
 });
 
 test('kimi -p stream-json drops the part of a reply that a lost connection cut off and reports the retry instead', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {

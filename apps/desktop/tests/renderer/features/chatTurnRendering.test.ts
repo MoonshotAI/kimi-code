@@ -39,11 +39,19 @@ describe('userTurnDisplayText', () => {
     expect(canCopyUserTurn(turn({ text: '  ' }))).toBe(false);
   });
 
-  it('keeps the raw text for plain and single-skill turns', () => {
+  it('keeps the raw text for plain turns and for a skill whose arguments carry its pill', () => {
     expect(userTurnDisplayText(turn({ text: 'plain' }))).toBe('plain');
-    expect(
-      userTurnDisplayText(turn({ text: 'to prod', skillActivation: { name: 'deploy', args: 'to prod' } })),
-    ).toBe('to prod');
+    const args = 'ship [deploy](kimi-code://skill/deploy) to prod';
+    expect(userTurnDisplayText(turn({ text: args, skillActivation: { name: 'deploy', args } }))).toBe(args);
+  });
+
+  it('puts the pill of a lone skill before its arguments, so copying names the skill and a skill without arguments can be copied', () => {
+    const withArgs = turn({ text: 'to prod', skillActivation: { name: 'deploy', args: 'to prod' } });
+    expect(userTurnDisplayText(withArgs)).toBe('[deploy](kimi-code://skill/deploy) to prod');
+    const bare = turn({ skillActivation: { name: 'deploy', path: '/skills/deploy/SKILL.md' } });
+    expect(userTurnDisplayText(bare)).toBe('[deploy](kimi-code://skill/deploy?path=%2Fskills%2Fdeploy%2FSKILL.md)');
+    expect(canCopyUserTurn(withArgs)).toBe(true);
+    expect(canCopyUserTurn(bare)).toBe(true);
   });
 
   it('leaves already-visible args of an in-text pill untouched', () => {

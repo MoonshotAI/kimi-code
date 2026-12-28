@@ -73,6 +73,8 @@ As a conversation grows, Kimi Code CLI automatically compresses the message hist
 /compact
 ```
 
+When space allows, Kimi Code CLI summarizes the earlier conversation and keeps the latest completed step and its tool results intact after the summary. If there is too little room for both the step and your new message, Kimi Code CLI includes the step in the summary and gives your message priority.
+
 You can pass a hint to tell the model what to prioritize when compressing:
 
 ```

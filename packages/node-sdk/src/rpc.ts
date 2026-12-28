@@ -6,6 +6,7 @@ import type {
   FeedbackSubmitResult,
 } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
+import type { MissingDirectoryDetails } from '@moonshot-ai/agent-core-v2';
 import type { SessionTakeoverMode, SessionTakeoverResult } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
 import type { SwarmModeTrigger } from '@moonshot-ai/agent-core-v2/features/swarm/agent/swarm';
 
@@ -94,6 +95,7 @@ import type {
   SuggestFilesStreamEvent,
   SuggestFilesStreamInput,
   Unsubscribe,
+  SessionAttachmentContent,
   UploadFileOptions,
   WorkspaceTrustInfo,
   WorkspaceTrustInfoOptions,
@@ -201,6 +203,7 @@ export interface ReconnectMcpServerRpcInput extends SessionIdRpcInput {
 }
 
 export interface SessionWarningInfo {
+  readonly details?: MissingDirectoryDetails;
   readonly code: string;
   readonly message: string;
   readonly severity: 'info' | 'warning' | 'error';
@@ -327,6 +330,10 @@ export abstract class SDKRpcClientBase {
   abstract deleteFile(fileId: string): Promise<void>;
 
   async attachFile(_input: { sessionId: string; data: Uint8Array; options: Pick<UploadFileOptions, 'name' | 'mimeType'> }): Promise<string> {
+    throw new Error('Session attachments are unavailable on this engine.');
+  }
+
+  async readAttachment(_input: { sessionId: string; fileId: string }): Promise<SessionAttachmentContent | undefined> {
     throw new Error('Session attachments are unavailable on this engine.');
   }
 

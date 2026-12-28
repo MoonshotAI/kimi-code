@@ -15,7 +15,7 @@ scenario(
     await product.waitIdle();
     await product.expectReply('The product guide is ready.');
     const [first, loaded] = model.requests('main');
-    expect(first?.view.system, '开启时模型清单有内置产品技能').toContain(name);
+    expect(first?.remindersSinceReply.join('\n'), '开启时模型清单有内置产品技能').toContain(name);
     expect(loaded?.texts('tool').at(-1), '模型成功调用指定的内置技能').toContain(`Skill "${name}" loaded`);
     expect(loaded?.userTextsSinceReply.join('\n'), '模型实际收到内置文档技能的正文').toContain('# Check Kimi Code docs');
 
@@ -36,8 +36,9 @@ scenario(
     await product.expectReply('The help desk schedule is ready.');
     const requests = model.requests('main');
     expect(requests, '三次技能调用各只有一次工具结果').toHaveLength(6);
-    expect(requests[4]?.view.system, '新会话不再列出产品技能').not.toContain(name);
-    expect(requests[4]?.view.system, '关闭产品技能不隐藏项目技能').toContain('Look up the help desk schedule.');
+    const listed = requests[4]?.remindersSinceReply.join('\n');
+    expect(listed, '新会话不再列出产品技能').not.toContain(name);
+    expect(listed, '关闭产品技能不隐藏项目技能').toContain('Look up the help desk schedule.');
     expect(requests[5]?.userTextsSinceReply.join('\n'), '新会话仍能通过模型调用读到项目技能正文').toContain('The desk opens at noon on Fridays.');
     await workspace.expectFile(guide, text);
   },
