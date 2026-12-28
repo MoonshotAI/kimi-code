@@ -29,8 +29,8 @@ import { IAgentLoopSeed, IAgentLoopService } from '#/agent/loop/loop';
 import {
   attachInteractionAgent,
   detachInteractionAgent,
+  purgeInteractionSession,
 } from '#/features/interaction/interactionWiring';
-import { interactions } from '#/human/interaction/facade';
 import {
   IAgentProfileService,
   ProfileError,
@@ -142,7 +142,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     );
     this._register({
       dispose: () => {
-        interactions.purgeSession(this.ctx.sessionId);
+        purgeInteractionSession(this.ctx.sessionId);
       },
     });
   }

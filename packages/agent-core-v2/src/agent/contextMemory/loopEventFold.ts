@@ -98,6 +98,7 @@ export interface LoopEventFoldSink {
 }
 
 export interface LoopEventFold {
+  readonly hasBufferedMessages: boolean;
   appendMessage(message: ContextMessage, time?: number): void;
   loopEvent(event: LoopRecordedEvent, time?: number): void;
   settle(time?: number): void;

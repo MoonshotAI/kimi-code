@@ -442,7 +442,7 @@ export function subscribeLegacyTurnEvents(
           ...payload,
           ...summary,
           requestId: summary?.requestId ?? requestId,
-          replyModel: summary?.replyModel,
+          replyModel: payload.reason === 'cancelled' ? undefined : summary?.replyModel,
         });
         return;
       }

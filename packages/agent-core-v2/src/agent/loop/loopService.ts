@@ -358,6 +358,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
+      if (event.type === 'turn.ended') this.turns.beginTurnEnded(event.turnId);
       this.publishLoopEvent(event);
       this.notifications.project(event);
       this.turns.project(event, loop);

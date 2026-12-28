@@ -363,4 +363,130 @@ describe('decode1x boundary invariants', () => {
       await rm(path, { force: true });
     }
   });
+
+  it('assigns monotonic turnIds for legacy turn.prompt records omitting turnId', () => {
+    const single: WireRecord[] = [
+      { type: 'turn.prompt', agentId: 'main', promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'hi' }], time: 1 },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p0', origin: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }], toolCalls: [] }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's0', turnId: '0', step: 1 }, time: 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'content.part', stepUuid: 's0', turnId: '0', step: 1, part: { type: 'text', text: 'hello' } }, time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's0', turnId: '0', step: 1, finishReason: 'end_turn' }, time: 5 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', time: 6 },
+    ];
+    const decodedSingle = assertPlainFrames(single);
+    expect(decodedSingle.frames.filter((frame) => frame.event.type === 'turn.started').map((frame) => (frame.event as { turnId: number }).turnId)).toEqual([0]);
+    expect(decodedSingle.nextTurnId).toBe(1);
+
+    const consecutiveUnclosed: WireRecord[] = [
+      { type: 'turn.prompt', agentId: 'main', promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'first' }], time: 1 },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p0', origin: { kind: 'user' }, content: [{ type: 'text', text: 'first' }], toolCalls: [] }, time: 2 },
+      { type: 'turn.prompt', agentId: 'main', promptId: 'p1', trigger: 'normal', input: [{ type: 'text', text: 'second' }], time: 3 },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p1', origin: { kind: 'user' }, content: [{ type: 'text', text: 'second' }], toolCalls: [] }, time: 4 },
+    ];
+    const decodedUnclosed = assertPlainFrames(consecutiveUnclosed);
+    const boundaries = decodedUnclosed.frames
+      .filter((frame): frame is typeof frame & { event: Extract<LoopEmitted, { type: 'turn.started' | 'turn.ended' }> } =>
+        frame.event.type === 'turn.started' || frame.event.type === 'turn.ended')
+      .map((frame) => `${frame.event.type}:${frame.event.turnId}`);
+    expect(boundaries).toEqual([
+      'turn.started:0',
+      'turn.ended:0',
+      'turn.started:1',
+      'turn.ended:1',
+    ]);
+    expect(decodedUnclosed.nextTurnId).toBe(2);
+  });
+
+  it('does not settle unbuffered pending tool calls during legacy compaction cuts', () => {
+    const records: WireRecord[] = [
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', content: [{ type: 'text', text: 'First' }], toolCalls: [] }, time: 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's0', step: 1 }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's0', toolCallId: 'call_a', name: 'Read', args: { file_path: 'a.ts' } }, time: 3 },
+      { type: 'context.apply_compaction', agentId: 'main', compactedCount: 2, summary: 'Earlier', time: 4 },
+    ];
+    const state = restore1x(records);
+    expect(state.input.messages).toHaveLength(1);
+    expect(state.input.messages[0]).toMatchObject({ role: 'user' });
+    expect(state.input.messages[0]!.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('Earlier') });
+  });
+
+  it('clears requestingStep on mid-tool events so manual compaction after crash does not reopen the step', () => {
+    const records: WireRecord[] = [
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'go' }], time: 1 },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p0', origin: { kind: 'user' }, content: [{ type: 'text', text: 'go' }], toolCalls: [] }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }, time: 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'tool.call', stepUuid: 's1', turnId: '0', step: 1, toolCallId: 'call_a', name: 'Read', args: {} }, time: 4 },
+      { type: 'context.apply_compaction', agentId: 'main', compactedCount: 2, summary: 'Compacted', time: 5 },
+    ];
+    const decoded = assertPlainFrames(records);
+    const compactionIndex = decoded.frames.findIndex((frame) => frame.event.type === 'compaction.completed');
+    expect(compactionIndex).toBeGreaterThanOrEqual(0);
+    expect(decoded.frames.slice(compactionIndex + 1).some((frame) => frame.event.type === 'step.started')).toBe(false);
+    const state = restore1x(records);
+    expect(state.input.messages).toHaveLength(1);
+    expect(state.input.messages[0]!.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('Compacted') });
+  });
+
+  it('does not drop content.part when legacy step.begin omits turnId and content.part carries one', () => {
+    const records: WireRecord[] = [
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'hi' }], time: 1 },
+      { type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p0', origin: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }], toolCalls: [] }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's0', step: 1 }, time: 3 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'content.part', stepUuid: 's0', turnId: '1', step: 1, part: { type: 'text', text: 'kept text' } }, time: 4 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's0', turnId: '1', step: 1, finishReason: 'end_turn' }, time: 5 },
+    ];
+    const decoded = assertPlainFrames(records);
+    expect(messageSequenceOf(decoded)).toEqual([
+      'user:hi@0',
+      'assistant:kept text@0',
+    ]);
+  });
+
+  it('preserves physical line numbers for agent.switched and paired context.undo across blank and corrupt lines', async () => {
+    const lines = [
+      JSON.stringify({ type: 'metadata', protocol_version: '1.5', min_protocol_version: '1.5', created_at: 1 }),
+      '',
+      '{corrupt json line',
+      JSON.stringify({ type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'keep' }], time: 2 }),
+      JSON.stringify({ type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p0', origin: { kind: 'user' }, content: [{ type: 'text', text: 'keep' }], toolCalls: [] }, time: 3 }),
+      JSON.stringify({ type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', time: 4 }),
+      JSON.stringify({ type: 'turn.prompt', agentId: 'main', turnId: 1, promptId: 'p1', trigger: 'normal', input: [{ type: 'text', text: 'undone' }], time: 5 }),
+      JSON.stringify({ type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p1', origin: { kind: 'user' }, content: [{ type: 'text', text: 'undone' }], toolCalls: [] }, time: 6 }),
+      JSON.stringify({ type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', time: 7 }),
+      JSON.stringify({ type: 'agent.switched', agentId: 'main', branch: 'b1', reason: 'undo', base: { branch: 'main', line: 6 }, turns: 1, legacyUndoLine: 11, time: 8 }),
+      JSON.stringify({ type: 'context.undo', agentId: 'main', count: 1, time: 9 }),
+      JSON.stringify({ type: 'context.undone', agentId: 'main', turns: 1, fromTurnId: 1, time: 10 }),
+    ];
+    const path = join(tmpdir(), `decode1x-lines-${process.pid}-${Date.now()}.wire.jsonl`);
+    await writeFile(path, lines.join('\n') + '\n', 'utf8');
+    try {
+      const decoded = await decode1xFile(path);
+      expect(decoded.skippedLines).toEqual([3]);
+      expect(messageSequenceOf(decoded)).toEqual(['user:keep@0']);
+      expect(decoded.nextTurnId).toBe(2);
+    } finally {
+      await rm(path, { force: true });
+    }
+  });
+
+  it('includes the opening turn.started and counts legacy user messages without origin under turnLimit', async () => {
+    const lines = [
+      JSON.stringify({ type: 'metadata', protocol_version: '1.5', min_protocol_version: '1.5', created_at: 1 }),
+      JSON.stringify({ type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'older' }], time: 2 }),
+      JSON.stringify({ type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p0', content: [{ type: 'text', text: 'older' }], toolCalls: [] }, time: 3 }),
+      JSON.stringify({ type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', time: 4 }),
+      JSON.stringify({ type: 'turn.prompt', agentId: 'main', turnId: 1, promptId: 'p1', trigger: 'normal', input: [{ type: 'text', text: 'latest' }], time: 5 }),
+      JSON.stringify({ type: 'context.append_message', agentId: 'main', message: { role: 'user', id: 'p1', content: [{ type: 'text', text: 'latest' }], toolCalls: [] }, time: 6 }),
+      JSON.stringify({ type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', time: 7 }),
+    ];
+    const path = join(tmpdir(), `decode1x-limit-${process.pid}-${Date.now()}.wire.jsonl`);
+    await writeFile(path, lines.join('\n') + '\n', 'utf8');
+    try {
+      const limited = await decode1xFile(path, { turnLimit: 1 });
+      expect(limited.frames[0]?.event).toMatchObject({ type: 'turn.started', turnId: 1 });
+      expect(messageSequenceOf(limited)).toEqual(['user:latest@1']);
+    } finally {
+      await rm(path, { force: true });
+    }
+  });
 });

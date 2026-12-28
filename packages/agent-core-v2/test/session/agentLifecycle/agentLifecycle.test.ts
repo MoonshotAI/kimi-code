@@ -95,6 +95,7 @@ import {
     attachInteractionAgent,
     cancelInteractionsForTurn,
     detachInteractionAgent,
+    purgeInteractionSession,
 } from '#/features/interaction/interactionWiring';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { UNKNOWN_CAPABILITY } from '#/features/providerCatalog/catalog/capability';
@@ -2200,6 +2201,43 @@ describe('AgentLifecycleService', () => {
       detachInteractionAgent('main', 'sess_dispatch');
       interactions.purgeSession('sess_dispatch');
       interactions.purgeSession('sess_dispatch_other');
+    }
+  });
+
+  it('purges TurnEnded interaction subscriptions when purgeInteractionSession runs without per-agent detach', () => {
+    const listeners = new Set<(event: { readonly turnId: number }) => void>();
+    const dispatcher = {
+      onDidDispatch: (_cls: unknown, listener: (event: { readonly turnId: number }) => void) => {
+        listeners.add(listener);
+        return toDisposable(() => {
+          listeners.delete(listener);
+        });
+      },
+      dispatch: async () => {},
+    } as unknown as IEventDispatcher;
+
+    try {
+      attachInteractionAgent('main', 'sess_purge_a', dispatcher);
+      attachInteractionAgent('sub_1', 'sess_purge_a', dispatcher);
+      attachInteractionAgent('main', 'sess_purge_b', dispatcher);
+      expect(listeners.size).toBe(3);
+
+      purgeInteractionSession('sess_purge_a');
+      expect(listeners.size).toBe(1);
+
+      const other = interactions.enqueue({
+        kind: 'approval',
+        payload: {},
+        tags: { agentId: 'main', sessionId: 'sess_purge_b', turnId: 9 },
+      });
+      for (const listener of [...listeners]) listener({ turnId: 9 });
+      expect(interactions.findOne({ id: other.id })).toMatchObject({
+        resolved: true,
+        response: { cancelled: true, reason: 'turn_ended' },
+      });
+    } finally {
+      purgeInteractionSession('sess_purge_a');
+      purgeInteractionSession('sess_purge_b');
     }
   });
 });

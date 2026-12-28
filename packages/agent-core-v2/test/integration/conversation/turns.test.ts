@@ -575,3 +575,39 @@ it('a message can be taken back until it has been answered', async () => {
   expect((await saved('turn.prompt')).map(({ promptId }) => promptId)).toEqual(['first', 'second', 'seen by the model', 'third']);
   expect(await saved('turn.cancel')).toMatchObject([{ target: 'queued', turnId: 0 }, { target: 'active', reason: 'user_cancelled' }]);
 });
+
+it('reports an idle snapshot inside synchronous AgentLoopEvent turn.ended listeners', async () => {
+  await open();
+  const snapshots: Array<{
+    state: string;
+    activeTurnId: number | undefined;
+    activePromptId: string | undefined;
+    turn: unknown;
+    activeRequestId: string | undefined;
+  }> = [];
+  const sub = session.get(IEventBus).subscribe(AgentLoopEvent, (envelope) => {
+    if (envelope.event.type !== 'turn.ended') return;
+    const snap = loop().snapshot();
+    snapshots.push({
+      state: snap.state,
+      activeTurnId: snap.activeTurnId,
+      activePromptId: snap.activePromptId,
+      turn: snap.turn,
+      activeRequestId: snap.activeRequestId,
+    });
+  });
+  try {
+    await ask('ping', say('pong'));
+  } finally {
+    sub.dispose();
+  }
+  expect(snapshots).toEqual([
+    {
+      state: 'idle',
+      activeTurnId: undefined,
+      activePromptId: undefined,
+      turn: undefined,
+      activeRequestId: undefined,
+    },
+  ]);
+});

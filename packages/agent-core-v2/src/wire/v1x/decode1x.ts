@@ -28,7 +28,6 @@ import { readContextCompactionShapeInput } from '#/agent/contextMemory/contextOp
 import { buildContextCompactionShape, type ContextCompactionShape } from '#/agent/contextMemory/compactionHandoff';
 import {
   createLoopEventFold,
-  foldBeforeCompaction,
   resetFold,
   type AssistantSealMeta,
   type LoopRecordedEvent,
@@ -64,7 +63,7 @@ import {
   type WireRecord,
 } from '../record';
 import { restorableChain } from '../tree/fork';
-import { parseTree } from '../tree/tree';
+import { parseTree, type WireLine } from '../tree/tree';
 import { WireTurnClock } from '../turnClock';
 import { isWireTurnClockOnly } from '../turnInput';
 import { contextFromHistoryEntry, fromPersistentWireRecord, historyFromContextPreservingToolNotes } from './messageCodec';
@@ -158,35 +157,34 @@ function integerField(record: WireRecord, key: string): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
 }
 
-function observeTurnRecord(clock: WireTurnClock, record: WireRecord): void {
+function observeTurnRecord(clock: WireTurnClock, record: WireRecord): number | undefined {
   switch (record.type) {
     case 'turn.prompt':
-      clock.assignPrompt(integerField(record, 'turnId'));
-      return;
+      return clock.assignPrompt(integerField(record, 'turnId'));
     case 'turn.ended': {
       const turnId = integerField(record, 'turnId');
       if (turnId !== undefined) clock.observe(turnId);
-      return;
+      return undefined;
     }
     case 'turn.cancel': {
       const cancel = record as WireRecord & Partial<TurnCancel>;
-      if (cancel.target === undefined || cancel.turnId === undefined) return;
+      if (cancel.target === undefined || cancel.turnId === undefined) return undefined;
       clock.cancelQueued(cancel.turnId);
-      return;
+      return undefined;
     }
     case 'context.append_loop_event': {
       const event = record['event'];
-      if (!isObject(event) || event['type'] === 'tool.result' || typeof event['turnId'] !== 'string') return;
+      if (!isObject(event) || event['type'] === 'tool.result' || typeof event['turnId'] !== 'string') return undefined;
       const turnId = Number.parseInt(event['turnId'], 10);
       if (Number.isInteger(turnId)) clock.observe(turnId);
-      return;
+      return undefined;
     }
   }
+  return undefined;
 }
 
-function resolveEffectiveChain(input: readonly WireRecord[]): EffectiveChain {
-  const entries = input.map((record, index) => ({ record, line: index + 1 }));
-  const tree = parseTree(entries, entries.length);
+function resolveEffectiveChain(entries: readonly WireLine[], lastLine: number): EffectiveChain {
+  const tree = parseTree(entries, lastLine);
   const restorable = restorableChain(entries, tree).map(({ record }) => record);
   const records = normalizeLegacyTurnSteerRecords(restorable);
   const rawClock = new WireTurnClock();
@@ -342,7 +340,11 @@ function stepTurnId(raw: string | undefined, fallback: number): number {
 }
 
 export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
-  const { records, clockNextTurnId } = resolveEffectiveChain(input);
+  return decode1xEntries(input.map((record, index) => ({ record, line: index + 1 })), input.length);
+}
+
+function decode1xEntries(entries: readonly WireLine[], lastLine: number): Decoded1x {
+  const { records, clockNextTurnId } = resolveEffectiveChain(entries, lastLine);
   const frames: CanonicalReplayFrame[] = [];
   const toolStore: Record<string, unknown> = {};
   let seq = 0;
@@ -593,14 +595,14 @@ export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
     const time = timeOf(record);
     currentEventTime = time;
     const clockOnly = isWireTurnClockOnly(record);
-    observeTurnRecord(clock, record);
+    const assignedTurnId = observeTurnRecord(clock, record);
     if (clockOnly) continue;
 
     switch (record.type) {
       case 'turn.prompt': {
         const prompt = record as WireRecord & Partial<TurnPrompt>;
         const trigger = prompt.trigger ?? 'normal';
-        const turnId = prompt.turnId ?? (openTurn === undefined ? clock.nextTurnId : openTurn.turnId);
+        const turnId = assignedTurnId ?? prompt.turnId ?? clock.nextTurnId;
         const promptIds = trigger !== 'continue' && prompt.promptId !== undefined ? [prompt.promptId] : [];
         if (openStep !== undefined || openDraft !== undefined || stepFrameBuffer.length > 0) {
           closeStep(time, true);
@@ -658,26 +660,42 @@ export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
           const turnId = stepTurnId(event.turnId, openTurn?.turnId ?? 0);
           ensureTurn(turnId, openTurn?.trigger ?? 'normal', openTurn?.promptIds ?? [], time);
           openStepFromBegin(event);
-        } else if (event.type === 'step.end') {
-          currentStepEnd = event;
-        } else if ((event.type === 'content.part' || event.type === 'tool.call') && openStep !== undefined && event.turnId !== undefined) {
-          ensureTurn(stepTurnId(event.turnId, openTurn?.turnId ?? 0), openTurn?.trigger ?? 'normal', openTurn?.promptIds ?? [], time);
+        } else {
+          requestingStep = undefined;
+          if (event.type === 'step.end') {
+            currentStepEnd = event;
+          } else if ((event.type === 'content.part' || event.type === 'tool.call') && openStep === undefined && openTurn === undefined && event.turnId !== undefined) {
+            ensureTurn(stepTurnId(event.turnId, 0), 'normal', [], time);
+          }
         }
         fold.loopEvent(event, time);
         if (event.type !== 'step.end') break;
         closeStep(time, event.finishReason === 'interrupted');
-        requestingStep = undefined;
         break;
       }
       case 'context.append_message':
         fold.appendMessage(record['message'] as ContextMessage, time);
         break;
       case 'context.apply_compaction': {
-        if (openStep !== undefined || openDraft !== undefined || stepFrameBuffer.length > 0) {
+        if (fold.hasBufferedMessages) {
           closeStep(time, true);
+        } else {
+          if (openStep !== undefined && openTurn !== undefined && openTurn.stepOpen) {
+            const hadToolCalls = (openDraft?.toolCalls.length ?? 0) > 0 || pendingToolNames.size > 0;
+            emit({
+              type: 'step.ended',
+              turnId: openTurn.turnId,
+              step: openStep.step,
+              outcome: stepOutcomeOf(currentStepEnd, hadToolCalls, true),
+            }, time);
+            openTurn.stepOpen = false;
+          }
+          stepFrameBuffer = [];
+          openStep = undefined;
+          currentStepEnd = undefined;
         }
         const shape = buildContextCompactionShape(
-          historyFromContextPreservingToolNotes(foldBeforeCompaction(context)),
+          historyFromContextPreservingToolNotes(context),
           readContextCompactionShapeInput(record),
         );
         context = [...resetFold(shape.messages.map((message) => contextFromHistoryEntry(message)))];
@@ -840,7 +858,7 @@ export function decodeLoopState1x(decoded: Decoded1x): DecodedLoopState1x {
 const CHUNK_BYTES = 1024 * 1024;
 
 export async function decode1xFile(path: string, options: Decode1xFileOptions = {}): Promise<Decoded1x> {
-  const records: WireRecord[] = [];
+  const entries: WireLine[] = [];
   const skippedLines: number[] = [];
   let migrations: readonly WireMigration[] = [];
   let newerWireVersion = false;
@@ -874,14 +892,14 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
           newerWireVersion = isNewerWireVersion(parsed.protocol_version);
           if (!newerWireVersion) migrations = resolveWireMigrations(parsed.protocol_version);
           options.onRecord?.(parsed, lineNo, startOffset);
-          records.push(parsed);
+          entries.push({ record: parsed, line: lineNo });
           return;
         }
         migrations = [migrateV1_4ToV1_5];
       }
       const migrated = newerWireVersion ? parsed : migrateWireRecord(parsed, migrations);
       options.onRecord?.(parsed, lineNo, startOffset);
-      records.push(fromPersistentWireRecord(migrated));
+      entries.push({ record: fromPersistentWireRecord(migrated), line: lineNo });
     };
 
     const stream = handle.createReadStream({ highWaterMark: CHUNK_BYTES }) as AsyncIterable<Buffer>;
@@ -899,7 +917,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
     await handle.close();
   }
 
-  const decoded = decode1xRecords(records);
+  const decoded = decode1xEntries(entries, lineNo);
   const warnings = skippedLines.length > 0
     ? [`Skipped ${skippedLines.length} corrupt record(s) while replaying session history (lines ${skippedLines.join(', ')}).`]
     : undefined;
@@ -914,7 +932,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
     const message = (frame.event as Extract<LoopEmitted, { type: 'message.appended' }>).message;
     if (message?.role !== 'user') return [];
     const origin = message.attributes?.origin as { kind?: string } | undefined;
-    return origin?.kind === 'user' ? [index] : [];
+    return origin === undefined || origin.kind === 'user' ? [index] : [];
   });
   const limit = options.turnLimit;
   const cut = limit <= 0
@@ -922,7 +940,22 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
     : userTurnIndices.length > limit
       ? userTurnIndices[userTurnIndices.length - limit]!
       : 0;
-  const sliced = decoded.frames.slice(cut);
+  let sliceStart = cut;
+  if (sliceStart > 0 && sliceStart < decoded.frames.length) {
+    const firstEvent = decoded.frames[sliceStart]!.event;
+    const targetTurnId = 'turnId' in firstEvent && typeof firstEvent.turnId === 'number' ? firstEvent.turnId : undefined;
+    if (targetTurnId !== undefined) {
+      for (let index = sliceStart - 1; index >= 0; index -= 1) {
+        const prev = decoded.frames[index]!.event;
+        if ((prev.type === 'turn.started' || prev.type === 'turn.resumed') && prev.turnId === targetTurnId) {
+          sliceStart = index;
+          break;
+        }
+        if (prev.type === 'turn.ended') break;
+      }
+    }
+  }
+  const sliced = decoded.frames.slice(sliceStart);
   const windowNextTurnId = sliced.reduce((max, frame) => {
     const event = frame.event as { turnId?: number; startingTurnId?: number };
     const ids = [event.turnId, event.startingTurnId].filter((id): id is number => typeof id === 'number');

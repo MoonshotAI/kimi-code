@@ -96,6 +96,7 @@ export interface TurnProjectionOptions {
 
 export class AgentTurnProjection {
   private active: ActiveTurn | undefined;
+  private endingTurn: ActiveTurn | undefined;
   private lastResultValue: TurnResult | undefined;
   private activeRequestId: string | undefined;
   private turnWatch: { timer: NodeJS.Timeout; signature: string; since: number; lastWarnAt: number } | undefined;
@@ -202,6 +203,16 @@ export class AgentTurnProjection {
     turn.current = step;
     EventEmitter.setMaxListeners(MAX_STEP_SIGNAL_LISTENERS, turn.controller.signal);
     return undefined;
+  }
+
+  beginTurnEnded(turnId: number): void {
+    const turn = this.active;
+    if (turn === undefined || turn.id !== turnId) return;
+    this.endingTurn = turn;
+    this.active = undefined;
+    this.activeRequestId = undefined;
+    this.options.prompts.endActive(turn.prompt);
+    this.disarmTurnWatch();
   }
 
   project(event: LoopEmitted, loop: Loop): void {
@@ -388,8 +399,13 @@ export class AgentTurnProjection {
         return;
       }
       case 'turn.ended': {
-        const turn = this.active;
-        if (turn !== undefined && turn.id === event.turnId) return this.finishTurn(turn, event);
+        const turn = this.endingTurn?.id === event.turnId
+          ? this.endingTurn
+          : this.active?.id === event.turnId ? this.active : undefined;
+        if (turn !== undefined) {
+          this.endingTurn = undefined;
+          return this.finishTurn(turn, event);
+        }
         if (!isTurnStartingBlocked(event.outcome)) return;
         return this.endBlockedTurn(event, event.outcome);
       }
@@ -465,7 +481,6 @@ export class AgentTurnProjection {
   }
 
   private async finishTurn(turn: ActiveTurn, event: TurnEndedEvent): Promise<void> {
-    if (this.active !== turn) return;
     const outcome = event.outcome;
     if (outcome.type === 'aborted' || turn.controller.signal.aborted) {
       const reason = (turn.controller.signal.aborted ? turn.controller.signal.reason : undefined)
@@ -498,11 +513,12 @@ export class AgentTurnProjection {
   }
 
   private async endTurn(turn: ActiveTurn, result: TurnResult, event: TurnEndedEvent): Promise<void> {
-    if (this.active !== turn) return;
     this.lastResultValue = result;
-    this.active = undefined;
-    this.options.prompts.endActive(turn.prompt);
-    this.disarmTurnWatch();
+    if (this.active === turn) {
+      this.active = undefined;
+      this.options.prompts.endActive(turn.prompt);
+      this.disarmTurnWatch();
+    }
     const durationMs = event.durationMs ?? 0;
     const error = result.type === 'failed' ? toKimiErrorPayload(result.error) : undefined;
     const requestId = result.type === 'cancelled' ? undefined : event.requestId;
@@ -592,7 +608,8 @@ export class AgentTurnProjection {
   }
 
   close(reason: unknown): void {
-    const active = this.active;
+    const active = this.active ?? this.endingTurn;
+    this.endingTurn = undefined;
     active?.controller.abort(reason);
     active?.steerController.abort(reason);
     this.disarmTurnWatch();

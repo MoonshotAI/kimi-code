@@ -697,7 +697,7 @@ sources:
     entries: [A1, A6, A9]
 
   - kind: rebuild
-    name: decode1xRecords
+    name: decode1xEntries
     file: packages/agent-core-v2/src/wire/v1x/decode1x.ts
     affects: request
     entries: [A1, A6, A9]

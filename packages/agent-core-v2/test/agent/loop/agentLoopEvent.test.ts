@@ -19,6 +19,7 @@ import {
 import type { AgentActivityTurnSnapshot, LoopSnapshot } from '#/agent/loop/loop';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { EventBusService } from '#/app/event/eventBusService';
+import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
 
 import { stubAgentContext } from '../agentContext/stubs';
 
@@ -733,5 +734,60 @@ describe('subscribeLegacyTurnEvents', () => {
         continuation: 'none',
       },
     ]);
+  });
+
+  it('suppresses replyModel on cancelled turn.ended projections', () => {
+    const projector = setupProjector({
+      turnSummary: () => ({
+        replyModel: { provider: 'openai', model: 'mock-model' },
+        modelSteps: [{ step: 1, role: 'step', model: 'mock-model', provider: 'openai', isKfc: false }],
+      }),
+    });
+    try {
+      projector.emit({
+        type: 'turn.started',
+        promptIds: ['p1'],
+        turnId: 2,
+        trigger: 'normal',
+        message: createUserMessage('hello', { promptId: 'p1' }),
+      });
+      projector.emit({
+        type: 'step.started',
+        turnId: 2,
+        step: 1,
+        stepId: 's2-1',
+      });
+      projector.emit({
+        type: 'turn.ended',
+        promptIds: ['p1'],
+        turnId: 2,
+        outcome: { type: 'aborted', reason: 'user_cancelled' },
+      });
+    } finally {
+      projector.dispose();
+    }
+
+    expect(projector.events.filter((event) => event.type === 'turn.ended')).toEqual([
+      expect.objectContaining({
+        type: 'turn.ended',
+        turnId: 2,
+        reason: 'cancelled',
+        replyModel: undefined,
+      }),
+    ]);
+  });
+
+  it('clears stale replyModel when noteReplyModel receives undefined', () => {
+    const attribution = new SessionRequestAttributionService();
+    try {
+      attribution.noteModel('main', 1, 1, { model: 'm1', provider: 'openai', isKfc: false });
+      attribution.noteReplyModel('main', 1, { requestId: 'req-1', model: { provider: 'openai', model: 'm1' } });
+      expect(attribution.turnSummary('main', 1, 'req-1')?.replyModel).toEqual({ provider: 'openai', model: 'm1' });
+
+      attribution.noteReplyModel('main', 1, undefined);
+      expect(attribution.turnSummary('main', 1, 'req-1')?.replyModel).toBeUndefined();
+    } finally {
+      attribution.dispose();
+    }
   });
 });

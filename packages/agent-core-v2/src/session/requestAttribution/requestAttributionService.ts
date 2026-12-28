@@ -102,7 +102,11 @@ export class SessionRequestAttributionService
   }
 
   noteReplyModel(agentId: string, turnId: number, replyModel: { readonly requestId?: string; readonly model: TurnReplyModel } | undefined): void {
-    if (replyModel === undefined) return;
+    if (replyModel === undefined) {
+      const existing = this.modelTurns.get(agentId);
+      if (existing?.turnId === turnId) existing.replyModel = undefined;
+      return;
+    }
     let turn = this.modelTurns.get(agentId);
     if (turn?.turnId !== turnId) {
       turn = { turnId, steps: new Map() };
