@@ -25,7 +25,7 @@ import { projectNotificationSettings } from './useProjectNotifications';
 import { useSessionInfo } from './useSessionInfo';
 import { useSessionSelection } from './useSessionSelection';
 import { useSessionViews } from './useSessionViews';
-import { isUserWatching } from './useUserWatching';
+import { isUserReading, isUserWatching } from './useUserWatching';
 import { useWarningActions } from './useWarningActions';
 import { useWorkspaceFiles } from './useWorkspaceFiles';
 
@@ -138,7 +138,15 @@ export function useInteractionNotifications() {
       compactionPending,
       continuation: opts.continuation,
     });
-    if (attention.markUnread) sessionViewsStore().markUnread(sid);
+    const unseen = watching && !isUserReading(sid) && status === 'idle'
+      ? turnEndAttention({
+        status: sessionStatusFor(sid, { busy: opts.continuation === 'turn' || compactionPending, unread: true, pending: coordinatorPending(sid) }).status,
+        goalActive,
+        compactionPending,
+        continuation: opts.continuation,
+      }).markUnread
+      : false;
+    if (attention.markUnread || unseen) sessionViewsStore().markUnread(sid);
     if (attention.notifyCompletion && mayNotifySession(sid)) {
       notificationsStore().maybeNotifyCompletion(sid, {
         isUserWatching: watching,

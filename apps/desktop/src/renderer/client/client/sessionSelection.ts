@@ -16,6 +16,7 @@ import { sessionsStore } from '../stores/sessions';
 import { useSessionInfo } from '../composables/useSessionInfo';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
+import { isTowerMainChatHidden } from '../composables/useUserWatching';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import type { UseModelProviderState } from './useModelProviderState';
@@ -132,7 +133,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
           ...(isWorktree ? { worktree_origin: 'product' } : {}),
         });
       }
-      if (sessionViewsStore().unreadBySession[sessionId]) {
+      if (sessionViewsStore().unreadBySession[sessionId] && !isTowerMainChatHidden(sessionId)) {
         sessionViewsStore().clearUnread(sessionId);
       }
       filesStore().clearFileDiff();

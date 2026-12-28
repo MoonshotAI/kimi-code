@@ -34,6 +34,7 @@ const LEGACY_PREFERENCE_KEYS = [
   STORAGE_KEYS.notifyOnQuestion,
   STORAGE_KEYS.notifyOnApproval,
   STORAGE_KEYS.soundOnComplete,
+  'kimi-web.project-threads-seen',
 ];
 
 const { observeNewSessionAgentState } = useMainAgentState();

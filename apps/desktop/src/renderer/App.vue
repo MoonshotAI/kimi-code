@@ -1752,6 +1752,11 @@ function handleSelectSession(selection: {
 }
 
 const mobileChatVisible = ref(false);
+watch(
+  () => mainView.value === 'chat' && activePluginPageKey.value === null && expandedThreadId.value === undefined && !projectPanelCovers.value && (!isMobile.value || (mobileChatVisible.value && !panel.panelVisible.value)),
+  (onScreen) => { sessionShellStore().mainChatOnScreen = onScreen; },
+  { immediate: true, flush: 'sync' },
+);
 const mobileAppShellRef = ref<InstanceType<typeof MobileAppShell> | null>(null);
 
 function handleMobileSelectSession(sessionId: string): void {
