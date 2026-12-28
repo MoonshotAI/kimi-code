@@ -32,7 +32,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="settings-subpage" :aria-label="title" @keydown="onKeydown">
-    <header class="settings-subpage-head">
+    <header class="settings-subpage-head settings-subpage-head-sticky">
       <div class="settings-subpage-headline">
         <BackLink
           class="settings-subpage-back"

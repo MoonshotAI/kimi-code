@@ -24,3 +24,11 @@
   font-weight: var(--weight-regular);
   line-height: 20px;
 }
+.settings-subpage-head-sticky {
+  position: sticky;
+  top: calc(-1 * var(--space-4));
+  z-index: var(--z-sticky);
+  margin-top: calc(-1 * var(--space-4));
+  padding-top: var(--space-4);
+  background: var(--color-bg);
+}

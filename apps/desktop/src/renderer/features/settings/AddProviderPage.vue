@@ -380,7 +380,7 @@ async function submitRegistry(): Promise<void> {
     :aria-label="selected === null ? t('providers.addProvider') : selected.name"
     @keydown="onKeydown"
   >
-    <header class="ap-head">
+    <header class="ap-head settings-subpage-head-sticky">
       <div class="ap-headline">
         <BackLink
           class="ap-back"
