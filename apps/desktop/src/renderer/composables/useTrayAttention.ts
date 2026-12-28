@@ -37,6 +37,7 @@ interface TrayAttentionSession {
   questions: number;
   updatedAt?: string;
   archived?: boolean;
+  projectId?: string;
 }
 
 const MAX_RECENT_ITEMS = 5;
@@ -69,7 +70,7 @@ export function buildTrayAttention(
     items.push(item);
   }
   const recentItems = visible
-    .filter((session) => session.archived !== true && !attentionIds.has(session.id))
+    .filter((session) => session.archived !== true && !session.projectId && !attentionIds.has(session.id))
     .toSorted((a, b) => (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0))
     .slice(0, MAX_RECENT_ITEMS)
     .map((session) => ({
