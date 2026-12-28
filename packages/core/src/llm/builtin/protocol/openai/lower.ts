@@ -12,7 +12,11 @@ import type { MediaSupport } from '#/llm/protocol/rules/media';
 
 import { sanitizeToolCallId } from '../tool-call-id';
 import type { OpenAIContentPart, OpenAIWireMessage, OpenAIWireToolCall } from './contract';
-import { DEFAULT_REASONING_KEY, REASONING_DETAILS_KEY } from './decode';
+import {
+  DEFAULT_REASONING_KEY,
+  isOpenAIStringReasoningKey,
+  REASONING_DETAILS_KEY,
+} from './decode';
 import {
   openAIModelLegality,
   openAIThinkingHistoryPatterns,
@@ -183,8 +187,6 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
   }
   const reasoningDetails: Record<string, unknown>[] = [];
   const stringFields = new Map<string, string>();
-  let unstamped = '';
-  let hasUnstamped = false;
   for (const part of message.content) {
     if (part.type !== 'think') continue;
     if (part.detailsIndex !== undefined) {
@@ -196,21 +198,12 @@ export function lowerMessage(message: Message, lower: OpenAILowerContext): Nativ
       }
       continue;
     }
-    if (part.reasoningKey !== undefined && part.reasoningKey !== REASONING_DETAILS_KEY) {
-      const current = stringFields.get(part.reasoningKey) ?? '';
-      stringFields.set(
-        part.reasoningKey,
-        part.hidden === true ? current : current + part.think,
-      );
-      continue;
-    }
-    hasUnstamped = true;
-    if (part.hidden !== true) {
-      unstamped += part.think;
-    }
-  }
-  if (hasUnstamped) {
-    stringFields.set(reasoningKey, (stringFields.get(reasoningKey) ?? '') + unstamped);
+    const targetKey =
+      part.reasoningKey !== undefined && isOpenAIStringReasoningKey(part.reasoningKey)
+        ? part.reasoningKey
+        : reasoningKey;
+    const current = stringFields.get(targetKey) ?? '';
+    stringFields.set(targetKey, part.hidden === true ? current : current + part.think);
   }
   if (reasoningDetails.length > 0) {
     (converted as Record<string, unknown>)[REASONING_DETAILS_KEY] = reasoningDetails;

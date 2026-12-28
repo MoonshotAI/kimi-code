@@ -2,7 +2,7 @@ import type { ContentPart, Message, ThinkPart } from '#/llm/message';
 import type { ModelLegality } from '#/llm/protocol/rules/model';
 import type { Pattern } from '#/llm/protocol/pattern';
 
-import { KNOWN_REASONING_KEYS, REASONING_DETAILS_KEY } from './decode';
+import { isOpenAIStringReasoningKey, KNOWN_REASONING_KEYS } from './decode';
 
 function historyReasoningKey(messages: readonly Message[]): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -12,8 +12,7 @@ function historyReasoningKey(messages: readonly Message[]): string | undefined {
       if (
         part.type === 'think' &&
         part.reasoningKey !== undefined &&
-        part.reasoningKey !== REASONING_DETAILS_KEY &&
-        KNOWN_REASONING_KEYS.includes(part.reasoningKey)
+        isOpenAIStringReasoningKey(part.reasoningKey)
       ) {
         return part.reasoningKey;
       }
