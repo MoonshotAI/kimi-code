@@ -779,6 +779,7 @@ describe('loop journal terminal records', () => {
       systemPrompt: '',
       messages: [],
       contextRevision: 0,
+      promptCacheProbe: undefined,
       source: { type: 'turn', turnId: 0, step },
       logFields: {},
       runtime: { historyRevision: () => 0 },

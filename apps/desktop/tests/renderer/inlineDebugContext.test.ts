@@ -266,20 +266,25 @@ describe('ChatPane in debug mode', () => {
     );
   });
 
-  it('appends thinking effort to the request debug identity line and tooltip only when present', async () => {
-    const withEffort: ConversationTurn[] = STREAM.map((turn) => ({
+  it('shows thinking effort before request id and omits it cleanly when absent', async () => {
+    const stream: ConversationTurn[] = STREAM.map((turn) => ({
       ...turn,
-      items: turn.items.map((item) => (
-        item.type === 'tool_call' && item.debug !== undefined
-          ? { ...item, debug: { ...item.debug, model: 'example-model', thinking_effort: 'high' } }
-          : item
-      )),
+      items: turn.items.map((item) => {
+        if (item.type === 'tool_call' && item.debug !== undefined) {
+          return { ...item, debug: { ...item.debug, model: 'example-model', thinking_effort: 'high' } };
+        }
+        if (item.item_id === 'a0') {
+          return { ...item, debug: { finish_reason: 'end_turn', provider: 'my-gateway', protocol: 'openai', model: 'example-model', request_id: 'req_no_effort' } };
+        }
+        return item;
+      }),
     }));
-    const pane = mountStream(withEffort);
+    const pane = mountStream(stream);
 
-    await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug-line')).toHaveLength(2));
-    const [, identity] = [...pane.querySelectorAll('.request-debug-line')].map((line) => line.textContent);
-    expect(identity).toBe('my-gateway/example-model · openai · req_example_1 · thinking high');
+    await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug-line')).toHaveLength(4));
+    const lines = [...pane.querySelectorAll('.request-debug-line')].map((line) => line.textContent);
+    expect(lines[1]).toBe('my-gateway/example-model · openai · high · req_example_1');
+    expect(lines[3]).toBe('my-gateway/example-model · openai · req_no_effort');
     expect(pane.querySelector('.request-debug')?.getAttribute('title')).toContain('thinking_effort high');
   });
 
