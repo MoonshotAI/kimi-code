@@ -2,6 +2,7 @@
 import { computed, h, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type FunctionalComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { DiffViewLine } from '../../core/client/types';
+import { isEditableTarget } from '../../core/lib';
 import { buildLineSegments, type DiffTextSegment } from './diffSegments';
 import {
   buildSplitRows,
@@ -20,6 +21,8 @@ import {
   addPinnedSelectionRows,
   buildFullWindow,
   buildVirtualWindow,
+  measureFontMetrics,
+  syncBaseRowHeight,
   useFontScale,
   useSelectionPinning,
   type VirtualWindowResult,
@@ -420,6 +423,7 @@ const hwidthStyle = computed(() =>
 
 const sideScroll = ref({ oldWidth: 0, newWidth: 0, oldScrollable: false, newScrollable: false });
 const savedScrollLeft = { old: 0, new: 0 };
+const lastSideClientWidth = { old: 0, new: 0 };
 
 function sideCells(side: DiffSide): HTMLElement[] {
   const root = rowsEl.value;
@@ -430,16 +434,25 @@ function sideCells(side: DiffSide): HTMLElement[] {
 function measureSideScroll(): void {
   if (props.layout !== 'split' || props.wrap) return;
   const measure = (side: DiffSide, prevWidth: number): { width: number; scrollable: boolean } => {
-    let width = prevWidth;
+    const cells = sideCells(side);
     let client = 0;
-    for (const el of sideCells(side)) {
-      if (el.scrollWidth > width) width = el.scrollWidth;
+    for (const el of cells) {
       if (el.clientWidth > client) client = el.clientWidth;
     }
-    return { width, scrollable: client > 0 && width > client + 1 };
+    const clientChanged =
+      client > 0 && lastSideClientWidth[side] > 0 && Math.abs(client - lastSideClientWidth[side]) > 1;
+    if (client > 0) lastSideClientWidth[side] = client;
+    let width = isVirtualized.value && !clientChanged ? prevWidth : 0;
+    for (const el of cells) {
+      if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && el.scrollWidth > width) {
+        width = el.scrollWidth;
+      }
+    }
+    const scrollable = client > 0 && width > client + 1;
+    return { width: scrollable ? width : 0, scrollable };
   };
-  const oldM = measure('old', isVirtualized.value ? sideScroll.value.oldWidth : 0);
-  const newM = measure('new', isVirtualized.value ? sideScroll.value.newWidth : 0);
+  const oldM = measure('old', sideScroll.value.oldWidth);
+  const newM = measure('new', sideScroll.value.newWidth);
   if (
     oldM.width !== sideScroll.value.oldWidth ||
     newM.width !== sideScroll.value.newWidth ||
@@ -487,6 +500,7 @@ function onBarScroll(side: DiffSide, event: Event): void {
 }
 
 function onRowsCopy(event: ClipboardEvent): void {
+  if (event.defaultPrevented || isEditableTarget(event.target)) return;
   const root = rowsEl.value;
   const clip = event.clipboardData;
   if (!root || !clip || !isVirtualized.value) return;
@@ -497,11 +511,12 @@ function onRowsCopy(event: ClipboardEvent): void {
 
   const selectSide = root.closest<HTMLElement>('.cp-list')?.dataset.selectSide;
   const codeSelector = diffRowCodeSelector(props.layout, selectSide);
-  const { matched, firstRowIdx, lastRowIdx, mountedRowCount } = extractMountedRowSelections(root, range, codeSelector);
+  const { matched, mountedIndices, firstRowIdx, lastRowIdx, mountedRowCount } = extractMountedRowSelections(root, range, codeSelector);
   if (mountedRowCount === 0 || lastRowIdx < firstRowIdx || lastRowIdx - firstRowIdx + 1 <= mountedRowCount) return;
 
   const parts: string[] = [];
-  appendDiffRowTexts(parts, matched, firstRowIdx, lastRowIdx, props.layout, selectSide, unifiedRows.value, splitRows.value);
+  appendDiffRowTexts(parts, matched, firstRowIdx, lastRowIdx, props.layout, selectSide, unifiedRows.value, splitRows.value, mountedIndices);
+  if (parts.length === 0) return;
   clip.setData('text/plain', parts.join('\n'));
   event.preventDefault();
   event.stopPropagation();
@@ -530,10 +545,11 @@ function measureMountedRows(): void {
     }
     return;
   }
+  const { lineHeight, charWidth } = measureFontMetrics(root);
   const width = root.clientWidth;
   if (width > 0) {
     const codeWidth = props.layout === 'split' ? Math.max(80, width / 2 - 80) : Math.max(120, width - 110);
-    const nextCpl = Math.max(16, Math.floor(codeWidth / 7.5));
+    const nextCpl = Math.max(16, Math.floor(codeWidth / charWidth));
     if (Math.abs(width - lastWrapWidth) > 4) {
       lastWrapWidth = width;
       measuredWrapHeights.clear();
@@ -542,15 +558,20 @@ function measureMountedRows(): void {
     }
   }
   let changed = false;
+  let minRowHeight = Number.POSITIVE_INFINITY;
   for (const el of root.querySelectorAll<HTMLElement>('[data-vkey]')) {
     const key = el.dataset.vkey;
     const h = el.offsetHeight;
     if (key === undefined || h <= 0) continue;
+    if (h < minRowHeight) minRowHeight = h;
     const prev = measuredWrapHeights.get(key);
     if (prev === undefined || Math.abs(prev - h) > 0.5) {
       measuredWrapHeights.set(key, h);
       changed = true;
     }
+  }
+  if (!fixedRowHeightMeasured) {
+    fixedRowHeightMeasured = syncBaseRowHeight(rowHeight, lineHeight, minRowHeight);
   }
   if (changed) wrapHeightVersion.value++;
 }
@@ -578,9 +599,16 @@ watch(
 
 watch(fontScale, () => {
   fixedRowHeightMeasured = false;
+  lastWrapWidth = 0;
+  lastSideClientWidth.old = 0;
+  lastSideClientWidth.new = 0;
+  sideScroll.value = { oldWidth: 0, newWidth: 0, oldScrollable: false, newScrollable: false };
   measuredWrapHeights.clear();
   wrapHeightVersion.value++;
-  void nextTick(measureMountedRows);
+  void nextTick(() => {
+    measureSideScroll();
+    measureMountedRows();
+  });
 });
 
 let rowsObserver: ResizeObserver | undefined;
@@ -595,6 +623,11 @@ onMounted(() => {
   }
   void document.fonts?.ready.then(() => {
     fixedRowHeightMeasured = false;
+    lastWrapWidth = 0;
+    lastSideClientWidth.old = 0;
+    lastSideClientWidth.new = 0;
+    measuredWrapHeights.clear();
+    wrapHeightVersion.value++;
     measureSideScroll();
     measureMountedRows();
   });
@@ -608,12 +641,15 @@ watch(
   () => [props.layout, props.wrap, props.hunk, props.wordHighlight, props.hideWhitespace] as const,
   () => {
     fixedRowHeightMeasured = false;
+    lastWrapWidth = 0;
     emittedCustomHeight = false;
     leavingCommentKey.value = null;
     commentBoxHeight.value = 0;
     measuredWrapHeights.clear();
     savedScrollLeft.old = 0;
     savedScrollLeft.new = 0;
+    lastSideClientWidth.old = 0;
+    lastSideClientWidth.new = 0;
     sideScroll.value = { oldWidth: 0, newWidth: 0, oldScrollable: false, newScrollable: false };
     if (rowsEl.value) {
       rowsObserver?.unobserve(rowsEl.value);

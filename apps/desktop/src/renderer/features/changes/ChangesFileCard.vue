@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Badge, Icon, IconButton, Skeleton, Spinner, Tooltip } from '../../ui';
 import type { DiffLineRange } from '../../core/client';
 import type { DiffViewLine } from '../../core/client/types';
+import { isEditableTarget } from '../../core/lib';
 import type { ChangeFileSummary } from '../../client/composables';
 import type { ChangesFileDiffState } from '../../client/stores';
 import {
@@ -138,7 +139,7 @@ function syncHunkSelection(): void {
     return;
   }
   const sel = window.getSelection();
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+  if (!sel || sel.rangeCount === 0) {
     if (pinnedSelectionHunkIds.value.size > 0) pinnedSelectionHunkIds.value = new Set();
     return;
   }
@@ -346,7 +347,7 @@ function expandGap(gap: HiddenContextGap): void {
 }
 
 function onCardCopy(event: ClipboardEvent): void {
-  if (event.defaultPrevented || !virtualEnabled.value) return;
+  if (event.defaultPrevented || !virtualEnabled.value || isEditableTarget(event.target)) return;
   const card = cardEl.value;
   const clip = event.clipboardData;
   if (!card || !clip) return;
@@ -355,7 +356,17 @@ function onCardCopy(event: ClipboardEvent): void {
   const range = sel.getRangeAt(0);
   const startId = hunkIdOfNode(range.startContainer, card);
   const endId = hunkIdOfNode(range.endContainer, card);
-  if (startId === undefined || endId === undefined || startId === endId) return;
+  if (startId === undefined || endId === undefined) return;
+  if (startId === endId) {
+    let rowsEl: HTMLElement | null = null;
+    for (const el of card.querySelectorAll<HTMLElement>('.cfc-hunk[data-hunk-id]')) {
+      if (el.dataset.hunkId === startId) {
+        rowsEl = el.querySelector<HTMLElement>('.cdl-rows');
+        break;
+      }
+    }
+    if (rowsEl && rowsEl.contains(range.startContainer) && rowsEl.contains(range.endContainer)) return;
+  }
 
   const list = hunks.value;
   const startIdx = list.findIndex((h) => h.id === startId);
@@ -429,7 +440,13 @@ function gapLabel(count: number): string {
 
     <div v-if="expanded && showsPreviousBase" class="cfc-pending" role="status"><span><Spinner size="sm" />{{ t('diff.loading') }}</span></div>
 
-    <Transition v-bind="bodySlide">
+    <Transition
+      v-bind="bodySlide"
+      @after-enter="viewport?.requestMeasure()"
+      @after-leave="viewport?.requestMeasure()"
+      @enter-cancelled="viewport?.requestMeasure()"
+      @leave-cancelled="viewport?.requestMeasure()"
+    >
       <div
         v-if="expanded"
         class="cfc-body"
