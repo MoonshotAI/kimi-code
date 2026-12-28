@@ -46,7 +46,7 @@ await test('ordinary Web jobs leave room to upload after the 1197s test finish i
 await test('every surface suite stops itself early enough for its job to keep the results', () => {
   const setupAndUploads = 15;
   const suites = Object.entries(jobs).filter(([, { steps }]) => steps?.some(step => step.env?.E2E_PROGRESS_SOURCE));
-  assert.deepEqual(suites.map(([id]) => id), ['tui', 'acp', 'desktop', 'web', 'windows', 'windows-nightly', 'macos', 'repeat']);
+  assert.deepEqual(suites.map(([id]) => id), ['tui', 'acp', 'desktop', 'web', 'windows', 'windows-nightly', 'macos', 'webkit', 'repeat']);
   for (const [id, { steps, 'timeout-minutes': limit }] of suites) {
     const minutes = Number(steps.find(step => step.env?.E2E_PROGRESS_SOURCE).env.E2E_SUITE_MINUTES);
     const rerun = steps.find(step => step.run?.includes('e2e-rerun-failures.mjs'))?.['timeout-minutes'] ?? 0;
@@ -67,7 +67,7 @@ await test('a suite limit below the job limit is the one the timing report compa
 await test('read ordinary Linux job limits separately from nightly and recording budgets', () => {
   const plan = reportPlan();
   const rows = budgetRows(plan, []);
-  assert.equal(rows.length, plan.filter(r => r.platform === 'linux').length);
+  assert.equal(rows.length, plan.filter(r => r.platform === 'linux' && r.source !== 'e2e-results-webkit').length);
   assert.ok(rows.every(row => row.name && row.minutes > 0));
   const changed = withLimit('web', 27);
   const web = budgetRows(reportPlan({ yaml: changed }), []).filter(row => row.name.startsWith('Web '));

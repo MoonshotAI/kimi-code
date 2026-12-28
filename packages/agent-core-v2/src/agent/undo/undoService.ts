@@ -6,7 +6,7 @@ import { ILogService } from '#/_base/log/log';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import { formatUndoUnavailableMessage } from '#/agent/contextMemory/contextOps';
 import { isValidUndoCount } from '#/agent/undo/undoAnchor';
-import { cutTurnUndo, type TurnUndoCutResult } from '#/agent/undo/turnUndo';
+import { cutTurnUndo, projectSentPrompts, type TurnUndoCutResult } from '#/agent/undo/turnUndo';
 import { activeChain, parseTree } from '#/wire/tree/tree';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -20,7 +20,7 @@ import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ForkLineError, IWireService } from '#/wire/wire';
 
-import { IAgentConversationUndoService, type UndoAvailability } from './undo';
+import { IAgentConversationUndoService, type SentPrompt, type UndoAvailability } from './undo';
 
 export class ContextUndone extends AgentEvent2<{
   readonly agentId: string;
@@ -65,6 +65,11 @@ export class AgentConversationUndoService
       maxTurns: result.anchors.length,
       stoppedAtCompaction: result.stoppedAtCompaction,
     };
+  }
+
+  sentPrompts(): readonly SentPrompt[] {
+    const { chain, pairedLegacyUndoLines } = this.activeUndoChain();
+    return projectSentPrompts(chain, pairedLegacyUndoLines);
   }
 
   async undo(turns: number): Promise<number> {

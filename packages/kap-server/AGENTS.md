@@ -12,7 +12,7 @@
 
 ## 协议 DTO 单一事实源
 
-- KAP REST / WebSocket 的 DTO zod schema 统一放在 `src/protocol/`（纯契约目录，只允许导入 `zod`、`@moonshot-ai/kimi-code-product/ui-preferences` 与目录内相对路径；服务端适配器不放这里），经 `src/contract.ts`（`@moonshot-ai/kap-server/contract`）统一导出。引擎服务只持有纯 TS 类型，由 `test/contract-parity.ts` 在 `tsc` 时与 schema 做双向赋值对齐。
+- KAP REST / WebSocket 的 DTO zod schema 统一放在引擎包的 `packages/agent-core-v2/src/kap/protocol/`（纯契约目录，只允许导入 `zod` 与目录内相对路径，不导入引擎，类型也不行；服务端适配器不放这里），经 `@moonshot-ai/agent-core-v2/protocol` 统一导出。本包的 `src/protocol/*` 和 `src/contract.ts`（`@moonshot-ai/kap-server/contract`）只做转发，新 schema 不要加在这里。引擎服务只持有纯 TS 类型，由 `test/contract-parity.ts` 在 `tsc` 时与 schema 做双向赋值对齐。
 - 桌面端的 `apps/desktop/src/renderer/core`、`klient`、`node-sdk` 只能通过 `import type` 消费 `@moonshot-ai/kap-server/contract`（`devDependencies`），不得引入运行时依赖；由 `scripts/checks/contract-boundaries.mjs` 检查。
 
 ## 协议字段与内置文档

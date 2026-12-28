@@ -13,9 +13,6 @@ export function agentProfileFromFile(
   definition: AgentFileDefinition,
   basePrompt: (context: AgentProfileContext) => SystemPromptRenderResult,
 ): AgentProfile {
-  const skillActive =
-    (definition.tools === undefined || definition.tools.includes('Skill')) &&
-    !(definition.disallowedTools ?? []).includes('Skill');
   return normalizeAgentProfile({
     name: definition.name,
     description: definition.description,
@@ -25,7 +22,7 @@ export function agentProfileFromFile(
     disallowedTools: definition.disallowedTools,
     subagents: definition.subagents,
     renderSystemPrompt: (context) =>
-      renderPromptTemplateResult(definition.prompt, context, { skillActive }, basePrompt),
+      renderPromptTemplateResult(definition.prompt, context, basePrompt),
   });
 }
 

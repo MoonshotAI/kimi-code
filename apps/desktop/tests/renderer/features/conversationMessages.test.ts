@@ -22,7 +22,7 @@ import type { CompactionItem, ConversationTurn } from '../../../src/renderer/cor
 import { closeFileContextMenu, useFileContextMenuState } from '../../../src/renderer/features/chat/fileContextMenu';
 import { ensureTableSelection } from '../../../src/renderer/markdown/lib/tableSelection';
 import { cleanup, containing, getByRole, msg, press, queryByRole, screen, settle, textOf } from './helpers/dom';
-import { addSession, appSessionOf, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, turnOf, userMessage, watchSizes } from './helpers/conversationRig';
+import { addSession, appSessionOf, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, turnOf, userMessage, watchContinue, watchEditMessage, watchSizes, watchSteerQueued } from './helpers/conversationRig';
 
 const talk = [exchange(0, 'Which port does it use?', 'It listens on 8080.'), exchange(1, 'Move it to 9090', 'Moved to 9090.')];
 
@@ -53,8 +53,8 @@ afterEach(() => {
 
 describe('taking a message back', () => {
   it('asks first and hands over exactly the message whose undo was clicked', async () => {
-    const onEditMessage = vi.fn();
-    await openConversation({ turns: talk, on: { onEditMessage } });
+    const onEditMessage = watchEditMessage();
+    await openConversation({ turns: talk });
     const undo = button(msg('conversation.undoTooltip'), messageOf('u1'));
 
     undo.click();
@@ -259,8 +259,8 @@ describe('messages waiting in the queue', () => {
   };
 
   it('are counted, and the first one can be sent into the running turn', async () => {
-    const onSteerQueued = vi.fn();
-    await open({ on: { onSteerQueued } });
+    const onSteerQueued = watchSteerQueued();
+    await open();
     expect(document.body.textContent).toContain(msg('composer.queuePending', { n: 2 }));
     button(msg('composer.queueSteer')).click();
     expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith('p1');
@@ -314,9 +314,9 @@ describe('messages waiting in the queue', () => {
 
   describe('while another one is still being sent', () => {
     const sending = async (api: Record<string, unknown>) => {
-      const onSteerQueued = vi.fn();
+      const onSteerQueued = watchSteerQueued();
       const submitPrompt = vi.fn((_sid: string, _input: { promptId: string }) => new Promise(() => {}));
-      const rig = await open({ api: { submitPrompt, ...api } as never, on: { onSteerQueued } });
+      const rig = await open({ api: { submitPrompt, ...api } as never });
       const { sendPrompt, createPromptEnvelope } = usePromptPipeline();
       void sendPrompt(createPromptEnvelope({ text: 'Tell the team' }));
       await eventually(() => expect(button('Tell the team').closest('[aria-busy="true"]')).not.toBeNull());
@@ -797,8 +797,8 @@ describe('selecting text in a reply', () => {
 
 describe('a reply that fails', () => {
   it('says why, and can be resumed until the next one runs', async () => {
-    const onContinue = vi.fn();
-    const rig = await openConversation({ turns: talk, on: { onContinue } });
+    const onContinue = watchContinue();
+    const rig = await openConversation({ turns: talk });
     const resume = () => screen.queryByRole('button', { name: containing(msg('conversation.turnFailedResume')) });
     rig.startTurn(2, [userMessage('u2', 'Restart it')]);
     rig.frame({ type: 'turn.updated', turn_id: 't2', retry: { attempt: 1, next_attempt: 2, max_attempts: 3, delay_ms: 60_000, error: { name: 'RateLimitError', message: 'Too many requests' } } });

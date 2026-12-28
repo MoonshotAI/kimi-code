@@ -2,4 +2,4 @@
 "@moonshot-ai/acp-server": patch
 ---
 
-Open sessions on a usable model when no default model is available, and move sessions off a removed model to another model of the same provider or the default model.
+Open sessions without a model when no default model is available, and report a removed model as unavailable in the model picker and in a warning instead of switching to another one.

@@ -28,6 +28,7 @@ interface TableSelectionState {
   home: HTMLElement;
   labels: TableSelectionLabels;
   selected: Set<string>;
+  hadSelection: boolean;
   anchor: Point;
   active: Point;
   pointer: PointerSelection | null;
@@ -218,19 +219,33 @@ export function tableSelectionContextText(target: EventTarget | null): string | 
   return wrapper ? tableSelectionText(wrapper) : null;
 }
 
+function setAttrIfChanged(el: Element, name: string, value: string): void {
+  if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+
 function syncVisualState(state: TableSelectionState): void {
+  const hasSelection = state.selected.size > 0;
+  if (!hasSelection && !state.hadSelection) return;
+  state.hadSelection = hasSelection;
   const table = tableFor(state.wrapper);
   if (!table) return;
   const cells = cellsFor(table);
   cells.forEach((row, rowIndex) => row.forEach((cell, columnIndex) => {
-    const key = pointKey({ row: rowIndex, column: columnIndex });
-    cell.classList.toggle(TABLE_CELL_SELECTED_CLASS, state.selected.has(key));
-    cell.setAttribute('aria-selected', String(state.selected.has(key)));
+    const isSelected = state.selected.has(pointKey({ row: rowIndex, column: columnIndex }));
+    if (cell.classList.contains(TABLE_CELL_SELECTED_CLASS) !== isSelected) {
+      cell.classList.toggle(TABLE_CELL_SELECTED_CLASS, isSelected);
+    }
+    setAttrIfChanged(cell, 'aria-selected', String(isSelected));
   }));
   rowsFor(table).forEach((row, rowIndex) => {
-    row.classList.toggle('md-table-row-selected', cells[rowIndex]?.every((cell, columnIndex) => state.selected.has(pointKey({ row: rowIndex, column: columnIndex }))) ?? false);
+    const rowSelected = cells[rowIndex]?.every((_, columnIndex) => state.selected.has(pointKey({ row: rowIndex, column: columnIndex }))) ?? false;
+    if (row.classList.contains('md-table-row-selected') !== rowSelected) {
+      row.classList.toggle('md-table-row-selected', rowSelected);
+    }
   });
-  state.wrapper.classList.toggle('md-table-has-selection', state.selected.size > 0);
+  if (state.wrapper.classList.contains('md-table-has-selection') !== hasSelection) {
+    state.wrapper.classList.toggle('md-table-has-selection', hasSelection);
+  }
 }
 
 function setSelection(state: TableSelectionState, next: Set<string>, anchor: Point, active = anchor): void {
@@ -250,17 +265,19 @@ function clearSelection(state: TableSelectionState): void {
 function syncStructure(state: TableSelectionState): void {
   const table = tableFor(state.wrapper);
   if (!table) return;
-  state.wrapper.tabIndex = 0;
+  if (state.wrapper.tabIndex !== 0) state.wrapper.tabIndex = 0;
   rowsFor(table).forEach((row, rowIndex) => {
     const cells = Array.from(row.children).filter((child): child is HTMLTableCellElement => child instanceof HTMLTableCellElement);
+    const rowStr = String(rowIndex);
     cells.forEach((cell, columnIndex) => {
-      cell.setAttribute('data-md-table-cell', '');
-      cell.dataset.mdTableRow = String(rowIndex);
-      cell.dataset.mdTableColumn = String(columnIndex);
-      cell.setAttribute('aria-selected', 'false');
+      const colStr = String(columnIndex);
+      if (!cell.hasAttribute('data-md-table-cell')) cell.setAttribute('data-md-table-cell', '');
+      if (cell.dataset.mdTableRow !== rowStr) cell.dataset.mdTableRow = rowStr;
+      if (cell.dataset.mdTableColumn !== colStr) cell.dataset.mdTableColumn = colStr;
+      if (!cell.hasAttribute('aria-selected')) cell.setAttribute('aria-selected', 'false');
       if (rowIndex === 0) {
-        cell.setAttribute(CODE_TIP_ATTR, state.labels.selectColumn);
-        cell.setAttribute('aria-label', `${textFor(cell)}，${state.labels.selectColumn}`);
+        setAttrIfChanged(cell, CODE_TIP_ATTR, state.labels.selectColumn);
+        setAttrIfChanged(cell, 'aria-label', `${textFor(cell)}，${state.labels.selectColumn}`);
       }
     });
   });
@@ -396,7 +413,7 @@ export function ensureTableSelection(wrapper: HTMLElement, labels: TableSelectio
   if (!tableFor(wrapper)) return;
   const state: TableSelectionState = {
     wrapper, home: wrapper.closest<HTMLElement>('.md') ?? wrapper.parentElement ?? wrapper,
-    labels, selected: new Set(), anchor: { row: 0, column: 0 }, active: { row: 0, column: 0 },
+    labels, selected: new Set(), hadSelection: false, anchor: { row: 0, column: 0 }, active: { row: 0, column: 0 },
     pointer: null, cleanups: [],
   };
   states.set(wrapper, state);

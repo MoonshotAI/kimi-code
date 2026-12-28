@@ -41,6 +41,7 @@ export class SessionToolPolicyService extends Disposable implements ISessionTool
     this.scope = sessionContext.scope('tool-policy');
     this.onDidChange = this.changeEmitter.event;
     this.ready = this.load();
+    void this.ready.catch(() => undefined);
   }
 
   private get state(): SessionToolPolicyState {

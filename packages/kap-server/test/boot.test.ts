@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,8 @@ import {
   IBootstrapService,
   IFileSystemStorageService,
   IHostRequestHeaders,
+  ILogService,
+  ISessionManager,
   InMemoryStorageService,
   IOAuthToolkit,
   ITelemetryService,
@@ -47,6 +49,39 @@ describe('server-v2 boot', () => {
       home = undefined;
     }
     vi.restoreAllMocks();
+  });
+
+  it('records a local engine sample with silent HTTP logging and stops sampling at close', async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-memory-'));
+    vi.stubEnv('KIMI_LOG_LEVEL', 'info');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      server = await startServer({ hostIdentity: TEST_HOST_IDENTITY, port: 0, homeDir: home, logLevel: 'silent' });
+      const log = server.core.accessor.get(ILogService);
+      const info = vi.spyOn(log, 'info');
+      const sessions = server.core.accessor.get(ISessionManager);
+      const first = await sessions.create({ workDir: home, ensureMainAgent: true });
+      const second = await sessions.create({ workDir: home, ensureMainAgent: true });
+      const samples = () => info.mock.calls.filter(([message]) => message === 'engine.memory');
+      vi.advanceTimersByTime(300_000);
+      expect(samples().at(-1)?.[1]).toMatchObject({ sessions: 2, active_scopes: 2 });
+      await sessions.close(first.id);
+      vi.advanceTimersByTime(300_000);
+      expect(samples().at(-1)?.[1]).toMatchObject({ sessions: 1, active_scopes: 1 });
+      await sessions.close(second.id);
+      await log.flush();
+      const lines = (await readFile(join(home, 'logs', 'kimi-code.log'), 'utf8')).split('\n').filter(line => line.includes('engine.memory'));
+      expect(lines.some(line => line.includes('sessions=2'))).toBe(true);
+      expect(Math.max(...lines.map(line => Buffer.byteLength(line)))).toBeLessThan(4096);
+      await server.close();
+      server = undefined;
+      const count = samples().length;
+      vi.advanceTimersByTime(600_000);
+      expect(samples()).toHaveLength(count);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('boots agent-core-v2 and serves the basic /api/v1 routes', async () => {

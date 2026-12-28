@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const bridge = vi.hoisted(() => ({
   abortChat: vi.fn(),
@@ -72,5 +72,47 @@ describe("chat store (restores a resumed session into the Webview)", () => {
 
     expect(useChatStore.getState().pendingInput).toBeNull();
     expect(bridge.streamChat).not.toHaveBeenCalled();
+  });
+});
+
+const COMPLETE: UIStreamEvent = { type: "stream_complete", result: { status: "finished" } };
+const CONTINUE: UIStreamEvent = { type: "TurnContinue", payload: {} };
+
+describe("chat store (follows a turn that no message started)", () => {
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    await useChatStore.getState().loadSession("session-1", turn(COMPLETE));
+    bridge.abortChat.mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("queues the next message and sends it when that turn ends", () => {
+    const store = useChatStore.getState();
+
+    store.processEvent(CONTINUE);
+    store.sendMessage("Then deploy it.");
+
+    expect(useChatStore.getState().queue.map((item) => item.content)).toEqual(["Then deploy it."]);
+    expect(bridge.streamChat).not.toHaveBeenCalled();
+
+    store.processEvent(COMPLETE);
+    vi.advanceTimersByTime(50);
+
+    expect(bridge.streamChat).toHaveBeenCalledTimes(1);
+    expect(bridge.streamChat.mock.calls[0]?.[0]).toBe("Then deploy it.");
+  });
+
+  it("does not stop that turn when a message waits for it longer than the connection timeout", () => {
+    const store = useChatStore.getState();
+
+    store.sendMessage("Then deploy it.");
+    store.processEvent(CONTINUE);
+    vi.advanceTimersByTime(60_000);
+
+    expect(bridge.abortChat).not.toHaveBeenCalled();
+    expect(useChatStore.getState().isStreaming).toBe(true);
   });
 });

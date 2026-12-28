@@ -90,9 +90,10 @@ export function textRows({ vt }: Screen): string[] {
 export async function expectMessagesDrawnAsLines<T extends Component>(
   make: () => readonly T[],
   steps: Readonly<Record<string, (messages: readonly T[]) => void>> = {},
+  minWidth = 0,
 ): Promise<void> {
   if (!vi.isFakeTimers()) throw new Error("Freeze the clock with vi.useFakeTimers({ toFake: ['Date'] }) first.");
-  for (const look of LOOKS) {
+  for (const look of LOOKS.filter(({ width }) => width >= minWidth)) {
     await withLook(look, async () => {
       const { width, theme, trueColor } = look;
       const lines = make();
@@ -129,7 +130,7 @@ export async function expectMessagesDrawnAsLines<T extends Component>(
               });
               await expectSame('after a theme switch');
               both(({ vt }) => {
-                vt.resize(RESIZED_COLUMNS, height);
+                vt.resize(Math.max(RESIZED_COLUMNS, minWidth), height);
               });
               await expectSame('after a resize');
             },

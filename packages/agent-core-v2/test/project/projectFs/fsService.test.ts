@@ -88,6 +88,12 @@ function workspaceGitStub(git: IGitService): IProjectGitService {
     pullRequestLookupAt: (cwd) => git.pullRequestLookup(cwd),
     diff: (rel, abs) => git.diff(WORK_DIR, rel, abs),
     diffAt: (cwd, rel, abs) => git.diff(cwd, rel, abs),
+    revisionChangesAt: git.revisionChanges === undefined
+      ? undefined
+      : (cwd, req) => git.revisionChanges!(cwd, req),
+    scopedDiffAt: git.scopedDiff === undefined
+      ? undefined
+      : (cwd, options) => git.scopedDiff!(cwd, options),
   };
 }
 
@@ -618,6 +624,60 @@ describe('WorkspaceFsService.gitStatus', () => {
     expect(result.branch).toBe('main');
     expect(result.entries).toEqual({ 'src/a.ts': 'modified' });
     expect(result.additions).toBe(3);
+  });
+
+  it('honours explicit pull-request inclusion alongside revision queries and attaches rejection handlers immediately', async () => {
+    const prFlags: Array<boolean | undefined> = [];
+    let releaseSlowStatus!: (value: Awaited<ReturnType<IGitService['status']>>) => void;
+    const git: IGitService = {
+      _serviceBrand: undefined,
+      status: async (_cwd, options) => {
+        prFlags.push(options?.includePullRequest);
+        if (prFlags.length === 1) {
+          return new Promise((resolve) => {
+            releaseSlowStatus = resolve;
+          });
+        }
+        return { branch: 'main', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: { number: 7, state: 'open', url: 'https://example.com/pr/7' } };
+      },
+      revisionChanges: async (_cwd, req) => {
+        if (req.ref === 'missing') throw new Error2(ErrorCodes.FS_PATH_NOT_FOUND, 'unknown commit');
+        return { files: [], additions: 0, deletions: 0 };
+      },
+      diff: async () => ({ path: '', diff: '', truncated: false }),
+      pullRequest: async () => null,
+      pullRequestLookup: async () => ({ pullRequest: null, status: 'none' }),
+      findWorkTree: async () => null,
+      currentBranch: async () => null,
+    };
+    const fs = makeSession({}, emptyHandler, [], git);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const nextTurn = (): Promise<void> => new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.once('message', () => {
+          channel.port1.close();
+          resolve();
+        });
+        channel.port2.postMessage(null);
+      });
+      const pending = fs.gitStatus({ revision: { scope: 'commit', ref: 'missing' } });
+      const assertion = expect(pending).rejects.toMatchObject({ code: ErrorCodes.FS_PATH_NOT_FOUND });
+      await nextTurn();
+      releaseSlowStatus({ branch: 'main', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null });
+      await assertion;
+      await nextTurn();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+    const withPr = await fs.gitStatus({ include_pull_request: true, revision: { scope: 'commit', ref: 'abc1234' } });
+    expect(withPr.pullRequest).toMatchObject({ number: 7 });
+    expect(prFlags).toEqual([false, true]);
   });
 
   it('delegates a selected additional root with cwd scoping', async () => {

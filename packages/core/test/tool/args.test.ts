@@ -74,6 +74,24 @@ describe('tool args validation', () => {
     expect(validate({ type: 'number', format: 'email' }, 42)).toBeNull();
   });
 
+  it.each([
+    'http://json-schema.org/draft-07/schema#',
+    'https://json-schema.org/draft/2019-09/schema',
+    'https://json-schema.org/draft/2020-12/schema',
+  ])('validates separate schemas that share an $id under %s', ($schema) => {
+    const $id = 'https://example.com/echo.json';
+    const text = { $schema, $id, type: 'object', properties: { q: { type: 'string' } } };
+    const count = { $schema, $id, type: 'object', properties: { q: { type: 'integer' } } };
+    expect(validate(text, { q: 'hello' })).toBeNull();
+    expect(validate(structuredClone(text), { q: 'hello' })).toBeNull();
+    expect(validate(count, { q: 'hello' })).toBe('/q must be integer');
+    expect(validate(text, { q: 1 })).toBe('/q must be string');
+  });
+
+  it('refuses a schema that is itself invalid', () => {
+    expect(() => compileToolArgsValidator({ type: 'nope' })).toThrow('schema is invalid');
+  });
+
   // 来源：Issue #819，固定当前 required/additionalProperties 文案；合法字段提示仍属后续改进。
   // https://github.com/MoonshotAI/kimi-code/issues/819
   it('keeps required and additionalProperties messages', () => {

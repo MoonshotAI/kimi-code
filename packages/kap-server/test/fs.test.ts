@@ -10,7 +10,7 @@ import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-loca
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import type { EnvironmentCapability } from '@moonshot-ai/agent-core-v2/environment/environment';
-import { createGitRepository, createGitWorktree, programStandIn, removeDirectory, shortPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, gitOutput, programStandIn, removeDirectory, shortPathOf, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { sendMappedError } from '../src/routes/fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -835,6 +835,88 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(prBatch.data.statuses).toEqual({
       [work!]: { pull_request_status: status.data.pull_request_status },
     });
+  }, 20000);
+
+  it('serves read-only changes review details, revision file lists and scoped diffs on demand', async () => {
+    await createGitRepository(work!, { files: { 'a.txt': 'one\ntwo\nthree\n' } });
+    git(work!, 'branch', 'base-ref');
+    git(work!, 'checkout', '-q', '-b', 'feature');
+    await writeFile(join(work!, 'a.txt'), 'one\nTWO\nthree\n');
+    git(work!, 'add', 'a.txt');
+    gitOutput(work!, 'commit', '-m', 'feat: second');
+    const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: work! }).toString().trim();
+
+    await writeFile(join(work!, 'a.txt'), 'one\nTWO\nthree\nstaged\n');
+    git(work!, 'add', 'a.txt');
+    await writeFile(join(work!, 'a.txt'), 'one\nTWO\nthree\nstaged\nunstaged\n');
+    const id = await createSession();
+
+    const plain = await postFs<Record<string, unknown>>(id, 'git_status', { include_pull_request: false });
+    expect(plain.code).toBe(0);
+    expect(plain.data).not.toHaveProperty('files');
+    expect(plain.data).not.toHaveProperty('commits');
+    expect(plain.data).not.toHaveProperty('refs');
+    expect(plain.data).not.toHaveProperty('operation');
+    expect(plain.data).not.toHaveProperty('revision');
+
+    const detailed = await postFs<{
+      branch: string;
+      files?: Array<{ path: string; index_status: string; worktree_status: string; staged_stats?: { additions: number; deletions: number }; unstaged_stats?: { additions: number; deletions: number } }>;
+      operation?: unknown;
+      commits?: Array<{ sha: string; short_sha: string; subject: string }>;
+      refs?: Array<{ name: string; full_name: string; kind: string }>;
+    }>(id, 'git_status', {
+      include_pull_request: false,
+      include_file_details: true,
+      include_repo_operation: true,
+      commit_limit: 5,
+      include_refs: true,
+    });
+    expect(detailed.code).toBe(0);
+    expect(detailed.data.branch).toBe('feature');
+    expect(detailed.data.operation).toBeNull();
+    expect(detailed.data.files).toEqual([
+      {
+        path: 'a.txt',
+        index_status: 'modified',
+        worktree_status: 'modified',
+        staged_stats: { additions: 1, deletions: 0 },
+        unstaged_stats: { additions: 1, deletions: 0 },
+        uncommitted_stats: { additions: 2, deletions: 0 },
+      },
+    ]);
+    expect(detailed.data.commits?.[0]).toMatchObject({ sha: headSha, subject: 'feat: second' });
+    expect(detailed.data.refs?.map((ref) => ref.name).toSorted()).toEqual(['base-ref', 'feature', 'main']);
+
+    const commitRevision = await postFs<{
+      revision?: { files: Array<{ path: string; index_status: string }>; commit?: { sha: string; subject: string } };
+    }>(id, 'git_status', { revision: { scope: 'commit', ref: headSha } });
+    expect(commitRevision.code).toBe(0);
+    expect(commitRevision.data.revision?.commit).toMatchObject({ sha: headSha, subject: 'feat: second' });
+    expect(commitRevision.data.revision?.files).toMatchObject([{ path: 'a.txt', index_status: 'modified' }]);
+
+    const branchRevision = await postFs<{
+      revision?: { merge_base?: string; base?: string; files: Array<{ path: string }> };
+    }>(id, 'git_status', { revision: { scope: 'branch', base: 'base-ref' } });
+    expect(branchRevision.code).toBe(0);
+    expect(branchRevision.data.revision?.merge_base).toBe(
+      execFileSync('git', ['rev-parse', 'base-ref'], { cwd: work! }).toString().trim(),
+    );
+    expect(branchRevision.data.revision?.files.map((file) => file.path)).toEqual(['a.txt']);
+
+    const stagedDiff = await postFs<{ diff: string }>(id, 'diff', { path: 'a.txt', scope: 'staged' });
+    const unstagedDiff = await postFs<{ diff: string }>(id, 'diff', { path: 'a.txt', scope: 'unstaged' });
+    const commitDiff = await postFs<{ diff: string }>(id, 'diff', { path: 'a.txt', scope: 'commit', ref: headSha });
+    const branchDiff = await postFs<{ diff: string }>(id, 'diff', { path: 'a.txt', scope: 'branch', base: 'base-ref' });
+
+    expect(stagedDiff.data.diff).toContain('+staged');
+    expect(stagedDiff.data.diff).not.toContain('+unstaged');
+    expect(unstagedDiff.data.diff).toContain('+unstaged');
+    expect(unstagedDiff.data.diff).not.toContain('+staged');
+    expect(commitDiff.data.diff).toContain('+TWO');
+    expect(commitDiff.data.diff).not.toContain('+staged');
+    expect(branchDiff.data.diff).toContain('+TWO');
+    expect(branchDiff.data.diff).toContain('+unstaged');
   }, 20000);
 
   it('tells a directory that no longer exists apart from one that is not a repository', async () => {

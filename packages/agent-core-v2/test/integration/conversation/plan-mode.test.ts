@@ -327,6 +327,19 @@ it('turning a plan down ends the turn, but commands already asked for still run 
   await ended;
   expect(await session.rpc.getPlan({})).not.toBeNull();
 
+  const toolResults = (await session.persistedWireRecords()).flatMap(({ type, event }) =>
+    type === 'context.append_loop_event' && (event as { type: string }).type === 'tool.result' ? [event] : [],
+  );
+  expect(toolResults).toContainEqual(
+    expect.objectContaining({
+      result: {
+        output: 'Plan rejected by user. Plan mode remains active.',
+        isError: true,
+        stopTurn: true,
+      },
+    }),
+  );
+
   const [rejection, cleaned] = await ask('What happened?');
   expect(rejection).toContain('Plan rejected by user. Plan mode remains active.');
   expect(cleaned).toContain('the command ran');

@@ -97,6 +97,12 @@ describe('ModelSelectMenu states', () => {
     expect(host.querySelectorAll('[data-row-key="provider:kimi/k2.5"] svg')).toHaveLength(1);
   });
 
+  it('chooses a recent model with a click', () => {
+    mountMenu(initialState());
+    rows('.mqm-recent-scroll .mqm-row')[1]!.click();
+    expect(actions).toEqual([{ type: 'select-model', modelId: rows('.mqm-recent-scroll .mqm-row')[1]!.dataset['rowKey']!.replace('recent:', '') }]);
+  });
+
   it('names providers from the supplied labels when the provider catalog is not loaded', async () => {
     mountMenu(initialState({ providers: [{ id: 'managed:kimi-code', label: 'Kimi 订阅' }, { id: 'openrouter', label: 'My Router' }] }));
     expect(rows('.mqm-recent-scroll .mqm-row')[1]?.querySelector('.mqm-provider')?.textContent).toBe('My Router');

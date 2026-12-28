@@ -47,6 +47,7 @@ export interface ToolResult {
   readonly durationMs?: number;
   readonly stopTurn?: boolean;
   readonly stopTurnReason?: string;
+  readonly note?: string;
 }
 
 export type ToolReturn =

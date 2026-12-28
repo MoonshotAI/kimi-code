@@ -21,8 +21,12 @@ import type { ConversationStatus } from '../../../../src/renderer/types';
 import { initClientApi } from '../../../../src/renderer/client/client/api';
 import { setKimiClientDeps } from '../../../../src/renderer/client/client/deps';
 import { startKimiClient } from '../../../../src/renderer/client/client/startKimiClient';
+import { registerSendFlowHost, type SendFlowHost } from '../../../../src/renderer/client/composables/sendFlowHost';
 import { useActiveSession } from '../../../../src/renderer/client/composables/useActiveSession';
+import { useMessageEdit } from '../../../../src/renderer/client/composables/useMessageEdit';
 import { useOnboarding } from '../../../../src/renderer/client/composables/useOnboarding';
+import { usePromptPipeline } from '../../../../src/renderer/client/composables/usePromptPipeline';
+import { usePromptSubmission } from '../../../../src/renderer/client/composables/usePromptSubmission';
 import { useQueuedPrompts } from '../../../../src/renderer/client/composables/useQueuedPrompts';
 import { useSessionActivity } from '../../../../src/renderer/client/composables/useSessionActivity';
 import { useSessionSelection } from '../../../../src/renderer/client/composables/useSessionSelection';
@@ -209,13 +213,20 @@ export function stackMessages(host: HTMLElement, { scroller = '.chat-scroll', ro
   const stacked = () => {
     let top = above;
     const rows: Array<{ row: HTMLElement; top: number }> = [];
+    const blocks: Array<{ el: HTMLElement; top: number }> = [];
     for (const el of pane.querySelectorAll<HTMLElement>(`${rowSelector}, .transcript-space`)) {
+      const height = el.hasAttribute('data-row-key') ? ROW_HEIGHT : Number.parseFloat(el.style.height) || 0;
+      blocks.push({ el, top });
       if (el.hasAttribute('data-row-key')) rows.push({ row: el, top });
-      top += el.hasAttribute('data-row-key') ? ROW_HEIGHT : Number.parseFloat(el.style.height) || 0;
+      top += height;
     }
-    return { rows, height: top };
+    return { rows, blocks, height: top };
   };
-  const topOf = (el: Element): number => (stacked().rows.find(({ row }) => row.contains(el))?.top ?? above) - pane.scrollTop;
+  const topOf = (el: Element): number => {
+    const { rows, blocks } = stacked();
+    const hit = rows.find(({ row }) => row.contains(el))?.top ?? blocks.find((block) => el.contains(block.el))?.top ?? above;
+    return hit - pane.scrollTop;
+  };
   Object.defineProperties(pane, {
     clientHeight: { configurable: true, value: PANE_HEIGHT },
     scrollHeight: { configurable: true, get: () => stacked().height },
@@ -291,6 +302,12 @@ export interface ConversationOptions {
   provide?: Array<[InjectionKey<unknown> | string, unknown]>;
 }
 
+export const watchSubmit = () => vi.spyOn(usePromptSubmission(), 'submit').mockResolvedValue();
+export const watchSteerQueued = () => vi.spyOn(usePromptSubmission(), 'steerQueuedPrompt').mockResolvedValue();
+export const watchContinue = () => vi.spyOn(usePromptSubmission(), 'continueActiveSession').mockResolvedValue();
+export const watchInterrupt = () => vi.spyOn(usePromptPipeline(), 'abortCurrentPrompt').mockResolvedValue(true);
+export const watchEditMessage = () => vi.spyOn(useMessageEdit(), 'editMessage').mockResolvedValue();
+
 export interface OpenedConversation {
   sessionId: string;
   wire: KimiEventHandlers;
@@ -343,6 +360,7 @@ export async function openConversation(options: ConversationOptions = {}): Promi
   const { working } = useSessionActivity();
   const props = reactive<Record<string, unknown>>({ supportsReplyFeedback: false, status, conversationWidth: 900, ...options.props });
   const handle = ref<PaneHandle | null>(null);
+  registerSendFlowHost({ composer: () => handle.value } as unknown as SendFlowHost);
   const shell = defineComponent({
     render: () => [
       h(ConversationPane as never, {

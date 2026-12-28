@@ -941,6 +941,8 @@ describe('usage completion and provenance', () => {
     });
 
     assert(generated.outcome.type === 'failed');
+    expect(generated.outcome.message?.attributes).toMatchObject({ source: 'llm' });
+    expect(generated.outcome.message?.attributes?.partial).toBeUndefined();
     const usage = generated.outcome.message?.attributes?.usage;
     expect(usage?.source).toBe('estimated');
     expect(usage?.output).toBeGreaterThan(0);
@@ -965,9 +967,29 @@ describe('usage completion and provenance', () => {
     });
 
     assert(generated.outcome.type === 'aborted');
+    expect(generated.outcome.message?.attributes).toMatchObject({ source: 'llm' });
+    expect(generated.outcome.message?.attributes?.partial).toBeUndefined();
     const usage = generated.outcome.message?.attributes?.usage;
     expect(usage?.source).toBe('estimated');
     expect(usage?.output).toBeGreaterThan(0);
     expect(grandTotal(usage!)).toBeGreaterThan(0);
+  });
+
+  it('ignores empty header request ids instead of storing an empty requestId', async () => {
+    const generated = await runGenerate(fakeProtocol({
+      sendStream: async () => ({
+        headers: { 'x-request-id': '' },
+        body: asyncChunks([
+          { part: { type: 'text', text: 'ok' } },
+          { finish: { finishReason: 'completed', rawFinishReason: 'stop' } },
+        ]),
+      }),
+    }), {
+      module: testModule({ messages: [createUserMessage('Hi')] }),
+      maxAttemptsPerStep: 1,
+    });
+
+    assert(generated.outcome.type === 'done');
+    expect(generated.outcome.requestId).toBeUndefined();
   });
 });

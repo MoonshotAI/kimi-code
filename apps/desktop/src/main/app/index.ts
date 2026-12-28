@@ -7,7 +7,7 @@ import { e2eWindowMode } from './e2e-mode';
 import { registerAppSchemes } from './protocol';
 import { startShellEnvProbe } from '../system/shell-env';
 import { isCanaryVersion, isPreviewVersion } from '../release/release-channel';
-import { bootActivePrPreview, logPrPreviewBootOutcome } from '../release/pr-preview-boot';
+import { bootActivePrPreview, bootExtraPrPreviewWindow, logPrPreviewBootOutcome } from '../release/pr-preview-boot';
 import { consumePendingStableImport } from '../release/stable-settings-import';
 import {
   applyRuntimeEnvironmentOverrides,
@@ -46,7 +46,7 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
     });
 } else {
   captureOriginalRuntimeEnvironment();
-  if (!bootActivePrPreview()) {
+  if (!bootExtraPrPreviewWindow() && !bootActivePrPreview()) {
     applyRuntimeEnvironmentOverrides();
     initMainLogging();
     enableMainCompileCache({
