@@ -12,6 +12,7 @@ import type { WireRecord } from '#/wire/record';
 import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IEventBus } from '#/app/event/eventBus';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import {
   isTurnStartingBlocked,
@@ -43,7 +44,7 @@ import type { LlmTiming } from '@moonshot-ai/core/llm/response';
 import { CoreLoopEvent } from './coreLoopEvent';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from './history';
 import type { TurnResult } from './loop';
-import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt, type TurnReplyModel } from './turnOps';
+import { ToolsSettled, TurnCancel, TurnEnded, turnInterruptReason, TurnPrompt, TurnSubagentModel, type TurnReplyModel } from './turnOps';
 import type {
   LoopEmitted,
   LoopInput,
@@ -298,7 +299,9 @@ export class LoopJournal implements IDisposable {
       this.writeStandaloneTurnEnded(event, promptIds);
       return Promise.resolve();
     }
-    const modelSteps = this.commit?.attribution.finishModelSteps(this.agentId, event.turnId);
+    const modelSteps = this.commit?.attribution.finishModelSteps(this.agentId, event.turnId, payload => {
+      void dispatcher.dispatch(new TurnSubagentModel(payload)).catch(onUnexpectedError);
+    });
     this.turnEndedEvents.set(event.turnId, event);
     let dispatched: Promise<void>;
     try {

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as timerPromisesSetTimeout } from 'node:timers/promises';
 
-import { closeSessionById, IOAuthService, ISessionExportService, ITelemetryService, MAIN_AGENT_ID, sessionDirOf } from '@moonshot-ai/agent-core-v2';
+import { closeSessionById, getLiveSessionById, IAgentLifecycleService, IAgentLoopService, IOAuthService, ISessionExportService, ITelemetryService, MAIN_AGENT_ID, sessionDirOf } from '@moonshot-ai/agent-core-v2';
 import { createPacProxyDispatcher } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
 import {
   FileTokenStorage,
@@ -21,10 +21,10 @@ import {
   FEEDBACK_REQUEST_TIMEOUT_MS,
   fetchSubmitFeedback,
 } from '@moonshot-ai/agent-core-v2/features/feedback/feedbackClient';
-import { installNetworkGuard, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
-import { agent, createFakeModel, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
-import { createKimiServices, serviceError, startHttpProxy, startKimiServices } from '@moonshot-ai/testkit/services';
-import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
+import { deferred, installNetworkGuard, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
+import { agent, createFakeModel, held, say, type FakeModel, type Lane, type ReplyStep } from '@moonshot-ai/testkit/model';
+import { createKimiServices, serviceError, startHttpProxy, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
+import { afterEach, assert, beforeEach, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { ConversationService } from '../src/services/conversation/conversationService';
@@ -419,7 +419,9 @@ describe('desktop feedback', () => {
   let server: RunningServer;
   let home: string;
   let signedIn = true;
-  const kimi = createKimiServices({ accessToken: token });
+  let kimi: KimiServices;
+  let model: FakeModel;
+  let managed: Lane;
   const created = () => kimi.feedback().map((feedback) => feedback.body);
   const updates = () => kimi.requests('feedback-update').map((request) => request.json);
   const completed = () => kimi.requests('upload-complete').map((request) => request.json);
@@ -432,10 +434,12 @@ describe('desktop feedback', () => {
   };
   const uploadEvents: Array<{ context: Record<string, unknown>; properties: Record<string, unknown> }> = [];
   const lastUploadEvent = () => uploadEvents.at(-1);
-  const model = createFakeModel();
-  const managed = model.route('managed', req => req.path.startsWith('/managed/'));
-
-  beforeAll(async () => {
+  beforeEach(async ({ onTestFinished }) => {
+    kimi = createKimiServices({ accessToken: token });
+    model = createFakeModel();
+    managed = model.route('managed', req => req.path.startsWith('/managed/'));
+    onTestFinished(() => kimi.close());
+    onTestFinished(() => model.close());
     await kimi.listen();
     await model.listen();
     const managedBaseUrl = `${model.origin}/managed/v1`;
@@ -444,6 +448,7 @@ describe('desktop feedback', () => {
     vi.stubEnv('KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START', '0');
     vi.stubEnv('KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS', '0');
     home = await mkdtemp(join(tmpdir(), 'kimi-feedback-test-'));
+    onTestFinished(() => rm(home, { recursive: true, force: true }));
     await writeFile(join(home, 'config.toml'), `default_model = "stub"
 
 [providers.stub]
@@ -505,6 +510,7 @@ alternate = ""
       logLevel: 'silent',
       seeds: [[IOAuthService, oauth]],
     });
+    onTestFinished(() => server.close());
     server.core.accessor.get(ITelemetryService).addAppender({
       track: (record) => {
         if (record.event === 'feedback_attachment_upload') {
@@ -514,22 +520,10 @@ alternate = ""
     });
   });
 
-  beforeEach(() => {
-    vi.stubEnv('KIMI_CODE_BASE_URL', `${model.origin}/managed/v1`);
-    vi.stubEnv('KIMI_CODE_FEEDBACK_BASE_URL', `${kimi.baseUrl}/`);
-  });
-
   afterEach(() => {
     uploadEvents.length = 0;
     model.verify();
     kimi.verify();
-  });
-
-  afterAll(async () => {
-    await server?.close();
-    await model.close();
-    await kimi.close();
-    if (home !== undefined) await rm(home, { recursive: true, force: true });
   });
 
   async function request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<{ code: number; data: T }> {
@@ -1702,6 +1696,65 @@ alternate = ""
       result.release();
     }
     await completedTurn(session.id, 'The helper has finished.');
+  });
+
+  it('attributes a late background request to its dispatch step even after another reply and a reopen', async () => {
+    const { data: session } = await request<{ id: string }>('POST', '/sessions', { metadata: { cwd: home } });
+    const live = getLiveSessionById(server.core.accessor, session.id);
+    assert.isDefined(live);
+    const gate = deferred();
+    const subscription = live.accessor.get(IAgentLifecycleService).onDidCreateScope(({ handle }) => {
+      if (handle.id === MAIN_AGENT_ID) return;
+      handle.accessor.get(IAgentLoopService).addLoopHook({
+        point: 'step.starting',
+        hook: async () => { await gate.promise; },
+      });
+    });
+    model.script(
+      withRequestId('delegate', delegate(true)),
+      withRequestId('launched', say('Launched.')),
+      withRequestId('independent', say('Independent.')),
+      say('Helper finished.'),
+    );
+    managed.script(held('late-response', say('Helper reply.')));
+    const response = model.hold('late-response');
+    const prompt = (text: string) => request('POST', `/sessions/${session.id}/prompts`, {
+      content: [{ type: 'text', text }], permission_mode: 'yolo',
+    });
+    const rate = async (turnId: string) => {
+      const before = created().length;
+      const rating = await request('POST', '/feedback', { kind: 'turn', session_id: session.id, turn_id: turnId, rating: 'up' });
+      expect(rating.code).toBe(0);
+      expect(created()).toHaveLength(before + 1);
+      return created().at(-1);
+    };
+    const firstStep = { role: 'step', step: 1, model_id: 'stub' };
+    const lastStep = { ...firstStep, step: 2 };
+    const helper = { role: 'subagent', step: 1, model_id: 'different-model', is_kfc: true };
+    const expected = { info: { request_id: 'launched', participating_models: [firstStep, helper, lastStep] } };
+    try {
+      await prompt('Delegate a review.');
+      const first = await completedTurn(session.id, 'Launched.');
+      expect(await rate(first.turn_id)).toMatchObject({
+        info: { request_id: 'launched', participating_models: [firstStep, lastStep] },
+      });
+      await prompt('Another question.');
+      const second = await completedTurn(session.id, 'Independent.');
+      gate.resolve();
+      await response.reached();
+      expect(await rate(first.turn_id)).toMatchObject(expected);
+      expect(await rate(second.turn_id)).toMatchObject({
+        info: { request_id: 'independent', participating_models: [firstStep] },
+      });
+    } finally {
+      gate.resolve();
+      response.release();
+      subscription.dispose();
+    }
+    await completedTurn(session.id, 'Helper finished.');
+    await closeSessionById(server.core.accessor, session.id);
+    const restored = await completedTurn(session.id, 'Launched.');
+    expect(await rate(restored.turn_id)).toMatchObject(expected);
   });
 
   it('forwards valid trimmed contact on global create and turn detail update, omits when absent, and rejects invalid or overlong values', async () => {

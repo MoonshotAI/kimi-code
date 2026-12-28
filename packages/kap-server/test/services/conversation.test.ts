@@ -14,7 +14,7 @@ import type { CollectionView } from '@moonshot-ai/agent-core-v2/_base/di/collect
 import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear, ContextUndo } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
 import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
-import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { TurnEnded, TurnPrompt, TurnSubagentModel } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { TaskStarted } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
 import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
@@ -1390,6 +1390,41 @@ describe('conversation feed', () => {
     await h.dispatcher.restore();
     expect(h.feed.feedbackTurn(turnId, 'first:0')).toEqual(retained);
     expect(h.feed.feedbackTurn(turnId, 'last:0')).toBeUndefined();
+    h.dispatcher.dispose();
+  });
+
+  it('replays late models once, only on surviving steps with matching request identity', async () => {
+    const first = { step: 1, role: 'step', provider: 'example', model: 'initial', isKfc: false, requestId: 'one' };
+    const second = { ...first, step: 2, requestId: 'two' };
+    const h = feedHarness([
+      turnPrompt(0, 'start'), userMessage('start', 'Run'),
+      stepBegin(0, 1, 'a'), contentPart(0, 1, 'a', { type: 'text', text: 'One' }),
+      stepEnd(0, 1, 'a', { finishReason: 'tool_use' }),
+      userMessage('followup', 'Continue', { kind: 'user', inTurn: true }),
+      stepBegin(0, 2, 'b'), contentPart(0, 2, 'b', { type: 'text', text: 'Two' }),
+      stepEnd(0, 2, 'b', { finishReason: 'end_turn' }),
+      turnEnded(0, 'completed', { modelSteps: [first, second] }),
+    ]);
+    await h.dispatcher.restore();
+    await h.feed.ready;
+    const id = h.feed.turns()[0]!.turn_id;
+    const late = (step: number, parentRequestId: string, model: string) => new TurnSubagentModel({
+      agentId: 'main', turnId: 0, parentRequestId,
+      modelStep: { step, role: 'subagent', provider: 'example', model, isKfc: false },
+    });
+    const child = late(1, 'one', 'helper');
+    const other = late(2, 'two', 'other');
+    await h.dispatcher.dispatch(other);
+    await h.dispatcher.dispatch(child);
+    await h.dispatcher.dispatch(child);
+    await h.dispatcher.dispatch(late(1, 'stale', 'wrong'));
+    expect(h.feed.feedbackTurn(id, 'a:0')?.modelSteps).toEqual([first, child.modelStep]);
+    expect(h.feed.feedbackTurn(id, 'b:0')?.modelSteps).toEqual([first, child.modelStep, second, other.modelStep]);
+    await h.dispatcher.dispatch(new ContextUndo({ agentId: 'main', count: 1 }));
+    await h.dispatcher.dispatch(late(2, 'two', 'removed'));
+    await h.dispatcher.restore();
+    expect(h.feed.feedbackTurn(id, 'a:0')?.modelSteps).toEqual([first, child.modelStep]);
+    expect(h.feed.feedbackTurn(id, 'b:0')).toBeUndefined();
     h.dispatcher.dispose();
   });
 

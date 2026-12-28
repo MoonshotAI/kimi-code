@@ -1423,7 +1423,7 @@ function liveSessionHandle(options: {
           of: () => ({ lastRequestId: options.lastRequestId }),
           noteUserInput: () => {},
           noteActiveRequest: () => {},
-          noteSubagentDispatch: () => ({}),
+          captureSubagentDispatch: () => () => ({}),
           noteModel: () => {},
           modelStep: () => undefined,
           finishModelSteps: () => undefined,

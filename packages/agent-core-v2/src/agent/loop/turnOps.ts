@@ -147,6 +147,20 @@ export const turnModelStepSchema = z.object({
 export type TurnModelStep = z.infer<typeof turnModelStepSchema>;
 export type RequestModel = Pick<TurnModelStep, 'model' | 'provider' | 'isKfc'> & { readonly providerName?: string };
 
+const turnSubagentModelSchema = z.object({
+  agentId: z.string(),
+  turnId: z.int(),
+  parentRequestId: z.string().optional(),
+  modelStep: turnModelStepSchema.extend({ role: z.literal('subagent') }),
+});
+export type TurnSubagentModelPayload = Readonly<z.infer<typeof turnSubagentModelSchema>>;
+export class TurnSubagentModel extends AgentEvent2<TurnSubagentModelPayload> {
+  static override readonly type = 'turn.subagent_model';
+  static override readonly durable = true;
+  static override readonly schema = turnSubagentModelSchema;
+}
+export interface TurnSubagentModel extends TurnSubagentModelPayload {}
+
 const turnEndedSchema = z.object({
   agentId: z.string(),
   turnId: z.number(),

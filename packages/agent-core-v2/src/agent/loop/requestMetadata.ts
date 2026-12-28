@@ -1,10 +1,11 @@
 import { registerEvent2Class } from '#/app/event/event2';
 import type { IEventBus } from '#/app/event/eventBus';
-import type { IDisposable } from '#/_base/di/lifecycle';
+import { combinedDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { TurnEnded, TurnPrompt } from '#/agent/loop/turnOps';
+import { TurnEnded, TurnPrompt, TurnSubagentModel } from '#/agent/loop/turnOps';
+import { PromptAborted, PromptCompleted, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';
 import type { LlmRequest } from '@moonshot-ai/core/llm/request';
@@ -18,11 +19,12 @@ import {
   subagentSwarmItem,
 } from '#/session/agentLifecycle/subagentMetadata';
 import type { AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
-import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
+import type { ISessionRequestAttributionService, SubagentDispatch } from '#/session/requestAttribution/requestAttribution';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 
 registerEvent2Class(TurnPrompt);
 registerEvent2Class(TurnEnded);
+registerEvent2Class(TurnSubagentModel);
 
 export type AgentRole =
   | 'main'
@@ -168,9 +170,18 @@ export class RequestMetadataTracker implements IDisposable {
     private readonly sessionMode: SessionMode,
     private readonly attribution?: ISessionRequestAttributionService,
   ) {
-    this.subscription = onCoreLoopEvent(bus, 'step.ended', (event) => {
-      this.onStepEnded(event);
-    });
+    const pending = new Map<string, SubagentDispatch>();
+    const capture = () => this.attribution?.captureSubagentDispatch(this.scopeContext.agentId, this.parentAgentId());
+    this.subscription = combinedDisposable(
+      onCoreLoopEvent(bus, 'step.ended', event => this.onStepEnded(event)),
+      bus.subscribe(PromptSubmitted, event => {
+        if (event.origin.kind !== 'system_trigger' || event.origin.name !== 'subagent') return;
+        const dispatch = capture();
+        if (dispatch !== undefined) pending.set(event.promptId, dispatch);
+      }),
+      bus.subscribe(PromptAborted, event => pending.delete(event.promptId)),
+      bus.subscribe(PromptCompleted, event => pending.delete(event.promptId)),
+    );
     const participant = {
       id: 'llm.requestMetadata',
       events: [TurnPrompt, TurnEnded],
@@ -191,16 +202,10 @@ export class RequestMetadataTracker implements IDisposable {
       },
       transition: (state: AttributionState, event: unknown, ctx: { readonly silent: boolean }) => {
         if (event instanceof TurnPrompt) {
-          const dispatched =
-            !ctx.silent &&
-            event.origin.kind === 'system_trigger' &&
-            event.origin.name === 'subagent'
-              ? this.attribution?.noteSubagentDispatch(
-                  this.scopeContext.agentId,
-                  this.parentAgentId(),
-                  event.turnId,
-                )
-              : undefined;
+          const isDispatch = !ctx.silent && event.origin.kind === 'system_trigger' && event.origin.name === 'subagent';
+          const submitted = event.promptId === undefined ? undefined : pending.get(event.promptId);
+          if (!ctx.silent && event.promptId !== undefined) pending.delete(event.promptId);
+          const dispatched = isDispatch ? (submitted ?? capture())?.(event.turnId) : undefined;
           return {
             userInputId:
               userInputIdOf(event.origin, event.promptId) ??

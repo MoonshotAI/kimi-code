@@ -7,7 +7,7 @@ import {
 import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
 import { LoopErrors } from '@moonshot-ai/agent-core-v2/agent/loop/errors';
-import { turnModelStepSchema, type TurnModelStep, type TurnReplyModel } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { turnModelStepSchema, TurnSubagentModel, type TurnModelStep, type TurnReplyModel } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { isUndoAnchorOrigin, isValidUndoCount } from '@moonshot-ai/agent-core-v2/agent/undo/undoAnchor';
 import { annotateBundledSkillParts, isSkillActivationPart, stripBundledSkillBlocks } from '@moonshot-ai/core/llm/origin';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
@@ -227,6 +227,9 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
       return;
     case 'turn.ended':
       applyTurnEnded(state, record, time);
+      return;
+    case TurnSubagentModel.type:
+      applySubagentModel(state, record);
       return;
     case 'prompt.completed': {
       const promptId = stringField(record['promptId']);
@@ -754,6 +757,22 @@ function applyTurnEnded(state: ConversationState, record: WireRecord, time: numb
   delete state.implicitlyEnded[turn.turn_id];
   const durationMs = numberField(record['durationMs']);
   if (durationMs !== undefined) turn.duration_ms = durationMs;
+}
+
+function applySubagentModel(state: ConversationState, record: WireRecord): void {
+  const parsed = TurnSubagentModel.schema.safeParse(record);
+  if (!parsed.success) return;
+  const { agentId, turnId, parentRequestId, modelStep } = parsed.data;
+  if (agentId !== state.agentId) return;
+  const turn = findTurnByNumber(state, turnId);
+  if (turn === undefined) return;
+  const saved = state.feedbackAttribution.get(turn.turn_id);
+  const steps = saved?.modelSteps;
+  if (!steps?.some(s => s.role === 'step' && s.step === modelStep.step && s.requestId === parentRequestId)) return;
+  if (steps.some(s => s.role === 'subagent' && s.step === modelStep.step &&
+    s.model === modelStep.model && s.provider === modelStep.provider && s.isKfc === modelStep.isKfc)) return;
+  const after = steps.findLastIndex(s => s.step === modelStep.step) + 1;
+  state.feedbackAttribution.set(turn.turn_id, { ...saved, modelSteps: steps.toSpliced(after, 0, modelStep) });
 }
 
 function applyUnrecordedTurnEnded(state: ConversationState, record: WireRecord, turnNumber: number, time: number): void {
