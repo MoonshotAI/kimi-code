@@ -344,16 +344,18 @@ describe('AgentConversationUndoService', () => {
     await ctx.restorePersisted();
     expect(
       ctx.context.messages().map((m) => m.content.map((p) => (p.type === 'text' ? p.text : '')).join('')),
-    ).toEqual(['u1', 'a1', 'u3', 'a3']);
+    ).toEqual(['u1', 'a1', 'u2', 'a2', 'u3', 'a3']);
 
     await ctx.get(IAgentConversationUndoService).undo(2);
 
-    expect(ctx.context.messages()).toEqual([]);
+    expect(
+      ctx.context.messages().map((m) => m.content.map((p) => (p.type === 'text' ? p.text : '')).join('')),
+    ).toEqual(['u1', 'a1']);
     const persisted = await ctx.persistedWireRecords();
     const edgeIndex = persisted.findIndex((record) => record.type === 'agent.switched');
     expect(persisted[edgeIndex]).toMatchObject({
       branch: 'b1',
-      base: { branch: 'main', line: 1 },
+      base: { branch: 'main', line: 4 },
       turns: 2,
       legacyUndoLine: 13,
     });
@@ -1158,7 +1160,12 @@ describe('AgentConversationUndoService', () => {
     );
     try {
       await reopened.restorePersisted();
-      expect(reopened.context.messages().map(messageText)).toEqual(legacyFinal.context);
+      expect(reopened.context.messages().map(messageText)).toEqual([
+        'user:u1',
+        'assistant:a1',
+        'user:u3',
+        'assistant:a3',
+      ]);
       expect(reopened.get(IAgentTodoService).get().map((item) => item.title)).toEqual(
         legacyFinal.todo,
       );

@@ -28,6 +28,7 @@ const LOOP_EVENT_TYPES: ReadonlySet<string> = new Set([
   'step.ended',
   'message.appended',
   'llm.requested',
+  'llm.retry',
   'llm.ended',
   'llm.delta.request_id',
 ]);

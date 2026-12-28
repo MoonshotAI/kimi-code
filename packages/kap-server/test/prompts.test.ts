@@ -1471,8 +1471,9 @@ describe('server-v2 /api/v1 prompts', () => {
     expect(steered).not.toHaveBeenCalled();
     handlers[2]!(core(turnEnded(3, ['msg_other'])));
     expect(steered).not.toHaveBeenCalled();
-    handlers[2]!(core({ type: 'turn.started', turnId: 4, trigger: 'normal', promptIds: ['msg_parent'] }));
     handlers[2]!(core(turnEnded(4, ['msg_parent'])));
+    expect(steered).not.toHaveBeenCalled();
+    handlers[2]!({ type: 'prompt.completed', promptId: 'msg_3', reason: 'completed' });
     expect(steered).toHaveBeenCalledTimes(1);
 
     const injected = vi.fn();
@@ -1507,6 +1508,50 @@ describe('server-v2 /api/v1 prompts', () => {
     rejectedTracker.dispose();
     handlers[6]!(core(turnEnded(6, ['msg_5'])));
     expect(rejected).not.toHaveBeenCalled();
+  });
+
+  it('seeds boundTurnId from promptSnapshot when turn.started preceded subscription', async () => {
+    const handlers: Array<(event: unknown) => void> = [];
+    const events = {
+      subscribe: (handler: (event: unknown) => void) => {
+        handlers.push(handler);
+        return { dispose: vi.fn() };
+      },
+    };
+    const loop = {
+      promptSnapshot: (id: string) => (id === 'p_late' ? { state: 'pending', turnId: 1 } : undefined),
+    };
+    const statusPromise = waitForLegacyPromptStatus(loop as never, events as never, 'p_late', 'turn');
+    handlers[0]!(new AgentLoopEvent({
+      agentId: 'main',
+      event: {
+        type: 'turn.ended',
+        turnId: 1,
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+      },
+    }));
+    await expect(statusPromise).resolves.toBe('blocked');
+  });
+
+  it('resolves waitForLegacyPromptStatus from prompt.completed without seeing turn.started', async () => {
+    const cases: Array<{ reason: 'blocked' | 'failed' | 'completed'; expected: string }> = [
+      { reason: 'blocked', expected: 'blocked' },
+      { reason: 'failed', expected: 'failed' },
+      { reason: 'completed', expected: 'running' },
+    ];
+    for (const { reason, expected } of cases) {
+      const handlers: Array<(event: unknown) => void> = [];
+      const events = {
+        subscribe: (handler: (event: unknown) => void) => {
+          handlers.push(handler);
+          return { dispose: vi.fn() };
+        },
+      };
+      const loop = { promptSnapshot: () => undefined };
+      const statusPromise = waitForLegacyPromptStatus(loop as never, events as never, `p_${reason}`, 'turn');
+      handlers[0]!({ type: 'prompt.completed', promptId: `p_${reason}`, reason });
+      await expect(statusPromise).resolves.toBe(expected);
+    }
   });
 
   it('makes the first three REST prompts available to title generation', async () => {

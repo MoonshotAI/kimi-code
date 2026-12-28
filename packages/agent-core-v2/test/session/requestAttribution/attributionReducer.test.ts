@@ -130,7 +130,7 @@ describe('attributionReducer terminal and replay invariants', () => {
       { type: 'turn.ended', turnId: 0, outcome: { type: 'aborted', reason: new Error('cancelled') } },
     ]);
     expect(withoutRequestId.turnSummary('main', 0)?.requestId).toBeUndefined();
-    expect(withoutRequestId.turnSummary('main', 0)?.replyModel).toEqual(MODEL);
+    expect(withoutRequestId.turnSummary('main', 0)?.replyModel).toBeUndefined();
   });
 
   it('records a background subagent model that settles after the parent turn has ended', () => {
@@ -166,5 +166,136 @@ describe('attributionReducer terminal and replay invariants', () => {
       { step: 1, role: 'subagent', model: 'helper-model', provider: 'openai', isKfc: true },
     ]);
     expect(service.turnSummary('main', 0)?.requestId).toBe('req-main');
+  });
+
+  it('clears attempt-1 request ids on llm.retry without touching lastRequestId', () => {
+    const service = new SessionRequestAttributionService();
+    stepModel(service, 0, 1);
+    observeAll(service, [
+      { type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: ['p0'] },
+      { type: 'step.started', turnId: 0, step: 1, stepId: 's1' },
+      {
+        type: 'llm.requested',
+        turnId: 0,
+        step: 1,
+        attempt: 1,
+        provider: MODEL.provider,
+        model: MODEL.model,
+        systemPromptHash: 'hash',
+        toolsHash: 'tools',
+        messageCount: 1,
+      },
+      { type: 'llm.delta.request_id', turnId: 0, step: 1, requestId: 'req-attempt-1' },
+      {
+        type: 'llm.retry',
+        turnId: 0,
+        step: 1,
+        failedAttempt: 1,
+        nextAttempt: 2,
+        maxAttempts: 3,
+        delayMs: 100,
+        reason: 'backoff',
+        error: { kind: 'unknown', message: 'transient', retryable: true },
+      },
+    ]);
+    expect(service.of('main').activeRequestId).toBeUndefined();
+    expect(service.of('main').lastRequestId).toBe('req-attempt-1');
+    expect(service.modelStep('main', 0, 1)?.requestId).toBeUndefined();
+
+    observeAll(service, [
+      {
+        type: 'llm.ended',
+        turnId: 0,
+        step: 1,
+        outcome: { type: 'failed', error: { kind: 'unknown', message: 'boom', retryable: false } },
+      },
+      { type: 'turn.ended', turnId: 0, outcome: { type: 'failed', error: { kind: 'unknown', message: 'boom', retryable: false } } },
+    ]);
+    expect(service.modelStep('main', 0, 1)?.requestId).toBeUndefined();
+    expect(service.turnSummary('main', 0)?.requestId).toBeUndefined();
+    expect(service.of('main').lastRequestId).toBe('req-attempt-1');
+  });
+
+  it('uses settledRequestId for turnSummary on failed llm.ended with error requestId or streamed requestId', () => {
+    const withErrorId = new SessionRequestAttributionService();
+    stepModel(withErrorId, 0, 1);
+    observeAll(withErrorId, [
+      { type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: ['p0'] },
+      { type: 'step.started', turnId: 0, step: 1, stepId: 's1' },
+      {
+        type: 'llm.ended',
+        turnId: 0,
+        step: 1,
+        outcome: {
+          type: 'failed',
+          error: { kind: 'status', status: 500, statusText: 'Internal', message: 'err', retryable: false, requestId: 'req-err', headers: {} } as never,
+        },
+      },
+      { type: 'turn.ended', turnId: 0, outcome: { type: 'failed', error: { kind: 'http', status: 500, message: 'err', retryable: false } } },
+    ]);
+    expect(withErrorId.turnSummary('main', 0)?.requestId).toBe('req-err');
+
+    const withStreamId = new SessionRequestAttributionService();
+    stepModel(withStreamId, 0, 1);
+    observeAll(withStreamId, [
+      { type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: ['p0'] },
+      { type: 'step.started', turnId: 0, step: 1, stepId: 's1' },
+      { type: 'llm.delta.request_id', turnId: 0, step: 1, requestId: 'req-stream' },
+      {
+        type: 'llm.ended',
+        turnId: 0,
+        step: 1,
+        outcome: { type: 'failed', error: { kind: 'unknown', message: 'dropped', retryable: false } },
+      },
+      { type: 'turn.ended', turnId: 0, outcome: { type: 'failed', error: { kind: 'unknown', message: 'dropped', retryable: false } } },
+    ]);
+    expect(withStreamId.turnSummary('main', 0)?.requestId).toBe('req-stream');
+  });
+
+  it('preserves userInputId and lastRequestId when restoring an unpruned journal across agent.switched', () => {
+    const decoded = decode1xRecords([
+      { type: 'metadata', protocol_version: '1.5', min_protocol_version: '1.5', created_at: 1 },
+      {
+        type: 'turn.prompt',
+        agentId: 'main',
+        turnId: 0,
+        promptId: 'p0',
+        trigger: 'normal',
+        origin: { kind: 'user', userInputId: 'ui-0' },
+        input: [{ type: 'text', text: 'first' }],
+        time: 2,
+      },
+      {
+        type: 'context.append_message',
+        agentId: 'main',
+        message: { role: 'user', content: [{ type: 'text', text: 'first' }], id: 'p0', origin: { kind: 'user', userInputId: 'ui-0' } },
+        time: 3,
+      },
+      {
+        type: 'turn.ended',
+        agentId: 'main',
+        turnId: 0,
+        reason: 'completed',
+        requestId: 'req-undone',
+        time: 4,
+      },
+      {
+        type: 'agent.switched',
+        agentId: 'main',
+        branch: 'b1',
+        reason: 'undo',
+        base: { branch: 'main', line: 1 },
+        turns: 1,
+        legacyUndoLine: 6,
+        time: 5,
+      },
+      { type: 'context.undo', agentId: 'main', count: 1, time: 6 },
+      { type: 'context.undone', agentId: 'main', turns: 1, fromTurnId: 0, time: 7 },
+    ], { pruneHistory: false });
+    const service = new SessionRequestAttributionService();
+    service.restoreAgent('main', decoded.frames.map((frame) => frame.event), 'main');
+    expect(service.of('main').userInputId).toBe('p0');
+    expect(service.of('main').lastRequestId).toBe('req-undone');
+    expect(service.of('main').activeRequestId).toBeUndefined();
   });
 });

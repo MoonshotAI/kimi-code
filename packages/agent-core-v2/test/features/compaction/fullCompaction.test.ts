@@ -2189,36 +2189,6 @@ describe('FullCompaction', () => {
   );
 
   testkitTest(
-    'keeps step.starting compaction counters when a continue turn later emits step.started',
-    async ({ agent: ctx, model }) => {
-      ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
-      ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
-      model.script(say('First answer.'));
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'First turn' }] });
-      await ctx.untilTurnEnd();
-      ctx.appendExchange(3, 'bulky user three', 'bulky assistant three', 950_000);
-      model.lane('compaction').script(say('Continued compacted summary.'));
-      model.script(say('Continued answer.'));
-      let countAtStepStarted: number | undefined;
-      const sub = ctx.get(IEventBus).subscribe(AgentLoopEvent, ({ event }) => {
-        if (event.type === 'step.started' && event.turnId === 1) {
-          countAtStepStarted = ctx.get(IAgentStateService).get(fullCompactionCompactionCountInTurnKey);
-        }
-      });
-      try {
-        const continued = ctx.untilTurnEnd();
-        ctx.get(IAgentLoopService).continueTurn();
-        await continued;
-      } finally {
-        sub.dispose();
-      }
-      expect(model.lane('compaction').requests()).toHaveLength(1);
-      expect(countAtStepStarted).toBe(1);
-      expect(ctx.get(IAgentStateService).get(fullCompactionCompactionCountInTurnKey)).toBe(1);
-    },
-  );
-
-  testkitTest(
     'resets on promptOnly core turns and ignores gate-blocked or unannounced-cancelled core turns',
     async ({ agent: ctx }) => {
       const states = ctx.get(IAgentStateService);

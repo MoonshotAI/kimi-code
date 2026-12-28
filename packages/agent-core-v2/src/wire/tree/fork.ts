@@ -40,9 +40,9 @@ export function restorableChain(
   entries: readonly WireLine[],
   tree: WireTree,
 ): WireLine[] {
-  const chain = activeChain(entries, tree).filter(({ record, line }) => {
+  const chain = activeChain(entries, tree).filter(({ record }) => {
     if (record.type === 'context.undone') return false;
-    if (record.type === 'context.undo' && tree.pairedLegacyUndoLines.has(line)) return false;
+    if (record.type === 'context.undo') return false;
     return true;
   });
   const chainLines = new Set(chain.map((entry) => entry.line));

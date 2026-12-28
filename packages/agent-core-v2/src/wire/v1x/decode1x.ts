@@ -44,7 +44,6 @@ import {
   type ProfileBindPayload,
   type ProfileBindingSnapshot,
 } from '#/agent/profile/profileReducer';
-import { cutTurnUndo, wireLinesOf } from '#/agent/undo/turnUndo';
 import type { FullCompactionBegin } from '#/features/compaction/compactionOps';
 import type { ConfigUpdatePayload } from '#/agent/profile/profileOps';
 
@@ -100,6 +99,10 @@ export interface Decoded1x {
   readonly toolStore: Readonly<Record<string, unknown>>;
   readonly skippedLines?: readonly number[];
   readonly warnings?: readonly string[];
+}
+
+export interface Decode1xOptions {
+  readonly pruneHistory?: boolean;
 }
 
 export interface Decode1xFileOptions {
@@ -176,39 +179,18 @@ function observeTurnRecord(clock: WireTurnClock, record: WireRecord): number | u
   return undefined;
 }
 
-function resolveEffectiveChain(entries: readonly WireLine[], lastLine: number): EffectiveChain {
-  const tree = parseTree(entries, lastLine);
-  const restorable = restorableChain(entries, tree).map(({ record }) => record);
-  const records = normalizeLegacyTurnSteerRecords(restorable);
+function resolveEffectiveChain(
+  entries: readonly WireLine[],
+  lastLine: number,
+  pruneHistory: boolean,
+): EffectiveChain {
+  const source = pruneHistory
+    ? restorableChain(entries, parseTree(entries, lastLine)).map(({ record }) => record)
+    : entries.map(({ record }) => record);
+  const records = normalizeLegacyTurnSteerRecords(source);
   const rawClock = new WireTurnClock();
   for (const record of records) observeTurnRecord(rawClock, record);
-
-  const contextRecords: WireRecord[] = [];
-  for (const record of records) {
-    if (record.type !== 'context.undo') {
-      contextRecords.push(record);
-      continue;
-    }
-    const count = record['count'];
-    if (typeof count !== 'number') continue;
-    const result = cutTurnUndo(wireLinesOf(contextRecords), new Set(), count);
-    if (result.cut === undefined) continue;
-    const removed = contextRecords.splice(result.cut.index);
-    const survivingPromptIds = new Set(contextRecords.flatMap((entry) => {
-      const promptId = entry.type === 'turn.prompt' ? entry['promptId'] : undefined;
-      return typeof promptId === 'string' ? [promptId] : [];
-    }));
-    for (const entry of removed) {
-      if (entry.type !== 'context.append_message') continue;
-      const message = entry['message'] as ContextMessage;
-      const origin = message?.origin;
-      if (origin?.kind !== 'injection') continue;
-      if (origin.ownerPromptId === undefined || survivingPromptIds.has(origin.ownerPromptId)) {
-        contextRecords.push(entry);
-      }
-    }
-  }
-  return { records: contextRecords, clockNextTurnId: rawClock.nextTurnId };
+  return { records, clockNextTurnId: rawClock.nextTurnId };
 }
 
 function safeToolArgs(call: ToolCall): unknown {
@@ -332,12 +314,16 @@ function stepTurnId(raw: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) ? parsed : fallback;
 }
 
-export function decode1xRecords(input: readonly WireRecord[]): Decoded1x {
-  return decode1xEntries(input.map((record, index) => ({ record, line: index + 1 })), input.length);
+export function decode1xRecords(input: readonly WireRecord[], options: Decode1xOptions = {}): Decoded1x {
+  return decode1xEntries(input.map((record, index) => ({ record, line: index + 1 })), input.length, options);
 }
 
-function decode1xEntries(entries: readonly WireLine[], lastLine: number): Decoded1x {
-  const { records, clockNextTurnId } = resolveEffectiveChain(entries, lastLine);
+function decode1xEntries(
+  entries: readonly WireLine[],
+  lastLine: number,
+  options: Decode1xOptions = {},
+): Decoded1x {
+  const { records, clockNextTurnId } = resolveEffectiveChain(entries, lastLine, options.pruneHistory ?? true);
   const frames: CanonicalReplayFrame[] = [];
   const toolStore: Record<string, unknown> = {};
   let seq = 0;
@@ -613,6 +599,23 @@ function decode1xEntries(entries: readonly WireLine[], lastLine: number): Decode
     if (clockOnly) continue;
 
     switch (record.type) {
+      case 'agent.switched': {
+        closeStep(time, true);
+        if (openTurn !== undefined) {
+          emit({
+            type: 'turn.ended',
+            turnId: openTurn.turnId,
+            outcome: { type: 'aborted', reason: CRASHED },
+            promptIds: openTurn.promptIds,
+          }, time);
+          emitPromptTerminals(openTurn.promptIds, 'cancelled', currentAgentId, time);
+          maxEmittedNextTurnId = Math.max(maxEmittedNextTurnId, openTurn.turnId + 1);
+          openTurn = undefined;
+        }
+        pendingPrompt = undefined;
+        flushStepBuffer();
+        break;
+      }
       case 'turn.prompt': {
         const prompt = record as WireRecord & Partial<TurnPrompt>;
         const trigger = prompt.trigger ?? 'normal';

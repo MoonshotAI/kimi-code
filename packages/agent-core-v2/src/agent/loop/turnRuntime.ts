@@ -65,6 +65,7 @@ function createStepState(number: number, signal: AbortSignal, uuid: string = ran
 
 export class AgentTurnRuntime {
   private active: ActiveTurnRuntime | undefined;
+  private endingTurn: ActiveTurnRuntime | undefined;
   private turnWatch: { timer: NodeJS.Timeout; signature: string; since: number; lastWarnAt: number } | undefined;
   private readonly promptOnlyTurnIds = new Set<number>();
   private gateNotifiedTurnId: number | undefined;
@@ -73,7 +74,7 @@ export class AgentTurnRuntime {
   constructor(private readonly options: TurnRuntimeOptions) {}
 
   get current(): ActiveTurnRuntime | undefined {
-    return this.active;
+    return this.active ?? this.endingTurn;
   }
 
   get steerSignal(): AbortSignal | undefined {
@@ -108,6 +109,14 @@ export class AgentTurnRuntime {
     turn.current = step;
     EventEmitter.setMaxListeners(MAX_STEP_SIGNAL_LISTENERS, turn.controller.signal);
     return undefined;
+  }
+
+  beginTurnEnded(turnId: number): void {
+    const turn = this.active;
+    if (turn === undefined || turn.id !== turnId) return;
+    this.endingTurn = turn;
+    this.active = undefined;
+    this.disarmTurnWatch();
   }
 
   observe(event: LoopEmitted): TurnRuntimeTransition {
@@ -292,8 +301,11 @@ export class AgentTurnRuntime {
       }
       return undefined;
     } else if (event.type === 'turn.ended') {
-      const turn = this.active;
-      if (turn !== undefined && turn.id === event.turnId) {
+      const turn = this.endingTurn?.id === event.turnId
+        ? this.endingTurn
+        : this.active?.id === event.turnId ? this.active : undefined;
+      if (turn !== undefined) {
+        this.endingTurn = undefined;
         const outcome = event.outcome;
         if (!this.options.isGatePassed(event.turnId) && !isTurnStartingBlocked(outcome)) {
           this.clearActive();

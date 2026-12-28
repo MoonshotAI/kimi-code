@@ -27,7 +27,6 @@ import {
   type ProjectedTurnEvent,
 } from '#/agent/loop/legacyTurnEventProjector';
 import type { AgentActivityTurnSnapshot, LoopSnapshot } from '#/agent/loop/loop';
-import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
 
 import { stubAgentContext } from '../agentContext/stubs';
@@ -577,7 +576,6 @@ describe('subscribeLegacyTurnEvents', () => {
         promptIds: ['p1'],
         turnId: 2,
         trigger: 'normal',
-        message: createUserMessage('hello', { promptId: 'p1' }),
       });
       projector.emit({
         type: 'step.started',
@@ -587,7 +585,6 @@ describe('subscribeLegacyTurnEvents', () => {
       });
       projector.emit({
         type: 'turn.ended',
-        promptIds: ['p1'],
         turnId: 2,
         outcome: { type: 'aborted', reason: 'user_cancelled' },
       });
@@ -605,15 +602,22 @@ describe('subscribeLegacyTurnEvents', () => {
     ]);
   });
 
-  it('clears stale replyModel when noteReplyModel receives undefined', () => {
+  it('clears replyModel on aborted turns in SessionRequestAttributionService', () => {
     const attribution = new SessionRequestAttributionService();
     try {
       attribution.noteModel('main', 1, 1, { model: 'm1', provider: 'openai', isKfc: false });
-      attribution.noteReplyModel('main', 1, { requestId: 'req-1', model: { provider: 'openai', model: 'm1' } });
-      expect(attribution.turnSummary('main', 1, 'req-1')?.replyModel).toEqual({ provider: 'openai', model: 'm1' });
-
-      attribution.noteReplyModel('main', 1, undefined);
-      expect(attribution.turnSummary('main', 1, 'req-1')?.replyModel).toBeUndefined();
+      attribution.observe('main', { type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: ['p1'] });
+      attribution.observe('main', { type: 'step.started', turnId: 1, step: 1, stepId: 's1' });
+      attribution.observe('main', { type: 'llm.delta.request_id', turnId: 1, step: 1, requestId: 'req-1' });
+      attribution.observe('main', {
+        type: 'message.appended',
+        turnId: 1,
+        step: 1,
+        source: 'llm',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'partial' }], toolCalls: [], attributes: { model: { provider: 'openai', model: 'm1' } } },
+      });
+      attribution.observe('main', { type: 'turn.ended', turnId: 1, outcome: { type: 'aborted', reason: 'user_cancelled' } });
+      expect(attribution.turnSummary('main', 1)?.replyModel).toBeUndefined();
     } finally {
       attribution.dispose();
     }

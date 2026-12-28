@@ -32,6 +32,7 @@ import { CycleError, EventDispatcherService } from '#/state/eventDispatcherServi
 import type { EventStateContributionRecord } from '#/state/stateContribution';
 import { SubagentSpawned, SubagentStarted, SubagentCompleted, SubagentFailed, SubagentCancelled } from '#/features/subagent/session/mirrorAgentRun';
 import { defineState } from '#/state/state';
+import { decode1xRecords, decodeLoopState1x } from '#/wire/v1x/index';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 
@@ -1338,6 +1339,61 @@ describe('EventDispatcherService', () => {
     it('rejects registration after the dispatcher is disposed', () => {
       (dispatcher as EventDispatcherService).dispose();
       expect(() => dispatcher.afterRestore('disposed', () => {})).toThrow(/disposed event dispatcher/);
+    });
+  });
+
+  describe('legacy context.undo consistency', () => {
+    it('rolls back both history and undoable domain state on paired agent.switched and neither on unpaired context.undo', async () => {
+      const undoableCounterKey = defineState('state.test.undoable.counter', () => ({ value: 0 })).replayable({
+        schema: z.object({ value: z.number() }),
+      })
+        .undoable()
+        .on(CounterAdd, (s, e) => {
+          s.value += e.by;
+        });
+      const baseRecords: WireRecord[] = [
+        new TurnPrompt({ agentId: 'main', input: [{ type: 'text', text: 'first' }], trigger: 'normal', origin: { kind: 'user' }, promptId: 'p0', turnId: 0 }).serialize(),
+        { type: 'context.append_message', agentId: 'main', message: { role: 'user', content: [{ type: 'text', text: 'first' }], id: 'p0', origin: { kind: 'user' } } },
+        new CounterAdd({ by: 10 }).serialize(),
+        new TurnPrompt({ agentId: 'main', input: [{ type: 'text', text: 'second' }], trigger: 'normal', origin: { kind: 'user' }, promptId: 'p1', turnId: 1 }).serialize(),
+        { type: 'context.append_message', agentId: 'main', message: { role: 'user', content: [{ type: 'text', text: 'second' }], id: 'p1', origin: { kind: 'user' } } },
+        new CounterAdd({ by: 20 }).serialize(),
+      ];
+
+      const runRestore = async (records: WireRecord[]) => {
+        const ix = disposables.add(replayServices());
+        const storage = new InMemoryStorageService();
+        ix.stub(IFileSystemStorageService, storage);
+        registerAppendLogStore(ix);
+        ix.set(IEventBus, new SyncDescriptor(EventBusService));
+        const log = ix.get(IAppendLogStore);
+        const wire = registerTestAgentWire(ix, testWireScope('wire', `undo-consistency-${Math.random()}`), { log, storage });
+        for (const record of records) wire.appendRecord(record);
+        await wire.flush();
+        await wire.open();
+        const target = registerTestEventDispatcher(ix);
+        const store = ix.get(IAgentStateService);
+        store.contributeState(undoableCounterKey);
+        await target.restore();
+        const history = decodeLoopState1x(decode1xRecords([
+          { type: 'metadata', protocol_version: '1.5', min_protocol_version: '1.5', created_at: 1 },
+          ...records,
+        ])).input.messages.map((message) =>
+          message.role === 'user' ? message.content.map((part) => (part.type === 'text' ? part.text : '')).join('') : message.role,
+        );
+        return { history, counter: store.get(undoableCounterKey).value };
+      };
+
+      const unpaired = await runRestore([...baseRecords, new ContextUndo({ agentId: 'main', count: 1 }).serialize()]);
+      expect(unpaired).toEqual({ history: ['first', 'second'], counter: 30 });
+
+      const paired = await runRestore([
+        ...baseRecords,
+        { type: 'agent.switched', agentId: 'main', branch: 'b1', reason: 'undo', base: { branch: 'main', line: 4 }, turns: 1, legacyUndoLine: 9 },
+        new ContextUndo({ agentId: 'main', count: 1 }).serialize(),
+        { type: 'context.undone', agentId: 'main', turns: 1, fromTurnId: 1 },
+      ]);
+      expect(paired).toEqual({ history: ['first'], counter: 10 });
     });
   });
 });
