@@ -592,8 +592,6 @@ html[data-color-scheme="dark"] {
   /* -- the single hairline width ---------------------------------------------- */
   --p-hairline: 0.5px;
   --browser-settings-row-min-height: 52px;
-  --browser-settings-control-width: 200px;
-  --browser-settings-control-min-width: 160px;
   /* -- current-match outline ring width (find bar) ------------------------------ */
   --p-findring-w: 2px;
   --p-pill-excerpt-max: 24em;

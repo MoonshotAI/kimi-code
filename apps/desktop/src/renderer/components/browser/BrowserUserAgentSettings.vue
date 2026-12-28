@@ -327,9 +327,10 @@ onBeforeUnmount(() => closePresetMenu());
           <Textarea
             v-model="draft"
             class="bua-value"
-            size="sm"
+            variant="filled"
+            size="md"
             :rows="2"
-            :autosize="{ minRows: 2, maxRows: 3 }"
+            :resize="false"
             :error="!valid"
             :disabled="saving"
             :placeholder="t('browser.settings.userAgentPlaceholder')"
@@ -357,6 +358,9 @@ onBeforeUnmount(() => closePresetMenu());
             <Button variant="secondary" class="bua-save-preset" :disabled="saving || !valid" @click="openPresetDialog">
               {{ t('browser.settings.userAgentSavePreset') }}
             </Button>
+            <Button variant="secondary" :disabled="saving" @click="resetToDefault">
+              {{ t('browser.settings.userAgentReset') }}
+            </Button>
           </span>
           <Teleport to="body">
             <div
@@ -372,6 +376,7 @@ onBeforeUnmount(() => closePresetMenu());
                   <span class="bua-preset-label">{{ option.label }}</span>
                 </MenuItem>
                 <template v-if="savedOptions.length > 0">
+                  <div class="bua-preset-sep" role="separator" />
                   <div class="bua-preset-group" role="presentation">{{ t('browser.settings.userAgentPresetSaved') }}</div>
                   <MenuItem v-for="option in savedOptions" :key="option.value" @click="choosePreset(option.value)">
                     <span class="bua-preset-label">{{ option.label }}</span>
@@ -403,9 +408,6 @@ onBeforeUnmount(() => closePresetMenu());
               </Menu>
             </div>
           </Teleport>
-          <Button variant="secondary" :disabled="saving" @click="resetToDefault">
-            {{ t('browser.settings.userAgentReset') }}
-          </Button>
           <Button class="bua-apply" :disabled="saving || !valid || !dirty" @click="save">
             {{ t('browser.settings.userAgentApply') }}
           </Button>
@@ -454,9 +456,12 @@ onBeforeUnmount(() => closePresetMenu());
   flex-direction: column;
   gap: var(--space-1);
 }
-.bua-value {
+.bua-editor .bua-value {
+  height: 72px;
+  min-height: 72px;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-base);
+  line-height: 22px;
   word-break: break-all;
 }
 .bua-preset-preview {
@@ -500,9 +505,14 @@ onBeforeUnmount(() => closePresetMenu());
   flex-direction: column;
 }
 .bua-preset-menu :deep(.ui-menu) {
-  max-width: min(360px, calc(100vw - 2 * var(--space-2)));
+  width: min(280px, calc(100vw - 2 * var(--space-2)));
   max-height: inherit;
   overflow-y: auto;
+}
+.bua-preset-sep {
+  height: var(--p-hairline);
+  margin: var(--space-1) 0;
+  background: var(--color-line);
 }
 .bua-preset-group {
   padding: var(--space-2) var(--space-2) var(--space-1);

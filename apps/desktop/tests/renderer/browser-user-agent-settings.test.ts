@@ -194,10 +194,11 @@ it('tracks applying a custom user agent and resetting to default without the str
   expect(JSON.stringify(mocks.track.mock.calls)).not.toContain('Other/3.0');
 });
 
-it('shows load and save preset buttons side by side instead of a select', async () => {
+it('groups load, save and reset on the left with apply alone on the right instead of a select', async () => {
   await mount(snapshot(CUSTOM_UA));
   const pair = host.querySelector('.bua-preset-actions')!;
-  expect([...pair.children].map(child => child.textContent?.trim())).toEqual(['Load preset…', 'Save as preset…']);
+  expect([...pair.children].map(child => child.textContent?.trim())).toEqual(['Load preset…', 'Save as preset…', 'Reset to default']);
+  expect(host.querySelector('.bua-actions')?.lastElementChild?.textContent?.trim()).toBe('Apply');
   expect(host.querySelector('.ui-select, [role="combobox"]')).toBeNull();
   const load = loadButton();
   const save = button('Save as preset…');
