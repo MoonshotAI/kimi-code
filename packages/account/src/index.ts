@@ -202,9 +202,18 @@ export {
   CLIENT_CONFIGS_PATH,
   RESOURCE_CONFIGS_PATH,
   ClientConfigClient,
+  fetchClientConfigs,
+  requestClientConfigs,
+  resolveClientConfigsBaseUrl,
 } from './client-configs';
 export type {
+  ClientConfigCachePolicy,
   ClientConfigEnvironment,
   ClientConfigFetchOptions,
+  ClientConfigFetchResult,
   ClientConfigLookup,
+  ClientConfigQuery,
+  ClientConfigRequestFailure,
+  ClientConfigRequestResult,
+  ClientConfigValues,
 } from './client-configs';

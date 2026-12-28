@@ -2567,6 +2567,10 @@ export interface KimiWebApi {
   ): Promise<QuotaResetCardUseResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
+  getClientConfigs(
+    names: readonly string[],
+    options?: ReadRequestOptions,
+  ): Promise<Record<string, unknown>>;
   getResourceConfigItem(
     name: string,
     clientVersion: string,

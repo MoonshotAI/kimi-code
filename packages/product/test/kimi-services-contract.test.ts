@@ -2,7 +2,7 @@ import { createKimiServices, serviceError, startKimiServices, type KimiServices 
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { ClientConfigClient, RESOURCE_CONFIGS_PATH } from '#/client-configs/node/client-configs';
+import { ClientConfigClient, modelSwitchConfirmConfigSchema, RESOURCE_CONFIGS_PATH } from '#/client-configs/node/index';
 
 const ACCESS_TOKEN = 'contract-token';
 
@@ -44,6 +44,29 @@ describe.each([
 
     expect(services.requests('client-configs').map((request) => request.json)).toEqual([{ name: 'survey_popup' }, { name: 'model_switch_confirm' }]);
     expect(services.requests('client-configs')[0]?.authorization).toBe(`Bearer ${ACCESS_TOKEN}`);
+    services.verify();
+  });
+
+  it('client configs in one batch, with unscripted names answered as null', async () => {
+    const { services, client, fetchImpl } = await start();
+    services.clientConfig('survey_popup', { enable: true });
+    services.clientConfig('estimated_cache_duration', CACHE_DURATION);
+
+    const [survey, cacheDuration, missing] = await client.getMany(
+      [
+        { name: 'survey_popup', schema: surveySchema, cache: 'none' },
+        { name: 'estimated_cache_duration', schema: cacheDurationSchema, cache: 'none' },
+        { name: 'model_switch_confirm', schema: modelSwitchConfirmConfigSchema, cache: 'none' },
+      ],
+      { accessToken: ACCESS_TOKEN, fetchImpl },
+    );
+
+    expect(survey).toEqual({ enable: true });
+    expect(cacheDuration).toEqual(CACHE_DURATION);
+    expect(missing).toBeUndefined();
+    expect(services.requests('client-configs').map((request) => request.json)).toEqual([
+      { names: ['survey_popup', 'estimated_cache_duration', 'model_switch_confirm'] },
+    ]);
     services.verify();
   });
 

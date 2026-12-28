@@ -7,7 +7,7 @@ import {
   type EffortSwitchConfig,
 } from '../../core/lib';
 import { clientPinia } from './pinia';
-import { createClientConfigLoader } from './clientConfigLoader';
+import { CLIENT_CONFIG_LOADER, createClientConfigLoader } from './clientConfigLoader';
 
 export interface EffortSwitchConfirmRequest {
   fromEffort: string;
@@ -19,15 +19,11 @@ export interface EffortSwitchConfirmRequest {
 }
 
 export const useEffortSwitchStore = defineStore('kimi.effortSwitch', () => {
-  const {
-    value: config,
-    refresh,
-    needsLoad,
-    reset: resetConfig,
-  } = createClientConfigLoader<EffortSwitchConfig>(
+  const loader = createClientConfigLoader<EffortSwitchConfig>(
     EFFORT_SWITCH_CONFIG_NAME,
     parseEffortSwitchConfig,
   );
+  const { value: config, refresh, needsLoad, reset: resetConfig } = loader;
   const pending = ref<EffortSwitchConfirmRequest | null>(null);
 
   function peek(): EffortSwitchConfig | undefined {
@@ -54,6 +50,7 @@ export const useEffortSwitchStore = defineStore('kimi.effortSwitch', () => {
   }
 
   return {
+    [CLIENT_CONFIG_LOADER]: loader[CLIENT_CONFIG_LOADER],
     config,
     pending,
     refresh,

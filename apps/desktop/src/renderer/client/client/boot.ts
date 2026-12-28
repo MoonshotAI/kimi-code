@@ -15,6 +15,7 @@ import { configStore } from '../stores/config';
 import { connectionStore } from '../stores/connection';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../stores/effortSwitch';
+import { refreshClientConfigs } from '../stores/clientConfigLoader';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
@@ -400,8 +401,9 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
         if (authResolved) {
           initialized.value = true;
           whenIdle(run.signal, () => {
-            void modelSwitchConfirmStore().refresh({ signal: run.signal });
-            void effortSwitchStore().refresh({ signal: run.signal });
+            void refreshClientConfigs([modelSwitchConfirmStore(), effortSwitchStore()], {
+              signal: run.signal,
+            });
           });
         }
       }

@@ -1823,6 +1823,7 @@ const CLOUD_READS: Array<{
   path: string;
 }> = [
   { name: 'client config', call: (api, options) => api.getClientConfig('model_switch_confirm', options), data: { name: 'model_switch_confirm', config: null }, path: '/client-configs/model_switch_confirm' },
+  { name: 'client config batch POST', call: (api, options) => api.getClientConfigs(['model_switch_confirm', 'effort_switch_confirm'], options), data: { configs: { model_switch_confirm: null, effort_switch_confirm: null } }, path: '/client-configs/batch' },
   { name: 'resource config item', call: (api, options) => api.getResourceConfigItem('desktop_announcement', '1.7.1', options), data: { name: 'desktop_announcement', item: null }, path: '/resource-configs/desktop_announcement?client_version=1.7.1' },
 ];
 

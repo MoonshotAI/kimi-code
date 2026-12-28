@@ -233,6 +233,7 @@ function emptyDaemon(): KimiWebApi {
     useQuotaResetCard: () => notScripted('useQuotaResetCard'),
     getOAuthRegion: async () => null,
     getClientConfig: async () => null,
+    getClientConfigs: async () => ({}),
     getResourceConfigItem: async () => null,
     markResourceConfigItemShown: async () => {},
     getUiPreferences: async () => ({ revision: 0, values: {} }),
