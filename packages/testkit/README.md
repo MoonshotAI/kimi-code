@@ -138,6 +138,8 @@ Tool calls get deterministic ids, `call_<requestIndex>_<callIndex>`; `model.call
 
 The model also answers the Kimi files API: `POST …/files` stores the upload and returns a ready file object with ID `file-<uploadIndex>`, and `GET …/files/<id>` returns it again. `model.uploads()` lists each upload's filename, purpose, content types and raw body. Use `await upload.fileBytes()` to read the binary file part without converting it to text. Match the upload ID to the URL in the model request first. After `model.holdUploads()`, uploads stay open until the client gives up, and are then recorded as `aborted`.
 
+For OpenAI Responses history, each reasoning item contributes its summary to the assistant's `reasoning` in `request.view.messages`. If the summary has no text, the view joins the item's `reasoning_text` content parts in order. To check which field was sent, inspect `request.body`.
+
 When inspecting Google request history, use the IDs in `request.view.messages` to match results to calls. The view preserves explicit wire IDs. Each call with an omitted ID gets its own ID, and results with omitted IDs match pending calls of the same name in order.
 
 A Google user content opens with its function responses when it starts with tool results; when a following user message, such as the compaction instruction after a tool call, merges into that content, its text parts are appended after the existing parts in their original order. User parts anywhere else in the content, such as between two results, keep their wire position and are still checked. Media right after a function response, which the engine sends for a tool result with images on models before Gemini 3, belongs to that result's tool message.
@@ -304,6 +306,12 @@ Use `failNextStorage(serviceError(503, 'busy'))` to fail a signed upload once af
 - `createGitHubSource({ repository, commits, archive, ref })` from `@moonshot-ai/testkit/services` provides a fetch implementation for release lookup, Atom feeds and codeload downloads. Use `verify()` after the client finishes. Use `pluginArchive` on a listening Kimi service for direct ZIP URLs.
 - `createWebbridge({ statusSequence, binary })` serves local daemon status and the Webbridge binary. Use `createAssetDownload(bytes, advertisedBytes)` for an installer or a direct archive. Both expose `fetch` and the requested `downloads`.
 - `startHttpFixture(listener)` from `@moonshot-ai/testkit/fixtures` exposes `origin` and `close()` for protocol clients that need custom socket behavior, such as a deliberately truncated HTTP body. Keep malformed samples and expected bytes independent of the implementation being tested.
+
+## Desktop browser downloads
+
+Pass `{ directory, receipt }` to `systemBrowserEnv(log, { directory, receipt })` when launching Electron with `ELECTRON_BROWSER_PRELOAD`. Use the temporary Downloads directory and a fresh receipt path for each launch. The preload sets Electron's download path and writes the effective path to that file. The Desktop driver checks it before the first action. On macOS, setting `HOME` alone does not redirect Electron downloads.
+
+The loopback site from `startBrowserSite()` serves two attachments on `/reports`. The receipt has fixed contents. The archive has no declared length. It sends at most 101 MiB with backpressure and waits for the browser to disconnect. `site.interruptedArchiveBytes` counts bytes submitted to the response when that connection closes. Check the browser's reason and the files on disk separately. Close the site during teardown.
 
 ## The fake Remote Control relay
 

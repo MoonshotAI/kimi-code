@@ -193,7 +193,7 @@ export class NotifyController {
         this.dropPending(agentId, event.turnId, event.step);
         break;
       case 'turn.step.completed':
-        if (event.finishReason === 'max_tokens') {
+        if (event.providerFinishReason === 'truncated') {
           this.dropPending(agentId, event.turnId, event.step);
         }
         break;

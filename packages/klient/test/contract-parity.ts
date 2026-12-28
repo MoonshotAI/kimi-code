@@ -4,7 +4,6 @@ import type { AgentContextData } from '@moonshot-ai/agent-core-v2/agent/contextM
 import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
 import type { IAgentEnvironmentBindingService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBinding';
 import type {
-  TurnEndReason,
   AssistantDeltaEvent,
   ThinkingDeltaEvent,
   TurnStartedEvent,

@@ -419,7 +419,7 @@ describe('AgentLifecycleService', () => {
         throw new Error('Agent loop did not settle');
       }
     });
-    const loopHistory: ContextMessage[] = [];
+    const loopHistory: Message[] = [];
     let closePromise: Promise<void> | undefined;
     let loopProfile: ProfileBindingSnapshot = { thinkingLevel: 'off', systemPrompt: '' };
     loopHasPersistedState = false;
@@ -455,22 +455,27 @@ describe('AgentLifecycleService', () => {
       bindProfile: vi.fn(async () => {}),
       applyBindingSnapshot: vi.fn(async () => {}),
       setModel: vi.fn(async (model: string) => ({ model })),
-      history: () => loopHistory,
+      history: () => loopHistory.map((entry) => contextFromHistoryEntry(entry)),
+      rawHistory: () => loopHistory,
+      previewRequestContent: () => ({
+        systemPrompt: loopProfile.systemPrompt ?? '',
+        tools: [],
+        messages: [...loopHistory],
+      }),
       historyRevision: () => 0,
       replaceHistory: (entries: readonly Message[]) => {
-        loopHistory.splice(0, loopHistory.length, ...entries.map((entry) => contextFromHistoryEntry(entry)));
+        loopHistory.splice(0, loopHistory.length, ...entries);
         return true;
       },
       initializeHistory: async (entries: readonly Message[]) => {
-        loopHistory.splice(0, loopHistory.length, ...entries.map((entry) => contextFromHistoryEntry(entry)));
+        loopHistory.splice(0, loopHistory.length, ...entries);
       },
       remind: (...entries: readonly Message[]) => {
-        loopHistory.push(...entries.map((entry) => contextFromHistoryEntry(entry)));
+        loopHistory.push(...entries);
       },
       flushReminders: () => {},
       addLoopHook: () => ({ dispose: () => {} }),
       addLoopImplementer: () => ({ dispose: () => {} }),
-      stepTools: () => [],
       snapshot: () => ({
         state: loopActiveTurnId === undefined ? 'idle' : 'running',
         activeTurnId: loopActiveTurnId,
@@ -1905,11 +1910,13 @@ describe('AgentLifecycleService', () => {
 
     const child = await svc.fork(agentContextOf(sourceHandle), { agentId: 'forked' });
 
-    const seeded = svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService).history();
+    const childLoop = svc.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
+    const seeded = childLoop.history();
     expect(seeded).toHaveLength(3);
     expect(seeded[0]).toMatchObject({ role: 'user' });
     expect(seeded[1]).toMatchObject({ role: 'assistant' });
     expect(seeded[1]?.partial).toBeUndefined();
+    expect(childLoop.rawHistory()[1]?.attributes?.partial).toBeUndefined();
     expect(seeded[2]).toMatchObject({
       role: 'tool',
       toolCallId: 'call_agent',

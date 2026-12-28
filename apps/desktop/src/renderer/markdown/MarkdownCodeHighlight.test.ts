@@ -3,7 +3,7 @@ import { createSSRApp, defineComponent, h, reactive } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../i18n';
-import { MAIN_THREAD_CODE_CHARS, WORKER_IDLE_MS } from './lib/codeHighlightWorker';
+import { assignCodeCacheKey, CACHEABLE_CODE_CHARS, MAIN_THREAD_CODE_CHARS, WORKER_IDLE_MS } from './lib/codeHighlightWorker';
 
 interface Received {
   codeBlockOptions: { workerManager?: WorkerPoolManager };
@@ -27,6 +27,7 @@ vi.mock('@pierre/diffs/worker', () => ({
     stats = { managerState: 'initialized', queuedTasks: 0, activeTasks: 0, workersFailed: false };
     working = true;
     report?: (stats: unknown) => void;
+    fileCache = new Map<string, { id: number }>();
     constructor(...args: unknown[]) {
       seen.pools.push(args);
     }
@@ -39,6 +40,15 @@ vi.mock('@pierre/diffs/worker', () => ({
     }
     isWorkingPool() {
       return this.working;
+    }
+    getFileResultCache(file: { cacheKey?: string | null }) {
+      const key = file.cacheKey;
+      if (!key) return undefined;
+      const existing = this.fileCache.get(key);
+      if (existing) return existing;
+      const entry = { id: this.fileCache.size + 1 };
+      this.fileCache.set(key, entry);
+      return entry;
     }
     terminate() {
       this.working = false;
@@ -128,4 +138,90 @@ it('does not restart a worker that failed to start', async () => {
   Object.assign(pool!, { working: false, stats: { workersFailed: true } });
   await poolsFor({ text: code(5000) });
   expect(pool!.isWorkingPool()).toBe(false);
+});
+
+it('assigns a collision-free cacheKey to cacheable code files and leaves existing or oversized files untouched', () => {
+  const a: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.ts', lang: 'ts', contents: 'const x = 1;' };
+  const b: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.ts', lang: 'ts', contents: 'const x = 1;' };
+  const c: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.js', lang: 'js', contents: 'const x = 1;' };
+  assignCodeCacheKey(a);
+  assignCodeCacheKey(b);
+  assignCodeCacheKey(c);
+  expect(a.cacheKey).toBeDefined();
+  expect(a.cacheKey).toBe(b.cacheKey);
+  expect(a.cacheKey).not.toBe(c.cacheKey);
+
+  const preset: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.ts', lang: 'ts', contents: 'const x = 1;', cacheKey: 'custom' };
+  assignCodeCacheKey(preset);
+  expect(preset.cacheKey).toBe('custom');
+
+  const huge: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.ts', lang: 'ts', contents: 'x'.repeat(CACHEABLE_CODE_CHARS + 1) };
+  assignCodeCacheKey(huge);
+  expect(huge.cacheKey).toBeUndefined();
+});
+
+it('keeps generated cacheKey non-enumerable and reactive to spread clones and in-place mutations', () => {
+  const file: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { name: 'code.txt', lang: 'txt', contents: 'const x = 1;' };
+  assignCodeCacheKey(file);
+  const initialKey = file.cacheKey;
+  expect(initialKey).toBeDefined();
+  expect(Object.keys(file)).not.toContain('cacheKey');
+
+  const relanguaged: { name?: string; lang?: string; contents?: string; cacheKey?: string } = { ...file, lang: 'ts' };
+  expect(relanguaged.cacheKey).toBeUndefined();
+  assignCodeCacheKey(relanguaged);
+  expect(relanguaged.cacheKey).toBeDefined();
+  expect(relanguaged.cacheKey).not.toBe(initialKey);
+
+  file.contents = 'const x = 2;';
+  expect(file.cacheKey).toBeDefined();
+  expect(file.cacheKey).not.toBe(initialKey);
+
+  file.contents = 'x'.repeat(CACHEABLE_CODE_CHARS + 1);
+  expect(file.cacheKey).toBeUndefined();
+
+  file.cacheKey = 'explicit-override';
+  expect(file.cacheKey).toBe('explicit-override');
+});
+
+it('patches WorkerPoolManager.getFileResultCache to populate cacheKey for cacheable files', async () => {
+  const [pool] = await poolsFor({ text: code(5000) });
+  expect(pool).toBeDefined();
+  const getCache = pool!.getFileResultCache as unknown as (
+    file: { name?: string; lang?: string; contents?: string; cacheKey?: string | null },
+  ) => { id: number } | undefined;
+
+  const first: { name?: string; lang?: string; contents?: string; cacheKey?: string | null } = {
+    name: 'snippet.ts',
+    lang: 'ts',
+    contents: 'const answer = 42;',
+  };
+  const second: { name?: string; lang?: string; contents?: string; cacheKey?: string | null } = {
+    name: 'snippet.ts',
+    lang: 'ts',
+    contents: 'const answer = 42;',
+  };
+  const entryA = getCache(first);
+  const entryB = getCache(second);
+  expect(first.cacheKey).toBeDefined();
+  expect(second.cacheKey).toBe(first.cacheKey);
+  expect(entryA).toBeDefined();
+  expect(entryB).toBe(entryA);
+
+  const oversized: { name?: string; lang?: string; contents?: string; cacheKey?: string | null } = {
+    name: 'big.ts',
+    lang: 'ts',
+    contents: 'x'.repeat(CACHEABLE_CODE_CHARS + 1),
+  };
+  expect(getCache(oversized)).toBeUndefined();
+  expect(oversized.cacheKey).toBeUndefined();
+
+  const manual: { name?: string; lang?: string; contents?: string; cacheKey?: string | null } = {
+    name: 'manual.ts',
+    lang: 'ts',
+    contents: 'const z = 1;',
+    cacheKey: 'manual-key',
+  };
+  expect(getCache(manual)).toBeDefined();
+  expect(manual.cacheKey).toBe('manual-key');
 });

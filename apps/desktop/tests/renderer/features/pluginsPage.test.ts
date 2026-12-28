@@ -13,6 +13,7 @@ import {
   requestMarketplaceFocus,
   requestPluginDetailsFocus,
   requestPluginsInstalledListFocus,
+  useExtensionsNavigation,
   usePlugins,
   useSkills,
   useMcpAuthorization,
@@ -435,6 +436,28 @@ describe('ExtensionsView', () => {
 
     requestMarketplaceFocus();
     await settle();
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+  });
+
+  it('returns to the marketplace home with details closed when extensions is opened from the entry', async () => {
+    rowData.push(row('cloudbase', { catalogEntry: entry('cloudbase', 'CloudBase'), displayName: 'CloudBase' }));
+    await mountPanel('en');
+
+    clickButton('Installed');
+    await settle();
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Installed');
+
+    useExtensionsNavigation().openExtensions();
+    await settle();
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+
+    host.querySelector<HTMLButtonElement>('[data-plugin-row="cloudbase"]')!.click();
+    await settle();
+    expect(host.querySelector('.plugin-details__name')?.textContent).toBe('CloudBase');
+
+    useExtensionsNavigation().openExtensions();
+    await settle();
+    expect(host.querySelector('.plugin-details')).toBeNull();
     expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
   });
 

@@ -15,12 +15,13 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
+import type { PendingInteraction } from '../../protocol/interaction';
 import { MAIN_AGENT_ID } from '../../transport/mainAgent';
 import { listPendingInteractions } from '../conversation/interactionWire';
 import { promptIntake } from '../promptIntake/promptIntake';
 
 export interface SessionStopPoint extends IDisposable {
-  reached(): boolean;
+  reached(pending?: readonly PendingInteraction[]): boolean;
 }
 
 export function watchSessionStopPoint(
@@ -31,8 +32,8 @@ export function watchSessionStopPoint(
   const work = new MainAgentWork();
   const subscriptions: IDisposable[] = [];
   let disposed = false;
-  const reached = (): boolean =>
-    listPendingInteractions(sessionId).length > 0
+  const reached = (pending: readonly PendingInteraction[] = listPendingInteractions(sessionId)): boolean =>
+    pending.length > 0
     || (work.idle() && promptIntake.inFlight(sessionId, MAIN_AGENT_ID).length === 0);
   const check = (): void => {
     if (!disposed && reached()) onReached();

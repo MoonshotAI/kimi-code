@@ -96,7 +96,10 @@ export interface ClosingChecks {
   readonly problems: readonly string[];
 }
 
+type HoldTimeout = NonNullable<ReturnType<FakeModel['holdTimeout']>>;
+
 export interface RecordData {
+  readonly holdTimeout?: HoldTimeout & { readonly teardownStartedAt: number; readonly observedAt: number };
   readonly firstSend?: FirstSend | null;
   readonly calls?: readonly ActionCall[];
   readonly checks?: readonly CheckSource[];

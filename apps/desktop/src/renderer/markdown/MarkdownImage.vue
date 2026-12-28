@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { InjectionKey } from 'vue';
 
-export const MarkdownImageUrlsKey: InjectionKey<(src: string) => { url: string; path?: string } | undefined> = Symbol('markdown-image-urls');
+export const MarkdownImageUrlsKey: InjectionKey<(src: string) => { url: string; path?: string; convert?: boolean; onError?: () => void } | undefined> = Symbol('markdown-image-urls');
 </script>
 
 <script setup lang="ts">
@@ -24,8 +24,8 @@ const src = computed(() => props.node?.src ?? '');
 const direct = computed(() => imageUrls?.(src.value));
 const directSrc = ref<string>();
 const displaySrc = computed(() => directSrc.value ?? src.value);
-watch(() => direct.value?.url, (url, _, onCleanup) => {
-  const display = url ? acquireLocalImage(url) : undefined;
+watch([() => direct.value?.url, () => direct.value?.convert] as const, ([url, convert], _, onCleanup) => {
+  const display = url ? acquireLocalImage(url, { convert }) : undefined;
   directSrc.value = display?.url;
   if (display?.release) onCleanup(display.release);
 }, { immediate: true });
@@ -60,6 +60,10 @@ function imageAlt(): string | undefined {
 
 function onLoad() {
   remember(imageElement());
+}
+
+function onError() {
+  if (directSrc.value?.startsWith('blob:')) direct.value?.onError?.();
 }
 
 function onClick([event, src]: [event: Event, src: string]) {
@@ -99,6 +103,7 @@ function onKeydown(event: KeyboardEvent) {
       decoding="async"
       :tabindex="openImage ? 0 : undefined"
       @load="onLoad"
+      @error="onError"
       @click="onClick([$event, directSrc])"
       @keydown="onKeydown"
     />

@@ -22,6 +22,15 @@ Kimi Code CLI is a fully interactive TUI application. For the best visual experi
 
 ### Install script (recommended)
 
+On macOS and Linux, the script supports x64 and arm64 (two common 64-bit processor types). On older systems, check the following before running it.
+
+- **macOS 13.5 or later**. Run `sw_vers -productVersion` to check the system version.
+- **Linux**. You need glibc (a core system library) version 2.28 or later. Run `getconf GNU_LIBC_VERSION` to check. The script does not support systems that use musl (an alternative to glibc), such as Alpine Linux.
+
+If your system falls short of these requirements, skip the script. It can replace your current `kimi` or rename the old Python launcher and report success even if the new CLI cannot start.
+
+Reinstalling can overwrite the installer’s `.bak` file. If you need a rollback copy, save the old backup elsewhere before reinstalling and the new one **before running `kimi`**. In some versions, including 2.11.0 and 2.11.1, even `kimi --version` can delete it.
+
 ::: code-group
 
 ```sh [macOS / Linux]
@@ -150,13 +159,13 @@ Kimi Code CLI stores its local data under `~/.kimi-code/` by default — config 
 
 ## Upgrade and uninstall
 
-After installation, verify that the executable is ready:
+[Save any installer backup you need](#install-script-recommended) before checking the version, reinstalling, or switching back to an older release.
+
+Check the installed version.
 
 ```sh
 kimi --version
 ```
-
-If the native installer saved a backup you want to keep, copy it to another directory before reinstalling or switching back to an older version. Running the installer again can overwrite the backup, and older versions of the CLI may delete it on startup.
 
 **Upgrade**: run `kimi upgrade` — the CLI checks for the latest version and presents update options. Choose `Install update now` to upgrade based on your current install source. You can also upgrade directly with npm.
 

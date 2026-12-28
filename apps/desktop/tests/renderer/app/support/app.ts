@@ -17,6 +17,7 @@ import { KapProcess } from '@moonshot-ai/testkit/kap';
 import { createFakeModel, fakeModelConfig, type FakeModel } from '@moonshot-ai/testkit/model';
 import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterAll, afterEach, beforeAll, beforeEach, onTestFailed, vi } from 'vitest';
+import type { App } from 'vue';
 
 import {
   accessibleName,
@@ -34,6 +35,7 @@ import { label } from './labels';
 
 export interface OpenAppOptions {
   readonly config?: KimiConfig;
+  readonly askForWorkspaceTrust?: true;
   readonly before?: (
     kap: KapProcess,
     model: FakeModel,
@@ -134,7 +136,7 @@ function timedOut(error: unknown): boolean {
   );
 }
 
-async function startServer(home: TestHome, env: Record<string, string>): Promise<KapProcess> {
+async function startServer(home: TestHome, env: Record<string, string | undefined>): Promise<KapProcess> {
   const slow: unknown[] = [];
   for (let attempt = 1; attempt <= SERVER_START_ATTEMPTS; attempt += 1) {
     try {
@@ -196,6 +198,7 @@ export async function openApp(options: OpenAppOptions = {}): Promise<RunningApp>
     );
     const kap = await startServer(home, {
       KIMI_CODE_BASE_URL: kimi.baseUrl,
+      ...(options.askForWorkspaceTrust ? { KIMI_CODE_TRUST_WORKSPACE: undefined } : {}),
       ...(account === undefined ? {} : { KIMI_CODE_OAUTH_HOST: kimi.origin }),
     });
     closers.unshift(() => kap.close());
@@ -206,8 +209,19 @@ export async function openApp(options: OpenAppOptions = {}): Promise<RunningApp>
       '',
       `/?kimi_origin=${encodeURIComponent(kap.origin)}#token=${kap.token}`,
     );
-    document.body.innerHTML = '<div id="app"></div>';
+    const root: HTMLDivElement & { __vue_app__?: App } = document.createElement('div');
+    root.id = 'app';
+    document.body.replaceChildren(root);
+    const unmount = () => {
+      try {
+        root.__vue_app__?.unmount();
+      } finally {
+        root.remove();
+      }
+    };
+    closers.unshift(unmount);
     await import('../../../../src/renderer/main');
+    if (!root.__vue_app__) throw new Error('The renderer did not mount a Vue app on #app');
     await eventually(() => {
       getByRole(document.body, 'button', { name: label.newSession });
       if (queryByRole(document.body, 'status', { name: label.connecting }) !== null)
@@ -221,6 +235,7 @@ export async function openApp(options: OpenAppOptions = {}): Promise<RunningApp>
       home,
       close: () =>
         closeAll([
+          unmount,
           () => kap.close(),
           () => kimi.close(),
           () => model.verify(),

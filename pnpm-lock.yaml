@@ -19,7 +19,7 @@ patchedDependencies:
     hash: d517f8ad079ffd0342abc575ee73b44ddba034d4d6e174060b4b1eac05cd7bff
     path: patches/chokidar@4.0.3.patch
   markstream-vue@2.0.19:
-    hash: e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d
+    hash: 131042e09f1b8a8e7c02b69c166ef0d9f83bd33b83df989bbb86f2b3aa58da78
     path: patches/markstream-vue@2.0.19.patch
   playwright-core@1.63.0:
     hash: 9a0ec865e51f202635c57bedafbb16334c2b942fa80a3d8d14eeb929249f46e7
@@ -254,7 +254,7 @@ importers:
         version: 0.18.12
       markstream-vue:
         specifier: 2.0.19
-        version: 2.0.19(patch_hash=e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d)(katex@0.17.0)(mermaid@11.15.0)(stream-diffs@0.0.2(@shikijs/themes@4.6.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(vue@3.5.35(typescript@6.0.2)))(vue-i18n@11.4.22(vue@3.5.35(typescript@6.0.2)))(vue@3.5.35(typescript@6.0.2))
+        version: 2.0.19(patch_hash=131042e09f1b8a8e7c02b69c166ef0d9f83bd33b83df989bbb86f2b3aa58da78)(katex@0.17.0)(mermaid@11.15.0)(stream-diffs@0.0.2(@shikijs/themes@4.6.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(vue@3.5.35(typescript@6.0.2)))(vue-i18n@11.4.22(vue@3.5.35(typescript@6.0.2)))(vue@3.5.35(typescript@6.0.2))
       mermaid:
         specifier: ^11.15.0
         version: 11.15.0
@@ -19411,7 +19411,7 @@ snapshots:
 
   markstream-core@2.0.19: {}
 
-  markstream-vue@2.0.19(patch_hash=e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d)(katex@0.17.0)(mermaid@11.15.0)(stream-diffs@0.0.2(@shikijs/themes@4.6.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(vue@3.5.35(typescript@6.0.2)))(vue-i18n@11.4.22(vue@3.5.35(typescript@6.0.2)))(vue@3.5.35(typescript@6.0.2)):
+  markstream-vue@2.0.19(patch_hash=131042e09f1b8a8e7c02b69c166ef0d9f83bd33b83df989bbb86f2b3aa58da78)(katex@0.17.0)(mermaid@11.15.0)(stream-diffs@0.0.2(@shikijs/themes@4.6.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(vue@3.5.35(typescript@6.0.2)))(vue-i18n@11.4.22(vue@3.5.35(typescript@6.0.2)))(vue@3.5.35(typescript@6.0.2)):
     dependencies:
       '@chenglou/pretext': 0.0.9
       '@floating-ui/dom': 1.8.0

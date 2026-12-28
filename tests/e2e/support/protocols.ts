@@ -2,6 +2,12 @@ import { call, reply, say, saySigned, think, thinkRedacted, thinkSigned, type Re
 
 import type { ScenarioProvider } from './scenario';
 
+const IDENTITY_HEADERS = ['x-msh-platform', 'x-msh-version', 'x-msh-device-name', 'x-msh-device-model', 'x-msh-os-version', 'x-msh-device-id'];
+
+export function deviceHeaderNames(request: { readonly headers: Readonly<Record<string, string>> }): string[] {
+  return Object.keys(request.headers).filter((name) => IDENTITY_HEADERS.includes(name.toLowerCase()));
+}
+
 export interface ProtocolCase {
   readonly name: string;
   readonly provider: ScenarioProvider & { readonly modelName: string };
