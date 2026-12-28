@@ -94,7 +94,7 @@ function onKeydown(event: KeyboardEvent) {
     return;
   }
   const active = document.activeElement;
-  if (event.shiftKey && active === first) {
+  if (event.shiftKey && (active === first || active === panel.value)) {
     event.preventDefault();
     last.focus();
   } else if (!event.shiftKey && active === last) {
@@ -115,9 +115,7 @@ watch(
       previouslyFocused = document.activeElement;
       if (props.focusOnOpen) {
         await nextTick();
-        const initial = resolveInitialFocus();
-        const list = focusables();
-        (initial ?? list[0] ?? panel.value)?.focus();
+        (resolveInitialFocus() ?? panel.value)?.focus();
       }
     } else {
       removeDialog(dialogId);
