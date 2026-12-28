@@ -3352,6 +3352,9 @@
             "minLength": 1,
             "type": "string"
           },
+          "fold": {
+            "type": "boolean"
+          },
           "max_context_size": {
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -3395,7 +3398,8 @@
         "required": [
           "provider",
           "model",
-          "max_context_size"
+          "max_context_size",
+          "fold"
         ],
         "type": "object"
       },

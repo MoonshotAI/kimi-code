@@ -733,3 +733,28 @@ describe('ModelSelectSheet custom options', () => {
     expect(host.querySelector('[data-row-key^="option:"]')).toBeNull();
   });
 });
+
+
+describe('ModelSelectSheet folded models', () => {
+  it('opens the More models page from the scroll area and emits select-model for a folded model', async () => {
+    const folded: AppModel = { id: 'kimi/k3-old', provider: 'managed:kimi-code', model: 'k3-old', displayName: 'K3 Old', maxContextSize: 131072, capabilities: ['tool_use'], fold: true };
+    mountSheet({
+      models: [...kimiModels, folded],
+      recentModels: [kimiModels[0]!, folded],
+      providerModels: [kimiModels[0]!, folded],
+    });
+
+    const mainNames = [...host.querySelectorAll('.mqs-provider-scroll .mqs-name')].map((el) => el.textContent);
+    expect(mainNames).toEqual(['Kimi K2.5']);
+
+    host.querySelector<HTMLButtonElement>('[data-row-key="action:fold"]')!.click();
+    await nextTick();
+    await nextTick();
+
+    const foldedRows = [...host.querySelectorAll<HTMLButtonElement>('[data-row-key^="folded:"]')];
+    expect(foldedRows.map((row) => row.querySelector('.mqs-name')?.textContent)).toEqual(['K3 Old']);
+
+    foldedRows[0]!.click();
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'kimi/k3-old' }]);
+  });
+});
