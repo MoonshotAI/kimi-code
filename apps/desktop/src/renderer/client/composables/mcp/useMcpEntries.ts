@@ -50,6 +50,7 @@ export function useMcpEntries() {
   const allEntries = useEnabledPluginEntries(entries);
   const viewScope = ref<'global' | 'project'>('global');
   const shadowProjectId = ref<string | null>(null);
+  const activeProjectEntries = ref<readonly AppMcpEntry[]>([]);
   let loadedKey: string | undefined;
 
   const visibleEntries = computed(() =>
@@ -60,7 +61,7 @@ export function useMcpEntries() {
     allEntries.value.filter((entry) => entry.source === 'custom' && entry.scope === 'global'),
   );
   const enabledGlobalNames = computed(() => customScopeNames(allEntries.value, 'global'));
-  const projectServerNames = computed(() => customScopeNames(allEntries.value, 'project', { enabledOnly: false }));
+  const projectServerNames = computed(() => customScopeNames(activeProjectEntries.value, 'project', { enabledOnly: false }));
   const enabledProjectNames = computed(() => customScopeNames(allEntries.value, 'project'));
 
   const groups = computed(() => ({
@@ -97,24 +98,35 @@ export function useMcpEntries() {
       : contextProjectId !== null
         ? { sources: ['custom'], scopes: ['global', 'project'], projectId: contextProjectId }
         : { sources: ['custom'], scopes: ['global'] };
+    const activeProjectQuery: AppMcpEntriesQuery | null =
+      currentProjectId !== null && currentProjectId !== contextProjectId
+        ? { sources: ['custom'], scopes: ['project'], projectId: currentProjectId }
+        : null;
+    let activeProject: readonly AppMcpEntry[] | null = null;
     await list.runRefresh(
       async () => {
         const api = getClientApi();
-        const [custom, fixed] = await Promise.all([
+        const [custom, fixed, loadedActiveProject] = await Promise.all([
           api.listMcpEntries(customQuery),
           api.listMcpEntries({ sources: ['plugin', 'managed'] }),
+          activeProjectQuery === null
+            ? Promise.resolve(null)
+            : api.listMcpEntries(activeProjectQuery).catch(() => []),
         ]);
+        activeProject = loadedActiveProject;
         return [...custom, ...fixed];
       },
       (merged) => {
         loadedKey = key;
         viewScope.value = projectId === null ? 'global' : 'project';
         shadowProjectId.value = contextProjectId;
+        activeProjectEntries.value = currentProjectId === null ? [] : activeProject ?? merged;
         refreshAuthorization(merged);
       },
       () => {
         if (loadedKey === key) return;
         entries.value = [];
+        activeProjectEntries.value = [];
         loaded.value = false;
       },
     );

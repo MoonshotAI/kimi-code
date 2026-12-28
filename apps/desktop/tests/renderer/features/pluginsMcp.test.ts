@@ -226,14 +226,16 @@ async function refreshMcpTab(): Promise<void> {
   await settle();
 }
 
-async function chooseFirstProjectScope(): Promise<void> {
+async function chooseProjectScope(index = 0): Promise<void> {
   host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
   await settle();
   [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
   await settle();
-  [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+  [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][index]!.click();
   await settle();
 }
+
+const chooseFirstProjectScope = (): Promise<void> => chooseProjectScope(0);
 
 async function readTooltip(element: HTMLElement): Promise<string | undefined> {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
@@ -1677,6 +1679,66 @@ describe('ExtensionsView MCP tab', () => {
       undefined,
     );
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+  });
+
+  it('checks same-name conflicts against the active project while the list is filtered to another project', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    fakes.workspaces.push({ id: 'p-2', name: 'KC 项目 2', root: '/work/other' });
+    try {
+      fakes.activeWorkspaceId = 'p-1';
+      apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+        if (!query?.sources?.includes('custom')) return fixedEntries();
+        if (query.projectId === 'p-1') {
+          return [entry({ name: 'alpha-only', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code' })];
+        }
+        if (query.projectId === 'p-2') {
+          return [entry({ name: 'beta-only', scope: 'project', projectId: 'p-2', projectDir: '/work/other' })];
+        }
+        return [];
+      });
+      await mountView();
+      await openMcpTab();
+      await chooseProjectScope(1);
+
+      const confirm = () => [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
+        .find((item) => item.textContent?.includes('已存在同名 MCP 服务器'));
+
+      await openAddMcpDialog();
+      await typeJson(serversJson(['beta-only']));
+      dialogButton('保存').click();
+      await vi.advanceTimersByTimeAsync(10);
+      await settle();
+
+      expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
+        { scope: 'global' },
+        'create',
+        [{ name: 'beta-only', entry: { url: 'https://beta-only.example.com/mcp' } }],
+        undefined,
+      );
+      expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+
+      await chooseProjectScope(1);
+      await openAddMcpDialog();
+      await typeJson(serversJson(['alpha-only']));
+      dialogButton('保存').click();
+      await vi.advanceTimersByTimeAsync(10);
+      await settle();
+
+      expect(confirm()?.textContent)
+        .toContain('「KC 项目 1」项目中存在同名 MCP，在该项目会话中当前同名全局 MCP 将被项目 MCP 覆盖');
+
+      [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '继续添加')!.click();
+      await settle();
+
+      expect(apiMock.saveMcpEntries).toHaveBeenLastCalledWith(
+        { scope: 'global' },
+        'create',
+        [{ name: 'alpha-only', entry: { url: 'https://alpha-only.example.com/mcp' } }],
+        undefined,
+      );
+    } finally {
+      fakes.workspaces.pop();
+    }
   });
 
   it('keeps the last entry when one JSON repeats a server name', async () => {

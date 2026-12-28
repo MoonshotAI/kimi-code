@@ -197,7 +197,7 @@ export function useExtensionsPageData(options: {
 
   watch(currentProjectId, () => {
     if (skillsLoadedOnce && skillsProjectId.value === null) void skills.refresh(null, currentProjectId.value);
-    if (mcpLoadedOnce && mcpProjectId.value === null) void refreshMcpList(null);
+    if (mcpLoadedOnce) void refreshMcpList(mcpProjectId.value);
   });
 
   watch(installedTab, (tab) => {
