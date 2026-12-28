@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { mkdir, open, stat } from 'node:fs/promises';
-import { dirname, isAbsolute } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
 import spawn from 'cross-spawn';
@@ -123,7 +123,9 @@ function spawnFailedError(
 
 // Keeps the text on one line, so that the shell counts the lines of a command from its first one.
 function quotedOnOneLine(value: string): string {
-  const escaped = value.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('\n', '\\n').replaceAll('\r', '\\r');
+  // Git Bash on Windows can collapse a doubled backslash before Bash interprets the
+  // ANSI-C string. Use the three-digit octal escape so a following digit stays literal.
+  const escaped = value.replaceAll('\\', '\\134').replaceAll("'", "\\'").replaceAll('\n', '\\n').replaceAll('\r', '\\r');
   return `$'${escaped}'`;
 }
 
@@ -133,7 +135,8 @@ function quotedOnOneLine(value: string): string {
 function redirectedByShell(args: readonly string[], outputFile: string): string[] | undefined {
   const [flag, command, ...rest] = args;
   if (flag !== '-c' || command === undefined) return undefined;
-  const target = quotedOnOneLine(outputFile.replaceAll('\\', '/'));
+  // Bash maps a leading slash to its own root. Use the same file Node opened in the host.
+  const target = quotedOnOneLine(resolve(outputFile).replaceAll('\\', '/'));
   return [flag, `exec >| ${target} 2>&1 || exit; eval -- ${quotedOnOneLine(command)}`, ...rest];
 }
 

@@ -215,7 +215,25 @@ function evidenceLines(execution, repeat, interrupted, brokenJobs) {
   return lines;
 }
 
-function headline({ evidence, nights, green, streak, cases, unstable, problems, execution, coverageFailures, control, missingHistory }) {
+const PI_TUI_COVERAGE = 'unit.coverage.pi_tui.';
+
+function piTuiSummary(documents, commit) {
+  const reports = documents.filter(doc => doc.source === 'unit-coverage' && doc.metrics.some(item => item.name.startsWith(PI_TUI_COVERAGE)));
+  if (!reports.length) return undefined;
+  const incomplete = 'pi-tui 插桩证据不足';
+  if (reports.length !== 1 || reports[0].commit !== commit || reports[0].platform !== 'linux') return incomplete;
+  const [complete, commandFailed, ran, failed] = ['complete', 'command_failed', 'ran', 'failed'].map(key => {
+    const items = reports[0].metrics.filter(item => item.name === PI_TUI_COVERAGE + key);
+    return items.length === 1 ? items[0].value : undefined;
+  });
+  if (complete !== 1 || !Number.isSafeInteger(ran) || ran <= 0 || !Number.isSafeInteger(failed)
+    || failed < 0 || failed > ran || commandFailed !== Number(failed > 0)) {
+    return commandFailed === 1 ? 'pi-tui 插桩命令失败，计数证据不足' : incomplete;
+  }
+  return failed ? `pi-tui 插桩 ${failed} 条失败，未做同机对照` : undefined;
+}
+
+function headline({ evidence, nights, green, streak, cases, unstable, problems, execution, coverageFailures, control, piTui, missingHistory }) {
   const parts = [`${execution ? '常规套件' : ''}近 ${nights} 晚全绿 ${green} 晚（目标 ${percent(GREEN_RATE_TARGET)}）`];
   if (streak > 0) parts.push(`已连红 ${streak} 晚`);
   parts.push(...evidence);
@@ -225,7 +243,8 @@ function headline({ evidence, nights, green, streak, cases, unstable, problems, 
     return `${PLATFORMS[platform] ?? platform} ${percent(passed / counts.ran)}${execution ? `（${passed}/${counts.ran}）` : ''}`;
   }).join('、')}`);
   parts.push(`近 ${nights} 晚时红时绿的用例 ${unstable} 条`);
-  if (coverageFailures) parts.push(`插桩单测 ${coverageFailures} 条失败，${control}`);
+  if (coverageFailures) parts.push(`Vitest 插桩单测 ${coverageFailures} 条失败，${control}`);
+  if (piTui) parts.push(piTui);
   if (missingHistory) parts.push(`${missingHistory} 次历史记录缺失`);
   if (problems > 0) parts.push(`有 ${problems} 项数据没读全，见运行页摘要`);
   return `记分卡：${parts.join('；')}`;
@@ -318,6 +337,7 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
       problems: problems.filter(problem => !/^前 \d+ 次定时运行里有 \d+ 次的记录没读到/.test(problem)).length,
       missingHistory: nights.length - known.length,
       coverageFailures,
+      piTui: piTuiSummary(metricDocuments, record.run.sha),
       control: coverageFailures ? controlSummary(metricDocuments, record.run.sha, coverageFailures) : undefined,
     }),
     ...(execution && { execution }),
@@ -349,6 +369,7 @@ function labelText(labels) {
 export function scorecardMarkdown(card) {
   const headlineNames = new Set(['nightly.jobs.ran', 'nightly.jobs.failed', 'nightly.green', 'nightly.green_nights', 'nightly.green_rate', 'nightly.red_streak', 'e2e.cases.ran', 'e2e.cases.failed', 'e2e.cases.pass_rate', 'e2e.repeat.cases.ran', 'e2e.repeat.cases.failed', 'e2e.cases.unstable', 'e2e.cases.unstable_rate', 'nightly.failures', 'unit.files.ran', 'unit.tests.ran', 'unit.tests.failed', 'unit.coverage.tests_ran', 'unit.coverage.tests_failed']);
   const versions = card.metrics.filter(item => item.name === 'artifacts.checks.ran' && item.labels.artifact === 'desktop');
+  for (const suffix of ['complete', 'command_failed', 'ran', 'failed']) headlineNames.add(PI_TUI_COVERAGE + suffix);
   const own = card.metrics.filter(entry => headlineNames.has(entry.name));
   const others = card.metrics.filter(entry => !entry.name.startsWith('interaction.') && !headlineNames.has(entry.name) && !COVERAGE_METRICS.has(entry.name));
   const counts = new Map();

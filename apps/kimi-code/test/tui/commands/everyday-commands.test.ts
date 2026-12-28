@@ -120,6 +120,32 @@ describe('commands that change how the terminal looks and edits', () => {
     expect(await savedLook(terminal)).toMatchObject({ ...other, ...saved });
   });
 
+  it.each([
+    ['Tool call density', { thinking: 'ungrouped' }],
+    ['Thinking folding', { tool_call_density: 'balanced' }],
+  ] as const)('keeps the other transcript setting saved while the %s menu is open', async (setting, otherChange) => {
+    const initial = { tool_call_density: 'compact', thinking: 'grouped' };
+    const files = (transcript: typeof initial) => ({ 'tui.toml': stringify({ tui_mode: 'fullscreen', transcript }) });
+    const terminal = await openCommandTerminal({}, files(initial));
+
+    terminal.enter('/settings');
+    await terminal.opens('Settings');
+    const seen = new Set<string>();
+    while (!terminal.dialog().includes(`❯ ${setting}`)) {
+      const menu = terminal.dialog();
+      if (seen.has(menu)) throw new Error(`Cannot find ${setting} in Settings`);
+      seen.add(menu);
+      await terminal.answer('Settings', KEY.down);
+    }
+    await terminal.answer('Settings', KEY.enter);
+    await terminal.opens(setting);
+
+    await writeFiles(terminal.home.dataDir, files({ ...initial, ...otherChange }));
+    await terminal.answer(setting, KEY.down, KEY.enter);
+    await terminal.shows('Transcript display settings updated.');
+    expect(await savedLook(terminal)).toMatchObject({ transcript: { tool_call_density: 'balanced', thinking: 'ungrouped' } });
+  });
+
   it('keeps the colors when the theme cannot be saved', async () => {
     const terminal = await openCommandTerminal({}, { 'tui.toml/taken': '' });
     const before = currentTheme.palette;

@@ -425,7 +425,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'sendPasted' | 'dropFile' | 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'mentionBy' | 'editQueued' | 'discardDraft' | 'attach' | 'pasteImage' | 'steerImage' | 'queueImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply' | 'undo'): (text: string) => void {
+function promptCheck(verb: 'sendPasted' | 'dropFile' | 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'mentionBy' | 'editQueued' | 'discardDraft' | 'attach' | 'pasteImage' | 'steerImage' | 'queueImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'btwDuringTurn' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply' | 'undo'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -474,7 +474,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerSeveral' | 'answerEach' | 'answerOther' | 'compact' | 'forkAfter' | 'logOutOfProvider' | 'switchModel' | 'switchModelForSession' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
+function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerSeveral' | 'answerEach' | 'answerOther' | 'compact' | 'compactDuringTurn' | 'forkAfter' | 'logOutOfProvider' | 'switchModel' | 'switchModelDuringTurn' | 'switchModelForSession' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'btwDuringTurn' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -819,6 +819,9 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   compact: (instruction) => {
     if (instruction !== undefined) lineCheck('compact')(instruction);
   },
+  compactDuringTurn: (instruction) => {
+    if (instruction !== undefined) lineCheck('compactDuringTurn')(instruction);
+  },
   forkAfter: lineCheck('forkAfter'),
   logOutOfProvider: lineCheck('logOutOfProvider'),
   switchModelForSession: lineCheck('switchModelForSession'),
@@ -871,6 +874,7 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   },
   useSkill: assertSkillUse,
   switchModel: lineCheck('switchModel'),
+  switchModelDuringTurn: lineCheck('switchModelDuringTurn'),
   setSubagentModel: lineCheck('setSubagentModel'),
   setThinkingEffort: assertEffort,
   installPlugin: lineCheck('installPlugin'),
@@ -880,6 +884,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   btw: (question, reply) => {
     promptCheck('btw')(question);
     lineCheck('btw')(reply);
+  },
+  btwDuringTurn: (question, reply) => {
+    promptCheck('btwDuringTurn')(question);
+    lineCheck('btwDuringTurn')(reply);
   },
   startGoal: assertObjective,
 };
@@ -948,6 +956,7 @@ class ScenarioSession {
   private home: TestHome | undefined;
   private diskWatch: DiskWatch | undefined;
   private model: FakeModel | undefined;
+  bodyError?: unknown;
   private kimi: KimiServices | undefined;
   private site: BrowserSite | undefined;
   private kimiOnly = false;
@@ -1314,17 +1323,18 @@ class ScenarioSession {
   }
 
   async finish(testInfo: TestInfo): Promise<void> {
+    const teardownStartedAt = performance.now();
     this.directSend?.close();
     const windows = this.windowsDesktop;
-    if (!windows) return this.finishSession(testInfo);
+    if (!windows) return this.finishSession(testInfo, teardownStartedAt);
     await windows.finish(
-      () => this.finishSession(testInfo),
+      () => this.finishSession(testInfo, teardownStartedAt),
       this.desktopShutdown,
       report => this.diagnostics.attach(testInfo, WINDOWS_CLEANUP, { body: JSON.stringify(report), contentType: 'application/json' }),
     );
   }
 
-  private async finishSession(testInfo: TestInfo): Promise<void> {
+  private async finishSession(testInfo: TestInfo, teardownStartedAt: number): Promise<void> {
     const { home, model } = this;
     if (home === undefined) return;
     let clean = false;
@@ -1373,7 +1383,7 @@ class ScenarioSession {
           clean = false;
           this.diagnostics.error(error);
         }
-        await this.attachRecordData(testInfo);
+        await this.attachRecordData(testInfo, teardownStartedAt);
       }
       if (left.length > 0) testInfo.annotations.push({ type: 'leftover processes', description: left.join('\n\n') });
       let cleanup: 'services' | 'home' | undefined = 'services';
@@ -2017,7 +2027,7 @@ class ScenarioSession {
     return delayed ? { ...evidence, delayed: true } : evidence;
   }
 
-  private async attachRecordData(testInfo: TestInfo): Promise<void> {
+  private async attachRecordData(testInfo: TestInfo, teardownStartedAt: number): Promise<void> {
     let disk: DiskChange[] | null;
     try {
       disk = await this.diskChanges();
@@ -2036,7 +2046,9 @@ class ScenarioSession {
       testInfo.annotations.push({ type: IDLE_SHELLS_LEFT, description });
       console.warn(`[Desktop] ${testInfo.title} — ${IDLE_SHELLS_LEFT}: ${description}`);
     }
+    const timeout = this.model?.holdTimeout(this.bodyError);
     const data: RecordData = {
+      holdTimeout: timeout && { ...timeout, teardownStartedAt, observedAt: performance.now() },
       firstSend: this.firstSendEvidence(),
       timeOrigin: Date.now() - performance.now(),
       launches: this.launches,
@@ -2418,10 +2430,15 @@ function register(title: string, options: ScenarioOptions, body: RunningBody, fr
     const selfTestVerb = target?.verb;
     const needsExternalServer = surface === 'desktop' && (selfTestVerb === 'stopServer' || selfTestVerb === 'startServer' || selfTestVerb === 'sendWithoutServer');
     const context = await session.start(needsExternalServer ? { ...options, serverToken: 'typed' } : options, frames, kind, testInfo);
-    if (options.browserSite === true) {
-      await session.runBrowser(context, body, testInfo.timeout);
-    } else {
-      await body(context);
+    try {
+      if (options.browserSite === true) {
+        await session.runBrowser(context, body, testInfo.timeout);
+      } else {
+        await body(context);
+      }
+    } catch (error) {
+      session.bodyError = error;
+      throw error;
     }
   });
 }

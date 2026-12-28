@@ -15,6 +15,7 @@
 | `editor-resume-keeps-the-configured-subagent-model` | ACP 编辑器接回会话后再派一个子任务，仍使用配置的子模型和思考强度，主会话模型不变 | 延伸 #3192 和 #3903 的子模型配置 | 契约。ACP 走 session/resume，不依赖设置面板。配置段的高强度应覆盖模型默认的低强度，结果交回主会话 |
 | `subagents-use-the-model-picked-for-them` | 用户在设置里把子 agent 的模型换成第二个模型后，主 agent 起的子 agent 的请求发给第二个模型，主 agent 的请求还用原来的模型；重启后再起子 agent，还是第二个模型 | #6091 | 契约：子 agent 请求里的模型名、主 agent 不受影响、重启后选择还在。现状：TUI 用 `/secondary-model`，Desktop 和 Web 在设置的 `Agent & Sessions` 页，选完模型还要选思考强度才提交。ACP 排除：编辑器只能选会话本身的模型。造景：第二个模型的名字和显示名、子 agent 的提示和回复 |
 | `switched-model-and-thinking-reach-the-request` | 切到第二个模型、把思考强度设为 low 后，下一次请求的模型名和 `thinking` 字段跟着变；切换前的请求是关闭思考 | #5623，迁自旧 Desktop journey | 契约：请求里的模型名和思考设置。造景：第二个模型的名字、窗口大小、支持的强度列表 |
+| `model-switched-during-a-turn-answers-the-next-message` | 模型正在跑工具、回合还没完，用户换了模型：这个回合剩下的请求仍发给原来的模型，下一条消息发给新模型；重启后还是新模型 | #4621，补「回答进行中」这一段 | 契约：换模型从下一回合生效。引擎内的切换由 `turns.test.ts` 守，这里守四个面把用户的选择在回合进行中交到引擎的那一段 |
 | `model-switched-for-one-session-is-not-the-default` | TUI 用 `Alt+S` 只在本会话切换模型：重启后回到这个会话仍用它，另开的终端用默认模型 | #1020 | 契约：不写成默认。同一个终端里 `/new` 会沿用当前模型，这是现状，场景不检查 |
 
 ## 不在这里

@@ -171,7 +171,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
     </button>
     <div v-if="bodyMounted" class="tf-body" :class="{ open: bodyOpen }" :style="bodyStyle" :inert="!effectiveOpen">
       <div class="tf-body-inner">
-        <BlockList :items="visibleItems" :item-key="renderBlockKey" :enabled="!!historyState" scope="turn-fold"><template #default="{ item: blk }">
+        <BlockList :items="visibleItems" :item-key="renderBlockKey" :enabled="!!historyState" scope="turn-fold"><template #default="{ item: blk, index: bi }">
           <ThinkingBlock
             v-if="blk.kind === 'thinking'"
             :text="blk.thinking"
@@ -184,6 +184,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
             <Markdown
               :text="blk.text"
               :streaming="isBlockStreaming(blk)"
+              :state-key="renderBlockKey(blk, bi)"
               :open-file="panelApi?.openFile"
               :resolve-file-path="props.resolveFilePath"
               :resolve-image="props.resolveImage"

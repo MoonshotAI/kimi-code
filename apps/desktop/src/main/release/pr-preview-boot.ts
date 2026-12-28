@@ -1,11 +1,11 @@
 import { createRequire, Module } from 'node:module';
 import { delimiter, join } from 'node:path';
-import { app, BaseWindow, ipcMain, Menu, MenuItem, type WebContents } from 'electron';
+import { app, BaseWindow, dialog, ipcMain, Menu, MenuItem, type MessageBoxOptions, type WebContents } from 'electron';
 import { acquireSingleInstanceLock } from '../app/single-instance';
 import { scheduleDesktopRelaunch } from '../app/relaunch';
 import { log } from '../diagnostics/log';
 import { IPC } from '../ipc/ipc-channels';
-import { isCanaryChannelEnabled } from './release-channel';
+import { isPrPreviewChannelEnabled } from './release-channel';
 import {
   EXTRA_PR_PREVIEW_WINDOW_ENV,
   extraPrPreviewWindowTitle,
@@ -75,12 +75,7 @@ function injectHostNodeModulesPath(hostAppPath: string): void {
   }
 }
 
-function exitPrPreviewFromHostMenu(userDataDir: string): void {
-  const requestExit = getPrPreviewRuntimeContext()?.requestExit;
-  if (requestExit !== undefined) {
-    void requestExit();
-    return;
-  }
+function resetPrPreviewAndRelaunch(userDataDir: string): void {
   const current = readPersistedPrPreviewState(userDataDir);
   writePersistedPrPreviewState(userDataDir, {
     ...current,
@@ -89,6 +84,41 @@ function exitPrPreviewFromHostMenu(userDataDir: string): void {
     lastBootError: undefined,
   });
   scheduleDesktopRelaunch();
+}
+
+async function confirmFallbackPrPreviewExit(userDataDir: string): Promise<void> {
+  const isZh = app.getLocale().toLowerCase().startsWith('zh');
+  const options: MessageBoxOptions = {
+    type: 'warning',
+    message: isZh ? '退出 PR 预览并重启？' : 'Exit PR preview and restart?',
+    detail: isZh
+      ? '将退出当前 PR 预览并重启，未完成的任务可能会被中断。'
+      : 'This will exit the current PR preview and restart the app. Unfinished tasks may be interrupted.',
+    buttons: isZh ? ['取消', '退出并重启'] : ['Cancel', 'Exit & Restart'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  };
+  const win = BaseWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+  const { response } = win === undefined
+    ? await dialog.showMessageBox(options)
+    : await dialog.showMessageBox(win, options);
+  if (response === 1) resetPrPreviewAndRelaunch(userDataDir);
+}
+
+function exitPrPreviewFromHostMenu(userDataDir: string): void {
+  const requestExit = getPrPreviewRuntimeContext()?.requestExit;
+  if (requestExit === undefined) {
+    void confirmFallbackPrPreviewExit(userDataDir).catch(() => {});
+    return;
+  }
+  void requestExit()
+    .then((result) => {
+      if (typeof result === 'object' && result !== null && (result as { status?: unknown }).status === 'unavailable') {
+        return confirmFallbackPrPreviewExit(userDataDir);
+      }
+    })
+    .catch(() => {});
 }
 
 function escapeMenuLabel(active: PrPreviewActiveInfo): string {
@@ -330,7 +360,7 @@ export function bootActivePrPreview(deps: BootPrPreviewDeps = {}): boolean {
 
   const hostVersion = deps.hostVersion ?? app.getVersion();
   const isPackaged = deps.isPackaged ?? app.isPackaged;
-  if (!isCanaryChannelEnabled(hostVersion, isPackaged)) {
+  if (!isPrPreviewChannelEnabled(hostVersion, isPackaged)) {
     return false;
   }
 

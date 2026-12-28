@@ -84,42 +84,20 @@ jobs:
         run: |
           pnpm --filter @moonshot-ai/kimi-code run build
           if [[ "$PROFILE" == desktop ]]; then pnpm --filter kimi-code-app run build; fi
-      - name: Check out the known-good workload reference
-        uses: actions/checkout@v6
+      - name: Prepare the timing reference
+        id: timing
+        uses: ./.github/actions/interaction-reference
         with:
-          ref: ${{ env.REFERENCE_COMMIT }}
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /*
-            !/packages/testkit/corpus/
-          path: .tmp/ref
-          persist-credentials: false
-      - name: Reuse only the reference build
-        id: reference
-        uses: actions/cache@v5
+          commit: ${{ matrix.reference }}
+          directory: .tmp/ref
+          desktop: ${{ matrix.desktop }}
+      - name: Prepare the request cost reference
+        id: cost
+        if: matrix.costReference
+        uses: ./.github/actions/interaction-reference
         with:
-          key: interaction-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.desktop }}-${{ env.REFERENCE_COMMIT }}-${{ hashFiles('.nvmrc') }}
-          path: |
-            .tmp/ref/apps/kimi-code/dist
-            .tmp/ref/apps/kimi-code/web-dist
-            .tmp/ref/apps/kimi-code/native
-            .tmp/ref/apps/desktop/out
-            .tmp/ref/apps/desktop/desktop-dist
-      - name: Install dependencies and build missing reference assets
-        working-directory: .tmp/ref
-        env:
-          REUSED: ${{ steps.reference.outputs.cache-hit }}
-          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$REFERENCE_COMMIT"
-          pnpm install --frozen-lockfile
-          if [[ "$REUSED" != true ]]; then
-            pnpm --filter @moonshot-ai/kimi-code run build
-            if [[ "$PROFILE" == desktop ]]; then pnpm --filter kimi-code-app run build; fi
-          fi
-          test -s apps/kimi-code/dist/main.mjs
-          test -s apps/kimi-code/web-dist/index.html
-          node -p "'PERF_REFERENCE_ENTRY='+require('node:path').resolve('apps/kimi-code/dist/main.mjs')" >> "$GITHUB_ENV"
+          commit: ${{ matrix.costReference }}
+          directory: .tmp/cost
       - if: matrix.browser
         run: |
           node -p "'PLAYWRIGHT_BROWSERS_PATH='+require('node:path').join(process.env.RUNNER_TEMP,'browsers')" >> "$GITHUB_ENV"
@@ -134,6 +112,8 @@ jobs:
         env:
           FILES: ${{ matrix.files }}
           PERF_MODE: compare
+          PERF_REFERENCE_ENTRY: ${{ steps.timing.outputs.entry }}
+          PERF_COST_REFERENCE_ENTRY: ${{ steps.cost.outputs.entry }}
           PERF_PROFILE: ${{ matrix.name }}
           PERF_SAMPLES_DIR: ${{ runner.temp }}/interaction
           PERF_METRICS_DIR: ${{ runner.temp }}/nightly-metrics

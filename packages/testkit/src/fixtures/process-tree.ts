@@ -37,16 +37,18 @@ export interface LeftoverOptions {
   readonly onListing?: (table: readonly ProcessEntry[], survivors: readonly ProcessEntry[]) => void;
   readonly describe?: (entry: ProcessEntry) => string;
   readonly settle?: (left: readonly ProcessEntry[]) => Promise<boolean>;
+  readonly exclude?: (table: readonly ProcessEntry[]) => readonly ProcessEntry[];
 }
 
 export async function listProcesses(timeoutMs: number = TIMEOUTS.server): Promise<readonly ProcessEntry[]> {
   return process.platform === 'win32' ? listWindowsProcesses(timeoutMs) : listPosixProcesses();
 }
 
-export function processTree(root: number, table: readonly ProcessEntry[]): readonly ProcessEntry[] {
-  return treesOf(
+export function processTree(root: number, table: readonly ProcessEntry[], platform: NodeJS.Platform = process.platform): readonly ProcessEntry[] {
+  return processSubtrees(
     table.filter((entry) => entry.pid === root),
     table,
+    platform,
   );
 }
 
@@ -70,7 +72,7 @@ export async function childProcessTree(child: number | undefined, onListing?: Le
 
 export async function processesLeftBehind(tree: readonly ProcessEntry[], options: LeftoverOptions = {}): Promise<readonly ProcessEntry[]> {
   if (tree.length === 0) return [];
-  const follow = trackProcesses(tree);
+  const follow = trackProcesses(tree, options.exclude);
   let survivors = tree;
   try {
     await until(
@@ -89,15 +91,19 @@ export async function processesLeftBehind(tree: readonly ProcessEntry[], options
   return survivors;
 }
 
-export function trackProcesses(tree: readonly ProcessEntry[]): (table: readonly ProcessEntry[]) => readonly ProcessEntry[] {
+export function trackProcesses(
+  tree: readonly ProcessEntry[],
+  exclude?: (table: readonly ProcessEntry[]) => readonly ProcessEntry[],
+): (table: readonly ProcessEntry[]) => readonly ProcessEntry[] {
   let known = tree;
   return (table) => {
     const self = table.find((entry) => entry.pid === process.pid);
-    const others = table.filter((entry) => entry !== self);
+    const visible = exclude === undefined ? table : exclude(table);
+    const others = visible.filter((entry) => entry !== self);
     const identities = new Set(known.map(identity));
     const alive = others.filter((entry) => identities.has(identity(entry)));
     const groups = new Set(alive.flatMap((entry) => (entry.group === undefined || self?.group === undefined || entry.group === self.group ? [] : [entry.group])));
-    known = treesOf([...alive, ...others.filter((entry) => entry.group !== undefined && groups.has(entry.group))], others);
+    known = processSubtrees([...alive, ...others.filter((entry) => entry.group !== undefined && groups.has(entry.group))], others);
     return known;
   };
 }
@@ -127,7 +133,11 @@ export function describeProcess(entry: ProcessEntry): string {
   return `pid ${entry.pid} (parent ${entry.parent}${group}): ${command}`;
 }
 
-function treesOf(roots: readonly ProcessEntry[], table: readonly ProcessEntry[]): readonly ProcessEntry[] {
+export function processSubtrees(
+  roots: readonly ProcessEntry[],
+  table: readonly ProcessEntry[],
+  platform: NodeJS.Platform = process.platform,
+): readonly ProcessEntry[] {
   const children = new Map<number, ProcessEntry[]>();
   for (const entry of table) {
     if (entry.pid === entry.parent) continue;
@@ -141,7 +151,7 @@ function treesOf(roots: readonly ProcessEntry[], table: readonly ProcessEntry[])
     const parent = queue[index]!;
     for (const child of children.get(parent.pid) ?? []) {
       const key = identity(child);
-      if (found.has(key) || !startedNoEarlier(child, parent)) continue;
+      if (found.has(key) || !startedNoEarlier(child, parent, platform)) continue;
       found.set(key, child);
       queue.push(child);
     }
@@ -153,8 +163,8 @@ function identity(entry: ProcessEntry): string {
   return `${entry.pid}@${entry.started}`;
 }
 
-function startedNoEarlier(child: ProcessEntry, parent: ProcessEntry): boolean {
-  if (process.platform !== 'win32') return true;
+export function startedNoEarlier(child: ProcessEntry, parent: ProcessEntry, platform: NodeJS.Platform = process.platform): boolean {
+  if (platform !== 'win32') return true;
   return BigInt(child.started) >= BigInt(parent.started);
 }
 

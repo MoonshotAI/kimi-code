@@ -42,7 +42,6 @@ import {
   createUserMessage,
   type ContentPart,
   type Message,
-  type SystemMessage,
   type ToolDescription as Tool,
   type UserMessage,
 } from '@moonshot-ai/core/llm/message';
@@ -108,7 +107,6 @@ import {
   type LoopCancelOptions,
   type LoopCancelTarget,
   type LoopDetachedTask,
-  type LoopStepTool,
   type LoopNotify,
   type LoopNotifyMessage,
   type LoopNotifyHandle,
@@ -123,7 +121,7 @@ import {
   type TurnResult,
 } from './loop';
 import { TurnCancel, turnKey } from './turnOps';
-import { EMPTY_LOOP_PROMPT, historyEntryFromContext } from './history';
+import { EMPTY_LOOP_PROMPT } from './history';
 import {
   createLoop,
   createMaxStepsHook,
@@ -144,7 +142,7 @@ import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { CoreLoopEvent } from './coreLoopEvent';
 import { LoopJournal } from './journal';
 import { AgentPromptProjection } from './promptProjection';
-import { AgentTurnProjection, loopLastRequestIdKey } from './turnProjection';
+import { AgentTurnProjection } from './turnProjection';
 import { AgentNotificationProjection } from './notificationProjection';
 import { AgentLoopProfileAdapter } from './profileAdapter';
 import { IAcpTurnRunnerService } from '#/agent/acp/acpTurnRunnerService';
@@ -160,7 +158,6 @@ const REQUEST_CONFIG_SECTIONS: ReadonlySet<string> = new Set([
   'modelOverrides',
 ]);
 
-export { loopLastRequestIdKey } from './turnProjection';
 export const loopDisposingKey = defineState<boolean>('loop.disposing', () => false);
 
 export class AgentLoopService extends Disposable implements IAgentLoopService {
@@ -269,7 +266,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       scopeContext,
       telemetry,
       plugins,
-      states,
       logger,
       prompts: this.prompts,
       recordStreamPart: (turnId, step, block) => this.journal.recordStreamPart(turnId, step, block),
@@ -329,7 +325,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         steerSignal: this.turns.steerSignal,
         requestId: this.turns.requestTrace?.requestId,
         trace: this.turns.requestTrace,
-        remind: (message: SystemMessage | UserMessage) => this.remind(historyEntryFromContext(message)),
+        remind: (message) => this.remind(message),
       }),
       hook: this.loopHooks.hook,
       input: snapshot.input,
@@ -358,22 +354,20 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
-      const enriched = this.turns.enrich(event, this.toolExecutor, this.acpTurnRunner);
-      if (enriched.type !== 'turn.ended' || !this.turns.commitsTurnEnded(enriched)) {
-        this.publishCoreEvent(enriched);
+      if (event.type !== 'turn.ended' || !this.turns.commitsTurnEnded(event)) {
+        this.publishCoreEvent(event);
       }
       this.notifications.project(event);
-      this.turns.project(enriched, loop);
-      this.projectTaskEvent(enriched);
-      this.journal.append(enriched);
-      this.prompts.project(enriched);
+      this.turns.project(event, loop);
+      this.projectTaskEvent(event);
+      this.journal.append(event);
+      this.prompts.project(event);
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);
         this.acpTurnRunner?.release(event.taskId);
       }
     });
     this.states.contributeState(turnKey);
-    this.states.contributeState(loopLastRequestIdKey);
     this.states.contributeState(loopDisposingKey);
     this._register(this.dispatcher.afterRestore('loop.profile', async () => {
       this.profileAdapter.restore(this.journal.snapshot());
@@ -1242,18 +1236,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     ) {
       throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
     }
-    const ack = this.loop.cancel(promptId, { includeStarting: true });
+    if (this.loop.cancelStarting(promptId, cancellation)?.canceled === true) return true;
+    const ack = this.loop.cancel(promptId);
     if (ack?.canceled === true) return true;
     throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
   }
 
   private promptAwaitingItsTurn(): string | undefined {
     const state = this.loop.state;
-    const turnId = state.turn?.id;
-    if (turnId !== undefined) {
-      if (this.prompts.isAnnounced(turnId)) return undefined;
-      return this.prompts.pending(turnId)?.entry.attributes?.promptId;
-    }
+    if (state.turn !== undefined) return undefined;
     for (const barrier of this.suspensionBarriers) {
       if (barrier.hasPendingWork()) return undefined;
     }
@@ -1308,16 +1299,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     });
   }
 
-  stepTools(): readonly LoopStepTool[] {
-    return this.turns.stepTools();
-  }
-
   private cancelActiveTurn(turnId: number | undefined, cancellation: unknown, options?: LoopCancelOptions): boolean {
     const loop = this.loop;
     const activeTurnId = loop.state.turn?.id;
     if (activeTurnId === undefined || (turnId !== undefined && activeTurnId !== turnId)) return false;
+    const announced = this.prompts.isAnnounced(activeTurnId);
     const ending = this.snapshot().turn?.ending === true;
-    if (!ending) {
+    if (announced && !ending) {
       void this.dispatcher.dispatch(new TurnCancel({
         agentId: this.scopeContext.agentId,
         turnId: activeTurnId,
@@ -1326,8 +1314,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }));
     }
     this.turns.abort(activeTurnId, cancellation);
-    const unappended = isUserCancellation(cancellation) ? this.prompts.unappendedUserPrompt(activeTurnId) : undefined;
-    if (unappended !== undefined && loop.cancel(unappended, { includeStarting: true })?.canceled === true) return true;
     let hasUserContinuation =
       loop.state.inbox.normal.some((entry) => entry.attributes?.origin?.kind === 'user') ||
       loop.state.inbox.notify.some((entry) => entry.attributes?.origin?.kind === 'user');
@@ -1340,7 +1326,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }
     }
     loop.abort(cancellation, {
-      continue: options?.continue ?? (!isUserCancellation(cancellation) || hasUserContinuation),
+      continue: options?.continue ?? (announced && (!isUserCancellation(cancellation) || hasUserContinuation)),
     });
     return true;
   }

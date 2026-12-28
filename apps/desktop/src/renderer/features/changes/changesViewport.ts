@@ -73,6 +73,7 @@ export function diffRowCodeSelector(layout: DiffLayout, selectSide: string | und
 
 export interface MountedRowSelectionMap {
   readonly matched: ReadonlyMap<number, string>;
+  readonly mountedIndices: ReadonlySet<number>;
   readonly firstRowIdx: number;
   readonly lastRowIdx: number;
   readonly mountedRowCount: number;
@@ -84,13 +85,16 @@ export function extractMountedRowSelections(
   codeSelector: string,
 ): MountedRowSelectionMap {
   const matched = new Map<number, string>();
+  const mountedIndices = new Set<number>();
   let firstRowIdx = Number.POSITIVE_INFINITY;
   let lastRowIdx = -1;
   let mountedRowCount = 0;
   const doc = root.ownerDocument;
   for (const row of root.querySelectorAll<HTMLElement>('[data-row-index]')) {
     const idx = Number(row.dataset.rowIndex);
-    if (!Number.isFinite(idx) || !range.intersectsNode(row)) continue;
+    if (!Number.isFinite(idx)) continue;
+    mountedIndices.add(idx);
+    if (!range.intersectsNode(row)) continue;
     mountedRowCount++;
     if (idx < firstRowIdx) firstRowIdx = idx;
     if (idx > lastRowIdx) lastRowIdx = idx;
@@ -101,11 +105,12 @@ export function extractMountedRowSelections(
       sub.selectNodeContents(codeEl);
       if (range.compareBoundaryPoints(Range.START_TO_START, sub) > 0) sub.setStart(range.startContainer, range.startOffset);
       if (range.compareBoundaryPoints(Range.END_TO_END, sub) < 0) sub.setEnd(range.endContainer, range.endOffset);
-      cellTexts.push(sub.toString());
+      const text = sub.toString();
+      if (text !== '' || codeEl.textContent === '') cellTexts.push(text);
     }
     if (cellTexts.length > 0) matched.set(idx, cellTexts.join('\t'));
   }
-  return { matched, firstRowIdx, lastRowIdx, mountedRowCount };
+  return { matched, mountedIndices, firstRowIdx, lastRowIdx, mountedRowCount };
 }
 
 export function appendDiffRowTexts(
@@ -117,6 +122,7 @@ export function appendDiffRowTexts(
   selectSide: string | undefined,
   unifiedRows: readonly UnifiedDiffRow[],
   splitRows: readonly SplitDiffRow[],
+  mountedIndices?: ReadonlySet<number>,
 ): void {
   for (let idx = fromIdx; idx <= toIdx; idx++) {
     const hit = matched.get(idx);
@@ -124,6 +130,7 @@ export function appendDiffRowTexts(
       parts.push(hit);
       continue;
     }
+    if (mountedIndices?.has(idx)) continue;
     if (layout === 'unified') {
       const row = unifiedRows[idx];
       if (row) parts.push(row.text);
@@ -187,20 +194,33 @@ export function appendHunksRangeSelection(
     const clipStart = partialStart && hi === firstHunk;
     const clipEnd = partialEnd && hi === lastHunk;
     if (hunkEl && (clipStart || clipEnd)) {
-      const extracted = extractMountedRowSelections(hunkEl, range, codeSelector);
-      if (extracted.mountedRowCount === 0) {
-        if (clipEnd) continue;
-        if (clipStart) {
-          const rowsEl = hunkEl.querySelector('.cdl-rows');
-          if (!rowsEl || !range.intersectsNode(rowsEl)) continue;
-        }
+      const rowsEl = hunkEl.querySelector<HTMLElement>('.cdl-rows');
+      if (!rowsEl) continue;
+      const rowsRange = hunkEl.ownerDocument.createRange();
+      rowsRange.selectNodeContents(rowsEl);
+      if (
+        range.compareBoundaryPoints(Range.START_TO_END, rowsRange) <= 0 ||
+        range.compareBoundaryPoints(Range.END_TO_START, rowsRange) >= 0
+      ) {
+        continue;
       }
-      const fromRow = clipStart && extracted.firstRowIdx < rowCount ? extracted.firstRowIdx : 0;
-      const toRow = clipEnd
-        ? Math.min(rowCount - 1, extracted.lastRowIdx)
-        : rowCount - 1;
+      const extracted = extractMountedRowSelections(hunkEl, range, codeSelector);
+      const startsAtOrBeforeRows = clipStart && range.compareBoundaryPoints(Range.START_TO_START, rowsRange) <= 0;
+      const endsAtOrAfterRows = clipEnd && range.compareBoundaryPoints(Range.END_TO_END, rowsRange) >= 0;
+      if (extracted.mountedRowCount === 0 && !startsAtOrBeforeRows && !endsAtOrAfterRows) {
+        if (clipEnd) continue;
+        if (clipStart && !range.intersectsNode(rowsEl)) continue;
+      }
+      const fromRow =
+        clipStart && !startsAtOrBeforeRows && extracted.firstRowIdx < rowCount
+          ? extracted.firstRowIdx
+          : 0;
+      const toRow =
+        clipEnd && !endsAtOrAfterRows
+          ? Math.min(rowCount - 1, extracted.lastRowIdx)
+          : rowCount - 1;
       if (fromRow > toRow) continue;
-      appendDiffRowTexts(parts, extracted.matched, fromRow, toRow, layout, selectSide, unified, split);
+      appendDiffRowTexts(parts, extracted.matched, fromRow, toRow, layout, selectSide, unified, split, extracted.mountedIndices);
     } else {
       appendDiffRowTexts(parts, emptyMatched, 0, rowCount - 1, layout, selectSide, unified, split);
     }

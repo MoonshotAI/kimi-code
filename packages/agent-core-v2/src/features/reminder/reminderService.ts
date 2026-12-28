@@ -8,14 +8,13 @@ import {
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { historyEntryFromContext } from '#/agent/loop/history';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
-import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventBus } from '#/app/event/eventBus';
-import type { Message } from '@moonshot-ai/core/llm/message';
+import { createSystemMessage, createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { wrapSystemReminder } from './systemReminder';
@@ -86,8 +85,8 @@ function actorContext(runtime: AgentActorContext<null>): ReminderActorContext {
   return runtime.getLogicState<ReminderActorContext>();
 }
 
-function appendContext(runtime: AgentActorContext<null>, message: ContextMessage): void {
-  runtime.get(IAgentLoopService).remind(historyEntryFromContext(message));
+function appendContext(runtime: AgentActorContext<null>, message: Message): void {
+  runtime.get(IAgentLoopService).remind(message);
 }
 
 function appendReminder(
@@ -95,16 +94,14 @@ function appendReminder(
   content: string,
   notification: ReminderNotification,
 ): void {
-  appendContext(runtime, {
-    role: 'user',
-    content: [{ type: 'text', text: wrapSystemReminder(content) }],
+  appendContext(runtime, createUserMessage(wrapSystemReminder(content), {
     origin: {
       kind: 'injection',
       variant: notification.variant,
       disclosure: notification.disclosure,
       ownerPromptId: notification.ownerPromptId,
-    },
-  });
+    } as PromptOrigin,
+  }));
 }
 
 function providerContext(
@@ -170,11 +167,7 @@ function appendResult(
   const resolved = result.content;
   if (typeof resolved === 'string') {
     if (resolved.trim().length === 0) return;
-    appendContext(runtime,{
-      role: 'user',
-      content: [{ type: 'text', text: wrapSystemReminder(resolved) }],
-      origin,
-    });
+    appendContext(runtime, createUserMessage(wrapSystemReminder(resolved), { origin }));
     return;
   }
   if (isRawInjectionMessage(resolved)) {
@@ -183,27 +176,18 @@ function appendResult(
       return;
     }
     if (message.role === 'system') {
-      appendContext(runtime,{
-        role: 'system',
-        content: [...message.content],
-        tools: message.tools === undefined ? undefined : [...message.tools],
-        origin,
-      });
+      appendContext(runtime, createSystemMessage(
+        [...message.content],
+        { origin },
+        message.tools === undefined ? undefined : [...message.tools],
+      ));
     } else {
-      appendContext(runtime,{
-        role: 'user',
-        content: [...message.content],
-        origin,
-      });
+      appendContext(runtime, createUserMessage([...message.content], { origin }));
     }
     return;
   }
   if (resolved.length === 0) return;
-  appendContext(runtime,{
-    role: 'user',
-    content: [...resolved],
-    origin,
-  });
+  appendContext(runtime, createUserMessage([...resolved], { origin }));
 }
 
 async function inject(
@@ -250,16 +234,13 @@ function appendStateResult(
     return;
   }
   if (resolved.trim().length === 0) return;
-  const message: ContextMessage = {
-    role: 'user',
-    content: [{ type: 'text', text: wrapSystemReminder(resolved) }],
+  append(createUserMessage(wrapSystemReminder(resolved), {
     origin: {
       kind: 'injection',
       variant,
       disclosure,
-    },
-  };
-  append(historyEntryFromContext(message));
+    } as PromptOrigin,
+  }));
 }
 
 async function injectStateEntries(

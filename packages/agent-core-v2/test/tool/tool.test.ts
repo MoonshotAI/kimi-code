@@ -25,7 +25,8 @@ import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/envi
 import { ToolAccesses, type AnyNativeExecutableTool } from '#/tool/toolContract';
 import { textToolReturn } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { historyEntryFromContext } from '#/agent/loop/history';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { agentContextOf, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentUserToolService, type UserToolRegistration } from '#/agent/userTool/userTool';
@@ -1280,14 +1281,12 @@ describe('subagent models reminder', () => {
     const recorded =
       '<system-reminder>\nAvailable subagent models (pass via model):\n- provider/fast [default]\n</system-reminder>';
     loop.remind(
-      historyEntryFromContext({
-        role: 'user',
-        content: [{ type: 'text', text: recorded }],
+      createUserMessage(recorded, {
         origin: {
           kind: 'injection',
           variant: 'subagent_models',
           disclosure: { defaultModel: 'provider/fast', models: { 'provider/fast': '' } },
-        },
+        } as PromptOrigin,
       }),
     );
 

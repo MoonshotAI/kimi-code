@@ -27,10 +27,12 @@
 | `older-session-keeps-the-summary-and-new-file-result-after-restart` | 从真实 2.9.1 会话继续，自动压缩后再读文件，重启并追问，核对旧版问答、压缩输入、摘要及新工具结果 | 延伸 #6256 的旧会话与 #6310 的压缩边界 | 用模型报告的用量跨过阈值。检查触发压缩的工具之前已有的完整结果，末尾工具在摘要输入中的占位规则由引擎测试覆盖 |
 | `compact-builds-the-next-turn-from-the-summary` | 手动压缩后重启，下一回合从摘要开始，不再带压缩前的回复 | #5423，迁自 P0 journey | 契约 |
 | `compact-with-an-instruction-tells-the-summary-what-to-keep` | `/compact` 后面附加的要求交给写摘要的模型，不混入下一回合的提示 | 补 #5423，#5079 | 契约：压缩请求带着用户的原话。原话放在哪一段提示里不固定 |
+| `compact-during-a-reply-runs-before-the-queued-message` | 回答写到一半，用户排了一条消息，又用 `/compact` 加了一句要求。这段回答照常写完，接着压缩，摘要请求带着完整的回答和那句要求；排队的消息等压缩完才发，只发一次，模型从摘要接着答；重启后还在 | #6042，补「回答进行中」这一段 | 契约：先答完，再压缩，最后发排队的消息。现状：等待时显示的那一行字。ACP 排除：回合进行中的 `/compact` 由 `compaction-notices.test.ts` 守 |
 | `compact-after-an-mcp-server-added-a-tool` | MCP 服务刚加了工具时手动压缩不失败，下一回合从摘要开始；新工具只提醒一次 | #5582；守 #4822（老会话手动压缩必然失败，摘要被丢）、#5454 | 契约：压缩成功、提醒恰好一次。和 `cache/mcp-tool-change-keeps-the-tool-list` 分工：那边查缓存前缀，这里查压缩没被取消 |
 | `side-question-carries-its-image` | 附上图片再用 `/btw` 问旁路问题，旁路请求带着问题和这张图；图不进主对话 | #6847，图片丢了没有测试发现 | 契约：旁路问题的附件和文字一起发给模型。造景：1×1 的 PNG，假模型声明 `image_in`；图片写法 `data:` 或 `ms://` 都认 |
 | `comment-on-a-reply-reaches-the-model` | 选中回答里的一段写评论，发出的消息里先是引用的原文，再是评论 | #6847，评论丢了没有测试发现 | 契约：引用和评论都到模型，没有别的内容 |
 | `side-question-stays-out-of-the-conversation` | 用 `/btw` 问的旁路问题按到目前为止的对话回答；问题和回答不进主对话，之后的主请求里没有它们，重启后也是 | #5981，迁自旧 Desktop journey `agents-side-chat-compaction`；守侧聊内容漏进主对话和之后请求的回归 | 契约：旁路问答不进主对话和之后的主请求；旁路请求带着主对话的历史和 side-channel 提醒。ACP 排除：没有旁路问题 |
+| `side-question-during-a-reply-leaves-it-running` | 回答写到一半，用户用 `/btw` 问旁路问题：不用等主回答写完就得到答案，关掉旁路后主回答接着写完；问答不进主对话，重启后也是 | #5981，补「回答进行中」这一段 | 契约：旁路问题不等、不打断进行中的回合。引擎里怎么分出旁路对话由 `btw.test.ts` 守。ACP 排除：没有旁路问题 |
 | `undo-puts-the-prompt-back` | 撤销把提示退回输入框，下一次请求不带被撤销的回合 | #5530 | 契约：被撤销的回复不进下一次请求。撤销不回滚文件是现状，产品加了回滚就改。缓存断点声明的规矩见 `tests/e2e/AGENTS.md`。ACP 排除是协议如此 |
 | `undo-an-earlier-prompt-withdraws-every-later-turn` | 用户在列表里选较早的一条撤回（TUI），或点那条消息下的撤回（Desktop、Web），那一条退回输入框，之后的回合全部离开对话，重发和重启后都不再出现；显示的上下文用量也回到那一条之前 | #615、#5079 | 契约：模型只收到所选提示之前的回合。ACP 排除是协议如此。缓存断点声明同 `undo-puts-the-prompt-back` |
 | `undo-a-blocked-prompt-and-resubmit` | 一轮正常对话后提示被 `UserPromptSubmit` hook 拦截：显示拦截原因；撤销该被拦提示，提示退回输入框，之前的真实回合不受影响，原样重发正常完成 | #5831（守 #5241 / #5518）；refact-533 过渡期暂停 | 契约：被拦提示可以撤销，撤销不误删它之前的真实回合，拦截原因不进任何请求。refact-533 过渡期被拦提示不显示用户消息，`send()`/`undo()` 无从驱动，四个面全部排除；被拦提示的交互提交恢复用户消息后解除排除。ACP 排除是协议无撤销 |

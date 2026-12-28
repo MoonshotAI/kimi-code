@@ -256,7 +256,7 @@ describe('LLM final outcomes', () => {
         role: 'assistant',
         content: [{ type: 'text', text: 'partial' }],
         toolCalls: [],
-        attributes: { source: 'salvaged' },
+        attributes: { source: 'llm' },
       },
       reason: { kind: 'abort' },
     });

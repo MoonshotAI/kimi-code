@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { appMock, baseWindowMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
+const { appMock, baseWindowMock, dialogMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
   appMock: {
     isPackaged: true,
     getVersion: vi.fn(() => '1.6.0-canary.42'),
@@ -23,6 +23,7 @@ const { appMock, baseWindowMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
     dock: { setMenu: vi.fn() },
   },
   baseWindowMock: { getAllWindows: vi.fn((): unknown[] => []) },
+  dialogMock: { showMessageBox: vi.fn() },
   ipcMainMock: { on: vi.fn() },
   menuMock: {
     setApplicationMenu: vi.fn(),
@@ -41,6 +42,7 @@ const { appMock, baseWindowMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: appMock,
   BaseWindow: baseWindowMock,
+  dialog: dialogMock,
   ipcMain: ipcMainMock,
   Menu: menuMock,
   MenuItem: class {
@@ -251,6 +253,8 @@ beforeEach(() => {
   appMock.on.mockReset();
   baseWindowMock.getAllWindows.mockReset();
   baseWindowMock.getAllWindows.mockReturnValue([]);
+  dialogMock.showMessageBox.mockReset();
+  dialogMock.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: false });
   setPrPreviewRuntimeContext(undefined);
 });
 
@@ -474,6 +478,8 @@ describe('bootActivePrPreview', () => {
     const exit = vi.fn();
     vi.doMock('electron', () => ({
       app: { ...appMock, relaunch, exit },
+      BaseWindow: baseWindowMock,
+      dialog: dialogMock,
       ipcMain: ipcMainMock,
       Menu: { ...menuMock, setApplicationMenu },
       MenuItem: class {
@@ -507,6 +513,114 @@ describe('bootActivePrPreview', () => {
       (exitItem!.options['click'] as () => void)();
 
       expect(requestExit).toHaveBeenCalledOnce();
+      expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+      expect(relaunch).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+
+      const handledExit = vi.fn(async () => ({ status: 'relaunching' }));
+      getRuntime()!.requestExit = handledExit;
+      (exitItem!.options['click'] as () => void)();
+      await vi.waitFor(() => expect(handledExit).toHaveBeenCalledOnce());
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(dialogMock.showMessageBox).not.toHaveBeenCalled();
+      expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+      expect(relaunch).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('electron');
+    }
+  });
+
+  it('confirms with a native dialog before fallback exit when a preview bundle reports exit unavailable', async () => {
+    vi.resetModules();
+    const makeMenu = (items: { options: Record<string, unknown> }[] = []) => {
+      const menu = {
+        items,
+        append(item: { options: Record<string, unknown> }) {
+          items.push(item);
+        },
+      };
+      return { menu, submenu: menu };
+    };
+    const setApplicationMenu = vi.fn();
+    const relaunch = vi.fn();
+    const exit = vi.fn();
+    vi.doMock('electron', () => ({
+      app: { ...appMock, relaunch, exit },
+      BaseWindow: baseWindowMock,
+      dialog: dialogMock,
+      ipcMain: ipcMainMock,
+      Menu: { ...menuMock, setApplicationMenu },
+      MenuItem: class {
+        constructor(public options: Record<string, unknown>) {}
+      },
+    }));
+    try {
+      const { Menu } = await import('electron');
+      const { bootActivePrPreview: boot } = await import('../../../src/main/release/pr-preview-boot');
+      const { getPrPreviewRuntimeContext: getRuntime } = await import('../../../src/main/release/pr-preview-runtime');
+      writeBundleOnDisk(tempRoot);
+      seedActiveState(tempRoot);
+      expect(
+        boot({
+          userDataDir: tempRoot,
+          argv: ['electron'],
+          env: {},
+          hostVersion: '1.9.0-preview.123.1.g12345678',
+          isPackaged: true,
+          hostCompat: BASE_COMPAT,
+          loadBundleMain: () => undefined,
+        }),
+      ).toBe(true);
+
+      const requestExit = vi.fn(async () => ({ status: 'unavailable' }));
+      getRuntime()!.requestExit = requestExit;
+      const top = makeMenu();
+      Menu.setApplicationMenu({ items: [top] } as never);
+      const exitItem = top.menu.items.find((item) => item.options['id'] === 'host-exit-pr-preview');
+      (exitItem!.options['click'] as () => void)();
+      expect(requestExit).toHaveBeenCalledOnce();
+
+      await vi.waitFor(() => expect(readPersistedPrPreviewState(tempRoot).active).toBeNull());
+      expect(dialogMock.showMessageBox).toHaveBeenCalledOnce();
+      expect(dialogMock.showMessageBox).toHaveBeenCalledWith(
+        expect.objectContaining({ cancelId: 0, buttons: ['取消', '退出并重启'] }),
+      );
+      expect(relaunch).toHaveBeenCalledOnce();
+      expect(exit).toHaveBeenCalledOnce();
+
+      seedActiveState(tempRoot);
+      relaunch.mockClear();
+      exit.mockClear();
+      dialogMock.showMessageBox.mockClear();
+      dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+      requestExit.mockClear();
+      (exitItem!.options['click'] as () => void)();
+      expect(requestExit).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(dialogMock.showMessageBox).toHaveBeenCalledOnce());
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+      expect(relaunch).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+
+      getRuntime()!.requestExit = undefined;
+      dialogMock.showMessageBox.mockClear();
+      dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+      (exitItem!.options['click'] as () => void)();
+      await vi.waitFor(() => expect(dialogMock.showMessageBox).toHaveBeenCalledOnce());
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+      expect(relaunch).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+
+      dialogMock.showMessageBox.mockClear();
+      dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+      const cancelledExit = vi.fn(async () => ({ status: 'cancelled' }));
+      getRuntime()!.requestExit = cancelledExit;
+      (exitItem!.options['click'] as () => void)();
+      await vi.waitFor(() => expect(cancelledExit).toHaveBeenCalledOnce());
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(dialogMock.showMessageBox).not.toHaveBeenCalled();
       expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
       expect(relaunch).not.toHaveBeenCalled();
       expect(exit).not.toHaveBeenCalled();
@@ -627,6 +741,55 @@ describe('bootActivePrPreview', () => {
       '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=disabled-by-flag boot_failures=0',
     );
     expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('PR preview channel availability', () => {
+  it('lets packaged Preview builds start and boot a PR preview while keeping packaged stable disabled', async () => {
+    appMock.getVersion.mockReturnValue('1.9.0-preview.123.1.g12345678');
+    expect(getPrPreviewState({ userDataDir: tempRoot }).available).toBe(true);
+
+    const tgz = buildValidBundleTarball({ commitSha: SHA_A });
+    const relaunchSpy = vi.fn();
+    const deps = {
+      userDataDir: tempRoot,
+      hostCompat: BASE_COMPAT,
+      platform: 'linux' as const,
+      arch: 'x64',
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input: RequestInfo | URL) =>
+        requestUrl(input).includes('api.github.com')
+          ? new Response(JSON.stringify({ number: 5970, head: { sha: SHA_A, ref: 'feat/pr-preview', repo: { full_name: 'MoonshotAI/kimi-code' } } }), { status: 200 })
+          : new Response(new Uint8Array(tgz), { status: 200 }),
+    };
+    expect(await startPrPreview('5970', deps)).toMatchObject({ status: 'relaunching', info: { pr: 5970 } });
+    expect(relaunchSpy).toHaveBeenCalledOnce();
+
+    const loadBundleMain = vi.fn();
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron'],
+        env: {},
+        hostVersion: '1.9.0-preview.123.1.g12345678',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+        platform: 'linux',
+        arch: 'x64',
+        installHooks: () => undefined,
+        loadBundleMain,
+      }),
+    ).toBe(true);
+    expect(loadBundleMain).toHaveBeenCalledOnce();
+    expect(getPrPreviewRuntimeContext()?.active.pr).toBe(5970);
+    setPrPreviewRuntimeContext(undefined);
+
+    appMock.getVersion.mockReturnValue('1.9.0');
+    const stableFetch = vi.fn(deps.fetchImpl);
+    expect(getPrPreviewState({ userDataDir: tempRoot }).available).toBe(false);
+    expect(await startPrPreview('5970', { ...deps, fetchImpl: stableFetch })).toEqual({ status: 'unavailable' });
+    expect(stableFetch).not.toHaveBeenCalled();
+    expect(bootActivePrPreview({ userDataDir: tempRoot, hostVersion: '1.9.0', isPackaged: true })).toBe(false);
   });
 });
 

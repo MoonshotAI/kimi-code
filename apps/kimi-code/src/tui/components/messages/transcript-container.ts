@@ -79,6 +79,7 @@ interface ProjectionCache {
 export class TranscriptContainer implements DomComponent, TranscriptGroupInteraction {
   private readonly sourceChildren: Component[] = [];
   private readonly gutter: GutterContainer;
+  private readonly gutterDisplays = new Set<Component>();
   private inspector = new TranscriptItemInspector();
   private groups = new Map<Component, TranscriptGroupComponent>();
   private rows = new Map<Component, TranscriptRowComponent>();
@@ -190,6 +191,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
     this.sourceChildren.splice(0);
     this.projectionCache = undefined;
     this.sourceVersion += 1;
+    this.gutterDisplays.clear();
     this.gutter.clear();
   }
 
@@ -197,7 +199,9 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
     this.inspector = new TranscriptItemInspector();
     this.projectionCache = undefined;
     this.gutter.invalidate();
-    for (const child of this.sourceChildren) child.invalidate();
+    for (const child of this.sourceChildren) {
+      if (!this.gutterDisplays.has(child)) child.invalidate();
+    }
   }
 
   render(width: number): string[] {
@@ -415,7 +419,18 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
     }
     this.rows = nextRows;
     this.gutter.clear();
-    for (const child of viewChildren) this.gutter.addChild(child);
+    this.gutterDisplays.clear();
+    for (const child of viewChildren) {
+      this.gutter.addChild(child);
+      this.gutterDisplays.add(child);
+    }
+    for (const projection of projections) {
+      if (projection.kind === 'group') {
+        for (const member of projection.members) this.gutterDisplays.add(member.display);
+      } else if (projection.kind === 'row') {
+        this.gutterDisplays.add(projection.item.display);
+      }
+    }
     this.projectionCache = {
       sourceVersion: this.sourceVersion,
       options: this.options,

@@ -12,7 +12,9 @@ Kimi Code CLI is an AI coding agent that runs in your terminal. It can read and 
 
 The recommended install path is the official script. It does not require Node.js to be installed first.
 
-- **macOS / Linux**:
+Reinstalling can overwrite the installer’s `.bak` file. If you need a rollback copy, save the old backup elsewhere before reinstalling and the new one **before running `kimi`**. In some versions, including 2.11.0 and 2.11.1, even `kimi --version` can delete it.
+
+- **macOS 13.5+ or Linux with glibc 2.28+** (x64 or arm64):
 
 ```sh
 curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash
@@ -26,7 +28,7 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 > On Windows, install [Git for Windows](https://gitforwindows.org/) before first launch because Kimi Code CLI uses the bundled Git Bash as its shell environment. If Git Bash is installed in a custom location, set `KIMI_SHELL_PATH` to the absolute path of `bash.exe`.
 
-Then run it with a new Terminal session:
+Open a new terminal and check the version.
 
 ```sh
 kimi --version
