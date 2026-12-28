@@ -951,3 +951,9 @@ Set `PI_TUI_WRITE_LOG` to capture the raw ANSI stream written to stdout.
 ```bash
 PI_TUI_WRITE_LOG=/tmp/tui-ansi.log node test/chat-simple.ts
 ```
+
+## DOM Mode Guides
+
+- [CUSTOM_ELEMENTS.md](./CUSTOM_ELEMENTS.md) - Custom component authoring best practices for `@moonshot-ai/pi-tui/dom`
+- [GLOSSARY.md](./GLOSSARY.md) - Project-specific renderer, focus, and text-mark terminology
+

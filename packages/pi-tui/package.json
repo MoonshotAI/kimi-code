@@ -26,7 +26,9 @@
 	"files": [
 		"dist",
 		"native",
-		"README.md"
+		"README.md",
+		"CUSTOM_ELEMENTS.md",
+		"GLOSSARY.md"
 	],
 	"type": "module",
 	"imports": {
