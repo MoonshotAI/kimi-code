@@ -1706,7 +1706,7 @@ alternate = ""
     const subscription = live.accessor.get(IAgentLifecycleService).onDidCreateScope(({ handle }) => {
       if (handle.id === MAIN_AGENT_ID) return;
       handle.accessor.get(IAgentLoopService).addLoopHook({
-        point: 'step.starting',
+        point: 'turn.starting',
         hook: async () => { await gate.promise; },
       });
     });
