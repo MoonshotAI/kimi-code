@@ -24927,6 +24927,28 @@
                                   "code": {
                                     "type": "string"
                                   },
+                                  "details": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "project_paths": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "session_paths": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      }
+                                    },
+                                    "required": [
+                                      "project_paths",
+                                      "session_paths"
+                                    ],
+                                    "type": "object"
+                                  },
                                   "message": {
                                     "type": "string"
                                   },

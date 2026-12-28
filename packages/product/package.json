@@ -18,6 +18,10 @@
     "#/*": "./src/*.ts"
   },
   "exports": {
+    "./client-configs/common": {
+      "types": "./src/client-configs/common/index.ts",
+      "default": "./src/client-configs/common/index.ts"
+    },
     "./client-configs/node": {
       "types": "./src/client-configs/node/index.ts",
       "default": "./src/client-configs/node/index.ts"

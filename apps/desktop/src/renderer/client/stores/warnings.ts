@@ -138,6 +138,8 @@ export function operationFailureNotice(
 export const useWarningsStore = defineStore('kimi.warnings', () => {
   const warnings = ref<AppNotice[]>([]);
   const shownSessionWarningKeys = new Map<string, Set<string>>();
+  const missingDirsKeys = new Map<string, string>();
+  const sessionWarningReads = new Map<string, symbol>();
   let configWarningKeys = new Set<string>();
 
   function pushConfigWarnings(list: readonly { domain?: string; message: string }[]): void {
@@ -172,8 +174,30 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
     shownSessionWarningKeys.set(sessionId, shown);
   }
 
+  function beginSessionWarningRead(sessionId: string): () => boolean {
+    const token = Symbol();
+    sessionWarningReads.set(sessionId, token);
+    return () => {
+      if (sessionWarningReads.get(sessionId) !== token) return false;
+      sessionWarningReads.delete(sessionId);
+      return true;
+    };
+  }
+
+  function updateMissingDirsWarning(sessionId: string, current?: { key: string; notice: AppNotice }): void {
+    if (!current) {
+      missingDirsKeys.delete(sessionId);
+      return;
+    }
+    if (missingDirsKeys.get(sessionId) === current.key) return;
+    missingDirsKeys.set(sessionId, current.key);
+    pushWarning(current.notice);
+  }
+
   function forgetSessionWarnings(sessionId: string): void {
     shownSessionWarningKeys.delete(sessionId);
+    missingDirsKeys.delete(sessionId);
+    sessionWarningReads.delete(sessionId);
   }
 
   function setWarnings(next: AppWarning[]): void {
@@ -246,11 +270,16 @@ export const useWarningsStore = defineStore('kimi.warnings', () => {
   function resetWarnings(): void {
     warnings.value = [];
     configWarningKeys = new Set();
+    shownSessionWarningKeys.clear();
+    missingDirsKeys.clear();
+    sessionWarningReads.clear();
   }
 
   return {
     warnings,
     pushConfigWarnings,
+    beginSessionWarningRead,
+    updateMissingDirsWarning,
     hasSessionWarningShown,
     markSessionWarningShown,
     forgetSessionWarnings,

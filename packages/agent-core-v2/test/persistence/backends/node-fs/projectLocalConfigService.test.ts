@@ -58,6 +58,11 @@ describe('a local config file written by hand', () => {
     expect((await service.readAdditionalDirs('/repo/src')).additionalDirs).toEqual(['/lib', '/home/me/notes', '/home/me']);
   });
 
+  it('reports permission failures even when skipping missing entries', async () => {
+    const service = serviceReading('[workspace]\nadditional_dir = ["gone", "locked"]\n');
+    await expect(service.readAdditionalDirs('/repo', 'skipUnavailable')).rejects.toMatchObject({ code: 'storage.io_failed' });
+  });
+
   it('reads a file saved with a byte order mark', async () => {
     const service = serviceReading('\uFEFF[workspace]\nadditional_dir = ["../lib"]\n', { '/lib': 'directory' });
     expect((await service.readAdditionalDirs('/repo')).additionalDirs).toEqual(['/lib']);
