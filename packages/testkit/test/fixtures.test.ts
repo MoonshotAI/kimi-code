@@ -2312,6 +2312,38 @@ it('serves a receipt and counts the unfinished archive only when the client disc
     expect(site.interruptedArchiveBytes).toBeGreaterThan(0);
     expect(bytes).toBe(site.interruptedArchiveBytes);
     await expect(site.waitForArchiveInterruption()).resolves.toBe(bytes);
+    expect(site.archiveTransfer?.bytes).toBe(bytes);
+    expect(site.archiveTransfer?.requestNumber).toBe(1);
+    const next = await fetch(`${site.origin}/archive.bin`);
+    expect(site.archiveTransfer?.requestNumber).toBe(2);
+    expect(site.archiveTransfer?.interruptedAt).toBeUndefined();
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await next.body!.cancel();
+  } finally {
+    await site.close();
+  }
+});
+
+it('keeps the last archive write separate from the client disconnect', async () => {
+  const site = await startBrowserSite();
+  try {
+    expect(site.archiveTransfer).toBeUndefined();
+    const response = await fetch(`${site.origin}/archive.bin`);
+    const reader = response.body!.getReader();
+    let received = 0;
+    while (received < 101 * 1_024 ** 2) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error('The archive ended before the browser disconnected');
+      received += chunk.value.byteLength;
+    }
+    const open = site.archiveTransfer!;
+    expect(open.bytes).toBe(received);
+    expect(open.lastChunkAt).toBeGreaterThanOrEqual(open.requestedAt);
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await reader.cancel();
+    await expect(site.waitForArchiveInterruption()).resolves.toBe(received);
+    expect(site.archiveTransfer?.interruptedAt).toBeGreaterThanOrEqual(open.lastChunkAt!);
+    expect(open.interruptedAt).toBeUndefined();
   } finally {
     await site.close();
   }
@@ -2340,6 +2372,8 @@ it('does not count closing the site as the browser interrupting the archive', as
     await Promise.all([pending, site.close()]);
   }
   expect(site.interruptedArchiveBytes).toBeUndefined();
+  expect(site.archiveTransfer?.interruptedAt).toBeUndefined();
+  expect(site.archiveTransfer?.siteClosedAt).toEqual(expect.any(Number));
 });
 
 it('records saves and uploaded file names only after the browser site receives their POSTs', async () => {

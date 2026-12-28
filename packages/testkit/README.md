@@ -315,6 +315,8 @@ The loopback site from `startBrowserSite()` serves two attachments on `/reports`
 
 Use `await site.waitForArchiveInterruption()` to get the number of bytes submitted to the response when the client disconnected. It also handles a disconnect that happened before the wait started. The default timeout is `TIMEOUTS.wait`. On timeout the error says whether the request arrived and how many bytes the site wrote. `site.interruptedArchiveBytes` stays undefined until a disconnect. Check the browser's reason and the files on disk separately. Closing the site rejects a pending wait.
 
+For the archive comparison, `site.archiveTransfer` snapshots the latest request number, bytes submitted, and `performance.now()` timestamps for the request, last chunk, interruption and site shutdown. The final 1 MiB chunk is the first to cross the scenario's 100 MiB limit. Its timestamp describes the server write. The browser can receive the data later. The scenario logs `archive-comparison` for the same response. The original 5 s poll still decides the assertion. On failure the diagnostic can observe the connection until 10 s from the start of the poll, then propagates the original failure without releasing the model.
+
 ## The fake Remote Control relay
 
 `await startRemoteControlRelay({ refreshToken })` serves the Remote Control relay on `127.0.0.1`. Point the product at `relay.origin` (or a path prefix under it) through `KIMI_CODE_REMOTE_CONTROL_RELAY_URL` or the client's `relayOrigin`. Paths are matched by their end, like the Kimi services. With `refreshToken` set, a WebSocket or session exchange with another token is refused and fails `verify()`.

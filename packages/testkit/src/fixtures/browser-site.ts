@@ -8,6 +8,7 @@ import { waitForEvent } from '#/fixtures/wait';
 export interface BrowserSite {
   readonly origin: string;
   readonly interruptedArchiveBytes: number | undefined;
+  readonly archiveTransfer: Readonly<ArchiveTransfer> | undefined;
   waitForArchiveInterruption(options?: { timeoutMs?: number }): Promise<number>;
   readonly saves: number;
   readonly files: readonly string[];
@@ -152,16 +153,22 @@ function readBody(request: NodeJS.ReadableStream): Promise<string> {
 }
 
 interface ArchiveTransfer {
+  readonly requestNumber: number;
+  readonly requestedAt: number;
   bytes: number;
-  interrupted: boolean;
+  lastChunkAt?: number;
+  interruptedAt?: number;
+  siteClosedAt?: number;
 }
 
 function streamArchive(response: ServerResponse, transfer: ArchiveTransfer): void {
   response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="archive.bin"' });
   const chunk = Buffer.alloc(1_024 ** 2, 65);
+  const size = 101 * chunk.length;
   function writeMore(): void {
-    while (!response.destroyed && transfer.bytes < 101 * chunk.length) {
+    while (!response.destroyed && transfer.bytes < size) {
       transfer.bytes += chunk.length;
+      if (transfer.bytes === size) transfer.lastChunkAt = performance.now();
       if (!response.write(chunk)) {
         response.once('drain', writeMore);
         return;
@@ -192,11 +199,11 @@ export async function startBrowserSite(): Promise<BrowserSite> {
       response.writeHead(200, { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="receipt.csv"' });
       response.end('batch,items\nDecember,17\n');
     } else if (request.method === 'GET' && path === '/archive.bin') {
-      const transfer = { bytes: 0, interrupted: false };
+      const transfer: ArchiveTransfer = { requestNumber: (archive?.requestNumber ?? 0) + 1, requestedAt: performance.now(), bytes: 0 };
       archive = transfer;
       response.once('close', () => {
         if (!server.listening || response.writableEnded || archive !== transfer) return;
-        transfer.interrupted = true;
+        transfer.interruptedAt = performance.now();
         for (const check of archiveWaiters) check();
       });
       streamArchive(response, transfer);
@@ -243,11 +250,12 @@ export async function startBrowserSite(): Promise<BrowserSite> {
   return {
     origin: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`,
     get saves() { return saves; },
-    get interruptedArchiveBytes() { return archive?.interrupted ? archive.bytes : undefined; },
+    get interruptedArchiveBytes() { return archive?.interruptedAt === undefined ? undefined : archive.bytes; },
+    get archiveTransfer() { return archive === undefined ? undefined : { ...archive }; },
     waitForArchiveInterruption({ timeoutMs = TIMEOUTS.wait } = {}) {
       return waitForEvent<number>((settle, fail) => {
         const check = () => {
-          if (archive?.interrupted) settle(archive.bytes);
+          if (archive?.interruptedAt !== undefined) settle(archive.bytes);
           else if (!server.listening) fail(new TestkitError('Browser site closed before the client interrupted /archive.bin'));
         };
         archiveWaiters.add(check);
@@ -270,6 +278,7 @@ export async function startBrowserSite(): Promise<BrowserSite> {
       for (const response of waiting.splice(0)) response.writeHead(204).end();
     },
     close: () => new Promise<void>((resolve, reject) => {
+      if (archive !== undefined) archive.siteClosedAt = performance.now();
       server.close((error) => error === undefined ? resolve() : reject(error));
       for (const check of archiveWaiters) check();
       server.closeAllConnections();
