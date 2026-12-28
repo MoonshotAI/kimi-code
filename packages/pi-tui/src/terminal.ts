@@ -20,6 +20,9 @@ const DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS = 7;
 const KEYBOARD_PROTOCOL_RESPONSE_FRAGMENT_TIMEOUT_MS = 150;
 const KITTY_KEYBOARD_PROTOCOL_QUERY = `\x1b[>${DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS}u\x1b[?u`;
 const DEVICE_ATTRIBUTES_QUERY = "\x1b[c";
+const DISABLE_MOUSE_AND_FOCUS_SEQUENCE = "\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
+const DSR_STATUS_QUERY = "\x1b[5n";
+const DSR_STATUS_OK_RESPONSE = "\x1b[0n";
 
 function formatProgramStatusOutput(status: ProgramStatus): string {
 	const formatted = formatProgramStatus(status);
@@ -469,27 +472,65 @@ export class ProcessTerminal implements Terminal {
 			setKittyProtocolActive(false);
 		}
 		this.disableModifyOtherKeys();
+		process.stdout.write(DISABLE_MOUSE_AND_FOCUS_SEQUENCE);
 
 		const previousHandler = this.inputHandler;
 		this.inputHandler = undefined;
 
-		let lastDataTime = Date.now();
-		const onData = () => {
-			lastDataTime = Date.now();
+		const useDsrBarrier = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+		let dsrBuffer = "";
+		let settled = false;
+		let maxTimer: ReturnType<typeof setTimeout> | undefined;
+		let idleTimer: ReturnType<typeof setTimeout> | undefined;
+		let resolveDrain: (() => void) | undefined;
+
+		const finish = (): void => {
+			if (settled) return;
+			settled = true;
+			if (maxTimer !== undefined) clearTimeout(maxTimer);
+			if (idleTimer !== undefined) clearTimeout(idleTimer);
+			maxTimer = undefined;
+			idleTimer = undefined;
+			resolveDrain?.();
+		};
+
+		const resetIdleTimer = (): void => {
+			if (idleTimer !== undefined) clearTimeout(idleTimer);
+			idleTimer = setTimeout(finish, Math.min(idleMs, maxMs));
+		};
+
+		const onData = (chunk: string | Uint8Array): void => {
+			if (settled) return;
+			if (useDsrBarrier) {
+				dsrBuffer += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+				if (dsrBuffer.includes(DSR_STATUS_OK_RESPONSE)) {
+					finish();
+					return;
+				}
+				if (dsrBuffer.length > DSR_STATUS_OK_RESPONSE.length - 1) {
+					dsrBuffer = dsrBuffer.slice(-(DSR_STATUS_OK_RESPONSE.length - 1));
+				}
+			}
+			if (idleTimer !== undefined) {
+				resetIdleTimer();
+			}
 		};
 
 		process.stdin.on("data", onData);
-		const endTime = Date.now() + maxMs;
 
 		try {
-			while (true) {
-				const now = Date.now();
-				const timeLeft = endTime - now;
-				if (timeLeft <= 0) break;
-				if (now - lastDataTime >= idleMs) break;
-				await new Promise((resolve) => setTimeout(resolve, Math.min(idleMs, timeLeft)));
+			if (useDsrBarrier) {
+				process.stdout.write(DSR_STATUS_QUERY);
+			}
+			if (!settled && maxMs > 0 && idleMs > 0) {
+				await new Promise<void>((resolve) => {
+					resolveDrain = resolve;
+					maxTimer = setTimeout(finish, maxMs);
+					resetIdleTimer();
+				});
 			}
 		} finally {
+			finish();
 			process.stdin.removeListener("data", onData);
 			this.inputHandler = previousHandler;
 		}

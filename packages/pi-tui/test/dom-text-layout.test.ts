@@ -1,6 +1,10 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { isDeepStrictEqual } from "node:util";
+import { CellBuffer } from "../src/dom/cell-buffer.ts";
+import { paintDocument, TuiDocument } from "../src/dom/document.ts";
+import { layoutDocument } from "../src/dom/layout.ts";
+import { TextBlock } from "../src/dom/text.ts";
 import { TextLayout } from "../src/dom/text-layout.ts";
 import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../src/utils.ts";
 
@@ -176,9 +180,83 @@ describe("TextLayout wrapping", () => {
 		assert.deepStrictEqual(departures, ["全角\u3000空格\u3000分隔\u3000的文字 @ 1"]);
 	});
 
-	it("puts CJK punctuation at a row start when wrapTextWithAnsi does", () => {
-		assert.deepStrictEqual(rows(new TextLayout("汉字。", 4)), ["汉字", "。"]);
-		assert.deepStrictEqual(rows(new TextLayout("你好，世界", 4)), ["你好", "，世", "界"]);
+	it("keeps CJK closing punctuation off row starts and opening punctuation off row ends", () => {
+		assert.deepStrictEqual(rows(new TextLayout("汉字。", 4)), ["汉", "字。"]);
+		assert.deepStrictEqual(rows(new TextLayout("你好，世界", 4)), ["你", "好，", "世界"]);
+		assert.deepStrictEqual(rows(new TextLayout("他说「先看」", 6)), ["他说", "「先", "看」"]);
+	});
+
+	it("enforces UAX #14 CJK kinsoku rules consistently across wrapTextWithAnsi, TextLayout, and TextBlock", () => {
+		const samples = [
+			"设计系统需要统一的语言，否则每个人各写各的。",
+			"他说「先看一眼」再动手，不要急着改。",
+			"把结果写进文件（包括标题）。",
+		];
+		const forbiddenStart = /^[，。、；：？！）」』】》]/;
+		const forbiddenEnd = /[（「『【《]$/;
+
+		const paintBlockRows = (text: string, width: number): string[] => {
+			const doc = new TuiDocument({ requestRender() {} });
+			const block = new TextBlock(text);
+			doc.root.append(block);
+			layoutDocument(doc, width, 20);
+			const height = block.getBoundingClientRect().height;
+			const buffer = new CellBuffer(width, Math.max(1, height));
+			paintDocument(doc, buffer);
+			return Array.from({ length: height }, (_, y) => buffer.rowText(y).trimEnd());
+		};
+
+		for (const text of samples) {
+			for (let width = 14; width <= 22; width++) {
+				const wrapped = wrapTextWithAnsi(text, width);
+				const layoutRows = rows(new TextLayout(text, width));
+				const blockRows = paintBlockRows(text, width);
+				assert.deepStrictEqual(layoutRows, wrapped, `${text} @ ${width}`);
+				assert.deepStrictEqual(blockRows, wrapped, `TextBlock ${text} @ ${width}`);
+				for (const line of layoutRows) {
+					assert.strictEqual(forbiddenStart.test(line), false, `bad start ${text} @ ${width}: ${JSON.stringify(layoutRows)}`);
+					assert.strictEqual(forbiddenEnd.test(line), false, `bad end ${text} @ ${width}: ${JSON.stringify(layoutRows)}`);
+				}
+			}
+		}
+	});
+
+	it("matches wrapTextWithAnsi on random text containing CJK opening and closing punctuation", () => {
+		const next = random(20261228);
+		const kinsokuPieces = [
+			"a",
+			"word",
+			" ",
+			"汉",
+			"字",
+			"，",
+			"。",
+			"、",
+			"？",
+			"！",
+			"「",
+			"」",
+			"（",
+			"）",
+			"【",
+			"】",
+			"《",
+			"》",
+			"ー",
+			"っ",
+			"…",
+			"—",
+			"\n",
+		];
+		for (let iteration = 0; iteration < 1000; iteration++) {
+			const text = randomText(next, 35, kinsokuPieces);
+			const width = Math.floor(next() * 22);
+			assert.deepStrictEqual(
+				rows(new TextLayout(text, width)),
+				wrapLikeTextComponents(text, width),
+				`${JSON.stringify(text)} at width ${width}`,
+			);
+		}
 	});
 
 	it("keeps a logical line that fits whole, trailing spaces included, and trims wrapped rows", () => {
