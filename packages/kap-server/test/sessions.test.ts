@@ -49,7 +49,6 @@ import {
   type Event2,
   type IOAuthService as IOAuthServiceType,
   IAgentLoopService,
-  IAgentPromptService,
   IAgentFullCompactionService,
   IAgentGoalService,
   IAgentConversationUndoService,
@@ -5337,7 +5336,7 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       const live = getLiveSessionById(server!.core.accessor, sid)!;
       const main = live.accessor.get(IAgentLifecycleService).handleOf('main')!;
       await vi.waitFor(() => {
-        expect(main.accessor.get(IAgentPromptService).isAnnounced(0)).toBe(true);
+        expect(main.accessor.get(IAgentLoopService).loop.state.turn).toMatchObject({ id: 0, announced: true });
       });
       const subscribeSpy = vi.spyOn(main.accessor.get(IEventBus), 'subscribe');
       const waitPromise = fetch(`${base}/api/v1/sessions/${sid}:wait`, {

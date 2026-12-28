@@ -3,8 +3,7 @@ import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle'
 import { Service } from '@moonshot-ai/agent-core-v2/_base/di/service';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { onLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
-import { IAgentPromptService, onTurnStarted } from '@moonshot-ai/agent-core-v2/agent/prompt/promptService';
+import { onLoopEvent, onLoopTurnStarted } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
 import { mcpResultToToolResultData, mcpResultToToolReturn } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
@@ -98,7 +97,6 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     @IAgentScopeContext private readonly scope: IAgentScopeContext,
     @IAgentToolRegistryService private readonly registry: IAgentToolRegistryService,
     @IAgentLoopService private readonly loop: IAgentLoopService,
-    @IAgentPromptService private readonly prompts: IAgentPromptService,
     @IAgentReminderService reminders: IAgentReminderService,
     @IAgentToolExecutorService executor: IAgentToolExecutorService,
     @IAgentToolResultPipelineService resultPipeline: IAgentToolResultPipelineService,
@@ -136,9 +134,9 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         this.mainTurns.start(turnId);
         host.observeMainTurn(sessionId, turnId);
       };
-      this._register(onTurnStarted(eventBus, this.prompts, view => onMainStarted(view.turnId)));
-      this._register(onLoopEvent(eventBus, 'turn.ended', event => {
-        const view = this.prompts.turnView(event.turnId);
+      this._register(onLoopTurnStarted(eventBus, view => onMainStarted(view.id)));
+      this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
+        const view = envelope.turn;
         if (view === undefined || view.startBlocked || !view.gatePassed) return;
         this.mainTurns.finish(event.turnId);
       }));
@@ -161,9 +159,9 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
           }
         },
       });
-      this._register(onTurnStarted(eventBus, this.prompts, () => stateChanged.fire()));
-      this._register(onLoopEvent(eventBus, 'turn.ended', event => {
-        const view = this.prompts.turnView(event.turnId);
+      this._register(onLoopTurnStarted(eventBus, () => stateChanged.fire()));
+      this._register(onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
+        const view = envelope.turn;
         if (view === undefined || view.startBlocked || !view.gatePassed) return;
         stateChanged.fire();
         host.finishSubagentTurn(sessionId, { agentId, generation, turnId: event.turnId });

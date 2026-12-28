@@ -10,7 +10,6 @@ import {
   IAgentLifecycleService,
   IAppendLogStore,
   IConfigService,
-  IAgentPromptService,
   IEventBus,
   IEventDispatcher,
   ISessionRequestAttributionService,
@@ -87,22 +86,25 @@ async function completeTurn(agent: IAgentScopeHandle): Promise<void> {
   const dispatcher = agent.accessor.get(IEventDispatcher);
   await dispatcher.dispatch(new TurnPrompt({ agentId: MAIN_AGENT_ID, input: [], origin, turnId: 1 }));
   const bus = agent.accessor.get(IEventBus);
-  const prompts = agent.accessor.get(IAgentPromptService);
   const attribution = agent.accessor.get(ISessionRequestAttributionService);
   const message = {
     role: 'user' as const,
     content: [{ type: 'text' as const, text: 'rate this turn' }],
     attributes: { promptId: 'p-rating-1', origin },
   };
-  const emit = (event: Parameters<IAgentPromptService['observe']>[0]): void => {
-    prompts.observe(event);
-    bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }));
+  const turn: AgentLoopEvent['turn'] = {
+    id: 1, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
+    pending: [], announced: true, startBlocked: false, gatePassed: true,
+    promptIds: ['p-rating-1'], headPromptId: 'p-rating-1', origin, message,
+  };
+  const emit = (event: AgentLoopEvent['event']): void => {
+    bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event, turn }));
   };
   emit({ type: 'prompt.submitted', message });
   emit({ type: 'turn.started', promptIds: ['p-rating-1'], turnId: 1, trigger: 'normal' });
   emit({ type: 'message.appended', turnId: 1, source: 'normal', promptId: 'p-rating-1', message });
   emit({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
-  const llmEnded: Parameters<IAgentPromptService['observe']>[0] = {
+  const llmEnded: AgentLoopEvent['event'] = {
     type: 'llm.ended',
     turnId: 1,
     step: 1,

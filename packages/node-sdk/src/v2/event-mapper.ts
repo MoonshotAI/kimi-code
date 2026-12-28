@@ -25,10 +25,9 @@ import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
  *   events). Raw `core.loop.event` envelopes are projected into v1 turn/step/delta
  *   events by `subscribeLegacyTurnEvents` at the wiring boundary and never cross
  *   as-is.
- * - `prompt.started` and `prompt.steered`: the v2 prompt service publishes
- *   them on the agent bus, but in v1 they are synthesized by the daemon
- *   services layer onto the global `IEventService` — the in-process SDK client
- *   never sees them. The other `prompt.*` events stay visible: `prompt.queued`
+ * - `prompt.steered`: published on the v2 agent bus, but in v1 it is synthesized
+ *   by the daemon services layer onto the global `IEventService` — the
+ *   in-process SDK client never sees it. The other `prompt.*` events stay visible: `prompt.queued`
  *   lets hosts reconcile local queues; `prompt.submitted` tells a host the
  *   engine has accepted a prompt, so a cancel requested while the prompt was
  *   still on its way can be sent again; `prompt.aborted` settles a prompt
@@ -43,7 +42,6 @@ const DROPPED_DOMAIN_EVENT_TYPES: ReadonlySet<string> = new Set([
   'plan.revision',
   'permission.approval.requested',
   'permission.approval.resolved',
-  'prompt.started',
   'prompt.steered',
 ]);
 

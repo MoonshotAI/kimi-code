@@ -26,7 +26,6 @@ import {
   closeSessionById,
   getLiveSessionById,
   resumeSessionById,
-  IAgentPromptService,
 } from '@moonshot-ai/agent-core-v2';
 import {
   environmentBindingKey,
@@ -685,7 +684,6 @@ describe('server-v2 /api/v1 prompts', () => {
     const bus = main.accessor.get(IEventBus);
     const subscription = subscribeLegacyTurnEvents(bus, {
       agentId: 'main',
-      turnView: (turnId) => main.accessor.get(IAgentPromptService).turnView(turnId),
       onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event); },
     });
     const promptSub = bus.subscribe((event) => {
@@ -722,7 +720,6 @@ describe('server-v2 /api/v1 prompts', () => {
     const bus = main.accessor.get(IEventBus);
     const subscription = subscribeLegacyTurnEvents(bus, {
       agentId: 'main',
-      turnView: (turnId) => main.accessor.get(IAgentPromptService).turnView(turnId),
       onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event); },
     });
     const promptSub = bus.subscribe((event) => {
