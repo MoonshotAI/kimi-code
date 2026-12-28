@@ -965,8 +965,8 @@ describe('ChatPane turn-boundary compaction', () => {
     state.value = { turns: [runningAssistant, injectedSteerTurn, settled, { ...unreadSteer, steerPhase: 'injected' }], working: true, pendingCompaction: null, compaction: null };
     await nextTick();
     expect(host.querySelector('[data-testid="live-compaction-bar"]')).toBeNull();
-    const divider = host.querySelector<HTMLElement>('.compact-divider--compacted')!;
-    expect(divider.textContent).toContain(msg('conversation.compactedPlain'));
-    expect(following(divider, host.querySelector<HTMLElement>('[data-turn-id="u-steer"]')!)).toBe(true);
+    const notice = host.querySelector<HTMLElement>('.compaction-notice[data-turn-id="c1"]')!;
+    expect(notice.textContent).toContain(msg('conversation.compactedPlain'));
+    expect(following(notice, host.querySelector<HTMLElement>('[data-turn-id="u-steer"]')!)).toBe(true);
   });
 });

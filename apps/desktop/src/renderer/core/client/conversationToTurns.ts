@@ -654,6 +654,7 @@ function compactionTurn(item: CompactionItem, no: number): ChatTurn {
       tokensAfter: item.tokens_after,
       ...(item.error === undefined ? {} : { error: compactionErrorOf(item.error) }),
     },
+    createdAt: item.created_at,
   };
 }
 

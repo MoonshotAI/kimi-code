@@ -186,8 +186,8 @@ describe('ChatPane turn failure', () => {
   });
 });
 
-describe('ChatPane compaction checkpoint card', () => {
-  it('renders a borderless-line checkpoint card with chevron-only indicator and toggles open state', async () => {
+describe('ChatPane compaction notice', () => {
+  it('renders as a tool-call disclosure, expands the summary inline, and toggles the side panel from the panel actions', async () => {
     const state = reactive({ openTurnId: null as string | null });
     const openCompaction = vi.fn(({ turnId }: { turnId: string }) => {
       state.openTurnId = state.openTurnId === turnId ? null : turnId;
@@ -211,32 +211,42 @@ describe('ChatPane compaction checkpoint card', () => {
     app.mount(host);
     await nextTick();
 
-    const divider = host.querySelector<HTMLElement>('.compact-divider--compacted');
-    expect(divider?.querySelector('.cd-line')).toBeNull();
-    const card = host.querySelector<HTMLButtonElement>('.compact-divider--compacted button.cd-card.cd-btn');
-    expect(card).not.toBeNull();
-    expect(card?.querySelector('.cd-body > .cd-title')?.textContent).toBe('上下文已压缩');
-    expect(card?.querySelector('.cd-body > .cd-metrics > .cd-tokens')?.textContent).toBe('93.2k → 81k tokens');
-    expect(card?.querySelector('.cd-body > .cd-metrics > .cd-saved')?.textContent).toBe('-12.2k');
-    expect(card?.querySelector('.cd-view')).toBeNull();
-    expect(card?.querySelector(':scope > .cd-chevron')).not.toBeNull();
-    expect(card?.getAttribute('aria-expanded')).toBe('false');
-    expect(card?.classList.contains('cd-open')).toBe(false);
+    const notice = host.querySelector<HTMLElement>('.compaction-notice[data-turn-id="c1"]');
+    expect(notice).not.toBeNull();
+    expect(notice?.querySelector('.cd-card')).toBeNull();
+    const line = notice!.querySelector<HTMLElement>('.tool-line')!;
+    expect(line.classList.contains('expandable')).toBe(true);
+    expect(line.classList.contains('open')).toBe(false);
+    expect(notice?.querySelector('.tl-name')?.textContent).toBe('上下文已压缩');
+    expect(notice?.querySelectorAll('.tl-faint')[0]?.textContent).toBe('93.2k → 81k tokens');
+    expect(notice?.querySelectorAll('.tl-faint')[1]?.textContent).toBe('-12.2k');
+    expect(openCompaction).not.toHaveBeenCalled();
 
-    card!.click();
+    const chevron = notice!.querySelector<HTMLButtonElement>('.tl-car')!;
+    expect(chevron.getAttribute('aria-expanded')).toBe('false');
+    notice!.querySelector<HTMLElement>('.tl-head')!.click();
+    await nextTick();
+    expect(line.classList.contains('open')).toBe(true);
+    expect(chevron.getAttribute('aria-expanded')).toBe('true');
+    expect(notice?.querySelector('.cn-summary .msg')?.textContent).toBe('Summary markdown');
+    expect(notice?.querySelector('.tp-title')?.textContent).toBe('压缩摘要');
+    expect(notice?.querySelector('.tp-meta')?.textContent).toContain('手动 /compact');
+    expect(notice?.querySelector('.tp-meta')?.textContent).toContain('节省 12.2k tokens');
+
+    const panelButton = notice!.querySelector<HTMLButtonElement>('[aria-label="在侧边面板中打开"]')!;
+    expect(panelButton.getAttribute('aria-pressed')).toBe('false');
+    panelButton.click();
     await nextTick();
     expect(openCompaction).toHaveBeenCalledExactlyOnceWith({ turnId: 'c1' });
-    expect(card?.getAttribute('aria-expanded')).toBe('true');
-    expect(card?.classList.contains('cd-open')).toBe(true);
+    expect(panelButton.getAttribute('aria-pressed')).toBe('true');
 
-    card!.click();
+    panelButton.click();
     await nextTick();
     expect(openCompaction).toHaveBeenCalledTimes(2);
-    expect(card?.getAttribute('aria-expanded')).toBe('false');
-    expect(card?.classList.contains('cd-open')).toBe(false);
+    expect(panelButton.getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('omits savings badge and chevron when tokens did not decrease or summary cannot open', async () => {
+  it('stays non-expandable and omits savings when tokens did not decrease and there is no summary', async () => {
     const compactionTurn: ChatTurn = {
       id: 'c2',
       role: 'compaction',
@@ -254,13 +264,14 @@ describe('ChatPane compaction checkpoint card', () => {
     app.mount(host);
     await nextTick();
 
-    const card = host.querySelector<HTMLElement>('.compact-divider--compacted span.cd-card');
-    expect(card).not.toBeNull();
-    expect(card?.classList.contains('cd-btn')).toBe(false);
-    expect(card?.querySelector('.cd-title')?.textContent).toBe('已自动压缩上下文');
-    expect(card?.querySelector('.cd-tokens')?.textContent).toBe('4k → 4.5k tokens');
-    expect(card?.querySelector('.cd-saved')).toBeNull();
-    expect(card?.querySelector('.cd-chevron')).toBeNull();
+    const notice = host.querySelector<HTMLElement>('.compaction-notice[data-turn-id="c2"]');
+    expect(notice).not.toBeNull();
+    const line = notice!.querySelector<HTMLElement>('.tool-line')!;
+    expect(line.classList.contains('expandable')).toBe(false);
+    expect(notice?.querySelector('.tl-car')).toBeNull();
+    expect(notice?.querySelector('.tl-name')?.textContent).toBe('已自动压缩上下文');
+    expect(notice?.querySelectorAll('.tl-faint')).toHaveLength(1);
+    expect(notice?.querySelector('.tl-faint')?.textContent).toBe('4k → 4.5k tokens');
   });
 });
 

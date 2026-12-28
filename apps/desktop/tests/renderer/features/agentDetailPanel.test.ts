@@ -100,14 +100,16 @@ describe('looking into a sub agent', () => {
     expect(openFile.mock.calls).toEqual([[expect.objectContaining({ path: 'src/server.ts' })]]);
   });
 
-  it('names a compaction of its context without offering a summary that cannot be opened', async () => {
+  it('expands a compaction summary inline without offering the side panel that cannot open', async () => {
     const openCompaction = vi.fn();
     const compacted: ChatTurn = { id: 'c1', role: 'compaction', no: 2, text: 'The port is in config.ts', compaction: { trigger: 'auto', status: 'completed' } as never };
     await show({ turns: [answered('a1', 'Reading'), compacted, answered('a2', 'Done')] }, { openCompaction });
-    const mark = screen.getByRole('separator');
-    expect(textOf(mark)).not.toBe('');
-    expect(mark.querySelector('button')).toBeNull();
-    mark.querySelector<HTMLElement>('.cd-card')!.click();
+    const mark = document.querySelector<HTMLElement>('.compaction-notice[data-turn-id="c1"]')!;
+    expect(textOf(mark.querySelector('.tl-head'))).toContain(msg('conversation.compactedAuto'));
+    expect(mark.querySelector(`[aria-label="${msg('conversation.compaction.openPanel')}"]`)).toBeNull();
+    mark.querySelector<HTMLElement>('.tl-head')!.click();
+    await frames();
+    expect(mark.querySelector('.tool-line')?.classList.contains('open')).toBe(true);
     expect(openCompaction).not.toHaveBeenCalled();
   });
 

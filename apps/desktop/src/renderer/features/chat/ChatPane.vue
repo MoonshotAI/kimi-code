@@ -10,7 +10,7 @@ import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '../../core/client/types';
 import type { ModelContextSnapshot } from '../../core/conversation';
 import type { AppSessionRatingResponse, AppSessionWorktree, CompactionStatus } from '../../core/api';
-import { collectTurnImages, formatProviderErrorMessage, turnAttachmentToMedia } from '../../core/client';
+import { collectTurnImages, turnAttachmentToMedia } from '../../core/client';
 import ToolCall from './ToolCall.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { browserToolContexts } from './tool-calls/browserToolPresentation';
@@ -37,6 +37,7 @@ import type { TurnFileChange } from '../../core/client/types';
 import ThinkingBlock from './ThinkingBlock.vue';
 import SessionRatingRow from './SessionRatingRow.vue';
 import ActivityNotice from './ActivityNotice.vue';
+import CompactionNotice from './CompactionNotice.vue';
 import LiveCompactionRow from './LiveCompactionRow.vue';
 import CronNotice from './CronNotice.vue';
 import GoalNotice from './GoalNotice.vue';
@@ -55,7 +56,7 @@ import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
 import { invalidateImageBlobsForSession, useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
-import { copyTextToClipboard, formatMessageTime, formatTokens, normalizeToolName, sessionWorktreeHoldsPrompts } from '../../core/lib';
+import { copyTextToClipboard, formatMessageTime, normalizeToolName, sessionWorktreeHoldsPrompts } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
 import { configStore, warningsStore } from '../../client/stores';
@@ -1058,52 +1059,6 @@ function canEditTurn(turn: ChatTurn): boolean {
   );
 }
 
-function canOpenCompactionSummary(turn: ChatTurn): boolean {
-  return Boolean(turn.text && panelApi?.openCompaction !== undefined);
-}
-
-function isCompactionSummaryOpen(turn: ChatTurn): boolean {
-  return canOpenCompactionSummary(turn) && panelApi?.isCompactionOpen?.(turn.id) === true;
-}
-
-function compactionBaseLabel(turn: ChatTurn): string {
-  return turn.compaction?.trigger === 'auto'
-    ? t('conversation.compactedAuto')
-    : t('conversation.compactedPlain');
-}
-
-function compactionFailedTitle(turn: ChatTurn): string {
-  return turn.compaction?.trigger === 'auto'
-    ? t('conversation.compactionFailedAuto')
-    : t('conversation.compactionFailed');
-}
-
-function compactionFailureDetail(turn: ChatTurn): string {
-  const error = turn.compaction?.error;
-  if (!error) return '';
-  const meta = [error.code];
-  if (error.statusCode !== undefined) meta.push(`HTTP ${error.statusCode}`);
-  if (error.requestId !== undefined && error.requestId.length > 0) meta.push(error.requestId);
-  return `${formatProviderErrorMessage(error.message)}\n${meta.join(' · ')}`;
-}
-
-function compactionTokenDelta(turn: ChatTurn): string {
-  const c = turn.compaction;
-  if (typeof c?.tokensBefore !== 'number' || typeof c?.tokensAfter !== 'number') return '';
-  return t('conversation.compactedTokens', {
-    before: formatTokens(c.tokensBefore),
-    after: formatTokens(c.tokensAfter),
-  });
-}
-
-function compactionSavedLabel(turn: ChatTurn): string {
-  const c = turn.compaction;
-  if (typeof c?.tokensBefore !== 'number' || typeof c?.tokensAfter !== 'number') return '';
-  const saved = c.tokensBefore - c.tokensAfter;
-  if (saved <= 0) return '';
-  return `-${formatTokens(saved)}`;
-}
-
 const copiedTurn = ref<string | null>(null);
 
 function turnTimeLabel(turn: ChatTurn): string {
@@ -1849,53 +1804,12 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         </div>
       </template>
 
-      <!-- Compaction divider — prior turns stay untouched; summary opens in
-           the right-side panel on click. The entry needs the provider's
-           compaction lookup: where the API is blanked (an embedded subagent
-           transcript, whose turns the root lookup cannot resolve) the label
-           stays a plain inert divider. -->
-      <div
-        v-else-if="turn.role === 'compaction' && turn.compaction?.error"
-        class="compact-divider compact-divider--failed turn-anchor"
-        :data-turn-id="turn.id"
-        role="separator"
-      >
-        <span class="cd-card cd-failed" :title="compactionFailureDetail(turn)">
-          <span class="cd-chip" aria-hidden="true">
-            <Icon name="collapse" size="sm" />
-          </span>
-          <span class="cd-title">{{ compactionFailedTitle(turn) }}</span>
-          <span class="cd-reason">{{ formatProviderErrorMessage(turn.compaction.error.message) }}</span>
-        </span>
-      </div>
-      <div
+      <CompactionNotice
         v-else-if="turn.role === 'compaction'"
-        class="compact-divider compact-divider--compacted turn-anchor"
-        :data-turn-id="turn.id"
-        role="separator"
-      >
-        <component
-          :is="canOpenCompactionSummary(turn) ? 'button' : 'span'"
-          v-bind="canOpenCompactionSummary(turn) ? { type: 'button', 'aria-expanded': isCompactionSummaryOpen(turn) } : {}"
-          class="cd-card"
-          :class="{ 'cd-btn': canOpenCompactionSummary(turn), 'cd-open': isCompactionSummaryOpen(turn) }"
-          @click="canOpenCompactionSummary(turn) ? panelApi?.openCompaction?.({ turnId: turn.id }) : undefined"
-        >
-          <span class="cd-chip" aria-hidden="true">
-            <Icon name="collapse" size="sm" />
-          </span>
-          <span class="cd-body">
-            <span class="cd-title">{{ compactionBaseLabel(turn) }}</span>
-            <span v-if="compactionTokenDelta(turn) || compactionSavedLabel(turn)" class="cd-metrics">
-              <span v-if="compactionTokenDelta(turn)" class="cd-tokens">{{ compactionTokenDelta(turn) }}</span>
-              <span v-if="compactionSavedLabel(turn)" class="cd-saved">{{ compactionSavedLabel(turn) }}</span>
-            </span>
-          </span>
-          <span v-if="canOpenCompactionSummary(turn)" class="cd-chevron" aria-hidden="true">
-            <Icon name="chevron-right" size="sm" />
-          </span>
-        </component>
-      </div>
+        :turn="turn"
+        :resolve-file-path="turnFilePathResolver(turn)"
+        :resolve-image="turnImageResolver(turn)"
+      />
 
       <!-- Cron notice — a turn triggered by a scheduled reminder, rendered as
            a lightweight in-transcript notice rather than a user bubble. -->
@@ -2472,114 +2386,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   color: var(--color-text-faint);
   white-space: nowrap;
 }
-.cd-card,
-.compact-divider--live :deep(.cd-card) {
-  box-sizing: border-box;
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  padding: 4px 8px 4px 5px;
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
-  background: var(--color-bg);
-  font: var(--text-xs)/1.25 var(--font-ui);
-  color: var(--color-text-muted);
-  text-align: left;
-  white-space: nowrap;
-}
-.cd-chip,
-.compact-divider--live :deep(.cd-chip) {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--color-context-compaction) 13%, transparent);
-  color: var(--color-context-compaction);
-}
-.cd-body,
-.compact-divider--live :deep(.cd-body) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 7px;
-  row-gap: 3px;
-  min-width: 0;
-}
-.cd-metrics {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 7px;
-  row-gap: 3px;
-  min-width: 0;
-}
-.cd-title,
-.compact-divider--live :deep(.cd-title) {
-  min-width: 0;
-  color: var(--color-text);
-  font-weight: var(--weight-medium);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.cd-tokens {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
-}
-.cd-saved {
-  flex: none;
-  padding: 1px 5px;
-  border-radius: var(--radius-xs);
-  background: var(--color-success-soft);
-  color: var(--color-success);
-  font-size: 11px;
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-}
-.cd-failed .cd-chip {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.cd-failed .cd-title {
-  flex: none;
-  color: var(--color-danger);
-  white-space: nowrap;
-}
-.cd-reason {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cd-chevron {
-  flex: none;
-  display: inline-flex;
-  color: var(--color-text-faint);
-}
-.cd-btn {
-  cursor: pointer;
-}
-.cd-card.cd-btn:hover {
-  background: var(--color-hover);
-  border-color: var(--color-line-strong);
-}
-.cd-card.cd-open {
-  border-color: var(--color-line-strong);
-}
-.cd-card.cd-open .cd-chevron {
-  color: var(--color-text);
-}
-.cd-card.cd-btn:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
 
 .chat > .turn-failed {
   margin-top: var(--chat-turn-gap);
@@ -2969,30 +2775,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .compact-divider--live.compact-divider--compacting {
   min-height: 48px;
-}
-.compact-divider--live :deep(.cd-scheduled .cd-chip) {
-  background: var(--color-fill-1);
-  color: var(--color-text-faint);
-}
-.compact-divider--live :deep(.cd-scheduled .cd-title) {
-  color: var(--color-text-muted);
-  font-weight: var(--weight-normal);
-}
-.compact-divider--live :deep(.cd-live .cd-chip .ui-spinner) {
-  color: var(--color-context-compaction);
-}
-.compact-divider--live :deep(.cd-instruction) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 320px;
-  color: var(--color-text-faint);
-}
-.compact-divider--live :deep(.cd-cancel) {
-  flex: none;
-  margin-right: -2px;
-  color: var(--color-text-faint);
 }
 .chat > .q-stack {
   margin-top: var(--chat-turn-gap);

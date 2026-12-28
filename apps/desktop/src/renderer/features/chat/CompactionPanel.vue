@@ -4,19 +4,8 @@ import { useI18n } from 'vue-i18n';
 import { EmptyState, ScrollArea } from '../../ui';
 import { Markdown } from '../../markdown';
 import type { FilePreviewRequest } from '../../core/client/types';
+import { cleanCompactionSummary } from './compactionSummary';
 import { createCwdAssumedResolver } from './turnFilePathIndex';
-
-const LEGACY_SUMMARY_PREFIX =
-  /^The conversation so far has been compacted to free up context\.[^\n]*\n+/;
-const TRAILING_SYSTEM_REMINDER = /\n*<system-reminder>[\s\S]*?<\/system-reminder>\s*$/;
-
-function cleanCompactionSummary(raw: string | null): string {
-  if (!raw) return '';
-  return raw
-    .replace(LEGACY_SUMMARY_PREFIX, '')
-    .replace(TRAILING_SYSTEM_REMINDER, '')
-    .trim();
-}
 
 const props = defineProps<{
   turnId?: string;

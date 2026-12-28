@@ -207,7 +207,7 @@ describe('the marks context compaction leaves', () => {
     talk[0]!,
     turnOf(3, [{ type: 'system', kind: 'compaction', item_id: 'c1', status: 'ended', outcome: 'completed', created_at: '2026-01-01T00:00:00.000Z', trigger: 'manual', ...extra }]),
   ];
-  const mark = () => screen.getByRole('separator');
+  const mark = () => document.querySelector<HTMLElement>('.compaction-notice[data-turn-id="c1"]')!;
 
   it.each([
     { name: 'by hand', extra: { tokens_before: 120 * 1024, tokens_after: 20 * 1024 }, text: `${msg('conversation.compactedPlain')} 120k → 20k tokens -100k` },
@@ -215,7 +215,7 @@ describe('the marks context compaction leaves', () => {
     { name: 'without a count', extra: { tokens_before: 20 * 1024 }, text: msg('conversation.compactedPlain') },
   ] as const)('say how much was saved when it ran $name', async ({ extra, text }) => {
     await openConversation({ turns: compacted(extra) });
-    expect(textOf(mark())).toBe(text);
+    expect(textOf(mark().querySelector('.tl-head'))).toBe(text);
   });
 
   it.each([
@@ -223,8 +223,9 @@ describe('the marks context compaction leaves', () => {
     { trigger: 'auto', title: 'conversation.compactionFailedAuto', error: { code: 'internal', message: 'Broken pipe' }, detail: 'Broken pipe\ninternal' },
   ] as const)('explain a failed $trigger compaction', async ({ trigger, title, error, detail }) => {
     await openConversation({ turns: compacted({ trigger, outcome: 'failed', error } as Partial<CompactionItem>) });
-    expect(textOf(mark())).toBe(`${msg(title)} ${error.message}`);
-    expect(mark().querySelector('[title]')?.getAttribute('title')).toBe(detail);
+    expect(textOf(mark().querySelector('.tl-lead'))).toContain(`${msg(title)} ${error.message}`);
+    expect(mark().querySelector('.tl-faint[title]')?.getAttribute('title')).toBe(detail);
+    expect(mark().querySelector('.cn-error-detail')?.textContent).toBe(detail);
   });
 });
 
