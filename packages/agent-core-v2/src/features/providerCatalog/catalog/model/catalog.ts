@@ -91,18 +91,19 @@ export function toProtocolModel(
   record: ModelRecord,
   providerType?: string,
 ): ModelCatalogItem {
+  const effective = effectiveModelConfig(record, providerType ?? model.providerType);
   return {
     provider: model.providerName,
     model: model.id,
     display_name: model.displayName ?? model.spec.name,
     max_context_size: model.spec.maxContextSize ?? 0,
-    capabilities: effectiveModelConfig(record, providerType ?? model.providerType).capabilities,
+    capabilities: effective.capabilities,
     support_efforts:
       model.spec.thinking?.supportEfforts === undefined
         ? undefined
         : [...model.spec.thinking.supportEfforts],
     default_effort: model.spec.thinking?.defaultEffort,
-    fold: record.fold ?? false,
+    fold: effective.fold ?? false,
     upgrade: toProtocolModelUpgrade(record.upgrade),
   };
 }
@@ -121,7 +122,7 @@ export function toProtocolModelFallback(
     capabilities: effective.capabilities,
     support_efforts: effective.supportEfforts,
     default_effort: effective.defaultEffort,
-    fold: record.fold ?? false,
+    fold: effective.fold ?? false,
     upgrade: toProtocolModelUpgrade(record.upgrade),
   };
 }

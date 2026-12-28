@@ -21,6 +21,7 @@ export interface ModelOverride {
   supportEfforts?: string[];
   defaultEffort?: string;
   offEffort?: string;
+  fold?: boolean;
 }
 
 export interface ModelRecord {

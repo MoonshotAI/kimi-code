@@ -5,4 +5,4 @@
 "@moonshot-ai/kimi-code-sdk": patch
 ---
 
-Add optional `fold` to model aliases and include `fold` (default `false`) in model catalog items.
+Add optional `fold` to model aliases and model overrides, and include `fold` (default `false`) in model catalog items.

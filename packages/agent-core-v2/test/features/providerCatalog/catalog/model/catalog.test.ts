@@ -1057,6 +1057,27 @@ describe('ProviderCatalogService enumeration', () => {
     }
   });
 
+  it('lets overrides.fold override top-level fold in listModels', async () => {
+    const sections = structuredClone(catalogSections);
+    (sections['models'] as Record<string, ModelRecord>)['k2'] = {
+      ...(catalogSections['models'] as Record<string, ModelRecord>)['k2']!,
+      fold: true,
+      overrides: { fold: false },
+    };
+    (sections['models'] as Record<string, ModelRecord>)['turbo'] = {
+      ...(catalogSections['models'] as Record<string, ModelRecord>)['turbo']!,
+      overrides: { fold: true },
+    };
+    const { host, catalog } = createHost(sections);
+    try {
+      const items = await catalog.listModels();
+      expect(items.find((item) => item.model === 'turbo')?.fold).toBe(true);
+      expect(items.find((item) => item.model === 'k2')?.fold).toBe(false);
+    } finally {
+      host.dispose();
+    }
+  });
+
   it('projects upgrade metadata from the model config', async () => {
     const sections = structuredClone(catalogSections);
     (sections['models'] as Record<string, ModelRecord>)['k2'] = {
