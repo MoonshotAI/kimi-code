@@ -669,6 +669,43 @@ function isLeaving(element: Element, parent: Element, leaves: (child: Element) =
  * semantics: the end of the nearest non-leaving selectable text before it in its scope, or else the start of the
  * nearest non-leaving one after it. Undefined when its scope also leaves or no selectable text remains in the scope.
  */
+function removedChildUnder(
+	point: ElementPoint,
+	parent: Element,
+	leaves: (child: Element) => boolean,
+): Element | undefined {
+	const { scope } = point;
+	let removed = elementOf(point);
+	while (removed.parentElement !== parent) {
+		if (removed === scope || removed.parentElement === null) return undefined;
+		removed = removed.parentElement;
+	}
+	return removed !== scope && leaves(removed) ? removed : undefined;
+}
+
+function walkTextBeside(
+	scope: Box,
+	removed: Element,
+	before: boolean,
+	visit: (sibling: Element, point: ElementPoint, isDirectSibling: boolean) => boolean,
+): boolean {
+	const step = before ? -1 : 1;
+	for (let at = removed; at !== scope; ) {
+		const container = at.parentElement;
+		if (container === null) return false;
+		const siblings = container[layoutSymbol].children;
+		const selectable = selectableWithin(container);
+		const isDirectSibling = at === removed;
+		for (let index = siblings.indexOf(at) + step; index >= 0 && index < siblings.length; index += step) {
+			const sibling = siblings[index]!;
+			const edge = textEdgeIn(sibling, selectable, scope, before);
+			if (edge && visit(sibling, edge, isDirectSibling)) return true;
+		}
+		at = container;
+	}
+	return false;
+}
+
 function removalPoint(
 	point: ElementPoint,
 	parent: Element,
@@ -676,12 +713,8 @@ function removalPoint(
 ): ElementPoint | undefined {
 	const { scope } = point;
 	if (isLeaving(scope, parent, leaves)) return undefined;
-	let removed = elementOf(point);
-	while (removed.parentElement !== parent) {
-		if (removed === scope || removed.parentElement === null) return undefined;
-		removed = removed.parentElement;
-	}
-	if (removed === scope || !leaves(removed)) return undefined;
+	const removed = removedChildUnder(point, parent, leaves);
+	if (!removed) return undefined;
 	return textBeside(scope, removed, leaves, true) ?? textBeside(scope, removed, leaves, false);
 }
 
@@ -692,21 +725,13 @@ function textBeside(
 	leaves: (child: Element) => boolean,
 	before: boolean,
 ): ElementPoint | undefined {
-	const step = before ? -1 : 1;
-	for (let at = removed; at !== scope; ) {
-		const parent = at.parentElement;
-		if (parent === null) return undefined;
-		const siblings = parent[layoutSymbol].children;
-		const selectable = selectableWithin(parent);
-		for (let index = siblings.indexOf(at) + step; index >= 0 && index < siblings.length; index += step) {
-			const sibling = siblings[index]!;
-			if (at === removed && leaves(sibling)) continue;
-			const point = textEdgeIn(sibling, selectable, scope, before);
-			if (point) return point;
-		}
-		at = parent;
-	}
-	return undefined;
+	let found: ElementPoint | undefined;
+	walkTextBeside(scope, removed, before, (sibling, edge, isDirectSibling) => {
+		if (isDirectSibling && leaves(sibling)) return false;
+		found = edge;
+		return true;
+	});
+	return found;
 }
 
 /**
@@ -718,32 +743,14 @@ function bridgeRemovalPoints(
 	parent: Element,
 	leaves: (child: Element) => boolean,
 ): ElementPoint[] | undefined {
-	const { scope } = point;
-	let removed = elementOf(point);
-	while (removed.parentElement !== parent) {
-		if (removed === scope || removed.parentElement === null) return undefined;
-		removed = removed.parentElement;
-	}
-	if (removed === scope || !leaves(removed)) return undefined;
+	const removed = removedChildUnder(point, parent, leaves);
+	if (!removed) return undefined;
 	const points: ElementPoint[] = [];
-	const collect = (before: boolean): boolean => {
-		const step = before ? -1 : 1;
-		for (let at = removed; at !== scope; ) {
-			const container = at.parentElement;
-			if (container === null) return false;
-			const siblings = container[layoutSymbol].children;
-			const selectable = selectableWithin(container);
-			for (let index = siblings.indexOf(at) + step; index >= 0 && index < siblings.length; index += step) {
-				const sibling = siblings[index]!;
-				const edge = textEdgeIn(sibling, selectable, scope, before);
-				if (!edge) continue;
-				points.push(edge);
-				if (at !== removed || !leaves(sibling)) return true;
-			}
-			at = container;
-		}
-		return false;
-	};
+	const collect = (before: boolean): boolean =>
+		walkTextBeside(point.scope, removed, before, (sibling, edge, isDirectSibling) => {
+			points.push(edge);
+			return !isDirectSibling || !leaves(sibling);
+		});
 	if (!collect(true)) collect(false);
 	return points;
 }

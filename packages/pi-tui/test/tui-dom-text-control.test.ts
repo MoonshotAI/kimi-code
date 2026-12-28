@@ -339,13 +339,11 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 		assert.deepStrictEqual(changes, []);
 		assert.deepStrictEqual(selectionChanges, ["first:1-1", "first:2-2"]);
 
-		// Enter commits change on Input; subsequent blur does not fire a second change
 		await send("\r");
 		assert.deepStrictEqual(changes, ["first:hi"]);
 		second.focus();
 		assert.deepStrictEqual(changes, ["first:hi"]);
 
-		// Enter inserts newline on TextArea without firing change; blur fires change
 		await send("a\rb");
 		assert.strictEqual(second.value, "a\nb");
 		assert.deepStrictEqual(changes, ["first:hi"]);
@@ -399,6 +397,9 @@ describe("The search box on TuiDomScreen", () => {
 			assert.strictEqual(search.value, "line 3", name);
 			await tui.draw();
 		}
+		await send(press(1, 5));
+		await send(release(1, 5));
+		assert.strictEqual(tui.document.activeElement, search);
 		tui.stop();
 	});
 });

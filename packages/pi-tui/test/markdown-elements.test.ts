@@ -648,19 +648,16 @@ describe("Markdown elements", () => {
 		assert.strictEqual(block.textContent, "See docs and **wor");
 		assert.strictEqual(linkSpan.href, "https://example.com");
 
-		// setText updates DOM immediately without calling [DOM_ELEMENT]()
 		markdown.setText("See [docs](https://example.com) and **world**");
 		assert.strictEqual(root.children[0], block);
 		assert.strictEqual(block.textContent, "See docs and world");
 		assert.strictEqual(block.children[0], linkSpan);
 
-		// Multi-line growth updates geometry synchronously via ensureFreshLayout
 		markdown.setText("Line one\n\nLine two\n\nLine three");
 		assert.strictEqual(root.children.length, 5);
 		assert.strictEqual((root.children[4] as TextBlock).textContent, "Line three");
 		assert.strictEqual((root.children[4] as TextBlock).scrollHeight, 1);
 
-		// CodeBlockElement preserves unchanged prefix spans across streamed lines
 		const codeMd = new Markdown("```js\nconst a = 1;\n```", 0, 0, theme);
 		const codeRoot = codeMd[DOM_ELEMENT]();
 		const codeBlock = codeRoot.children[0]!;

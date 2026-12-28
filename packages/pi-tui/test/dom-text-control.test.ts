@@ -1794,14 +1794,11 @@ describe("TextControl scrollbarGutter, geometry invariants, selectionchange, and
 
 		env.document.root.append(area);
 		env.render();
-		// Default scrollbarGutter: "auto" without overflow -> full width, scroll >= client
 		assert.deepStrictEqual([area.clientWidth, area.clientHeight, area.scrollWidth, area.scrollHeight], [12, 4, 12, 4]);
 
-		// Switching to "stable" reserves 1 column immediately when geometry is read (via ensureFreshLayout)
 		area.style.scrollbarGutter = "stable";
 		assert.deepStrictEqual([area.clientWidth, area.clientHeight, area.scrollWidth, area.scrollHeight], [11, 4, 11, 4]);
 
-		// Switching back to "auto" and overflowing reserves 1 column and exposes scrollHeight > clientHeight
 		area.style.scrollbarGutter = "auto";
 		area.value = "1\n2\n3\n4\n5\n6";
 		assert.strictEqual(area.clientWidth, 11);
@@ -1809,14 +1806,12 @@ describe("TextControl scrollbarGutter, geometry invariants, selectionchange, and
 		assert.strictEqual(area.scrollWidth, 11);
 		assert.strictEqual(area.scrollHeight, 6);
 
-		// Hidden or detached control returns 0 geometry
 		area.hidden = true;
 		assert.deepStrictEqual([area.clientWidth, area.clientHeight, area.scrollWidth, area.scrollHeight], [0, 0, 0, 0]);
 		area.hidden = false;
 		area.remove();
 		assert.deepStrictEqual([area.clientWidth, area.clientHeight, area.scrollWidth, area.scrollHeight], [0, 0, 0, 0]);
 
-		// Input satisfies scrollWidth >= clientWidth
 		const input = new Input();
 		env.document.root.append(input);
 		env.render();
@@ -1847,52 +1842,41 @@ describe("TextControl scrollbarGutter, geometry invariants, selectionchange, and
 			});
 		});
 
-		// Setting value changes caret 0 -> 5
 		input.value = "hello";
 		assert.deepStrictEqual(events, [{ start: 5, end: 5, dir: "none", bubbles: false }]);
 
-		// Re-assigning same-length value keeps caret at 5 -> no duplicate event
 		input.value = "world";
 		assert.strictEqual(events.length, 1);
 
-		// Right arrow at end does not change selection -> no event
 		env.sendKey(input, "\x1b[C");
 		assert.strictEqual(events.length, 1);
 
-		// Left arrow moves 5 -> 4
 		env.sendKey(input, "\x1b[D");
 		assert.deepStrictEqual(events.at(-1), { start: 4, end: 4, dir: "none", bubbles: false });
 
-		// select() selects all forward
 		input.select();
 		assert.deepStrictEqual(events.at(-1), { start: 0, end: 5, dir: "forward", bubbles: false });
 
-		// Idempotent setSelectionRange does not fire
 		input.setSelectionRange(0, 5, "forward");
 		assert.strictEqual(events.length, 3);
 
-		// Changing selectionDirection fires
 		input.setSelectionRange(0, 5, "backward");
 		assert.deepStrictEqual(events.at(-1), { start: 0, end: 5, dir: "backward", bubbles: false });
 
-		// setRangeText updates selection and fires
 		input.setRangeText("!", 5, 5, "end");
 		assert.deepStrictEqual(events.at(-1), { start: 6, end: 6, dir: "none", bubbles: false });
 
-		// Typing fires input before selectionchange
 		const order: string[] = [];
 		input.addEventListener("input", () => order.push("input"), { once: true });
 		input.addEventListener("selectionchange", () => order.push("selectionchange"), { once: true });
 		env.sendKey(input, "?");
 		assert.deepStrictEqual(order, ["input", "selectionchange"]);
 
-		// Mouse click and drag fire only on net selection change
 		env.render();
 		const beforeClick = events.length;
 		env.pointer.handle(ptr("press", 2, 0), false);
 		assert.strictEqual(events.length, beforeClick + 1);
 		assert.deepStrictEqual(events.at(-1), { start: 2, end: 2, dir: "none", bubbles: false });
-		// Dragging in place on pressed cell produces no net change
 		env.pointer.handle(ptr("drag", 2, 0), false);
 		assert.strictEqual(events.length, beforeClick + 1);
 		env.pointer.handle(ptr("drag", 4, 0), false);
@@ -1921,31 +1905,26 @@ describe("TextControl scrollbarGutter, geometry invariants, selectionchange, and
 			});
 		});
 
-		// Programmatic value set + focus + blur without user edits -> no change
 		input.value = "init";
 		input.focus();
 		input.blur();
 		assert.deepStrictEqual(changes, []);
 
-		// Edit then revert to initial value -> blur fires no change
 		input.focus();
 		env.sendKey(input, "!");
 		env.sendKey(input, "\x7f");
 		input.blur();
 		assert.deepStrictEqual(changes, []);
 
-		// User edit + Enter on Input fires bubbling change; subsequent blur does not fire again
 		input.focus();
 		env.sendKey(input, "!");
 		assert.strictEqual(env.sendKey(input, "\r"), true);
 		assert.deepStrictEqual(changes, [{ target: "input", value: "init!", bubbles: true }]);
-		// Second Enter without further edit does not fire
 		assert.strictEqual(env.sendKey(input, "\r"), false);
 		assert.strictEqual(changes.length, 1);
 		input.blur();
 		assert.strictEqual(changes.length, 1);
 
-		// Edit + preventDefault() on Enter keydown does not commit on Enter, still commits on blur
 		input.focus();
 		env.sendKey(input, "?");
 		input.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
@@ -1957,14 +1936,12 @@ describe("TextControl scrollbarGutter, geometry invariants, selectionchange, and
 			{ target: "input", value: "init!?", bubbles: true },
 		]);
 
-		// Programmatic value assignment while focused resets committedValue -> no change on blur
 		input.focus();
 		env.sendKey(input, "x");
 		input.value = "programmatic";
 		input.blur();
 		assert.strictEqual(changes.length, 2);
 
-		// TextArea: Enter inserts newline (no change), blur fires bubbling change
 		area.focus();
 		env.sendKey(area, "a");
 		env.sendKey(area, "\r");

@@ -852,7 +852,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	protected override doRender(): void {
 		// The timer of a frame may still be waiting behind the one that draws this.
-		this["animationFrames"].runDueFrame();
+		this.animationFrames.runDueFrame();
 		if (this.contentChanged) this.outputForFrame = undefined;
 		this.whileLayingOut(() => super.doRender());
 	}
@@ -875,7 +875,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		if (!this.running || this.layingOut || !this.contentChanged) return;
 		this.contentChanged = false;
 		this.contentLayouts++;
-		const root = this.projectedRoot(this.getLayoutRoot() ?? this["implicitScrollView"]);
+		const root = this.projectedRoot(this.getLayoutRoot() ?? this.implicitScrollView);
 		const { columns, rows } = this.terminal;
 		this.whileLayingOut(() => {
 			const frame = this.bridge.layout(this.document, root, Math.max(1, columns), Math.max(1, rows), undefined, false);

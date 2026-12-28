@@ -453,6 +453,11 @@ describe("DOM focus and events", () => {
 		pointer.handle(press(1, 1), false);
 		pointer.handle(release(1, 1), false);
 		assert.strictEqual(document.activeElement, fieldB);
+
+		transcript.addEventListener("pointerdown", () => fieldA.focus(), { once: true });
+		pointer.handle(press(1, 2), false);
+		pointer.handle(release(1, 2), false);
+		assert.strictEqual(document.activeElement, fieldA);
 	});
 
 	it("gives the focus to a Dialog when a left press in it is on what cannot have the focus", () => {

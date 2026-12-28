@@ -8,7 +8,7 @@ import { CellAttr, CellBuffer, ColorMode, packColor } from "../src/dom/cell-buff
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
 import { Box, ScrollView, type SpanStyle } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
-import { isTextSelectable, replaceTextWhileLayingOut, Span, TextBlock } from "../src/dom/text.ts";
+import { isTextSelectable, Span, TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import { wrapTextWithAnsi } from "../src/utils.ts";
 
@@ -501,8 +501,6 @@ describe("TextBlock", () => {
 			assert.deepStrictEqual(children, [x]);
 			container.replaceChildren(z, "d", y);
 			assert.deepStrictEqual(children, [z, y]);
-			replaceTextWhileLayingOut(container, ["e", x]);
-			assert.deepStrictEqual(children, [x]);
 			container.textContent = "f";
 			assert.deepStrictEqual(children, []);
 			assert.strictEqual(container.children, children);
@@ -942,7 +940,6 @@ describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
 		b.after("2");
 		assert.strictEqual(block.textContent, "a1b2c");
 
-		// Passing preceding sibling and self to before/after (viablePreviousSibling of b is "1")
 		b.before(a, "0");
 		assert.strictEqual(block.textContent, "1a0b2c");
 		assert.deepStrictEqual(block.children, [a, b, c]);
@@ -951,12 +948,10 @@ describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
 		assert.strictEqual(block.textContent, "1a0bx2c");
 		assert.deepStrictEqual(block.children, [a, b, c]);
 
-		// viableNextSibling of b is "x2", so c and "y" are inserted right before "x2"
 		b.after(c, "y");
 		assert.strictEqual(block.textContent, "1a0bcyx2");
 		assert.deepStrictEqual(block.children, [a, b, c]);
 
-		// When c is immediately adjacent after b, viableNextSibling skips c to end ("yx2")
 		const p = new Span("p");
 		const q = new Span("q");
 		const r = new Span("r");
@@ -972,7 +967,6 @@ describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
 		assert.strictEqual(adj.textContent, "q?r!");
 		assert.strictEqual(p.parentElement, null);
 		assert.deepStrictEqual(adj.children, [q, r]);
-		// Adjacent replaceWith(nextSibling)
 		q.replaceWith(r);
 		assert.strictEqual(adj.textContent, "r?!");
 		assert.deepStrictEqual(adj.children, [r]);
@@ -983,7 +977,6 @@ describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
 		assert.strictEqual(trio.textContent, "yz");
 		assert.deepStrictEqual(trio.children, [y, z]);
 
-		// replaceWith containing self and adjacent siblings
 		b.replaceWith("[", b, "]");
 		assert.strictEqual(block.textContent, "1a0[b]cyx2");
 		assert.deepStrictEqual(block.children, [a, b, c]);
@@ -993,12 +986,10 @@ describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
 		assert.strictEqual(b.parentElement, null);
 		assert.deepStrictEqual(block.children, [a, c]);
 
-		// replaceWith empty removes the span
 		c.replaceWith();
 		assert.strictEqual(c.parentElement, null);
 		assert.deepStrictEqual(block.children, [a]);
 
-		// Cannot insert ancestor into descendant via sibling mutation
 		const outer = new Span("o");
 		const inner = new Span("i");
 		outer.append(inner);
@@ -1031,16 +1022,13 @@ describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
 		const child = new TrackedSpan("child");
 		s1.append(child);
 
-		// Mutations while detached fire no lifecycle callbacks
 		block.append(s1);
 		assert.deepStrictEqual(events, []);
 
-		// Connecting the block connects its nested spans
 		document.root.append(block);
 		assert.deepStrictEqual(events, ["+s1:true", "+child:true"]);
 		events.length = 0;
 
-		// Inserting/replacing/removing spans while connected fires callbacks
 		block.prepend(s2);
 		assert.deepStrictEqual(events, ["+s2:true"]);
 		events.length = 0;
@@ -1050,17 +1038,14 @@ describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
 		assert.deepStrictEqual(events, ["-s2:false", "+s3:true"]);
 		events.length = 0;
 
-		// Moving a connected span fires disconnect then connect
 		block.append(s3);
 		assert.deepStrictEqual(events, ["-s3:false", "+s3:true"]);
 		events.length = 0;
 
-		// Removing the span fires disconnect on subtree
 		s1.remove();
 		assert.deepStrictEqual(events, ["-s1:false", "-child:false"]);
 		events.length = 0;
 
-		// Replacing children with textContent disconnects remaining spans
 		block.textContent = "plain";
 		assert.deepStrictEqual(events, ["-s3:false"]);
 	});
@@ -1083,7 +1068,6 @@ describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
 		const empty = new TextBlock("");
 		document.root.append(wrapped, nowrap, clamped, fixedHeight, empty);
 
-		// Not laid out yet -> all zeros
 		assert.deepStrictEqual(
 			[wrapped.clientWidth, wrapped.clientHeight, wrapped.scrollWidth, wrapped.scrollHeight],
 			[0, 0, 0, 0],
@@ -1111,19 +1095,16 @@ describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
 			[8, 0, 8, 0],
 		);
 
-		// Reading geometry after mutation triggers ensureFreshLayout without calling paint/layoutDocument
 		clamped.textContent = "one\ntwo\nthree\nfour";
 		assert.strictEqual(clamped.clientHeight, 2);
 		assert.strictEqual(clamped.scrollHeight, 4);
 
-		// Hidden block returns all zeros
 		wrapped.hidden = true;
 		assert.deepStrictEqual(
 			[wrapped.clientWidth, wrapped.clientHeight, wrapped.scrollWidth, wrapped.scrollHeight],
 			[0, 0, 0, 0],
 		);
 
-		// Wide character in a 1-column block reports unclipped scrollWidth
 		const narrowDoc = createDocument(1, 3);
 		const wide = new TextBlock("汉");
 		narrowDoc.document.root.append(wide);

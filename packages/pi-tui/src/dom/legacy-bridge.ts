@@ -657,9 +657,17 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	/** The element that shows the component, in the layout itself or in another component of it, if one does. */
 	elementOf(component: Component): Element | undefined {
 		const element = this.nodes.get(component)?.element;
-		if (element || !isDomComponent(component)) return element;
-		const box = component[DOM_ELEMENT]();
-		return box.isConnected ? box : undefined;
+		if (element || !this.attached?.isConnected || !isDomComponent(component)) return element;
+		const extras = rootOf(this.attached)[layoutSymbol].extras;
+		if (!extras) return undefined;
+		const outer = extras.layingOut;
+		extras.layingOut = true;
+		try {
+			const box = component[DOM_ELEMENT]();
+			return box.isConnected ? box : undefined;
+		} finally {
+			extras.layingOut = outer;
+		}
 	}
 
 	/** The innermost focusable component whose element holds `element`. */

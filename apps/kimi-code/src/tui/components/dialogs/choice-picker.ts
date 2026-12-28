@@ -48,7 +48,6 @@ import {
   fadeUnlessFocused,
   indented,
   indentedLine,
-  keepScrollbarOffText,
   listView,
   ONE_ROW,
   PointerPressTracker,
@@ -360,9 +359,17 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     return this.ensureElements().foot;
   }
 
+  private connectedSynced = false;
+
   consumeLayoutChange(): boolean {
-    const root = this.elements?.root;
-    if (root?.isConnected !== true || !keepScrollbarOffText(root)) return false;
+    const elements = this.elements;
+    const connected = elements?.root?.isConnected === true || elements?.head.isConnected === true;
+    if (!connected) {
+      this.connectedSynced = false;
+      return false;
+    }
+    if (this.connectedSynced) return false;
+    this.connectedSynced = true;
     this.updateElements();
     return true;
   }

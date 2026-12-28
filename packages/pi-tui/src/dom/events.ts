@@ -338,12 +338,11 @@ function matches(listener: Listener, type: string, callback: (event: never) => v
 export function dispatch(
 	target: Element,
 	event: TuiEvent<unknown, unknown>,
-	bubbles: boolean,
 	listenersOf: (element: Element) => Listeners | undefined,
 ): boolean {
 	const path: Element[] = [];
 	for (let element: Element | null = target; element; element = element.parentElement) path.push(element);
-	if (event.bubbles !== bubbles) (event as { bubbles: boolean }).bubbles = bubbles;
+	const { bubbles } = event;
 	return sending(event, target, () => {
 		for (let index = path.length - 1; index > 0 && !stopped(event, PROPAGATION_STOPPED); index--) {
 			invoke(path[index]!, event, listenersOf(path[index]!), true);
@@ -373,9 +372,12 @@ function sending(event: TuiEvent<unknown, unknown>, target: Element | TuiDocumen
 	if (stopped(event, DISPATCHING)) throw new Error(`The ${event.type} event is being dispatched already`);
 	event[flagsSymbol] |= DISPATCHING;
 	event[targetSymbol] = target;
-	send();
-	event[currentTargetSymbol] = null;
-	event[flagsSymbol] &= DEFAULT_PREVENTED;
+	try {
+		send();
+	} finally {
+		event[currentTargetSymbol] = null;
+		event[flagsSymbol] &= DEFAULT_PREVENTED;
+	}
 	return !event.defaultPrevented;
 }
 

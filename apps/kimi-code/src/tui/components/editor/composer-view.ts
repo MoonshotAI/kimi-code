@@ -7,6 +7,8 @@ import {
   themeColor,
   type CharStyle,
   type ThemeColor,
+  type TuiKeyboardEvent,
+  type TuiPasteEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
 import { t, type LocalizedText } from '#/tui/i18n';
@@ -45,16 +47,55 @@ export interface ComposerFrame {
   readonly screenRows: number;
 }
 
+export interface DocumentInputHandlers {
+  readonly keydown: (event: TuiKeyboardEvent, docRoot: Box) => void;
+  readonly paste: (event: TuiPasteEvent, docRoot: Box) => void;
+}
+
 class ComposerRootBox extends Box {
-  onConnect: (() => void) | undefined;
-  onDisconnect: (() => void) | undefined;
+  #abort: AbortController | null = null;
+  #handlers: DocumentInputHandlers | null = null;
+
+  bindDocumentInput(handlers: DocumentInputHandlers): void {
+    this.#handlers = handlers;
+    if (this.isConnected) {
+      this.#attachDocumentListeners();
+    }
+  }
 
   override connectedCallback(): void {
-    this.onConnect?.();
+    this.#attachDocumentListeners();
   }
 
   override disconnectedCallback(): void {
-    this.onDisconnect?.();
+    this.#abort?.abort();
+    this.#abort = null;
+  }
+
+  #attachDocumentListeners(): void {
+    this.#abort?.abort();
+    const handlers = this.#handlers;
+    const docRoot = this.ownerDocument?.root;
+    if (handlers === null || docRoot === undefined) {
+      this.#abort = null;
+      return;
+    }
+    this.#abort = new AbortController();
+    const { signal } = this.#abort;
+    docRoot.addEventListener(
+      'paste',
+      (event) => {
+        handlers.paste(event, docRoot);
+      },
+      { signal },
+    );
+    docRoot.addEventListener(
+      'keydown',
+      (event) => {
+        handlers.keydown(event, docRoot);
+      },
+      { signal },
+    );
   }
 }
 

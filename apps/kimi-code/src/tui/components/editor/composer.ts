@@ -382,41 +382,24 @@ export class Composer
       this.completeAfter(this.keyEdit);
     });
 
-    let rootAbort: AbortController | undefined;
-    root.onConnect = () => {
-      rootAbort?.abort();
-      rootAbort = new AbortController();
-      const docRoot = root.ownerDocument?.root;
-      if (docRoot === undefined) return;
-      docRoot.addEventListener(
-        'paste',
-        (event) => {
-          if (event.target !== docRoot || event.defaultPrevented || !this.acceptsUnfocusedInput()) {
-            return;
-          }
-          event.preventDefault();
-          textArea.focus();
-          this.handlePaste(event.text);
-        },
-        { signal: rootAbort.signal },
-      );
-      docRoot.addEventListener(
-        'keydown',
-        (event) => {
-          if (event.target !== docRoot || event.defaultPrevented || !this.acceptsUnfocusedInput()) {
-            return;
-          }
-          if (matchesKey(event.sequence, Key.tab)) return;
-          if (!matchesKey(event.sequence, Key.escape)) textArea.focus();
-          onTextAreaKeydown(event);
-        },
-        { signal: rootAbort.signal },
-      );
-    };
-    root.onDisconnect = () => {
-      rootAbort?.abort();
-      rootAbort = undefined;
-    };
+    root.bindDocumentInput({
+      paste: (event, docRoot) => {
+        if (event.target !== docRoot || event.defaultPrevented || !this.acceptsUnfocusedInput()) {
+          return;
+        }
+        event.preventDefault();
+        textArea.focus();
+        this.handlePaste(event.text);
+      },
+      keydown: (event, docRoot) => {
+        if (event.target !== docRoot || event.defaultPrevented || !this.acceptsUnfocusedInput()) {
+          return;
+        }
+        if (matchesKey(event.sequence, Key.tab)) return;
+        if (!matchesKey(event.sequence, Key.escape)) textArea.focus();
+        onTextAreaKeydown(event);
+      },
+    });
   }
 
   private handleKey(key: KeyPress): KeyOutcome {

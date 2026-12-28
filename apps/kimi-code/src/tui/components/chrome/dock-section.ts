@@ -209,8 +209,8 @@ export abstract class DockSection extends VStack {
     const layout = this.currentLayout;
     if (layout === undefined) {
       const root = new Box();
-      root.append(partNode('head'), partNode('body'), partNode('foot'));
       this.domRoot = root;
+      root.append(partNode('head'), partNode('body'), partNode('foot'));
       return root;
     }
     const root = new DomScrollView();
@@ -220,8 +220,11 @@ export abstract class DockSection extends VStack {
       flexShrink: 1,
       minHeight: 0,
       maxHeight: layout.maxBodyRows,
+      scrollbarGutter: 'stable',
       userSelect: 'contain',
     });
+    this.domScroll = scroll;
+    this.domRoot = root;
     scroll.append(gutterBox(partNode('body')));
     if (layout.follow === 'end') {
       this.domFollowingEnd = true;
@@ -235,8 +238,6 @@ export abstract class DockSection extends VStack {
       const moved = forBody && this.scrollBody(event.deltaY);
       if (moved || !panelScrolls) event.preventDefault();
     });
-    this.domScroll = scroll;
-    this.domRoot = root;
     return root;
   }
 
@@ -426,11 +427,9 @@ export abstract class DockSection extends VStack {
     const root = this.domRoot;
     const [body] = scroll.children;
     if (!(root instanceof DomScrollView) || !(body instanceof Box)) return false;
-    const panelScrolls = root.scrollHeight > root.clientHeight;
-    const width = panelScrolls ? Math.max(1, root.clientWidth - CHROME_GUTTER) : undefined;
-    if (scroll.style.width === width) return false;
-    scroll.style.width = width;
-    body.style.paddingRight = panelScrolls ? 0 : CHROME_GUTTER;
+    const nextPadding = root.scrollHeight > root.clientHeight ? 0 : CHROME_GUTTER;
+    if (body.style.paddingRight === nextPadding) return false;
+    body.style.paddingRight = nextPadding;
     return true;
   }
 

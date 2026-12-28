@@ -514,7 +514,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private currentLayout: LayoutFrame | undefined;
 	private readonly layoutEffects = new LayoutEffects();
 	private readonly implicitDocument: Component;
-	private readonly implicitScrollView: ScrollView;
+	protected readonly implicitScrollView: ScrollView;
 	private readonly flashes: AltScreenFlashContainer;
 	private readonly modes: AltScreenModes;
 	protected imageProtocol: ImageProtocol = null;

@@ -33,6 +33,7 @@ import {
 	notifyConnected,
 	notifyDisconnected,
 	type PaintContext,
+	sameStyleValue,
 	type Rect,
 	rendered,
 	rootOf,
@@ -582,34 +583,43 @@ function attachNodesInto(container: TextBlock | Span, index: number, nodes: read
 	return insertedSpans;
 }
 
+function finishInlineInsert(
+	container: TextBlock | Span,
+	insertAt: number,
+	nodes: readonly InlineNode[],
+	edit: { readonly block: TextBlock; readonly start: number; readonly deleted: number } | undefined,
+	observer: TextChangeObserver | undefined,
+): void {
+	const inserted = edit ? renderedLengthOfList(nodes) : 0;
+	const insertedSpans = attachNodesInto(container, insertAt, nodes);
+	relayoutText(container);
+	if (observer && edit && (edit.deleted > 0 || inserted > 0)) {
+		observer[textReplacedSymbol]!(edit.block, edit.start, edit.deleted, inserted);
+	}
+	if (container.isConnected) {
+		for (const span of insertedSpans) notifyConnected(span);
+	}
+}
+
 function insertInlineNodes(
 	container: TextBlock | Span,
 	nodes: readonly InlineNode[],
 	atStart: boolean,
-	relayout = true,
 ): void {
 	assertCanContain(container, nodes);
 	const normalized = dedupeInlineNodes(nodes);
 	for (const node of normalized) {
-		if (typeof node !== "string") detachSpan(node, relayout);
+		if (typeof node !== "string") detachSpan(node, true);
 	}
 	const block = blockAround(container);
 	const observer = block ? textObserverOf(block) : undefined;
 	const where = observer ? renderedStartOf(container) : undefined;
 	const list = container[contentSymbol].nodes;
 	const insertAt = atStart ? 0 : list.length;
-	const offset = where ? where.start + (atStart ? 0 : renderedLengthOfList(list)) : 0;
-	const inserted = where ? renderedLengthOfList(normalized) : 0;
-	const insertedSpans = attachNodesInto(container, insertAt, normalized);
-	if (relayout) relayoutText(container);
-	else if (block) {
-		changed(block[contentSymbol]);
-		invalidateLayout(block);
-	}
-	if (observer && where && inserted > 0) observer[textReplacedSymbol]!(where.block, offset, 0, inserted);
-	if (container.isConnected) {
-		for (const span of insertedSpans) notifyConnected(span);
-	}
+	const edit = where
+		? { block: where.block, start: where.start + (atStart ? 0 : renderedLengthOfList(list)), deleted: 0 }
+		: undefined;
+	finishInlineInsert(container, insertAt, normalized, edit, observer);
 }
 
 function clearInlineNodes(container: TextBlock | Span): Span[] {
@@ -631,14 +641,14 @@ function removeSpan(span: Span): void {
 }
 
 function append(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
-	insertInlineNodes(container, nodes, false, true);
+	insertInlineNodes(container, nodes, false);
 }
 
 function prepend(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
-	insertInlineNodes(container, nodes, true, true);
+	insertInlineNodes(container, nodes, true);
 }
 
-function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode[], relayout = true): void {
+function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
 	assertCanContain(container, nodes);
 	const normalized = dedupeInlineNodes(nodes);
 	const block = blockAround(container);
@@ -651,20 +661,41 @@ function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode
 		for (const span of removed) notifyDisconnected(span);
 	}
 	for (const node of normalized) {
-		if (typeof node !== "string") detachSpan(node, relayout);
+		if (typeof node !== "string") detachSpan(node, true);
 	}
-	const inserted = where ? renderedLengthOfList(normalized) : 0;
-	const insertedSpans = attachNodesInto(container, 0, normalized);
-	if (relayout) relayoutText(container);
-	else if (block) {
-		changed(block[contentSymbol]);
-		invalidateLayout(block);
+	const edit = where ? { block: where.block, start: where.start, deleted } : undefined;
+	finishInlineInsert(container, 0, normalized, edit, observer);
+}
+
+function insertionIndexFor(
+	list: readonly InlineNode[],
+	target: Span,
+	targetIdx: number,
+	spanSet: ReadonlySet<Span>,
+	mode: "before" | "after" | "replaceWith",
+): number {
+	let boundaryEnd: number;
+	if (mode === "before") {
+		let prevIdx = targetIdx - 1;
+		while (prevIdx >= 0 && typeof list[prevIdx] !== "string" && spanSet.has(list[prevIdx] as Span)) prevIdx--;
+		boundaryEnd = prevIdx + 1;
+	} else {
+		let nextIdx = targetIdx + 1;
+		while (nextIdx < list.length && typeof list[nextIdx] !== "string" && spanSet.has(list[nextIdx] as Span)) nextIdx++;
+		boundaryEnd = nextIdx;
 	}
-	if (observer && where && (deleted > 0 || inserted > 0)) {
-		observer[textReplacedSymbol]!(where.block, where.start, deleted, inserted);
+	let insertIdx = 0;
+	for (let index = 0; index < boundaryEnd; index++) {
+		const item = list[index]!;
+		if (typeof item !== "string" && (spanSet.has(item) || (mode === "replaceWith" && item === target))) continue;
+		insertIdx++;
 	}
-	if (container.isConnected) {
-		for (const span of insertedSpans) notifyConnected(span);
+	return insertIdx;
+}
+
+function detachMovedSpans(nodes: readonly InlineNode[]): void {
+	for (const node of nodes) {
+		if (typeof node !== "string") detachSpan(node, true, false);
 	}
 }
 
@@ -685,32 +716,14 @@ function mutateAroundSpan(
 	const targetIdx = list.indexOf(target);
 	if (targetIdx < 0) return;
 
-	let boundaryEnd: number;
-	if (mode === "before") {
-		let prevIdx = targetIdx - 1;
-		while (prevIdx >= 0 && typeof list[prevIdx] !== "string" && spanSet.has(list[prevIdx] as Span)) prevIdx--;
-		boundaryEnd = prevIdx + 1;
-	} else {
-		let nextIdx = targetIdx + 1;
-		while (nextIdx < list.length && typeof list[nextIdx] !== "string" && spanSet.has(list[nextIdx] as Span)) nextIdx++;
-		boundaryEnd = nextIdx;
-	}
-
-	let insertIdx = 0;
-	for (let index = 0; index < boundaryEnd; index++) {
-		const item = list[index]!;
-		if (typeof item !== "string" && (spanSet.has(item) || (mode === "replaceWith" && item === target))) continue;
-		insertIdx++;
-	}
-
-	// Single-event fast path for replaceWith when target is not re-inserted and no moved spans live in the same block.
+	const insertIdx = insertionIndexFor(list, target, targetIdx, spanSet, mode);
 	const targetBlock = blockAround(parent);
+	const observer = targetBlock ? textObserverOf(targetBlock) : undefined;
 	const sameBlockMove =
 		targetBlock !== undefined &&
 		[...spanSet].some((span) => span !== target && blockAround(span) === targetBlock);
 
 	if (mode === "replaceWith" && !spanSet.has(target) && !sameBlockMove) {
-		const observer = targetBlock ? textObserverOf(targetBlock) : undefined;
 		const where = observer ? renderedStartOf(target) : undefined;
 		const deleted = where ? renderedLengthOf(target) : 0;
 		const wasConnected = parent.isConnected;
@@ -718,63 +731,21 @@ function mutateAroundSpan(
 		target[layoutSymbol].parent = null;
 		syncChildren(parent);
 		if (wasConnected) notifyDisconnected(target);
-		for (const node of normalized) {
-			if (typeof node !== "string") detachSpan(node, true, false);
-		}
-		const inserted = where ? renderedLengthOfList(normalized) : 0;
-		const insertedSpans = attachNodesInto(parent, insertIdx, normalized);
-		relayoutText(parent);
-		if (observer && where && (deleted > 0 || inserted > 0)) {
-			observer[textReplacedSymbol]!(where.block, where.start, deleted, inserted);
-		}
-		if (parent.isConnected) {
-			for (const span of insertedSpans) notifyConnected(span);
-		}
+		detachMovedSpans(normalized);
+		const edit = where ? { block: where.block, start: where.start, deleted } : undefined;
+		finishInlineInsert(parent, insertIdx, normalized, edit, observer);
 		return;
 	}
 
 	if (mode === "replaceWith" && !spanSet.has(target)) {
 		detachSpan(target, true, false);
 	}
-	for (const node of normalized) {
-		if (typeof node !== "string") detachSpan(node, true, false);
-	}
-	const observer = targetBlock ? textObserverOf(targetBlock) : undefined;
+	detachMovedSpans(normalized);
 	const where = observer ? renderedStartOf(parent) : undefined;
-	const offset = where ? where.start + renderedLengthOfList(list, 0, insertIdx) : 0;
-	const inserted = where ? renderedLengthOfList(normalized) : 0;
-	const insertedSpans = attachNodesInto(parent, insertIdx, normalized);
-	relayoutText(parent);
-	if (observer && where && inserted > 0) observer[textReplacedSymbol]!(where.block, offset, 0, inserted);
-	if (parent.isConnected) {
-		for (const span of insertedSpans) notifyConnected(span);
-	}
-}
-
-function isStyleColor(value: unknown): value is StyleColor {
-	if (typeof value !== "object" || value === null) return false;
-	const kind = (value as { readonly kind?: unknown }).kind;
-	return (
-		kind === "theme" || kind === "alpha" || kind === "mix" || kind === "rgb" || kind === "indexed" || kind === "oklch"
-	);
-}
-
-function sameStyleColor(a: StyleColor, b: StyleColor): boolean {
-	if (a === b) return true;
-	if (a.kind !== b.kind) return false;
-	if (a.kind === "theme" && b.kind === "theme") return a.name === b.name;
-	if (a.kind === "indexed" && b.kind === "indexed") return a.index === b.index;
-	if (a.kind === "rgb" && b.kind === "rgb") return a.r === b.r && a.g === b.g && a.b === b.b;
-	if (a.kind === "oklch" && b.kind === "oklch") {
-		return Object.is(a.l, b.l) && Object.is(a.c, b.c) && Object.is(a.h, b.h);
-	}
-	if (a.kind === "mix" && b.kind === "mix") {
-		return Object.is(a.ratio, b.ratio) && sameStyleColor(a.a, b.a) && sameStyleColor(a.b, b.b);
-	}
-	if (a.kind === "alpha" && b.kind === "alpha") {
-		return Object.is(a.alpha, b.alpha) && sameStyleColor(a.color, b.color);
-	}
-	return false;
+	const edit = where
+		? { block: where.block, start: where.start + renderedLengthOfList(list, 0, insertIdx), deleted: 0 }
+		: undefined;
+	finishInlineInsert(parent, insertIdx, normalized, edit, observer);
 }
 
 function sameSpanStyle(a: object, b: object): boolean {
@@ -782,12 +753,7 @@ function sameSpanStyle(a: object, b: object): boolean {
 	const keysB = Object.keys(b);
 	if (keysA.length !== keysB.length) return false;
 	for (const key of keysA) {
-		if (!Object.hasOwn(b, key)) return false;
-		const va = Reflect.get(a, key);
-		const vb = Reflect.get(b, key);
-		if (Object.is(va, vb)) continue;
-		if (isStyleColor(va) && isStyleColor(vb) && sameStyleColor(va, vb)) continue;
-		return false;
+		if (!Object.hasOwn(b, key) || !sameStyleValue(Reflect.get(a, key), Reflect.get(b, key))) return false;
 	}
 	return true;
 }
@@ -895,14 +861,6 @@ export function reconcileTextWhileLayingOut(target: TextBlock, nodes: readonly I
 	}
 }
 
-/**
- * Replaces the children, without asking the document for a frame: for a caller that builds its text while the frame
- * that shows it is being laid out, which is too late to ask for that frame and too early to need another.
- */
-export function replaceTextWhileLayingOut(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
-	replaceChildren(container, nodes, false);
-}
-
 /** Reconciles the children of `from` into `to` incrementally without asking the document for a frame. */
 export function moveTextWhileLayingOut(from: TextBlock, to: TextBlock): void {
 	reconcileTextWhileLayingOut(to, [...from[contentSymbol].nodes]);
@@ -911,7 +869,19 @@ export function moveTextWhileLayingOut(from: TextBlock, to: TextBlock): void {
 function setTextContent(container: TextBlock | Span, text: string): void {
 	const list = container[contentSymbol].nodes;
 	if (text === "" ? list.length === 0 : list.length === 1 && list[0] === text) return;
-	replaceChildren(container, text === "" ? [] : [text], true);
+	if (container.children.length === 0) {
+		const block = blockAround(container);
+		const observer = block ? textObserverOf(block) : undefined;
+		const oldText = observer && block ? renderedTextOfBlock(block) : undefined;
+		list.length = 0;
+		if (text !== "") list.push(text);
+		relayoutText(container);
+		if (observer && block && oldText !== undefined) {
+			notifyTextDiff(observer, block, oldText, renderedTextOfBlock(block));
+		}
+		return;
+	}
+	replaceChildren(container, text === "" ? [] : [text]);
 }
 
 class RowCells implements ParsedLine {

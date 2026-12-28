@@ -1140,7 +1140,7 @@ export abstract class TextControl extends Element {
 		to.push(this.captureSnapshot());
 		const valueChanged = snapshot.value !== this.rawValue;
 		this.restoreSnapshot(snapshot);
-		if (valueChanged) dispatchEvent(this, new TuiEvent("input", { bubbles: true }), true);
+		if (valueChanged) dispatchEvent(this, new TuiEvent("input", { bubbles: true }));
 		this.notifySelectionChange();
 		return true;
 	}
@@ -1161,7 +1161,7 @@ export abstract class TextControl extends Element {
 		this.lastEditKind = null;
 		const previous = this.rawValue;
 		this.replaceText(this.selectionStart, this.selectionEnd, clean);
-		if (this.rawValue !== previous) dispatchEvent(this, new TuiEvent("input", { bubbles: true }), true);
+		if (this.rawValue !== previous) dispatchEvent(this, new TuiEvent("input", { bubbles: true }));
 		this.notifySelectionChange();
 		return true;
 	}
@@ -1190,7 +1190,7 @@ export abstract class TextControl extends Element {
 	private commitValueChange(): boolean {
 		if (this.rawValue === this.committedValue) return false;
 		this.committedValue = this.rawValue;
-		dispatchEvent(this, new TuiEvent("change", { bubbles: true }), true);
+		dispatchEvent(this, new TuiEvent("change", { bubbles: true }));
 		return true;
 	}
 
@@ -1529,7 +1529,7 @@ export abstract class TextControl extends Element {
 		this.pendingCaretReveal = false;
 		this.currentScrollTop = clamped;
 		invalidateLayout(this)?.requestRender();
-		dispatchEvent(this, new TuiEvent("scroll"), false);
+		dispatchEvent(this, new TuiEvent("scroll"));
 		return true;
 	}
 
@@ -1770,7 +1770,7 @@ export abstract class TextControl extends Element {
 	/** Makes an edit of the user's and tells the listeners. What undo and the next edit go by has to be set before. */
 	private commitEdit(start: number, end: number, replacement: string, marks = EMPTY_MARKS): void {
 		this.replaceText(start, end, replacement, marks);
-		dispatchEvent(this, new TuiEvent("input", { bubbles: true }), true);
+		dispatchEvent(this, new TuiEvent("input", { bubbles: true }));
 		this.notifySelectionChange();
 	}
 
@@ -1805,7 +1805,7 @@ export abstract class TextControl extends Element {
 		if (anchor === this.notifiedAnchor && focus === this.notifiedFocus) return;
 		this.notifiedAnchor = anchor;
 		this.notifiedFocus = focus;
-		dispatchEvent(this, new TuiEvent("selectionchange"), false);
+		dispatchEvent(this, new TuiEvent("selectionchange"));
 	}
 
 	/**
@@ -1935,7 +1935,7 @@ export abstract class TextControl extends Element {
 			return;
 		}
 		const layout = this.getLayout(this.wrapWidthFor(shown.width));
-		if (this.scrollToCaret({ ...shown, layout })) dispatchEvent(this, new TuiEvent("scroll"), false);
+		if (this.scrollToCaret({ ...shown, layout })) dispatchEvent(this, new TuiEvent("scroll"));
 	}
 
 	/**

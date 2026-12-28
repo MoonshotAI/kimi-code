@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { VStack } from "../src/components/v-stack.ts";
 import { DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { Dialog } from "../src/dom/dialog.ts";
-import { getOwnerDocument, TuiDocument } from "../src/dom/document.ts";
+import { TuiDocument } from "../src/dom/document.ts";
 import { Box, type Element } from "../src/dom/element.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
 import { TestTui } from "./test-tui.ts";
@@ -248,7 +248,6 @@ describe("ownerDocument", () => {
 		document.root.append(block);
 		for (const element of [document.root, block, span]) {
 			assert.strictEqual(element.ownerDocument, document);
-			assert.strictEqual(getOwnerDocument(element), document);
 		}
 		block.remove();
 		assert.strictEqual(span.ownerDocument, null);
