@@ -28,8 +28,8 @@ import { codeHighlightPool } from './lib/codeHighlightWorker';
 import { MARKDOWN_CODE_THEME, MARKDOWN_CODE_THEME_DARK } from './lib/codeTheme';
 import { isMarkdownCodeHeader, markdownFenceSources } from './lib/codePreview';
 import { listMarkerWidth } from './lib/listMarkerWidth';
-import { HistoryImageCacheKey } from './lib/historyImages';
-import { acquireLocalImage, displayImageUrl, isDirectImage, materializeLocalImage } from './lib/localImageUrls';
+import { HistoryImageCacheKey, imageResolverToken } from './lib/historyImages';
+import { acquireLocalImage, displayImageUrl, invalidateLocalImageBlobUrl, isDirectImage, isRevokedLocalImageBlobUrl, materializeLocalImage } from './lib/localImageUrls';
 import { createMarkdownImageSizes, MarkdownImageSizesKey, pendingImageIndex, pendingImageSrc, type ImageSize } from './lib/imageSizes';
 import { copyCodeBlockFallback, copyTextToClipboard } from './lib/clipboard';
 import { markdownTableSources } from './lib/tableSource';
@@ -219,11 +219,29 @@ const allowBatchRender = computed(() => !props.streaming && !historyState);
 let disposed = false;
 let imageResolutionEpoch = 0;
 
+const MAX_BLOB_EVICTION_RETRIES = 2;
+const resolveImageToken = computed(() => imageResolverToken(props.resolveImage ?? injectedResolveImage));
+const cacheGeneration = imageCache?.generation?.();
+const brokenImagesKey = `${historyKey}:broken-images`;
+const savedBrokenImages = historyState?.get(brokenImagesKey) as
+  | { text: string; resolver: unknown; generation: number | undefined; sources: Set<string> }
+  | undefined;
+const brokenBlobImages = new Set<string>(
+  savedBrokenImages &&
+  savedBrokenImages.text === props.text &&
+  savedBrokenImages.resolver === resolveImageToken.value &&
+  savedBrokenImages.generation === cacheGeneration
+    ? savedBrokenImages.sources
+    : undefined,
+);
+
 const ownedImages = new Map<string, () => void>();
 const resolvedImages = reactive(new Map<string, string>());
-const cachedImages = imageKey ? imageCache?.get(imageKey, props.text) : undefined;
+for (const src of brokenBlobImages) resolvedImages.set(src, '');
+const cachedImages = imageKey ? imageCache?.get(imageKey, props.text, resolveImageToken.value) : undefined;
 if (cachedImages) {
   for (const [src, url] of cachedImages) {
+    if (brokenBlobImages.has(src)) continue;
     if (url.startsWith('blob:')) {
       const release = retainImageObjectUrl(url);
       if (!release) continue;
@@ -235,8 +253,8 @@ if (cachedImages) {
 const pendingImages = new Set<string>();
 const staleImages = new Set<string>();
 const retriedBlobImages = new Set<string>();
+const blobEvictionRetries = new Map<string, number>();
 const unconvertibleImages = new Set<string>();
-const cacheGeneration = imageCache?.generation?.();
 let syncedCacheText: string | undefined = cachedImages ? props.text : undefined;
 
 const images = computed(() => imageSources(markdownBody.value));
@@ -261,10 +279,27 @@ function cacheGenerationCurrent(): boolean {
   return cacheGeneration === undefined || imageCache?.generation?.() === cacheGeneration;
 }
 
+function syncBrokenBlobImages(): void {
+  if (!historyState) return;
+  if (brokenBlobImages.size > 0 && cacheGenerationCurrent()) {
+    historyState.set(brokenImagesKey, {
+      text: props.text,
+      resolver: resolveImageToken.value,
+      generation: cacheGeneration,
+      sources: new Set(brokenBlobImages),
+    });
+  } else {
+    historyState.delete(brokenImagesKey);
+  }
+}
+
 function syncHistoryImageCache(): void {
   if (!imageKey || !imageCache || !cacheGenerationCurrent()) return;
-  if (resolvedImages.size > 0) {
-    imageCache.set(imageKey, props.text, resolvedImages);
+  const cacheable = staleImages.size === 0
+    ? resolvedImages
+    : new Map([...resolvedImages].filter(([src]) => !staleImages.has(src)));
+  if (cacheable.size > 0) {
+    imageCache.set(imageKey, props.text, cacheable, resolveImageToken.value);
     syncedCacheText = props.text;
   } else {
     imageCache.delete?.(imageKey);
@@ -297,17 +332,50 @@ function pruneUnusedImages(): void {
     resolvedImages.delete(src);
     staleImages.delete(src);
     retriedBlobImages.delete(src);
+    blobEvictionRetries.delete(src);
     unconvertibleImages.delete(src);
     releaseOwnedImage(src);
     removed = true;
   }
+  let brokenChanged = false;
+  for (const src of brokenBlobImages) {
+    if (active.has(src)) continue;
+    brokenBlobImages.delete(src);
+    retriedBlobImages.delete(src);
+    blobEvictionRetries.delete(src);
+    brokenChanged = true;
+  }
+  if (brokenChanged || brokenBlobImages.size > 0) syncBrokenBlobImages();
   if (removed) syncHistoryImageCache();
 }
 
+function upgradeMaterializedImages(): void {
+  let upgraded = false;
+  for (const [src, url] of resolvedImages) {
+    if (!url || url.startsWith('blob:') || staleImages.has(src) || unconvertibleImages.has(src) || !hasTextPlacement(src)) continue;
+    const materialized = materializeLocalImage(url);
+    if (materialized.url === url) {
+      unconvertibleImages.add(src);
+      continue;
+    }
+    setResolvedImage(src, materialized.url, materialized.release);
+    upgraded = true;
+  }
+  if (upgraded) syncHistoryImageCache();
+}
+
 function recoverBrokenImage(src: string, failedUrl: string): void {
-  if (disposed || retriedBlobImages.has(src)) return;
-  if (resolvedImages.get(src) !== failedUrl) return;
+  if (disposed || resolvedImages.get(src) !== failedUrl) return;
+  invalidateLocalImageBlobUrl(failedUrl);
+  if (retriedBlobImages.has(src)) {
+    brokenBlobImages.add(src);
+    setResolvedImage(src, '');
+    syncBrokenBlobImages();
+    syncHistoryImageCache();
+    return;
+  }
   retriedBlobImages.add(src);
+  blobEvictionRetries.delete(src);
   resolvedImages.delete(src);
   releaseOwnedImage(src);
   syncHistoryImageCache();
@@ -389,15 +457,18 @@ function queueImageResolution(): void {
   const epoch = imageResolutionEpoch;
   for (const [index, { src }] of images.value.entries()) {
     if (!src || placements.value[index] === 'code' || !isLocalImageSrc(src)) continue;
+    if (brokenBlobImages.has(src)) continue;
     if (resolvedImages.has(src) && !staleImages.has(src)) continue;
     if (pendingImages.has(src)) continue;
     pendingImages.add(src);
+    let retry = false;
     resolveImage(src)
       .then((url) => {
         if (disposed || epoch !== imageResolutionEpoch || !isActiveImage(src)) return;
         const resolved = url !== src ? url : '';
-        staleImages.delete(src);
         if (!resolved) {
+          staleImages.delete(src);
+          blobEvictionRetries.delete(src);
           setResolvedImage(src, '');
           syncHistoryImageCache();
           return;
@@ -406,6 +477,24 @@ function queueImageResolution(): void {
         const materialized = textPlaced
           ? materializeLocalImage(resolved)
           : { url: resolved, release: retainImageObjectUrl(resolved) };
+        if (resolved.startsWith('blob:') && !materialized.release) {
+          const attempts = blobEvictionRetries.get(src) ?? 0;
+          if (attempts < MAX_BLOB_EVICTION_RETRIES) {
+            blobEvictionRetries.set(src, attempts + 1);
+            staleImages.add(src);
+            retry = true;
+            return;
+          }
+          if (isRevokedLocalImageBlobUrl(resolved)) {
+            staleImages.delete(src);
+            blobEvictionRetries.delete(src);
+            setResolvedImage(src, '');
+            syncHistoryImageCache();
+            return;
+          }
+        }
+        staleImages.delete(src);
+        blobEvictionRetries.delete(src);
         if (textPlaced && materialized.url === resolved && !resolved.startsWith('blob:')) unconvertibleImages.add(src);
         else unconvertibleImages.delete(src);
         setResolvedImage(src, materialized.url, materialized.release);
@@ -414,18 +503,26 @@ function queueImageResolution(): void {
       .catch(() => {
         if (disposed || epoch !== imageResolutionEpoch || !isActiveImage(src)) return;
         staleImages.delete(src);
+        blobEvictionRetries.delete(src);
         setResolvedImage(src, '');
         syncHistoryImageCache();
       })
       .finally(() => {
         if (epoch === imageResolutionEpoch) pendingImages.delete(src);
+        if (retry && !disposed && epoch === imageResolutionEpoch && isActiveImage(src)) queueImageResolution();
       });
   }
 }
 
 watch(resolveImageFn, () => {
   imageResolutionEpoch += 1;
+  syncedCacheText = undefined;
   retriedBlobImages.clear();
+  blobEvictionRetries.clear();
+  if (brokenBlobImages.size > 0) {
+    brokenBlobImages.clear();
+    syncBrokenBlobImages();
+  }
   unconvertibleImages.clear();
   for (const src of resolvedImages.keys()) staleImages.add(src);
   pendingImages.clear();
@@ -449,6 +546,7 @@ watch(
   markdownBody,
   () => {
     pruneUnusedImages();
+    upgradeMaterializedImages();
     queueImageResolution();
   },
   { immediate: true },
@@ -462,7 +560,7 @@ function imageSourceOf(src: string): { key: string; pending: boolean } {
   const index = pendingImageIndex(src);
   if (index !== null) {
     const key = images.value[index]?.src ?? src;
-    return { key, pending: !resolvedImages.has(key) };
+    return { key, pending: !resolvedImages.has(key) && !brokenBlobImages.has(key) };
   }
   for (const [original, resolved] of resolvedImages) {
     if (resolved === src || displayImageUrl(resolved) === src) return { key: original, pending: false };
