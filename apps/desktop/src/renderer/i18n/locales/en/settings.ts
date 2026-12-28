@@ -481,7 +481,7 @@ export default {
   followMainModel: 'Follow main model',
   secondaryModelFollowRowHint: 'Inherits the current model and live thinking effort',
   secondaryModelAllProviderModels: 'All models',
-  secondaryModelAllProviderModelsHint: 'Updates automatically with the model list',
+  secondaryModelAllProviderModelsHint: 'Auto-updates',
   secondaryModelSelectedCount: '{n} model selected | {n} models selected',
   secondaryModelProviderEmpty: 'No models available',
   secondaryModelEmptyProviderSummary: '{provider} (no models available)',

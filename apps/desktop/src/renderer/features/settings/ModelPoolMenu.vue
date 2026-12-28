@@ -126,13 +126,19 @@ function triggerHidden(): boolean {
   return rootRef.value === null;
 }
 
+function scaledMenuWidth(): number {
+  const base = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--base-font'));
+  const density = Number.isFinite(base) && base > 0 ? base / 14 : 1;
+  return Math.round(MENU_WIDTH * density);
+}
+
 function positionMenu(): void {
   const trigger = triggerRef.value;
   const menu = menuRef.value;
   if (!trigger || !menu) return;
   menu.style.maxHeight = '';
   const anchor = trigger.getBoundingClientRect();
-  const width = Math.min(MENU_WIDTH, Math.max(0, window.innerWidth - VIEWPORT_MARGIN * 2));
+  const width = Math.min(scaledMenuWidth(), Math.max(0, window.innerWidth - VIEWPORT_MARGIN * 2));
   const left = Math.min(
     Math.max(anchor.right - width, VIEWPORT_MARGIN),
     Math.max(VIEWPORT_MARGIN, window.innerWidth - VIEWPORT_MARGIN - width),
@@ -487,9 +493,9 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  max-width: 240px;
+  max-width: calc(240px * var(--ui-density));
   height: var(--space-8);
-  padding: var(--space-1-5) 10px;
+  padding: var(--space-1-5) calc(10px * var(--ui-density));
   border: none;
   border-radius: var(--radius-md);
   background: var(--color-hover);

@@ -52,7 +52,7 @@ test('the TUI recognizes the current single-model confirmation and a failed save
 });
 
 const FOLLOW_MAIN = 'Follow main model';
-const ALL_MODELS_ROW = '<button role="option" aria-selected="false">All models<span>Updates automatically with the model list</span></button>';
+const ALL_MODELS_ROW = '<button role="option" aria-selected="false">All models<span>Auto-updates</span></button>';
 
 async function settings(page: Page, selected: readonly string[], extraOption = ''): Promise<RendererSurface> {
   const options = [FOLLOW_MAIN, 'Helper Model', 'Other Model'].map(name =>
