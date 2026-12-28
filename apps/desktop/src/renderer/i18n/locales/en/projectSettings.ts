@@ -102,7 +102,7 @@ export default {
     deleteText: 'Sub-sessions can no longer read this note. You can’t undo this.',
     deleteNote: 'Delete note',
     ask: 'Change with a prompt',
-    send: 'Send',
+    send: 'Send to the coordinator',
     askPrompt: 'Change the project’s memory notes: {text}',
     asking: 'The coordinator is changing the notes',
     nothingChanged: 'The coordinator finished without changing the notes',
