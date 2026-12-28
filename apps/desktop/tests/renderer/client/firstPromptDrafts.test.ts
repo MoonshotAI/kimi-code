@@ -64,3 +64,38 @@ it('keeps both drafts in the tab when browser storage is full', async () => {
     storageError: true, original: { text: 'first' }, followUp: { text: 'typed during startup' },
   }]);
 });
+
+it.each([
+  { changed: false, late: false },
+  { changed: true, late: false },
+  { changed: false, late: true },
+  { changed: true, late: true },
+])('cleans only the accepted input when tab backup fails (newer draft=$changed, late receipt=$late)', async ({ changed, late }) => {
+  const { draftSnapshotStorageKey, draftStorageKey } = await import('../../../src/renderer/core/lib');
+  const tab = await openTab();
+  const write = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    if (this === sessionStorage) throw new Error('Tab quota');
+    write.call(this, key, value);
+  });
+  const text = 'send this once';
+  const snapshot = createComposerSnapshot(textToDoc(text), [], []);
+  const key = draftStorageKey(undefined);
+  const snap = draftSnapshotStorageKey(undefined);
+  localStorage.setItem(key, text);
+  localStorage.setItem(snap, JSON.stringify(snapshot));
+  const clear = vi.fn();
+  await tab.deliverFirstPrompt('project', 0, { text, snapshot }, clear, async first => {
+    expect(localStorage.getItem(key)).toBe(text);
+    if (changed) localStorage.setItem(key, 'other input');
+    tab.bindFirstPrompt(first, 'sent');
+    tab.noteFirstSubmission(first, 'msg_test');
+    return { sessionId: 'sent', promptRejected: late, unconfirmed: late };
+  });
+  const [pending] = tab.firstPromptsFor('project', 'sent', 0);
+  expect(pending?.status).toBe(late ? 'unknown' : undefined);
+  if (pending) tab.settleFirstPrompt(pending, 'accepted');
+  expect(clear).not.toHaveBeenCalled();
+  expect(localStorage.getItem(key)).toBe(changed ? 'other input' : null);
+  localStorage.clear();
+});

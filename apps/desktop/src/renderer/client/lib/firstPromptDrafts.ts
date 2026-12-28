@@ -2,6 +2,8 @@ import { shallowReactive, nextTick } from 'vue';
 import { v4 as randomUUID } from 'uuid';
 
 import { parseComposerSnapshot, type ComposerDocumentSnapshot } from '../../editor/model';
+import { draftAttachmentsStorageKey, draftSnapshotStorageKey, draftStorageKey, safeGetString } from '../../core/lib';
+import { persistComposerDraftSnapshot } from './composerDraftLifecycle';
 import { discardStashedEditorState } from '../../editor/runtime';
 import { composerAttachmentStore } from './composerAttachmentStore';
 
@@ -20,6 +22,7 @@ export interface FirstPrompt {
   status: 'pending' | 'failed' | 'unknown' | 'accepted';
   entry?: number;
   storageError?: boolean;
+  clearSourceOnAcceptance?: () => void;
 }
 
 const prefix = 'kimi-web.first-prompt.';
@@ -106,9 +109,28 @@ export function beginFirstPrompt(workspace: string, entry: number, original: Sav
     id: 'first:' + randomUUID(), workspace, original, entry, status: 'pending',
   });
   save(item);
-  if (!item.storageError) clear?.();
+  if (item.storageError) item.clearSourceOnAcceptance = retainedSource(original);
+  else clear?.();
   records.set(item.id, item);
   return item;
+}
+
+function retainedSource(original: SavedInput) {
+  const snapshotKey = draftSnapshotStorageKey(undefined);
+  const textKey = draftStorageKey(undefined);
+  const attachmentsKey = draftAttachmentsStorageKey(undefined);
+  const snapshot = safeGetString(snapshotKey);
+  const text = safeGetString(textKey);
+  const attachments = safeGetString(attachmentsKey);
+  if (original.snapshot) {
+    if (snapshot !== JSON.stringify(original.snapshot)) return;
+  } else if (snapshot !== null || text !== original.text || attachments !== null) return;
+  return () => {
+    if (safeGetString(snapshotKey) === snapshot && safeGetString(textKey) === text &&
+        safeGetString(attachmentsKey) === attachments) {
+      persistComposerDraftSnapshot(undefined, '');
+    }
+  };
 }
 
 export async function deliverFirstPrompt(
@@ -156,7 +178,11 @@ export function writeFollowUp(item: FirstPrompt, input: SavedInput | undefined) 
 }
 
 export function settleFirstPrompt(item: FirstPrompt, status: Exclude<FirstPrompt['status'], 'pending'>) {
-  if (status === 'accepted') item.original = undefined;
+  if (status === 'accepted') {
+    item.clearSourceOnAcceptance?.();
+    item.clearSourceOnAcceptance = undefined;
+    item.original = undefined;
+  }
   item.status = status;
   save(item);
 }

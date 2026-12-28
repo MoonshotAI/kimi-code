@@ -10,7 +10,7 @@ import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../f
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
 import { hostsStore, configStore, sessionShellStore, promptStore } from '../../client/stores';
 import { ErrorBoundary } from '../../features';
-import { firstPromptsFor, takeFirstDraft } from '../../client/lib/firstPromptDrafts';
+import { firstPromptsFor, settleFirstPrompt } from '../../client/lib/firstPromptDrafts';
 import { useMainConversation } from '../../client/composables/useMainConversation';
 import { findPromptTurn } from '../../core/conversation';
 import ChatHeader from './ChatHeader.vue';
@@ -200,7 +200,7 @@ watchEffect(() => {
     const conversation = activeMainConversation();
     if ((conversation?.sessionId === sid && findPromptTurn(conversation.view.turns, item.promptId)) ||
         promptStore().queueBySession[sid]?.some(queued => queued.promptId === item.promptId)) {
-      takeFirstDraft(item, 'original');
+      settleFirstPrompt(item, 'accepted');
     }
   }
 });
