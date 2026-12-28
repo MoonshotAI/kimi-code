@@ -502,7 +502,7 @@ function updateViewportHeight(el: HTMLElement, measured: number): number {
   return 0;
 }
 
-function estimateSlicesBeforePaint(): void {
+function estimateSlicesBeforePaint(allowDomFallback = true): void {
   if (totalExpandedRows.value <= CHANGES_VIRTUALIZE_MIN_ROWS) return;
   const list = listEl.value;
   if (!list) return;
@@ -510,7 +510,7 @@ function estimateSlicesBeforePaint(): void {
   if (height <= 0) return;
 
   const scrollTop = list.scrollTop;
-  if (scrollTop > 0) {
+  if (allowDomFallback && scrollTop > 0) {
     measureViewportFromDom();
     return;
   }
@@ -550,7 +550,7 @@ function measureViewportFromDom(): void {
 
   const listRect = list.getBoundingClientRect();
   if (listRect.height <= 0) {
-    estimateSlicesBeforePaint();
+    estimateSlicesBeforePaint(false);
     return;
   }
   const listTop = listRect.top;
@@ -577,19 +577,27 @@ function measureViewportFromDom(): void {
       continue;
     }
     const body = card.querySelector<HTMLElement>('.cfc-body');
-    if (!body) {
+    if (!body || store.isFileCollapsed(viewKey.value, path)) {
       if (prev !== null) updates.push({ path, next: null });
       continue;
     }
     const bodyRect = body.getBoundingClientRect();
     const bodyTopInView = bodyRect.top - listTop;
-    const bodyHeight = bodyRect.height > 0 ? bodyRect.height : Math.max(0, bottomInView - bodyTopInView);
-    const next = nextCardSlice(prev, topInView, bottomInView, bodyTopInView, bodyHeight, height);
+    const measuredBodyHeight = Math.max(bodyRect.height, body.scrollHeight);
+    const bodyHeight = measuredBodyHeight > 0 ? measuredBodyHeight : Math.max(0, bottomInView - bodyTopInView);
+    const next = nextCardSlice(
+      prev,
+      topInView,
+      Math.max(bottomInView, bodyTopInView + bodyHeight),
+      bodyTopInView,
+      bodyHeight,
+      height,
+    );
     if (next !== prev) updates.push({ path, next });
   }
 
   if (!anyMeasured) {
-    estimateSlicesBeforePaint();
+    estimateSlicesBeforePaint(false);
     return;
   }
 
@@ -882,6 +890,20 @@ function cardPathOfNode(node: Node | null, list: HTMLElement): string | undefine
   return el?.closest<HTMLElement>('.cfc[data-path]')?.dataset.path;
 }
 
+function rangeIntersectsCardDiff(cardEl: HTMLElement | undefined, range: Range): boolean {
+  const bodyEl = cardEl?.querySelector('.cfc-body');
+  if (!bodyEl || !range.intersectsNode(bodyEl)) return false;
+  const diffNodes = bodyEl.querySelectorAll<HTMLElement>('.cfc-hunk, .cfc-vspace');
+  if (diffNodes.length === 0) return false;
+  const diffRange = bodyEl.ownerDocument.createRange();
+  diffRange.setStartBefore(diffNodes[0]!);
+  diffRange.setEndAfter(diffNodes[diffNodes.length - 1]!);
+  return (
+    range.compareBoundaryPoints(Range.START_TO_END, diffRange) > 0 &&
+    range.compareBoundaryPoints(Range.END_TO_START, diffRange) < 0
+  );
+}
+
 function reconstructListCopy(list: HTMLElement, range: Range, selectSide: string | undefined): string | null {
   const ordered = sections.value.flatMap((section) => section.files);
   if (ordered.length === 0) return null;
@@ -896,8 +918,7 @@ function reconstructListCopy(list: HTMLElement, range: Range, selectSide: string
   let lastCard = -1;
   for (let i = 0; i < ordered.length; i++) {
     const cardEl = cardEls.get(ordered[i]!.path);
-    const bodyEl = cardEl?.querySelector('.cfc-body');
-    if (!bodyEl || !range.intersectsNode(bodyEl)) continue;
+    if (!rangeIntersectsCardDiff(cardEl, range)) continue;
     if (firstCard < 0) firstCard = i;
     lastCard = i;
   }

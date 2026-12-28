@@ -282,6 +282,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('isTableWideHost', () => {
@@ -814,5 +815,124 @@ describe('batched table actions and clipping ancestor cache', () => {
 
     expect(actionsOf(healthy).style.left).toBe('606px');
     expect(actionsOf(healthy).style.top).toBe('40px');
+  });
+
+  it('hides newly mounted actions until rAF placement or an early toggle positions them', () => {
+    const hostA = new StubElement();
+    const hostB = new StubElement();
+    const first = makeWrapperInHost(hostA, { rectTop: 20, rectRight: 600 });
+    const second = makeWrapperInHost(hostB, { rectTop: 40, rectRight: 500 });
+
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    ensureTableWideToggles([first, second], LABELS);
+    expect(actionsOf(first).style.visibility).toBe('hidden');
+    expect(actionsOf(second).style.visibility).toBe('hidden');
+
+    toggleTableWide(first, LABELS);
+    expect(actionsOf(first).style.visibility).toBe('');
+    expect(actionsOf(first).style.left).toBe('606px');
+    expect(actionsOf(second).style.visibility).toBe('hidden');
+
+    while (frames.length) frames.shift()!(0);
+    expect(actionsOf(second).style.visibility).toBe('');
+    expect(actionsOf(second).style.left).toBe('506px');
+  });
+
+  it('self-heals ResizeObserver and visibility after a KeepAlive disconnect before rAF flush', () => {
+    const hostA = new StubElement();
+    const hostB = new StubElement();
+    const wrapperA = makeWrapperInHost(hostA, { rectTop: 10, rectRight: 600 });
+    const wrapperB = makeWrapperInHost(hostB, { rectTop: 20, rectRight: 500 });
+
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    ensureTableWideToggles([wrapperA, wrapperB], LABELS);
+    stubOf(wrapperA).isConnected = false;
+    stubOf(wrapperB).isConnected = false;
+    while (frames.length) frames.shift()!(0);
+    expect(StubResizeObserver.instances).toHaveLength(0);
+    expect(actionsOf(wrapperA).style.visibility).toBe('hidden');
+    expect(actionsOf(wrapperB).style.visibility).toBe('hidden');
+
+    stubOf(wrapperA).isConnected = true;
+    stubOf(wrapperA).rectRight = 720;
+    scheduleTableActionsPosition([wrapperA], { refreshAncestors: true });
+    while (frames.length) frames.shift()!(0);
+    expect(StubResizeObserver.instances).toHaveLength(1);
+    expect(actionsOf(wrapperA).style.visibility).toBe('');
+    expect(actionsOf(wrapperA).style.left).toBe('726px');
+
+    stubOf(wrapperA).rectRight = 840;
+    StubResizeObserver.instances[0]!.fire();
+    while (frames.length) frames.shift()!(0);
+    expect(actionsOf(wrapperA).style.left).toBe('846px');
+
+    stubOf(wrapperB).isConnected = true;
+    stubOf(wrapperB).rectRight = 540;
+    ensureTableWideToggles([wrapperB], LABELS);
+    while (frames.length) frames.shift()!(0);
+    expect(StubResizeObserver.instances).toHaveLength(2);
+    expect(actionsOf(wrapperB).style.visibility).toBe('');
+    expect(actionsOf(wrapperB).style.left).toBe('546px');
+  });
+
+  it('batches single-table ResizeObserver callbacks into a single rAF read-before-write flush', () => {
+    const pane = new StubElement();
+    pane.rectRight = 800;
+    pane.clientWidth = 800;
+    pane.overflowX = 'auto';
+    const hostA = new StubElement();
+    const hostB = new StubElement();
+    pane.appendChild(hostA);
+    pane.appendChild(hostB);
+    const first = makeWrapperInHost(hostA, { rectTop: 20, rectRight: 600 });
+    const second = makeWrapperInHost(hostB, { rectTop: 40, rectRight: 500 });
+
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    ensureTableWideToggles([first, second], LABELS);
+    while (frames.length) frames.shift()!(0);
+    expect(StubResizeObserver.instances).toHaveLength(2);
+
+    const ops: string[] = [];
+    for (const [label, el] of [['first', first], ['second', second]] as const) {
+      const origRect = stubOf(el).getBoundingClientRect.bind(stubOf(el));
+      stubOf(el).getBoundingClientRect = () => {
+        ops.push(`read:${label}`);
+        return origRect();
+      };
+      const actions = actionsOf(el);
+      let leftVal = actions.style.left ?? '';
+      Object.defineProperty(actions.style, 'left', {
+        configurable: true,
+        get: () => leftVal,
+        set: (next: string) => {
+          ops.push(`write:${label}`);
+          leftVal = next;
+        },
+      });
+    }
+
+    stubOf(first).rectRight = 640;
+    stubOf(second).rectRight = 540;
+    StubResizeObserver.instances[0]!.fire();
+    StubResizeObserver.instances[1]!.fire();
+    expect(ops).toEqual([]);
+    expect(frames).toHaveLength(1);
+
+    while (frames.length) frames.shift()!(0);
+    const lastRead = Math.max(ops.lastIndexOf('read:first'), ops.lastIndexOf('read:second'));
+    const firstWrite = ops.findIndex((op) => op.startsWith('write:'));
+    expect(lastRead).toBeGreaterThanOrEqual(0);
+    expect(firstWrite).toBeGreaterThan(lastRead);
+    expect(actionsOf(first).style.left).toBe('646px');
+    expect(actionsOf(second).style.left).toBe('546px');
   });
 });

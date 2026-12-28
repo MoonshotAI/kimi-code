@@ -27,9 +27,9 @@ export {
 export { type LoopState, type LoopToolCall, type LoopTurn } from './state';
 export {
   hasSettledToolResult,
+  rawToolOutcome,
   settledToolIsError,
   settledToolNote,
-  toolEventResult,
   toolOutputContent,
   type ToolOutputContent,
   type ToolResultFields,

@@ -371,6 +371,8 @@ describe('reading a side chat', () => {
     side.show(look('one'));
     side.show(look('two'));
     await side.answer(0, 'A port table.');
+    document.querySelector<HTMLButtonElement>('[data-panel-content] .ar-head')!.click();
+    await settle();
     for (const row of screen.getAllByRole('button', { name: msg('tools.disclosure.expand') })) row.click();
     await settle();
     document.querySelector<HTMLImageElement>('img[src$="two"]')!.closest('button')!.click();

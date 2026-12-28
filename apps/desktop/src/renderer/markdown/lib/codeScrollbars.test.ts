@@ -292,6 +292,57 @@ describe('code block overlay chrome', () => {
     expect(thumb.style.transform).toBe(fallbackOffset);
   });
 
+  it('carries cached scrollLeft and scrollTop when fallback resets to 0 on detach or hide', async () => {
+    const { block, code } = mountCodeBlock();
+    const editor = document.createElement('div');
+    editor.className = 'code-editor-container';
+    editor.setAttribute('data-markstream-host-hidden', 'true');
+    const diffs = block.querySelector('diffs-container')!;
+    editor.append(diffs);
+    const fallback = document.createElement('pre');
+    fallback.className = 'code-pre-fallback';
+    let fallbackLeft = 0;
+    let fallbackTop = 0;
+    let fallbackHidden = false;
+    Object.defineProperties(fallback, {
+      clientWidth: { value: 400 },
+      clientHeight: { value: 200 },
+      scrollWidth: { value: 900 },
+      scrollHeight: { value: 700 },
+      scrollLeft: {
+        get: () => (fallback.isConnected && !fallbackHidden ? fallbackLeft : 0),
+        set: (value: number) => {
+          fallbackLeft = value;
+        },
+      },
+      scrollTop: {
+        get: () => (fallback.isConnected && !fallbackHidden ? fallbackTop : 0),
+        set: (value: number) => {
+          fallbackTop = value;
+        },
+      },
+    });
+    fallback.getBoundingClientRect = code.getBoundingClientRect;
+    block.append(editor, fallback);
+    scrollbars.sync();
+    runFrames();
+
+    fallback.scrollLeft = 240;
+    fallback.scrollTop = 90;
+    fallback.dispatchEvent(new Event('scroll'));
+    runFrames();
+
+    fallbackHidden = true;
+    editor.removeAttribute('data-markstream-host-hidden');
+    fallback.remove();
+    await Promise.resolve();
+    runFrames();
+
+    expect(code.classList.contains('md-code-scroll-viewport')).toBe(true);
+    expect(code.scrollLeft).toBe(240);
+    expect(code.scrollTop).toBe(90);
+  });
+
   it('keeps code block overlay styles and tokens free of edge mask compositing', () => {
     const styles = readFileSync(resolve(__dirname, '../codeScrollbars.css'), 'utf8');
     const tokens = readFileSync(resolve(__dirname, '../../ui/markdown-tokens.css'), 'utf8');

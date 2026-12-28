@@ -17,8 +17,20 @@ import {
 import InspectorPane from '../../../src/renderer/features/panel/InspectorPane.vue';
 import { cleanup, containing, render, screen, settle, textOf, typeInto, within } from './helpers/dom';
 
-vi.mock('shiki', () => ({
-  codeToTokens: async (code: string) => ({ tokens: code.split('\n').map(content => [{ content, offset: 0 }]) }),
+vi.mock('../../../src/renderer/features/lib/shikiHighlighter', () => ({
+  highlightBlocks: ({
+    blocks,
+    onChunk,
+    onDone,
+  }: {
+    blocks: readonly { key: string; lines: readonly string[] }[];
+    onChunk: (key: string, startLine: number, tokens: readonly (readonly { content: string }[])[]) => void;
+    onDone?: () => void;
+  }) => {
+    for (const block of blocks) onChunk(block.key, 0, block.lines.map((content) => [{ content }]));
+    onDone?.();
+    return { cancel: () => {} };
+  },
 }));
 
 const STARTED = new Date(2026, 10, 18, 9, 30, 0);

@@ -162,7 +162,7 @@ describe('single-implementer hook guard', () => {
     });
     const run = await runStepEnding(
       registry.hook,
-      { turnId: 1, step: 1, draft: { type: 'continue' }, messages: [] },
+      { turnId: 1, step: 1, draft: { type: 'continue' }, messages: [], tools: [] },
       new AbortController().signal,
     );
     expect(run.stoppingDecided).toBe(true);

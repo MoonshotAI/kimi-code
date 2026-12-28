@@ -160,7 +160,37 @@ const fontScaleRef = ref<string>('medium');
 let fontScaleStarted = false;
 
 function readFontScale(): string {
-  return document.documentElement.dataset['fontScale'] ?? 'medium';
+  const root = document.documentElement;
+  const scale = root.dataset['fontScale'] ?? 'medium';
+  const style = root.style;
+  return [
+    scale,
+    style.getPropertyValue('--user-font-mono').trim(),
+    style.getPropertyValue('--user-code-size').trim(),
+    style.getPropertyValue('--user-font-ui').trim(),
+    style.getPropertyValue('--base-font').trim(),
+  ].join('|');
+}
+
+export function measureFontMetrics(el: HTMLElement): { lineHeight: number; charWidth: number } {
+  if (typeof getComputedStyle !== 'function') return { lineHeight: 0, charWidth: 7.5 };
+  const style = getComputedStyle(el);
+  const parsedLine = Number.parseFloat(style.lineHeight);
+  const parsedFont = Number.parseFloat(style.fontSize);
+  const charWidth = Number.isFinite(parsedFont) && parsedFont > 0 ? Math.max(4, parsedFont * 0.6) : 7.5;
+  const lineHeight = Number.isFinite(parsedLine) && parsedLine > 0 ? parsedLine : 0;
+  return { lineHeight, charWidth };
+}
+
+export function syncBaseRowHeight(
+  rowHeight: ShallowRef<number>,
+  measured: number,
+  fallbackMin: number,
+): boolean {
+  const base = measured > 0 ? measured : Number.isFinite(fallbackMin) ? fallbackMin : 0;
+  if (base <= 0) return false;
+  if (Math.abs(base - rowHeight.value) > 0.5) rowHeight.value = base;
+  return true;
 }
 
 export function useFontScale(): Readonly<Ref<string>> {
@@ -173,7 +203,7 @@ export function useFontScale(): Readonly<Ref<string>> {
         if (next !== fontScaleRef.value) fontScaleRef.value = next;
       }).observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ['data-font-scale'],
+        attributeFilter: ['data-font-scale', 'style'],
       });
     }
   }
@@ -208,7 +238,7 @@ export function useSelectionPinning(
       return;
     }
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+    if (!sel || sel.rangeCount === 0) {
       if (span.value !== null) span.value = null;
       return;
     }

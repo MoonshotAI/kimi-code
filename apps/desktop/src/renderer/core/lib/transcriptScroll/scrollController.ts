@@ -547,11 +547,11 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     try {
       handleScroll();
       updateIndicators();
+      noteTail();
     } finally {
       clearTickCache();
     }
     emit();
-    noteTail();
   }
 
   function onInput(event: Event): void {

@@ -218,7 +218,7 @@ describe('loop journal restore', () => {
       systemPromptHash: 'h',
       toolsHash: 't',
       messageCount: 1,
-      attempt: '1',
+      attempt: 1,
     });
     journal.append({
       type: 'llm.retry',
@@ -248,7 +248,7 @@ describe('loop journal restore', () => {
       systemPromptHash: 'h',
       toolsHash: 't',
       messageCount: 1,
-      attempt: '2',
+      attempt: 2,
     });
     journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: assistant('recovered') });
     journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
@@ -430,6 +430,24 @@ describe('loop journal restore', () => {
       journal.append({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
       journal.append({ type: 'message.appended', turnId: 0, step: 0, source: 'normal', message: entry });
       journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
+      journal.append({
+        type: 'llm.ended',
+        turnId: 0,
+        step: 1,
+        outcome: {
+          type: 'done',
+          usage: answer.attributes!.usage!,
+          timing: {
+            firstTokenLatencyMs: 100,
+            streamDurationMs: 200,
+            requestBuildMs: 30,
+            serverFirstTokenMs: 70,
+            serverDecodeMs: 150,
+            clientConsumeMs: 50,
+            clientBlockedMs: 20,
+          },
+        },
+      });
       journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: answer });
       journal.append({
         type: 'tool.started',
@@ -442,15 +460,6 @@ describe('loop journal restore', () => {
         turnId: 0,
         step: 1,
         outcome: { type: 'done' },
-        timing: {
-          firstTokenLatencyMs: 100,
-          streamDurationMs: 200,
-          requestBuildMs: 30,
-          serverFirstTokenMs: 70,
-          serverDecodeMs: 150,
-          clientConsumeMs: 50,
-          clientBlockedMs: 20,
-        },
       });
       await journal.settled();
 
