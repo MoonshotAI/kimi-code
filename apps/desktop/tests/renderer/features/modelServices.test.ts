@@ -218,9 +218,11 @@ describe('adding a model service by hand', () => {
     expect(field('providers.fieldApiKey').value).toBe(' sk-1 ');
 
     await click(msg('providers.save'));
+    const addedId = addProvider.mock.calls.at(-1)?.[0].id;
+    expect(addedId).toMatch(/^My gateway-[\da-f]{8}$/);
     expect(addProvider.mock.calls.at(-1)).toEqual([
       {
-        id: 'My gateway-2',
+        id: addedId,
         displayName: 'My gateway!',
         type: 'openai',
         apiKey: 'sk-1',
@@ -228,7 +230,6 @@ describe('adding a model service by hand', () => {
         models: [expect.objectContaining({ model: 'gate-1', maxContextSize: 12000, capabilities: ['tool_use', 'thinking'] })],
       },
     ]);
-    expect(addProvider.mock.calls[0]?.[0].id).toBe('My gateway-2');
     expect(notices()).toEqual([['success', msg('providers.added'), undefined]]);
     expect(listed()).toEqual([listRow('My gateway', 'openai', 0), listRow('My gateway!', 'openai', 1)]);
   });
@@ -363,16 +364,16 @@ describe('adding a well-known model service', () => {
     await click(msg('providers.addProvider'));
     await fill(field('providers.fieldApiKey'), 'sk-mm');
     await click(msg('providers.save'));
-    expect(importCatalogProvider.mock.calls).toEqual([
-      [{ catalogId: 'minimax-coding-plan', apiKey: 'sk-mm', id: 'MiniMax Token Plan' }],
-    ]);
-    for (const [name, sent] of [['Team plan', 'Team plan'], ['MiniMax Token Plan', '']] as const) {
+    expect(importCatalogProvider.mock.calls[0]?.[0]).toMatchObject({ catalogId: 'minimax-coding-plan', apiKey: 'sk-mm' });
+    expect(importCatalogProvider.mock.calls[0]?.[0].id).toMatch(/^MiniMax Token Plan-[\da-f]{8}$/);
+    for (const [name, sent] of [['Team plan', 'Team plan'], ['MiniMax Token Plan', 'MiniMax Token Plan']] as const) {
       await click(msg('providers.addProvider'));
       await chooseSource('MiniMax Token Plan (minimax.io)');
       await fill(field('providers.fieldId'), name);
       await fill(field('providers.fieldApiKey'), 'sk-mm');
       await click(msg('providers.save'));
-      expect(importCatalogProvider.mock.lastCall![0]).toMatchObject({ id: 'MiniMax Token Plan', displayName: sent });
+      expect(importCatalogProvider.mock.lastCall![0].id).toMatch(/^MiniMax Token Plan-[\da-f]{8}$/);
+      expect(importCatalogProvider.mock.lastCall![0]).toMatchObject({ displayName: sent });
     }
   });
 
@@ -573,11 +574,10 @@ describe('importing from the directory', () => {
     getByText(host, msg('providers.catalog.emptyHint'));
   });
 
-  it('warns before replacing a service with the same ID and asks for the address it needs', async () => {
+  it('gives a colliding directory import a fresh suffixed ID without warning and asks for the address it needs', async () => {
     row('Acme AI').click();
     await settle();
-    const warning = getByText(host, msg('providers.catalog.overwriteWarning', { name: 'My Acme' }));
-    expect(warning.closest('.inline-notice--warning')).not.toBeNull();
+    expect(host.querySelector('.inline-notice--warning')).toBeNull();
     await fill(field('providers.fieldApiKey'), 'sk-acme');
     expect(field('providers.fieldApiKey').type).toBe('password');
     await click(msg('providers.showApiKey'));
@@ -588,10 +588,10 @@ describe('importing from the directory', () => {
 
     await fill(field('providers.fieldBaseUrl'), 'https://acme.example.test');
     await click(msg('providers.catalog.importAction'));
-    expect(importCatalogProvider.mock.calls).toEqual([
-      [{ catalogId: 'acme', apiKey: 'sk-acme', id: 'Acme AI', baseUrl: 'https://acme.example.test' }],
-    ]);
-    expect(listed()).toEqual([listRow('Acme AI', 'openai', 0)]);
+    const sent = importCatalogProvider.mock.calls[0]?.[0];
+    expect(sent).toMatchObject({ catalogId: 'acme', apiKey: 'sk-acme', baseUrl: 'https://acme.example.test' });
+    expect(sent?.id).toMatch(/^Acme AI-[\da-f]{8}$/);
+    expect(listed()).toEqual([listRow('My Acme', 'openai', 0), listRow('Acme AI', 'openai', 0)]);
   });
 
   it('goes back to the list without importing', async () => {
@@ -658,7 +658,7 @@ describe('importing from the directory', () => {
     await click(msg('providers.catalog.importAction'));
     getByText(host, 'Config is read-only');
     expect(updateProvider.mock.calls[0]).toEqual([
-      'Acme AI',
+      expect.stringMatching(/^Acme AI-[\da-f]{8}$/),
       { type: 'openai', models: [expect.objectContaining({ model: 'acme-small' })] },
     ]);
     expect(notices()).toEqual([]);

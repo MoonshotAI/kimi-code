@@ -148,7 +148,6 @@ export default {
       'empty-base-url': 'Blank base URL',
       'placeholder-base-url': 'Endpoint contains an env placeholder',
     },
-    overwriteWarning: 'Provider "{name}" already uses this ID; importing overwrites its config and models',
     importAction: 'Import',
   },
   fetchModels: {

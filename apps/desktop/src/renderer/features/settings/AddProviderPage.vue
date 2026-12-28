@@ -7,6 +7,7 @@ import {
   buildAddProviderInput,
   catalogModelToRow,
   catalogNameToProviderId,
+  uniqueProviderId,
   flattenCatalogModels,
   importedProviderDisplayName,
   kimiCodingProviderFor,
@@ -14,7 +15,6 @@ import {
   presetDisplayName,
   PROVIDER_ID_PATTERN,
   PROVIDER_PRESETS,
-  providerDisplayName,
   type ModelRow,
 } from '../../core/lib';
 import { showBarToast } from '../../client/client';
@@ -25,7 +25,7 @@ import { Button, Icon, IconButton, Input, isImeKeyEvent, Link, SearchField, Sele
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
-import { BackLink, BlockState, InlineNotice, SettingsRow, SettingsSection } from './ui';
+import { BackLink, BlockState, SettingsRow, SettingsSection } from './ui';
 import { SettingsSubpageDepthKey } from './useSettingsSubpage';
 
 const emit = defineEmits<{
@@ -192,7 +192,7 @@ function selectEntry(entry: AppCatalogProvider): void {
   selected.value = entry;
   importForm.value = {
     name: entry.name,
-    id: catalogNameToProviderId(entry.name, entry.id),
+    id: uniqueProviderId(catalogNameToProviderId(entry.name, entry.id), new Set(providers.value.map((p) => p.id))),
     apiKey: '',
     baseUrl: kimiCodingProviderFor(entry.id)?.baseUrl ?? entry.baseUrl ?? '',
     models: entry.models.map(catalogModelToRow),
@@ -213,12 +213,6 @@ function onKeydown(event: KeyboardEvent): void {
   if (selected.value !== null) backToCatalog();
   else emit('cancel');
 }
-
-const overwritten = computed(() => {
-  if (selected.value === null) return undefined;
-  const id = importForm.value.id.trim();
-  return id === '' ? undefined : providers.value.find((p) => p.id === id);
-});
 
 const importErrorBox = ref<HTMLElement>();
 function showImportError(message: string): void {
@@ -259,7 +253,7 @@ async function submitImport(): Promise<void> {
     const id = form.id.trim();
     const baseUrl = form.baseUrl.trim();
     const displayName = importedProviderDisplayName(form.name, id, {
-      existing: overwritten.value !== undefined,
+      existing: false,
       nameEdited: nameEdited.value,
     });
     const kimiOverride = kimiCodingProviderFor(entry.id);
@@ -562,9 +556,6 @@ async function submitRegistry(): Promise<void> {
           spellcheck="false"
           @input="nameEdited = true"
         />
-        <InlineNotice v-if="overwritten !== undefined" tone="warning">
-          {{ t('providers.catalog.overwriteWarning', { name: providerDisplayName(overwritten.id, t, [overwritten]) }) }}
-        </InlineNotice>
       </div>
       <div class="provider-form__field">
         <label class="provider-form__label">{{ t('providers.fieldApiKey') }}<span class="provider-form__req">*</span></label>

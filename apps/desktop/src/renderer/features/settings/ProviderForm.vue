@@ -29,6 +29,7 @@ import {
   providerIdFromName,
   providerModelRows,
   providerRegistryHost,
+  uniqueProviderId,
   validateProviderForm,
   type ProviderFormError,
   type ProviderFormState,
@@ -151,26 +152,7 @@ const form = reactive<ProviderFormState>({
 const contentTouched = ref(false);
 const nameEdited = ref(false);
 
-const existingProvider = computed(() => {
-  const id = form.id.trim();
-  return providers.value.find((p) => p.id === id);
-});
-
-function onIdCancel(): void {
-  if (validationError.value === 'idRequired' || validationError.value === 'idInvalid') {
-    validationError.value = null;
-  }
-  if (props.mode === 'add') {
-    form.id = providerIdFromName(
-      form.displayName ?? '',
-      new Set(providers.value.map((p) => p.id)),
-    );
-    return;
-  }
-  if (props.mode === 'preset' && preset.value !== undefined) {
-    form.id = presetProviderId(preset.value, catalogEntry.value);
-  }
-}
+const takenIds = computed(() => new Set(providers.value.map((p) => p.id)));
 
 function onNameInput(): void {
   nameEdited.value = true;
@@ -192,7 +174,7 @@ function fill(): void {
     if (p === undefined) return;
     const override = kimiCodingProviderFor(p.catalogId);
     const entry = catalogEntry.value;
-    form.id = presetProviderId(p, entry);
+    form.id = uniqueProviderId(presetProviderId(p, entry), takenIds.value);
     form.displayName = presetName.value;
     form.type = override?.type ?? entry?.wireType ?? 'openai';
     form.baseUrl = override?.baseUrl ?? entry?.baseUrl ?? '';
@@ -233,7 +215,7 @@ watch(catalogEntry, (entry, prev) => {
   const p = preset.value;
   if (p === undefined) return;
   const override = kimiCodingProviderFor(p.catalogId);
-  if (form.id === p.catalogId) form.id = presetProviderId(p, entry);
+  form.id = uniqueProviderId(presetProviderId(p, entry), takenIds.value);
   if (!nameEdited.value) form.displayName = presetName.value;
   form.type = override?.type ?? entry.wireType ?? 'openai';
   form.baseUrl = override?.baseUrl ?? entry.baseUrl ?? '';
@@ -459,7 +441,7 @@ async function submit(): Promise<void> {
       const id = form.id.trim();
       if (!contentTouched.value && kimiCodingProviderFor(p.catalogId) === null) {
         const displayName = importedProviderDisplayName(form.displayName ?? '', id, {
-          existing: existingProvider.value !== undefined,
+          existing: false,
           nameEdited: nameEdited.value,
         });
         const message = await importCatalogProvider({

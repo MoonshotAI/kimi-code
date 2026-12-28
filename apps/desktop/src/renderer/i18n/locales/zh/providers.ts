@@ -148,7 +148,6 @@ export default {
       'empty-base-url': 'Base URL 为空',
       'placeholder-base-url': '端点包含环境变量占位符',
     },
-    overwriteWarning: '供应商「{name}」已使用这个 ID，导入将覆盖其配置与模型',
     importAction: '导入',
   },
   fetchModels: {
