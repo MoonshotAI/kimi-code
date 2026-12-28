@@ -192,7 +192,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly turns: AgentTurnProjection;
   private readonly notifications = new AgentNotificationProjection();
   private readonly profileAdapter: AgentLoopProfileAdapter;
-  private pendingToolDescriptions: ReadonlyMap<string, string> | undefined;
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
@@ -300,14 +299,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       telemetry,
       (systemPrompt, toolDescriptions) => {
         if (!this.released) {
-          this.pendingToolDescriptions ??= toolDescriptions;
           this.loop.seedProfile({ ...this.loop.state.profile, systemPrompt });
           return;
         }
         this.loop.setSystemPrompt(systemPrompt);
         // A session started without a default model binds for the first time on /model.
         if (toolDescriptions !== undefined) {
-          this.loop.setTools(this.applyToolDescriptions(this.baselineTools(), toolDescriptions));
+          const tools = this.applyToolDescriptions(this.baselineTools(), toolDescriptions);
+          if (this.loop.state.status === 'idle') this.loop.seedProfile({ systemPrompt, tools });
+          else this.loop.setTools(tools);
         }
       },
       () => this.syncRequester(),
@@ -461,7 +461,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolRegistryService).listReferences());
   }
 
-  private applyToolDescriptions(tools: readonly Tool[], descriptions: ReadonlyMap<string, string>): readonly Tool[] {
+  private applyToolDescriptions(tools: readonly Tool[], descriptions?: ReadonlyMap<string, string>): readonly Tool[] {
+    if (descriptions === undefined) return tools;
     const builtins = new Set(
       this.toolReferences().filter((entry) => entry.source === 'builtin').map((entry) => entry.name),
     );
@@ -745,26 +746,18 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       if (this.disposing) return;
       const loop = this.loop;
       const initialTools = this.seed.current?.initialTools;
-      const inherited = initialTools ?? loop.state.profile.tools;
-      const descriptions = this.pendingToolDescriptions;
-      this.pendingToolDescriptions = undefined;
-      let tools = inherited ?? this.activeToolDescriptions();
-      if (inherited === undefined && descriptions !== undefined) {
-        tools = this.applyToolDescriptions(tools, descriptions);
-      }
+      const tools = initialTools ?? loop.state.profile.tools ??
+        this.applyToolDescriptions(this.activeToolDescriptions(), this.bindingSnapshot().toolDescriptions);
       if (this.disposing) return;
       this.released = true;
       this.syncRequester();
-      loop.seedProfile({
-        systemPrompt: this.getSystemPrompt(),
-        tools: [...tools],
-      });
-      if (initialTools !== undefined || descriptions !== undefined) this.journal.settleTools(tools);
+      loop.seedProfile({ systemPrompt: this.getSystemPrompt(), tools });
       this.startupGate?.dispose();
       this.startupGate = undefined;
       for (const completion of completions) loop.recordNotification(completion);
       if (loop.state.status === 'interrupted') loop.resume();
       else if (loop.state.inbox.normal.length > 0 || loop.state.inbox.notify.length > 0) loop.start();
+      if (initialTools !== undefined) this.journal.settleTools(tools);
       await this.taskReconciliation;
     } finally {
       lease?.release();

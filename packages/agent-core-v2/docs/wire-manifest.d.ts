@@ -673,6 +673,7 @@ interface ProfileBindPayload {
   profileName?: string;
   thinkingEffort: ThinkingEffort;
   systemPrompt: string;
+  toolDescriptions?: Record<string, string>;
   /** EnvironmentDisclosureSnapshot */
   environmentDisclosure?: {
     cwd: string;

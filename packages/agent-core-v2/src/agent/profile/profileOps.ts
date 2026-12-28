@@ -15,6 +15,7 @@ const profileBindSchema = z.object({
   profileName: z.string().optional(),
   thinkingEffort: allowMissing(z.custom<ThinkingEffort>()),
   systemPrompt: z.string(),
+  toolDescriptions: z.record(z.string(), z.string()).optional(),
   environmentDisclosure: z.custom<EnvironmentDisclosureSnapshot>().optional(),
   renderGeneration: z.number().optional(),
   agentsMdPaths: z.array(z.string()).readonly().optional(),
@@ -34,6 +35,7 @@ export interface ProfileBind {
   readonly profileName?: string;
   readonly thinkingEffort: ThinkingEffort;
   readonly systemPrompt: string;
+  readonly toolDescriptions?: Readonly<Record<string, string>>;
   readonly environmentDisclosure?: EnvironmentDisclosureSnapshot;
   readonly renderGeneration?: number;
   readonly agentsMdPaths?: readonly string[];
@@ -140,6 +142,9 @@ export function reduceLoopProfileBind(
     profileName: event.profileName ?? current?.profileName,
     thinkingLevel: event.thinkingEffort,
     systemPrompt: event.systemPrompt,
+    toolDescriptions: event.toolDescriptions === undefined
+      ? current?.toolDescriptions
+      : new Map(Object.entries(event.toolDescriptions)),
     environmentDisclosure: event.environmentDisclosure,
     renderGeneration: event.renderGeneration ?? (current?.renderGeneration ?? 0) + 1,
     agentsMdPaths: event.agentsMdPaths ?? current?.agentsMdPaths,

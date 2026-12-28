@@ -2,4 +2,4 @@
 "@moonshot-ai/agent-core-v2": patch
 ---
 
-Resolve `tool_descriptions` per built-in tool in `model_system_prompt` rules at first bind and persist the results in `tools.settled`.
+Save built-in tool descriptions from `model_system_prompt` rules in the optional `profile.bind.toolDescriptions` field so they survive a fork or restart before the first turn without freezing the tool list early.

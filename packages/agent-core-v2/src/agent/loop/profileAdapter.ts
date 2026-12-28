@@ -113,12 +113,14 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   }
 
   async setProfile(profile: ProfileBindingSnapshot): Promise<void> {
+    const toolDescriptions = this.state.profile?.profileName === undefined ? profile.toolDescriptions : undefined;
     const event = new ProfileBind({
       agentId: this.scopeContext.agentId,
       modelAlias: profile.modelAlias,
       profileName: profile.profileName,
       thinkingEffort: profile.thinkingLevel,
       systemPrompt: profile.systemPrompt,
+      ...(toolDescriptions === undefined ? {} : { toolDescriptions: Object.fromEntries(toolDescriptions) }),
       environmentDisclosure: profile.environmentDisclosure,
       renderGeneration: profile.renderGeneration,
       agentsMdPaths: profile.agentsMdPaths,
@@ -127,9 +129,8 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
       subagents: profile.subagents,
     });
     const dispatched = this.dispatcher.dispatch(event);
-    const firstBinding = this.state.profile?.profileName === undefined;
     this.state = { profile: reduceLoopProfileBind(this.state.profile, event), bound: true };
-    this.profileChanged(this.getSystemPrompt(), firstBinding ? profile.toolDescriptions : undefined);
+    this.profileChanged(this.getSystemPrompt(), toolDescriptions);
     this.requesterInvalidated();
     this.profile.afterConfigDispatch({
       modelAlias: profile.modelAlias,

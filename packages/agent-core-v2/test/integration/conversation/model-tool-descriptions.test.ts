@@ -88,6 +88,29 @@ test('freezes only inline built-in descriptions at first bind and keeps model-sp
   );
 });
 
+test.for(['before', 'after'] as const)('resumes a /model binding %s the first turn', async (when, { agent, model, onTestFinished }) => {
+  await agent.get(IAgentLoopService).ready();
+  await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
+  if (when === 'after') {
+    model.script(say('First.'));
+    await turn(agent);
+  }
+  const resumed = await agent.resumeFromWire({
+    beforeRestore: (fresh) => fresh.get(IAgentToolRegistryService).register(
+      stubNativeTool({ name: 'mcp__docs__search', description: 'Local search.', execute: () => ({ output: 'OK' }) }),
+      { source: 'mcp', disclosure: 'inline' },
+    ),
+  });
+  onTestFinished(() => resumed.dispose());
+  model.script(say('Resumed.'));
+  await turn(resumed);
+  const tools = model.requests('main').at(-1)!.view.tools;
+  expect(tools.find((tool) => tool.name === 'Bash')?.description).toMatch(/^Shell guidance for /);
+  const search = tools.find((tool) => tool.name === 'mcp__docs__search');
+  if (when === 'before') expect(search?.description).toBe('Local search.');
+  else expect(search).toBeUndefined();
+});
+
 test('keeps the same tools on a fork and cold resume even without the cloud rule', async ({ agent, model }) => {
   await agent.get(IAgentLoopService).ready();
   await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
@@ -140,7 +163,4 @@ test('keeps Read on its local text-only description when ReadMediaFile is disabl
   expect(request.tools.find((tool) => tool.name === 'Bash')?.description).toBe('Shell guidance for k3.2-flash');
   expect(request.tools.find((tool) => tool.name === 'Read')?.description)
     .toContain('Read a UTF-8 or UTF-16 text file');
-  const records = (await agent.persistedWireRecords()).map((record) => record.type);
-  expect(records.indexOf('tools.settled')).toBeGreaterThan(-1);
-  expect(records.indexOf('tools.settled')).toBeLessThan(records.indexOf('turn.prompt'));
 });
