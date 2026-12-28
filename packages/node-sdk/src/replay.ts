@@ -120,6 +120,7 @@ export function isAgentReplayUserTurnMessage(message: ContextMessage): boolean {
     case 'cron_missed':
       return true;
     case 'background_task':
+    case 'task':
     case 'compaction_summary':
     case 'hook_result':
     case 'injection':

@@ -526,4 +526,36 @@ describe('decode1x boundary invariants', () => {
       await rm(path, { force: true });
     }
   });
+
+  it('orders step-internal domain frames after the sealed assistant message', () => {
+    const records: WireRecord[] = [
+      { type: 'turn.prompt', agentId: 'main', turnId: 0, promptId: 'p0', trigger: 'normal', input: [{ type: 'text', text: 'go' }], time: 1 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', uuid: 's0', turnId: '0', step: 1 }, time: 2 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'content.part', stepUuid: 's0', turnId: '0', step: 1, part: { type: 'text', text: 'working' } }, time: 3 },
+      { type: 'permission.set_mode', agentId: 'main', mode: 'auto', time: 4 },
+      { type: 'tools.update_store', agentId: 'main', key: 'todo', value: [{ title: 't', status: 'pending' }], time: 5 },
+      { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.end', stepUuid: 's0', turnId: '0', step: 1, finishReason: 'end_turn' }, time: 6 },
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', time: 7 },
+    ];
+    const decoded = decode1xRecords(records);
+    const types = decoded.frames.map((frame) => frame.event.type);
+    const assistantIndex = types.indexOf('message.appended');
+    expect(assistantIndex).toBeGreaterThanOrEqual(0);
+    expect(types.indexOf('permission.set_mode')).toBeGreaterThan(assistantIndex);
+    expect(types.indexOf('tools.update_store')).toBeGreaterThan(assistantIndex);
+  });
+
+  it('preserves explicit empty promptIds on unrecorded turn.ended records', () => {
+    const decoded = decode1xRecords([
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'blocked', promptIds: [], time: 1 },
+      { type: 'turn.prompt', agentId: 'main', turnId: 1, trigger: 'continue', input: [], time: 2 },
+      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', time: 3 },
+    ]);
+    const endedFrames = decoded.frames
+      .filter((frame) => frame.event.type === 'turn.ended')
+      .map((frame) => frame.event);
+    expect(endedFrames).toHaveLength(2);
+    expect(endedFrames[0]).toMatchObject({ type: 'turn.ended', turnId: 0, promptIds: [] });
+    expect(endedFrames[1]).not.toHaveProperty('promptIds');
+  });
 });
