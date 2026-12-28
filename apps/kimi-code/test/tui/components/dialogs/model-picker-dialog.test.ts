@@ -1346,3 +1346,37 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     }
   });
 });
+
+
+describe('ModelPickerDialog folded models', () => {
+  it('opens More models from the list, expands folded models and selects one', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 120, height: 36 });
+    const models: Record<string, ModelAlias> = {
+      main: makeModel('K3 Flash', 'managed:kimi-code'),
+      hidden: makeModel('K3 Legacy', 'managed:kimi-code', { fold: true }),
+    };
+    const onSelect = vi.fn();
+    new ModelPickerDialog(dom, state, {
+      models,
+      providers: { 'managed:kimi-code': { displayName: 'Kimi Code' } },
+      currentValue: 'main',
+      currentThinkingEffort: 'on',
+      onSelect,
+      onCancel: vi.fn(),
+    }).open();
+
+    await settle(vt, (s) => s.some((r) => r.includes('More models (1)')));
+    vt.sendInput(`${ESC}[A`);
+    const onMoreRow = await settle(vt, (s) => s.some((r) => r.includes('Enter expand')));
+    expect(onMoreRow.some((r) => r.includes('Enter expand'))).toBe(true);
+
+    vt.sendInput('\r');
+    const expanded = await settle(vt, (s) => s.some((r) => r.includes('K3 Legacy')));
+    expect(expanded.some((r) => r.includes('K3 Legacy') && r.includes('▪'))).toBe(true);
+
+    vt.sendInput('\r');
+    await settle(vt, () => onSelect.mock.calls.length > 0);
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(onSelect.mock.calls[0]![0].alias).toBe('hidden');
+  });
+});

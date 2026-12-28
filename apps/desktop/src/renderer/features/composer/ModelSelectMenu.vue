@@ -22,12 +22,13 @@ import {
 
 type SubmenuState =
   | { kind: 'provider'; triggerKey: string }
+  | { kind: 'fold'; triggerKey: string }
   | { kind: 'effort'; triggerKey: string }
   | { kind: 'search-effort'; triggerKey: string; model: AppModel };
 
 interface NavRow {
   key: string;
-  kind: 'model' | 'provider' | 'effort' | 'option';
+  kind: 'model' | 'provider' | 'fold' | 'effort' | 'option';
   model?: AppModel;
   option?: ModelSelectMenuOption;
   disabled?: boolean;
@@ -114,6 +115,9 @@ function optionRowBindings(option: ModelSelectMenuOption): Record<string, unknow
 const searchResults = computed(() =>
   searchModelsForMenu(props.payload.models, query.value, providerLabel).slice(0, SEARCH_MENU_MAX_ITEMS),
 );
+const visibleRecentModels = computed(() => props.payload.recentModels.filter((model) => model.fold !== true));
+const visibleProviderModels = computed(() => props.payload.providerModels.filter((model) => model.fold !== true));
+const foldedProviderModels = computed(() => props.payload.providerModels.filter((model) => model.fold === true));
 
 const navRows = computed<NavRow[]>(() => {
   if (searching.value) {
@@ -125,11 +129,14 @@ const navRows = computed<NavRow[]>(() => {
     }));
   }
   const rows: NavRow[] = topOptions.value.map(optionRow);
-  for (const model of props.payload.recentModels) {
+  for (const model of visibleRecentModels.value) {
     rows.push({ key: `recent:${model.id}`, kind: 'model', model, hasSubmenu: false });
   }
-  for (const model of props.payload.providerModels) {
+  for (const model of visibleProviderModels.value) {
     rows.push({ key: `provider:${model.id}`, kind: 'model', model, hasSubmenu: false });
+  }
+  if (foldedProviderModels.value.length > 0) {
+    rows.push({ key: 'action:fold', kind: 'fold', hasSubmenu: true });
   }
   if (props.payload.providers.length > 0) {
     rows.push({ key: 'action:provider', kind: 'provider', hasSubmenu: true });
@@ -152,6 +159,7 @@ const activeSubmenuSegments = computed(() => {
 });
 const submenuOptionsCount = computed(() => {
   if (submenu.value?.kind === 'provider') return props.payload.providers.length;
+  if (submenu.value?.kind === 'fold') return foldedProviderModels.value.length;
   return activeSubmenuSegments.value.length;
 });
 const thinkingDescription = computed(() => {
@@ -206,6 +214,9 @@ function openSubmenu(next: SubmenuState): void {
   } else if (next.kind === 'provider') {
     const currentIndex = props.payload.providers.findIndex((provider) => provider.id === props.payload.activeProvider);
     submenuIndex.value = currentIndex >= 0 ? currentIndex : 0;
+  } else if (next.kind === 'fold') {
+    const currentIndex = foldedProviderModels.value.findIndex((model) => model.id === props.payload.currentModelId);
+    submenuIndex.value = currentIndex >= 0 ? currentIndex : 0;
   } else {
     submenuIndex.value = 0;
   }
@@ -224,8 +235,9 @@ function onRowEnter(row: NavRow): void {
     closeSubmenu();
     return;
   }
-  if (row.kind === 'provider') {
-    submenuTimer = setTimeout(() => openSubmenu({ kind: 'provider', triggerKey: row.key }), 80);
+  if (row.kind === 'provider' || row.kind === 'fold') {
+    const kind = row.kind;
+    submenuTimer = setTimeout(() => openSubmenu({ kind, triggerKey: row.key }), 80);
     return;
   }
   if (row.kind === 'effort' && row.hasSubmenu) {
@@ -250,9 +262,9 @@ function onRowClick(row: NavRow): void {
   if (row.disabled) return;
   activeKey.value = row.key;
   hideHoverCard();
-  if (row.kind === 'provider') {
-    if (submenu.value?.kind === 'provider') closeSubmenu();
-    else openSubmenu({ kind: 'provider', triggerKey: row.key });
+  if (row.kind === 'provider' || row.kind === 'fold') {
+    if (submenu.value?.kind === row.kind) closeSubmenu();
+    else openSubmenu({ kind: row.kind, triggerKey: row.key });
     return;
   }
   if (row.kind === 'effort') {
@@ -279,6 +291,12 @@ function chooseProvider(providerId: string): void {
   emit('action', { type: 'select-provider', providerId });
 }
 
+function chooseFoldedModel(modelId: string): void {
+  const index = foldedProviderModels.value.findIndex((model) => model.id === modelId);
+  if (index >= 0) submenuIndex.value = index;
+  emit('action', { type: 'select-model', modelId });
+}
+
 function selectSearchedModel(model: AppModel, effort?: string): void {
   closeSubmenu();
   hideHoverCard();
@@ -291,6 +309,8 @@ function selectSearchedModel(model: AppModel, effort?: string): void {
       rowElements.get(providerKey)?.scrollIntoView({ block: 'nearest' });
     } else if (rowElements.has(recentKey)) {
       activeKey.value = recentKey;
+    } else if (model.fold === true && rowElements.has('action:fold')) {
+      activeKey.value = 'action:fold';
     }
   });
   emit('action', { type: 'select-model', modelId: model.id, ...(effort === undefined ? {} : { effort }), fromSearch: true });
@@ -316,7 +336,7 @@ function moveActive(delta: number): void {
   const next = rows[nextIndex]!;
   activeKey.value = next.key;
   if (submenu.value !== null) {
-    if (next.kind === 'provider') openSubmenu({ kind: 'provider', triggerKey: next.key });
+    if (next.kind === 'provider' || next.kind === 'fold') openSubmenu({ kind: next.kind, triggerKey: next.key });
     else if (next.kind === 'effort' && next.hasSubmenu) openSubmenu({ kind: 'effort', triggerKey: next.key });
     else if (next.model !== undefined && searching.value && next.hasSubmenu) {
       openSubmenu({ kind: 'search-effort', triggerKey: next.key, model: next.model });
@@ -359,6 +379,9 @@ function onKeydown(event: KeyboardEvent): void {
       if (current.kind === 'provider') {
         const provider = props.payload.providers[submenuIndex.value];
         if (provider !== undefined) chooseProvider(provider.id);
+      } else if (current.kind === 'fold') {
+        const model = foldedProviderModels.value[submenuIndex.value];
+        if (model !== undefined) chooseFoldedModel(model.id);
       } else {
         const segment = activeSubmenuSegments.value[submenuIndex.value];
         if (segment !== undefined) chooseSubmenuEffort(segment);
@@ -557,7 +580,7 @@ defineExpose({
         <div class="mqm-divider" />
       </template>
 
-      <template v-if="props.payload.recentModels.length > 0">
+      <template v-if="visibleRecentModels.length > 0">
         <div class="mqm-label model-menu-caption">{{ t('status.recentModels') }}</div>
         <div
           ref="recentScrollEl"
@@ -568,7 +591,7 @@ defineExpose({
           @mouseleave="recentScrollbar.onListMouseLeave"
         >
           <div
-            v-for="model in props.payload.recentModels"
+            v-for="model in visibleRecentModels"
             :key="`recent:${model.id}`"
             :ref="setRowElement(`recent:${model.id}`)"
             class="mqm-row mqm-row--two-line"
@@ -606,7 +629,7 @@ defineExpose({
           @mouseleave="!tightViewport ? mainScrollbar.onListMouseLeave() : undefined"
         >
           <div
-            v-for="model in props.payload.providerModels"
+            v-for="model in visibleProviderModels"
             :key="`provider:${model.id}`"
             :ref="setRowElement(`provider:${model.id}`)"
             class="mqm-row"
@@ -622,6 +645,24 @@ defineExpose({
             <span v-if="isRetiring(model)" class="mqm-retiring">{{ t('model.retiringBadge') }}</span>
             <Icon v-if="model.id === props.payload.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
+          <template v-if="foldedProviderModels.length > 0">
+            <div v-if="visibleProviderModels.length > 0" class="mqm-divider" />
+            <div
+              :ref="setRowElement('action:fold')"
+              class="mqm-row"
+              :class="{ 'is-active': activeKey === 'action:fold' }"
+              role="menuitem"
+              aria-haspopup="menu"
+              :aria-expanded="submenu?.kind === 'fold'"
+              data-row-key="action:fold"
+              @mouseenter="onRowEnter({ key: 'action:fold', kind: 'fold', hasSubmenu: true })"
+              @mouseleave="onRowLeave"
+              @click="onRowClick({ key: 'action:fold', kind: 'fold', hasSubmenu: true })"
+            >
+              <span class="mqm-action-label">{{ t('status.moreModels') }}</span>
+              <Icon name="chevron-right" size="sm" class="mqm-trailing-icon" />
+            </div>
+          </template>
         </div>
       </template>
     </div>
@@ -722,6 +763,35 @@ defineExpose({
               <span class="mqm-solo-name">{{ provider.label }}</span>
             </Tooltip>
             <Icon v-if="provider.id === props.payload.activeProvider" name="check" size="sm" class="mqm-trailing-icon" />
+          </div>
+        </div>
+      </template>
+
+      <template v-else-if="submenu.kind === 'fold'">
+        <div
+          ref="subScrollEl"
+          class="mqm-submenu-scroll"
+          :style="{ maskImage: subScrollbar.maskImage.value }"
+          @scroll="subScrollbar.onScroll"
+          @mouseenter="subScrollbar.onListMouseEnter"
+          @mouseleave="subScrollbar.onListMouseLeave"
+        >
+          <div
+            v-for="(model, index) in foldedProviderModels"
+            :key="model.id"
+            class="mqm-row"
+            :class="{ 'is-active': submenuIndex === index }"
+            role="menuitemradio"
+            :aria-checked="model.id === props.payload.currentModelId"
+            :data-first-option="index === 0 ? '' : undefined"
+            @mouseenter="submenuIndex = index"
+            @click="chooseFoldedModel(model.id)"
+          >
+            <Tooltip :text="model.displayName ?? model.model">
+              <span class="mqm-solo-name">{{ model.displayName ?? model.model }}</span>
+            </Tooltip>
+            <span v-if="isRetiring(model)" class="mqm-retiring">{{ t('model.retiringBadge') }}</span>
+            <Icon v-if="model.id === props.payload.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
         </div>
       </template>

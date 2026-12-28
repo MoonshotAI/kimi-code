@@ -1228,6 +1228,7 @@ export interface AppModel {
   capabilities?: string[];
   supportEfforts?: readonly string[];
   defaultEffort?: string;
+  fold?: boolean;
   upgrade?: AppModelUpgrade;
 }
 

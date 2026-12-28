@@ -751,3 +751,51 @@ describe('ModelSelectorComponent overrides', () => {
     }
   });
 });
+
+
+describe('ModelSelectorComponent folded models', () => {
+  const ENTER = '\r';
+
+  function foldModels(): Record<string, ModelAlias> {
+    return {
+      main: model('K3 Flash'),
+      legacy: { ...model('K3 Legacy'), fold: true },
+    };
+  }
+
+  it('expands More models and selects a folded model with the keyboard', () => {
+    const onSelect = vi.fn();
+    const picker = new ModelSelectorComponent({
+      models: foldModels(),
+      currentValue: 'main',
+      currentThinkingEffort: 'on',
+      searchable: true,
+      onSelect,
+      onCancel: vi.fn(),
+    });
+
+    expect(text(picker)).toContain('More models (1)');
+    picker.handleInput(DOWN);
+    picker.handleInput(ENTER);
+    expect(text(picker)).toContain('K3 Legacy');
+    picker.handleInput(ENTER);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'legacy', thinking: 'on' });
+  });
+
+  it('finds a folded model by searching and selects it', () => {
+    const onSelect = vi.fn();
+    const picker = new ModelSelectorComponent({
+      models: foldModels(),
+      currentValue: 'main',
+      currentThinkingEffort: 'on',
+      searchable: true,
+      onSelect,
+      onCancel: vi.fn(),
+    });
+
+    for (const ch of 'legacy') picker.handleInput(ch);
+    expect(text(picker)).toContain('K3 Legacy');
+    picker.handleInput(ENTER);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'legacy', thinking: 'on' });
+  });
+});

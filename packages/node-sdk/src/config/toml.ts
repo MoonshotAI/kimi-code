@@ -550,6 +550,7 @@ const PROVIDER_REGISTRY_OPTIONAL_FIELDS = ['apiKey', 'apiKeyEnv', 'exclude'] as 
 function modelToToml(model: ModelAlias, rawModel: unknown): Record<string, unknown> {
   const out = cloneRecord(rawModel);
   if (!Object.hasOwn(model, 'upgrade')) delete out['upgrade'];
+  if (!Object.hasOwn(model, 'fold')) delete out['fold'];
   for (const [key, value] of Object.entries(model)) {
     if (key === 'capabilities' && Array.isArray(value)) {
       out[camelToSnake(key)] = [...value];

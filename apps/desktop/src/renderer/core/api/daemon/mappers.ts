@@ -1417,6 +1417,7 @@ export function toAppModel(wire: WireModel): AppModel {
     capabilities: wire.capabilities,
     supportEfforts: wire.support_efforts,
     defaultEffort: wire.default_effort,
+    fold: wire.fold,
     upgrade:
       wire.upgrade === undefined
         ? undefined

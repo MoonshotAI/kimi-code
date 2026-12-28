@@ -52,6 +52,10 @@ export function modelDisplayName(alias: string, model: ModelAlias | undefined): 
   return effective?.displayName ?? effective?.model ?? alias;
 }
 
+export function moreModelsLabel(count: number): string {
+  return t({ en: `More models (${String(count)})`, zh: `更多模型（${String(count)}）` });
+}
+
 export type ProviderNames = Readonly<Record<string, { readonly displayName?: string }>>;
 
 export function providerDisplayName(provider: string, providers?: ProviderNames): string {
@@ -147,10 +151,18 @@ function commitEffort(choice: ModelChoice, draft: ThinkingEffort): ThinkingEffor
   return draft;
 }
 
+type SelectorItem =
+  | { readonly kind: 'model'; readonly choice: ModelChoice }
+  | { readonly kind: 'more'; readonly count: number };
+
 export class ModelSelectorComponent extends DockSection implements Focusable {
   focused = false;
   private readonly opts: ModelSelectorOptions;
-  private readonly list: SearchableList<ModelChoice>;
+  private readonly allChoices: readonly ModelChoice[];
+  private readonly visibleChoices: readonly ModelChoice[];
+  private readonly foldedChoices: readonly ModelChoice[];
+  private readonly list: SearchableList<SelectorItem>;
+  private foldExpanded = false;
   private readonly thinkingOverrides = new Map<string, string>();
   private readonly minBodyRows: number;
   private readonly shownAt = Date.now();
@@ -162,20 +174,51 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     super(opts.layout);
     this.opts = opts;
     const choices = createModelChoices(opts.models, opts.providers);
+    this.allChoices = choices;
+    this.visibleChoices = choices.filter((choice) => choice.model.fold !== true);
+    this.foldedChoices = choices.filter((choice) => choice.model.fold === true);
+    const selectedValue = opts.selectedValue ?? opts.currentValue;
+    this.foldExpanded = this.foldedChoices.some((choice) => choice.alias === selectedValue);
+    const initialItems = this.buildItems(false);
     this.minBodyRows =
       opts.minBodyRows ??
-      (opts.layout !== undefined ? Math.min(opts.layout.maxBodyRows, choices.length) : 0);
-    const selectedValue = opts.selectedValue ?? opts.currentValue;
-    const selectedIdx = choices.findIndex((choice) => choice.alias === selectedValue);
+      (opts.layout !== undefined ? Math.min(opts.layout.maxBodyRows, initialItems.length) : 0);
+    const selectedIdx = initialItems.findIndex(
+      (item) => item.kind === 'model' && item.choice.alias === selectedValue,
+    );
     const initialIndex = Math.max(selectedIdx, 0);
     this.list = new SearchableList({
-      items: choices,
-      toSearchText: (choice) => choice.label,
+      items: initialItems,
+      toSearchText: (item) => (item.kind === 'model' ? item.choice.label : ''),
       pageSize: opts.pageSize,
       initialIndex,
       searchable: opts.searchable === true,
     });
     this.ensureBodyVisible(initialIndex, initialIndex + 1);
+  }
+
+  private buildItems(searching: boolean): SelectorItem[] {
+    if (searching) {
+      return this.allChoices.map((choice) => ({ kind: 'model' as const, choice }));
+    }
+    const models = this.foldExpanded
+      ? [...this.visibleChoices, ...this.foldedChoices]
+      : this.visibleChoices;
+    const items: SelectorItem[] = models.map((choice) => ({ kind: 'model', choice }));
+    if (this.foldedChoices.length > 0) {
+      items.push({ kind: 'more', count: this.foldedChoices.length });
+    }
+    return items;
+  }
+
+  private syncItems(): void {
+    this.list.setItems(this.buildItems(this.list.view().query.length > 0));
+  }
+
+  private toggleFoldExpansion(): void {
+    this.foldExpanded = !this.foldExpanded;
+    this.syncItems();
+    if (this.foldExpanded) this.list.moveTo(this.visibleChoices.length);
   }
 
   selectedRowIndex(): number {
@@ -208,6 +251,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
   handleInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       if (this.list.clearQuery()) {
+        this.syncItems();
         const idx = this.selectedRowIndex();
         this.ensureBodyVisible(idx, idx + 1);
         return;
@@ -217,6 +261,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     }
 
     if (this.list.handleKey(data)) {
+      this.syncItems();
       const idx = this.selectedRowIndex();
       this.ensureBodyVisible(idx, idx + 1);
       return;
@@ -248,9 +293,15 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     }
 
     if (matchesKey(data, Key.enter)) {
-      const selected = this.selectedChoice();
+      const selected = this.list.selected();
+      if (selected?.kind === 'more') {
+        this.toggleFoldExpansion();
+        const idx = this.selectedRowIndex();
+        this.ensureBodyVisible(idx, idx + 1);
+        return;
+      }
       if (selected === undefined) return;
-      this.commitChoice(selected, false);
+      this.commitChoice(selected.choice, false);
       return;
     }
 
@@ -292,8 +343,12 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       focused,
       shownAt,
       regions: this.choiceRegions,
-      activate: (choice, clickEvent) => {
-        this.commitChoice(choice, clickEvent.alt);
+      activate: (item, clickEvent) => {
+        if (item.kind === 'more') {
+          this.toggleFoldExpansion();
+          return;
+        }
+        this.commitChoice(item.choice, clickEvent.alt);
       },
     });
   }
@@ -401,20 +456,32 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     const nameCap = Math.max(8, Math.floor(width * 0.5));
     let nameWidth = 0;
     for (let i = start; i < end; i++) {
-      const choice = view.items[i];
-      if (choice !== undefined) nameWidth = Math.max(nameWidth, visibleWidth(choice.name));
+      const item = view.items[i];
+      if (item?.kind === 'model') nameWidth = Math.max(nameWidth, visibleWidth(item.choice.name));
     }
     nameWidth = Math.min(nameWidth, nameCap);
 
     const lines: string[] = [];
     const regions: MouseRowRegion[] = [];
     for (let i = start; i < end; i++) {
-      const choice = view.items[i];
-      if (choice === undefined) continue;
+      const item = view.items[i];
+      if (item === undefined) continue;
       const row = lines.length;
       const isSelected = i === view.selectedIndex;
-      const isCurrent = choice.alias === this.opts.currentValue;
       const pointer = isSelected ? SELECT_POINTER : ' ';
+      if (item.kind === 'more') {
+        const label = moreModelsLabel(item.count);
+        const line =
+          currentTheme.fg(isSelected ? 'primary' : 'textDim', `  ${pointer} `) +
+          (isSelected
+            ? currentTheme.boldFg('primary', label)
+            : currentTheme.fg('textMuted', label));
+        lines.push(line);
+        regions.push({ start: row, end: lines.length, index: i });
+        continue;
+      }
+      const choice = item.choice;
+      const isCurrent = choice.alias === this.opts.currentValue;
       const truncatedName = truncateToWidth(choice.name, nameWidth, '…');
       const namePad = ' '.repeat(Math.max(0, nameWidth - visibleWidth(truncatedName)));
       let line = currentTheme.fg(isSelected ? 'primary' : 'textDim', `  ${pointer} `);
@@ -506,7 +573,8 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
   }
 
   private selectedChoice(): ModelChoice | undefined {
-    return this.list.selected();
+    const item = this.list.selected();
+    return item?.kind === 'model' ? item.choice : undefined;
   }
 
   private renderThinkingControl(choice: ModelChoice): {
