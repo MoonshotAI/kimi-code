@@ -121,6 +121,7 @@ function makeAgentHandle(
   const compaction = {
     compacting: compacting ? {} : null,
     pendingManual: null,
+    busy: compacting,
   } as unknown as IAgentFullCompactionService;
   const wire = {
     readOnly: spec.wireReadOnly ?? false,

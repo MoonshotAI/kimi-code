@@ -1023,7 +1023,7 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
     const assertIdle = (): void => {
       const snap = loop.snapshot();
       const compaction = agent.accessor.get(IAgentFullCompactionService);
-      const compacting = compaction.compacting !== null || compaction.pendingManual !== null;
+      const compacting = compaction.busy;
       if (snap.state === 'running' || snap.paused || snap.hasPendingRequests || compacting) {
         throw new Error2(ErrorCodes.SESSION_BUSY, `session ${id} is currently busy`);
       }
@@ -1256,7 +1256,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
         );
       }
       const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
-      if (compaction.compacting !== null || compaction.pendingManual !== null) {
+      if (compaction.busy) {
         throw new Error2(
           ErrorCodes.SESSION_BUSY,
           `Session "${id}" cannot be reloaded while compaction is scheduled or running`,

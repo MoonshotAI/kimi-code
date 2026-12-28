@@ -818,7 +818,7 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
 
     for (const entry of entries) {
       const compaction = tryGet(entry.handle, IAgentFullCompactionService);
-      if (compaction !== undefined && (compaction.compacting !== null || (compaction.pendingManual ?? null) !== null)) {
+      if (compaction?.busy === true) {
         return { nonBackground: empty('compacting'), background: undefined };
       }
     }

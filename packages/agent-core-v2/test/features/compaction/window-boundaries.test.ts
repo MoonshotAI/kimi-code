@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 
 import type { ProfileModelContext } from '#/agent/profile/profile';
-import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
+import { CompactionStrategy } from '#/features/compaction/strategy';
 
 const windows = [
   131_072, 166_666, 166_667, 262_144, 333_333, 333_334,
@@ -11,7 +11,7 @@ const windows = [
 for (const percent of [50, 70, 85, 90, 99]) {
   it(`recomputes both compaction boundaries as the effective input window changes at ${percent}%`, () => {
     let context: ProfileModelContext;
-    const strategy = new RuntimeCompactionStrategy(() => context);
+    const strategy = CompactionStrategy.fromModelContext(() => context);
     for (const size of windows) {
       for (const reserve of [0, 2_048, 50_000, size - 1, size, size + 1]) {
         for (const model of [{ maxContextSize: size }, { maxContextSize: size * 2, maxInputSize: size }]) {

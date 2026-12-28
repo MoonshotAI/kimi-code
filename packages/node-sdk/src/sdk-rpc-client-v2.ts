@@ -2133,7 +2133,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
             );
           }
           const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
-          if (compaction.compacting !== null || compaction.pendingManual !== null) {
+          if (compaction.busy) {
             throw new KimiError(
               ErrorCodes.TURN_AGENT_BUSY,
               `Session "${sessionId}" cannot be reloaded while compaction is scheduled or running`,
@@ -2726,7 +2726,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   private async importAgentContext(agent: IAgentScopeHandle, input: ImportContextRpcInput): Promise<void> {
     if (
       agent.accessor.get(IAgentLoopService).snapshot().state === 'running' ||
-      agent.accessor.get(IAgentFullCompactionService).compacting !== null
+      agent.accessor.get(IAgentFullCompactionService).busy
     ) {
       throw new KimiError(
         ErrorCodes.TURN_AGENT_BUSY,

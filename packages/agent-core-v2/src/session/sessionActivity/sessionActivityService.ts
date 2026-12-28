@@ -225,6 +225,9 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     subscriptions.add(bus.subscribe(CompactionCompleted, syncCompacting));
     subscriptions.add(bus.subscribe(CompactionCancelled, syncCompacting));
     subscriptions.add(bus.subscribe(CompactionScheduleChanged, syncCompacting));
+    if (compaction?.onDidFinishCompaction !== undefined) {
+      subscriptions.add(compaction.onDidFinishCompaction(syncCompacting));
+    }
     const dispatcher = tryGet(handle, IEventDispatcher);
     if (dispatcher !== undefined) {
       subscriptions.add(
@@ -340,7 +343,7 @@ function tryGet<T>(handle: IAgentScopeHandle, id: ServiceIdentifier<T>): T | und
 function readCompacting(handle: IAgentScopeHandle): boolean {
   const compaction = tryGet(handle, IAgentFullCompactionService);
   if (compaction === undefined) return false;
-  return compaction.compacting !== null || (compaction.pendingManual ?? null) !== null;
+  return compaction.busy;
 }
 
 function recordedTurnReason(handle: IAgentScopeHandle): SessionTurnOutcome | undefined {

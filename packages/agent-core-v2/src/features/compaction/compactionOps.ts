@@ -14,7 +14,7 @@ import type { KimiErrorPayload } from '#/_base/errors/serialize';
 
 import type { CompactionBeginData, CompactionResult, CompactionSource } from './types';
 
-export type CompactionPhase = 'idle' | 'running' | 'cancelled' | 'completed';
+export type CompactionPhase = 'idle' | 'running';
 
 export interface CompactionState {
   readonly phase: CompactionPhase;

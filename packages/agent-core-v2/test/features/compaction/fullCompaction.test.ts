@@ -21,19 +21,14 @@ import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 
-import { compactionRequestUsedTokens } from '#/features/compaction/compactionBudget';
+import { compactionRequestUsedTokens } from '#/features/compaction/compactionSummary';
 import {
   COMPACTION_TOOL_RESULT_STUB,
   planCompactionCut,
-  fullCompactionActiveTurnIdKey,
-  fullCompactionCompactionCountInTurnKey,
-  fullCompactionConsecutiveOverflowCompactionsKey,
-  fullCompactionLastCompactedTokenCountKey,
 } from '#/features/compaction/fullCompactionService';
 import { DEFAULT_COMPACTION_CONFIG } from '#/features/compaction/strategy';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
-import { IAgentStateService } from '#/agent/state/agentState';
 import {
   buildCompactionContinuationText,
   COMPACTION_SUMMARY_PREFIX,
@@ -104,6 +99,17 @@ import { IWireService } from '#/wire/wire';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+
+function completedTokensAfter(events: readonly unknown[]): number {
+  const completed = events.findLast(
+    (entry): entry is { event: string; args: { result: { tokensAfter: number } } } =>
+      typeof entry === 'object' &&
+      entry !== null &&
+      (entry as { event?: unknown }).event === 'compaction.completed',
+  );
+  if (completed === undefined) throw new Error('expected compaction.completed event');
+  return completed.args.result.tokensAfter;
+}
 
 const CATALOGUED_PROVIDER = {
   type: 'kimi',
@@ -1889,112 +1895,93 @@ describe('FullCompaction', () => {
   const testkitTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(permissionModeServices('yolo')));
 
   testkitTest(
-    'resets turn-scoped state at core step.started and clears activeTurnId at core turn.ended',
+    'resets turn-scoped floor at core step.started and clears activeTurnId at core turn.ended',
     async ({ agent: ctx, model }) => {
       ctx.configure({ modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
       ctx.appendExchange(2, 'recent user two', 'recent assistant two', 950_000);
 
-      model.lane('compaction').script(say('Auto compacted summary.'));
+      model.lane('compaction').script(say('Auto compacted summary turn 0.'));
       model.script(say('First turn answer.'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'First turn' }] });
-      await ctx.untilTurnEnd();
+      const firstTurnEvents = await ctx.untilTurnEnd();
+      const floorAfterFirstTurn = completedTokensAfter(firstTurnEvents);
+      expect(floorAfterFirstTurn).toBeGreaterThan(0);
 
-      const states = ctx.get(IAgentStateService);
-      const floorAfterFirstTurn = states.get(fullCompactionLastCompactedTokenCountKey);
-      expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(1);
-      expect(floorAfterFirstTurn).not.toBeNull();
-      expect(states.get(fullCompactionActiveTurnIdKey)).toBeUndefined();
-
-      const observations: Array<{
-        readonly point: string;
-        readonly count: number;
-        readonly floor: number | null;
-        readonly activeTurnId: number | undefined;
-      }> = [];
-      const record = (point: string): void => {
-        observations.push({
-          point,
-          count: states.get(fullCompactionCompactionCountInTurnKey),
-          floor: states.get(fullCompactionLastCompactedTokenCountKey),
-          activeTurnId: states.get(fullCompactionActiveTurnIdKey),
-        });
-      };
-      const subscription = ctx.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
-        const { event } = envelope;
-        if (event.type !== 'turn.started' && event.type !== 'step.started' && event.type !== 'turn.ended') return;
-        if (event.turnId !== 1) return;
-        record(`core.${event.type}`);
-      });
-      const hook = ctx.get(IAgentLoopService).addLoopHook({
-        id: 'test-observe',
-        point: 'step.starting',
-        hook: (hookCtx) => {
-          if (hookCtx.turnId === 1) record('step.starting');
+      // Shrink window so floorAfterFirstTurn exceeds the 85% trigger threshold, and seed an
+      // exchange at floorAfterFirstTurn. A new turn must reset the previous turn's post-compaction
+      // floor at step.started and re-compact.
+      ctx.configure({
+        modelCapabilities: {
+          ...CATALOGUED_MODEL_CAPABILITIES,
+          maxContextSize: Math.max(100, Math.floor(floorAfterFirstTurn)),
         },
       });
-      try {
-        model.script(say('Second turn answer.'));
-        await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Second turn' }] });
-        await ctx.untilTurnEnd();
-      } finally {
-        subscription.dispose();
-        hook.dispose();
-      }
+      ctx.appendExchange(3, 'turn boundary probe', 'turn boundary reply', floorAfterFirstTurn);
 
-      expect(observations).toEqual([
-        { point: 'core.turn.started', count: 1, floor: floorAfterFirstTurn, activeTurnId: undefined },
-        { point: 'core.step.started', count: 0, floor: null, activeTurnId: undefined },
-        { point: 'step.starting', count: 0, floor: null, activeTurnId: 1 },
-        { point: 'core.turn.ended', count: 0, floor: null, activeTurnId: undefined },
-      ]);
+      const bus = ctx.get(IEventBus);
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', promptIds: [], turnId: 99, trigger: 'normal' } }));
+      bus.publish(new CoreLoopEvent({
+        agentId: 'main',
+        event: {
+          type: 'turn.ended',
+          promptIds: [],
+          turnId: 99,
+          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
+        },
+      }));
+
+      model.lane('compaction').script(say('Auto compacted summary turn 1.'));
+      model.script(say('Second turn answer.'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Second turn' }] });
+      const secondTurnEvents = await ctx.untilTurnEnd();
+
+      expect(completedTokensAfter(secondTurnEvents)).toBeGreaterThan(0);
+      expect(model.requests('compaction')).toHaveLength(2);
       await ctx.expectResumeMatches();
     },
   );
 
   testkitTest(
-    'resets on promptOnly core turns and ignores gate-blocked or unannounced-cancelled core turns',
-    async ({ agent: ctx }) => {
-      const states = ctx.get(IAgentStateService);
-      const bus = ctx.get(IEventBus);
-      states.set(fullCompactionCompactionCountInTurnKey, 2);
-      states.set(fullCompactionLastCompactedTokenCountKey, 123);
-      states.set(fullCompactionConsecutiveOverflowCompactionsKey, 1);
-      states.set(fullCompactionActiveTurnIdKey, 7);
+    'resets consecutive overflow compaction budget when a new turn starts after a failed turn',
+    async ({ agent: ctx, model }) => {
+      ctx.configure({
+        modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 8_000 },
+      });
+      ctx.appendExchange(1, 'seed user', 'seed assistant', 1_000);
 
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' } }));
-      bus.publish(new CoreLoopEvent({
-        agentId: 'main',
-        event: {
-          type: 'turn.ended', promptIds: [],
-          turnId: 0,
-          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'gate', reason: 'blocked' } },
-        },
-      }));
-      bus.publish(new CoreLoopEvent({
-        agentId: 'main',
-        event: { type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'aborted' } },
-      }));
+      // Exhaust 3 overflow compaction attempts in turn 0 and fail with a non-overflow status error
+      // so afterStep(false) leaves consecutiveOverflowCompactions at maxAttempts (3).
+      model.lane('compaction').script(
+        say('Overflow summary 1.'),
+        say('Overflow summary 2.'),
+        say('Overflow summary 3.'),
+      );
+      model.script(
+        httpError(400, { message: 'Context length exceeded', requestId: 'ovf-1' }),
+        httpError(400, { message: 'Context length exceeded', requestId: 'ovf-2' }),
+        httpError(400, { message: 'Context length exceeded', requestId: 'ovf-3' }),
+        httpError(400, { message: 'Bad request unrelated to context', requestId: 'non-ovf' }),
+      );
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Turn 0' }] });
+      await ctx.untilTurnEnd();
+      expect(model.requests('compaction')).toHaveLength(3);
 
-      expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(2);
-      expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBe(123);
-      expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(1);
-      expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
-
-      bus.publish(new CoreLoopEvent({
-        agentId: 'main',
-        event: { type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', promptOnly: true },
-      }));
-      expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(0);
-      expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBeNull();
-      expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(0);
-      expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
-
-      bus.publish(new CoreLoopEvent({
-        agentId: 'main',
-        event: { type: 'turn.ended', promptIds: [], turnId: 2, outcome: { type: 'done' } },
-      }));
-      expect(states.get(fullCompactionActiveTurnIdKey)).toBeUndefined();
+      // Next turn resets the per-turn overflow counter and recovers cleanly on overflow.
+      model.lane('compaction').script(say('Overflow summary next turn.'));
+      model.script(
+        httpError(400, { message: 'Context length exceeded', requestId: 'ovf-next' }),
+        say('Recovered on next turn.'),
+      );
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Turn 1' }] });
+      const turn1Events = await ctx.untilTurnEnd();
+      expect(model.requests('compaction')).toHaveLength(4);
+      expect(turn1Events).toContainEqual(
+        expect.objectContaining({
+          event: 'turn.ended',
+          args: expect.objectContaining({ reason: 'completed' }),
+        }),
+      );
     },
   );
 
@@ -3212,7 +3199,7 @@ describe('FullCompaction', () => {
     expect(trimmed).toContain('Treat this as an excerpt, not the complete input');
     expect(trimmed.length).toBeLessThan(oversizedPrompt.length);
     expect(eventIndex(events, 'compaction.completed')).toBeGreaterThanOrEqual(0);
-    expect(ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey)).toBeLessThanOrEqual(6_800);
+    expect(completedTokensAfter(events)).toBeLessThanOrEqual(6_800);
     await ctx.expectResumeMatches();
   });
 
@@ -3290,7 +3277,7 @@ describe('FullCompaction', () => {
     expect(history.at(-1)?.origin).toEqual({ kind: 'injection', variant: 'race-notification' });
     expect(history.at(-1)?.content).toEqual([{ type: 'text', text: '<system-reminder>\nLATE-EXEMPT-NOTIFICATION\n</system-reminder>' }]);
     expect(history.map((message) => message.content.map((part) => part.type === 'text' ? part.text : '').join('')).join('\n')).not.toContain('middle mmm');
-    expect(ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey)).toBeLessThanOrEqual(12_000);
+    expect(completedTokensAfter(ctx.newEvents())).toBeLessThanOrEqual(12_000);
     await ctx.expectResumeMatches();
   });
 
@@ -5593,7 +5580,8 @@ describe('FullCompaction default-threshold invariants', () => {
     model().lane('compaction').script(say('Auto summary under default thresholds.'));
     model().script(withUsage({ input: 25_000, output: 50 }, say('answered after auto compaction')));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'LATEST-AUTO-QUESTION' }] });
-    expect(await ctx.untilTurnEnd()).toContainEqual(expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }));
+    const autoTurnEvents = await ctx.untilTurnEnd();
+    expect(autoTurnEvents).toContainEqual(expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }));
 
     expect(model().requests('compaction')).toHaveLength(1);
     const mainBeforeAuto = model().requests('main')[1]!;
@@ -5602,10 +5590,9 @@ describe('FullCompaction default-threshold invariants', () => {
     expectExtendsMainRequest(mainBeforeAuto, autoCompaction);
     expect(sentTexts(autoCompaction).some((text) => text.includes('LATEST-AUTO-QUESTION'))).toBe(false);
     expectRestartsHistoryOnly(mainBeforeAuto, mainAfterAuto);
-    const autoTokensAfter = ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey);
-    expect(autoTokensAfter).not.toBeNull();
-    expect(autoTokensAfter!).toBeLessThanOrEqual(waterline);
-    expect(autoTokensAfter!).toBeLessThan(window - DEFAULT_COMPACTION_CONFIG.reservedContextSize + 1);
+    const autoTokensAfter = completedTokensAfter(autoTurnEvents);
+    expect(autoTokensAfter).toBeLessThanOrEqual(waterline);
+    expect(autoTokensAfter).toBeLessThan(window - DEFAULT_COMPACTION_CONFIG.reservedContextSize + 1);
     expect(mainAfterAuto.view.messages[0]?.text).toBe('FIRST-ANCHOR');
     expect(mainAfterAuto.view.messages.at(-1)?.text).toBe('LATEST-AUTO-QUESTION');
 
@@ -5623,9 +5610,8 @@ describe('FullCompaction default-threshold invariants', () => {
     expect(model().requests('compaction')).toHaveLength(2);
     const manualCompaction = model().requests('compaction')[1]!;
     expectExtendsMainRequest(mainBeforeManual, manualCompaction);
-    const manualTokensAfter = ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey);
-    expect(manualTokensAfter).not.toBeNull();
-    expect(manualTokensAfter!).toBeLessThanOrEqual(waterline);
+    const manualTokensAfter = completedTokensAfter(ctx.newEvents());
+    expect(manualTokensAfter).toBeLessThanOrEqual(waterline);
     expect(ctx.context.history()[0]?.content).toEqual([{ type: 'text', text: 'FIRST-ANCHOR' }]);
 
     model().script(withUsage({ input: 24_000, output: 50 }, say('reply after manual compaction')));
@@ -5666,7 +5652,8 @@ describe('FullCompaction default-threshold invariants', () => {
     );
     const pending = `PENDING_HEAD ${'z'.repeat(100_000)} PENDING_TAIL`;
     await ctx.rpc.prompt({ input: [{ type: 'text', text: pending }] });
-    expect(await ctx.untilTurnEnd()).toContainEqual(expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }));
+    const smallWindowEvents = await ctx.untilTurnEnd();
+    expect(smallWindowEvents).toContainEqual(expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }));
 
     expect(model().requests('compaction')).toHaveLength(1);
     const before = model().requests('main')[1]!;
@@ -5676,10 +5663,9 @@ describe('FullCompaction default-threshold invariants', () => {
     expect(sentTexts(compaction).some((text) => text.includes('PENDING_HEAD'))).toBe(false);
     expectRestartsHistoryOnly(before, recovered);
 
-    const tokensAfter = ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey);
-    expect(tokensAfter).not.toBeNull();
-    expect(tokensAfter!).toBeLessThan(window - outputReserve + 2_500);
-    expect(tokensAfter!).toBeLessThanOrEqual(ratioWaterline + 2_500);
+    const tokensAfter = completedTokensAfter(smallWindowEvents);
+    expect(tokensAfter).toBeLessThan(window - outputReserve + 2_500);
+    expect(tokensAfter).toBeLessThanOrEqual(ratioWaterline + 2_500);
     expect(recovered.view.messages[0]?.text).toBe('SMALL-WINDOW-ANCHOR');
     const recoveredText = sentTexts(recovered).join('\n');
     expect(recoveredText).not.toContain('BULKY-MIDDLE');

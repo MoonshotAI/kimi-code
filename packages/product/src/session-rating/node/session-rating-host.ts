@@ -382,7 +382,7 @@ function readEnvironment(
     thinkingEffort: profile.getEffectiveThinkingLevel(),
     busy:
       agent.accessor.get(IAgentLoopService).snapshot().state === 'running' ||
-      agent.accessor.get(IAgentFullCompactionService).compacting !== null,
+      agent.accessor.get(IAgentFullCompactionService).busy,
     historyUserTurnCount:
       sessionUserTurns === undefined ? undefined : sessionUserTurns - userTurnsObserved,
   };
