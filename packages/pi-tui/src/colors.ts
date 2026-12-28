@@ -1,4 +1,12 @@
-import { linearSrgbToRgb, okhslToRgb, oklabToLinearSrgb, rgbToOkhsl, rgbToOklab } from "./oklab.ts";
+import {
+	linearSrgbToOklab,
+	linearSrgbToRgb,
+	okhslToRgb,
+	oklabToLinearSrgb,
+	rgbToOkhsl,
+	rgbToOklab,
+	srgbToLinear,
+} from "./oklab.ts";
 import type { RgbColor } from "./terminal-colors.ts";
 
 export interface IndexedColor {
@@ -256,37 +264,192 @@ export function mixColors(first: Color, second: Color, amount: number, space: Co
 	return oklchColor(a.l + (b.l - a.l) * amount, a.c + (b.c - a.c) * amount, firstHue + hueDelta * amount);
 }
 
-/** The 256-color index chalk writes for an RGB color, so both write the same index for the same color. */
-export function rgbToAnsi256(r: number, g: number, b: number): number {
-	// Grays use the 24-step gray ramp, except near black and white.
-	if (r === g && g === b) {
-		if (r < 8) return 16;
-		if (r > 248) return 231;
-		return Math.round(((r - 8) / 247) * 24) + 232;
-	}
-	return 16 + 36 * Math.round((r / 255) * 5) + 6 * Math.round((g / 255) * 5) + Math.round((b / 255) * 5);
+interface PaletteEntry {
+	readonly index: number;
+	readonly l: number;
+	readonly a: number;
+	readonly b: number;
+	readonly chroma: number;
+	readonly luminance: number;
+	readonly contrastWhite: number;
+	readonly contrastBlack: number;
 }
 
-/** The basic color (0 to 15) chalk writes for a 256-color index on a 16-color terminal. */
+const ACHROMATIC_CHROMA_THRESHOLD = 0.03;
+const CHROMATIC_GRAY_PENALTY = 0.05;
+const CHROMATIC_16_INDICES = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14] as const;
+const MAX_COLOR_CACHE_ENTRIES = 4096;
+
+function clampChannel(value: number): number {
+	return Math.min(255, Math.max(0, value));
+}
+
+function toLinearRgb(r: number, g: number, b: number): [number, number, number] {
+	return [
+		srgbToLinear(clampChannel(r) / 255),
+		srgbToLinear(clampChannel(g) / 255),
+		srgbToLinear(clampChannel(b) / 255),
+	];
+}
+
+function relativeLuminance(lr: number, lg: number, lb: number): number {
+	return 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+}
+
+function createPaletteEntry(index: number, { r, g, b }: RgbColor): PaletteEntry {
+	const linear = toLinearRgb(r, g, b);
+	const [l, a, bVal] = linearSrgbToOklab(linear);
+	const chroma = r === g && g === b ? 0 : Math.hypot(a, bVal);
+	const luminance = relativeLuminance(linear[0], linear[1], linear[2]);
+	return {
+		index,
+		l,
+		a,
+		b: bVal,
+		chroma,
+		luminance,
+		contrastWhite: 1.05 / (luminance + 0.05),
+		contrastBlack: (luminance + 0.05) / 0.05,
+	};
+}
+
+const PALETTE_16: readonly PaletteEntry[] = BASIC_COLORS.map((rgb, index) => createPaletteEntry(index, rgb));
+const PALETTE_16_CHROMATIC: readonly PaletteEntry[] = CHROMATIC_16_INDICES.map((index) => PALETTE_16[index]!);
+const PALETTE_256: readonly PaletteEntry[] = Array.from({ length: 240 }, (_, offset) => {
+	const index = offset + 16;
+	return createPaletteEntry(index, indexedToRgb(index));
+});
+
+const ansi256Cache = new Map<number, number>();
+const ansi16Cache = new Map<number, number>();
+
+function rgbCacheKey(r: number, g: number, b: number): number {
+	if (
+		Number.isInteger(r) &&
+		Number.isInteger(g) &&
+		Number.isInteger(b) &&
+		r >= 0 &&
+		r <= 255 &&
+		g >= 0 &&
+		g <= 255 &&
+		b >= 0 &&
+		b <= 255
+	) {
+		return (r << 16) | (g << 8) | b;
+	}
+	return -1;
+}
+
+function contrastFloor(contrast: number): number {
+	if (contrast >= 4.5) return 4.5;
+	if (contrast >= 3.0) return 3.0;
+	return 0;
+}
+
+function nearestPalette256(
+	l: number,
+	a: number,
+	bVal: number,
+	isChromatic: boolean,
+	minContrastWhite: number,
+	minContrastBlack: number,
+): number {
+	let bestIndex = -1;
+	let bestScore = Number.POSITIVE_INFINITY;
+	for (const candidate of PALETTE_256) {
+		if (candidate.contrastWhite < minContrastWhite || candidate.contrastBlack < minContrastBlack) continue;
+		const dl = l - candidate.l;
+		const da = a - candidate.a;
+		const db = bVal - candidate.b;
+		let score = Math.sqrt(dl * dl + da * da + db * db);
+		if (isChromatic && candidate.chroma === 0) score += CHROMATIC_GRAY_PENALTY;
+		if (score < bestScore) {
+			bestScore = score;
+			bestIndex = candidate.index;
+		}
+	}
+	return bestIndex;
+}
+
+/**
+ * Perceptual nearest 256-color palette index (16..255) in Oklab space while preserving WCAG 2.2
+ * contrast floors against light and dark backgrounds.
+ */
+export function rgbToAnsi256(r: number, g: number, b: number): number {
+	const key = rgbCacheKey(r, g, b);
+	if (key !== -1) {
+		const cached = ansi256Cache.get(key);
+		if (cached !== undefined) return cached;
+	}
+
+	const linear = toLinearRgb(r, g, b);
+	const [l, a, bVal] = linearSrgbToOklab(linear);
+	const chroma = Math.hypot(a, bVal);
+	const luminance = relativeLuminance(linear[0], linear[1], linear[2]);
+	const minContrastWhite = contrastFloor(1.05 / (luminance + 0.05));
+	const minContrastBlack = contrastFloor((luminance + 0.05) / 0.05);
+	const isChromatic = chroma >= ACHROMATIC_CHROMA_THRESHOLD;
+
+	let index = nearestPalette256(l, a, bVal, isChromatic, minContrastWhite, minContrastBlack);
+	if (index === -1) index = nearestPalette256(l, a, bVal, isChromatic, 0, 0);
+
+	if (key !== -1) {
+		if (ansi256Cache.size >= MAX_COLOR_CACHE_ENTRIES) ansi256Cache.clear();
+		ansi256Cache.set(key, index);
+	}
+	return index;
+}
+
+/**
+ * Perceptual nearest basic 16-color index (0..15) in Oklab space. Chromatic inputs map only to the
+ * 12 chromatic indices so colored foregrounds never collapse to black on dark terminals.
+ */
+export function rgbToAnsi16(r: number, g: number, b: number): number {
+	const key = rgbCacheKey(r, g, b);
+	if (key !== -1) {
+		const cached = ansi16Cache.get(key);
+		if (cached !== undefined) return cached;
+	}
+
+	const linear = toLinearRgb(r, g, b);
+	const [l, a, bVal] = linearSrgbToOklab(linear);
+	const chroma = Math.hypot(a, bVal);
+
+	let index: number;
+	if (chroma < ACHROMATIC_CHROMA_THRESHOLD) {
+		const luminance = relativeLuminance(linear[0], linear[1], linear[2]);
+		if (l < 0.2 || luminance < 0.015) index = 0;
+		else if (l < 0.72) index = 8;
+		else if (l < 0.9) index = 7;
+		else index = 15;
+	} else {
+		let bestIndex = PALETTE_16_CHROMATIC[0]!.index;
+		let bestDistanceSq = Number.POSITIVE_INFINITY;
+		for (const candidate of PALETTE_16_CHROMATIC) {
+			const dl = l - candidate.l;
+			const da = a - candidate.a;
+			const db = bVal - candidate.b;
+			const distanceSq = dl * dl + da * da + db * db;
+			if (distanceSq < bestDistanceSq) {
+				bestDistanceSq = distanceSq;
+				bestIndex = candidate.index;
+			}
+		}
+		index = bestIndex;
+	}
+
+	if (key !== -1) {
+		if (ansi16Cache.size >= MAX_COLOR_CACHE_ENTRIES) ansi16Cache.clear();
+		ansi16Cache.set(key, index);
+	}
+	return index;
+}
+
+/** Perceptual basic color (0 to 15) for a 256-color index on a 16-color terminal. */
 export function ansi256ToAnsi16(index: number): number {
 	if (index < 16) return index;
-	let red: number;
-	let green: number;
-	let blue: number;
-	if (index >= 232) {
-		red = ((index - 232) * 10 + 8) / 255;
-		green = red;
-		blue = red;
-	} else {
-		const cube = index - 16;
-		red = Math.floor(cube / 36) / 5;
-		green = Math.floor((cube % 36) / 6) / 5;
-		blue = (cube % 6) / 5;
-	}
-	const value = Math.max(red, green, blue) * 2;
-	if (value === 0) return 0;
-	const basic = (Math.round(blue) << 2) | (Math.round(green) << 1) | Math.round(red);
-	return value === 2 ? basic + 8 : basic;
+	const { r, g, b } = indexedToRgb(index);
+	return rgbToAnsi16(r, g, b);
 }
 
 function basicColorAnsi(index: number, background: boolean): string {
@@ -304,9 +467,8 @@ function colorAnsi(color: Color, mode: TerminalColorMode, background: boolean): 
 	const rgb = colorToRgb(color);
 	const [r, g, b] = [Math.round(rgb.r), Math.round(rgb.g), Math.round(rgb.b)];
 	if (mode === "truecolor") return `\x1b[${background ? 48 : 38};2;${r};${g};${b}m`;
-	const index = rgbToAnsi256(r, g, b);
-	if (mode === "16color") return basicColorAnsi(ansi256ToAnsi16(index), background);
-	return `\x1b[${background ? 48 : 38};5;${index}m`;
+	if (mode === "16color") return basicColorAnsi(rgbToAnsi16(r, g, b), background);
+	return `\x1b[${background ? 48 : 38};5;${rgbToAnsi256(r, g, b)}m`;
 }
 
 export function foregroundAnsi(color: Color, mode: TerminalColorMode): string {

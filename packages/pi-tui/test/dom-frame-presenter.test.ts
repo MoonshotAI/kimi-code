@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Chalk } from "chalk";
-import type { TerminalColorMode } from "../src/colors.ts";
+import { ansi256ToAnsi16, rgbToAnsi256, type TerminalColorMode } from "../src/colors.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { FramePresenter } from "../src/dom/frame-presenter.ts";
@@ -164,11 +164,9 @@ describe("FramePresenter", () => {
 		assert.strictEqual(output, `${BEGIN}\x1b[2J\x1b[1;1H\x1b[2K${row}\x1b[?25l${END}`);
 	});
 
-	it("writes each color as the terminal's color depth shows it, as chalk would, and no color without any", async () => {
-		const line = (level: 1 | 2 | 3) => {
-			const c = new Chalk({ level });
-			return `${c.rgb(104, 168, 255).bgRgb(30, 30, 30)("a")}${c.bold.rgb(200, 30, 30)("b")}${c.bgRgb(230, 230, 230)("c")}`;
-		};
+	it("writes each color as the terminal's color depth shows it, and no color without any", async () => {
+		const truecolor = new Chalk({ level: 3 });
+		const line = `${truecolor.rgb(104, 168, 255).bgRgb(30, 30, 30)("a")}${truecolor.bold.rgb(200, 30, 30)("b")}${truecolor.bgRgb(230, 230, 230)("c")}`;
 		const present = (mode: TerminalColorMode, text: string) =>
 			new FramePresenter(mode).present(bufferWithLines(3, [text]), {
 				fullRedraw: true,
@@ -181,11 +179,19 @@ describe("FramePresenter", () => {
 			await terminal.flush();
 			return [0, 1, 2].map((x) => terminal.getCell(x, 0));
 		};
-		for (const [mode, level] of [["truecolor", 3], ["256color", 2], ["16color", 1]] as const) {
-			assert.deepStrictEqual(await cells(present(mode, line(3))), await cells(line(level)), mode);
-		}
+		const basicCode = (index: number, base: 30 | 40) => (index < 8 ? base + index : base + 52 + index);
+		const fgA = rgbToAnsi256(104, 168, 255);
+		const bgA = rgbToAnsi256(30, 30, 30);
+		const fgB = rgbToAnsi256(200, 30, 30);
+		const bgC = rgbToAnsi256(230, 230, 230);
+		const expected256 = `\x1b[38;5;${fgA};48;5;${bgA}ma\x1b[0;1;38;5;${fgB}mb\x1b[0;48;5;${bgC}mc\x1b[0m`;
+		const expected16 = `\x1b[${basicCode(ansi256ToAnsi16(fgA), 30)};${basicCode(ansi256ToAnsi16(bgA), 40)}ma\x1b[0;1;${basicCode(ansi256ToAnsi16(fgB), 30)}mb\x1b[0;${basicCode(ansi256ToAnsi16(bgC), 40)}mc\x1b[0m`;
+
+		assert.deepStrictEqual(await cells(present("truecolor", line)), await cells(line), "truecolor");
+		assert.deepStrictEqual(await cells(present("256color", line)), await cells(expected256), "256color");
+		assert.deepStrictEqual(await cells(present("16color", line)), await cells(expected16), "16color");
 		assert.ok(present("16color", "\x1b[38;5;196mx").includes("\x1b[91mx"));
-		assert.strictEqual(present("none", line(3)), `${BEGIN}\x1b[2J\x1b[1;1H\x1b[2Ka\x1b[1mb\x1b[0mc\x1b[?25l${END}`);
+		assert.strictEqual(present("none", line), `${BEGIN}\x1b[2J\x1b[1;1H\x1b[2Ka\x1b[1mb\x1b[0mc\x1b[?25l${END}`);
 	});
 
 	it("requires a full redraw for the first frame and after a size change", () => {

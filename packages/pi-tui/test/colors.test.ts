@@ -1,11 +1,13 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { Chalk } from "chalk";
+import { ansi256ToAnsi16, rgbToAnsi16, rgbToAnsi256 } from "../src/colors.ts";
 import {
 	backgroundAnsi,
 	colorToHex,
 	colorToOkhsl,
 	colorToRgb,
+	foregroundAnsi,
 	indexedColor,
 	okhslColor,
 	oklchColor,
@@ -14,6 +16,7 @@ import {
 	styleText,
 	type TerminalColorMode,
 } from "../src/index.ts";
+import { rgbToOklab, srgbToLinear } from "../src/oklab.ts";
 
 const CHALK_LEVELS: readonly [TerminalColorMode, 1 | 2 | 3][] = [
 	["16color", 1],
@@ -21,12 +24,21 @@ const CHALK_LEVELS: readonly [TerminalColorMode, 1 | 2 | 3][] = [
 	["truecolor", 3],
 ];
 
-/** The parameters of the first SGR sequence in `text`. */
-function openingParams(text: string): string {
-	return /^\x1b\[([\d;]+)m/.exec(text)![1]!;
+const CHROMATIC_16_INDICES = new Set([1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14]);
+
+function relativeLuminance(r: number, g: number, b: number): number {
+	return 0.2126 * srgbToLinear(r / 255) + 0.7152 * srgbToLinear(g / 255) + 0.0722 * srgbToLinear(b / 255);
 }
 
-/** RGB values on and between the 256-color cube steps, grays near both ends, and a fixed spread of others. */
+function contrastWhite(r: number, g: number, b: number): number {
+	return 1.05 / (relativeLuminance(r, g, b) + 0.05);
+}
+
+function contrastBlack(r: number, g: number, b: number): number {
+	return (relativeLuminance(r, g, b) + 0.05) / 0.05;
+}
+
+/** RGB values on and between the 256-color cube steps, grays across the full ramp, and a fixed spread of others. */
 function sampleRgb(): [number, number, number][] {
 	const steps = [0, 7, 8, 47, 48, 95, 114, 115, 135, 175, 215, 248, 249, 255];
 	const samples: [number, number, number][] = [];
@@ -74,22 +86,49 @@ describe("colors", () => {
 		assert.match(styleText("Ready", { fg: rgbColor(18, 52, 86) }, "256color"), /^\x1b\[38;5;\d+mReady\x1b\[39m$/);
 	});
 
-	it("writes the color chalk writes for the same RGB color at each color depth", () => {
-		for (const [mode, level] of CHALK_LEVELS) {
-			const chalk = new Chalk({ level });
-			for (const [r, g, b] of sampleRgb()) {
-				const color = rgbColor(r, g, b);
-				assert.strictEqual(
-					styleText("x", { fg: color }, mode),
-					chalk.rgb(r, g, b)("x"),
-					`fg ${r},${g},${b} ${mode}`,
-				);
-				assert.strictEqual(
-					styleText("x", { bg: color }, mode),
-					chalk.bgRgb(r, g, b)("x"),
-					`bg ${r},${g},${b} ${mode}`,
-				);
+	it("writes exact truecolor SGR sequences for RGB colors", () => {
+		for (const [r, g, b] of sampleRgb().slice(0, 200)) {
+			const color = rgbColor(r, g, b);
+			assert.strictEqual(styleText("x", { fg: color }, "truecolor"), `\x1b[38;2;${r};${g};${b}mx\x1b[39m`);
+			assert.strictEqual(styleText("x", { bg: color }, "truecolor"), `\x1b[48;2;${r};${g};${b}mx\x1b[49m`);
+		}
+	});
+
+	it("round-trips every 256-color palette entry (16..255) through rgbToAnsi256", () => {
+		for (let index = 16; index < 256; index++) {
+			const { r, g, b } = colorToRgb(indexedColor(index));
+			assert.strictEqual(rgbToAnsi256(r, g, b), index, `index ${index} (${r},${g},${b})`);
+		}
+	});
+
+	it("preserves WCAG 2.2 contrast floors on light and dark backgrounds in rgbToAnsi256", () => {
+		for (const [r, g, b] of sampleRgb()) {
+			const index = rgbToAnsi256(r, g, b);
+			assert.ok(index >= 16 && index <= 255, `out-of-range index ${index} for ${r},${g},${b}`);
+			const mapped = colorToRgb(indexedColor(index));
+
+			const inputCw = contrastWhite(r, g, b);
+			const mappedCw = contrastWhite(mapped.r, mapped.g, mapped.b);
+			if (inputCw >= 4.5) assert.ok(mappedCw >= 4.5, `cw floor 4.5 dropped for ${r},${g},${b} -> ${index} (${mappedCw})`);
+			else if (inputCw >= 3.0) {
+				assert.ok(mappedCw >= 3.0, `cw floor 3.0 dropped for ${r},${g},${b} -> ${index} (${mappedCw})`);
 			}
+
+			const inputCb = contrastBlack(r, g, b);
+			const mappedCb = contrastBlack(mapped.r, mapped.g, mapped.b);
+			if (inputCb >= 4.5) assert.ok(mappedCb >= 4.5, `cb floor 4.5 dropped for ${r},${g},${b} -> ${index} (${mappedCb})`);
+			else if (inputCb >= 3.0) {
+				assert.ok(mappedCb >= 3.0, `cb floor 3.0 dropped for ${r},${g},${b} -> ${index} (${mappedCb})`);
+			}
+		}
+	});
+
+	it("keeps chromatic colors from collapsing to pure gray in rgbToAnsi256", () => {
+		for (const hex of ["#00838F", "#1565C0", "#4FA8FF", "#5BC0BE", "#E8A838", "#BD93F9", "#4A6B82"]) {
+			const { r, g, b } = colorToRgb(parseColor(hex));
+			const index = rgbToAnsi256(r, g, b);
+			const mapped = colorToRgb(indexedColor(index));
+			assert.ok(!(mapped.r === mapped.g && mapped.g === mapped.b), `${hex} collapsed to gray index ${index}`);
 		}
 	});
 
@@ -103,29 +142,45 @@ describe("colors", () => {
 		}
 	});
 
-	it("writes a 256-color index on a 16-color terminal as the basic color chalk writes for the colors of that index", () => {
-		const chalk = new Chalk({ level: 1 });
-		const rgbOfIndex = new Map<number, [number, number, number]>();
-		const grid = Array.from({ length: 16 }, (_, step) => step * 17);
-		for (const r of grid) for (const g of grid) for (const b of grid) {
-			const own = openingParams(new Chalk({ level: 2 }).rgb(r, g, b)("x"));
-			const index = Number(own.split(";")[2]);
-			if (!rgbOfIndex.has(index)) rgbOfIndex.set(index, [r, g, b]);
-		}
-		for (let gray = 0; gray < 256; gray++) {
-			const index = Number(openingParams(new Chalk({ level: 2 }).rgb(gray, gray, gray)("x")).split(";")[2]);
-			if (!rgbOfIndex.has(index)) rgbOfIndex.set(index, [gray, gray, gray]);
-		}
-		assert.strictEqual(rgbOfIndex.size, 240);
-		for (const [index, [r, g, b]] of rgbOfIndex) {
-			assert.strictEqual(styleText("x", { fg: indexedColor(index) }, "16color"), chalk.rgb(r, g, b)("x"), `${index}`);
-			assert.strictEqual(styleText("x", { bg: indexedColor(index) }, "16color"), chalk.bgRgb(r, g, b)("x"), `${index}`);
-		}
+	it("maps 16-color terminals perceptually in Oklab without collapsing chromatic or mid-gray inputs to black", () => {
+		// All 16 basic colors round-trip to themselves.
 		for (let index = 0; index < 16; index++) {
+			const { r, g, b } = colorToRgb(indexedColor(index));
+			assert.strictEqual(rgbToAnsi16(r, g, b), index, `basic index ${index}`);
+			assert.strictEqual(ansi256ToAnsi16(index), index);
 			const code = index < 8 ? 30 + index : 90 + index - 8;
 			assert.strictEqual(styleText("x", { fg: indexedColor(index) }, "16color"), `\x1b[${code}mx\x1b[39m`);
 			assert.strictEqual(styleText("x", { bg: indexedColor(index) }, "16color"), `\x1b[${code + 10}mx\x1b[49m`);
 		}
+
+		// Achromatic lightness bands.
+		assert.strictEqual(rgbToAnsi16(0, 0, 0), 0);
+		assert.strictEqual(rgbToAnsi16(26, 26, 26), 0);
+		assert.strictEqual(rgbToAnsi16(90, 90, 90), 8);
+		assert.strictEqual(rgbToAnsi16(118, 118, 118), 8);
+		assert.strictEqual(rgbToAnsi16(136, 136, 136), 8);
+		assert.strictEqual(rgbToAnsi16(192, 192, 192), 7);
+		assert.strictEqual(rgbToAnsi16(224, 224, 224), 15);
+		assert.strictEqual(rgbToAnsi16(255, 255, 255), 15);
+
+		// Chromatic inputs always map to the 12 chromatic indices and never to black (0).
+		for (const [r, g, b] of sampleRgb()) {
+			const [, a, bVal] = rgbToOklab({ r, g, b });
+			if (Math.hypot(a, bVal) < 0.03) continue;
+			const index = rgbToAnsi16(r, g, b);
+			assert.ok(CHROMATIC_16_INDICES.has(index), `chromatic (${r},${g},${b}) mapped to ${index}`);
+		}
+
+		// ansi256ToAnsi16 delegates 16..255 to rgbToAnsi16.
+		for (let index = 16; index < 256; index++) {
+			const { r, g, b } = colorToRgb(indexedColor(index));
+			assert.strictEqual(ansi256ToAnsi16(index), rgbToAnsi16(r, g, b), `index ${index}`);
+		}
+
+		// colorAnsi in 16color mode maps directly from RGB via rgbToAnsi16.
+		const directIndex = rgbToAnsi16(0x4f, 0xa8, 0xff);
+		const expectedFgCode = directIndex < 8 ? 30 + directIndex : 90 + directIndex - 8;
+		assert.strictEqual(foregroundAnsi(rgbColor(0x4f, 0xa8, 0xff), "16color"), `\x1b[${expectedFgCode}m`);
 	});
 
 	it("writes no color on a terminal without colors, and keeps the other attributes", () => {
