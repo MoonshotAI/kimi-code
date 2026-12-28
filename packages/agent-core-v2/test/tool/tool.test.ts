@@ -411,6 +411,9 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
     spawn: vi.fn(async () => {
       throw new Error('unexpected spawn');
     }),
+    resolveResumeTarget: vi.fn(async () => {
+      throw new Error('unexpected resolveResumeTarget');
+    }),
     fork: vi.fn(async (source, input = {}) => {
       if (options.createError !== undefined) throw options.createError;
       const agentId =
@@ -470,6 +473,7 @@ function wireRealSubagentService(ctx: TestAgentContext, lifecycle: AgentLifecycl
     new Map<unknown, unknown>([
       [IAgentLoopService, ctx.get(IAgentLoopService)],
       [IAgentEnvironmentService, ctx.get(IAgentEnvironmentService)],
+      [IAgentPermissionModeService, ctx.get(IAgentPermissionModeService)],
     ]),
     ctx.get(IAgentScopeContext).agentContext,
   );
@@ -649,20 +653,20 @@ describe('SubagentToolInputSchema', () => {
     expect(properties['model']?.description).toContain('<system-reminder>');
   });
 
-  it('normalizes the default subagent type into tool args', () => {
+  it('leaves subagent_type unmodified without implicit schema preprocessing', () => {
     expect(
       SubagentToolInputSchema.parse({
         prompt: 'Investigate',
         description: 'Find cause',
       }).subagent_type,
-    ).toBe('coder');
+    ).toBeUndefined();
     expect(
       SubagentToolInputSchema.parse({
         prompt: 'Investigate',
         description: 'Find cause',
         subagent_type: '',
       }).subagent_type,
-    ).toBe('coder');
+    ).toBe('');
     expect(
       SubagentToolInputSchema.parse({
         prompt: 'Continue',

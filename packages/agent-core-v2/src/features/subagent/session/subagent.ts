@@ -1,5 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
+import type { IAgentScopeHandle } from '#/_base/di/scope';
 import type { Event } from '#/_base/event';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
@@ -10,6 +11,12 @@ import type {
   SubagentSpawnPlan,
   SubagentSpawnPlanInput,
 } from './spawn';
+
+export interface ResolveResumeTargetInput {
+  readonly callerAgentId: string;
+  readonly agentId: string;
+  readonly signal: AbortSignal;
+}
 
 export type AgentRunRequest =
   | { readonly kind: 'prompt'; readonly prompt: string }
@@ -57,6 +64,8 @@ export interface ISessionSubagentService {
   planSpawn(input: SubagentSpawnPlanInput): Promise<SubagentSpawnPlan>;
 
   spawn(opts: SpawnSubagentOptions): Promise<SpawnedSubagent>;
+
+  resolveResumeTarget(input: ResolveResumeTargetInput): Promise<IAgentScopeHandle>;
 
   notifyAgentTaskStopped(context: AgentTaskStopHookContext): void;
 }

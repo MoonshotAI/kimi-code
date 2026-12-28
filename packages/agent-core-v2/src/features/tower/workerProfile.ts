@@ -1,45 +1,22 @@
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import {
   renderSystemPromptResult,
-  TASK_AGENT_ROLE_PREFIX,
+  SUBAGENT_HANDOFF_ROLE,
 } from '#/app/agentProfileCatalog/profile-shared';
 import { isToolActive } from '#/agent/toolPolicy/evaluate';
+import { CODER_TOOLS } from '#/session/agentLifecycle/profile/profiles';
 import { isMcpToolName } from '#/tool/toolContract';
 
 import { TOWER_WORKER_EXECUTION_TOOL_NAMES, TOWER_WORKER_PROFILE } from './tower';
 import TOWER_WORKER_ROLE_OVERLAY from './tower-worker-overlay.md?raw';
 
-const TOWER_WORKER_TOOLS = [
-  'Bash',
+const TOWER_WORKER_TOOLS: readonly string[] = [
+  ...CODER_TOOLS.filter((name) => name !== 'NotifyUser' && name !== 'mcp__*'),
   ...TOWER_WORKER_EXECUTION_TOOL_NAMES,
-  'CronCreate',
-  'CronDelete',
-  'CronList',
-  'Edit',
-  'Glob',
-  'Grep',
-  'Read',
-  'ReadMediaFile',
-  'Skill',
-  'TaskList',
-  'TaskOutput',
-  'TaskStop',
-  'TodoList',
-  'WebSearch',
-  'FetchURL',
-  'Write',
   'mcp__*',
-] as const;
+];
 
-const CODER_ROLE =
-  `${TASK_AGENT_ROLE_PREFIX}\n\n` +
-  'Your final message is the entire handoff. ' +
-  'Make it technically complete: what you changed and why, the path of every file you touched, ' +
-  'how you verified the change (tests or commands run, with results), and anything left undone ' +
-  'or worth follow-up. If you are stopped before finishing, the parent receives only what ' +
-  'you have written so far, so keep the handoff current.';
-
-const TOWER_WORKER_ROLE = `${CODER_ROLE}\n\n${TOWER_WORKER_ROLE_OVERLAY.trim()}`;
+const TOWER_WORKER_ROLE = `${SUBAGENT_HANDOFF_ROLE}\n\n${TOWER_WORKER_ROLE_OVERLAY.trim()}`;
 
 export const TOWER_WORKER_PROFILE_DEF: AgentProfile = {
   name: TOWER_WORKER_PROFILE,
