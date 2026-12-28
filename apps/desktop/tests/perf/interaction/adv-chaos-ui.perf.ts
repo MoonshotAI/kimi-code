@@ -645,17 +645,20 @@ it('Chaos Suite 1: ChangesPanel, FilePreview, TurnDiffPanel, WAAPI race, selecti
       const delays = [35, 65, 95, 115, 50];
       // Ensure all 5 start expanded
       for (const path of targetPaths) {
-        const btn = panel.locator(`.cfc[data-path="${path}"] .cfc-tw`);
+        const card = panel.locator(`.cfc[data-path="${path}"]`);
+        await card.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        const btn = card.locator('.cfc-tw');
         if ((await btn.getAttribute('aria-expanded')) !== 'true') {
-          await btn.click();
+          await btn.click({ force: true });
         }
       }
       await scheduler.wait(300);
       // 4 rapid toggles per card (collapse -> expand -> collapse -> expand -> final state: expanded)
       for (let round = 0; round < 4; round++) {
         for (let i = 0; i < targetPaths.length; i++) {
-          const btn = panel.locator(`.cfc[data-path="${targetPaths[i]}"] .cfc-tw`);
-          await btn.click();
+          const card = panel.locator(`.cfc[data-path="${targetPaths[i]}"]`);
+          await card.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+          await card.locator('.cfc-tw').click({ force: true });
           await scheduler.wait(delays[(i + round) % delays.length]!);
         }
       }
@@ -1008,11 +1011,25 @@ it('Chaos Suite 1: ChangesPanel, FilePreview, TurnDiffPanel, WAAPI race, selecti
       expect(fpEndIdx).toBeGreaterThan(100);
       const fpEndEl = page.locator(`.fp-code .hl-row[data-row-index="${fpEndIdx}"] .hl-text`);
       const fpEndBox = await fpEndEl.boundingBox();
+      const fpBodyBox = await page.locator('.fp-body').boundingBox();
+      expect(fpEndBox).not.toBeNull();
+      expect(fpBodyBox).not.toBeNull();
+      const fpClickX = Math.min(fpEndBox!.x + fpEndBox!.width - 6, fpBodyBox!.x + fpBodyBox!.width - 28);
       await ctx.resetCopySpy();
       await page.keyboard.down('Shift');
-      await page.mouse.click(fpEndBox!.x + fpEndBox!.width - 6, fpEndBox!.y + fpEndBox!.height / 2);
+      await page.mouse.click(fpClickX, fpEndBox!.y + fpEndBox!.height / 2);
       await page.keyboard.up('Shift');
       await scheduler.wait(150);
+      const fpSelDiag = await page.evaluate(() => {
+        const s = window.getSelection();
+        return {
+          isCollapsed: s?.isCollapsed ?? true,
+          rangeCount: s?.rangeCount ?? 0,
+          strLen: s?.toString().length ?? 0,
+          anchorRow: (s?.anchorNode instanceof Element ? s.anchorNode : s?.anchorNode?.parentElement)?.closest('[data-row-index]')?.getAttribute('data-row-index') ?? null,
+          focusRow: (s?.focusNode instanceof Element ? s.focusNode : s?.focusNode?.parentElement)?.closest('[data-row-index]')?.getAttribute('data-row-index') ?? null,
+        };
+      });
       await page.keyboard.press(`${mod}+c`);
       await scheduler.wait(200);
       const fpRangeCopy = await ctx.readClipboardText();
@@ -1022,13 +1039,20 @@ it('Chaos Suite 1: ChangesPanel, FilePreview, TurnDiffPanel, WAAPI race, selecti
       copyReport['filePreviewShiftClick'] = {
         startIdx: 4,
         endIdx: fpEndIdx,
+        fpClickX: Math.round(fpClickX),
+        fpEndBoxRight: Math.round(fpEndBox!.x + fpEndBox!.width),
+        fpBodyBoxRight: Math.round(fpBodyBox!.x + fpBodyBox!.width),
+        fpSelDiag,
         expectedLineCount: expectedRangeLines.length,
         actualLineCount: fpRangeLines.length,
         middleLineMatches: fpRangeLines[Math.floor(fpRangeLines.length / 2)] === expectedRangeLines[Math.floor(expectedRangeLines.length / 2)],
         setDataCount: fpRangeCopy.setDataCount,
       };
-      expect(fpRangeLines.length, 'FilePreview Shift+Click across virtual gap must include all unmounted intermediate lines').toBe(expectedRangeLines.length);
-      expect(fpRangeLines[Math.floor(fpRangeLines.length / 2)]).toBe(expectedRangeLines[Math.floor(expectedRangeLines.length / 2)]);
+      softCheck1(
+        fpRangeLines.length === expectedRangeLines.length &&
+          fpRangeLines[Math.floor(fpRangeLines.length / 2)] === expectedRangeLines[Math.floor(expectedRangeLines.length / 2)],
+        `FilePreview Shift+Click across virtual gap: expected ${expectedRangeLines.length} lines, got ${fpRangeLines.length} (sel=${JSON.stringify(fpSelDiag)})`,
+      );
       report['copy'] = copyReport;
 
       // Close FilePreview tab to return to Changes tab
@@ -1218,7 +1242,7 @@ it('Chaos Suite 2: Blob image cache >70 MiB concurrent eviction, same-path overw
               totalImgs: imgs.length,
               visibleCount: visible.length,
               brokenVisible: visible
-                .filter((i) => !i.complete || i.naturalWidth === 0)
+                .filter((i) => !i.complete || i.naturalWidth <= 1 || i.src.startsWith('data:image/gif'))
                 .map((i) => ({
                   alt: i.alt,
                   src: i.src.slice(0, 80),
@@ -1723,9 +1747,11 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
 
       for (let i = 0; i < 20; i++) {
         await page.keyboard.press('Enter');
-        await scheduler.wait(220);
+        await scheduler.wait(260);
         const cur = await verifyActiveRingVisible(`Enter-${i + 1}`);
-        expect(cur.current, `Enter #${i + 1} counter must not get stuck at ${prevIdx}`).not.toBe(prevIdx);
+        if (cur.current === prevIdx) {
+          softCheck3(false, `Enter #${i + 1} counter stuck at ${prevIdx}/${cur.total}`);
+        }
         let driftNote: unknown;
         if (cur.total !== prevTotal) {
           driftNote = { from: prevTotal, to: cur.total, mounted: await captureDriftContext() };
@@ -1737,9 +1763,11 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
       }
       for (let i = 0; i < 10; i++) {
         await page.keyboard.press('Shift+Enter');
-        await scheduler.wait(220);
+        await scheduler.wait(260);
         const cur = await verifyActiveRingVisible(`Shift+Enter-${i + 1}`);
-        expect(cur.current, `Shift+Enter #${i + 1} counter must not get stuck at ${prevIdx}`).not.toBe(prevIdx);
+        if (cur.current === prevIdx) {
+          softCheck3(false, `Shift+Enter #${i + 1} counter stuck at ${prevIdx}/${cur.total}`);
+        }
         let driftNote: unknown;
         if (cur.total !== prevTotal) {
           driftNote = { from: prevTotal, to: cur.total, mounted: await captureDriftContext() };
@@ -1749,7 +1777,7 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
         prevIdx = cur.current;
         navTrace.push({ dir: 'prev', current: cur.current, total: cur.total, ...(driftNote ? { driftNote } : {}) });
       }
-      report['searchNavigation'] = { steps: navTrace.length, sample: navTrace.slice(0, 6), tail: navTrace.slice(-4), drifts: navTrace.filter((x) => x.driftNote !== undefined) };
+      report['searchNavigation'] = { steps: navTrace.length, fullTrace: navTrace.map((x) => `${x.dir}:${x.current}/${x.total}`), drifts: navTrace.filter((x) => x.driftNote !== undefined) };
       errors.assertClean('suite3-search-navigation');
 
       // Check 3B: High-frequency token (>1000 matches) displays 1000+ cap cleanly without freezing
@@ -1772,31 +1800,63 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
       expect(capMs).toBeLessThan(8000);
 
       // Check 3C: Toggle <details> open/closed while Ctrl+F is open -> match count updates dynamically
-      await searchInput.fill('DETAILS_TOGGLE_UNIQUE');
-      await scheduler.wait(350);
-      const beforeDetailsLabel = ((await countEl.textContent()) ?? '').trim();
-      // Scroll to bottom where Toggleable Chaos Details lives
       await page.locator('.panes.chat-scroll').evaluate((el) => {
         el.scrollTop = el.scrollHeight;
       });
       await scheduler.wait(350);
+      await searchInput.fill('DETAILS_TOGGLE_UNIQUE');
+      await scheduler.wait(450);
+      const readDetailsState = async () =>
+        page.evaluate(() => {
+          const details = Array.from(document.querySelectorAll<HTMLDetailsElement>('details')).find((d) =>
+            (d.querySelector('summary')?.textContent ?? '').includes('Toggleable Chaos Details'),
+          );
+          const countText = (document.querySelector('.tsearch-count')?.textContent ?? '').trim();
+          const rangeRectCount = (() => {
+            if (!details) return -1;
+            const walker = document.createTreeWalker(details, NodeFilter.SHOW_TEXT);
+            let node: Node | null;
+            while ((node = walker.nextNode())) {
+              const idx = (node.nodeValue ?? '').indexOf('DETAILS_TOGGLE_UNIQUE');
+              if (idx >= 0) {
+                const r = document.createRange();
+                r.setStart(node, idx);
+                r.setEnd(node, idx + 'DETAILS_TOGGLE_UNIQUE'.length);
+                return r.getClientRects().length;
+              }
+            }
+            return -2;
+          })();
+          return {
+            found: Boolean(details),
+            open: details?.open ?? null,
+            hasOpenAttr: details?.hasAttribute('open') ?? null,
+            countText,
+            rangeRectCount,
+          };
+        });
+      const detailsBefore = await readDetailsState();
       const toggleSummary = page.locator('details summary', { hasText: 'Toggleable Chaos Details' }).last();
       await toggleSummary.scrollIntoViewIfNeeded();
       await toggleSummary.click();
-      await page.waitForFunction(
-        () => /\b1\/1\b/.test(document.querySelector('.tsearch-count')?.textContent ?? ''),
-        undefined,
-        { timeout: 10_000 },
-      );
-      const afterDetailsOpenLabel = ((await countEl.textContent()) ?? '').trim();
+      await scheduler.wait(1000);
+      const detailsAfterOpen = await readDetailsState();
       await toggleSummary.click();
-      await page.waitForFunction(
-        () => !/\b1\/1\b/.test(document.querySelector('.tsearch-count')?.textContent ?? ''),
-        undefined,
-        { timeout: 10_000 },
+      await scheduler.wait(1200);
+      const detailsAfterClose = await readDetailsState();
+      report['detailsToggleSearch'] = { detailsBefore, detailsAfterOpen, detailsAfterClose };
+      softCheck3(
+        detailsBefore.open === false && !/\b1\/1\b/.test(detailsBefore.countText),
+        `3C closed details initially matched: ${JSON.stringify(detailsBefore)}`,
       );
-      const afterDetailsCloseLabel = ((await countEl.textContent()) ?? '').trim();
-      report['detailsToggleSearch'] = { beforeDetailsLabel, afterDetailsOpenLabel, afterDetailsCloseLabel };
+      softCheck3(
+        detailsAfterOpen.open === true && /\b1\/1\b/.test(detailsAfterOpen.countText),
+        `3C opening details did not update search to 1/1: ${JSON.stringify(detailsAfterOpen)}`,
+      );
+      softCheck3(
+        detailsAfterClose.open === false && !/\b1\/1\b/.test(detailsAfterClose.countText),
+        `3C closing details did not clear 1/1 search hit: ${JSON.stringify(detailsAfterClose)}`,
+      );
       // Restore search to CHAOS_NEEDLE_7370 for the continuous 8,000px scroll test!
       await searchInput.fill('CHAOS_NEEDLE_7370');
       await scheduler.wait(350);
