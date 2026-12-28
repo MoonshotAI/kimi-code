@@ -183,14 +183,24 @@ export function withStandaloneLayout<T>(element: Element, width: number, use: (r
 	}
 }
 
+export function clampedScrollOffset(box: Box): { readonly left: number; readonly top: number } {
+	if (!(box instanceof ScrollView)) return { left: 0, top: 0 };
+	const clampAxis = (scroll: number, max: number): number => (scroll > 0 ? Math.min(scroll, Math.max(0, max)) : 0);
+	return {
+		left: clampAxis(box.scrollLeft, box.scrollWidth - box.clientWidth),
+		top: clampAxis(box.scrollTop, box.scrollHeight - box.clientHeight),
+	};
+}
+
 /**
  * Where the box puts its children, from the box's own place on screen and the part of it that shows. The children
  * show inside its content box, which in a ScrollView leaves out the column and the row it keeps for scroll bars.
  */
 export function contentFrame(box: Box, rect: Rect, clip: Rect): ContentFrame {
 	const scrolls = box instanceof ScrollView;
-	const x = scrolls ? rect.x - box.scrollLeft : rect.x;
-	const y = scrolls ? rect.y - box.scrollTop : rect.y;
+	const offset = clampedScrollOffset(box);
+	const x = rect.x - offset.left;
+	const y = rect.y - offset.top;
 	if (box[hooksSymbol]?.clipsAtRect?.()) return { x, y, clip };
 	const insets = insetsOf(box[layoutSymbol].style);
 	const width = scrolls ? box[hooksSymbol].contentWidth(rect.width) : rect.width;

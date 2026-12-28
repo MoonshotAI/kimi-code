@@ -142,8 +142,7 @@ describe("colors", () => {
 		}
 	});
 
-	it("maps 16-color terminals perceptually in Oklab without collapsing chromatic or mid-gray inputs to black", () => {
-		// All 16 basic colors round-trip to themselves.
+	it("round-trips all 16 basic colors on 16-color terminals", () => {
 		for (let index = 0; index < 16; index++) {
 			const { r, g, b } = colorToRgb(indexedColor(index));
 			assert.strictEqual(rgbToAnsi16(r, g, b), index, `basic index ${index}`);
@@ -152,8 +151,9 @@ describe("colors", () => {
 			assert.strictEqual(styleText("x", { fg: indexedColor(index) }, "16color"), `\x1b[${code}mx\x1b[39m`);
 			assert.strictEqual(styleText("x", { bg: indexedColor(index) }, "16color"), `\x1b[${code + 10}mx\x1b[49m`);
 		}
+	});
 
-		// Achromatic lightness bands.
+	it("maps achromatic lightness bands without collapsing mid-grays to black", () => {
 		assert.strictEqual(rgbToAnsi16(0, 0, 0), 0);
 		assert.strictEqual(rgbToAnsi16(26, 26, 26), 0);
 		assert.strictEqual(rgbToAnsi16(90, 90, 90), 8);
@@ -162,22 +162,19 @@ describe("colors", () => {
 		assert.strictEqual(rgbToAnsi16(192, 192, 192), 7);
 		assert.strictEqual(rgbToAnsi16(224, 224, 224), 15);
 		assert.strictEqual(rgbToAnsi16(255, 255, 255), 15);
+	});
 
-		// Chromatic inputs always map to the 12 chromatic indices and never to black (0).
+	it("maps chromatic inputs exclusively to the 12 chromatic indices in 16-color mode", () => {
 		for (const [r, g, b] of sampleRgb()) {
-			const [, a, bVal] = rgbToOklab({ r, g, b });
-			if (Math.hypot(a, bVal) < 0.03) continue;
+			const [, labA, labB] = rgbToOklab({ r, g, b });
+			if (Math.hypot(labA, labB) < 0.03) continue;
 			const index = rgbToAnsi16(r, g, b);
 			assert.ok(CHROMATIC_16_INDICES.has(index), `chromatic (${r},${g},${b}) mapped to ${index}`);
 		}
-
-		// ansi256ToAnsi16 delegates 16..255 to rgbToAnsi16.
 		for (let index = 16; index < 256; index++) {
 			const { r, g, b } = colorToRgb(indexedColor(index));
 			assert.strictEqual(ansi256ToAnsi16(index), rgbToAnsi16(r, g, b), `index ${index}`);
 		}
-
-		// colorAnsi in 16color mode maps directly from RGB via rgbToAnsi16.
 		const directIndex = rgbToAnsi16(0x4f, 0xa8, 0xff);
 		const expectedFgCode = directIndex < 8 ? 30 + directIndex : 90 + directIndex - 8;
 		assert.strictEqual(foregroundAnsi(rgbColor(0x4f, 0xa8, 0xff), "16color"), `\x1b[${expectedFgCode}m`);

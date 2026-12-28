@@ -2357,8 +2357,12 @@ describe("TuiDomScreen text selection", () => {
 				terminal.sendInput(drag([5, 1]));
 				terminal.sendInput(release([5, 1]));
 				await screen.tui.draw();
+				const expectedLines = scroll > 0 ? lineTexts(1, 8).join("\n") : lineTexts(1, 2).join("\n");
 				assert.strictEqual(screen.copied.length, 1, `scrolled to ${scroll}`);
-				assert.match(screen.copied[0]!, /^line 1\nline 2/, `scrolled to ${scroll}`);
+				assert.strictEqual(screen.copied[0], expectedLines, `scrolled to ${scroll}`);
+				await screen.tui.draw();
+				assert.strictEqual(Number.isFinite(view.scrollTop) && view.scrollTop >= 0, true, `recovered scrollTop for ${scroll}`);
+				assert.strictEqual(Number.isFinite(view.scrollLeft) && view.scrollLeft >= 0, true, `recovered scrollLeft for ${scroll}`);
 			} finally {
 				screen.stop();
 			}

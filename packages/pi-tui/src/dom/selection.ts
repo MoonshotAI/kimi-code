@@ -39,7 +39,7 @@ import {
 	type SelectionHolder,
 	takeSelection,
 } from "./element.ts";
-import { childScreenRect, columnGapOf } from "./layout.ts";
+import { childScreenRect, clampedScrollOffset, columnGapOf } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { hitTest } from "./pointer.ts";
 import {
@@ -172,24 +172,8 @@ function edgeToward(anchor: ElementPoint, box: Box): EdgePoint {
 	return edgeOf(anchor.scope, box, after);
 }
 
-/**
- * How far the box moves its content. A view keeps what scrollTop and scrollLeft were set to as it is until its next
- * layout, also a number past the end of its content, a negative one or NaN.
- */
-function scrollOffset(box: Box): { readonly left: number; readonly top: number } {
-	if (!(box instanceof ScrollView)) return { left: 0, top: 0 };
-	return {
-		left: scrollWithin(box.scrollLeft, box.scrollWidth - box.clientWidth),
-		top: scrollWithin(box.scrollTop, box.scrollHeight - box.clientHeight),
-	};
-}
-
-function scrollWithin(scroll: number, max: number): number {
-	return scroll > 0 ? Math.min(scroll, Math.max(0, max)) : 0;
-}
-
 function childRect(box: Box, rect: Rect, child: Element): Rect {
-	const { left, top } = scrollOffset(box);
+	const { left, top } = clampedScrollOffset(box);
 	return childScreenRect({ x: rect.x - left, y: rect.y - top }, child[layoutSymbol]);
 }
 
@@ -213,9 +197,7 @@ function placementIn(root: Box, element: Element): Placed | undefined {
 	for (let index = chain.length - 1; index >= 0; index--) {
 		const child = chain[index]!;
 		if (!(parent instanceof Box) || !isPlaced(child)) return undefined;
-		const { bound } = placeChild(parent, placed.rect, placed.clip, placed.bound, child);
-		const childScreen = childRect(parent, placed.rect, child);
-		placed = { rect: childScreen, clip: intersect(bound, childScreen), bound };
+		placed = placeChild(parent, placed.rect, placed.clip, placed.bound, child);
 		parent = child;
 	}
 	return placed;
@@ -558,7 +540,7 @@ function markShownRows(box: Box, rect: Rect, top: number, bottom: number, shown:
 	const { children, style } = box[layoutSymbol];
 	// The children of a column go down in order, which the lookup and the early stop rely on, while none is displaced.
 	const column = style.flexDirection !== "row" && !hasDisplacedChildren(box);
-	const originY = rect.y - scrollOffset(box).top;
+	const originY = rect.y - clampedScrollOffset(box).top;
 	const from = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top - originY) : 0;
 	for (let index = from; index < children.length; index++) {
 		const child = children[index]!;

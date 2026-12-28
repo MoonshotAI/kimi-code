@@ -3,8 +3,10 @@ import {
 	getGraphemeSegmenter,
 	graphemeWidth,
 	shouldJoinWrapToken,
+	WRAP_KIND_CLOSE_WORD,
 	WRAP_KIND_SPACE,
 	WRAP_KIND_WORD,
+	type WrapKind,
 } from "../utils.ts";
 
 /** One row of laid-out text. Offsets are UTF-16 indices into the text. */
@@ -29,18 +31,13 @@ interface MutableLine {
 	hardBreak: boolean;
 }
 
-const NEWLINE = 5;
+const NEWLINE = WRAP_KIND_CLOSE_WORD + 1;
 const KIND = 7;
 const WHITESPACE = 8;
 const WIDTH_SHIFT = 4;
 
 const ALL_WHITESPACE = /^\s+$/;
 
-/**
- * Line-breaking class and width of a grapheme, mirroring splitIntoTokensWithAnsi: spaces, CJK characters,
- * UAX #14 kinsoku opening/closing punctuation, and words share the same classification and join rules.
- * A tab is laid out as the three spaces the text components replace it with before wrapping.
- */
 function classify(segment: string): number {
 	if (segment === " ") return WRAP_KIND_SPACE | WHITESPACE | (1 << WIDTH_SHIFT);
 	if (segment === "\t") return WRAP_KIND_SPACE | WHITESPACE | (3 << WIDTH_SHIFT);
@@ -360,7 +357,12 @@ export class TextLayout {
 			const info = classes[index]!;
 			const kind = info & KIND;
 			const width = info >>> WIDTH_SHIFT;
-			if (state.tokenStart >= 0 && shouldJoinWrapToken(state.tokenKind, kind)) {
+			if (
+				state.tokenStart >= 0 &&
+				kind !== NEWLINE &&
+				state.tokenKind !== NEWLINE &&
+				shouldJoinWrapToken(state.tokenKind as WrapKind, kind as WrapKind)
+			) {
 				state.tokenKind = kind;
 				if (state.breaking) {
 					if (state.pendingWidth + width > maxWidth) {

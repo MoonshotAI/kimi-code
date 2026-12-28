@@ -20,9 +20,8 @@ const DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS = 7;
 const KEYBOARD_PROTOCOL_RESPONSE_FRAGMENT_TIMEOUT_MS = 150;
 const KITTY_KEYBOARD_PROTOCOL_QUERY = `\x1b[>${DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS}u\x1b[?u`;
 const DEVICE_ATTRIBUTES_QUERY = "\x1b[c";
-const DISABLE_MOUSE_AND_FOCUS_SEQUENCE = "\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
-const DSR_STATUS_QUERY = "\x1b[5n";
-const DSR_STATUS_OK_RESPONSE = "\x1b[0n";
+export const DISABLE_MOUSE_AND_FOCUS_SEQUENCE = "\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
+const PRIMARY_DA_RESPONSE_REGEX = /\x1b\[\?[\d;]*c/;
 
 function formatProgramStatusOutput(status: ProgramStatus): string {
 	const formatted = formatProgramStatus(status);
@@ -474,11 +473,16 @@ export class ProcessTerminal implements Terminal {
 		this.disableModifyOtherKeys();
 		process.stdout.write(DISABLE_MOUSE_AND_FOCUS_SEQUENCE);
 
+		if (maxMs <= 0 || idleMs <= 0) return;
+
 		const previousHandler = this.inputHandler;
 		this.inputHandler = undefined;
 
-		const useDsrBarrier = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-		let dsrBuffer = "";
+		// Primary Device Attributes (\x1b[c -> \x1b[?...c) acts as an in-band drain barrier on TTYs:
+		// unlike DSR (\x1b[5n -> \x1b[0n), it cannot collide with TuiDomScreen's per-frame DSR flow-control replies,
+		// and waiting up to maxMs without a 50ms idle cutoff prevents leaking the barrier reply on high-RTT SSH links.
+		const useDaBarrier = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+		let barrierBuffer = "";
 		let settled = false;
 		let maxTimer: ReturnType<typeof setTimeout> | undefined;
 		let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -501,15 +505,16 @@ export class ProcessTerminal implements Terminal {
 
 		const onData = (chunk: string | Uint8Array): void => {
 			if (settled) return;
-			if (useDsrBarrier) {
-				dsrBuffer += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-				if (dsrBuffer.includes(DSR_STATUS_OK_RESPONSE)) {
+			if (useDaBarrier) {
+				barrierBuffer += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+				if (PRIMARY_DA_RESPONSE_REGEX.test(barrierBuffer)) {
 					finish();
 					return;
 				}
-				if (dsrBuffer.length > DSR_STATUS_OK_RESPONSE.length - 1) {
-					dsrBuffer = dsrBuffer.slice(-(DSR_STATUS_OK_RESPONSE.length - 1));
+				if (barrierBuffer.length > 64) {
+					barrierBuffer = barrierBuffer.slice(-32);
 				}
+				return;
 			}
 			if (idleTimer !== undefined) {
 				resetIdleTimer();
@@ -519,14 +524,14 @@ export class ProcessTerminal implements Terminal {
 		process.stdin.on("data", onData);
 
 		try {
-			if (useDsrBarrier) {
-				process.stdout.write(DSR_STATUS_QUERY);
+			if (useDaBarrier) {
+				process.stdout.write(DEVICE_ATTRIBUTES_QUERY);
 			}
-			if (!settled && maxMs > 0 && idleMs > 0) {
+			if (!settled) {
 				await new Promise<void>((resolve) => {
 					resolveDrain = resolve;
 					maxTimer = setTimeout(finish, maxMs);
-					resetIdleTimer();
+					if (!useDaBarrier) resetIdleTimer();
 				});
 			}
 		} finally {
