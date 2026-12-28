@@ -20,7 +20,7 @@ export interface SidebarProject {
   icon?: string;
   color?: AppProjectColor;
   waiting: number;
-  finished?: number;
+  unread?: boolean;
   archived: boolean;
   coordinatorSessionId?: string;
 }
@@ -147,11 +147,8 @@ function onRowKeydown(event: KeyboardEvent, id: string): void {
   }
 }
 
-function newsText({ waiting, finished = 0 }: SidebarProject): string {
-  return [
-    waiting > 0 ? t('projects.sidebar.waiting', waiting) : '',
-    finished > 0 ? t('projects.sidebar.finished', finished) : '',
-  ].filter(Boolean).join('\n');
+function newsText({ unread }: SidebarProject): string {
+  return unread === true ? t('projects.sidebar.unread') : '';
 }
 
 function openRow(id: string): void {
@@ -258,7 +255,6 @@ defineExpose({ startRename });
           >
           <span v-else class="project-name" :data-hint="[project.name, newsText(project)].filter(Boolean).join('\n')" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
           <span v-if="newsText(project)" class="project-news" role="img" :aria-label="newsText(project)">
-            <span v-if="project.waiting > 1" class="project-news-count">{{ project.waiting }}</span>
             <span class="project-news-dot"><StatusDot status="unread" /></span>
           </span>
           <span v-if="localRenamingId !== project.id" class="project-acts">
@@ -396,11 +392,6 @@ defineExpose({ startRename });
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
-  font-variant-numeric: tabular-nums;
 }
 .project-news-dot { display: flex; align-items: center; justify-content: center; width: 14px; height: 14px; }
 .project-acts {

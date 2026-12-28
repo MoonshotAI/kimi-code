@@ -12,7 +12,7 @@ import {
 } from '../../core/lib';
 import { toast } from '../../client/client';
 import { phoneStepBack, useIsWideMobile } from '../../client/composables';
-import { projectNewsStore, projectsStore } from '../../client/stores';
+import { projectNews, projectsStore } from '../../client/stores';
 import { AddWorkspaceDialog, BottomSheet } from '../../features';
 import { Avatar, Button, Icon, Input, isImeKeyEvent } from '../../ui';
 import { useRemoteControl } from '../../composables/useRemoteControl';
@@ -107,21 +107,11 @@ const rc = useRemoteControl();
 
 const projectShell = inject(ProjectShellKey, null);
 const inTowerProject = computed(() => projectShell?.projectId.value !== undefined);
-const towerNews = computed(() => {
-  const { projectNews } = projectNewsStore();
-  let waiting = 0;
-  let finished = 0;
-  for (const project of projectsStore().sidebarProjects) {
-    if (project.archived) continue;
-    const news = projectNews(project);
-    waiting += news.waiting;
-    finished += news.finished;
-  }
-  return [
-    waiting > 0 ? t('projects.sidebar.waiting', waiting) : '',
-    finished > 0 ? t('projects.sidebar.finished', finished) : '',
-  ].filter(Boolean).join(', ');
-});
+const towerNews = computed(() =>
+  projectsStore().sidebarProjects.some((project) => !project.archived && projectNews(project).unread)
+    ? t('projects.sidebar.unread')
+    : '',
+);
 
 let savedViewportContent: string | null | undefined;
 

@@ -7,8 +7,7 @@ export default {
     archive: 'Archive',
     delete: 'Delete',
     more: 'More',
-    waiting: '{n} sub-session is waiting on you | {n} sub-sessions are waiting on you',
-    finished: '{n} unread sub-session | {n} unread sub-sessions',
+    unread: 'New messages in the main session',
   },
   page: {
     title: 'Tower Projects',
@@ -16,7 +15,7 @@ export default {
     searchCount: 'Search {n} Tower Project | Search {n} Tower Projects',
     clearSearch: 'Clear search',
     waiting: '{n} waiting on you',
-    finished: '{n} unread',
+    unread: 'Unread',
     working: '{n} working',
     folderNotFound: 'Folder not found',
     locateFolder: 'Locate folder',
@@ -62,8 +61,6 @@ export default {
     stopped: 'Stopped',
     interrupted: 'Interrupted',
     queued: 'Waiting to start',
-    news: 'Finished, not opened yet',
-    notOpened: 'Not opened yet',
   },
   wait: {
     slot: 'Waiting its turn',

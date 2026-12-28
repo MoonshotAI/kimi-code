@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { AppProjectThreadStatus } from '../../core/api';
 
-defineProps<{ status: AppProjectThreadStatus | 'news'; label?: string }>();
+defineProps<{ status: AppProjectThreadStatus; label?: string }>();
 </script>
 
 <template>
@@ -17,7 +17,7 @@ defineProps<{ status: AppProjectThreadStatus | 'news'; label?: string }>();
       <circle class="track" cx="7" cy="7" r="5.25" fill="none" stroke-width="1.5" />
       <path d="M7 1.75A5.25 5.25 0 0 1 12.25 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
     </template>
-    <circle v-else-if="status === 'waiting_on_you' || status === 'news'" cx="7" cy="7" r="3.5" fill="currentColor" />
+    <circle v-else-if="status === 'waiting_on_you'" cx="7" cy="7" r="3.5" fill="currentColor" />
     <template v-else-if="status === 'failed'">
       <circle cx="7" cy="7" r="5.25" fill="none" stroke="currentColor" stroke-width="1.5" />
       <path d="M7 4.4V7.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -46,7 +46,7 @@ defineProps<{ status: AppProjectThreadStatus | 'news'; label?: string }>();
   color: var(--color-text-faint);
 }
 .thread-mark.is-working { color: var(--color-accent); animation: thread-mark-spin 1.1s linear infinite; }
-.thread-mark:is(.is-waiting_on_you, .is-news) { color: var(--color-accent); }
+.thread-mark.is-waiting_on_you { color: var(--color-accent); }
 .thread-mark.is-interrupted { color: var(--color-warning); }
 .thread-mark.is-failed { color: var(--color-danger); }
 .track { stroke: var(--color-line); }

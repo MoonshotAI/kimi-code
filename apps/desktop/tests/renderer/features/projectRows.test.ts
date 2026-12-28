@@ -36,29 +36,26 @@ function mount(initial: Record<string, unknown> = {}) {
   return { host, props, on, row, openMenu, pick };
 }
 
-it('shows a row per project, with a count only where threads wait on the user', () => {
+it('shows a row per project, with no dot or count for sub-sessions that wait on the user', () => {
   const { host, row } = mount();
   expect([...host.querySelectorAll('.project-name')].map((el) => el.textContent)).toEqual(['Atlas Reader', 'Website refresh']);
-  expect(row('atlas').querySelector('.project-news')?.textContent?.trim()).toBe('3');
-  expect(row('atlas').querySelector('.project-news')?.getAttribute('aria-label')).toBe('3 sub-sessions are waiting on you');
+  expect(row('atlas').querySelector('.project-news')).toBeNull();
   expect(row('site').querySelector('.project-news')).toBeNull();
   expect(row('atlas').getAttribute('aria-current')).toBe('page');
   expect(row('site').getAttribute('aria-current')).toBeNull();
 });
 
-it('shows the same blue dot for one waiting thread and for finished ones, without a number', () => {
+it('shows a blue dot without a number only while the main session is unread', () => {
   const { row } = mount({
     projects: [
-      { id: 'one', name: 'One', waiting: 1, archived: false },
-      { id: 'done', name: 'Done', waiting: 0, finished: 2, archived: false },
+      { id: 'one', name: 'One', waiting: 2, unread: true, archived: false },
+      { id: 'two', name: 'Two', waiting: 0, unread: false, archived: false },
     ],
   });
-  for (const id of ['one', 'done']) {
-    expect(row(id).querySelector('.project-news')?.textContent?.trim()).toBe('');
-    expect(row(id).querySelector('.kw-dot--unread')).not.toBeNull();
-  }
-  expect(row('one').querySelector('.project-news')?.getAttribute('aria-label')).toBe('1 sub-session is waiting on you');
-  expect(row('done').querySelector('.project-news')?.getAttribute('aria-label')).toBe('2 unread sub-sessions');
+  expect(row('one').querySelector('.project-news')?.textContent?.trim()).toBe('');
+  expect(row('one').querySelector('.kw-dot--unread')).not.toBeNull();
+  expect(row('one').querySelector('.project-news')?.getAttribute('aria-label')).toBe('New messages in the main session');
+  expect(row('two').querySelector('.project-news')).toBeNull();
 });
 
 it('says what projects are for in a box with a new one, which can be dismissed', async () => {

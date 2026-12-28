@@ -26,7 +26,7 @@ import {
 import { useSidebarTabs, useAppearance } from '../../core/composables';
 import { SESSIONS_EXPAND_BATCH } from '../../client/client';
 import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot, whenActiveSessionShown, projectActions } from '../../client/composables';
-import { cliSessionImportStore, hostsStore, projectNewsStore, projectsStore, sessionViewsStore, sidebarOrderStore, sortProjects, sessionsStore, workspacesStore, sessionListStore, type ProjectOrder } from '../../client/stores';
+import { cliSessionImportStore, hostsStore, projectNews, projectsStore, sessionViewsStore, sidebarOrderStore, sortProjects, sessionsStore, workspacesStore, sessionListStore, type ProjectOrder } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '../../ui';
@@ -124,7 +124,7 @@ const sidebarProjects = computed(() =>
   sortProjects(
     projects.sidebarProjects
       .filter((project) => !project.archived)
-      .map((project) => ({ ...project, ...projectNewsStore().projectNews(project) })),
+      .map((project) => ({ ...project, ...projectNews(project) })),
     sidebarOrder.projectOrder,
     sidebarOrder.projectIds,
     locale.value,

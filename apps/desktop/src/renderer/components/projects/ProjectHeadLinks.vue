@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { inject } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { ThreadsDot } from '../../features';
 import { ProjectShellKey } from './useProjectShell';
 
 const { t } = useI18n();
@@ -11,7 +10,7 @@ const shell = inject(ProjectShellKey, null);
 <template>
   <div v-if="shell && !shell.panelOpen.value" class="project-head-links">
     <button v-if="shell.threads.value.length > 0" type="button" @click="shell.showThreads()">
-      {{ t('panel.tabs.projectThreads') }}<ThreadsDot :threads="shell.threads.value" />
+      {{ t('panel.tabs.projectThreads') }}
     </button>
     <button type="button" @click="shell.showDetails()">{{ t('panel.tabs.projectDetails') }}</button>
   </div>

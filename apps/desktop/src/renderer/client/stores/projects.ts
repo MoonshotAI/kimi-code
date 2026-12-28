@@ -24,7 +24,6 @@ export interface SidebarProject {
   icon?: AppProjectIconId;
   color?: AppProjectColor;
   waiting: number;
-  recentFinishes: AppProjectSummary['recentFinishes'];
   createdAt: string;
   lastActivityAt: string;
   archived: boolean;
@@ -70,7 +69,6 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
       icon: project.icon,
       color: project.color,
       waiting: project.threadCounts?.waitingOnYou ?? 0,
-      recentFinishes: project.recentFinishes,
       createdAt: project.createdAt,
       lastActivityAt: project.lastActivityAt,
       archived: project.archivedAt !== undefined,

@@ -15,7 +15,7 @@ const props = defineProps<{
   query: string;
   now: number;
   waiting: number;
-  finished: number;
+  unread: boolean;
   renaming: boolean;
   menuOpen: boolean;
 }>();
@@ -40,10 +40,6 @@ const tile = computed(() => ({
   '--tile': props.project.icon ? roleColorVar(props.project.color) : 'var(--color-text-muted)',
 }));
 const working = computed(() => (props.project.threadCounts?.working ?? 0) + (props.project.threadCounts?.queued ?? 0));
-const news = computed(() => {
-  if (props.waiting > 0) return t('projects.page.waiting', { n: props.waiting }, props.waiting);
-  return props.finished > 0 ? t('projects.page.finished', { n: props.finished }, props.finished) : '';
-});
 const time = computed(() => threadTime(t, locale.value, props.project.lastActivityAt, props.now));
 
 watch(() => props.renaming, async (renaming) => {
@@ -126,7 +122,8 @@ function onClick(): void {
         <button type="button" class="restore" @click.stop="emit('restore')">{{ t('projects.page.restore') }}</button>
       </template>
       <template v-else>
-        <span v-if="news" class="news"><StatusDot status="unread" />{{ news }}</span>
+        <span v-if="unread" class="news"><StatusDot status="unread" />{{ t('projects.page.unread') }}</span>
+        <span v-if="waiting > 0" class="waiting">{{ t('projects.page.waiting', { n: waiting }, waiting) }}</span>
         <span v-if="working > 0" class="working">{{ t('projects.page.working', { n: working }, working) }}</span>
         <span class="time">{{ time }}</span>
       </template>
@@ -231,6 +228,7 @@ function onClick(): void {
   white-space: nowrap;
 }
 .news { flex: none; display: flex; align-items: center; gap: 7px; color: var(--color-text); }
+.waiting { flex: none; color: var(--color-text); }
 .working { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .time { margin-left: auto; }
 .away { cursor: default; }

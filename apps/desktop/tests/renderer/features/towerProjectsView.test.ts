@@ -3,7 +3,7 @@ import { createApp, h, nextTick, reactive } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AppProjectSummary } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
-import { clientPinia, projectsStore, sidebarOrderStore } from '../../../src/renderer/client/stores';
+import { clientPinia, projectsStore, sessionViewsStore, sidebarOrderStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi, projectDetailFixture, projectSummaryOf } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import TowerProjectsView from '../../../src/renderer/features/projects/TowerProjectsView.vue';
@@ -86,20 +86,27 @@ it('shows every project with its folder, goal, threads and last activity, the mo
   expect(card('site').querySelector('.place')?.textContent).toBe('landing-page');
   expect(card('site').querySelector('.foot')?.textContent).toBe('3 working2m');
   expect(card('billing').querySelector('.foot')?.textContent).toBe('3 waiting on you2h');
-  expect(card('billing').querySelector('.kw-dot--unread')).not.toBeNull();
+  expect(card('billing').querySelector('.kw-dot--unread')).toBeNull();
   expect(card('design').querySelector('.kw-dot--unread')).toBeNull();
   expect(host.querySelector('.archived-link')?.textContent).toBe('Archived1');
 });
 
-it('says how many sub-sessions are unread, unless one waits for you', () => {
-  const later = new Date(Date.now() + MINUTE).toISOString();
-  const finishes = [{ threadId: 'a', at: later }, { threadId: 'a', at: later }, { threadId: 'b', at: later }, { threadId: 'c', at: ago(9_999) }];
+it('puts the dot on a card only while its main session is unread, never for sub-sessions', async () => {
+  const finishes = [{ threadId: 'a', at: new Date(Date.now() + MINUTE).toISOString() }];
   const { card } = mount([
-    project('p', 'P', { recentFinishes: finishes }),
-    project('q', 'Q', { recentFinishes: finishes, threadCounts: { ...COUNTS, waitingOnYou: 1 } }),
+    project('p', 'P', { recentFinishes: finishes, coordinatorSessionId: 's-p' }),
+    project('q', 'Q', { recentFinishes: finishes, coordinatorSessionId: 's-q', threadCounts: { ...COUNTS, waitingOnYou: 1 } }),
   ]);
-  expect(card('p').querySelector('.news')?.textContent).toBe('2 unread');
-  expect(card('q').querySelector('.news')?.textContent).toBe('1 waiting on you');
+  expect(card('p').querySelector('.news')).toBeNull();
+  expect(card('q').querySelector('.news')).toBeNull();
+  expect(card('q').querySelector('.waiting')?.textContent).toBe('1 waiting on you');
+  sessionViewsStore().markUnread('s-q');
+  await nextTick();
+  expect(card('q').querySelector('.news')?.textContent).toBe('Unread');
+  expect(card('q').querySelector('.waiting')?.textContent).toBe('1 waiting on you');
+  sessionViewsStore().clearUnread('s-q');
+  await nextTick();
+  expect(card('q').querySelector('.news')).toBeNull();
 });
 
 it('opens a project by click or with its button, which screen readers hear with the folder, goal and state', () => {
@@ -157,9 +164,11 @@ it('sorts the way you choose and remembers it', async () => {
   };
   await choose('waiting');
   expect(ids()).toEqual(['billing', 'site', 'atlas', 'design']);
-  projectsStore().$patch({ projects: four().map((item) => (item.id === 'design' ? { ...item, recentFinishes: [{ threadId: 't', at: new Date(Date.now() + MINUTE).toISOString() }] } : item)) });
+  projectsStore().$patch({ projects: four().map((item) => ({ ...item, coordinatorSessionId: `s-${item.id}` })) });
+  sessionViewsStore().markUnread('s-design');
   await nextTick();
   expect(ids()).toEqual(['billing', 'design', 'site', 'atlas']);
+  sessionViewsStore().clearUnread('s-design');
   await choose('name');
   expect(ids()).toEqual(['atlas', 'billing', 'design', 'site']);
   await choose('created');

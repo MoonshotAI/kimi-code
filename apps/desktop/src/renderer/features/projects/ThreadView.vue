@@ -34,7 +34,6 @@ import { THREAD_SLASH_COMMANDS } from '../../core/lib';
 import { PROJECT_PERMISSION_MODES, projectThreadMentions } from './projectComposer';
 import ModelSwitchLine from './ModelSwitchLine.vue';
 import ThreadNotice from './ThreadNotice.vue';
-import ThreadsDot from './ThreadsDot.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import './phone.css';
 import { provideLimitContinues } from './limitContinues';
@@ -90,7 +89,6 @@ const queuedIcon = computed(() => waitReasonIcon(props.thread));
 const draftScope = computed(() => `project-thread:${props.sessionId}:${threadId.value}`);
 const isMobile = useIsMobile();
 const threads = computed(() => store.threadsFor(props.sessionId));
-const otherThreads = computed(() => threads.value.filter((thread) => thread.id !== props.thread.id));
 const roles = computed(() => props.roles ?? []);
 const agentState = computed(() => agentStatesStore().stateOf(props.sessionId, threadId.value));
 const agentUsage = computed(() => agentStatesStore().usageOf(props.sessionId, threadId.value));
@@ -388,7 +386,6 @@ defineExpose({ focusComposer });
       <span v-else class="thread-view-back">
         <IconButton v-if="isMobile" size="md" :label="t('mobile.back')" @click="emit('back')"><Icon name="chevron-left" size="lg" /></IconButton>
         <IconButton v-else size="sm" :label="t('projects.thread.back')" :tooltip="t('projects.thread.back')" @click="emit('back')"><Icon name="arrow-left" /></IconButton>
-        <ThreadsDot corner :threads="otherThreads" />
       </span>
       <ThreadTitle :thread="thread" :threads="threads" :roles="roles" @switch="emit('switch', $event)" @rename="actions.rename(thread.id, $event)" @act="(action, target) => actions.act(action, target)" />
       <span class="thread-view-space" />

@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppProjectSummary } from '../../core/api';
 import { basename, isMacosDesktop, nativePath } from '../../core/lib';
 import {
-  projectNewsStore,
+  projectNews,
   projectsStore,
   sidebarOrderStore,
   sortProjects,
@@ -44,7 +44,6 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 const store = projectsStore();
-const news = projectNewsStore();
 const orders = sidebarOrderStore();
 
 const query = ref('');
@@ -85,7 +84,7 @@ function matching(list: AppProjectSummary[]): AppProjectSummary[] {
 }
 
 function withNews(list: AppProjectSummary[]): (AppProjectSummary & ProjectNews)[] {
-  return list.map((project) => ({ ...project, ...news.projectNews(project) }));
+  return list.map((project) => ({ ...project, ...projectNews(project) }));
 }
 
 async function load(): Promise<void> {
@@ -229,7 +228,7 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
               :query="query"
               :now="now"
               :waiting="project.waiting"
-              :finished="project.finished"
+              :unread="project.unread"
               :renaming="renamingId === project.id"
               :menu-open="openMenuId === project.id"
               @open="emit('open', project.id)"

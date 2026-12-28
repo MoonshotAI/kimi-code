@@ -8,7 +8,6 @@ import FoldBody from './FoldBody.vue';
 import ThreadMenu, { type ThreadMenuAction } from './ThreadMenu.vue';
 import ThreadRow from './ThreadRow.vue';
 import ThreadRowChunks from './ThreadRowChunks.vue';
-import ThreadsDot from './ThreadsDot.vue';
 import {
   GROUP_PREVIEW,
   THREAD_GROUPS,
@@ -71,7 +70,7 @@ const sections = computed(() =>
     const whole = group === 'waitingOnYou' || allShown.value[group] === true || threads.length <= GROUP_PREVIEW + 1;
     const rows = whole ? threads : threads.slice(0, GROUP_PREVIEW);
     const hidden = threads.slice(rows.length);
-    return [{ group, count: threads.length, folded, rows, hidden, unseen: folded ? threads : hidden }];
+    return [{ group, count: threads.length, folded, rows, hidden }];
   }),
 );
 const interruptedCount = computed(() => props.threads.filter((thread) => thread.status === 'interrupted').length);
@@ -245,7 +244,6 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
             >
               {{ t(`projects.list.groups.${section.group}`) }}<span class="thread-group-count">{{ section.count }}</span>
               <Icon class="thread-group-chevron" name="chevron-right" />
-              <ThreadsDot :threads="section.unseen" />
             </button>
             <span v-if="section.group === 'idle' && interruptedCount > 0" class="thread-group-note">
               {{ t('projects.list.interrupted', { n: interruptedCount }) }}
@@ -269,7 +267,7 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
               />
             </ThreadRowChunks>
             <button v-if="section.hidden.length > 0" type="button" class="thread-group-all" data-thread-stop @click="showAll(section.group)">
-              {{ t('projects.list.showAll', { n: section.count }) }}<ThreadsDot :threads="section.hidden" />
+              {{ t('projects.list.showAll', { n: section.count }) }}
             </button>
           </FoldBody>
         </section>

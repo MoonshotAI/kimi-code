@@ -33,7 +33,7 @@ import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import { OpenThreadLinkKey } from '../../../src/renderer/core/contracts';
 import { camelKeys } from '../../../src/renderer/core/lib';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
-import { approvalsStore, projectNewsStore, projectsStore, sessionsStore, tasksStore } from '../../../src/renderer/client/stores';
+import { approvalsStore, projectNews, projectsStore, sessionsStore, sessionViewsStore, tasksStore } from '../../../src/renderer/client/stores';
 import { atlasProjectFixture, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
@@ -240,16 +240,17 @@ it.each([
   expect(host.querySelector('.approval-stub')).not.toBeNull();
 });
 
-it('marks a project in the sidebar whose sub-sessions were interrupted until you look at them', () => {
+it('marks a project in the sidebar only for its main session, never for interrupted or waiting sub-sessions', () => {
   const at = new Date(Date.now() + 60_000).toISOString();
   const mark = (waitingOnYou: number, interrupted: readonly string[]): Element | null => {
     projectsStore().projects = [{ id: 'atlas', name: 'Atlas', coordinatorSessionId: SESSION, threadCounts: { waitingOnYou, working: 0, queued: 0, idle: 0, done: 0, failed: 0, interrupted: interrupted.length }, recentFinishes: interrupted.map((threadId) => ({ threadId, at })) }] as never;
-    return mount(ProjectRows, { projects: projectsStore().sidebarProjects.map((project) => ({ ...project, ...projectNewsStore().projectNews(project) })) }).host.querySelector('.project-news');
+    return mount(ProjectRows, { projects: projectsStore().sidebarProjects.map((project) => ({ ...project, ...projectNews(project) })) }).host.querySelector('.project-news');
   };
   expect(mark(0, [])).toBeNull();
-  expect(words(mark(0, ['review-a', 'review-b']))).toBe('');
-  expect(mark(0, ['review-a', 'review-b'])!.getAttribute('aria-label')).toBe('2 unread sub-sessions');
-  expect(mark(1, ['review-a'])!.getAttribute('aria-label')).toBe('1 sub-session is waiting on you\n1 unread sub-session');
-  projectNewsStore().markSeen('review-a', at);
-  expect(mark(0, ['review-a'])).toBeNull();
+  expect(mark(1, ['review-a', 'review-b'])).toBeNull();
+  sessionViewsStore().markUnread(SESSION);
+  expect(words(mark(1, ['review-a']))).toBe('');
+  expect(mark(1, ['review-a'])!.getAttribute('aria-label')).toBe('New messages in the main session');
+  sessionViewsStore().clearUnread(SESSION);
+  expect(mark(0, [])).toBeNull();
 });

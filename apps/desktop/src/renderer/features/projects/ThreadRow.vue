@@ -3,13 +3,12 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectThread, AppProjectWorktree } from '../../core/api';
 import { useIsMobile } from '../../client/composables';
-import { projectNewsStore } from '../../client/stores';
-import { Icon, StatusDot } from '../../ui';
+import { Icon } from '../../ui';
 import MatchText from './MatchText.vue';
 import RoleIcon from './RoleIcon.vue';
 import ThreadMark from './ThreadMark.vue';
 import { useLimitContinues } from './limitContinues';
-import { threadMark, threadNote, threadRole, threadRoleName, threadStatusLabel, threadTime } from './threadPresentation';
+import { threadNote, threadRole, threadRoleName, threadStatusLabel, threadTime } from './threadPresentation';
 
 const props = withDefaults(defineProps<{
   thread: AppProjectThread;
@@ -36,8 +35,6 @@ const { t, locale } = useI18n();
 const isMobile = useIsMobile();
 const limitContinues = useLimitContinues();
 
-const news = computed(() => projectNewsStore().threadHasNews(props.thread));
-const mark = computed(() => threadMark(props.thread, news.value));
 const role = computed(() => threadRole(props.thread, props.roles));
 const roleName = computed(() => threadRoleName(props.thread, props.roles));
 const note = computed(() => threadNote(t, locale.value, props.thread, props.worktree, limitContinues?.value));
@@ -56,7 +53,7 @@ const browserLabel = computed(() => {
 });
 const sharedLabel = computed(() => t('projects.place.sharedWith', { n: props.sharedCount }));
 const name = computed(() =>
-  [props.thread.title, threadStatusLabel(t, props.thread.status), news.value ? t(mark.value === 'news' ? 'projects.status.news' : 'projects.status.notOpened') : '', note.value?.text, roleName.value, time.value]
+  [props.thread.title, threadStatusLabel(t, props.thread.status), note.value?.text, roleName.value, time.value]
     .filter((part, index, all) => part && all.indexOf(part) === index)
     .join(', '));
 </script>
@@ -81,10 +78,9 @@ const name = computed(() =>
       :data-thread-row="option ? undefined : thread.id"
       @click="emit('open')"
     />
-    <ThreadMark :status="mark" />
+    <ThreadMark :status="thread.status" />
     <span class="thread-row-name" aria-hidden="true">
       <MatchText class="thread-row-title" :text="thread.title" :query="query" />
-      <StatusDot v-if="news && mark !== 'news'" class="thread-row-new" status="unread" size="sm" />
     </span>
     <template v-if="!compact">
       <button

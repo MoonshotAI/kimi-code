@@ -12,11 +12,11 @@ import {
   useUiPlugins,
   type UiPluginPanelEntry,
 } from '../../client/plugins';
-import { filesStore, projectsStore } from '../../client/stores';
+import { filesStore } from '../../client/stores';
 import type { useFilePreview, usePanelTabs } from '../../client/composables';
 import type { FilePreviewRequest } from '../../core/client';
 import { hasDesktopBridge } from '../../core/lib';
-import { ResizeHandle, ThreadsDot, useFileStaleness } from '../../features';
+import { ResizeHandle, useFileStaleness } from '../../features';
 import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { usePanelBrowserTabs } from '../../composables/usePanelBrowserTabs';
@@ -656,9 +656,6 @@ watch(
         @toggle-expanded="panel.toggleExpanded()"
         @hide="project?.stepBack ? project.stepBack() : panel.hidePanel()"
       >
-        <template #fixed-tab-end="{ tab }">
-          <ThreadsDot v-if="tab.type === 'project-threads'" :threads="projectsStore().threadsFor(activeSessionId)" />
-        </template>
         <template #tail-leading>
           <RefreshIconButton
             v-if="activePluginEntry && activePluginIsLocalPath && !activePluginEntry.needsPermissionApproval"

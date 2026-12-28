@@ -7,8 +7,7 @@ export default {
     archive: '归档',
     delete: '删除',
     more: '更多',
-    waiting: '{n} 个子会话在等你',
-    finished: '{n} 个子会话未读',
+    unread: '主会话有新消息',
   },
   page: {
     title: 'Tower 项目',
@@ -16,7 +15,7 @@ export default {
     searchCount: '搜索 {n} 个 Tower 项目',
     clearSearch: '清除搜索',
     waiting: '{n} 个子会话在等你',
-    finished: '{n} 个子会话未读',
+    unread: '未读',
     working: '{n} 个进行中',
     folderNotFound: '找不到文件夹',
     locateFolder: '找到文件夹',
@@ -62,8 +61,6 @@ export default {
     stopped: '已停止',
     interrupted: '已中断',
     queued: '等待开始',
-    news: '已完成，还没打开过',
-    notOpened: '还没打开过',
   },
   wait: {
     slot: '排队中',

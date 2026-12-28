@@ -38,10 +38,10 @@ export function useSessionSorting(pendingBySession: Readonly<Ref<Pending>>): {
       || (session.pendingInteraction !== undefined && session.pendingInteraction !== 'none');
   }
 
-  function news(sessions: readonly Session[]): Pick<SortableProject, 'waiting' | 'finished'> {
+  function news(sessions: readonly Session[]): Pick<SortableProject, 'waiting' | 'unread'> {
     return {
       waiting: sessions.filter(waits).length,
-      finished: sessions.filter((session) => views.unreadBySession[session.id] === true).length,
+      unread: sessions.some((session) => views.unreadBySession[session.id] === true),
     };
   }
 

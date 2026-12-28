@@ -6,7 +6,7 @@ const day = (n: number): string => `2026-12-${String(n).padStart(2, '0')}T00:00:
 const LIST: SortableProject[] = [
   { id: 'a', name: 'Beta 10', createdAt: day(1), updatedAt: day(9), lastActivityAt: day(5) },
   { id: 'b', name: 'beta 2', createdAt: day(3), updatedAt: day(3), waiting: 1 },
-  { id: 'c', name: 'Alpha', createdAt: day(2), updatedAt: day(8), finished: 1 },
+  { id: 'c', name: 'Alpha', createdAt: day(2), updatedAt: day(8), unread: true },
   { id: 'd', name: '文献', createdAt: day(4), updatedAt: day(7) },
 ];
 const ids = (list: readonly SortableProject[]): string => list.map((item) => item.id).join('');

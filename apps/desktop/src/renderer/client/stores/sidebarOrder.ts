@@ -21,7 +21,7 @@ export interface SortableProject {
   readonly lastActivityAt?: string;
   readonly threadCounts?: { readonly waitingOnYou: number };
   readonly waiting?: number;
-  readonly finished?: number;
+  readonly unread?: boolean;
 }
 
 function timeOf(iso: string | undefined): number {
@@ -65,7 +65,7 @@ export function sortProjects<T extends SortableProject>(
       return recent;
     case 'waiting': {
       const rank = (item: T): number =>
-        (item.waiting ?? item.threadCounts?.waitingOnYou ?? 0) > 0 ? 0 : (item.finished ?? 0) > 0 ? 1 : 2;
+        (item.waiting ?? item.threadCounts?.waitingOnYou ?? 0) > 0 ? 0 : item.unread === true ? 1 : 2;
       return recent.toSorted((a, b) => rank(a) - rank(b));
     }
     case 'name': {

@@ -2,7 +2,7 @@
 import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PermissionMode } from '../../types';
-import { BottomSheet, ProjectMenu, ThreadsDot } from '../../features';
+import { BottomSheet, ProjectMenu } from '../../features';
 import { Button, Icon, IconButton, Input, isImeKeyEvent } from '../../ui';
 import { ProjectShellKey } from '../projects/useProjectShell';
 
@@ -123,7 +123,6 @@ function onRenameEnter(event: KeyboardEvent): void {
         >
           <Icon name="list" size="lg" />
         </IconButton>
-        <ThreadsDot class="mch-threads-dot" corner :threads="projectShell?.threads.value ?? []" />
       </span>
       <IconButton
         class="mch-perm-btn"
@@ -254,10 +253,6 @@ function onRenameEnter(event: KeyboardEvent): void {
 .mch-threads {
   position: relative;
   display: flex;
-}
-.mch-threads-dot.is-corner {
-  top: 12px;
-  right: 11px;
 }
 .mch-threads-btn,
 .mch-more-btn {
