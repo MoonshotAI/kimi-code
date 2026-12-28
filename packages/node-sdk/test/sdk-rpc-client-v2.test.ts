@@ -3588,17 +3588,17 @@ key = "${titleOAuthRef.key}"
     const { harness } = await makeHarness();
     const { main, worktree } = await gitWorktreeLayout();
     await mkdir(join(main, '.kimi-code'));
-    await writeFile(join(main, '.kimi-code', 'local.toml'), '[workspace]\nadditional_dir = ["../gone"]\n', 'utf-8');
+    await writeFile(join(main, '.kimi-code', 'local.toml'), '[workspace]\nadditional_dir = 1\n', 'utf-8');
     const unhandled = vi.fn();
     process.on('unhandledRejection', unhandled);
     const startInMain = () => harness.createSession({ workDir: main });
     try {
-      await expect(startInMain()).rejects.toThrow('workspace.additional_dir must exist and be a directory');
+      await expect(startInMain()).rejects.toThrow('workspace.additional_dir must be an array of strings');
       expect(await harness.getWorkspaceTrustInfo(worktree)).toMatchObject({ trusted: false, projectRoot: slashPathOf(main) });
       expect(await harness.listWorkspaceSkills(worktree)).not.toEqual([]);
       expect(await harness.getWorkspaceAdditionalDirs(worktree)).toEqual([]);
       expect((await harness.createSession({ workDir: worktree })).workDir).toBe(slashPathOf(worktree));
-      await expect(startInMain()).rejects.toThrow('workspace.additional_dir must exist and be a directory');
+      await expect(startInMain()).rejects.toThrow('workspace.additional_dir must be an array of strings');
     } finally {
       await harness.close();
       process.off('unhandledRejection', unhandled);
@@ -4552,6 +4552,37 @@ describe('SDKRpcClientV2 workspace trust', () => {
       expect(await harness.getWorkspaceAdditionalDirs(main)).toEqual([slashPathOf(remembered)]);
       expect(await harness.getWorkspaceAdditionalDirs(`${main}/`)).toEqual([slashPathOf(remembered)]);
       expect(await harness.getWorkspaceAdditionalDirs(worktree)).toEqual([slashPathOf(remembered)]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('discloses available project directories and reports missing paths by source across reload', async () => {
+    const { harness } = await makeHarness();
+    const { main } = await gitWorktreeLayout();
+    const kept = join(main, '../kept');
+    const gone = join(main, '../gone');
+    const saved = join(main, '../saved');
+    await mkdir(kept);
+    await mkdir(saved);
+    await mkdir(join(main, '.kimi-code'));
+    await writeFile(join(main, '.kimi-code/local.toml'), '[workspace]\nadditional_dir = ["../gone", "../kept"]\n');
+    try {
+      expect((await harness.getWorkspaceTrustInfo(main)).gatedAdditionalDirs).toEqual([await realpath(kept)]);
+      const { id } = await harness.createSession({ workDir: main, additionalDirs: [saved] });
+      await harness.closeSession(id);
+      await rm(saved, { recursive: true });
+      const resumed = await harness.resumeSession({ id });
+      expect(await resumed.getSessionWarnings()).toMatchObject([{
+        code: 'additional-dirs-missing',
+        details: { project_paths: [slashPathOf(gone)], session_paths: [slashPathOf(saved)] },
+      }]);
+      await mkdir(gone);
+      await resumed.reloadSession();
+      expect(await harness.getWorkspaceAdditionalDirs(main)).toEqual([slashPathOf(gone), slashPathOf(kept)]);
+      expect(await resumed.getSessionWarnings()).toMatchObject([{
+        details: { project_paths: [], session_paths: [slashPathOf(saved)] },
+      }]);
     } finally {
       await harness.close();
     }
