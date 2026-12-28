@@ -1,3 +1,7 @@
+import { installAnimationFrameGlobals } from "../animation-frame.ts";
+
+installAnimationFrameGlobals();
+
 export { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "./ansi-component-element.ts";
 export { spansFromAnsi } from "./ansi-style.ts";
 export {
@@ -11,8 +15,9 @@ export {
 	withAlpha,
 } from "./color.ts";
 export { Dialog, type DialogEventMap, type DialogStyle } from "./dialog.ts";
-export { renderElementToAnsiLines } from "./document.ts";
+export { renderElementToAnsiLines, TuiDocument, type TuiDocumentEventMap } from "./document.ts";
 export {
+	type BlockChild,
 	Box,
 	type BoxStyle,
 	type CharStyle,
@@ -31,10 +36,15 @@ export {
 export {
 	type CancelReason,
 	type ElementEventMap,
+	eventMap,
+	type ListenedEvent,
 	type ListenerOptions,
 	type PointerButton,
 	TuiCancelEvent,
+	TuiCustomEvent,
+	type TuiCustomEventInit,
 	TuiEvent,
+	type TuiEventInit,
 	TuiFocusEvent,
 	TuiKeyboardEvent,
 	TuiPasteEvent,

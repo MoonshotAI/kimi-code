@@ -8,6 +8,7 @@ import { type HighlightRange, paintHighlights, setHighlights } from "../src/dom/
 import { layoutDocument } from "../src/dom/layout.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { encodeKitty, resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 
 function createDocument() {
 	const document = new TuiDocument({ requestRender: () => {} });
@@ -66,7 +67,8 @@ describe("search highlights", () => {
 	it("follows the text of a scroll view as it scrolls, and paints none of it outside the view", () => {
 		const { document, paint } = createDocument();
 		const view = new ScrollView();
-		Object.assign(view.style, { height: 2, scrollbarWidth: "none" });
+		Object.assign(view.style, { height: 2 });
+		withoutScrollbars(view);
 		const blocks = ["one", "two", "three needle", "four"].map((line) => new TextBlock(line));
 		view.append(...blocks);
 		document.root.append(view);
@@ -87,7 +89,7 @@ describe("search highlights", () => {
 		const { document, paint } = createDocument();
 		const textView = new ScrollView();
 		const linesView = new ScrollView();
-		for (const view of [textView, linesView]) Object.assign(view.style, { height: 3, scrollbarWidth: "none" });
+		for (const view of [textView, linesView]) withoutScrollbars(view).style.height = 3;
 		const block = new TextBlock("aa bb\ncc dd\nee ff\ngg hh hh");
 		const legacy = new AnsiComponentElement({ render: () => ["aa bb", "cc dd", "ee ff", "gg hh hh"], invalidate: () => {} });
 		textView.append(block);

@@ -27,6 +27,7 @@ import type { Component } from "../src/tui.ts";
 import { type AltScreenTuiBase, MAX_CACHED_OFFSCREEN_KITTY_IMAGES, TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
 import { visibleWidth } from "../src/utils.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 import { RecordingTerminal, TestTui } from "./test-tui.ts";
 import type { VirtualTerminalCell } from "./virtual-terminal.ts";
 
@@ -514,7 +515,8 @@ describe("TuiDomScreen image elements", () => {
 		setCapabilities(KITTY);
 		const mounted = new MountedBox();
 		const sideways = new ElementScrollView();
-		Object.assign(sideways.style, { overflowX: "auto", scrollbarWidth: "none" });
+		Object.assign(sideways.style, { overflowX: "auto" });
+		withoutScrollbars(sideways);
 		const legacy = new AnsiComponentElement(
 			new Lines([...imageLines(0), ...Array.from({ length: 12 }, (_, index) => `row ${index}`)]),
 		);

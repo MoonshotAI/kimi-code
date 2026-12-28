@@ -8,6 +8,7 @@ import { layoutDocument } from "../src/dom/layout.ts";
 import { hitTest } from "../src/dom/pointer.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 
 function createDocument(columns: number, rows: number) {
 	const document = new TuiDocument({ requestRender: () => {} });
@@ -186,7 +187,8 @@ describe("position absolute", () => {
 	it("is clipped to the padding box of a ScrollView", () => {
 		const { document, render } = createDocument(12, 3);
 		const view = new ScrollView();
-		Object.assign(view.style, { borderStyle: "rounded", height: 3, scrollbarWidth: "none" });
+		Object.assign(view.style, { borderStyle: "rounded", height: 3 });
+		withoutScrollbars(view);
 		view.append(new TextBlock("view"), closeButton(), label("in", { top: 0, right: 0 }));
 		document.root.append(view);
 		assert.deepStrictEqual(render(), ["╭──────────╮", "│view    in│", "╰──────────╯"]);

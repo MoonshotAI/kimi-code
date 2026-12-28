@@ -37,21 +37,22 @@ export function themeColor(name: string): ThemeColor {
 	return Object.freeze({ kind: "theme", name });
 }
 
+/** The color with an opacity. As in CSS, an `alpha` below 0 or above 1 counts as 0 or 1, and NaN as 0. */
 export function withAlpha(color: Color | ThemeColor, alpha: number): AlphaColor {
-	if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) throw new Error(`alpha must be between 0 and 1: ${alpha}`);
-	return Object.freeze({ kind: "alpha", color, alpha });
+	return Object.freeze({ kind: "alpha", color, alpha: clampToUnit(alpha) });
 }
 
-/** Mixes `ratio` of `b` into `a`, as MixColor describes; throws a RangeError unless `ratio` is from 0 to 1. */
+function clampToUnit(value: number): number {
+	return Number.isNaN(value) ? 0 : Math.max(0, Math.min(1, value));
+}
+
+/** Mixes `ratio` of `b` into `a`, as MixColor describes. `ratio` is kept from 0 to 1, as `alpha` is in withAlpha(). */
 export function colorMix(
 	a: Color | ThemeColor | MixColor,
 	b: Color | ThemeColor | MixColor,
 	ratio: number,
 ): MixColor {
-	if (!Number.isFinite(ratio) || ratio < 0 || ratio > 1) {
-		throw new RangeError(`ratio must be between 0 and 1: ${ratio}`);
-	}
-	return Object.freeze({ kind: "mix", a, b, ratio });
+	return Object.freeze({ kind: "mix", a, b, ratio: clampToUnit(ratio) });
 }
 
 /** Colors by name. Elements name them with themeColor(), and the document paints the ones of its `theme`. */

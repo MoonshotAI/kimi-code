@@ -1,4 +1,5 @@
 import type { AltScreenSearchComponent } from "./alt-screen-search.ts";
+import { installAnimationFrameGlobals, startAnimationFrames, stopAnimationFrames } from "./animation-frame.ts";
 import type { TerminalColorMode } from "./colors.ts";
 import type { ScrollView } from "./components/scroll-view.ts";
 import { type AnsiComponentElement, isDomComponent, renderedSymbol } from "./dom/ansi-component-element.ts";
@@ -21,10 +22,16 @@ import {
 	dispatchEvent,
 	type Element,
 	findInitialFocus,
+	isFocusedElement,
 	layoutSymbol,
+	moveFocusByTab,
 	nearestTopLayerOf,
+	placedRectSymbol,
 	type Rect,
 	selectableWithin,
+	setInputModality,
+	startDocument,
+	stopDocument,
 	topLayerHooksOf,
 	topLayerOf,
 	topModalOf,
@@ -109,6 +116,8 @@ const STATUS_QUERY = "\x1b[5n";
 const STATUS_OK = "\x1b[0n";
 /** How long to wait for the terminal to read a frame before the next one is written anyway, as a reply can get lost. */
 const FRAME_REPLY_TIMEOUT_MS = 250;
+installAnimationFrameGlobals();
+
 const TMUX_PASTED_NEWLINE_RE = /\x1b\[(?:13(?:;1)?(?::1)?u|27;1;13~)/g;
 
 class StyleCodes {
@@ -196,8 +205,9 @@ class FrameCache<T> {
  * press on the scroll bar of a view of the document drags the bar instead, unless a listener cancelled its pointerdown,
  * and over a view that scrolls sideways, the sideways wheel and the wheel with Shift held scroll it sideways. The keys
  * that jump between prompts in TuiAltScreen go on to the document instead, and while no element has the focus, a key
- * press goes to the root first, as a browser sends it to the body, and on to the focused component unless a listener
- * cancelled it.
+ * press or a paste goes to the root first, as a browser sends it to the body, and on to the focused component unless a
+ * listener cancelled it or moved the focus to an element. Tab and Shift+Tab move the focus between the elements, unless
+ * a listener cancelled the key or a component that is not made of elements has the focus.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
@@ -220,6 +230,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	/** The element of the focused component, once what has autoFocus in it was focused or the focus was in it anyway. */
 	private focusedBox: Element | undefined;
 	private inLayoutPass = false;
+	private running = false;
+	/** Whether a frame is being laid out or drawn, or a layout that something asked for between frames. */
+	private layingOut = false;
+	/** What the components rendered for a layout between frames, for the next frame unless they change until then. */
+	private outputForFrame: LayoutRenderCache | undefined;
 	private syncingFocusDepth = 0;
 	private inDomPaste = false;
 	private domPasteBuffer = "";
@@ -255,6 +270,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				void this.copyTextToClipboard(text);
 			},
 			copyOnSelect: () => this.getCopyOnSelect(),
+			flushLayout: () => this.flushLayout(),
 		});
 		this.onTerminalColorSchemeChange(() => this.queryDocumentColors());
 		this.selectionModel = new ElementSelectionModel(
@@ -430,11 +446,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			return this.flushDomPasteBuffer();
 		}
 		const initialTarget = this.domKeyboardTarget();
-		if (initialTarget !== undefined && raw.includes(BRACKETED_PASTE_START)) {
+		if (raw.includes(BRACKETED_PASTE_START)) {
 			const startIndex = raw.indexOf(BRACKETED_PASTE_START);
-			if (startIndex > 0) {
-				this.dispatchKeyboardTokens(raw.slice(0, startIndex));
-			}
+			if (startIndex > 0) this.handleInput(raw.slice(0, startIndex));
 			this.inDomPaste = true;
 			this.domPasteBuffer = raw.slice(startIndex + BRACKETED_PASTE_START.length);
 			return this.flushDomPasteBuffer();
@@ -443,27 +457,53 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			this.dispatchKeyboardTokens(raw);
 			return true;
 		}
-		const key = loneKeyPress(raw);
-		if (key !== undefined && !dispatchEvent(this.document.root, keydownEvent(key), true)) {
+		return this.dispatchUnfocusedKeys(raw);
+	}
+
+	/**
+	 * Sends keys to the root while no element has the focus, and returns false for the focused component to get them all.
+	 * Once a listener cancels one or moves the focus to an element, or one does something by default, the component gets
+	 * those before it, and those after it go where the focus is then.
+	 */
+	private dispatchUnfocusedKeys(raw: string): boolean {
+		const component = super.getFocusedComponent();
+		const tokens = splitInputSequences(raw);
+		for (const [index, token] of tokens.entries()) {
+			if (isKeyRelease(token)) continue;
+			const event = keydownEvent(token);
+			setInputModality(this.document.root, "keyboard");
+			const proceeds = dispatchEvent(this.document.root, event);
+			const target = this.domKeyboardTarget();
+			if (proceeds && target === undefined && !this.runUnfocusedDefault(token)) continue;
+			const before = tokens.slice(0, index).join("");
+			if (before !== "") component?.handleInput?.(before);
+			if (proceeds && target !== undefined) this.runDefaultAction(token, event);
+			const after = tokens.slice(index + 1).join("");
+			if (after !== "") this.handleInput(after);
 			this.requestImmediateRender();
 			return true;
 		}
-
-		// Escape closes a popover with closeOnEscape also while a component that is not made of elements has the focus.
-		if (matchesKey(raw, "escape") && !isKeyRelease(raw)) {
-			const focused = this.getFocusedComponent();
-			const legacyAutocompleteOpen =
-				(focused as { isShowingAutocomplete?: () => boolean } | null)?.isShowingAutocomplete?.() === true;
-			if (
-				!legacyAutocompleteOpen &&
-				!focused?.capturesViewportInput &&
-				this.closeTopmostEscapeLayer()
-			) {
-				this.requestImmediateRender();
-				return true;
-			}
-		}
 		return false;
+	}
+
+	/** Does what a key does in the document while no element has the focus; false leaves it to the focused component. */
+	private runUnfocusedDefault(token: string): boolean {
+		const focused = this.getFocusedComponent();
+		const tab = tabDirection(token);
+		if (tab !== undefined) return !focused?.handleInput && moveFocusByTab(this.document.root, tab === "backward");
+		if (!matchesKey(token, "escape")) return false;
+		// Escape closes a popover with closeOnEscape also while a component that is not made of elements has the focus.
+		const legacyAutocompleteOpen =
+			(focused as { isShowingAutocomplete?: () => boolean } | null)?.isShowingAutocomplete?.() === true;
+		return !legacyAutocompleteOpen && !focused?.capturesViewportInput && this.closeTopmostEscapeLayer();
+	}
+
+	/** Does what a key does by default in the document, once its listeners had it and none cancelled it. */
+	private runDefaultAction(token: string, event: TuiKeyboardEvent): void {
+		const tab = tabDirection(token);
+		if (tab !== undefined) moveFocusByTab(this.document.root, tab === "backward");
+		else if (matchesKey(token, "escape")) this.runDefaultEscapeAction();
+		else this.focusedTextControl()?.[handleKeySymbol](event);
 	}
 
 	private flushDomPasteBuffer(): boolean {
@@ -474,14 +514,16 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.inDomPaste = false;
 		this.domPasteBuffer = "";
 		const target = this.domKeyboardTarget();
-		if (target !== undefined) {
-			const event = new TuiPasteEvent(cleanPastedText(rawPasted));
-			if (dispatchEvent(target, event, true)) this.focusedTextControl()?.[handlePasteSymbol](event.text);
-			this.requestImmediateRender();
+		const event = new TuiPasteEvent(cleanPastedText(rawPasted));
+		if (dispatchEvent(target ?? this.document.root, event)) {
+			const control = this.focusedTextControl();
+			if (control) control[handlePasteSymbol](event.text);
+			else if (target === undefined && this.domKeyboardTarget() === undefined) {
+				super.getFocusedComponent()?.handleInput?.(BRACKETED_PASTE_START + rawPasted + BRACKETED_PASTE_END);
+			}
 		}
-		if (remaining.length > 0) {
-			this.dispatchKeyboardInput(remaining);
-		}
+		this.requestImmediateRender();
+		if (remaining.length > 0) this.handleInput(remaining);
 		return true;
 	}
 
@@ -490,37 +532,30 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		if (data.startsWith(BRACKETED_PASTE_START) && data.endsWith(BRACKETED_PASTE_END)) {
 			const pasted = data.slice(BRACKETED_PASTE_START.length, -BRACKETED_PASTE_END.length);
 			const event = new TuiPasteEvent(cleanPastedText(pasted));
-			if (dispatchEvent(control, event, true)) control[handlePasteSymbol](event.text);
+			if (dispatchEvent(control, event)) control[handlePasteSymbol](event.text);
 		} else {
 			for (const token of splitInputSequences(data)) {
 				if (isKeyRelease(token)) continue;
 				const event = keydownEvent(token);
-				if (dispatchEvent(control, event, true)) control[handleKeySymbol](event);
+				if (dispatchEvent(control, event)) control[handleKeySymbol](event);
 			}
 		}
 		this.requestRender();
 	}
 
 	private dispatchKeyboardTokens(chunk: string): void {
-		let handledAny = false;
 		for (const token of splitInputSequences(chunk)) {
 			if (isKeyRelease(token)) continue;
 			const target = this.domKeyboardTarget();
 			if (target === undefined) {
-				const legacy = super.getFocusedComponent();
-				if (legacy?.handleInput) {
-					legacy.handleInput(token);
-					handledAny = true;
-				}
+				this.handleInput(token);
 				continue;
 			}
-			handledAny = true;
 			const event = keydownEvent(token);
-			if (!dispatchEvent(target, event, true)) continue;
-			if (matchesKey(token, "escape")) this.runDefaultEscapeAction();
-			else this.focusedTextControl()?.[handleKeySymbol](event);
+			setInputModality(this.document.root, "keyboard");
+			if (dispatchEvent(target, event)) this.runDefaultAction(token, event);
+			this.requestImmediateRender();
 		}
-		if (handledAny) this.requestImmediateRender();
 	}
 
 	private runDefaultEscapeAction(): void {
@@ -565,7 +600,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const layer = this.topmostEscapeLayer();
 		if (layer === undefined) return false;
 		if (layer instanceof SearchBoxElement) this.closeSearch();
-		else if (dispatchEvent(layer, new TuiCancelEvent("escape"), false)) layer.close();
+		else if (dispatchEvent(layer, new TuiCancelEvent("escape"))) layer.close();
 		return true;
 	}
 
@@ -667,14 +702,14 @@ export class TuiDomScreen extends AltScreenTuiBase {
 					if ((buffer.hrefs[screenY * buffer.width + x] ?? "") !== "") return true;
 				}
 				const { lines, lineOffset } = (element as AnsiComponentElement)[renderedSymbol];
-				const rect = element.getBoundingClientRect();
+				const rect = element[placedRectSymbol]();
 				const line = lines[lineOffset + (y - rect.y)];
 				return line !== undefined && x >= rect.x && x < rect.x + rect.width && getOsc8LinkAtColumn(line, x - rect.x) !== undefined;
 			},
 			legacyTextAt: (element, x, y) => {
 				if (!selectableWithin(element)) return false;
 				const { lines, lineOffset } = (element as AnsiComponentElement)[renderedSymbol];
-				const rect = element.getBoundingClientRect();
+				const rect = element[placedRectSymbol]();
 				const line = lines[lineOffset + (y - rect.y)];
 				if (!line) return false;
 				const lineWidth = visibleWidth(stripTerminalSequences(line).trimEnd());
@@ -689,6 +724,13 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			this.cursorTouched = true;
 		}
 		this.emittedCursor = next;
+	}
+
+	protected override beforeTerminalStart(): void {
+		super.beforeTerminalStart();
+		this.running = true;
+		startDocument(this.document);
+		startAnimationFrames(this);
 	}
 
 	protected override afterTerminalStart(): void {
@@ -770,7 +812,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	protected override beforeTerminalStop(options: TuiStopOptions): void {
-		this.focusedBox = undefined;
 		this.inDomPaste = false;
 		this.domPasteBuffer = "";
 		this.stopWaitingForReply();
@@ -786,7 +827,12 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		super.beforeTerminalStop(options);
 		this.pointer.leave();
 		this.bridge.detach(this.document);
+		this.focusedBox = undefined;
 		deliverResizeObservations(this.document.root, () => {});
+		this.running = false;
+		this.outputForFrame = undefined;
+		stopDocument(this.document);
+		stopAnimationFrames(this);
 	}
 
 	protected override getExitRestorePrefix(): string {
@@ -804,15 +850,54 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.images = [];
 	}
 
+	protected override doRender(): void {
+		// The timer of a frame may still be waiting behind the one that draws this.
+		this["animationFrames"].runDueFrame();
+		if (this.contentChanged) this.outputForFrame = undefined;
+		this.whileLayingOut(() => super.doRender());
+	}
+
+	private whileLayingOut(run: () => void): void {
+		const outer = this.layingOut;
+		this.layingOut = true;
+		try {
+			run();
+		} finally {
+			this.layingOut = outer;
+		}
+	}
+
+	/**
+	 * Lays the document out between frames, for something that reads where an element is after a component changed. The
+	 * components render for it as for a frame, and the next frame shows what they rendered unless they change again.
+	 */
+	private flushLayout(): void {
+		if (!this.running || this.layingOut || !this.contentChanged) return;
+		this.contentChanged = false;
+		this.contentLayouts++;
+		const root = this.projectedRoot(this.getLayoutRoot() ?? this["implicitScrollView"]);
+		const { columns, rows } = this.terminal;
+		this.whileLayingOut(() => {
+			const frame = this.bridge.layout(this.document, root, Math.max(1, columns), Math.max(1, rows), undefined, false);
+			this.outputForFrame = frame.renderCache;
+		});
+	}
+
+	private projectedRoot(root: Component): Component | undefined {
+		return this.getLayoutRoot() === undefined && this.children.length === 0 ? undefined : root;
+	}
+
 	protected override layoutFrame(
 		root: Component,
 		width: number,
 		height: number,
 		reusableOutput: LayoutRenderCache | undefined,
 	): LayoutFrame {
-		if (reusableOutput === undefined) this.contentLayouts++;
-		const projected = this.getLayoutRoot() === undefined && this.children.length === 0 ? undefined : root;
-		const frame = this.bridge.layout(this.document, projected, width, height, reusableOutput);
+		const output = this.outputForFrame ?? reusableOutput;
+		this.outputForFrame = undefined;
+		if (output === undefined) this.contentLayouts++;
+		const projected = this.projectedRoot(root);
+		const frame = this.bridge.layout(this.document, projected, width, height, output);
 		this.inLayoutPass = true;
 		const focusMoved = this.whileSyncingFocus(() => this.giveInitialFocus());
 		this.inLayoutPass = false;
@@ -848,7 +933,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const originalHandleInput = component.handleInput.bind(component);
 		component.handleInput = (data: string): void => {
 			if (this.searchBox === box) {
-				if (!box.input.isFocused) box.focusInput();
+				if (!isFocusedElement(box.input)) box.focusInput();
 				if (this.dispatchKeyboardInput(data)) return;
 			}
 			originalHandleInput(data);
@@ -868,7 +953,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			setQuery: (query) => {
 				box.setQuery(query);
 			},
-			isFocused: () => box.input.isFocused,
+			isFocused: () => isFocusedElement(box.input),
 			hide: () => {
 				component.handleInput = originalHandleInput;
 				if (this.searchBox === box) {
@@ -1076,9 +1161,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 }
 
-function loneKeyPress(raw: string): string | undefined {
-	const [key, ...rest] = splitInputSequences(raw);
-	return key === undefined || rest.length > 0 || isKeyRelease(key) ? undefined : key;
+/** Which way a key moves the focus, for Tab and Shift+Tab. */
+function tabDirection(key: string): "forward" | "backward" | undefined {
+	if (matchesKey(key, "tab")) return "forward";
+	return matchesKey(key, "shift+tab") ? "backward" : undefined;
 }
 
 function cleanPastedText(rawPasted: string): string {

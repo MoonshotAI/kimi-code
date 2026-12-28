@@ -1,7 +1,6 @@
 import {
+	type BaseBoxStyle,
 	Box,
-	type BoxStyle,
-	dispatchEvent,
 	Element,
 	findInitialFocus,
 	hideFromTopLayer,
@@ -10,14 +9,16 @@ import {
 	intersect,
 	invalidateLayout,
 	layoutSymbol,
+	placedRectSymbol,
 	type Rect,
 	rendered,
 	rootOf,
 	ScrollView,
+	type StateStyles,
 	showInTopLayer,
 	type TopLayerHooks,
 } from "./element.ts";
-import { type ElementEventMap, type ListenerOptions, type TuiCancelEvent, TuiEvent } from "./events.ts";
+import { type ElementEventMap, type eventMap, type TuiCancelEvent, TuiEvent } from "./events.ts";
 import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
 
 /** Something a popover can be placed against that is not an element, such as a range of text or a point. */
@@ -41,11 +42,7 @@ export type Placement =
 	| "right-start"
 	| "right-end";
 
-/**
- * Box styles, plus insets measured from the containing block: the screen, or with an anchor the area beside it that
- * the placement picks.
- */
-export interface PopoverStyle extends BoxStyle {
+interface BasePopoverStyle extends BaseBoxStyle {
 	/** How far the box is from the top edge of its containing block, in rows. */
 	top?: number;
 	/** How far the box is from the right edge of its containing block, in columns. */
@@ -56,7 +53,13 @@ export interface PopoverStyle extends BoxStyle {
 	left?: number;
 }
 
-export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf> {
+/**
+ * Box styles, plus insets measured from the containing block: the screen, or with an anchor the area beside it that
+ * the placement picks.
+ */
+export interface PopoverStyle extends BasePopoverStyle, StateStyles<BasePopoverStyle> {}
+
+export interface PopoverEventMap<TSelf = Element> extends ElementEventMap<TSelf> {
 	/** Sent when Escape or a click outside is about to close the popover; preventDefault() keeps it open. Does not bubble. */
 	cancel: TuiCancelEvent<TSelf>;
 	/** Sent after the popover closed, whatever closed it except leaving its document. Does not bubble. */
@@ -66,7 +69,8 @@ export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf>
 /**
  * A box shown over everything else, in the document's top layer, as a browser shows a popover: it takes no room in its
  * parent, and show() puts it above whatever is already shown there. It moves the focus only to an element in it with
- * autoFocus, and gives it back when it closes or, unlike in a browser, leaves its document.
+ * autoFocus, and close() gives it back. Taking it out of its document closes it too, but leaves nothing focused and
+ * sends no event, as in a browser.
  *
  * With an anchor, it goes on the `placement` side of it, as close as it can, and follows it on every frame. Where it
  * does not fit, it flips to the other alignment or the opposite side as Floating UI's flip() does. Along the side it
@@ -82,6 +86,7 @@ export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf>
  */
 export class Popover extends Box {
 	declare readonly style: PopoverStyle;
+	declare readonly [eventMap]: PopoverEventMap;
 	/** @internal */
 	override readonly [hooksSymbol]: TopLayerHooks = {
 		placeInTopLayer: (columns, rows) => this.placeInTopLayer(columns, rows),
@@ -158,23 +163,7 @@ export class Popover extends Box {
 		const active = root[layoutSymbol].extras?.activeElement ?? null;
 		const hadFocus = this.contains(active);
 		hideFromTopLayer(this, hadFocus);
-		dispatchEvent(this, new TuiEvent("close"), false);
-	}
-
-	override addEventListener<K extends keyof PopoverEventMap<this>>(
-		type: K,
-		listener: (event: PopoverEventMap<this>[K]) => void,
-		options?: ListenerOptions,
-	): void {
-		super.addEventListener(type as keyof ElementEventMap<this>, listener as never, options);
-	}
-
-	override removeEventListener<K extends keyof PopoverEventMap<this>>(
-		type: K,
-		listener: (event: PopoverEventMap<this>[K]) => void,
-		options?: { readonly capture?: boolean },
-	): void {
-		super.removeEventListener(type as keyof ElementEventMap<this>, listener as never, options);
+		this.dispatchEvent(new TuiEvent("close"));
 	}
 
 	private relayout(): void {
@@ -190,7 +179,7 @@ export class Popover extends Box {
 		if (columns <= 0 || rows <= 0 || !rendered(this)) return undefined;
 		const anchor = this.currentAnchor === null ? undefined : anchorRect(this.currentAnchor);
 		if (this.currentAnchor !== null && anchor === undefined) return undefined;
-		const { style } = this;
+		const { style } = this[layoutSymbol];
 		const stretchX = anchor === undefined && style.left !== undefined && style.right !== undefined;
 		const asked =
 			style.width ??
@@ -278,7 +267,7 @@ function placeAtAnchor(
 	anchor: Rect,
 	size: Size,
 	least: Size,
-	style: PopoverStyle,
+	style: BasePopoverStyle,
 	columns: number,
 	rows: number,
 ): Rect | undefined {
@@ -388,9 +377,9 @@ function anchorRect(anchor: Element | VirtualAnchor): Rect | undefined {
 	if (!rendered(anchor)) return undefined;
 	const rect = anchor.getBoundingClientRect();
 	if (rect.width === 0 && rect.height === 0) return undefined;
-	for (let parent = anchor.parent; parent; parent = parent.parent) {
+	for (let parent = anchor.parentElement; parent; parent = parent.parentElement) {
 		if (!(parent instanceof ScrollView)) continue;
-		const visible = intersect(rect, parent.getBoundingClientRect());
+		const visible = intersect(rect, parent[placedRectSymbol]());
 		if (visible.width === 0 || visible.height === 0) return undefined;
 	}
 	return rect;

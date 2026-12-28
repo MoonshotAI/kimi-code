@@ -13,6 +13,7 @@ import {
 	setImageTranscoder,
 } from "../src/terminal-image.ts";
 import { visibleWidth } from "../src/utils.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 
 function png(widthPx: number, heightPx: number): string {
 	const header = Buffer.alloc(24);
@@ -90,7 +91,7 @@ describe("Image", () => {
 		setCellDimensions({ widthPx: 10, heightPx: 20 });
 		const view = new ScrollView();
 		view.style.height = 10;
-		view.style.scrollbarWidth = "none";
+		withoutScrollbars(view);
 		view.append(image(`data:image/png;base64,${png(800, 600)}`));
 		view.scrollTop = 5;
 		assert.strictEqual(placement(renderElementToAnsiLines(view, 100)), "80x10 at 0,0 from 0,100 800x200");

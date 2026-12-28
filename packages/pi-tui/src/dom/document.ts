@@ -18,13 +18,14 @@ import {
 } from "./cell-buffer.ts";
 import type { Theme } from "./color.ts";
 import {
+	type BaseBoxStyle,
 	Box,
-	type BoxStyle,
 	bordersOf,
 	createDocumentRoot,
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
+	ensureExtras,
 	hasDisplacedChildren,
 	hostOf,
 	intersect,
@@ -39,9 +40,24 @@ import {
 	takesPointerBy,
 	topLayerHooksOf,
 } from "./element.ts";
-import { TuiEvent } from "./events.ts";
+import {
+	addListener,
+	dispatchToDocument,
+	type ListenedEvent,
+	type ListenerOptions,
+	type Listeners,
+	removeListener,
+	TuiEvent,
+} from "./events.ts";
 import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
-import { canvasHooksOf, childScreenRect, contentFrame, screenRect, withStandaloneLayout } from "./layout.ts";
+import {
+	canvasHooksOf,
+	childScreenRect,
+	contentFrame,
+	refreshLayout,
+	screenRect,
+	withStandaloneLayout,
+} from "./layout.ts";
 import { cellLine, isScrollableElement, paintScrollbars } from "./scrollbar.ts";
 import { inDocumentFrame, spanAt, TextBlock, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
 import { TextArea, TextControl } from "./text-control.ts";
@@ -54,6 +70,12 @@ export interface DocumentHost {
 	captureLegacyFocus?(): (() => void) | undefined;
 	copyToClipboard?(text: string): void;
 	readonly copyOnSelect?: () => boolean;
+	/**
+	 * Lays the document out right away if it, or something else the host lays out with it, changed since its last layout.
+	 * Called before something reads where an element is. Without it, a document that changed is laid out in the size it
+	 * had last.
+	 */
+	flushLayout?(): void;
 }
 
 export interface CursorPosition {
@@ -80,8 +102,11 @@ export const MANY_CHILDREN = 32;
 
 export const cellColorsSymbol = Symbol("pi-tui.dom.cellColors");
 
-/** The document of each document root, so an element can find the colors it is painted with. */
-const documents = new WeakMap<Element, TuiDocument>();
+/** The events a document sends itself, to its own listeners; those of its elements go to the elements. */
+export interface TuiDocumentEventMap {
+	/** Sent after what is selected in the document changed, whether the user or code changed it. */
+	selectionchange: TuiEvent<TuiDocument, TuiDocument>;
+}
 
 export class TuiDocument {
 	/**
@@ -95,10 +120,34 @@ export class TuiDocument {
 	readonly [textSweepSymbol] = new TextSweep();
 	/** @internal The theme and the colors the terminal reported, which the cells of the document are painted with. */
 	[cellColorsSymbol] = PLAIN_CELL_COLORS;
+	private readonly listeners: Listeners = [];
 
 	constructor(host: DocumentHost) {
 		this.root = createDocumentRoot(host);
-		documents.set(this.root, this);
+		const extras = ensureExtras(this.root[layoutSymbol]);
+		extras.document = this;
+		extras.layOutAgain = () => refreshLayout(this);
+	}
+
+	addEventListener<K extends keyof TuiDocumentEventMap>(
+		type: K,
+		listener: (event: ListenedEvent<TuiDocumentEventMap[K], this>) => void,
+		options?: ListenerOptions,
+	): void {
+		addListener(this.listeners, type, listener, options);
+	}
+
+	removeEventListener<K extends keyof TuiDocumentEventMap>(
+		type: K,
+		listener: (event: ListenedEvent<TuiDocumentEventMap[K], this>) => void,
+		options?: { readonly capture?: boolean },
+	): void {
+		removeListener(this.listeners, type, listener, options?.capture ?? false);
+	}
+
+	/** Sends the event to the listeners of the document; returns false when one cancelled it. */
+	dispatchEvent<K extends keyof TuiDocumentEventMap>(event: TuiDocumentEventMap[K] & { readonly type: K }): boolean {
+		return dispatchToDocument(this, event, this.listeners);
 	}
 
 	/** The element that currently holds keyboard focus in this document, or null when none does. */
@@ -117,6 +166,16 @@ export class TuiDocument {
 		this[cellColorsSymbol] = new CellColors(theme, colors.terminal);
 		hostOf(this.root)?.requestRender();
 	}
+}
+
+/** Tells the listeners of the document that what is selected in it changed. */
+export function notifyDocumentSelectionChange(document: TuiDocument): void {
+	document.dispatchEvent(new TuiEvent<TuiDocument, TuiDocument, "selectionchange">("selectionchange"));
+}
+
+/** The document the element is in, or else the one of the screen that runs; see Element.ownerDocument. */
+export function getOwnerDocument(element: Element): TuiDocument | null {
+	return element.ownerDocument;
 }
 
 /** Sets the colors the terminal reported, which colors with an opacity are mixed with, and repaints the document. */
@@ -213,7 +272,7 @@ export function endDocumentFrame(document: TuiDocument): void {
 	const scrolled = extras?.scrolledInLayout;
 	if (!scrolled) return;
 	extras.scrolledInLayout = undefined;
-	for (const element of scrolled) dispatchEvent(element, new TuiEvent("scroll"), false);
+	for (const element of scrolled) dispatchEvent(element, new TuiEvent("scroll"));
 }
 
 /**
@@ -230,7 +289,7 @@ export function renderElementToAnsiLines(element: Element, width: number): strin
 		withStandaloneLayout(element, columns, (rect) => {
 			const buffer = new CellBuffer(columns, rect.height);
 			const root = rootOf(element);
-			const document = documents.get(root);
+			const document = root[layoutSymbol].extras?.document;
 			if (document) buffer.colors = document[cellColorsSymbol];
 			const colorMode = hostOf(root)?.colorMode ?? "truecolor";
 			const area = { x: 0, y: 0, width: columns, height: rect.height };
@@ -353,7 +412,7 @@ const CORNERS = {
 } as const;
 
 /** Paints the sides a box draws; a corner goes with its top or bottom side and needs the side next to it too. */
-function paintBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer, painter: Element): void {
+function paintBorder(style: BaseBoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer, painter: Element): void {
 	const borders = bordersOf(style);
 	if (borders.top + borders.right + borders.bottom + borders.left === 0) return;
 	const color = style.borderColor;

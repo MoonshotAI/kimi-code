@@ -757,7 +757,7 @@ describe("TuiDomScreen component bridge", () => {
 		const [tree] = tui.document.root.children;
 		const [firstElement] = tree!.children;
 		const [movedElement] = firstElement!.children;
-		assert.strictEqual(movedElement!.parent, firstElement);
+		assert.strictEqual(movedElement!.parentElement, firstElement);
 		assert.ok(movedElement!.isConnected);
 		tui.stop();
 	});
@@ -1057,7 +1057,7 @@ function describeBoxes(frame: LayoutFrame, names: ReadonlyMap<Component, string>
 		boxes.push({
 			path,
 			component: names.get(box.component),
-			linkedToParent: box.parent === parent,
+			linkedToParent: box.parentElement === parent,
 			rect: { ...box.rect },
 			clip: { ...box.clip },
 			layer: box.layer,

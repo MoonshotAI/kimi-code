@@ -25,6 +25,7 @@ import { ElementSelectionModel } from "../src/dom/selection.ts";
 import type { Component } from "../src/tui.ts";
 import { TuiDomScreen, type TuiDomScreenOptions } from "../src/tui-dom-screen.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 import { RecordingTerminal, TestTui } from "./test-tui.ts";
 
 const RESET_POINTER = "\x1b]22;\x1b\\";
@@ -485,7 +486,7 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		}
 	});
 
-	it("resolves Input and TextArea content vs scrollbar cursors and auto/thin bars", async (t) => {
+	it("resolves Input and TextArea content vs scrollbar cursors and scroll bars", async (t) => {
 		const harness = setup(t, 50, 24);
 		const outer = boxAt(40, 6, "default");
 		const input = new Input();
@@ -503,10 +504,10 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		bars.style.flexDirection = "row";
 		bars.style.flexShrink = 0;
 		const view = new ScrollView();
-		Object.assign(view.style, { width: 12, height: 6, cursor: "pointer", scrollbarWidth: "auto", flexShrink: 0 });
+		Object.assign(view.style, { width: 12, height: 6, cursor: "pointer", flexShrink: 0 });
 		view.append(new TextBlock(Array.from({ length: 40 }, (_, i) => `row ${i}`).join("\n")));
 		const viewArea = new TextArea();
-		Object.assign(viewArea.style, { width: 12, height: 6, scrollbarWidth: "auto", flexShrink: 0 });
+		Object.assign(viewArea.style, { width: 12, height: 6, flexShrink: 0 });
 		viewArea.value = Array.from({ length: 40 }, (_, i) => `area ${i}`).join("\n");
 		bars.append(view, viewArea);
 
@@ -547,28 +548,14 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		await harness.move(...autoViewBar.track);
 		assert.deepStrictEqual(harness.oscSince(mark), [osc("default")]);
 
-		view.style.scrollbarWidth = "thin";
-		await harness.draw();
-		mark = harness.mark();
-		await harness.move(...barCells(view).thumb);
-		assert.deepStrictEqual(harness.oscSince(mark), [osc("default")]);
-
-		for (const width of ["auto", "thin"] as const) {
-			viewArea.style.scrollbarWidth = width;
-			await harness.draw();
-			const areaRect = viewArea.getBoundingClientRect();
-			const bar = barCells(viewArea);
+		const areaRect = viewArea.getBoundingClientRect();
+		const areaBar = barCells(viewArea);
+		for (const cell of [areaBar.thumb, areaBar.track]) {
+			assert.ok(cell);
 			await harness.move(areaRect.x + 2, areaRect.y + 1);
 			mark = harness.mark();
-			await harness.move(...bar.thumb);
-			assert.deepStrictEqual(harness.oscSince(mark), [osc("default")], `TextArea ${width} thumb`);
-			if (width === "auto") {
-				assert.ok(bar.track);
-				await harness.move(areaRect.x + 2, areaRect.y + 1);
-				mark = harness.mark();
-				await harness.move(...bar.track);
-				assert.deepStrictEqual(harness.oscSince(mark), [osc("default")], "TextArea auto track");
-			}
+			await harness.move(...cell);
+			assert.deepStrictEqual(harness.oscSince(mark), [osc("default")]);
 		}
 	});
 
@@ -614,7 +601,7 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		const root = new Box();
 		root.style.flexDirection = "row";
 		const view = new ScrollView();
-		Object.assign(view.style, { width: 12, height: 6, cursor: "pointer", scrollbarWidth: "auto", flexShrink: 0 });
+		Object.assign(view.style, { width: 12, height: 6, cursor: "pointer", flexShrink: 0 });
 		view.append(new TextBlock(Array.from({ length: 40 }, (_, i) => `item ${i}`).join("\n")));
 		const button = boxAt(12, 6, "pointer");
 		button.style.flexShrink = 0;
@@ -840,7 +827,8 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		stackBox.append(under, over);
 
 		const scroller = new ScrollView();
-		Object.assign(scroller.style, { width: 20, height: 3, scrollbarWidth: "none" });
+		Object.assign(scroller.style, { width: 20, height: 3 });
+		withoutScrollbars(scroller);
 		const first = boxAt(20, 3, "cell");
 		const second = boxAt(20, 3, "crosshair");
 		scroller.append(first, second);
@@ -1414,7 +1402,7 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 	it("shows default over an auto DOM scrollbar painted above an absolute cursor:pointer child", async (t) => {
 		const harness = setup(t, 40, 12);
 		const view = new ScrollView();
-		Object.assign(view.style, { width: 20, height: 6, scrollbarWidth: "auto", flexShrink: 0 });
+		Object.assign(view.style, { width: 20, height: 6, flexShrink: 0 });
 		view.append(new TextBlock(Array.from({ length: 40 }, (_, index) => `row ${index}`).join("\n")));
 		const coverBox = boxAt(20, 6, "pointer");
 		Object.assign(coverBox.style, { position: "absolute", left: 0, top: 0 });

@@ -15,6 +15,7 @@ import { Span, TextBlock } from "../src/dom/text.ts";
 import { encodeKitty, resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import { type Component, CURSOR_MARKER, SEGMENT_RESET } from "../src/tui.ts";
 import { visibleWidth } from "../src/utils.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 import { TestTui } from "./test-tui.ts";
 import { VirtualTerminal, type VirtualTerminalCell } from "./virtual-terminal.ts";
 
@@ -352,7 +353,8 @@ describe("renderElementToAnsiLines", () => {
 		const replaced = new AnsiComponentElement(componentOf("0123456789", "012好56789", "abc"));
 		Object.assign(replaced.style, { width: 10, flexShrink: 0 });
 		const view = new ScrollView();
-		Object.assign(view.style, { overflowX: "auto", scrollbarWidth: "none" });
+		Object.assign(view.style, { overflowX: "auto" });
+		withoutScrollbars(view);
 		view.append(replaced);
 		const document = new TuiDocument({ requestRender: () => {} });
 		document.root.append(view);

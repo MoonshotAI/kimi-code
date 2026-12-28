@@ -6,10 +6,11 @@ import { Input } from "../src/components/input.ts";
 import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
+import { DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { rgbColor, rgbToAnsi256 } from "../src/colors.ts";
 import { withAlpha } from "../src/dom/color.ts";
-import { CellCanvas, type PaintContext, ScrollView } from "../src/dom/element.ts";
+import { Box, CellCanvas, type PaintContext, ScrollView } from "../src/dom/element.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import type { Terminal } from "../src/terminal.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
@@ -17,6 +18,7 @@ import type { TuiBase } from "../src/tui.ts";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
 import { visibleWidth } from "../src/utils.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 import { TestTui } from "./test-tui.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
@@ -285,7 +287,8 @@ describe("TuiDomScreen layout effects", () => {
 		const header = new LinesCanvas(() => (heading ? [heading] : []));
 		header.style.flexShrink = 0;
 		const scroll = new ScrollView();
-		Object.assign(scroll.style, { flexBasis: 0, flexGrow: 1, scrollbarWidth: "none" });
+		Object.assign(scroll.style, { flexBasis: 0, flexGrow: 1 });
+		withoutScrollbars(scroll);
 		scroll.append(new LinesCanvas(() => ["one", "two", "three", "four", "five", "six"]));
 		scroll.scrollTop = 99;
 		tui.document.root.append(header, scroll);
@@ -304,16 +307,59 @@ describe("TuiDomScreen layout effects", () => {
 			tui.host.requestRender();
 		});
 		await tui.start();
-		assert.deepStrictEqual(observed, [3, 4, 4]);
-		assert.deepStrictEqual(tui.screen(), ["top 4", "five", "six"]);
+		// The view is three rows tall when the first effect scrolls it, and two once the heading shows.
+		assert.deepStrictEqual(observed, [3, 3]);
+		assert.deepStrictEqual(tui.screen(), ["top 3", "four", "five"]);
 		assert.strictEqual(tui.writes.filter((data) => data.startsWith(BEGIN_FRAME)).length, 1);
 
 		dispose();
-		scroll.scrollTop = 3;
+		scroll.scrollTop = 4;
 		await tui.flush();
-		assert.deepStrictEqual(observed, [3, 4, 4]);
-		assert.deepStrictEqual(tui.screen(), ["top 4", "four", "five"]);
+		assert.deepStrictEqual(observed, [3, 3]);
+		assert.deepStrictEqual(tui.screen(), ["top 3", "five", "six"]);
 		tui.stop();
+	});
+
+	it("lays the page out for something that reads the geometry before the first frame, and between frames", async () => {
+		const tui = new TestTui(20, 6);
+		const box = new Box();
+		const first = new TextBlock("one");
+		const second = new TextBlock("two");
+		box.append(first, second);
+		let renders = 0;
+		const before = new Text("head", 0, 0);
+		const render = before.render.bind(before);
+		before.render = (width) => {
+			renders++;
+			return render(width);
+		};
+		const mounted: DomComponent = { [DOM_ELEMENT]: () => box, render: () => [], invalidate: () => {} };
+		tui.host.setLayoutRoot(new VStack([before, mounted]));
+		assert.deepStrictEqual(second.getBoundingClientRect(), { x: 0, y: 0, width: 0, height: 0 });
+		tui.host.start();
+		try {
+			assert.deepStrictEqual(second.getBoundingClientRect(), { x: 0, y: 2, width: 20, height: 1 });
+			await tui.flush();
+			assert.deepStrictEqual(tui.screen().slice(0, 3), ["head", "one", "two"]);
+
+			renders = 0;
+			before.setText("head\nmore");
+			tui.host.requestRender();
+			assert.strictEqual(second.getBoundingClientRect().y, 3);
+			assert.strictEqual(first.getBoundingClientRect().y, 2);
+			// The frame shows what was rendered for the reads.
+			await tui.flush();
+			assert.deepStrictEqual(tui.screen().slice(0, 4), ["head", "more", "one", "two"]);
+			assert.strictEqual(renders, 1);
+
+			first.textContent = "one\nand";
+			assert.strictEqual(second.getBoundingClientRect().y, 4);
+			await tui.flush();
+			assert.deepStrictEqual(tui.screen().slice(0, 5), ["head", "more", "one", "and", "two"]);
+			assert.strictEqual(renders, 2);
+		} finally {
+			tui.stop();
+		}
 	});
 
 	it("honors a forced render requested from an effect without scheduling another frame", async () => {

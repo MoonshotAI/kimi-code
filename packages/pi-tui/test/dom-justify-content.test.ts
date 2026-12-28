@@ -141,4 +141,131 @@ describe("justifyContent", () => {
 		assert.strictEqual(rows[2], "abcd");
 		assert.notStrictEqual(rows[3]?.trim(), "");
 	});
+
+	it('centers the children of a column and spreads them with "space-between", in whole cells', () => {
+		const { document, paint } = screen(1, 6);
+		const column = box({ height: 6, justifyContent: "center" }, text("a"), text("b"), text("c"));
+		document.root.append(column);
+		const shown = (): string => paint().join("");
+		assert.strictEqual(shown(), " abc  ");
+		column.style.justifyContent = "space-between";
+		assert.strictEqual(shown(), "a  b c");
+		column.style.rowGap = 1;
+		assert.strictEqual(shown(), "a  b c");
+		column.style.justifyContent = "center";
+		assert.strictEqual(shown(), "a b c ");
+	});
+
+	it('puts a child on its own, and children that do not fit, at the start with "space-between"', () => {
+		const { document, paint } = screen(2, 3);
+		const lines = text("1\n2\n3\n4", { flexShrink: 0 });
+		const column = box({ height: 3, justifyContent: "space-between" }, text("a"));
+		document.root.append(column);
+		assert.deepStrictEqual(paint(), ["a ", "  ", "  "]);
+		column.replaceChildren(lines, text("5"));
+		assert.deepStrictEqual(paint(), ["1 ", "2 ", "3 "]);
+		column.style.justifyContent = "center";
+		lines.textContent = "1\n2\n3\n4\n5";
+		column.replaceChildren(lines);
+		assert.deepStrictEqual(paint(), ["2 ", "3 ", "4 "]);
+	});
+
+	it("centers and spreads each line of a row on its own", () => {
+		const { document, paint } = screen(8, 2);
+		const row = box({ flexDirection: "row", columnGap: 1, justifyContent: "center" }, text("ab"), text("cd"));
+		document.root.append(row);
+		assert.deepStrictEqual(paint(), [" ab cd  ", "        "]);
+		row.style.justifyContent = "space-between";
+		assert.deepStrictEqual(paint(), ["ab    cd", "        "]);
+		row.append(text("efg"), text("h"));
+		row.style.flexWrap = "wrap";
+		assert.deepStrictEqual(paint(), ["ab    cd", "efg    h"]);
+		row.style.justifyContent = "center";
+		assert.deepStrictEqual(paint(), [" ab cd  ", " efg h  "]);
+	});
+
+	it("takes flex-start and flex-end for start and end", () => {
+		for (const [name, short] of [
+			["flex-start", "start"],
+			["flex-end", "end"],
+		] as const) {
+			for (const flexDirection of ["row", "column"] as const) {
+				const shown = [name, short].map((value) => {
+					const { document, paint } = screen(6, 4);
+					const style = { flexDirection, height: 4, justifyContent: value, alignItems: value };
+					document.root.append(box(style, text("a"), text("bc")));
+					return paint();
+				});
+				assert.deepStrictEqual(shown[0], shown[1]);
+			}
+		}
+	});
+
+	it("puts an absolutely positioned child without insets where it would be on its own", () => {
+		const { document, paint } = screen(5, 3);
+		const parent = box({ height: 3, justifyContent: "center", alignItems: "center" }, text("x", { position: "absolute" }));
+		document.root.append(parent);
+		assert.deepStrictEqual(paint(), ["     ", "  x  ", "     "]);
+		parent.style.flexDirection = "row";
+		assert.deepStrictEqual(paint(), ["     ", "  x  ", "     "]);
+		parent.style.justifyContent = "space-between";
+		assert.deepStrictEqual(paint(), ["     ", "x    ", "     "]);
+		Object.assign(parent.style, { justifyContent: "flex-end", alignItems: "flex-end" });
+		assert.deepStrictEqual(paint(), ["     ", "     ", "    x"]);
+	});
+
+	it("keeps all of a ScrollView's children in reach where they do not fit", () => {
+		for (const justifyContent of ["center", "space-between", "flex-end"] as const) {
+			const { document, paint } = screen(3, 2);
+			const view = new ScrollView();
+			Object.assign(view.style, { height: 2, justifyContent });
+			view.append(text("a"), text("b"), text("c"));
+			document.root.append(view);
+			const firstColumn = (): string => paint().map((row) => row[0]).join("");
+			assert.strictEqual(firstColumn(), "ab", justifyContent);
+			view.scrollTop = 9;
+			assert.strictEqual(firstColumn(), "bc", justifyContent);
+		}
+	});
+
+	it("follows a child that changes height, as a layout from scratch does", () => {
+		for (const justifyContent of ["center", "space-between"] as const) {
+			const contents = ["a", "a\nA", "a\nA\nA", "a"];
+			const { document, paint } = screen(1, 6);
+			const first = text("");
+			document.root.append(box({ height: 6, justifyContent }, first, text("b"), text("c")));
+			for (const content of contents) {
+				first.textContent = content;
+				const fresh = screen(1, 6);
+				fresh.document.root.append(box({ height: 6, justifyContent }, text(content), text("b"), text("c")));
+				assert.deepStrictEqual(paint(), fresh.paint());
+			}
+		}
+	});
+});
+
+describe("alignItems in a column", () => {
+	it("makes children as wide as their content and lines them up, and stretches them by default", () => {
+		const { document, paint } = screen(5, 2);
+		const short = text("a");
+		const long = text("bcd");
+		const column = box({}, short, long);
+		document.root.append(column);
+		paint();
+		assert.strictEqual(short.getBoundingClientRect().width, 5);
+		column.style.alignItems = "center";
+		assert.deepStrictEqual(paint(), ["  a  ", " bcd "]);
+		assert.deepStrictEqual(short.getBoundingClientRect(), { x: 2, y: 0, width: 1, height: 1 });
+		column.style.alignItems = "flex-end";
+		assert.deepStrictEqual(paint(), ["    a", "  bcd"]);
+		column.style.alignItems = "start";
+		assert.deepStrictEqual(paint(), ["a    ", "bcd  "]);
+		assert.strictEqual(short.getBoundingClientRect().width, 1);
+	});
+
+	it("keeps the width a child sets, and wraps text that is wider than the column", () => {
+		const { document, paint } = screen(5, 3);
+		document.root.append(box({ alignItems: "center" }, text("a", { width: 3 }), text("bcdefgh")));
+		assert.deepStrictEqual(paint(), [" a   ", "bcdef", "gh   "]);
+	});
 });

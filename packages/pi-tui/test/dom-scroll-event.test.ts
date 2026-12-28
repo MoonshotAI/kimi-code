@@ -6,6 +6,7 @@ import { paintDocument, TuiDocument } from "../src/dom/document.ts";
 import { type Element, ScrollView } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { TextBlock } from "../src/dom/text.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 import { TestTui } from "./test-tui.ts";
 
 function createDocument(columns: number, rows: number) {
@@ -21,7 +22,8 @@ function createDocument(columns: number, rows: number) {
 
 function scrollView(lines: number): ScrollView {
 	const view = new ScrollView();
-	Object.assign(view.style, { height: 2, scrollbarWidth: "none" });
+	Object.assign(view.style, { height: 2 });
+	withoutScrollbars(view);
 	for (let line = 1; line <= lines; line++) view.append(new TextBlock(`line ${line}`));
 	return view;
 }

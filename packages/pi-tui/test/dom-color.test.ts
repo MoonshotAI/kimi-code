@@ -208,9 +208,15 @@ describe("box opacity", () => {
 });
 
 describe("colors with an opacity", () => {
-	it("rejects an opacity outside 0 to 1", () => {
-		for (const alpha of [-0.1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
-			assert.throws(() => withAlpha(rgbColor(0, 0, 0), alpha), /alpha must be between 0 and 1/);
+	it("keeps the opacity from 0 to 1", () => {
+		for (const [alpha, kept] of [
+			[-0.1, 0],
+			[1.5, 1],
+			[Number.NaN, 0],
+			[Number.NEGATIVE_INFINITY, 0],
+			[Number.POSITIVE_INFINITY, 1],
+		] as const) {
+			assert.strictEqual(withAlpha(rgbColor(0, 0, 0), alpha).alpha, kept, `${alpha}`);
 		}
 		assert.deepStrictEqual(withAlpha(themeColor("text"), 0.08), { kind: "alpha", color: themeColor("text"), alpha: 0.08 });
 	});
@@ -345,9 +351,15 @@ describe("color mixes", () => {
 		assert.deepStrictEqual([buffer.fg[1], buffer.bg[1]], [rgb(13, 58, 113), rgb(125, 125, 125)]);
 	});
 
-	it("rejects a ratio outside 0 to 1, and freezes the mix", () => {
-		for (const ratio of [-0.01, 1.01, Number.NaN, Number.NEGATIVE_INFINITY]) {
-			assert.throws(() => colorMix(rgbColor(0, 0, 0), rgbColor(1, 1, 1), ratio), RangeError);
+	it("keeps the ratio from 0 to 1, and freezes the mix", () => {
+		for (const [ratio, kept] of [
+			[-0.01, 0],
+			[1.01, 1],
+			[Number.NaN, 0],
+			[Number.NEGATIVE_INFINITY, 0],
+			[Number.POSITIVE_INFINITY, 1],
+		] as const) {
+			assert.strictEqual(colorMix(rgbColor(0, 0, 0), rgbColor(1, 1, 1), ratio).ratio, kept, `${ratio}`);
 		}
 		const mix = colorMix(themeColor("text"), rgbColor(1, 2, 3), 0.4);
 		assert.deepStrictEqual(mix, { kind: "mix", a: themeColor("text"), b: rgbColor(1, 2, 3), ratio: 0.4 });

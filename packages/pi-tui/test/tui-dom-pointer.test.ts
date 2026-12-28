@@ -14,6 +14,7 @@ import { Span, TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
 import type { TuiDomScreenOptions } from "../src/tui-dom-screen.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 import { TestTui } from "./test-tui.ts";
 
 type Cell = readonly [x: number, y: number];
@@ -70,7 +71,8 @@ function lines(count: number, name = "line"): TextBlock[] {
 /** A row that scrolls only sideways, over `width` columns of text, as a wide diagram's viewport does. */
 function strip(width: number): ScrollView {
 	const view = new ScrollView();
-	Object.assign(view.style, { height: 1, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" });
+	Object.assign(view.style, { height: 1, overflowX: "auto", overflowY: "hidden" });
+	withoutScrollbars(view);
 	const text = block("s".repeat(width));
 	text.style.width = width;
 	view.append(text);
@@ -946,7 +948,8 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 	it("drags the scroll bar across a view in the transcript from its thumb, as across the viewport of a wide diagram", async () => {
 		const screen = new Screen(20, 6);
 		const view = strip(60);
-		Object.assign(view.style, { height: 2, scrollbarWidth: "auto" });
+		view.style.height = 2;
+		withoutScrollbars(view, false);
 		const columns: number[] = [];
 		try {
 			await screen.show(page(column(...lines(2), view, ...lines(10, "below"))));
@@ -1184,7 +1187,8 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		const time = clock(t);
 		const screen = new Screen(20, 12);
 		const diagram = new ScrollView();
-		Object.assign(diagram.style, { height: 8, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" });
+		Object.assign(diagram.style, { height: 8, overflowX: "auto", overflowY: "hidden" });
+		withoutScrollbars(diagram);
 		for (let index = 0; index < 8; index++) {
 			const line = block(`d${index}-${"x".repeat(97)}`);
 			line.style.width = 100;
@@ -1297,7 +1301,8 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		const time = clock(t);
 		const screen = new Screen(20, 12);
 		const diagram = new ScrollView();
-		Object.assign(diagram.style, { height: 8, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" });
+		Object.assign(diagram.style, { height: 8, overflowX: "auto", overflowY: "hidden" });
+		withoutScrollbars(diagram);
 		for (let index = 0; index < 8; index++) {
 			const line = block(`d${index}-${"x".repeat(297)}`);
 			line.style.width = 300;

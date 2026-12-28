@@ -1,6 +1,16 @@
 import type { ParsedLine } from "./ansi-line.ts";
-import { CellAttr, type CellBuffer, ColorMode, cellColor, packColor, TRANSPARENT } from "./cell-buffer.ts";
-import { bordersOf, type Element, layoutSymbol, type Rect, type ScrollMetrics, scrollMetricsSymbol } from "./element.ts";
+import { type CellBuffer, ColorMode, packColor, TRANSPARENT } from "./cell-buffer.ts";
+import {
+	bordersOf,
+	type Element,
+	layoutSymbol,
+	type Rect,
+	type ScrollMetrics,
+	ScrollView,
+	scrollLeftSymbol,
+	scrollMetricsSymbol,
+	scrollTopSymbol,
+} from "./element.ts";
 
 /** Which scroll bar of a view: "x" goes across it and scrolls it sideways, "y" goes down its side. */
 export type ScrollAxis = "x" | "y";
@@ -38,37 +48,37 @@ const GLYPHS: Readonly<Record<ScrollAxis, { readonly track: string; readonly thu
 
 /**
  * The scroll bar along `axis` of a view placed at `rect` on screen, or undefined while its content fits that way, or
- * the view does not let the wheel scroll it that way. The bar down the side looks and sizes its thumb as the scroll
- * bars of legacy scroll views do: a grey │ track and a ┃ thumb, █ while dragged. The bar across has ─ and ━ instead.
+ * the view does not let the wheel scroll it that way, or has no column to spare for the bar. The bar down the side
+ * looks and sizes its thumb as the scroll bars of legacy scroll views do: a grey │ track and a ┃ thumb, █ while
+ * dragged. The bar across has ─ and ━ instead.
  */
 export function scrollbarGeometry(view: ScrollableElement, rect: Rect, axis: ScrollAxis): ScrollbarGeometry | undefined {
 	const metrics = view[scrollMetricsSymbol];
-	const { style } = view[layoutSymbol];
+	const { style, extras, gutter } = view[layoutSymbol];
 	const across = axis === "x";
 	const content = across ? metrics.contentWidth : metrics.contentHeight;
 	const viewport = across ? metrics.viewportWidth : metrics.viewportHeight;
 	const overflow = across ? style.overflowX === "auto" : style.overflowY !== "hidden";
-	if (content <= viewport || !overflow || style.scrollbarWidth === "none") return undefined;
+	if (content <= viewport || !overflow || extras?.hideScrollbar) return undefined;
+	const isView = view instanceof ScrollView;
+	if (!across && isView && !gutter) return undefined;
 	const borders = bordersOf(style);
-	const thin = style.scrollbarWidth === "thin";
-	// A thin bar runs along the whole side inside the border; any other along the content, beside the other bar.
-	const trackLength = across
-		? (thin ? rect.width : viewport) - borders.left - borders.right
-		: (thin ? rect.height : viewport) - borders.top - borders.bottom;
+	const trackLength = viewport - (across ? borders.left + borders.right : borders.top + borders.bottom);
 	if (trackLength <= 0) return undefined;
 	const thumbLength = Math.max(
 		Math.min(2, trackLength),
 		Math.min(trackLength, Math.round((trackLength * viewport) / content)),
 	);
 	const maxScroll = content - viewport;
-	const scroll = across ? view.scrollLeft : view.scrollTop;
+	const scroll = isView
+		? view[across ? scrollLeftSymbol : scrollTopSymbol]
+		: across
+			? view.scrollLeft
+			: view.scrollTop;
 	const trackStart = across ? rect.x + borders.left : rect.y + borders.top;
 	return {
 		axis,
-		// A thin bar is on the border, or over the content where there is none; any other just inside the border.
-		line: across
-			? rect.y + rect.height - 1 - (thin ? 0 : borders.bottom)
-			: rect.x + rect.width - 1 - (thin ? 0 : borders.right),
+		line: across ? rect.y + rect.height - 1 - borders.bottom : rect.x + rect.width - 1 - borders.right,
 		trackStart,
 		trackLength,
 		thumbStart: trackStart + Math.round((scroll / maxScroll) * (trackLength - thumbLength)),
@@ -89,10 +99,8 @@ export function scrollForThumb(geometry: ScrollbarGeometry, pointer: number, gra
 }
 
 /**
- * Paints the bars of a view placed at `rect`: the one down its side, then the one across it. A thin bar draws only a
- * bold thumb, ┃ or ━. A view that draws the side of its border that a bar is on gets the thumb on that side, in that
- * side's color, and any other view over its last column or row, in borderColor. The thumb of the `dragged` bar is █,
- * or in the default color when thin.
+ * Paints the bars of a view placed at `rect`, just inside its border: the one down its side, then the one across it.
+ * The thumb of the `dragged` bar is █.
  */
 export function paintScrollbars(
 	view: ScrollableElement,
@@ -117,26 +125,13 @@ function paintScrollbar(
 	const across = geometry.axis === "x";
 	const [lineStart, lineEnd] = across ? [clip.y, clip.y + clip.height] : [clip.x, clip.x + clip.width];
 	if (geometry.line < lineStart || geometry.line >= lineEnd) return;
-	const { style } = view[layoutSymbol];
-	const thin = style.scrollbarWidth === "thin";
-	const borders = bordersOf(style);
-	const onBorder = (across ? borders.bottom : borders.right) > 0;
-	const sideColor = across ? style.borderBottomColor : style.borderRightColor;
-	const thinColor = onBorder ? (sideColor ?? style.borderColor) : style.borderColor;
 	const glyphs = GLYPHS[geometry.axis];
 	const start = Math.max(geometry.trackStart, across ? clip.x : clip.y);
 	const end = Math.min(geometry.trackStart + geometry.trackLength, across ? clip.x + clip.width : clip.y + clip.height);
 	for (let at = start; at < end; at++) {
 		const thumb = at >= geometry.thumbStart && at < geometry.thumbStart + geometry.thumbLength;
-		if (thin && !thumb) continue;
-		const line = thin
-			? cellLine(glyphs.thumb, dragged ? 0 : cellColor(thinColor), TRANSPARENT)
-			: cellLine(
-					thumb ? (dragged ? "█" : glyphs.thumb) : glyphs.track,
-					thumb ? THUMB_COLOR : TRACK_COLOR,
-					TRANSPARENT,
-				);
-		if (thin) line.attrs[0] = CellAttr.Bold;
+		const glyph = thumb ? (dragged ? "█" : glyphs.thumb) : glyphs.track;
+		const line = cellLine(glyph, thumb ? THUMB_COLOR : TRACK_COLOR, TRANSPARENT);
 		buffer.writeLine(line, across ? at : geometry.line, across ? geometry.line : at, clip.x, clip.x + clip.width, view);
 	}
 }

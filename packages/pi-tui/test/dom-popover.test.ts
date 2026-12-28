@@ -412,7 +412,7 @@ describe("ScrollView scroll bar", () => {
 		return { view, blocks, render, buffer };
 	}
 
-	it("keeps its last column for the bar, and draws the bar there while the content is taller than the view", () => {
+	it("keeps its last column for the bar and draws it there while the content is taller than the view", () => {
 		const short = scrolling(2);
 		assert.deepStrictEqual(short.render(), ["row 0", "row 1", ""]);
 
@@ -423,62 +423,26 @@ describe("ScrollView scroll bar", () => {
 		assert.strictEqual(long.buffer().fg[5], cellColor(indexedColor(8)));
 	});
 
-	it("keeps no column and draws no bar with scrollbarWidth none", () => {
+	it("keeps no column for a bar that is not needed, unless its scrollbarGutter is stable", () => {
 		const { view, render } = scrolling(9);
-		view.style.scrollbarWidth = "none";
-		view.style.flexDirection = "row";
 		view.replaceChildren(new TextBlock("abcdef"));
 		assert.deepStrictEqual(render(), ["abcdef", "", ""]);
-	});
-
-	it("draws a thin bar's thumb on the right border in its color, bold, and keeps no column for it", () => {
-		const { document, render, buffer } = createDocument(8, 5);
-		const view = new ScrollView();
-		Object.assign(view.style, {
-			height: 5,
-			borderStyle: "rounded",
-			borderColor: indexedColor(4),
-			scrollbarWidth: "thin",
-		});
-		view.append(...Array.from({ length: 9 }, (_, index) => new TextBlock(`row ${index}+`)));
-		document.root.append(view);
-		assert.deepStrictEqual(render(), ["╭──────╮", "│row 0+┃", "│row 1+┃", "│row 2+│", "╰──────╯"]);
-		const thumb = 8 + 7;
-		assert.deepStrictEqual([buffer().fg[thumb], buffer().attrs[thumb]], [cellColor(indexedColor(4)), CellAttr.Bold]);
-		assert.strictEqual(buffer().attrs[3 * 8 + 7], 0);
-		view.style.borderRightColor = indexedColor(2);
-		render();
-		assert.strictEqual(buffer().fg[thumb], cellColor(indexedColor(2)));
-
-		view.scrollTop = 6;
-		assert.deepStrictEqual(render().slice(1, 4), ["│row 6+│", "│row 7+┃", "│row 8+┃"]);
-	});
-
-	it("draws a thin bar's thumb on the view's last column when it has no right border, over the content", () => {
-		const { document, render, buffer } = createDocument(8, 4);
-		const view = new ScrollView();
-		Object.assign(view.style, { height: 4, borderColor: indexedColor(4), scrollbarWidth: "thin" });
-		const rows = Array.from({ length: 8 }, (_, index) => new TextBlock(`row ${index}abc`));
-		for (const row of rows) row.style.textWrap = "nowrap";
-		view.append(...rows);
-		document.root.append(view);
-		assert.deepStrictEqual(render(), ["row 0ab┃", "row 1ab┃", "row 2abc", "row 3abc"]);
-		assert.deepStrictEqual([buffer().fg[7], buffer().attrs[7]], [cellColor(indexedColor(4)), CellAttr.Bold]);
-
-		view.scrollTop = 4;
-		assert.deepStrictEqual(render(), ["row 4abc", "row 5abc", "row 6ab┃", "row 7ab┃"]);
-		view.style.paddingRight = 1;
-		assert.deepStrictEqual(render(), ["row 4ab", "row 5ab", "row 6ab┃", "row 7ab┃"]);
+		view.style.scrollbarGutter = "stable";
+		assert.deepStrictEqual(render(), ["abcde", "f", ""]);
+		view.style.overflowY = "hidden";
+		assert.deepStrictEqual(render(), ["abcdef", "", ""]);
 	});
 
 	it("scrolls to show an element, now or after the layout it waits for", () => {
 		const { view, blocks, render } = scrolling(9);
-		blocks[5]!.scrollIntoView();
+		blocks[5]!.scrollIntoView({ block: "nearest" });
 		render();
 		assert.strictEqual(view.scrollTop, 3);
 
-		blocks[4]!.scrollIntoView();
+		blocks[4]!.scrollIntoView({ block: "nearest" });
 		assert.strictEqual(view.scrollTop, 3);
+		blocks[4]!.scrollIntoView();
+		assert.strictEqual(view.scrollTop, 4);
 		blocks[1]!.scrollIntoView({ block: "nearest" });
 		assert.strictEqual(view.scrollTop, 1);
 		blocks[4]!.scrollIntoView({ block: "center" });
@@ -720,7 +684,8 @@ describe("DocumentPointer", () => {
 		const popover = new Popover();
 		Object.assign(popover.style, { top: 0, left: 0, height: 3 });
 		const view = new ScrollView();
-		Object.assign(view.style, { flexGrow: 1, flexBasis: 0 });
+		// The popover is as wide as the view, which has to count the column of its bar for the items to fit beside it.
+		Object.assign(view.style, { flexGrow: 1, flexBasis: 0, scrollbarGutter: "stable" });
 		view.append(...Array.from({ length: 9 }, (_, index) => new TextBlock(`item${index}`)));
 		popover.append(view);
 		created.document.root.append(popover);
@@ -788,105 +753,6 @@ describe("DocumentPointer", () => {
 
 		pointer.handle(input("press", 5, 0), false);
 		assert.strictEqual(view.scrollTop, 0);
-	});
-
-	it("drags a thin scroll bar's thumb on the border, drawn in the default color while it is dragged", () => {
-		const { document, render, buffer } = createDocument(8, 6);
-		const popover = new Popover();
-		Object.assign(popover.style, { top: 0, left: 0, height: 6 });
-		const view = new ScrollView();
-		Object.assign(view.style, {
-			flexGrow: 1,
-			borderStyle: "rounded",
-			borderColor: indexedColor(4),
-			scrollbarWidth: "thin",
-		});
-		view.append(...Array.from({ length: 9 }, (_, index) => new TextBlock(`item${index}`)));
-		popover.append(view);
-		document.root.append(popover);
-		popover.show();
-		const pointer = new DocumentPointer(document);
-		assert.deepStrictEqual(render(), ["╭─────╮", "│item0┃", "│item1┃", "│item2│", "│item3│", "╰─────╯"]);
-		const thumb = 8 + 6;
-		assert.strictEqual(buffer().fg[thumb], cellColor(indexedColor(4)));
-		pointer.handle(input("press", 6, 1), false);
-		assert.deepStrictEqual([render()[1], buffer().fg[thumb]], ["│item0┃", 0]);
-		pointer.handle(input("drag", 6, 3), false);
-		assert.strictEqual(view.scrollTop, 5);
-		pointer.handle(input("release", 6, 3), false);
-		assert.deepStrictEqual(render().slice(1, 5), ["│item5│", "│item6│", "│item7┃", "│item8┃"]);
-		assert.strictEqual(buffer().fg[4 * 8 + 6], cellColor(indexedColor(4)));
-	});
-
-	it("drags a thin scroll bar's thumb drawn over the content, and leaves the rest of its column to the content", () => {
-		const { document, render } = createDocument(8, 4);
-		const popover = new Popover();
-		Object.assign(popover.style, { top: 0, left: 0, height: 4 });
-		const view = new ScrollView();
-		Object.assign(view.style, { flexGrow: 1, scrollbarWidth: "thin" });
-		const rows = Array.from({ length: 8 }, (_, index) => new TextBlock(`row ${index}abc`));
-		for (const row of rows) row.style.textWrap = "nowrap";
-		view.append(...rows);
-		popover.append(view);
-		document.root.append(popover);
-		popover.show();
-		const pointer = new DocumentPointer(document);
-		const pressed: unknown[] = [];
-		view.addEventListener("pointerdown", (event) => pressed.push(event.target));
-		assert.deepStrictEqual(render(), ["row 0ab┃", "row 1ab┃", "row 2abc", "row 3abc"]);
-		pointer.handle(input("press", 7, 1), false);
-		pointer.handle(input("drag", 7, 3), false);
-		assert.strictEqual(view.scrollTop, 4);
-		pointer.handle(input("release", 7, 3), false);
-		assert.deepStrictEqual(render(), ["row 4abc", "row 5abc", "row 6ab┃", "row 7ab┃"]);
-		assert.deepStrictEqual(pressed, [view]);
-
-		pointer.handle(input("press", 7, 0), false);
-		pointer.handle(input("release", 7, 0), false);
-		assert.strictEqual(view.scrollTop, 4);
-		assert.deepStrictEqual(pressed, [view, rows[4]]);
-
-		view.style.paddingRight = 1;
-		render();
-		pointer.handle(input("press", 7, 0), false);
-		pointer.handle(input("release", 7, 0), false);
-		assert.deepStrictEqual([view.scrollTop, pressed], [4, [view, rows[4], view]]);
-	});
-
-	it("draws and drags a thin bar's thumb over the content, in borderColor, when borderRightStyle is none", () => {
-		const { document, render, buffer } = createDocument(8, 5);
-		const popover = new Popover();
-		Object.assign(popover.style, { top: 0, left: 0, width: 8, height: 5 });
-		const view = new ScrollView();
-		Object.assign(view.style, {
-			flexGrow: 1,
-			borderStyle: "rounded",
-			borderRightStyle: "none",
-			borderColor: indexedColor(4),
-			borderRightColor: indexedColor(2),
-			scrollbarWidth: "thin",
-		});
-		const rows = Array.from({ length: 9 }, (_, index) => new TextBlock(`row ${index}abc`));
-		for (const row of rows) row.style.textWrap = "nowrap";
-		view.append(...rows);
-		popover.append(view);
-		document.root.append(popover);
-		popover.show();
-		const pointer = new DocumentPointer(document);
-		const pressed: unknown[] = [];
-		view.addEventListener("pointerdown", (event) => pressed.push(event.target));
-		assert.deepStrictEqual(render(), ["╭───────", "│row 0a┃", "│row 1a┃", "│row 2ab", "╰───────"]);
-		assert.deepStrictEqual([buffer().fg[8 + 7], buffer().attrs[8 + 7]], [cellColor(indexedColor(4)), CellAttr.Bold]);
-
-		pointer.handle(input("press", 7, 1), false);
-		pointer.handle(input("drag", 7, 3), false);
-		pointer.handle(input("release", 7, 3), false);
-		assert.strictEqual(view.scrollTop, 6);
-		assert.deepStrictEqual(render().slice(1, 4), ["│row 6ab", "│row 7a┃", "│row 8a┃"]);
-
-		pointer.handle(input("press", 7, 1), false);
-		pointer.handle(input("release", 7, 1), false);
-		assert.deepStrictEqual([view.scrollTop, pressed], [6, [view, rows[6]]]);
 	});
 
 	it("scrolls with the wheel while a button is held, as Chrome does, and clicks where the press and release meet", () => {

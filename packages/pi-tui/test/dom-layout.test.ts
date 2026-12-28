@@ -29,6 +29,7 @@ import {
 	stripTerminalSequences,
 	visibleWidth,
 } from "../src/utils.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 
 class ComponentCanvas extends CellCanvas {
 	private readonly component: Component;
@@ -227,7 +228,7 @@ class TreeBuilder {
 		const content = this.node(depth + 1, "scroll", true);
 		const component = new LegacyScrollView(content.component);
 		const element = new ScrollView();
-		element.style.scrollbarWidth = "none";
+		withoutScrollbars(element);
 		element.append(content.element);
 		this.scrolls.push({ component, element, scrollTop: this.random.int(0, 12) });
 		return { component, element };
@@ -374,7 +375,8 @@ describe("TuiDocument layout", () => {
 	it("keeps scrollTop within the content after layout and moves the content with it", () => {
 		const { document, render } = createDocument(4, 3);
 		const view = new ScrollView();
-		Object.assign(view.style, { flexGrow: 1, scrollbarWidth: "none" });
+		Object.assign(view.style, { flexGrow: 1 });
+		withoutScrollbars(view);
 		const content = lines("l0", "l1", "l2", "l3", "l4");
 		view.append(content);
 		document.root.append(view);
@@ -422,7 +424,8 @@ describe("TuiDocument layout", () => {
 		const { document, render } = createDocument(8, 5);
 		Object.assign(document.root.style, { paddingTop: 1, paddingRight: 2, paddingBottom: 1, paddingLeft: 2 });
 		const view = new ScrollView();
-		Object.assign(view.style, { flexGrow: 1, scrollbarWidth: "none" });
+		Object.assign(view.style, { flexGrow: 1 });
+		withoutScrollbars(view);
 		const canvas = new UnclippedCanvas(
 			["0aaaaaaa", "1bbbbbbb", "2ccccccc", "3ddddddd", "4eeeeeee", "5fffffff"],
 			[
@@ -485,5 +488,111 @@ describe("TuiDocument layout", () => {
 				{ x: 17, y: 0, width: 3, height: 2 },
 			],
 		);
+	});
+});
+
+describe("reading where elements are", () => {
+	function page(columns = 10, rows = 6) {
+		let requests = 0;
+		const document = new TuiDocument({ requestRender: () => void requests++ });
+		return { document, layOut: () => layoutDocument(document, columns, rows), requests: () => requests };
+	}
+
+	function sized(height: number): Box {
+		const box = new Box();
+		box.style.height = height;
+		return box;
+	}
+
+	it("lays a document that changed out again, in the size it had last", () => {
+		const { document, layOut } = page();
+		const first = sized(1);
+		const second = sized(1);
+		document.root.append(first, second);
+		assert.deepStrictEqual(second.getBoundingClientRect(), { x: 0, y: 0, width: 0, height: 0 });
+		layOut();
+		assert.deepStrictEqual(second.getBoundingClientRect(), { x: 0, y: 1, width: 10, height: 1 });
+
+		first.style.height = 3;
+		assert.strictEqual(second.getBoundingClientRect().y, 3);
+		first.hidden = true;
+		assert.strictEqual(second.getClientRects()[0]!.y, 0);
+		assert.deepStrictEqual(first.getClientRects(), []);
+		const third = sized(2);
+		second.before(third);
+		assert.strictEqual(second.getBoundingClientRect().y, 2);
+		third.remove();
+		assert.strictEqual(second.getBoundingClientRect().y, 0);
+		assert.deepStrictEqual(third.getBoundingClientRect(), { x: 0, y: 0, width: 0, height: 0 });
+	});
+
+	it("does so for each size and scroll position of a ScrollView", () => {
+		const read = {
+			clientWidth: 9,
+			clientHeight: 2,
+			scrollWidth: 9,
+			scrollHeight: 5,
+			scrollTop: 3,
+			scrollLeft: 0,
+		} as const;
+		for (const [name, expected] of Object.entries(read)) {
+			const { document, layOut } = page();
+			const view = new ScrollView();
+			view.style.height = 4;
+			view.append(sized(1));
+			document.root.append(view);
+			layOut();
+			view.style.height = 2;
+			view.append(sized(4));
+			view.scrollTop = 99;
+			view.scrollLeft = 99;
+			assert.strictEqual(view[name as keyof typeof read], expected, name);
+		}
+	});
+
+	it("reads what the last layout left when nothing changed since", () => {
+		const { document, layOut } = page();
+		let layouts = 0;
+		class Counting extends CellCanvas {
+			protected measureWidth(): number {
+				return 1;
+			}
+			protected measureHeight(): number {
+				return 1;
+			}
+			protected override beforeLayout(): void {
+				layouts++;
+			}
+			protected paint(): void {}
+		}
+		const canvas = new Counting();
+		const box = sized(1);
+		document.root.append(canvas, box);
+		layOut();
+		layouts = 0;
+		box.getBoundingClientRect();
+		box.getClientRects();
+		assert.strictEqual(layouts, 0);
+	});
+
+	it("does not start a layout from what runs during one", () => {
+		const { document, layOut } = page();
+		const seen: number[] = [];
+		const box = sized(1);
+		class Reading extends CellCanvas {
+			protected measureWidth(): number {
+				return 1;
+			}
+			protected measureHeight(): number {
+				seen.push(box.getBoundingClientRect().height);
+				return 1;
+			}
+			protected paint(): void {}
+		}
+		document.root.append(box, new Reading());
+		layOut();
+		box.style.height = 2;
+		assert.strictEqual(box.getBoundingClientRect().height, 2);
+		assert.ok(seen.length > 0);
 	});
 });

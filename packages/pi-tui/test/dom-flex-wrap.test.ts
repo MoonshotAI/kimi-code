@@ -7,6 +7,7 @@ import { Box, type BoxStyle, type Element, ScrollView } from "../src/dom/element
 import { layoutDocument } from "../src/dom/layout.ts";
 import { hitTest } from "../src/dom/pointer.ts";
 import { TextBlock } from "../src/dom/text.ts";
+import { withoutScrollbars } from "./dom-scroll-bars.ts";
 
 // Every expected rect was measured in Chrome 153, with a cell drawn as a 10px square and each element at position: relative
 // and min-width: 0, which the engine's elements start from.
@@ -312,7 +313,8 @@ describe("flexWrap", () => {
 	it("scrolls to lines below a scroll view, and gives the pointer to the child it shows", () => {
 		const { document, render } = createDocument(12, 2);
 		const view = new ScrollView();
-		Object.assign(view.style, { flexDirection: "row", flexWrap: "wrap", rowGap: 1, height: 2, scrollbarWidth: "none" });
+		Object.assign(view.style, { flexDirection: "row", flexWrap: "wrap", rowGap: 1, height: 2 });
+		withoutScrollbars(view);
 		const [first, second, third] = ["first", "second", "third"].map((text) => new TextBlock(text));
 		for (const child of [first!, second!, third!]) Object.assign(child.style, { flexShrink: 0, width: 8 });
 		view.append(first!, second!, third!);
