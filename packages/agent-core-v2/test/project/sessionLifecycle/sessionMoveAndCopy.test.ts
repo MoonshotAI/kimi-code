@@ -17,6 +17,7 @@ import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorSe
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentCronService } from '#/features/cron/cronService';
+import { ISessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -122,6 +123,20 @@ describe('moving and copying a session', () => {
     return session;
   }
 
+  it('moves a session with the caller MCP servers it was last opened with', async () => {
+    const server = (name: string) => ({ [name]: { transport: 'http' as const, url: `http://127.0.0.1:1/${name}` } });
+    const session = await createSession();
+    await sessions().resume(SESSION_ID, { mcpServers: server('first') });
+    await sessions().resume(SESSION_ID, { mcpServers: server('second') });
+    await sessions().resume(SESSION_ID);
+    expect(session.accessor.get(ISessionMcpService).callerServers).toEqual(server('second'));
+
+    const moved = await sessions().move({ sessionId: SESSION_ID, workDir: worktree });
+
+    expect(moved).not.toBe(session);
+    expect(moved.accessor.get(ISessionMcpService).callerServers).toEqual(server('second'));
+  });
+
   it.each(['still open', 'closed'])('returns a session that was %s to its checkout when the new one has a broken local config, and moves it once that is fixed', async (state) => {
     const session = await createSession();
     model.lane('subagent').script(say('Seen.'), bash('pwd'), say('Seen again.'), bash('pwd'), say('Seen from the worktree.'));
@@ -201,6 +216,35 @@ describe('moving and copying a session', () => {
     await ask(await expectAt(main), 'And back home?', say('Ici.'));
     const userTexts = model.requests('main').at(-1)!.texts('user');
     expect(userTexts.some((text) => text.includes(join(main, 'AGENTS.md')) && text.includes('Answer in French'))).toBe(true);
+  });
+
+  it('tells the model which AGENTS.md to read and which to disregard on returning to the main checkout', async () => {
+    const mainFile = join(main, 'AGENTS.md');
+    const worktreeFile = join(worktree, 'AGENTS.md');
+    await writeFile(mainFile, 'Answer in French.\n');
+    await writeFile(worktreeFile, 'Answer in French.\n');
+    await ask(await createSession(), 'Hello.', say('Bonjour.'));
+    const moved = await sessions().move({ sessionId: SESSION_ID, workDir: worktree });
+    await ask(moved, 'Continue here.', say('Bien.'));
+
+    await sessions().close(SESSION_ID);
+    await writeFile(worktreeFile, 'Answer in German.\n');
+    await ask((await sessions().resume(SESSION_ID))!, 'Continue after the edit.', say('Gut.'));
+    const instructionUpdates = () => model.requests('main').at(-1)!.remindersSinceReply
+      .flatMap((text) => text.split('\n\n'))
+      .map((section) => section.split('\n'))
+      .filter(([heading]) => heading?.includes('AGENTS.md'));
+    expect(instructionUpdates()).toEqual([[expect.stringMatching(/changed.*Read/), `- ${worktreeFile}`]]);
+
+    const back = await sessions().move({ sessionId: SESSION_ID, workDir: main });
+    await ask(back, 'Back home?', say('Oui.'));
+    const returned = instructionUpdates();
+    expect(returned).toHaveLength(2);
+    expect(returned).toContainEqual([expect.stringMatching(/now apply.*Read/), `- ${mainFile}`]);
+    expect(returned).toContainEqual([expect.stringContaining('no longer applicable'), `- ${worktreeFile}`]);
+
+    await ask(back, 'Anything else?', say('Non.'));
+    expect(instructionUpdates()).toEqual([]);
   });
 
   it('keeps the session where it is while a scheduled task or a compaction still belongs to the old checkout', async () => {

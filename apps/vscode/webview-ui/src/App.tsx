@@ -13,29 +13,34 @@ import { useChatStore, useSettingsStore } from "./stores";
 import { bridge, Events } from "./services";
 import { useAppInit, resolveAppView } from "./hooks/useAppInit";
 import { isPreflightError } from "shared/errors";
-import type { UIStreamEvent, StreamError, ExtensionConfig } from "shared/types";
+import type { StreamError, ExtensionConfig } from "shared/types";
 import "./styles/index.css";
 
 function MainContent({ onAuthAction }: { onAuthAction: () => void }) {
-  const { processEvent, startNewConversation, sessionId } = useChatStore();
+  const { processEvents, startNewConversation, sessionId } = useChatStore();
   const { setExtensionConfig, extensionConfig } = useSettingsStore();
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    return bridge.on(Events.StreamEvent, (event: UIStreamEvent) => {
-      if (sessionId && "_sessionId" in event && event._sessionId && event._sessionId !== sessionId) {
-        console.log("Ignored stream event from another session:", event._sessionId);
-        return;
-      }
-      processEvent(event);
-      if (event.type === "error") {
-        const streamError = event as StreamError;
-        if (isPreflightError(streamError.code || "UNKNOWN")) {
-          toast.error(streamError.message);
+    return bridge.onStreamEvents((received) => {
+      const events = received.filter((event) => {
+        if (sessionId && "_sessionId" in event && event._sessionId && event._sessionId !== sessionId) {
+          console.log("Ignored stream event from another session:", event._sessionId);
+          return false;
+        }
+        return true;
+      });
+      processEvents(events);
+      for (const event of events) {
+        if (event.type === "error") {
+          const streamError = event as StreamError;
+          if (isPreflightError(streamError.code || "UNKNOWN")) {
+            toast.error(streamError.message);
+          }
         }
       }
     });
-  }, [processEvent, sessionId]);
+  }, [processEvents, sessionId]);
 
   useEffect(() => {
     const unsubs = [

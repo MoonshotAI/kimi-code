@@ -126,16 +126,28 @@ describe('StagingLeaseTracker', () => {
       expect(warn).not.toHaveBeenCalled();
     });
 
-    it('falls back to the origin heuristic when the promptId is unknown', () => {
+    it('leaves a lease that waits for its own prompt when another prompt starts a turn', () => {
       const { tracker, warn } = makeTracker();
-      const first = tracker.create([], ['/cache/a'], 'user', 'sub-1');
-      const second = tracker.create([], ['/cache/b'], 'user');
+      const waiting = tracker.create([], ['/cache/a'], 'user', 'sub-1');
+
+      tracker.handleTurnStarted(turnStarted(1, 'user', 'sub-unknown'));
+      expect(waiting?.turnId).toBeUndefined();
+
+      tracker.handleTurnStarted(turnStarted(2, 'user', 'sub-1'));
+      expect(waiting?.turnId).toBe('2');
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the origin heuristic among leases without a submission id when the promptId is unknown', () => {
+      const { tracker, warn } = makeTracker();
+      const waiting = tracker.create([], ['/cache/a'], 'user', 'sub-1');
+      const unnamed = tracker.create([], ['/cache/b'], 'user');
 
       tracker.handleTurnStarted(turnStarted(1, 'user', 'sub-unknown'));
 
-      expect(first?.turnId).toBe('1');
-      expect(second?.turnId).toBeUndefined();
-      expect(warn).toHaveBeenCalledOnce();
+      expect(waiting?.turnId).toBeUndefined();
+      expect(unnamed?.turnId).toBe('1');
+      expect(warn).not.toHaveBeenCalled();
     });
 
     it('does not exact-bind a released lease whose submission id is echoed again', () => {

@@ -18,6 +18,7 @@ import { IConfigService, IOAuthService, hostIdSchema, hostsSectionSchema } from 
 import { describe, expect, it, vi } from 'vitest';
 import WebSocketClient, { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
 
+import { ErrorCode } from '../src/protocol/error-codes';
 import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '../src/services/hosts/hostProtocol';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes, upstreamHeaders } from '../src/services/hosts/hostProxy';
 import { sshMultiplexArgs } from '../src/services/hosts/sshOptions';
@@ -1248,6 +1249,11 @@ describe('host management routes', () => {
       await request('PUT', '/api/v1/hosts/other', { host: 'other.example.test' });
       const updated = await request('PUT', '/api/v1/hosts/dev', { host: 'new.example.test', enabled: false });
       expect(updated.status).toBe(200);
+      const overlong = await request('PUT', '/api/v1/hosts/long', { host: 'long.example.test', name: '😀'.repeat(33) });
+      expect(await overlong.json()).toMatchObject({
+        code: ErrorCode.VALIDATION_FAILED,
+        msg: 'name: Too big: expected string to have <=64 characters',
+      });
       const connected = await request('POST', '/api/v1/hosts:connect', { id: 'dev' });
       expect(await connected.json()).toMatchObject({ data: { id: 'dev', enabled: false, status: 'disconnected' } });
       const listed = await request('GET', '/api/v1/hosts');

@@ -1,6 +1,7 @@
 import type { KimiConfig } from '@moonshot-ai/kimi-code-sdk';
 import { isViewportTUI } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
 import { currentTheme, lightColors } from '#/tui/theme';
 import {
   DEFAULT_MARKDOWN_CONFIG,
@@ -20,7 +21,7 @@ export async function handleReloadTuiCommand(host: SlashCommandHost): Promise<vo
     host.showStatus(message, 'warning'),
   );
   await applyReloadedTuiConfig(host, tuiConfig);
-  host.showStatus('TUI config reloaded.', 'success');
+  host.showStatus(t({ en: 'TUI config reloaded.', zh: 'TUI 配置已重新加载。' }), 'success');
 }
 
 export async function handleReloadCommand(host: SlashCommandHost): Promise<void> {
@@ -34,7 +35,10 @@ export async function handleReloadCommand(host: SlashCommandHost): Promise<void>
       id: session.id,
       forcePluginSessionStartReminder: true,
     });
-    await host.reloadCurrentSessionView(reloadedSession, 'Session reloaded.');
+    await host.reloadCurrentSessionView(
+      reloadedSession,
+      t({ en: 'Session reloaded.', zh: '会话已重新加载。' }),
+    );
   }
 
   const config = await host.harness.getConfig({ reload: true });
@@ -53,7 +57,10 @@ export async function handleReloadCommand(host: SlashCommandHost): Promise<void>
   if (session === undefined) {
     await host.hydrateLazyConfigDefaults();
     host.showStatus(
-      'Environment and TUI config reloaded; no active session.',
+      t({
+        en: 'Environment and TUI config reloaded; no active session.',
+        zh: 'config.toml 和 tui.toml 已重新加载，当前没有会话。',
+      }),
       'success',
     );
   }
@@ -70,6 +77,7 @@ export async function applyReloadedTuiConfig(
     : undefined;
   await host.applyTheme(config.theme, resolved);
   host.refreshTerminalThemeTracking();
+  host.applyLanguage(config.language);
   host.setAppState({
     editorCommand: config.editorCommand,
     tuiMode: config.tuiMode,
@@ -106,7 +114,7 @@ export async function applyReloadedTuiConfig(
     applyNonSwitchedUpdates();
   }
   if (switchResult.status === 'blocked') {
-    host.showNotice(TUI_MODE_SWITCH_BLOCKED_NOTICE);
+    host.showNotice(t(TUI_MODE_SWITCH_BLOCKED_NOTICE));
   }
 }
 

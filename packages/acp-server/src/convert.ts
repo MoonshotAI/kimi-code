@@ -17,6 +17,11 @@ import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInput
 import { log } from './log';
 import { isHideOutputMarker } from './marker';
 
+export interface AcpImage {
+  readonly mimeType: string;
+  readonly data: string;
+}
+
 export function acpBlocksToContentParts(blocks: readonly ContentBlock[]): readonly ContentPart[] {
   const out: ContentPart[] = [];
   for (const block of blocks) {
@@ -224,7 +229,47 @@ function composePlanContent(
   return block.plan;
 }
 
-export function toolResultToAcpContent(event: ToolResultEvent): ToolCallContent[] {
+const MEDIA_OPEN_TAG = /^<(?:image|video|audio|mcp_tool_result)\b[^>]*>$/;
+const MEDIA_CLOSE_TAG = /^<\/(?:image|video|audio|mcp_tool_result)>$/;
+
+function mediaUrl(part: ContentPart | undefined): string | undefined {
+  if (part?.type === 'image_url') return part.imageUrl.url;
+  if (part?.type === 'video_url') return part.videoUrl.url;
+  return part?.type === 'audio_url' ? part.audioUrl.url : undefined;
+}
+
+export function toolPartsToAcpContent(
+  parts: readonly ContentPart[],
+  images?: ReadonlyMap<string, AcpImage>,
+): ToolCallContent[] {
+  return parts.flatMap((part, i): ToolCallContent[] => {
+    if (part.type === 'text') {
+      const wrapsMedia =
+        (mediaUrl(parts[i + 1]) !== undefined && MEDIA_OPEN_TAG.test(part.text)) || (mediaUrl(parts[i - 1]) !== undefined && MEDIA_CLOSE_TAG.test(part.text));
+      return part.text.length === 0 || wrapsMedia ? [] : [{ type: 'content', content: { type: 'text', text: part.text } }];
+    }
+    const url = mediaUrl(part) ?? '';
+    const image = images?.get(url);
+    if (image !== undefined) return [{ type: 'content', content: { type: 'image', ...image } }];
+    if (/^https?:/i.test(url)) return [{ type: 'content', content: { type: 'resource_link', uri: url, name: url } }];
+    return [{ type: 'content', content: { type: 'text', text: `[${part.type}]` } }];
+  });
+}
+
+export function imageUrls(output: unknown): string[] {
+  return isContentParts(output) ? output.flatMap((part) => (part.type === 'image_url' ? [part.imageUrl.url] : [])) : [];
+}
+
+function isContentParts(output: unknown): output is readonly ContentPart[] {
+  return Array.isArray(output) && output.every((part: unknown) => {
+    const { type, text, imageUrl, videoUrl, audioUrl } = (part ?? {}) as Record<string, unknown>;
+    if (type === 'text') return typeof text === 'string';
+    const media = type === 'image_url' ? imageUrl : type === 'video_url' ? videoUrl : type === 'audio_url' ? audioUrl : undefined;
+    return typeof (media as { readonly url?: unknown } | undefined)?.url === 'string';
+  });
+}
+
+export function toolResultToAcpContent(event: ToolResultEvent, images?: ReadonlyMap<string, AcpImage>): ToolCallContent[] {
   const out = event.output;
   if (Array.isArray(out) && out.some(isHideOutputMarker)) {
     return [];
@@ -234,6 +279,7 @@ export function toolResultToAcpContent(event: ToolResultEvent): ToolCallContent[
     if (out.length === 0) return [];
     return [{ type: 'content', content: { type: 'text', text: out } }];
   }
+  if (isContentParts(out)) return toolPartsToAcpContent(out, images);
   let text: string;
   try {
     text = JSON.stringify(out);

@@ -43,7 +43,7 @@ const PRODUCT_EXAMPLES = new Set([
   'examples/managed-policy/scripts/time-mcp-server.mjs',
 ]);
 const KIMI_SERVICE_PROTOCOL = /chat_title|\/coding\/v1\/(?:tools|feedback)\b|upload_url|upload_complete|(?<!\/api\/v1)\/(?:client|resource)_configs\b|KIMI_CODE_BASE_URL['"]?\s*[:,=]\s*`https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\$\{/g;
-const REMOTE_CONTROL_RELAY_PROTOCOL = /register_(?:ack|nak)|\/v1\/remote\/(?:create|http)\b|\bbody_base64\b|set-cookie['"]?\s*:\s*['"`]rc_session=/gi;
+const REMOTE_CONTROL_RELAY_PROTOCOL = /register_(?:ack|nak)|\/v1\/remote\/(?:create|http)\b|\bis_last\b[\s\S]{0,160}?\bbody_base64\b|\bbody_base64\b[\s\S]{0,160}?\bis_last\b|set-cookie['"]?\s*:\s*['"`]rc_session=/gi;
 const MCP_SERVER_CONSTRUCTION = /\bnew\s+(?:\w+\.)?(?:McpServer|StdioServerTransport|StreamableHTTPServerTransport|SSEServerTransport)\s*\(/g;
 const MCP_SERVER_ALIAS = /\b(?:McpServer|StdioServerTransport|StreamableHTTPServerTransport|SSEServerTransport)\s+as\s+(\w+)/g;
 const SERVES_HTTP = /\b(?:create(?:Http|HTTP|Https)?Server|serveHttp|HTTPServer|setupServer)\s*\(|\.listen\(\s*0\b/;

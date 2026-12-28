@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import type { RcDevice } from '../../core/lib';
 import { useAnchoredMenu } from '../../features';
 import { BlockState, InlineNotice, SettingsRow, SettingsSection, StatusLabel } from '../../features/settings/ui';
-import { Badge, Icon, IconButton, Input, Link, Menu, MenuItem, Spinner } from '../../ui';
+import { Badge, Icon, IconButton, Input, Link, Menu, MenuItem, RefreshIconButton } from '../../ui';
 
 import { track } from '../../lib/track';
 
@@ -118,16 +118,13 @@ function deviceMeta(device: RcDevice): string {
 <template>
   <SettingsSection :title="t('remoteControl.devicesTitle')">
     <template #action>
-      <IconButton
+      <RefreshIconButton
         size="sm"
         :label="t('remoteControl.refreshDevices')"
         :tooltip="t('remoteControl.refresh')"
-        :disabled="refreshing"
+        :loading="refreshing"
         @click="onRefresh"
-      >
-        <Spinner v-if="refreshing" size="xs" />
-        <Icon v-else name="refresh" />
-      </IconButton>
+      />
     </template>
 
     <BlockState v-if="devices === null && loading" status="loading" />

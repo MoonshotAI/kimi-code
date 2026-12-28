@@ -78,11 +78,10 @@ function signatureProblems(input: AcceptanceInput): Rejection[] {
     const part = parts[partIndex];
     if (part === undefined) return [];
     const { id, name } = asRecord(part['functionCall']);
-    const returned = input.sent.call(id, input.model);
-    const signature = returned?.extras?.['thought_signature_b64'];
+    const signature = input.sent.signatureForCall(id, input.model);
     const replayed = part['thoughtSignature'];
-    if ((returned !== undefined && signature === undefined) || PLACEHOLDER_SIGNATURES.has(replayed)) return [];
-    if (typeof replayed === 'string' && replayed !== '' && (returned === undefined || replayed === signature)) return [];
+    if (!signature.required || PLACEHOLDER_SIGNATURES.has(replayed)) return [];
+    if (typeof replayed === 'string' && replayed !== '' && (signature.value === undefined || replayed === signature.value)) return [];
     const missing = replayed === undefined || replayed === '';
     return [
       rejection(

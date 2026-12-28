@@ -233,7 +233,7 @@ describe('LLM run boundaries', () => {
       systemPromptHash: expect.any(String),
       toolsHash: expect.any(String),
       messageCount: 1,
-      attempt: '1',
+      attempt: 1,
     });
     expect(streamed.events[1]).not.toHaveProperty('messages');
     expect(streamed.events[1]).not.toHaveProperty('tools');

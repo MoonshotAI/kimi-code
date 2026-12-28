@@ -15,6 +15,7 @@ const fakes = vi.hoisted(() => ({
     pinnedEntries?: unknown[];
   },
   sessions: null as unknown as { activeSessionId: string | null },
+  shell: null as unknown as { mainView: string },
   workspaceViews: null as unknown as {
     activeWorkspaceId: string | null;
   },
@@ -28,6 +29,8 @@ const fakes = vi.hoisted(() => ({
   listStore: null as unknown as Record<string, unknown>,
   actions: null as unknown as Record<string, ReturnType<typeof vi.fn>>,
   pinned: null as unknown as Record<string, ReturnType<typeof vi.fn>>,
+  ensureFlatSessions: vi.fn(),
+  sessionShown: Promise.resolve(),
   cliImport: {
     desktopApp: false,
     candidateCount: 0,
@@ -40,6 +43,7 @@ vi.mock('../../../src/renderer/client/stores', () => ({
   sessionViewsStore: () => fakes.views,
   configStore: () => ({ config: null }),
   sessionsStore: () => fakes.sessions,
+  sessionShellStore: () => fakes.shell,
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
   cliSessionImportStore: () => fakes.cliImport,
@@ -59,7 +63,8 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
     }),
     usePinnedOrdering: () => fakes.pinned,
     useSidebarSessionLists: () => fakes.lists,
-    useFlatSessions: () => ({ ensureFlatSessions: vi.fn() }),
+    useFlatSessions: () => ({ ensureFlatSessions: fakes.ensureFlatSessions }),
+    whenActiveSessionShown: () => fakes.sessionShown,
     useSessionActions: () => ({ forkSession: fakes.actions.forkSession, reloadSession: vi.fn() }),
     useSessionToasts: () => ({
       archiveSessionWithToast: vi.fn(),
@@ -180,6 +185,7 @@ beforeEach(() => {
     pinnedSessions: [],
   });
   fakes.sessions = reactive({ activeSessionId: 's-0-0' });
+  fakes.shell = reactive({ mainView: 'chat' });
   fakes.workspaceViews = reactive({ activeWorkspaceId: 'ws-0' });
   fakes.workspaces = reactive({
     workspaceSortMode: 'recent',
@@ -862,6 +868,48 @@ describe('SessionListPanel re-render scope', () => {
     await nextTick();
     expect(sessionsEl.classList.contains('sessions--collapsed')).toBe(false);
     expect(emittedStatusTabs).toEqual([]);
+  });
+});
+
+describe('SessionListPanel first load', () => {
+  function openPanel(statusTab: 'open' | 'done'): () => Promise<void> {
+    app?.unmount();
+    fakes.ensureFlatSessions.mockClear();
+    let show = (): void => {};
+    fakes.sessionShown = new Promise<void>((resolve) => {
+      show = resolve;
+    });
+    fakes.client = { initialized: ref(true) };
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab }));
+    app.mount(host);
+    return async () => {
+      show();
+      await fakes.sessionShown;
+      await nextTick();
+    };
+  }
+
+  it('fetches the lists that are not on screen after the active session is shown', async () => {
+    const showSession = openPanel('open');
+
+    expect(fakes.ensureFlatSessions).not.toHaveBeenCalled();
+    expect(fakes.listStore['ensureDoneSessions']).not.toHaveBeenCalled();
+
+    await showSession();
+
+    expect(fakes.ensureFlatSessions).toHaveBeenCalledTimes(1);
+    expect(fakes.listStore['ensureDoneSessions']).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches the list on screen right away', async () => {
+    const showSession = openPanel('done');
+
+    expect(fakes.listStore['ensureDoneSessions']).toHaveBeenCalledTimes(1);
+
+    await showSession();
+
+    expect(fakes.listStore['ensureDoneSessions']).toHaveBeenCalledTimes(1);
+    expect(fakes.ensureFlatSessions).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -13,6 +13,7 @@ import {
   requestMarketplaceFocus,
   requestPluginDetailsFocus,
   requestPluginsInstalledListFocus,
+  useExtensionsNavigation,
   usePlugins,
   useSkills,
   useMcpAuthorization,
@@ -435,6 +436,28 @@ describe('ExtensionsView', () => {
 
     requestMarketplaceFocus();
     await settle();
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Marketplace');
+  });
+
+  it('returns to the marketplace home with details closed when extensions is opened from the entry', async () => {
+    rowData.push(row('cloudbase', { catalogEntry: entry('cloudbase', 'CloudBase'), displayName: 'CloudBase' }));
+    await mountPanel('en');
+
+    clickButton('Installed');
+    await settle();
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Installed');
+
+    useExtensionsNavigation().openExtensions();
+    await settle();
+    expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Marketplace');
+
+    host.querySelector<HTMLButtonElement>('[data-plugin-row="cloudbase"]')!.click();
+    await settle();
+    expect(host.querySelector('.plugin-details__name')?.textContent).toBe('CloudBase');
+
+    useExtensionsNavigation().openExtensions();
+    await settle();
+    expect(host.querySelector('.plugin-details')).toBeNull();
     expect(host.querySelector('.ui-page-tabs__tab.is-on')?.textContent?.trim()).toBe('Marketplace');
   });
 
@@ -1342,6 +1365,32 @@ describe('ExtensionsView', () => {
     await settle();
     expect(fakes.copyText).toHaveBeenCalledWith(rejected);
     expect(lastToast()).toMatchObject({ tone: 'success', title: '已复制错误信息' });
+  });
+
+  it('keeps focus on the header refresh button with busy semantics while a refresh is in flight', async () => {
+    await mountPanel('zh');
+    vi.mocked(plugins.refresh).mockClear();
+    const pending = Promise.withResolvers<void>();
+    vi.mocked(plugins.refresh).mockImplementationOnce(() => pending.promise);
+
+    const refreshBtn = host.querySelector<HTMLButtonElement>('[aria-label="刷新"]')!;
+    refreshBtn.focus();
+    refreshBtn.click();
+    await nextTick();
+
+    expect(plugins.refresh).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(refreshBtn);
+    expect(refreshBtn.getAttribute('aria-busy')).toBe('true');
+    expect(refreshBtn.getAttribute('aria-disabled')).toBe('true');
+
+    refreshBtn.click();
+    expect(plugins.refresh).toHaveBeenCalledTimes(1);
+
+    pending.resolve();
+    await settle();
+    refreshBtn.click();
+    await settle();
+    expect(plugins.refresh).toHaveBeenCalledTimes(2);
   });
 
   it('shows a centered empty hint in the custom group when only marketplace plugins are installed', async () => {

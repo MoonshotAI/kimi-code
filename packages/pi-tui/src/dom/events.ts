@@ -209,6 +209,12 @@ export interface ElementEventMap<TSelf = Element> {
 	blur: TuiFocusEvent<TSelf>;
 	focusin: TuiFocusEvent<TSelf>;
 	focusout: TuiFocusEvent<TSelf>;
+	/**
+	 * Sent to a ScrollView before a frame that shows it scrolled is painted, and to a TextArea after a frame in which it
+	 * scrolled; see there. It does not bubble, so a listener here gets the ones of the elements inside only with
+	 * capture: true.
+	 */
+	scroll: TuiEvent<TSelf>;
 }
 
 interface Listener {

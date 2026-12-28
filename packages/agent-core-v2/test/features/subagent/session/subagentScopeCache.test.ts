@@ -396,7 +396,6 @@ describe('SessionSubagentScopeCacheService', () => {
       _serviceBrand: undefined,
       addLoopHook: () => ({ dispose: () => {} }),
       addLoopImplementer: () => ({ dispose: () => {} }),
-      stepTools: () => [],
       ready: async () => {},
       snapshot: () => ({
         state: 'idle',

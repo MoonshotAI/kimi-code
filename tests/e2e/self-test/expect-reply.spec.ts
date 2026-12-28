@@ -1,4 +1,4 @@
-import { agent, askUserQuestion, held, httpError, read, say } from '@moonshot-ai/testkit/model';
+import { agent, askUserQuestion, bash, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest, selfTestCase } from '../support/scenario';
 
@@ -30,6 +30,25 @@ selfTest('expectReply', {
       await product.expectReply('Started the count.');
       model.hold('counting').release();
       await product.expectReply('The count is done: 42 files.');
+    }),
+    'finds a reply while a background agent opens an approval, and leaves nothing in the message input': selfTestCase({ except: { acp: NO_AGENT_OPENED_TURN_ON_ACP } }, async ({ product, model, workspace }) => {
+      const command = 'echo counted > count.txt';
+      model.script(agent({ ...COUNT, run_in_background: true }), say('Started the count.'), say('The count is done.'), say('Nothing else to do.'));
+      model.scriptFor(COUNT.prompt, held('counting', bash({ command, description: 'Write the count' })), say('Counted 42 files.'));
+      await product.send('Count the workspace files with a helper.');
+      await product.waitIdle();
+      await model.hold('counting').reached();
+      const found = product.expectReply('Started the count.');
+      model.hold('counting').release();
+      await found;
+      await product.expectApproval({ name: 'Bash', target: command, from: COUNT.description });
+      await product.approve();
+      await product.expectReply('The count is done.');
+      await product.waitIdle();
+      await workspace.expectFile('count.txt', 'counted\n');
+      await product.send('Anything else?');
+      await product.expectReply('Nothing else to do.');
+      expect(model.requests('main').at(-1)?.userTextsSinceReply.join('\n'), '检查时打的字没有混进下一条消息').toMatch(/^Anything else\?$/m);
     }),
     'finds text once in this turn even though an earlier turn said it too': {
       run: async ({ product, model }) => {

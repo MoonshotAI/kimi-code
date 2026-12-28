@@ -419,7 +419,7 @@ describe('NotifyController', () => {
         isError: true,
         reason: 'failed',
         step: 2,
-        finishReason: 'max_tokens',
+        providerFinishReason: 'truncated',
         subagentId: 'agent-1',
       },
       'agent-1',
@@ -442,7 +442,7 @@ describe('NotifyController', () => {
       name: 'NotifyUser',
       argumentsPart: '{"message":"unfinished',
     });
-    h.emit('turn.step.completed', { step: 0, finishReason: 'max_tokens' });
+    h.emit('turn.step.completed', { step: 0, providerFinishReason: 'truncated' });
     h.emit('tool.call.started', {
       toolCallId: 'cut',
       name: 'NotifyUser',

@@ -9,7 +9,7 @@ import { serverTokenPath } from '@moonshot-ai/kap-server/server-token';
 
 import { startDesktopServer, type DesktopServerHandle } from './embedded-server';
 import { reserveLoopbackPort } from './loopback-port';
-import { desktopServerSecret, setEmbeddedServerOrigin } from './server-auth';
+import { desktopServerSecret, setEmbeddedServerOrigin, setEmbeddedServerStarting } from './server-auth';
 import { startShellEnvProbe } from '../system/shell-env';
 import { setServerRegionSource } from './region';
 import { rendererUrl, rendererDevBase } from '../app/protocol';
@@ -305,6 +305,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
         early.markReachable = resolve;
       });
       const reservedOrigin = `http://127.0.0.1:${port}`;
+      setEmbeddedServerStarting(true);
       setEmbeddedServerOrigin(reservedOrigin);
       early.port = port;
       early.load = startRendererLoad(
@@ -333,6 +334,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
       if (early.load !== null) {
         clearTimeout(stallTimer);
         setEmbeddedServerOrigin(undefined);
+        setEmbeddedServerStarting(false);
         serverReachable = Promise.resolve();
       }
       log.info(`[kimi-desktop] connected to external server ${redactUrlForLog(origin)}`);
@@ -407,6 +409,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
         failureStage = 'load_url';
         log.info(`[kimi-desktop] connected to ${activeHandle.origin}`);
         setEmbeddedServerOrigin(activeHandle.origin);
+        setEmbeddedServerStarting(false);
         early.markReachable();
         void continueSessionsAfterRestart(activeHandle.origin, desktopServerSecret());
       } else {

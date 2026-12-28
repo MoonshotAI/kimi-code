@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, PageTabs, Spinner, Tooltip } from '../../ui';
+import { Button, Icon, PageTabs, RefreshIconButton } from '../../ui';
 import type { AppSkillEntry } from '../../core/api';
 import { doesPluginHavePendingApproval, isMacosDesktop } from '../../core/lib';
 import {
@@ -680,18 +680,14 @@ function onPluginInstalledInView(row: PluginViewModel): void {
               :aria-label="t('plugins.title')"
               @update:model-value="onSelectTopTab"
             />
-            <Tooltip :text="t('plugins.refresh')">
-              <IconButton
-                class="ext-header__refresh"
-                size="sm"
-                :label="t('plugins.refresh')"
-                :disabled="headerRefreshing"
-                @click="onHeaderRefresh"
-              >
-                <Spinner v-if="headerRefreshing" size="sm" />
-                <Icon v-else name="refresh" />
-              </IconButton>
-            </Tooltip>
+            <RefreshIconButton
+              class="ext-header__refresh"
+              size="sm"
+              :label="t('plugins.refresh')"
+              :tooltip="t('plugins.refresh')"
+              :loading="headerRefreshing"
+              @click="onHeaderRefresh"
+            />
           </div>
 
           <div

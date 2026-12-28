@@ -1049,6 +1049,8 @@ const { submitComposer, sendWhileRunning, clearAfterDispatch } = useComposerSubm
   runPluginSlashCommand,
   pushWarning,
   invalidCommandMessage: (cmd) => t('composer.noArgCommand', { cmd }),
+  unknownSkillMessage: (cmd) => t('composer.unknownSkillCommand', { cmd }),
+  needsIdleMessage: (cmd) => t('composer.commandNeedsIdle', { cmd }),
   dispatch: {
     submit: (payload) => emit('submit', payload),
     steer: (payload) => emit('steer', payload),
@@ -1977,6 +1979,11 @@ function openHostSetup(): void {
 .ph :deep(.attachment-pill),
 .ph :deep(.quote-pill) {
   text-indent: 0;
+}
+
+.ph :deep(.quote-pill) {
+  box-sizing: border-box;
+  max-width: 100%;
 }
 
 .ph :deep(img.ProseMirror-separator) {

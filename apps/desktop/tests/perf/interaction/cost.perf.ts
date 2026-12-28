@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { agent, read, requestCost, say, type FakeProviderType, type RequestCost } from '@moonshot-ai/testkit/model';
 import { expect, it } from 'vitest';
@@ -39,29 +40,36 @@ async function costs(entry: string, type: FakeProviderType) {
   }, { type });
 }
 
-function verify(before: RequestCost[], after: RequestCost[]) {
+function verify(provider: FakeProviderType, before: RequestCost[], after: RequestCost[]) {
   expect(after.length).toBeGreaterThan(0);
-  expect(after.map(row => row.lane)).toEqual(before.map(row => row.lane));
+  expect(after.map(row => row.lane), provider).toEqual(before.map(row => row.lane));
   for (const [i, actual] of after.entries()) {
     const expected = before[i]!;
-    expect(actual.messageCount).toBe(expected.messageCount);
-    expect(actual.toolCount).toBe(expected.toolCount);
+    const label = `${provider} request ${i + 1} (${actual.lane})`;
+    expect(actual.messageCount, `${label} messageCount`).toBe(expected.messageCount);
+    expect(actual.toolCount, `${label} toolCount`).toBe(expected.toolCount);
     for (const field of ['bytes', 'systemBytes', 'messageBytes', 'toolBytes'] as const) {
-      expect(actual[field] - expected[field], `request ${i + 1} (${actual.lane}) ${field}`).toBeLessThanOrEqual(512);
+      expect(actual[field] - expected[field], `${label} ${field}`).toBeLessThanOrEqual(512);
     }
   }
 }
 
 it('compares requests on the same OS including platform-specific tool descriptions and paths', async () => {
-  const reference = process.env['PERF_MODE'] === 'self' ? current : process.env['PERF_REFERENCE_ENTRY'];
+  const checkout = process.env['PERF_COST_REFERENCE_ENTRY'];
+  const self = process.env['PERF_MODE'] === 'self';
+  const reference = self ? current : checkout || process.env['PERF_REFERENCE_ENTRY'];
   if (!reference) throw new Error('Missing reference for the platform cost comparison');
+  const costReference = checkout && !self
+    ? execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dirname(checkout), encoding: 'utf8' }).trim()
+    : undefined;
   const report = new PerfReport('interaction-cost');
   for (const type of providers) {
     const before = await costs(reference, type);
     const after = await costs(current, type);
     const total = (rows: RequestCost[]) => rows.reduce((n, row) => n + row.bytes, 0);
-    report.add({ name: 'interaction.cost.bytes', kind: 'count', unit: 'bytes', value: total(after), baseline: total(before), labels: { type, profile: process.env['PERF_PROFILE'] ?? 'local' } });
-    verify(before, after);
+    const labels = { type, profile: process.env['PERF_PROFILE'] ?? 'local', ...(costReference && { costReference }) };
+    report.add({ name: 'interaction.cost.bytes', kind: 'count', unit: 'bytes', value: total(after), baseline: total(before), labels });
+    verify(type, before, after);
   }
   await report.write();
 });

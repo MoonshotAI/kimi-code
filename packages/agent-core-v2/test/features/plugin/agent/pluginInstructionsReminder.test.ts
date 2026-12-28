@@ -4,12 +4,12 @@ import { join } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { Emitter, Event } from '#/_base/event';
+import { AsyncEmitter, Event } from '#/_base/event';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { PLUGIN_SECTIONS_MAX_BYTES } from '#/features/plugin/agent/pluginInstructionsReminder';
-import type { EnabledPluginSystemPrompt } from '#/features/plugin/app/types';
+import type { EnabledPluginSystemPrompt, PluginReloadEvent, ReloadSummary } from '#/features/plugin/app/types';
 import {
   appService,
   createTestAgent,
@@ -29,10 +29,10 @@ import {
 
 function pluginOverride(
   sections: { value: readonly EnabledPluginSystemPrompt[] },
-  emitter: Emitter<unknown>,
+  emitter: AsyncEmitter<PluginReloadEvent>,
 ): TestAgentServiceOverride {
   return appService(IPluginService, {
-    onDidReload: emitter.event as unknown as IPluginService['onDidReload'],
+    onDidReload: emitter.event,
     onDidMutate: Event.None,
     hasLoadedSnapshot: () => true,
     enabledPluginIds: () => sections.value.map((s) => s.pluginId),
@@ -52,14 +52,18 @@ describe('plugin_instructions reminder', () => {
   let homeDir: string;
   let workDir: string;
   let sections: { value: readonly EnabledPluginSystemPrompt[] };
-  let pluginEmitter: Emitter<unknown>;
+  let pluginEmitter: AsyncEmitter<PluginReloadEvent>;
 
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'kimi-plugin-rem-home-'));
     workDir = await mkdtemp(join(tmpdir(), 'kimi-plugin-rem-work-'));
     sections = { value: [{ pluginId: 'demo', content: 'Always cite sources.' }] };
-    pluginEmitter = new Emitter();
+    pluginEmitter = new AsyncEmitter<PluginReloadEvent>();
   });
+
+  function reload(changes: Partial<ReloadSummary> = {}): Promise<void> {
+    return pluginEmitter.fireAsyncConcurrent({ added: [], removed: [], errors: [], ...changes }, new AbortController().signal);
+  }
 
   afterEach(async () => {
     await ctx?.dispose();
@@ -108,13 +112,13 @@ describe('plugin_instructions reminder', () => {
     expect(reminderTexts(ctx!, 'plugin_instructions')).toHaveLength(0);
 
     sections.value = [{ pluginId: 'p1', content: 'P1 v1' }];
-    pluginEmitter.fire({});
+    await reload({ added: ['p1'] });
     await runReminderTurn(ctx!, model());
     expect(reminderTexts(ctx!, 'plugin_instructions')).toHaveLength(1);
     expect(reminderTexts(ctx!, 'plugin_instructions')[0]).toContain('<!-- From: plugin p1 -->\nP1 v1');
 
     sections.value = [];
-    pluginEmitter.fire({});
+    await reload({ removed: ['p1'] });
     await runReminderTurn(ctx!, model());
     let texts = reminderTexts(ctx!, 'plugin_instructions');
     expect(texts).toHaveLength(2);
@@ -126,7 +130,7 @@ describe('plugin_instructions reminder', () => {
     expect(reminderTexts(ctx!, 'plugin_instructions')).toHaveLength(2);
 
     sections.value = [{ pluginId: 'p1', content: 'P1 v2' }];
-    pluginEmitter.fire({});
+    await reload({ added: ['p1'] });
     await runReminderTurn(ctx!, model());
     texts = reminderTexts(ctx!, 'plugin_instructions');
     expect(texts).toHaveLength(3);
@@ -177,7 +181,7 @@ describe('plugin_instructions reminder', () => {
     await openAgent();
     await runReminderTurn(ctx!, model(), 'turn 1');
     sections.value = [{ pluginId: 'demo', content: 'Always cite peer-reviewed sources.' }];
-    pluginEmitter.fire({});
+    await reload();
     await runReminderTurn(ctx!, model(), 'turn 2');
     expect(reminderTexts(ctx!, 'plugin_instructions')).toHaveLength(2);
 

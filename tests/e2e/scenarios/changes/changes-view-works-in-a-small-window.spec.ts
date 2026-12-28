@@ -21,7 +21,7 @@ scenario(
     await product.expectChangesLayout('wide');
     await product.expectChangesKeptAcrossTabs('README.md');
     await product.startChangesComment('README.md', { from: 'New intro line.', to: 'Second line.' }, 'Too short for the introduction of this demo project');
-    await product.sendChangesComment('Please fix both.');
+    await product.sendChangesComment('Please fix both.', 'click the input');
     await product.waitIdle();
     await product.expectReply('Both lines are longer now.');
     const sent = model.requests('main')[1]?.userTextsSinceReply.join('\n') ?? '';

@@ -536,6 +536,7 @@ const historySelection = ref(false);
 const historyState = new Map<string, unknown>();
 
 const transcriptSearchRef = ref<InstanceType<typeof TranscriptSearch> | null>(null);
+const searchPinnedRowKey = ref<string | null>(null);
 let searchPreFocus: Element | null = null;
 
 function openTranscriptSearch(): void {
@@ -545,16 +546,46 @@ function openTranscriptSearch(): void {
     return;
   }
   searchPreFocus = document.activeElement;
+  searchPinnedRowKey.value =
+    searchPreFocus instanceof Element
+      ? searchPreFocus.closest<HTMLElement>('[data-row-key]')?.getAttribute('data-row-key') ?? null
+      : null;
   transcriptSearchOpen.value = true;
   track('search_opened', {});
 }
 
 function closeTranscriptSearch(): void {
-  if (searchPreFocus instanceof HTMLElement && searchPreFocus.isConnected) {
-    searchPreFocus.focus();
-  }
+  const preFocus = searchPreFocus;
   searchPreFocus = null;
   transcriptSearchOpen.value = false;
+  if (preFocus instanceof HTMLElement && preFocus.isConnected) {
+    preFocus.focus({ preventScroll: true });
+  }
+  searchPinnedRowKey.value = null;
+}
+
+watch(
+  () => props.sessionId,
+  () => {
+    searchPreFocus = null;
+    searchPinnedRowKey.value = null;
+  },
+);
+
+function revealSearchTurn(id: string): Promise<HTMLElement | null> {
+  return chatPaneRef.value?.revealTurn(id) ?? Promise.resolve(null);
+}
+
+function releaseSearchTurn(): void {
+  chatPaneRef.value?.releaseTurn();
+}
+
+function getTurnSearchIndex(turn: ChatTurn, index: number) {
+  return chatPaneRef.value?.searchTurnIndex(turn, index) ?? null;
+}
+
+function getTurnSearchSignature(turn: ChatTurn, index: number): string | null {
+  return chatPaneRef.value?.searchTurnSignature(turn, index) ?? null;
 }
 
 watch(
@@ -1076,7 +1107,8 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :turns="turns"
               :window-history="true"
               :history-state="historyState"
-              :render-all-history="transcriptSearchOpen || historySelection"
+              :render-all-history="historySelection"
+              :pinned-row-key="searchPinnedRowKey"
               :cwd="status.cwd"
               :worktree="sessionWorktree"
               :approvals="approvals"
@@ -1202,7 +1234,13 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
       ref="transcriptSearchRef"
       :pane="panesRef"
       :mobile="mobile"
+      :session-id="sessionId"
+      :turns="turns"
       :reveal="revealTranscriptRange"
+      :reveal-turn="revealSearchTurn"
+      :release-turn="releaseSearchTurn"
+      :get-turn-search-index="getTurnSearchIndex"
+      :get-turn-search-signature="getTurnSearchSignature"
       @close="closeTranscriptSearch"
     />
 

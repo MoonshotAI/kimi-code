@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppConfig } from '../../../api/types';
-import { useConfirmDialog, usePlugins } from '../../../client/composables';
+import { useConfirmDialog } from '../../../client/composables';
 import { configStore } from '../../../client/stores';
 import { useContextInspector, useSessionMentions, useSidebarTabs } from '../../../core/composables';
 import { hasDesktopBridge } from '../../../core/lib';
@@ -92,13 +92,6 @@ const towerToggleEnabled = computed(
 const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
 
-const uiPluginsFeature = computed(() => findExperimentalFeature('ui_plugins'));
-const uiPluginsToggleEnabled = computed(
-  () => uiPluginsFeature.value?.enabled ?? configStore().experimentalFlags['ui_plugins'] === true,
-);
-const uiPluginsLockedByEnv = computed(() => uiPluginsFeature.value?.source === 'env');
-const uiPluginsLocked = computed(() => uiPluginsLockedByEnv.value || labProfilePending.value);
-
 const autoReviewFeature = computed(() => findExperimentalFeature('auto_review'));
 const autoReviewToggleEnabled = computed(
   () => autoReviewFeature.value?.enabled ?? configStore().experimentalFlags['auto_review'] === true,
@@ -166,13 +159,6 @@ async function onTowerChange(on: boolean): Promise<void> {
   }
 }
 
-async function onUiPluginsChange(on: boolean): Promise<void> {
-  if (await configStore().setExperimentalFlag('ui_plugins', on)) {
-    track('settings_changed', { key: 'ui-plugins', value: on ? 'on' : 'off', source_panel: 'settings' });
-    void usePlugins().refresh(true);
-  }
-}
-
 async function onAutoReviewChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('auto_review', on)) {
     track('settings_changed', { key: 'auto-review', value: on ? 'on' : 'off', source_panel: 'settings' });
@@ -196,7 +182,6 @@ interface LabFeatureRow {
   locked: boolean;
   lockedByEnv: boolean;
   env?: string;
-  testId?: string;
   onChange: (on: boolean) => Promise<void>;
 }
 
@@ -274,17 +259,6 @@ const groups = computed(() => [
         onChange: onTowerChange,
       },
       {
-        id: 'ui_plugins',
-        label: t('settings.lab.uiPlugins'),
-        hint: t('settings.lab.uiPluginsHint'),
-        enabled: uiPluginsToggleEnabled.value,
-        locked: uiPluginsLocked.value,
-        lockedByEnv: uiPluginsLockedByEnv.value,
-        env: uiPluginsFeature.value?.env,
-        testId: 'settings-lab-ui-plugins-switch',
-        onChange: onUiPluginsChange,
-      },
-      {
         id: 'auto_review',
         label: t('settings.lab.autoReview'),
         hint: t('settings.lab.autoReviewHint'),
@@ -339,7 +313,6 @@ const groups = computed(() => [
               :model-value="row.enabled"
               :disabled="row.locked"
               :label="row.label"
-              :data-testid="row.testId"
               @update:model-value="row.onChange"
             />
           </Tooltip>

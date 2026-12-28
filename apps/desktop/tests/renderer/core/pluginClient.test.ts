@@ -418,4 +418,46 @@ describe('DaemonKimiWebApi MCP OAuth', () => {
       sizeBytes: 22,
     });
   });
+
+  it('pluginNetFetch forwards body_base64, caller signal, and maps lossless bodyBase64 and redirected', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      envelope({
+        status: 200,
+        status_text: 'OK',
+        headers: { 'content-type': 'image/png' },
+        body_text: '',
+        body_base64: 'iVBORw0KGgo=',
+        redirected: true,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+
+    const result = await makeApi().pluginNetFetch('sample-plugin', {
+      url: 'https://api.example.com/upload',
+      method: 'POST',
+      bodyBase64: 'AQID',
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test.local/api/v1/plugins/sample-plugin/net:fetch');
+    expect(JSON.parse(init.body as string)).toEqual({
+      url: 'https://api.example.com/upload',
+      method: 'POST',
+      body_base64: 'AQID',
+      redirect: 'follow',
+    });
+    expect(result).toEqual({
+      status: 200,
+      statusText: 'OK',
+      headers: { 'content-type': 'image/png' },
+      bodyText: '',
+      bodyBase64: 'iVBORw0KGgo=',
+      redirected: true,
+    });
+    controller.abort();
+    expect(init.signal?.aborted).toBe(true);
+  });
 });

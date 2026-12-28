@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton } from '../../ui';
+import { Button, Icon, IconButton, RefreshIconButton } from '../../ui';
 import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWorkspaceViews, useConversationStatus, useSideChat, useMainTranscript, useActiveSession } from '../../client/composables';
 import {
   isPluginPanelKeptAlive,
@@ -478,6 +478,7 @@ const showPluginHostSlot = computed<boolean>(
 );
 
 let previousActivePluginKey: string | null = null;
+let previousOpenPluginKeys = new Set<string>();
 watch(
   [() => props.panel.panelTabs.value, () => activePluginEntry.value?.key ?? null],
   ([tabs, currentActiveKey]) => {
@@ -497,11 +498,17 @@ watch(
     if (currentActiveKey) {
       touchKeepAlivePluginPanel(currentActiveKey, true);
     }
+    for (const prevKey of previousOpenPluginKeys) {
+      if (!openPluginKeys.has(prevKey)) {
+        removeKeepAlivePluginPanel(prevKey);
+      }
+    }
     for (const entry of registeredPluginPanels.value) {
       if (!openPluginKeys.has(entry.key)) {
         removeKeepAlivePluginPanel(entry.key);
       }
     }
+    previousOpenPluginKeys = openPluginKeys;
     previousActivePluginKey = currentActiveKey;
   },
   { immediate: true },
@@ -631,17 +638,15 @@ watch(
         @hide="panel.hidePanel()"
       >
         <template #tail-leading>
-          <IconButton
+          <RefreshIconButton
             v-if="activePluginEntry && activePluginIsLocalPath && !activePluginEntry.needsPermissionApproval"
             size="sm"
             :label="t('settings.plugins.reloadPlugin')"
             :tooltip="t('settings.plugins.reloadPlugin')"
-            :disabled="activePluginReloadBusy"
+            :loading="activePluginReloadBusy"
             data-testid="plugin-panel-reload-btn"
             @click="onReloadActivePluginPanel"
-          >
-            <Icon name="refresh" />
-          </IconButton>
+          />
         </template>
       </PanelTabBar>
       <div ref="terminalArea" class="pt-body">

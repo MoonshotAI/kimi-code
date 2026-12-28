@@ -275,6 +275,7 @@ import {
 } from './resume-twin';
 import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
+import { projectionInputFromContext } from '#/agent/loop/history';
 import {
     DEFAULT_TEST_SYSTEM_PROMPT,
     type EventSnapshot,
@@ -2058,7 +2059,7 @@ export class AgentTestContext {
   }
 
   project(messages?: readonly ContextMessage[]) {
-    return projectMessages(messages ?? this.get(IAgentLoopService).history(), {
+    return projectMessages(projectionInputFromContext(messages ?? this.get(IAgentLoopService).history()), {
       renderWallTime: shouldRenderWallTime,
     });
   }
@@ -2399,7 +2400,15 @@ export class AgentTestContext {
     const records = await this.mainRecords();
     const recorder: { agent?: AgentTestContext } = {};
     const resumed = createTestAgent(
-      { autoConfigure: false, cwd: this.cwd, providerCatalog: this.options.providerCatalog, hookEngine: this.options.hookEngine, storage: this.storage, ...model },
+      {
+        autoConfigure: false,
+        cwd: this.cwd,
+        providerCatalog: this.options.providerCatalog,
+        hookEngine: this.options.hookEngine,
+        storage: this.storage,
+        enableSpContextReminders: this.options.enableSpContextReminders,
+        ...model,
+      },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
       this.replayLogs(records, (event) => recorder.agent?.captureRecord(event), forkRecords),

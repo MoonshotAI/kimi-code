@@ -1,5 +1,6 @@
 import { OPEN_PLATFORMS } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
 
+import { t } from '#/tui/i18n';
 import { KIMI_CODE_GLOBAL_PLATFORM_VALUE } from '#/utils/region';
 
 import { ChoicePickerComponent, type ChoiceOption } from './choice-picker';
@@ -29,7 +30,7 @@ export interface PlatformSelectorOptions {
 export class PlatformSelectorComponent extends ChoicePickerComponent {
   constructor(opts: PlatformSelectorOptions) {
     super({
-      title: 'Select a platform',
+      title: t({ en: 'Select a platform', zh: '选择平台' }),
       options: [...platformOptions()],
       onSelect: opts.onSelect,
       onCancel: opts.onCancel,

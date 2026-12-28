@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { createApp, defineComponent, h, nextTick, type App } from 'vue';
+import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Button, IconResolverKey, Link } from '../../../src/renderer/ui';
+import { Button, IconResolverKey, Link, RefreshIconButton } from '../../../src/renderer/ui';
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;
@@ -104,4 +104,84 @@ describe('Button', () => {
     button.click();
     expect(onClick).not.toHaveBeenCalled();
   });
+});
+
+describe('RefreshIconButton', () => {
+  it('suppresses duplicate clicks while loading and restores activation once idle', async () => {
+    const loading = ref(false);
+    const onClick = vi.fn(() => {
+      loading.value = true;
+    });
+    const el = mount({
+      setup: () => () => h(RefreshIconButton, { label: '刷新', loading: loading.value, onClick }),
+    });
+    await nextTick();
+    const button = el.querySelector('button.ui-icon-button') as HTMLButtonElement;
+    button.focus();
+    button.click();
+    await nextTick();
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+
+    button.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+
+    loading.value = false;
+    await nextTick();
+    button.click();
+    expect(onClick).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { elapsed: 0, expectedTurns: 1 },
+    { elapsed: 150, expectedTurns: 1 },
+    { elapsed: 700, expectedTurns: 1 },
+    { elapsed: 950, expectedTurns: 2 },
+  ])(
+    'completes turn $expectedTurns when loading settles at $elapsed ms and resumes if reloaded mid-turn',
+    async ({ elapsed, expectedTurns }) => {
+      const updateTiming = vi.fn();
+      const fakeAnimation = {
+        currentTime: elapsed,
+        effect: { updateTiming },
+        onfinish: null as (() => void) | null,
+        oncancel: null as (() => void) | null,
+        cancel: vi.fn(),
+      };
+
+      const loading = ref(false);
+      const el = mount({
+        setup: () => () => h(RefreshIconButton, { label: '刷新', loading: loading.value }),
+      });
+      await nextTick();
+      const glyph = el.querySelector('.ui-refresh-icon-button__glyph') as HTMLElement;
+      const animateSpy = vi.fn(() => fakeAnimation as unknown as Animation);
+      glyph.animate = animateSpy;
+
+      loading.value = true;
+      await nextTick();
+      expect(animateSpy).toHaveBeenCalledOnce();
+      expect(glyph.hasAttribute('data-spinning')).toBe(true);
+
+      loading.value = false;
+      await nextTick();
+      expect(updateTiming).toHaveBeenLastCalledWith({ iterations: expectedTurns });
+      expect(glyph.hasAttribute('data-spinning')).toBe(true);
+
+      loading.value = true;
+      await nextTick();
+      expect(updateTiming).toHaveBeenLastCalledWith({ iterations: Infinity });
+
+      loading.value = false;
+      await nextTick();
+      expect(updateTiming).toHaveBeenLastCalledWith({ iterations: expectedTurns });
+
+      fakeAnimation.onfinish?.();
+      await nextTick();
+      expect(glyph.hasAttribute('data-spinning')).toBe(false);
+    },
+  );
 });

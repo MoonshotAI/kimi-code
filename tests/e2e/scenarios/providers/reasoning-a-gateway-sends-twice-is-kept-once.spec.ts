@@ -26,6 +26,6 @@ scenario('keeps one copy of the reasoning a gateway sends under two names, also 
 
   for (const request of model.requests('main').slice(1)) {
     const replayed = (request.body as { messages: Record<string, unknown>[] }).messages.find((message) => message['role'] === 'assistant');
-    expect([replayed?.['reasoning_content'], replayed?.['reasoning']], '同一段思考的两个字段各保留一份，没有拼成两遍').toEqual([THOUGHT, THOUGHT]);
+    expect([replayed?.['reasoning_content'], replayed?.['reasoning']], '同一段思考只发回一份').toEqual([THOUGHT, undefined]);
   }
 });

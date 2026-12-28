@@ -122,7 +122,9 @@ function hasAnyToolbarMenuOpen(): boolean {
 }
 
 function toggleDropdown(targetSid?: string): void {
-  const opening = !dropdownOpen.value;
+  const opening = nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null
+    ? !nativeModelMenu.open.value
+    : !dropdownOpen.value;
   if (opening) void refreshAllProviders();
   if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
     closePermDropdown();
@@ -497,6 +499,7 @@ trackMenuSurface(dropdownOpen, modelDropdownRef);
 const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
 const menuDraftEffortSegment = ref<string>();
 let menuSelectionPicked = false;
+let menuDraftPending = false;
 let menuOpenedSessionId: string | null | undefined;
 let menuTargetSessionId: string | null | undefined;
 let menuAnchorModelId: string | undefined;
@@ -588,6 +591,7 @@ function syncModelMenuSnapshots(catalog: readonly AppModel[], anchorModelId: str
 }
 
 function prepareModelMenu(targetSid?: string): void {
+  commitModelMenuDraft();
   const catalog = models.value ?? [];
   menuOpenedSessionId = sessionId.value;
   menuTargetSessionId = typeof targetSid === 'string' ? targetSid : sessionId.value;
@@ -603,6 +607,7 @@ function prepareModelMenu(targetSid?: string): void {
   menuDraftModelId.value = initialModelId;
   menuDraftEffortSegment.value = undefined;
   menuSelectionPicked = false;
+  menuDraftPending = true;
   menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
   syncModelMenuSnapshots(catalog, initialModelId);
 }
@@ -690,6 +695,8 @@ function onModelSelectAction(action: ModelSelectMenuAction): void {
 }
 
 function commitModelMenuDraft(): void {
+  if (!menuDraftPending) return;
+  menuDraftPending = false;
   if (discardMenuDraftOnClose) {
     discardMenuDraftOnClose = false;
     return;
@@ -748,8 +755,8 @@ function clampPermissionMenuToViewport(): void {
 }
 
 function onViewportResize(): void {
-  if (!isMobile.value) closeDropdown();
-  closePermDropdown();
+  if (!isMobile.value && !nativeModelMenu?.open.value) closeDropdown();
+  if (!nativePermissionMenu?.open.value) closePermDropdown();
   contextUsage.value?.close();
 }
 
@@ -822,7 +829,7 @@ const nativeModelMenu = nativeMenuHost?.register({
   modelMenu: () => modelSelectMenuPayload.value,
   onSelect: () => {},
   onModelAction: onModelSelectAction,
-  onClose: (payload) => { if (payload.reason !== 'escape') commitModelMenuDraft(); },
+  onClose: (payload) => { if (payload.reason !== 'escape') commitModelMenuDraft(); else menuDraftPending = false; },
 });
 if (nativePermissionMenu !== undefined) watch(nativePermissionMenu.open, open => { permDropdownOpen.value = open; });
 if (nativeModelMenu !== undefined) watch(nativeModelMenu.open, open => { dropdownOpen.value = open; });

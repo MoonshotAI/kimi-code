@@ -8,6 +8,7 @@ import { until } from '#/fixtures/wait';
 const run = promisify(execFile);
 const LISTING_BUFFER = 64 * 1024 * 1024;
 const COMMAND_SHOWN = 300;
+const WINDOWS_QUERY_ATTEMPT_MS = 10_000;
 const POSIX_FIXED_FIELDS = 4;
 const POSIX_START_FIELDS = 5;
 const POSIX_COLUMNS = ['pid=', 'ppid=', 'pgid=', 'stat=', 'lstart=', 'args='].flatMap((column) => ['-o', column]);
@@ -17,6 +18,7 @@ const WINDOWS_PROCESS_QUERY = [
   '[pscustomobject]@{ pid = [int]$_.ProcessId; parent = [int]$_.ParentProcessId;',
   "started = if ($_.CreationDate) { [string]$_.CreationDate.ToFileTimeUtc() } else { '0' };",
   'executable = $_.ExecutablePath;',
+  'activity = "$($_.KernelModeTime + $_.UserModeTime) $($_.ReadOperationCount + $_.WriteOperationCount + $_.OtherOperationCount)";',
   'command = if ($_.CommandLine) { $_.CommandLine } else { $_.Name } } } | ConvertTo-Json -Compress',
 ].join(' ');
 
@@ -27,22 +29,26 @@ export interface ProcessEntry {
   readonly started: string;
   readonly command: string;
   readonly executable?: string;
+  readonly activity?: string;
 }
 
 export interface LeftoverOptions {
   readonly timeoutMs?: number;
   readonly onListing?: (table: readonly ProcessEntry[], survivors: readonly ProcessEntry[]) => void;
   readonly describe?: (entry: ProcessEntry) => string;
+  readonly settle?: (left: readonly ProcessEntry[]) => Promise<boolean>;
+  readonly exclude?: (table: readonly ProcessEntry[]) => readonly ProcessEntry[];
 }
 
 export async function listProcesses(timeoutMs: number = TIMEOUTS.server): Promise<readonly ProcessEntry[]> {
   return process.platform === 'win32' ? listWindowsProcesses(timeoutMs) : listPosixProcesses();
 }
 
-export function processTree(root: number, table: readonly ProcessEntry[]): readonly ProcessEntry[] {
-  return treesOf(
+export function processTree(root: number, table: readonly ProcessEntry[], platform: NodeJS.Platform = process.platform): readonly ProcessEntry[] {
+  return processSubtrees(
     table.filter((entry) => entry.pid === root),
     table,
+    platform,
   );
 }
 
@@ -66,7 +72,7 @@ export async function childProcessTree(child: number | undefined, onListing?: Le
 
 export async function processesLeftBehind(tree: readonly ProcessEntry[], options: LeftoverOptions = {}): Promise<readonly ProcessEntry[]> {
   if (tree.length === 0) return [];
-  const follow = trackProcesses(tree);
+  const follow = trackProcesses(tree, options.exclude);
   let survivors = tree;
   try {
     await until(
@@ -85,15 +91,19 @@ export async function processesLeftBehind(tree: readonly ProcessEntry[], options
   return survivors;
 }
 
-export function trackProcesses(tree: readonly ProcessEntry[]): (table: readonly ProcessEntry[]) => readonly ProcessEntry[] {
+export function trackProcesses(
+  tree: readonly ProcessEntry[],
+  exclude?: (table: readonly ProcessEntry[]) => readonly ProcessEntry[],
+): (table: readonly ProcessEntry[]) => readonly ProcessEntry[] {
   let known = tree;
   return (table) => {
     const self = table.find((entry) => entry.pid === process.pid);
-    const others = table.filter((entry) => entry !== self);
+    const visible = exclude === undefined ? table : exclude(table);
+    const others = visible.filter((entry) => entry !== self);
     const identities = new Set(known.map(identity));
     const alive = others.filter((entry) => identities.has(identity(entry)));
     const groups = new Set(alive.flatMap((entry) => (entry.group === undefined || self?.group === undefined || entry.group === self.group ? [] : [entry.group])));
-    known = treesOf([...alive, ...others.filter((entry) => entry.group !== undefined && groups.has(entry.group))], others);
+    known = processSubtrees([...alive, ...others.filter((entry) => entry.group !== undefined && groups.has(entry.group))], others);
     return known;
   };
 }
@@ -107,7 +117,7 @@ export async function stopProcesses(entries: readonly ProcessEntry[], describe =
 
 export async function stopLeftoverProcesses(tree: readonly ProcessEntry[], options?: LeftoverOptions): Promise<string | undefined> {
   const left = await processesLeftBehind(tree, options);
-  if (left.length === 0) return undefined;
+  if (left.length === 0 || (await options?.settle?.(left)) === true) return undefined;
   const listed = left.map((entry) => `- ${(options?.describe ?? describeProcess)(entry)}`).join('\n');
   try {
     await stopProcesses(left, options?.describe);
@@ -123,7 +133,11 @@ export function describeProcess(entry: ProcessEntry): string {
   return `pid ${entry.pid} (parent ${entry.parent}${group}): ${command}`;
 }
 
-function treesOf(roots: readonly ProcessEntry[], table: readonly ProcessEntry[]): readonly ProcessEntry[] {
+export function processSubtrees(
+  roots: readonly ProcessEntry[],
+  table: readonly ProcessEntry[],
+  platform: NodeJS.Platform = process.platform,
+): readonly ProcessEntry[] {
   const children = new Map<number, ProcessEntry[]>();
   for (const entry of table) {
     if (entry.pid === entry.parent) continue;
@@ -137,7 +151,7 @@ function treesOf(roots: readonly ProcessEntry[], table: readonly ProcessEntry[])
     const parent = queue[index]!;
     for (const child of children.get(parent.pid) ?? []) {
       const key = identity(child);
-      if (found.has(key) || !startedNoEarlier(child, parent)) continue;
+      if (found.has(key) || !startedNoEarlier(child, parent, platform)) continue;
       found.set(key, child);
       queue.push(child);
     }
@@ -149,8 +163,8 @@ function identity(entry: ProcessEntry): string {
   return `${entry.pid}@${entry.started}`;
 }
 
-function startedNoEarlier(child: ProcessEntry, parent: ProcessEntry): boolean {
-  if (process.platform !== 'win32') return true;
+export function startedNoEarlier(child: ProcessEntry, parent: ProcessEntry, platform: NodeJS.Platform = process.platform): boolean {
+  if (platform !== 'win32') return true;
   return BigInt(child.started) >= BigInt(parent.started);
 }
 
@@ -182,23 +196,31 @@ function posixEntry(line: string): ProcessEntry[] {
   return [{ pid, parent, group, started: fields.slice(POSIX_FIXED_FIELDS, startEnd).join(' '), command: fields.slice(startEnd).join(' ') }];
 }
 
-async function listWindowsProcesses(timeoutMs: number): Promise<readonly ProcessEntry[]> {
+async function queryWindowsProcesses(timeoutMs: number): Promise<string> {
   const encoded = Buffer.from(WINDOWS_PROCESS_QUERY, 'utf16le').toString('base64');
-  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-    maxBuffer: LISTING_BUFFER,
-    timeout: timeoutMs,
-    windowsHide: true,
-  });
+  const query = async (timeout: number): Promise<string> =>
+    (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { maxBuffer: LISTING_BUFFER, timeout, windowsHide: true })).stdout;
+  if (timeoutMs <= WINDOWS_QUERY_ATTEMPT_MS) return query(timeoutMs);
+  try {
+    return await query(WINDOWS_QUERY_ATTEMPT_MS);
+  } catch {
+    return query(timeoutMs - WINDOWS_QUERY_ATTEMPT_MS);
+  }
+}
+
+async function listWindowsProcesses(timeoutMs: number): Promise<readonly ProcessEntry[]> {
+  const stdout = await queryWindowsProcesses(timeoutMs);
   const parsed: unknown = JSON.parse(stdout);
   const records: readonly unknown[] = Array.isArray(parsed) ? parsed : [parsed];
   return records.flatMap((record) => {
-    const { pid, parent, started, command, executable } = record as Record<string, unknown>;
+    const { pid, parent, started, command, executable, activity } = record as Record<string, unknown>;
     if (typeof pid !== 'number' || typeof parent !== 'number') return [];
     return [{
       pid, parent,
       started: typeof started === 'string' ? started : '0',
       command: typeof command === 'string' ? command : '',
       ...(typeof executable === 'string' ? { executable } : {}),
+      ...(typeof activity === 'string' ? { activity } : {}),
     }];
   });
 }

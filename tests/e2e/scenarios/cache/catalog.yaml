@@ -562,6 +562,14 @@ entries:
         test: packages/agent-core-v2/test/project/sessionLifecycle/businessSystemPromptSnapshot.test.ts
         case: restores persisted snapshots across restart and freezes legacy sessions without one to null
 
+  - id: E10
+    operation: Continue turns on k3.1-pro or k3.1-pro-highspeed, or switch between these models and another model and continue the session
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/subagent-restriction.test.ts
+        case: keeps each model request prefix identical across turns and when switching between models and back
+
   - id: F1
     operation: Two clients follow the same session
     promise: keeps
@@ -614,6 +622,11 @@ sources:
     name: structure
     affects: request
     entries: [A8, A9, D5, D10]
+
+  - kind: resolver
+    name: subagent-restriction
+    affects: request
+    entries: [E10]
 
   - kind: resolver
     name: tool-select

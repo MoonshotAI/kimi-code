@@ -24,6 +24,11 @@ export interface ClientConfigFetchOptions {
   readonly cacheFile?: string | null;
 }
 
+export type ClientConfigLookup<T> =
+  | { readonly status: 'found'; readonly config: T }
+  | { readonly status: 'missing' }
+  | { readonly status: 'failed' };
+
 interface CacheEntry {
   readonly fetchedAt: number;
   readonly data: unknown;
@@ -32,7 +37,7 @@ interface CacheEntry {
 const cacheFileEnvelopeSchema = z.object({
   version: z.literal(1),
   fetchedAt: z.number(),
-  config: z.unknown(),
+  config: z.preprocess((value) => value, z.unknown()),
 });
 
 export class ClientConfigClient<R extends string = string> {
@@ -91,6 +96,14 @@ export class ClientConfigClient<R extends string = string> {
     return this.request(this.region(), name, schema, options);
   }
 
+  lookup<S extends z.ZodType>(
+    name: string,
+    schema: S,
+    options: ClientConfigFetchOptions = {},
+  ): Promise<ClientConfigLookup<z.infer<S>>> {
+    return this.requestLookup(this.region(), name, schema, options);
+  }
+
   reset(name?: string, path?: string): void {
     if (name === undefined) {
       this.cache.clear();
@@ -105,6 +118,16 @@ export class ClientConfigClient<R extends string = string> {
     schema: S,
     options: ClientConfigFetchOptions,
   ): Promise<z.infer<S> | undefined> {
+    const result = await this.requestLookup(region, name, schema, options);
+    return result.status === 'found' ? result.config : undefined;
+  }
+
+  private async requestLookup<S extends z.ZodType>(
+    region: R,
+    name: string,
+    schema: S,
+    options: ClientConfigFetchOptions,
+  ): Promise<ClientConfigLookup<z.infer<S>>> {
     const fetchFn = options.fetchImpl ?? fetch;
     const headers: Record<string, string> = {
       accept: 'application/json',
@@ -123,15 +146,18 @@ export class ClientConfigClient<R extends string = string> {
           signal: AbortSignal.timeout(options.timeoutMs ?? FETCH_TIMEOUT_MS),
         },
       );
-      if (!response.ok) return undefined;
+      if (response.status === 404) return { status: 'missing' };
+      if (!response.ok) return { status: 'failed' };
       const body: unknown = await response.json();
-      if (typeof body !== 'object' || body === null) return undefined;
+      if (typeof body !== 'object' || body === null) return { status: 'failed' };
       const envelope = body as Record<string, unknown>;
-      if (envelope['name'] !== name) return undefined;
+      if (envelope['name'] !== name) return { status: 'failed' };
       const parsed = schema.safeParse(envelope['config']);
-      return parsed.success ? (parsed.data as z.infer<S>) : undefined;
+      return parsed.success
+        ? { status: 'found', config: parsed.data as z.infer<S> }
+        : { status: 'failed' };
     } catch {
-      return undefined;
+      return { status: 'failed' };
     }
   }
 
