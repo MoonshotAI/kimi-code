@@ -787,9 +787,7 @@ defineExpose({
             @mouseenter="submenuIndex = index"
             @click="chooseFoldedModel(model.id)"
           >
-            <Tooltip :text="model.displayName ?? model.model">
-              <span class="mqm-solo-name">{{ model.displayName ?? model.model }}</span>
-            </Tooltip>
+            <span class="mqm-solo-name">{{ model.displayName ?? model.model }}</span>
             <span v-if="isRetiring(model)" class="mqm-retiring">{{ t('model.retiringBadge') }}</span>
             <Icon v-if="model.id === props.payload.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
