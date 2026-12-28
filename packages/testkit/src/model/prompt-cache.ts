@@ -246,9 +246,19 @@ export class PromptCacheLedger {
       const baseline = pool.findLast((candidate) => candidate.source.role === 'main');
       if (baseline === undefined) return { observation };
       const comparison = compared(observation, baseline);
-      const compactedSinceBaseline = earlier.some(
-        (candidate) => sameConversation(candidate, thread) && candidate.source.role === 'compaction' && candidate.source.request > baseline.source.request,
-      );
+      const compactedSinceBaseline = earlier.some((candidate) => {
+        if (!sameConversation(candidate, thread) || candidate.source.role !== 'compaction') {
+          return false;
+        }
+        if (candidate.source.request > baseline.source.request) return true;
+        const precomputeBase = pool.findLast(
+          (entry) => entry.source.role === 'main' && entry.source.request < candidate.source.request,
+        );
+        if (precomputeBase === undefined) return false;
+        return pool
+          .filter((entry) => entry.source.role === 'main' && entry.source.request > candidate.source.request)
+          .every((entry) => breakBetween(precomputeBase.segments, entry.segments) === undefined);
+      });
       const restartsAfterCompaction = comparison.break?.part === 'history' && compactedSinceBaseline;
       return restartsAfterCompaction ? { ...comparison, allowance: AFTER_COMPACTION } : comparison;
     });
