@@ -1367,12 +1367,19 @@ describe('ModelPickerDialog folded models', () => {
 
     await settle(vt, (s) => s.some((r) => r.includes('More models (1)')));
     vt.sendInput(`${ESC}[A`);
-    const onMoreRow = await settle(vt, (s) => s.some((r) => r.includes('Enter expand')));
-    expect(onMoreRow.some((r) => r.includes('Enter expand'))).toBe(true);
+    const onMoreRow = await settle(vt, (s) => s.some((r) => r.includes('▪ More models (1)')));
+    expect(onMoreRow.some((r) => r.includes('↑↓ select · ←→ effort'))).toBe(true);
+    expect(onMoreRow.some((r) => r.includes('Thinking'))).toBe(true);
 
     vt.sendInput('\r');
-    const expanded = await settle(vt, (s) => s.some((r) => r.includes('K3 Legacy')));
+    const expanded = await settle(vt, (s) => s.some((r) => r.includes('▪ K3 Legacy')));
     expect(expanded.some((r) => r.includes('K3 Legacy') && r.includes('▪'))).toBe(true);
+
+    vt.sendInput(DOWN);
+    await settle(vt, (s) => s.some((r) => r.includes('▪ K3 Flash')));
+
+    vt.sendInput(`${ESC}[A`);
+    await settle(vt, (s) => s.some((r) => r.includes('▪ K3 Legacy')));
 
     vt.sendInput('\r');
     await settle(vt, () => onSelect.mock.calls.length > 0);

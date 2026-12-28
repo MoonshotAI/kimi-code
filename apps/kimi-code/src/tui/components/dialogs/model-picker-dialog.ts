@@ -998,29 +998,16 @@ class DialogFooterBar extends Box {
     readonly showThinkingHint: boolean;
     readonly showProviderHint: boolean;
     readonly hasModel: boolean;
-    readonly moreRowSelected?: boolean;
-    readonly foldExpanded?: boolean;
   }): void {
     this.hasModel = params.hasModel;
     this.sessionBtn.hidden = !params.allowSessionOnly;
     this.refreshStyles();
 
-    const parts: (readonly [string, string])[] = params.moreRowSelected === true
-      ? [
-          ['↑↓', t({ en: 'select', zh: '选择' })],
-          [
-            'Enter',
-            params.foldExpanded === true
-              ? t({ en: 'collapse', zh: '收起' })
-              : t({ en: 'expand', zh: '展开' }),
-          ],
-          ...(params.showProviderHint ? ([['tab', t({ en: 'provider', zh: '供应商' })]] as const) : []),
-        ]
-      : [
-          ['↑↓', t({ en: 'select', zh: '选择' })],
-          ...(params.showThinkingHint ? ([['←→', t({ en: 'effort', zh: '思考强度' })]] as const) : []),
-          ...(params.showProviderHint ? ([['tab', t({ en: 'provider', zh: '供应商' })]] as const) : []),
-        ];
+    const parts: (readonly [string, string])[] = [
+      ['↑↓', t({ en: 'select', zh: '选择' })],
+      ...(params.showThinkingHint ? ([['←→', t({ en: 'effort', zh: '思考强度' })]] as const) : []),
+      ...(params.showProviderHint ? ([['tab', t({ en: 'provider', zh: '供应商' })]] as const) : []),
+    ];
     this.hints.replaceChildren(
       ...parts.map(([keyText, labelText], idx) => {
         const hint = singleLine('');
@@ -1485,17 +1472,21 @@ export class ModelPickerDialog {
     const entries: ListEntry[] = visible.map((item) => ({ kind: 'model', item }));
     if (this.foldExpanded) {
       entries.push(...folded.map((item) => ({ kind: 'model' as const, item })));
+    } else if (folded.length > 0) {
+      entries.push({ kind: 'more', count: folded.length });
     }
-    if (folded.length > 0) entries.push({ kind: 'more', count: folded.length });
     return entries;
   }
 
-  private toggleFoldExpansion(): void {
-    this.foldExpanded = !this.foldExpanded;
+  private expandFolded(): void {
+    if (this.foldExpanded) return;
+    const hasFolded = this.itemsForTab(this.activeTabKey).some((item) => item.model.fold === true);
+    if (!hasFolded) return;
+    this.foldExpanded = true;
     const choices = this.filteredChoices();
-    const targetIndex = this.foldExpanded
-      ? choices.findIndex((entry) => entry.kind === 'model' && entry.item.model.fold === true)
-      : choices.length - 1;
+    const targetIndex = choices.findIndex(
+      (entry) => entry.kind === 'model' && entry.item.model.fold === true,
+    );
     if (targetIndex >= 0 && choices[targetIndex] !== undefined) {
       this.selectedIndex = targetIndex;
       this.selectedAlias = entryKey(choices[targetIndex]!);
@@ -1615,7 +1606,7 @@ export class ModelPickerDialog {
     const selected = choices[this.selectedIndex];
     if (selected === undefined) return;
     if (selected.kind === 'more') {
-      if (!sessionOnly) this.toggleFoldExpansion();
+      if (!sessionOnly) this.expandFolded();
       return;
     }
     const activeEffort = this.effectiveEffort(selected.item);
@@ -1661,7 +1652,12 @@ export class ModelPickerDialog {
 
     const selectedEntry = choices[this.selectedIndex];
     const selectedModelItem = selectedEntry?.kind === 'model' ? selectedEntry.item : undefined;
-    const activeEffort = selectedModelItem !== undefined ? this.effectiveEffort(selectedModelItem) : 'off';
+    const workbenchItem =
+      selectedModelItem ??
+      (selectedEntry?.kind === 'more'
+        ? (this.allItems.find((item) => item.alias === this.opts.currentValue) ?? this.allItems[0])
+        : undefined);
+    const workbenchEffort = workbenchItem !== undefined ? this.effectiveEffort(workbenchItem) : 'off';
     const modelCount = choices.reduce((total, entry) => total + (entry.kind === 'model' ? 1 : 0), 0);
 
     if (this.searchInput.value.length > 0) {
@@ -1701,8 +1697,8 @@ export class ModelPickerDialog {
 
     if (this.opts.thinkingControl !== false) {
       this.workbench.update({
-        item: selectedModelItem,
-        activeEffort,
+        item: workbenchItem,
+        activeEffort: workbenchEffort,
         effortDescriptions: this.opts.effortDescriptions,
       });
     }
@@ -1712,8 +1708,6 @@ export class ModelPickerDialog {
       showThinkingHint: this.opts.thinkingControl !== false,
       showProviderHint: this.providerCount > 1,
       hasModel: selectedEntry !== undefined,
-      moreRowSelected: selectedEntry?.kind === 'more',
-      foldExpanded: this.foldExpanded,
     });
     this.fitHeight(dialogWidth, dialogHeight);
     this.host.requestRender();

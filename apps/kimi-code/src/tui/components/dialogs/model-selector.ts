@@ -205,7 +205,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       ? [...this.visibleChoices, ...this.foldedChoices]
       : this.visibleChoices;
     const items: SelectorItem[] = models.map((choice) => ({ kind: 'model', choice }));
-    if (this.foldedChoices.length > 0) {
+    if (!this.foldExpanded && this.foldedChoices.length > 0) {
       items.push({ kind: 'more', count: this.foldedChoices.length });
     }
     return items;
@@ -215,10 +215,11 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     this.list.setItems(this.buildItems(this.list.view().query.length > 0));
   }
 
-  private toggleFoldExpansion(): void {
-    this.foldExpanded = !this.foldExpanded;
+  private expandFolded(): void {
+    if (this.foldExpanded || this.foldedChoices.length === 0) return;
+    this.foldExpanded = true;
     this.syncItems();
-    if (this.foldExpanded) this.list.moveTo(this.visibleChoices.length);
+    this.list.moveTo(this.visibleChoices.length);
   }
 
   selectedRowIndex(): number {
@@ -295,7 +296,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     if (matchesKey(data, Key.enter)) {
       const selected = this.list.selected();
       if (selected?.kind === 'more') {
-        this.toggleFoldExpansion();
+        this.expandFolded();
         const idx = this.selectedRowIndex();
         this.ensureBodyVisible(idx, idx + 1);
         return;
@@ -345,7 +346,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       regions: this.choiceRegions,
       activate: (item, clickEvent) => {
         if (item.kind === 'more') {
-          this.toggleFoldExpansion();
+          this.expandFolded();
           return;
         }
         this.commitChoice(item.choice, clickEvent.alt);
@@ -522,7 +523,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     }
 
     lines.push('');
-    const selected = this.selectedChoice();
+    const selected = this.thinkingDisplayChoice();
     if (selected !== undefined && this.opts.thinkingControl !== false) {
       const canSwitch = segmentsFor(selected.model).length > 1;
       const thinkingHeader = canSwitch
@@ -575,6 +576,15 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
   private selectedChoice(): ModelChoice | undefined {
     const item = this.list.selected();
     return item?.kind === 'model' ? item.choice : undefined;
+  }
+
+  private thinkingDisplayChoice(): ModelChoice | undefined {
+    return (
+      this.selectedChoice() ??
+      this.allChoices.find((choice) => choice.alias === this.opts.currentValue) ??
+      this.visibleChoices[0] ??
+      this.allChoices[0]
+    );
   }
 
   private renderThinkingControl(choice: ModelChoice): {

@@ -763,7 +763,7 @@ describe('ModelSelectorComponent folded models', () => {
     };
   }
 
-  it('expands More models and selects a folded model with the keyboard', () => {
+  it('expands More models without height jitter and selects a folded model', () => {
     const onSelect = vi.fn();
     const picker = new ModelSelectorComponent({
       models: foldModels(),
@@ -774,10 +774,18 @@ describe('ModelSelectorComponent folded models', () => {
       onCancel: vi.fn(),
     });
 
+    const initialHeight = picker.render(120).length;
     expect(text(picker)).toContain('More models (1)');
     picker.handleInput(DOWN);
+    expect(text(picker)).toContain('Thinking');
+    expect(picker.render(120)).toHaveLength(initialHeight);
+
     picker.handleInput(ENTER);
     expect(text(picker)).toContain('K3 Legacy');
+    expect(picker.selectedRowIndex()).toBe(1);
+    picker.handleInput(DOWN);
+    expect(picker.selectedRowIndex()).toBe(1);
+
     picker.handleInput(ENTER);
     expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'legacy', thinking: 'on' });
   });
