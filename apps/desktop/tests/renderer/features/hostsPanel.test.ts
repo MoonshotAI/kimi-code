@@ -8,6 +8,7 @@ import { useConfirmDialog } from '../../../src/renderer/client/composables';
 import { hostsStore, type HostAccount } from '../../../src/renderer/client/stores';
 import HostsPanel from '../../../src/renderer/features/settings/HostsPanel.vue';
 import HostTestResult from '../../../src/renderer/features/settings/HostTestResult.vue';
+import hostTestResultSource from '../../../src/renderer/features/settings/HostTestResult.vue?raw';
 
 let app: App | undefined;
 let host: HTMLDivElement;
@@ -176,34 +177,42 @@ describe('HostTestResult', () => {
     await vi.waitFor(() => expect(button.textContent).toContain('Copied'));
   });
 
-  it('separates the update command button from the hint sentence', async () => {
-    const writeText = vi.fn(async () => undefined);
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    const hint = 'Update Kimi Code CLI on devbox, then reconnect';
-    app = createApp({
-      render: () => h(HostTestResult, {
-        state: 'failed',
-        endpoint: 'devbox',
-        failure: 'executor_outdated',
-        reason: 'Kimi Code CLI is outdated',
-        hint,
-        detail: 'kimi 0.40.0 is too old',
-      }),
-    });
-    app.use(createKimiI18n({ locale: 'en' }));
-    app.mount(host);
+  it('separates the command link from the hint text with spacing and link color', async () => {
+    const styleEl = document.createElement('style');
+    const styleBlock = /<style[^>]*>([\s\S]*?)<\/style>/.exec(hostTestResultSource)?.[1] ?? '';
+    styleEl.textContent = styleBlock;
+    document.head.append(styleEl);
+    try {
+      const hint = 'Update Kimi Code CLI on devbox, then reconnect';
+      app = createApp({
+        render: () => h(HostTestResult, {
+          state: 'failed',
+          endpoint: 'devbox',
+          failure: 'executor_outdated',
+          hint,
+        }),
+      });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.mount(host);
 
-    const solution = host.querySelector<HTMLElement>('.etr-solution')!;
-    expect(solution.textContent).toBe(hint);
-    expect(solution.querySelector('.etr-command')).toBeNull();
+      const hintEl = host.querySelector<HTMLElement>('.etr-hint')!;
+      const button = host.querySelector<HTMLElement>('.etr-solution .etr-command')!;
+      expect(hintEl.textContent).toBe(hint);
 
-    const button = host.querySelector<HTMLButtonElement>('.etr-actions .etr-update-command')!;
-    expect(button.classList.contains('ui-button')).toBe(true);
-    expect(button.classList.contains('ui-button--secondary')).toBe(true);
-    expect(button.classList.contains('ui-button--xs')).toBe(true);
-    button.click();
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('kimi upgrade'));
-    await vi.waitFor(() => expect(button.textContent).toContain('Copied'));
+      const rules = [...styleEl.sheet!.cssRules]
+        .filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule && button.matches(rule.selectorText))
+        .map((rule) => rule.style);
+      const prop = (name: string): string => {
+        const declarations = rules.map((style) => style.getPropertyValue(name)).filter(Boolean);
+        return declarations[declarations.length - 1] ?? '';
+      };
+      expect(prop('margin-inline-start')).toBe('var(--space-2)');
+      expect(prop('color')).toBe('var(--color-link)');
+      expect(prop('text-decoration')).toContain('underline');
+      expect(prop('cursor')).toBe('pointer');
+    } finally {
+      styleEl.remove();
+    }
   });
 });
 
@@ -287,7 +296,7 @@ describe('HostsPanel', () => {
     expect(host.querySelector('.re-page-title')?.textContent).toContain('devbox');
   });
 
-  it('places copy update command, reconnect, and edit in one action row in the expanded failure card', async () => {
+  it('copies the update command inline from the expanded card without reconnecting', async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     const { connect } = mountPanel({
@@ -296,15 +305,13 @@ describe('HostsPanel', () => {
     await flush();
 
     await expandFailure();
-    const row = host.querySelector('.re-row-failure')!;
-    const actions = row.querySelector('.etr-actions')!;
-    expect(actions.querySelectorAll('button')).toHaveLength(3);
-    expect(actions.querySelector('.etr-update-command')).not.toBeNull();
-    expect(actions.querySelector('.re-row-reconnect')).not.toBeNull();
-    expect(actions.querySelector('.re-row-edit')).not.toBeNull();
-    expect(row.querySelector('.re-row-failure-actions')).toBeNull();
+    const solution = host.querySelector<HTMLElement>('.re-row-failure .etr-solution')!;
+    expect(solution.querySelector('.etr-hint')?.textContent).toBeTruthy();
+    expect(solution.querySelector('.etr-command')).not.toBeNull();
+    expect(host.querySelector('.re-row-failure-actions .re-row-reconnect')).not.toBeNull();
+    expect(host.querySelector('.re-row-failure-actions .re-row-edit')).not.toBeNull();
 
-    actions.querySelector<HTMLButtonElement>('.etr-update-command')!.click();
+    host.querySelector<HTMLButtonElement>('.re-row-failure .etr-update-command')!.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('kimi upgrade'));
     expect(connect).not.toHaveBeenCalled();
   });

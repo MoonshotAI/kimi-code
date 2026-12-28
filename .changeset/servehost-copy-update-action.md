@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Show the copy update and install command actions as buttons alongside the SSH host recovery actions.
+Separate the SSH host update and install command links from the hint text with spacing and link color.
