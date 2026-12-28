@@ -124,7 +124,7 @@ function distribute(
 			const proposed =
 				i === candidates.length - 1 || remainingWeight <= weight
 					? remaining
-					: Math.round((remaining * weight) / remainingWeight);
+					: Math.max(1, Math.floor((remaining * weight) / remainingWeight + 1e-9));
 			remainingWeight -= weight;
 			const capacity =
 				mode === "grow"

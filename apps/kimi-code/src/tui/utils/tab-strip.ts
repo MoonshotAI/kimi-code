@@ -1,6 +1,6 @@
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
-import chalk from 'chalk';
 
+import { bgHex, fgHex } from '#/tui/theme';
 import { contrastingTextColor } from '#/tui/theme/color-mix';
 import type { ColorPalette } from '#/tui/theme/colors';
 
@@ -22,8 +22,8 @@ export interface LayoutStyledTabStripOptions {
 function styleTab(label: string, isActive: boolean, colors: ColorPalette): string {
   const cell = ` ${label} `;
   return isActive
-    ? chalk.bgHex(colors.primary).hex(contrastingTextColor(colors.primary)).bold(cell)
-    : chalk.hex(colors.textMuted)(cell);
+    ? bgHex(colors.primary)(fgHex(contrastingTextColor(colors.primary)).bold(cell))
+    : fgHex(colors.textMuted)(cell);
 }
 
 export interface TabStripHitRange {
@@ -137,7 +137,7 @@ export function layoutTabStrip(opts: RenderTabStripOptions): TabStripLayout {
     segments: labels.map((label, i) => styleTab(label, i === activeIndex, colors)),
     activeIndex,
     width,
-    styleMarker: (text) => chalk.hex(colors.textMuted)(text),
+    styleMarker: (text) => fgHex(colors.textMuted)(text),
   });
 }
 

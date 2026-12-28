@@ -459,7 +459,10 @@ export class ProcessTerminal implements Terminal {
 		}
 	}
 
-	async drainInput(maxMs = 1000, idleMs = 50): Promise<void> {
+	async drainInput(
+		maxMs = process.env['SSH_CONNECTION'] || process.env['SSH_TTY'] ? 1000 : 250,
+		idleMs = 50,
+	): Promise<void> {
 		const shouldDisableKittyProtocol = this.keyboardProtocolPushed || this._kittyProtocolActive;
 		this.clearKeyboardProtocolNegotiationBuffer();
 		if (shouldDisableKittyProtocol) {

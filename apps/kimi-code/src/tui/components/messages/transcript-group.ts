@@ -20,11 +20,10 @@ import {
   type SpanStyle,
   type TuiPointerEvent,
 } from '@moonshot-ai/pi-tui/dom';
-import chalk from 'chalk';
 
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import { t } from '#/tui/i18n';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, fgHex } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { mixColors } from '#/tui/theme/color-mix';
 import type { PointerLook } from '#/tui/theme/theme';
@@ -695,7 +694,7 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
       }
       if (showLess) {
         const start = lines.length;
-        lines.push(`${chalk.hex(this.guideColor())('└ ')}${currentTheme.fg('textDim', t({ en: 'Show less', zh: '收起' }))}`);
+        lines.push(`${fgHex(this.guideColor())('└ ')}${currentTheme.fg('textDim', t({ en: 'Show less', zh: '收起' }))}`);
         regions.push({ start, end: lines.length, action: { kind: 'showLess', removedLines: lines.length - 2 } });
       }
     }
@@ -960,7 +959,7 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     );
     const height = headerHeight + drafts.reduce((total, member) => total + member.row.length + (member.detail?.length ?? 0), 0);
     const showLess = viewportRows !== undefined && height > viewportRows;
-    const guide = (text: string): string => chalk.hex(this.guideColor())(text);
+    const guide = (text: string): string => fgHex(this.guideColor())(text);
     const members = drafts.map((member, index): MemberFrame => {
       const branch = memberBranch(body, index, drafts.length, showLess);
       const reused = previous[index];

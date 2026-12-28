@@ -21,11 +21,10 @@ import {
   type PluginMcpServerInfo,
   type PluginSummary,
 } from '@moonshot-ai/kimi-code-sdk/lite';
-import chalk from 'chalk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { t, type LocalizedText } from '#/tui/i18n';
-import { currentTheme, type ColorToken } from '#/tui/theme';
+import { currentTheme, fgHex, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import {
   capabilityIdForMarketplaceEntry,
@@ -201,15 +200,15 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
     const serverItems = this.items.filter((item) => item.kind === 'plugin');
     const actionItems = this.items.filter((item) => item.kind === 'action');
     const lines: string[] = [
-      chalk.hex(colors.primary)('─'.repeat(width)),
-      chalk.hex(colors.primary).bold(` ${this.title()}`),
+      fgHex(colors.primary)('─'.repeat(width)),
+      fgHex(colors.primary).bold(` ${this.title()}`),
       mutedHintLine(` ${this.hint()}`, colors),
       '',
       sectionLabel(this.serversLabel(), colors),
     ];
 
     if (serverItems.length === 0) {
-      lines.push(chalk.hex(colors.textMuted)(`  ${t(NO_MCP_SERVERS)}`));
+      lines.push(fgHex(colors.textMuted)(`  ${t(NO_MCP_SERVERS)}`));
     } else {
       for (let i = 0; i < serverItems.length; i++) {
         lines.push(...this.renderItem(serverItems[i]!, i, width));
@@ -223,7 +222,7 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
     }
 
     lines.push('');
-    lines.push(chalk.hex(colors.primary)('─'.repeat(width)));
+    lines.push(fgHex(colors.primary)('─'.repeat(width)));
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
   }
 
@@ -232,11 +231,11 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
     const selected = index === this.selectedIndex;
     let line = formatPointerLabel(item.label, selected, colors);
     if (item.status !== undefined) {
-      line += '  ' + chalk.hex(colors[item.status.tone])(item.status.text);
+      line += '  ' + fgHex(colors[item.status.tone])(item.status.text);
     }
     const hint = this.serverHint(item);
     if (hint !== undefined) {
-      line += '  ' + chalk.hex(colors.warning)(hint);
+      line += '  ' + fgHex(colors.warning)(hint);
     }
     const descriptionWidth = Math.max(1, width - 4);
     const description = item.key === undefined ? item.description : `${item.key} · ${item.description}`;
@@ -558,7 +557,7 @@ function renderUrlInputBox(
   colors: ColorPalette,
 ): string[] {
   input.focused = focused;
-  const border = (s: string): string => chalk.hex(colors.primary)(s);
+  const border = (s: string): string => fgHex(colors.primary)(s);
   const boxWidth = Math.max(24, width - 2);
   const innerWidth = Math.max(10, boxWidth - 4);
   const inputLine = input.render(innerWidth)[0] ?? '';
@@ -1399,8 +1398,8 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
             })
           : this.marketplaceHint();
     const lines: string[] = [
-      chalk.hex(colors.primary)('─'.repeat(width)),
-      chalk.hex(colors.primary).bold(t({ en: ' Plugins', zh: ' 插件' })),
+      fgHex(colors.primary)('─'.repeat(width)),
+      fgHex(colors.primary).bold(t({ en: ' Plugins', zh: ' 插件' })),
       mutedHintLine(hint, colors),
       '',
       renderTabStrip({
@@ -1423,7 +1422,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
       Math.max(0, terminalRows - PLUGINS_PANEL_EXTERNAL_LINES),
     );
     while (lines.length < targetLines - 1) lines.push('');
-    lines.push(chalk.hex(colors.primary)('─'.repeat(width)));
+    lines.push(fgHex(colors.primary)('─'.repeat(width)));
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
   }
 
@@ -1435,7 +1434,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     const view = this.visibleListRange(rows.map((row) => row.length), reservedLines);
     if (installed.length === 0) {
       lines.push(
-        chalk.hex(colors.textMuted)(t({ en: '  No plugins installed.', zh: '  还没有安装插件。' })),
+        fgHex(colors.textMuted)(t({ en: '  No plugins installed.', zh: '  还没有安装插件。' })),
       );
     } else {
       for (let i = view.start; i < view.end; i++) {
@@ -1517,12 +1516,12 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     const status = pluginStatus(plugin);
     const update = this.installedUpdateStatus(plugin);
     let line = formatPointerLabel(plugin.displayName, index === this.selectedIndex, colors);
-    line += '  ' + chalk.hex(colors[status.tone])(status.text);
+    line += '  ' + fgHex(colors[status.tone])(status.text);
     if (update !== undefined) {
-      line += '  ' + chalk.hex(colors.warning)(updateText(update));
+      line += '  ' + fgHex(colors.warning)(updateText(update));
     }
     if (this.opts.pluginHint?.id === plugin.id) {
-      line += '  ' + chalk.hex(colors.warning)(this.opts.pluginHint.text);
+      line += '  ' + fgHex(colors.warning)(this.opts.pluginHint.text);
     }
     const descWidth = Math.max(1, width - 4);
     const out = [line];
@@ -1540,12 +1539,12 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     const colors = currentTheme.palette;
     if (this.market.status === 'loading' || this.market.status === 'idle') {
       lines.push(
-        chalk.hex(colors.textMuted)(t({ en: '  Loading marketplace…', zh: '  正在加载插件市场…' })),
+        fgHex(colors.textMuted)(t({ en: '  Loading marketplace…', zh: '  正在加载插件市场…' })),
       );
       if (entries.length === 0) return;
     } else if (this.market.status === 'error') {
       lines.push(
-        chalk.hex(colors.warning)(
+        fgHex(colors.warning)(
           t({
             en: `  Marketplace unavailable: ${this.market.message}`,
             zh: `  无法加载插件市场：${this.market.message}`,
@@ -1569,7 +1568,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     const view = this.visibleListRange(rows.map((row) => row.length), reservedLines);
     if (entries.length === 0) {
       lines.push(
-        chalk.hex(colors.textMuted)(t({ en: '  No plugins found.', zh: '  没有找到插件。' })),
+        fgHex(colors.textMuted)(t({ en: '  No plugins found.', zh: '  没有找到插件。' })),
       );
     } else {
       for (let i = view.start; i < view.end; i++) {
@@ -1602,7 +1601,7 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
     return [
       formatPointerLabel(entry.displayName, index === this.selectedIndex, colors) +
         '  ' +
-        chalk.hex(colors[status.tone])(status.text),
+        fgHex(colors[status.tone])(status.text),
       ...this.marketplaceRowDescription(entry, width).map((line) =>
         mutedHintLine(`    ${line}`, colors),
       ),
@@ -1619,14 +1618,14 @@ export class PluginsPanelComponent extends FormDialogContainer<PluginsPanelDom> 
   private renderInstalling(width: number): string[] {
     const colors = currentTheme.palette;
     const lines = [
-      chalk.hex(colors.primary)('─'.repeat(width)),
-      chalk.hex(colors.primary).bold(t({ en: ' Plugins', zh: ' 插件' })),
+      fgHex(colors.primary)('─'.repeat(width)),
+      fgHex(colors.primary).bold(t({ en: ' Plugins', zh: ' 插件' })),
       '',
-      chalk.hex(colors.textMuted)(
+      fgHex(colors.textMuted)(
         t({ en: `  Installing ${this.installing}…`, zh: `  正在安装 ${this.installing}…` }),
       ),
       '',
-      chalk.hex(colors.primary)('─'.repeat(width)),
+      fgHex(colors.primary)('─'.repeat(width)),
     ];
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
   }
@@ -1748,18 +1747,18 @@ function shownRows(
 
 function formatPointerLabel(label: string, selected: boolean, colors: ColorPalette): string {
   const pointer = selected ? SELECT_POINTER : ' ';
-  const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
-  const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
+  const labelStyle = selected ? fgHex(colors.primary).bold : fgHex(colors.text);
+  const prefix = fgHex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
   return prefix + labelStyle(label);
 }
 
 function sectionLabel(label: string, colors: ColorPalette): string {
-  return chalk.hex(colors.textDim).bold(` ${label}`);
+  return fgHex(colors.textDim).bold(` ${label}`);
 }
 
 function mutedHintLine(text: string, colors?: ColorPalette): string {
   if (colors !== undefined) {
-    return chalk.hex(colors.textMuted)(text);
+    return fgHex(colors.textMuted)(text);
   }
   return currentTheme.fg('textMuted', text);
 }

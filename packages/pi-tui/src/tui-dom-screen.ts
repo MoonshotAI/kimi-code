@@ -234,6 +234,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	/** The replies still to come. They come in order, so the last one is for the frame in flight. */
 	private repliesDue = 0;
 	private frameReplyTimer: NodeJS.Timeout | undefined;
+	private lostReplyTimer: NodeJS.Timeout | undefined;
 	/** Whether a frame was held back while another was in flight. */
 	private frameHeld = false;
 	protected override readonly textSelection: PageSelection;
@@ -704,7 +705,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	protected override consumeTerminalReply(data: string): boolean {
 		if (data !== STATUS_OK) return false;
 		this.dsrSupported = true;
-		if (this.repliesDue > 0 && --this.repliesDue === 0) this.releaseHeldFrame();
+		if (this.repliesDue > 0 && --this.repliesDue === 0) {
+			this.clearLostReplyTimer();
+			this.releaseHeldFrame();
+		}
 		return true;
 	}
 
@@ -717,11 +721,17 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			this.terminal.write(frame);
 			return;
 		}
+		this.clearLostReplyTimer();
 		this.terminal.write(frame + STATUS_QUERY);
 		this.frameInFlight = true;
 		this.repliesDue++;
 		this.frameReplyTimer = setTimeout(() => this.releaseHeldFrame(), FRAME_REPLY_TIMEOUT_MS);
 		this.frameReplyTimer.unref();
+	}
+
+	private clearLostReplyTimer(): void {
+		clearTimeout(this.lostReplyTimer);
+		this.lostReplyTimer = undefined;
 	}
 
 	private stopWaitingForReply(): void {
@@ -733,8 +743,14 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private releaseHeldFrame(): void {
 		this.stopWaitingForReply();
 		if (!this.frameHeld) {
-			// A reply that got lost is not to delay the frames after a pause.
-			this.repliesDue = 0;
+			if (this.repliesDue > 0) {
+				this.clearLostReplyTimer();
+				this.lostReplyTimer = setTimeout(() => {
+					this.lostReplyTimer = undefined;
+					if (!this.frameInFlight) this.repliesDue = 0;
+				}, FRAME_REPLY_TIMEOUT_MS * 4);
+				this.lostReplyTimer.unref();
+			}
 			return;
 		}
 		this.frameHeld = false;
@@ -758,6 +774,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.inDomPaste = false;
 		this.domPasteBuffer = "";
 		this.stopWaitingForReply();
+		this.clearLostReplyTimer();
 		this.repliesDue = 0;
 		this.frameHeld = false;
 		this.dsrSupported = false;

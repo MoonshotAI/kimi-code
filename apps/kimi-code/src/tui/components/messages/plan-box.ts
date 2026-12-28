@@ -2,10 +2,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { truncateToWidth, visibleWidth, type Component, type MarkdownTheme } from '@moonshot-ai/pi-tui';
-import chalk from 'chalk';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 import { t, type LocalizedText } from '#/tui/i18n';
+import { fgHex } from '#/tui/theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 
@@ -58,7 +58,7 @@ export class PlanBoxComponent implements Component {
     const horzLen = Math.max(2, safeWidth - LEFT_MARGIN - 2);
     const contentWidth = Math.max(1, horzLen - 2 * SIDE_PADDING);
 
-    const paint = (s: string): string => chalk.hex(this.borderHex)(s);
+    const paint = (s: string): string => fgHex(this.borderHex)(s);
     const indent = ' '.repeat(LEFT_MARGIN);
 
     const title = this.buildTitle(horzLen);
@@ -108,6 +108,6 @@ export class PlanBoxComponent implements Component {
   private buildStatusSuffix(): string {
     const status = this.status;
     if (status === undefined || status.label.length === 0) return '';
-    return ` · ${chalk.hex(status.colorHex)(status.label)}`;
+    return ` · ${fgHex(status.colorHex)(status.label)}`;
   }
 }

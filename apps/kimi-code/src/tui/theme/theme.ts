@@ -169,12 +169,20 @@ function resolveHexStyle(hex: string, background: boolean): ChalkInstance {
   return background ? chalk.bgHex(hex) : chalk.hex(hex);
 }
 
-function fgStyle(hex: string): ChalkInstance {
+export function fgHex(hex: string): ChalkInstance {
   return resolveHexStyle(hex, false);
 }
 
-function bgStyle(hex: string): ChalkInstance {
+export function bgHex(hex: string): ChalkInstance {
   return resolveHexStyle(hex, true);
+}
+
+function fgStyle(hex: string): ChalkInstance {
+  return fgHex(hex);
+}
+
+function bgStyle(hex: string): ChalkInstance {
+  return bgHex(hex);
 }
 
 function endsFaint(params: string): boolean {
