@@ -13,7 +13,7 @@ import {
   TIMEOUTS,
   until,
 } from '@moonshot-ai/testkit/fixtures';
-import { agent, edit, read, say, write } from '@moonshot-ai/testkit/model';
+import { agent, edit, read, say } from '@moonshot-ai/testkit/model';
 import {
   _electron,
   chromium,
@@ -47,6 +47,7 @@ interface ChaosErrorTracker {
   readonly consoleErrors: string[];
   readonly failedRequests: string[];
   readonly preConnectAuth401s: string[];
+  readonly webkitViewportWarnings: string[];
   readonly workers: string[];
   connected: boolean;
   allowIntentionalDiff500: boolean;
@@ -56,6 +57,7 @@ interface ChaosErrorTracker {
     consoleErrors: string[];
     failedRequests: string[];
     preConnectAuth401s: string[];
+    webkitViewportWarnings: string[];
     workers: string[];
   };
 }
@@ -130,12 +132,14 @@ function createErrorTracker(page: Page, serverOrigin: string, initialConnected: 
   const consoleErrors: string[] = [];
   const failedRequests: string[] = [];
   const preConnectAuth401s: string[] = [];
+  const webkitViewportWarnings: string[] = [];
   const workers: string[] = [];
   const tracker: ChaosErrorTracker = {
     pageErrors,
     consoleErrors,
     failedRequests,
     preConnectAuth401s,
+    webkitViewportWarnings,
     workers,
     connected: initialConnected,
     allowIntentionalDiff500: false,
@@ -154,6 +158,7 @@ function createErrorTracker(page: Page, serverOrigin: string, initialConnected: 
         consoleErrors: [...consoleErrors],
         failedRequests: [...failedRequests],
         preConnectAuth401s: [...preConnectAuth401s],
+        webkitViewportWarnings: [...webkitViewportWarnings],
         workers: [...workers],
       };
     },
@@ -169,6 +174,10 @@ function createErrorTracker(page: Page, serverOrigin: string, initialConnected: 
       preConnectAuth401s.push(text);
       return;
     }
+    if (SURFACE === 'webkit' && /Viewport argument key "interactive-widget" not recognized/i.test(text)) {
+      webkitViewportWarnings.push(text);
+      return;
+    }
     if (tracker.allowIntentionalDiff500 && (/fs:diff|500|Internal Server Error/i.test(text))) {
       return;
     }
@@ -181,7 +190,7 @@ function createErrorTracker(page: Page, serverOrigin: string, initialConnected: 
     const isBlob = url.startsWith('blob:');
     const isSameOrigin = url.startsWith(serverOrigin) || url.startsWith('app://');
     if (isBlob || isSameOrigin) {
-      if (errText === 'net::ERR_ABORTED') return;
+      if (!isBlob && (errText === 'net::ERR_ABORTED' || errText === 'Load request cancelled')) return;
       failedRequests.push(`${req.method()} ${url} -> ${errText}`);
     }
   });
@@ -703,6 +712,10 @@ it('Chaos Suite 1: ChangesPanel, FilePreview, TurnDiffPanel, WAAPI race, selecti
 
       // 1D: Real Selection & Copy accuracy attacks
       const copyReport: Record<string, unknown> = {};
+      const suite1SoftFailures: string[] = [];
+      const softCheck1 = (cond: boolean, msg: string) => {
+        if (!cond) suite1SoftFailures.push(msg);
+      };
 
       // 1D-1: ChangesPanel virtualized single-hunk selection (Click row -> Scroll -> Shift+Click row -> Ctrl+C)
       const singleHunkCard = panel.locator('.cfc[data-path="src/long-single-hunk.ts"]');
@@ -769,48 +782,91 @@ it('Chaos Suite 1: ChangesPanel, FilePreview, TurnDiffPanel, WAAPI race, selecti
         expect(shCopy.osText.split('\n').length).toBe(expectedShCount);
       }
 
-      // 1D-2: Drag / Selection starting on .cfc-hh / .cdl-gut -> Copy (no extra unselected lines)
+      // 1D-2: Drag / Selection starting on .cfc-hh AND on .cdl-gut -> Copy (no extra unselected lines)
       const megaCard = panel.locator('.cfc[data-path="src/mega-mixed.ts"]');
-      await megaCard.scrollIntoViewIfNeeded();
+      await megaCard.locator('.cfc-head').scrollIntoViewIfNeeded();
       await scheduler.wait(300);
       if ((await megaCard.locator('.cfc-tw').getAttribute('aria-expanded')) !== 'true') {
         await megaCard.locator('.cfc-tw').click();
         await scheduler.wait(400);
       }
-      await megaCard.locator('.cdl-row').first().waitFor({ state: 'visible' });
-      const gutterSelectionExpected = await megaCard.evaluate(() => {
-        const hh = document.querySelector<HTMLElement>('.cfc[data-path="src/mega-mixed.ts"] .cfc-hh');
-        const rows = Array.from(document.querySelectorAll<HTMLElement>('.cfc[data-path="src/mega-mixed.ts"] .cdl-row'));
-        const firstThree = rows.slice(0, 3);
-        const startAnchor = hh ?? firstThree[0]?.querySelector('.cdl-gut');
-        const endCode = firstThree[2]?.querySelector('.cdl-code');
-        if (!startAnchor || !endCode) return null;
+      await megaCard.locator('.cfc-hunk .cdl-row[data-row-index="2"]').first().waitFor({ state: 'visible' });
+      const hhSelectionInfo = await megaCard.evaluate(() => {
+        const hunk = document.querySelector<HTMLElement>('.cfc[data-path="src/mega-mixed.ts"] .cfc-hunk');
+        if (!hunk) return null;
+        const hh = hunk.querySelector<HTMLElement>('.cfc-hh');
+        const r0 = hunk.querySelector<HTMLElement>('.cdl-row[data-row-index="0"] .cdl-code');
+        const r1 = hunk.querySelector<HTMLElement>('.cdl-row[data-row-index="1"] .cdl-code');
+        const r2 = hunk.querySelector<HTMLElement>('.cdl-row[data-row-index="2"] .cdl-code');
+        if (!hh || !r0 || !r1 || !r2) return null;
         const range = document.createRange();
-        range.setStart(startAnchor, 0);
-        range.setEnd(endCode, endCode.childNodes.length);
+        range.setStart(hh, 0);
+        range.setEnd(r2, r2.childNodes.length);
         const sel = window.getSelection()!;
         sel.removeAllRanges();
         sel.addRange(range);
         return {
-          anchorClass: startAnchor.className,
-          expectedLines: firstThree.map((r) => r.querySelector('.cdl-code')?.textContent ?? ''),
+          hunkId: hunk.dataset.hunkId ?? null,
+          expectedLines: [r0.textContent ?? '', r1.textContent ?? '', r2.textContent ?? ''],
         };
       });
-      expect(gutterSelectionExpected).not.toBeNull();
+      expect(hhSelectionInfo).not.toBeNull();
+      await ctx.resetCopySpy();
+      await page.keyboard.press(`${mod}+c`);
+      await scheduler.wait(150);
+      const hhCopy = await ctx.readClipboardText();
+      const hhActual = hhCopy.setDataText ?? hhCopy.osText ?? '';
+      const hhActualLines = hhActual.split('\n');
+      copyReport['hunkHeaderStartCopy'] = {
+        hunkId: hhSelectionInfo!.hunkId,
+        expectedCount: 3,
+        actualLineCount: hhActualLines.length,
+        setDataCount: hhCopy.setDataCount,
+        exactMatch: hhActual === hhSelectionInfo!.expectedLines.join('\n'),
+        actualPreview: hhActualLines.slice(0, 6),
+      };
+      softCheck1(
+        hhActualLines.length === 3 && hhActual === hhSelectionInfo!.expectedLines.join('\n'),
+        `1D-2a (.cfc-hh start copy): expected 3 exact lines, got ${hhActualLines.length} lines (preview=${JSON.stringify(hhActualLines.slice(0, 4))})`,
+      );
+
+      // 1D-2b: Selection starting on .cdl-gut of row 1 to .cdl-code of row 3
+      const gutSelectionInfo = await megaCard.evaluate(() => {
+        const hunk = document.querySelector<HTMLElement>('.cfc[data-path="src/mega-mixed.ts"] .cfc-hunk');
+        if (!hunk) return null;
+        const g1 = hunk.querySelector<HTMLElement>('.cdl-row[data-row-index="1"] .cdl-gut');
+        const c1 = hunk.querySelector<HTMLElement>('.cdl-row[data-row-index="1"] .cdl-code');
+        const c2 = hunk.querySelector<HTMLElement>('.cdl-row[data-row-index="2"] .cdl-code');
+        const c3 = hunk.querySelector<HTMLElement>('.cdl-row[data-row-index="3"] .cdl-code');
+        if (!g1 || !c1 || !c2 || !c3) return null;
+        const range = document.createRange();
+        range.setStart(g1, 0);
+        range.setEnd(c3, c3.childNodes.length);
+        const sel = window.getSelection()!;
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return {
+          expectedLines: [c1.textContent ?? '', c2.textContent ?? '', c3.textContent ?? ''],
+        };
+      });
+      expect(gutSelectionInfo).not.toBeNull();
       await ctx.resetCopySpy();
       await page.keyboard.press(`${mod}+c`);
       await scheduler.wait(150);
       const gutCopy = await ctx.readClipboardText();
       const gutActual = gutCopy.setDataText ?? gutCopy.osText ?? '';
-      copyReport['gutterOrHeaderStartCopy'] = {
-        anchorClass: gutterSelectionExpected!.anchorClass,
-        expectedCount: gutterSelectionExpected!.expectedLines.length,
-        actualLineCount: gutActual.split('\n').length,
+      const gutActualLines = gutActual.split('\n');
+      copyReport['gutterStartCopy'] = {
+        expectedCount: 3,
+        actualLineCount: gutActualLines.length,
         setDataCount: gutCopy.setDataCount,
-        matchesLastLine: gutActual.includes(gutterSelectionExpected!.expectedLines[2]!.trim()),
+        matchesExpected: gutActualLines.length === 3 && gutActual.includes(gutSelectionInfo!.expectedLines[2]!.trim()),
+        actualPreview: gutActualLines.slice(0, 6),
       };
-      expect(gutActual).toContain(gutterSelectionExpected!.expectedLines[2]!.trim());
-      expect(gutActual.split('\n').length).toBeLessThanOrEqual(5);
+      softCheck1(
+        gutActualLines.length === 3 && gutActual.includes(gutSelectionInfo!.expectedLines[2]!.trim()),
+        `1D-2b (.cdl-gut start copy): expected 3 lines ending with row 3, got ${gutActualLines.length} lines`,
+      );
 
       // 1D-3: Comment <textarea> Ctrl+A -> Copy (must NOT be hijacked by diff copy handler)
       const firstMegaRow = megaCard.locator('.cdl-row').first();
@@ -845,23 +901,37 @@ it('Chaos Suite 1: ChangesPanel, FilePreview, TurnDiffPanel, WAAPI race, selecti
         await panel.getByRole('button', { name: 'Refresh', exact: true }).click();
         const staleBanner = megaCard.locator('.cfc-stale');
         await staleBanner.waitFor({ state: 'visible', timeout: 10_000 });
-        const bannerText = await staleBanner.evaluate((el) => {
-          const span = el.querySelector('span') ?? el;
+        const bannerInfo = await staleBanner.evaluate((el) => {
+          const span = el.querySelector<HTMLElement>('span') ?? el;
           const range = document.createRange();
           range.selectNodeContents(span);
           const sel = window.getSelection()!;
           sel.removeAllRanges();
           sel.addRange(range);
-          return (span.textContent ?? '').trim();
+          return {
+            bannerText: (span.textContent ?? '').trim(),
+            computedUserSelect: getComputedStyle(span).userSelect,
+            selectionString: sel.toString(),
+          };
         });
         await ctx.resetCopySpy();
         await page.keyboard.press(`${mod}+c`);
         await scheduler.wait(150);
         const staleCopy = await ctx.readClipboardText();
-        copyReport['staleBannerCopy'] = { bannerText, ...staleCopy };
-        expect(staleCopy.setDataCount, 'Diff copy handler must NOT hijack .cfc-stale banner copy').toBe(0);
+        copyReport['staleBannerCopy'] = { ...bannerInfo, ...staleCopy };
+        softCheck1(staleCopy.setDataCount === 0, `1D-4 (.cfc-stale banner copy): diff handler must NOT call setData (got count=${staleCopy.setDataCount}, text=${JSON.stringify(staleCopy.setDataText)})`);
         if (SURFACE !== 'webkit' && staleCopy.osText !== null) {
-          expect(staleCopy.osText.trim()).toBe(bannerText);
+          if (bannerInfo.computedUserSelect === 'none') {
+            softCheck1(
+              staleCopy.osText === '__CHAOS_CLIP_SENTINEL__' || staleCopy.osText.trim() === bannerInfo.bannerText,
+              `1D-4 (.cfc-stale banner copy): clipboard must not be overwritten with diff code (got ${JSON.stringify(staleCopy.osText)})`,
+            );
+          } else {
+            softCheck1(
+              staleCopy.osText.trim() === bannerInfo.bannerText,
+              `1D-4 (.cfc-stale banner copy): expected ${JSON.stringify(bannerInfo.bannerText)}, got ${JSON.stringify(staleCopy.osText)}`,
+            );
+          }
         }
       } finally {
         await page.unroute('**/fs:diff', failDiffRoute);
@@ -1025,8 +1095,12 @@ it('Chaos Suite 1: ChangesPanel, FilePreview, TurnDiffPanel, WAAPI race, selecti
       expect(turnDiffStats.rows).toBeGreaterThan(0);
       expect(turnDiffStats.colored).toBeGreaterThan(0);
 
+      report['suite1SoftFailures'] = suite1SoftFailures;
+      expect(suite1SoftFailures, `Suite 1 failures: ${suite1SoftFailures.join(' | ')}`).toEqual([]);
       errors.assertClean('suite1-final');
       } finally {
+        report['copy'] = report['copy'] ?? copyReport;
+        report['suite1SoftFailures'] = report['suite1SoftFailures'] ?? suite1SoftFailures;
         report['errors'] = errors.snapshot();
         await saveReport('suite1-changes', report);
       }
@@ -1066,6 +1140,7 @@ it('Chaos Suite 2: Blob image cache >70 MiB concurrent eviction, same-path overw
       totalBytes += buf.byteLength;
       await writeFile(join(imgDir, `med-${i}.png`), buf);
     }
+    await writeFile(join(imgDir, 'mutated.txt'), 'version-1\n');
     expect(totalBytes).toBeGreaterThan(70 * 1024 * 1024);
 
     const filler = Array.from({ length: 24 }, (_, k) => `- Detailed image review item ${k + 1} with spacing to force transcript virtualization.`).join('\n');
@@ -1123,33 +1198,48 @@ it('Chaos Suite 2: Blob image cache >70 MiB concurrent eviction, same-path overw
       await page.getByText('SUITE2_READY_MARKER', { exact: true }).last().waitFor();
 
       const waitVisibleImgsLoaded = async (label: string) => {
-        await page.waitForFunction(
-          () => {
+        const deadline = Date.now() + 30_000;
+        let stableGood = 0;
+        let lastSnap: {
+          totalImgs: number;
+          visibleCount: number;
+          brokenVisible: Array<{ alt: string; src: string; complete: boolean; naturalWidth: number; naturalHeight: number }>;
+          blobSrcCount: number;
+        } = { totalImgs: 0, visibleCount: 0, brokenVisible: [], blobSrcCount: 0 };
+
+        while (Date.now() < deadline) {
+          lastSnap = await page.evaluate(() => {
             const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('.panes.chat-scroll img'));
             const visible = imgs.filter((img) => {
               const r = img.getBoundingClientRect();
               return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight;
             });
-            return visible.length > 0 && visible.every((img) => img.complete && img.naturalWidth > 0);
-          },
-          undefined,
-          { timeout: 30_000 },
-        );
-        const snap = await page.evaluate(() => {
-          const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('.panes.chat-scroll img'));
-          const visible = imgs.filter((img) => {
-            const r = img.getBoundingClientRect();
-            return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight;
+            return {
+              totalImgs: imgs.length,
+              visibleCount: visible.length,
+              brokenVisible: visible
+                .filter((i) => !i.complete || i.naturalWidth === 0)
+                .map((i) => ({
+                  alt: i.alt,
+                  src: i.src.slice(0, 80),
+                  complete: i.complete,
+                  naturalWidth: i.naturalWidth,
+                  naturalHeight: i.naturalHeight,
+                })),
+              blobSrcCount: imgs.filter((i) => i.src.startsWith('blob:')).length,
+            };
           });
-          return {
-            totalImgs: imgs.length,
-            visibleCount: visible.length,
-            brokenVisible: visible.filter((i) => !i.complete || i.naturalWidth === 0).map((i) => ({ alt: i.alt, src: i.src.slice(0, 60) })),
-            blobSrcCount: imgs.filter((i) => i.src.startsWith('blob:')).length,
-          };
-        });
-        expect(snap.brokenVisible, `${label}: zero broken visible images`).toEqual([]);
-        return snap;
+          if (lastSnap.visibleCount > 0 && lastSnap.brokenVisible.length === 0) {
+            stableGood += 1;
+            if (stableGood >= 2) break;
+          } else {
+            stableGood = 0;
+          }
+          await scheduler.wait(300);
+        }
+        expect(lastSnap.visibleCount, `${label}: expected visible images`).toBeGreaterThan(0);
+        expect(lastSnap.brokenVisible, `${label}: zero broken visible images after settle`).toEqual([]);
+        return lastSnap;
       };
 
       await waitVisibleImgsLoaded('initial-bottom');
@@ -1231,7 +1321,8 @@ it('Chaos Suite 2: Blob image cache >70 MiB concurrent eviction, same-path overw
       // Also test in-session mutating-tool invalidation on big-5.png (>10 MiB, TEAL -> BRIGHT YELLOW)
       await writeFile(join(imgDir, 'big-5.png'), makeSolidUncompressedPng(2048, 1920, [245, 235, 20]));
       session.model.script(
-        write({ path: 'chaos-imgs/mutated.txt', content: 'mutated' }),
+        read('chaos-imgs/mutated.txt'),
+        edit({ path: 'chaos-imgs/mutated.txt', old_string: 'version-1', new_string: 'version-2' }),
         say('In-session refreshed ![target-live-big](chaos-imgs/big-5.png)\n\nSUITE2_LIVE_MUTATED'),
       );
       await session.server.prompt(sidA, 'Refresh image');
@@ -1529,11 +1620,53 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
         return { current: Number(m[1]), total: Number(m[2]), capped: m[3] === '+', raw: label };
       };
 
+      const suite3SoftFailures: string[] = [];
+      const softCheck3 = (cond: boolean, msg: string) => {
+        if (!cond) suite3SoftFailures.push(msg);
+      };
+
       const initialCountLabel = (await countEl.textContent())?.trim() ?? '';
       const initialParsed = parseCounter(initialCountLabel);
-      report['searchGroundTruth'] = { initialCountLabel, initialParsed, expectedVisibleNeedleHits };
+      // Forensic DOM inspection of mounted rows to pinpoint ANY model-vs-DOM count mismatch!
+      const mountedSearchForensics = await page.evaluate(() => {
+        const rows = Array.from(document.querySelectorAll<HTMLElement>('.panes.chat-scroll [data-row-key]'));
+        return rows.map((row) => {
+          const text = row.innerText ?? '';
+          const rawText = row.textContent ?? '';
+          const details = Array.from(row.querySelectorAll('details')).map((d) => ({
+            open: d.open,
+            summary: d.querySelector('summary')?.textContent?.trim() ?? '',
+            innerHasNeedle: (d.innerText ?? '').includes('CHAOS_NEEDLE_7370'),
+            rawHasNeedle: (d.textContent ?? '').includes('CHAOS_NEEDLE_7370'),
+          }));
+          const diffs = Array.from(row.querySelectorAll('diffs-container')).map((dc) => ({
+            hasShadow: dc.shadowRoot !== null,
+            shadowNeedleCount: ((dc.shadowRoot?.textContent ?? '').match(/CHAOS_NEEDLE_7370/g) ?? []).length,
+            fallbackCount: dc.closest('.code-block-container')?.querySelectorAll('pre.code-pre-fallback').length ?? 0,
+            fallbackVisible: Array.from(dc.closest('.code-block-container')?.querySelectorAll<HTMLElement>('pre.code-pre-fallback') ?? []).map((p) => p.getBoundingClientRect().height > 0),
+          }));
+          const codeBlocks = Array.from(row.querySelectorAll<HTMLElement>('.code-block-container')).map((cb) => ({
+            headerTitle: cb.querySelector('.code-header-title')?.textContent?.trim() ?? '',
+            previewActive: cb.classList.contains('markdown-preview-active'),
+            innerNeedleCount: ((cb.innerText ?? '').match(/CHAOS_NEEDLE_7370/g) ?? []).length,
+            rawNeedleCount: ((cb.textContent ?? '').match(/CHAOS_NEEDLE_7370/g) ?? []).length,
+          }));
+          return {
+            key: row.getAttribute('data-row-key'),
+            innerNeedleCount: (text.match(/CHAOS_NEEDLE_7370/g) ?? []).length,
+            rawNeedleCount: (rawText.match(/CHAOS_NEEDLE_7370/g) ?? []).length,
+            details,
+            diffs,
+            codeBlocks,
+          };
+        }).filter((r) => r.rawNeedleCount > 0 || r.details.length > 0 || r.diffs.length > 0 || r.codeBlocks.length > 0);
+      });
+      report['searchGroundTruth'] = { initialCountLabel, initialParsed, expectedVisibleNeedleHits, mountedSearchForensics };
       expect(initialParsed, `Search counter must be valid: "${initialCountLabel}"`).not.toBeNull();
-      expect(initialParsed!.total, 'Ctrl+F total must match visible ground truth across prose + small code + Shadow DOM diffs-container + open details + ~~~md preview').toBe(expectedVisibleNeedleHits);
+      softCheck3(
+        initialParsed!.total === expectedVisibleNeedleHits,
+        `Ctrl+F initial total mismatch: got ${initialParsed!.total}, expected ${expectedVisibleNeedleHits}`,
+      );
 
       const verifyActiveRingVisible = async (stepLabel: string) => {
         await page.waitForFunction(
@@ -1556,25 +1689,62 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
         return parsed!;
       };
 
-      const navTrace: Array<{ dir: string; current: number; total: number }> = [];
+      const navTrace: Array<{ dir: string; current: number; total: number; driftNote?: unknown }> = [];
       let prevIdx = initialParsed!.current;
+      let prevTotal = initialParsed!.total;
+      const captureDriftContext = async () =>
+        page.evaluate(() => {
+          const rows = Array.from(document.querySelectorAll<HTMLElement>('.panes.chat-scroll [data-row-key]'));
+          return rows.map((row) => ({
+            key: row.getAttribute('data-row-key'),
+            heading: row.querySelector('h3')?.textContent?.trim() ?? null,
+            details: Array.from(row.querySelectorAll('details')).map((d) => ({
+              open: d.open,
+              summary: d.querySelector('summary')?.textContent?.trim() ?? '',
+              outerHtmlSnippet: d.outerHTML.slice(0, 180),
+            })),
+            diffs: Array.from(row.querySelectorAll('diffs-container')).map((dc) => ({
+              hasShadow: dc.shadowRoot !== null,
+              shadowHasNeedle: (dc.shadowRoot?.textContent ?? '').includes('CHAOS_NEEDLE_7370'),
+              hostHidden: dc.closest('[data-markstream-host-hidden]')?.getAttribute('data-markstream-host-hidden') ?? null,
+              editorVis: dc.closest<HTMLElement>('.code-editor-container')?.style.visibility ?? null,
+              fallbackVisible: Array.from(dc.closest('.code-block-container')?.querySelectorAll<HTMLElement>('pre.code-pre-fallback') ?? []).map((p) => ({
+                h: Math.round(p.getBoundingClientRect().height),
+                hasNeedle: (p.textContent ?? '').includes('CHAOS_NEEDLE_7370'),
+              })),
+            })),
+          })).filter((r) => r.details.length > 0 || r.diffs.length > 0);
+        });
+
       for (let i = 0; i < 20; i++) {
         await page.keyboard.press('Enter');
         await scheduler.wait(220);
         const cur = await verifyActiveRingVisible(`Enter-${i + 1}`);
         expect(cur.current, `Enter #${i + 1} counter must not get stuck at ${prevIdx}`).not.toBe(prevIdx);
+        let driftNote: unknown;
+        if (cur.total !== prevTotal) {
+          driftNote = { from: prevTotal, to: cur.total, mounted: await captureDriftContext() };
+          softCheck3(false, `Ctrl+F total drifted during Enter #${i + 1}: ${prevTotal} -> ${cur.total}`);
+          prevTotal = cur.total;
+        }
         prevIdx = cur.current;
-        navTrace.push({ dir: 'next', current: cur.current, total: cur.total });
+        navTrace.push({ dir: 'next', current: cur.current, total: cur.total, ...(driftNote ? { driftNote } : {}) });
       }
       for (let i = 0; i < 10; i++) {
         await page.keyboard.press('Shift+Enter');
         await scheduler.wait(220);
         const cur = await verifyActiveRingVisible(`Shift+Enter-${i + 1}`);
         expect(cur.current, `Shift+Enter #${i + 1} counter must not get stuck at ${prevIdx}`).not.toBe(prevIdx);
+        let driftNote: unknown;
+        if (cur.total !== prevTotal) {
+          driftNote = { from: prevTotal, to: cur.total, mounted: await captureDriftContext() };
+          softCheck3(false, `Ctrl+F total drifted during Shift+Enter #${i + 1}: ${prevTotal} -> ${cur.total}`);
+          prevTotal = cur.total;
+        }
         prevIdx = cur.current;
-        navTrace.push({ dir: 'prev', current: cur.current, total: cur.total });
+        navTrace.push({ dir: 'prev', current: cur.current, total: cur.total, ...(driftNote ? { driftNote } : {}) });
       }
-      report['searchNavigation'] = { steps: navTrace.length, sample: navTrace.slice(0, 6), tail: navTrace.slice(-4) };
+      report['searchNavigation'] = { steps: navTrace.length, sample: navTrace.slice(0, 6), tail: navTrace.slice(-4), drifts: navTrace.filter((x) => x.driftNote !== undefined) };
       errors.assertClean('suite3-search-navigation');
 
       // Check 3B: High-frequency token (>1000 matches) displays 1000+ cap cleanly without freezing
@@ -1597,12 +1767,9 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
       expect(capMs).toBeLessThan(8000);
 
       // Check 3C: Toggle <details> open/closed while Ctrl+F is open -> match count updates dynamically
-      await searchInput.fill('CHAOS_NEEDLE_7370');
-      await page.waitForFunction(
-        (expected) => new RegExp(`/${expected}\\b`).test(document.querySelector('.tsearch-count')?.textContent ?? ''),
-        expectedVisibleNeedleHits,
-        { timeout: 10_000 },
-      );
+      await searchInput.fill('DETAILS_TOGGLE_UNIQUE');
+      await scheduler.wait(350);
+      const beforeDetailsLabel = ((await countEl.textContent()) ?? '').trim();
       // Scroll to bottom where Toggleable Chaos Details lives
       await page.locator('.panes.chat-scroll').evaluate((el) => {
         el.scrollTop = el.scrollHeight;
@@ -1612,19 +1779,22 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
       await toggleSummary.scrollIntoViewIfNeeded();
       await toggleSummary.click();
       await page.waitForFunction(
-        (expected) => new RegExp(`/${expected}\\b`).test(document.querySelector('.tsearch-count')?.textContent ?? ''),
-        expectedVisibleNeedleHits + 1,
+        () => /\b1\/1\b/.test(document.querySelector('.tsearch-count')?.textContent ?? ''),
+        undefined,
         { timeout: 10_000 },
       );
       const afterDetailsOpenLabel = ((await countEl.textContent()) ?? '').trim();
       await toggleSummary.click();
       await page.waitForFunction(
-        (expected) => new RegExp(`/${expected}\\b`).test(document.querySelector('.tsearch-count')?.textContent ?? ''),
-        expectedVisibleNeedleHits,
+        () => !/\b1\/1\b/.test(document.querySelector('.tsearch-count')?.textContent ?? ''),
+        undefined,
         { timeout: 10_000 },
       );
       const afterDetailsCloseLabel = ((await countEl.textContent()) ?? '').trim();
-      report['detailsToggleSearch'] = { afterDetailsOpenLabel, afterDetailsCloseLabel };
+      report['detailsToggleSearch'] = { beforeDetailsLabel, afterDetailsOpenLabel, afterDetailsCloseLabel };
+      // Restore search to CHAOS_NEEDLE_7370 for the continuous 8,000px scroll test!
+      await searchInput.fill('CHAOS_NEEDLE_7370');
+      await scheduler.wait(350);
 
       // Check 3D: Continuous 8,000px scroll while Ctrl+F is open — measure frame intervals (assert NO 1500ms stall)
       const scrollPerf = await page.evaluate(async () => {
@@ -1764,8 +1934,11 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
       expect(agentAfter.atMoved, 'Reactivated AgentDetailPanel must still scroll cleanly').toBeGreaterThan(100);
       expect(agentAfter.codebars, 'Reactivated AgentDetailPanel must keep code/table scrollbars').toBeGreaterThan(0);
 
+      report['suite3SoftFailures'] = suite3SoftFailures;
+      expect(suite3SoftFailures, `Suite 3 failures: ${suite3SoftFailures.join(' | ')}`).toEqual([]);
       errors.assertClean('suite3-final');
       } finally {
+        report['suite3SoftFailures'] = report['suite3SoftFailures'] ?? suite3SoftFailures;
         report['errors'] = errors.snapshot();
         await saveReport('suite3-search-markdown-agent', report);
       }
