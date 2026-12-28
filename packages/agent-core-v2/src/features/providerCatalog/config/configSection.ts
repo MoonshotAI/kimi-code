@@ -264,6 +264,7 @@ export const ModelOverrideSchema = ModelBaseSchema.omit({
   provider: true,
   model: true,
   betaApi: true,
+  fold: true,
   upgrade: true,
 }).partial();
 

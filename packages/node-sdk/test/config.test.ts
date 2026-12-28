@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { createKimiConfigRpc, createKimiHarness, loadRuntimeConfigSafe } from '#/index';
 import {
   configToTomlData,
-  effectiveModelAlias,
   parseConfigString,
   readConfigFileForUpdate,
   writeConfigFile,
@@ -157,24 +156,6 @@ max_context_size = "large"
     delete config.models?.['kimi/folded']?.fold;
     await writeConfigFile(file, config);
     expect(await readFile(file, 'utf-8')).not.toContain('fold = true');
-  });
-
-  it('merges overrides.fold over top-level fold for effective model aliases', () => {
-    const effective = effectiveModelAlias({
-      provider: 'kimi',
-      model: 'k2',
-      maxContextSize: 131072,
-      fold: true,
-      overrides: { fold: false },
-    });
-    const enabled = effectiveModelAlias({
-      provider: 'kimi',
-      model: 'legacy',
-      maxContextSize: 131072,
-      overrides: { fold: true },
-    });
-    expect(effective.fold).toBe(false);
-    expect(enabled.fold).toBe(true);
   });
 
   it('rejects an invalid [loop_control] max_attempts_per_step the way the engine does', async () => {

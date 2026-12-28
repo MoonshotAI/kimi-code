@@ -102,6 +102,7 @@ export const ModelAliasOverrideSchema = ModelAliasBaseSchema.omit({
   protocol: true,
   betaApi: true,
   baseUrl: true,
+  fold: true,
   upgrade: true,
 }).partial();
 
