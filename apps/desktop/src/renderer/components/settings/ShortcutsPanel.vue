@@ -408,12 +408,12 @@ onUnmounted(() => {
 }
 .sc-row__title {
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text);
 }
 .sc-row__hint {
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-faint);
 }
 .sc-match {
@@ -437,7 +437,7 @@ onUnmounted(() => {
   background: var(--color-hover);
   color: var(--color-text);
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
 }
 .sc-record-placeholder {
   color: var(--color-text-faint);
@@ -449,7 +449,7 @@ onUnmounted(() => {
   color: var(--color-text-muted);
   font: inherit;
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   white-space: nowrap;
   cursor: pointer;
   transition: color var(--duration-base) var(--ease-out);
@@ -466,7 +466,7 @@ onUnmounted(() => {
 }
 .sc-unassigned {
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text-faint);
 }
 .sc-actions {

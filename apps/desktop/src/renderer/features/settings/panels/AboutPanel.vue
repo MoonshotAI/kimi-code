@@ -273,12 +273,12 @@ const checkResultText = computed(() => {
 <style scoped>
 .about-row-title {
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text);
 }
 .about-row-hint {
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-faint);
 }
 .debug-context-row {
@@ -290,7 +290,7 @@ const checkResultText = computed(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text-muted);
 }
 .app-version-trigger {

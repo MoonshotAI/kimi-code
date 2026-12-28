@@ -727,10 +727,10 @@ html[data-color-scheme="dark"] {
 /* Font-scale steps — the only state the type system switches on. :root doubles
    as the Medium fallback, so an unknown/missing value degrades to Medium. */
 :root,
-html[data-font-scale="medium"]  { --base-font: 14px; }
-html[data-font-scale="small"]   { --base-font: 12px; }
-html[data-font-scale="large"]   { --base-font: 16px; }
-html[data-font-scale="xlarge"]  { --base-font: 18px; }
+html[data-font-scale="medium"]  { --base-font: 14px; --ui-density: 1; }
+html[data-font-scale="small"]   { --base-font: 12px; --ui-density: calc(12 / 14); }
+html[data-font-scale="large"]   { --base-font: 16px; --ui-density: calc(16 / 14); }
+html[data-font-scale="xlarge"]  { --base-font: 18px; --ui-density: calc(18 / 14); }
 
 /* Type-scale utility classes: font-size from the token, line-height locked to
    an integer px via round(size × ratio). UI group is for

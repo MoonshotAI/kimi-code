@@ -78,8 +78,8 @@ function onKeydown(event: KeyboardEvent): void {
   gap: var(--space-6);
   font-family: var(--font-ui);
 }
-.settings-row--one-line { min-height: 42px; padding: 11px 0; }
-.settings-row--two-line { min-height: 62px; padding: var(--space-3) 0; }
+.settings-row--one-line { min-height: calc(42px * var(--ui-density)); padding: calc(11px * var(--ui-density)) 0; }
+.settings-row--two-line { min-height: calc(62px * var(--ui-density)); padding: var(--space-3) 0; }
 
 .settings-row.is-interactive { cursor: pointer; }
 .settings-row.is-disabled { cursor: default; }
@@ -87,7 +87,7 @@ function onKeydown(event: KeyboardEvent): void {
 .settings-row__main {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: calc(10px * var(--ui-density));
   flex: 1;
   min-width: 0;
 }
@@ -104,7 +104,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 .settings-row__title {
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text);
 }
 .settings-row__hint {
@@ -112,13 +112,13 @@ function onKeydown(event: KeyboardEvent): void {
   align-items: flex-start;
   gap: var(--space-1);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-faint);
 }
 .settings-row__hint-icon {
   display: inline-flex;
   align-items: center;
-  height: 18px;
+  height: calc(18px * var(--ui-density));
   flex: none;
 }
 .settings-row__hint-text {

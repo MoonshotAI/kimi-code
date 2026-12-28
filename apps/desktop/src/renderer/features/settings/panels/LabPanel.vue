@@ -325,12 +325,12 @@ const groups = computed(() => [
 <style scoped>
 .lab-row-title {
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text);
 }
 .lab-row-hint {
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-faint);
 }
 .lab-beta-toggle {
@@ -345,7 +345,7 @@ const groups = computed(() => [
 }
 .lab-beta-toggle-label {
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text-muted);
   white-space: nowrap;
 }

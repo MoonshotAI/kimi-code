@@ -496,7 +496,7 @@ onUnmounted(() => {
   color: var(--color-text);
   font: inherit;
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   cursor: pointer;
   transition: background var(--duration-base) var(--ease-out);
 }
@@ -575,7 +575,7 @@ onUnmounted(() => {
   padding: var(--space-2) var(--menu-item-padding-inline) var(--space-1);
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -593,7 +593,7 @@ onUnmounted(() => {
   color: var(--color-text);
   font: inherit;
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   text-align: left;
   cursor: pointer;
 }
@@ -621,7 +621,7 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-faint);
 }
 .mpm-row__label {
@@ -638,6 +638,6 @@ onUnmounted(() => {
   padding: var(--space-1) var(--menu-item-padding-inline) var(--space-2);
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
 }
 </style>

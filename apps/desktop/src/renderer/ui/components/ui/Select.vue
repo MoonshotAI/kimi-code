@@ -597,8 +597,8 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: 32px;
-  padding: var(--space-1) var(--space-2);
+  min-height: calc(32px * var(--ui-density));
+  padding: calc(4px * var(--ui-density)) calc(8px * var(--ui-density));
   border: none;
   border-radius: var(--radius-select-option);
   background: transparent;

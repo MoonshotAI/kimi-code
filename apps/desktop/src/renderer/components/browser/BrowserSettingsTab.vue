@@ -672,7 +672,7 @@ onUnmounted(() => {
 .bsp-date-title {
   margin-bottom: var(--space-1-5);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-faint);
 }
 .bsp-section {
@@ -681,12 +681,12 @@ onUnmounted(() => {
 .bsp-row-title {
   color: var(--color-text);
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
 }
 .bsp-row-hint {
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
 }
 .bsp-item :deep(.settings-row__main) {
   gap: var(--space-3);
@@ -706,7 +706,7 @@ onUnmounted(() => {
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-regular);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -715,7 +715,7 @@ onUnmounted(() => {
   overflow: hidden;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -754,7 +754,7 @@ onUnmounted(() => {
   margin-top: var(--space-1);
   color: var(--color-text);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   overflow-wrap: anywhere;
   word-break: break-all;
 }

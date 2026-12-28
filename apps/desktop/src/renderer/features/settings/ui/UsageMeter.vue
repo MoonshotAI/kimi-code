@@ -123,7 +123,7 @@ const percent = computed(() => {
   text-align: right;
   white-space: nowrap;
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text);
   font-variant-numeric: tabular-nums;
 }
@@ -133,7 +133,7 @@ const percent = computed(() => {
   gap: var(--space-3);
   height: 18px;
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-muted);
 }
 .usage-meter__legend-item {

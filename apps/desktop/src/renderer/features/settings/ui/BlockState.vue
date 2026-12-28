@@ -54,7 +54,7 @@ const emit = defineEmits<{ retry: [] }>();
 }
 .block-state__title {
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text-muted);
 }
 .block-state--empty .block-state__title {
@@ -71,7 +71,7 @@ const emit = defineEmits<{ retry: [] }>();
 }
 .block-state__hint {
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-faint);
 }
 .block-state__action {

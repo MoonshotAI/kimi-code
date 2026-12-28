@@ -690,7 +690,7 @@ const onSize = useFontSizePref(props.target, props.sourcePanel);
   flex: none;
   margin-inline-start: var(--space-05);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
 }
 .fs-chip-origin--muted { color: var(--color-text-faint); }
 .fs-chip-origin--warning { color: var(--color-warning); }

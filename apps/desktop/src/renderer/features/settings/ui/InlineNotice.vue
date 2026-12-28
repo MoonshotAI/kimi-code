@@ -44,7 +44,7 @@ const icon = computed(() => (props.tone === 'danger' ? 'exclamation' : 'alert-tr
   min-height: 18px;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
 }
 .inline-notice--warning { color: var(--color-warning); }
 .inline-notice--danger { color: var(--color-danger); }

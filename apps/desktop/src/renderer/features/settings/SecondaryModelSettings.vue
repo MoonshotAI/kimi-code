@@ -826,7 +826,7 @@ onBeforeUnmount(() => {
 .sm-value {
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text);
   max-width: 240px;
   overflow: hidden;
@@ -873,7 +873,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -885,7 +885,7 @@ onBeforeUnmount(() => {
 .sm-meta {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
 }
 .sm-provider,
 .sm-follow-hint,
@@ -966,7 +966,7 @@ onBeforeUnmount(() => {
 }
 .sm-rule-trigger {
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
 }
 .sm-rule-body {
   display: flow-root;

@@ -83,7 +83,7 @@ function onInputKeydown(event: KeyboardEvent): void {
   gap: var(--space-1);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-muted);
 }
 .pid-row {
@@ -128,7 +128,7 @@ function onInputKeydown(event: KeyboardEvent): void {
   flex: none;
   height: var(--space-8);
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   white-space: nowrap;
 }
 .pid-cancel:hover {

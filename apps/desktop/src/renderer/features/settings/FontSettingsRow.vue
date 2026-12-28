@@ -125,7 +125,7 @@ function onOpen(event: MouseEvent): void {
   max-width: 220px;
   text-align: right;
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text-muted);
 }
 .fs-summary-fonts {

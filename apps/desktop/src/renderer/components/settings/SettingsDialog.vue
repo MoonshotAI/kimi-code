@@ -433,7 +433,7 @@ defineExpose({ confirmDiscard });
 <style scoped>
 .sd {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-columns: calc(200px * var(--ui-density)) minmax(0, 1fr);
   grid-template-rows: var(--space-12) minmax(0, 1fr);
   grid-template-areas:
     "topbar topbar"
@@ -492,7 +492,7 @@ defineExpose({ confirmDiscard });
   font-family: var(--font-ui);
   font-size: var(--text-base);
   font-weight: var(--weight-regular);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   text-align: left;
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
@@ -560,13 +560,13 @@ defineExpose({ confirmDiscard });
 .panel { display: block; }
 
 .body :deep(.ui-badge--sm) {
-  height: 20px;
+  height: calc(20px * var(--ui-density));
   padding: 0 var(--space-1);
   border: none;
   border-radius: var(--radius-xs);
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
 }
 .body :deep(.ui-badge--sm.ui-badge--neutral) {
   background: var(--color-hover);
@@ -608,6 +608,38 @@ defineExpose({ confirmDiscard });
 .ui-dialog.settings-dialog {
   width: min(980px, 96vw);
   max-width: 96vw;
+  --space-05: calc(2px * var(--ui-density));
+  --space-1: calc(4px * var(--ui-density));
+  --space-1-5: calc(6px * var(--ui-density));
+  --space-2: calc(8px * var(--ui-density));
+  --space-3: calc(12px * var(--ui-density));
+  --space-4: calc(16px * var(--ui-density));
+  --space-5: calc(20px * var(--ui-density));
+  --space-6: calc(24px * var(--ui-density));
+  --space-8: calc(32px * var(--ui-density));
+  --space-10: calc(40px * var(--ui-density));
+  --space-12: calc(48px * var(--ui-density));
+}
+.ui-dialog.settings-dialog .ui-button--xs {
+  height: calc(26px * var(--ui-density));
+  line-height: calc(18px * var(--ui-density));
+}
+.ui-dialog.settings-dialog .ui-button--md {
+  height: calc(32px * var(--ui-density));
+  padding: 0 calc(10px * var(--ui-density));
+  line-height: calc(20px * var(--ui-density));
+}
+.ui-dialog.settings-dialog .ui-seg--sm .ui-seg__item {
+  height: calc(24px * var(--ui-density));
+  padding: calc(3px * var(--ui-density)) calc(10px * var(--ui-density));
+  line-height: calc(18px * var(--ui-density));
+}
+.ui-dialog.settings-dialog .ui-switch {
+  --ui-switch-thumb: calc(14px * var(--ui-density));
+  --ui-switch-hover-thumb: calc(12px * var(--ui-density));
+  --ui-switch-inset: calc(2px * var(--ui-density));
+  width: calc(32px * var(--ui-density));
+  height: calc(18px * var(--ui-density));
 }
 .ui-dialog.ui-dialog--fixed-height.settings-dialog {
   height: min(780px, calc(var(--app-height, 100vh) - var(--space-8) * 2));

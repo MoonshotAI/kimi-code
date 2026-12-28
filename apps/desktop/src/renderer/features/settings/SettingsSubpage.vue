@@ -72,7 +72,7 @@ onBeforeUnmount(() => {
   align-items: center;
   box-sizing: border-box;
   min-height: var(--space-8);
-  padding-bottom: calc(var(--space-8) - 26px);
+  padding-bottom: calc(var(--space-8) - 26px * var(--ui-density));
 }
 .settings-subpage-back {
   flex: none;
@@ -91,7 +91,7 @@ onBeforeUnmount(() => {
   margin: var(--space-4) 0 0;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-faint);
 }
 </style>

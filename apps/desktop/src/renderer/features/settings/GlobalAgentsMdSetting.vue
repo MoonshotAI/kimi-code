@@ -239,6 +239,6 @@ defineExpose({ confirmDiscard, reset });
   color: var(--color-text-faint);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
 }
 </style>

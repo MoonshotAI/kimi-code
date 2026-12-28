@@ -799,7 +799,7 @@ const editTitle = computed(() =>
   margin: 0;
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text);
 }
 .pf-registry-banner {

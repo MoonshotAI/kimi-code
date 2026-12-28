@@ -249,7 +249,7 @@ function onManagedRow(): void {
 }
 .pp-id {
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -258,7 +258,7 @@ function onManagedRow(): void {
 .pp-count {
   flex: none;
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text-muted);
   white-space: nowrap;
 }
@@ -274,7 +274,7 @@ function onManagedRow(): void {
   padding: var(--space-6) 0;
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text-faint);
 }
 
@@ -285,14 +285,14 @@ function onManagedRow(): void {
 .pp-empty-title {
   font-family: var(--font-ui);
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text-muted);
 }
 .pp-empty-hint {
   margin-top: var(--space-1);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-faint);
 }
 

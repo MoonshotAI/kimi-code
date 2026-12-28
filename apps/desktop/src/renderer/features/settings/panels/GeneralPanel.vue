@@ -458,12 +458,12 @@ function setSessionRatingPrompts(enabled: boolean): void {
 .general-notifications { user-select: none; }
 .general-row-title {
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: calc(20px * var(--ui-density));
   color: var(--color-text);
 }
 .general-row-hint {
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: calc(18px * var(--ui-density));
   color: var(--color-text-faint);
 }
 .general-select { max-width: min(320px, 50vw); flex: none; }
