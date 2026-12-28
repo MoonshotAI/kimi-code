@@ -2182,6 +2182,10 @@ export interface AppSessionWarning {
   code: string;
   message: string;
   severity: 'info' | 'warning' | 'error';
+  details?: {
+    project_paths: string[];
+    session_paths: string[];
+  };
 }
 
 export interface MediaBlobOptions {

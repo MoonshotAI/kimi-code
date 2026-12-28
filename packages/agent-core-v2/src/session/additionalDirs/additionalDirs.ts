@@ -1,5 +1,7 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
+import type { SessionWarningEntry } from './sessionWarnings';
+
 export type AdditionalDirsMode = 'add' | 'replace';
 
 export interface SessionAddDirInput {
@@ -17,7 +19,7 @@ export interface ISessionAdditionalDirs {
 
   readonly dirs: readonly string[];
   readonly missing: readonly string[];
-  readonly missingWarning: string | undefined;
+  readonly missingWarning: SessionWarningEntry | undefined;
   add(input: SessionAddDirInput): Promise<SessionAddDirResult>;
   request(dirs: readonly string[], mode: AdditionalDirsMode): Promise<void>;
 }

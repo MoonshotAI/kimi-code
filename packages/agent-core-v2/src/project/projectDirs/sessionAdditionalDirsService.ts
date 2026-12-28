@@ -10,6 +10,7 @@ import type {
   SessionAddDirInput,
   SessionAddDirResult,
 } from '#/session/additionalDirs/additionalDirs';
+import type { SessionWarningEntry } from '#/session/additionalDirs/sessionWarnings';
 import type { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
@@ -56,9 +57,14 @@ export class SessionAdditionalDirsService implements ISessionAdditionalDirs {
     return this.unavailable;
   }
 
-  get missingWarning(): string | undefined {
+  get missingWarning(): SessionWarningEntry | undefined {
     if (this.unavailable.length === 0) return undefined;
-    return `Skipped additional directories that could not be opened: ${this.unavailable.join(', ')}. They stay saved with this session and are tried again the next time it is resumed.`;
+    return {
+      code: 'additional-dirs-missing',
+      severity: 'warning',
+      details: { project_paths: [], session_paths: [...this.unavailable] },
+      message: `Skipped additional directories that could not be opened: ${this.unavailable.join(', ')}. They stay saved with this session and are tried again the next time it is resumed.`,
+    };
   }
 
   async restore(saved: readonly string[], mode: AdditionalDirsMode): Promise<void> {

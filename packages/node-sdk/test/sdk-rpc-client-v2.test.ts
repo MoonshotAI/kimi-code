@@ -4575,6 +4575,7 @@ describe('SDKRpcClientV2 workspace trust', () => {
       expect(resumed.summary?.additionalDirs).toEqual([slashPathOf(kept)]);
       expect(await resumed.getSessionWarnings()).toContainEqual({
         code: 'additional-dirs-missing',
+        details: { project_paths: [], session_paths: [slashPathOf(gone)] },
         message: expect.stringContaining(slashPathOf(gone)),
         severity: 'warning',
       });
