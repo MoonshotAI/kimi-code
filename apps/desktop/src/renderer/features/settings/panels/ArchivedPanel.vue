@@ -60,7 +60,7 @@ function archiveWorkspaceOf(session: AppSession): { id: string; label: string; p
 
 const archiveWorkspaces = computed(() => {
   const workspaces = new Map(archivedItems.value.map(archiveWorkspaceOf).map((workspace) => [workspace.id, workspace]));
-  return Array.from(workspaces.values(), ({ id, label, path }) => ({ value: id, label, description: path }))
+  return Array.from(workspaces.values(), ({ id, label }) => ({ value: id, label }))
     .toSorted((a, b) => a.label.localeCompare(b.label));
 });
 const archiveWorkspaceSelectOptions = computed(() => [
@@ -154,10 +154,14 @@ function archiveTime(iso: string): string {
           menu-align="end"
           size="sm"
           filterable
-          :filter-placeholder="t('workspace.projectSearchPlaceholder')"
+          :filter-placeholder="t('plugins.searchProjects')"
           :aria-label="t('settings.archivedAllWorkspaces')"
           @update:model-value="archiveWsFilter = $event as string"
-        />
+        >
+          <template #option-icon="{ option }">
+            <Icon v-if="option.value !== 'all'" name="folder-closed" size="sm" />
+          </template>
+        </Select>
       </div>
     </div>
 
