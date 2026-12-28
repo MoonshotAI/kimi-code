@@ -630,13 +630,15 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     );
   }
 
-  private computeCut(history: readonly Message[]): CompactionCut {
+  private computeCut(history: readonly Message[], keepThinking: boolean): CompactionCut {
     const requester = this.loopService.loop.baseRequester;
     const contents = requester === undefined ? undefined : contentsOf(requester);
     const requiresSignedToolThinking =
       contents?.protocol?.name === 'anthropic' &&
       !protocolKeepsUnsignedThinking('anthropic', contents.model?.spec?.name ?? '');
     return planCompactionCut(history, {
+      postCompactionBudget: this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens()),
+      keepThinking,
       requiresSignedToolThinking,
       hasUnloadedDynamicToolCall: this.latestStepHasUnloadedDynamicToolCall(history),
       hasDanglingToolCalls: this.latestStepHasDanglingToolCall(),
@@ -1056,12 +1058,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       signal.throwIfAborted();
 
       const keepThinking = shouldKeepUnsignedThinking(this.loopService);
-      const cut = this.computeCut(originalHistory);
+      const cut = this.computeCut(originalHistory, keepThinking);
       const anchor = cut.anchorIndex >= 0 && cut.anchorIndex === cut.latestUsageIndex
         ? originalHistory[cut.anchorIndex]
         : undefined;
+      const anchorUsage = assistantUsageOf(anchor);
       const measuredTokens = anchor === undefined ? undefined : assistantUsageTotal(anchor);
       tokensBefore = measuredTokens ?? this.historyRequestTokens(originalHistory);
+      const measuredPrefixTokens = cut.preserveLatestStep && anchorUsage !== undefined
+        ? inputTotal(anchorUsage)
+        : measuredTokens;
 
       await Promise.all([...this.willCompactListeners].map(async (listener) => listener(active)));
 
@@ -1093,11 +1099,12 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         const messages: Message[] = [...messagesToCompact, ...cut.toolStubs, instructionMessage];
         const profiledRequestTokens = tokenProfile.estimateRequest(messages);
         const estimatedTokens =
-          droppedCount === 0 && measuredTokens !== undefined
-            ? Math.max(measuredTokens + toolStubTokens + instructionTokens, profiledRequestTokens)
+          droppedCount === 0 && measuredPrefixTokens !== undefined
+            ? Math.max(measuredPrefixTokens + toolStubTokens + instructionTokens, profiledRequestTokens)
             : profiledRequestTokens;
         const usedTokens = compactionRequestUsedTokens({
-          anchorUsage: assistantUsageOf(anchor),
+          anchorUsage,
+          includeAnchorOutput: !cut.preserveLatestStep,
           toolStubTokens,
           instructionTokens,
           estimatedRequestTokens: estimatedTokens,
@@ -1317,36 +1324,27 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         }
         const overhead = this.postCompactionOverheadTokens();
         const budget = this.strategy.postCompactionMessageBudget(overhead);
-        const buildHandoff = (preserveStep: boolean) => {
-          const compactedCount = preserveStep ? cut.anchorIndex : cut.compactedCount;
-          const protectedStart = preserveStep || budget === 0 ? compactedCount : originalRaw.length;
-          const tail = currentRaw.slice(protectedStart);
-          const carried = preserveStep
-            ? estimateCarriedPrefixToolTokens(currentRaw.slice(0, compactedCount), tail)
-            : 0;
-          const projectedTail = preserveStep
-            ? [projectPreservedCompactionMessage(tail[0]!), ...tail.slice(1)]
-            : tail;
-          const remaining = budget - carried - this.estimateHistoryMessages(projectedTail, keepThinking);
-          const text = buildCompactionSummaryWithTailNote(summary, preserveStep);
-          const shape = buildContextCompactionShape(currentRaw, {
-            summary,
-            contextSummary: recoveryFooter === undefined ? text : `${text}\n\n${recoveryFooter}`,
-            compactedCount,
-            tokensBefore,
-            droppedCount: dropped,
-            postCompactionBudget: Number.isFinite(remaining) ? Math.max(0, remaining) : undefined,
-            protectedTailStart: compactionProtectedTailStart(currentRaw, protectedStart),
-            retentionStrategy: this.strategy.retentionStrategy.id,
-          }, undefined, this.strategy.retentionStrategy);
-          const size = this.estimateHistoryMessages(projectCompactionBoundaryMessages(shape.messages), keepThinking) + carried;
-          return { shape, size };
-        };
-
-        const candidate = cut.canPreserveLatestStep && budget > 0 ? buildHandoff(true) : undefined;
-        const preserved = candidate !== undefined && candidate.size <= budget;
-        const { shape: compacted, size } = preserved ? candidate : buildHandoff(false);
-        const pending = currentRaw.slice(cut.compactedCount).filter(isRealUserInput);
+        const { compactedCount, preserveLatestStep } = cut;
+        const protectedStart = preserveLatestStep || budget === 0 ? compactedCount : originalRaw.length;
+        const tail = currentRaw.slice(protectedStart);
+        const carried = preserveLatestStep
+          ? estimateCarriedPrefixToolTokens(currentRaw.slice(0, compactedCount), tail)
+          : 0;
+        if (preserveLatestStep) tail[0] = projectPreservedCompactionMessage(tail[0]!);
+        const remaining = budget - carried - this.estimateHistoryMessages(tail, keepThinking);
+        const text = buildCompactionSummaryWithTailNote(summary, preserveLatestStep);
+        const compacted = buildContextCompactionShape(currentRaw, {
+          summary,
+          contextSummary: recoveryFooter === undefined ? text : `${text}\n\n${recoveryFooter}`,
+          compactedCount,
+          tokensBefore,
+          droppedCount: dropped,
+          postCompactionBudget: Number.isFinite(remaining) ? Math.max(0, remaining) : undefined,
+          protectedTailStart: compactionProtectedTailStart(currentRaw, protectedStart),
+          retentionStrategy: this.strategy.retentionStrategy.id,
+        }, undefined, this.strategy.retentionStrategy);
+        const size = this.estimateHistoryMessages(projectCompactionBoundaryMessages(compacted.messages), keepThinking) + carried;
+        const pending = currentRaw.slice(compactedCount).filter(isRealUserInput);
         const afterSummary = compacted.messages.slice(compacted.messages.findLastIndex(isCompactionSummaryMessage) + 1);
         if (afterSummary.filter(isRealUserInput).length < pending.length) {
           throw new Error('The summary leaves no room for pending user input.');
@@ -1360,7 +1358,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           attempt.summaryOutputTokens === undefined
             ? undefined
             : attempt.summaryOutputTokens +
-              (preserved ? this.tokenCounting.estimateText(POST_COMPACT_PRESERVED_TAIL_NOTE) : 0) +
+              (preserveLatestStep ? this.tokenCounting.estimateText(POST_COMPACT_PRESERVED_TAIL_NOTE) : 0) +
               (recoveryFooter === undefined ? 0 : this.tokenCounting.estimateText(recoveryFooter));
         let tokensAfter = compacted.tokensAfter;
         if (!this.loopService.replaceHistory(compacted.messages, 'compaction', () => {

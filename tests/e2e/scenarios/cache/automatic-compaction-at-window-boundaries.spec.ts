@@ -1,6 +1,6 @@
 import { read, say, withUsage } from '@moonshot-ai/testkit/model';
 
-import { expect, expectCompactionChain, expectSummary, expectTrailingStub, scenario } from '../../support/scenario';
+import { expect, expectCompactionChain, expectSummary, scenario } from '../../support/scenario';
 
 const windows = [
   { size: 131_072, ratio: 0.7, threshold: 81_072 },
@@ -51,8 +51,7 @@ for (const { size, ratio, reserve, threshold } of windows) {
       expectCompactionChain(model, ['main', 'main', 'compaction', 'rebuilt', 'main']);
       const compaction = model.requests('compaction')[0]!;
       expect(compaction.texts('tool')[0], '阈值前一步的真实结果进入压缩请求').toContain('Eastbound E19');
-      expect(compaction.view.messages.flatMap(message => message.calls), '摘要请求包含两次读取调用').toHaveLength(2);
-      expectTrailingStub(compaction);
+      expect(compaction.view.messages.flatMap(message => message.calls), '触发压缩的末次工具调用保留在摘要后，不进入摘要请求').toHaveLength(1);
       expect(compaction.rawBody.includes('Westbound W45'), '触发压缩的末次工具结果不进入摘要请求').toBe(false);
       for (const request of model.requests('main').slice(2)) {
         expectSummary(request, summary, ['Eastbound E19']);

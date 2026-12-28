@@ -1,4 +1,4 @@
-import { say, withUsage } from '@moonshot-ai/testkit/model';
+import { finishWith, say, withUsage } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { makeHookRunner } from '../../features/externalHooks/runner-stub';
@@ -13,18 +13,21 @@ const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures({
   }]),
 }));
 
+const config = {
+  provider: { type: 'kimi', model: 'kimi-code', apiKey: 'test-key', baseUrl: 'https://api.example/v1' },
+  modelCapabilities: {
+    image_in: true, video_in: true, audio_in: false, thinking: true, tool_use: true, maxContextSize: 262_144,
+  },
+} as const;
+
 test.for([
-  { scenario: 'keeps the step when the actual summary fits', summaryChars: 300, keepStep: true, latestChars: 18_500, pendingChars: 0 },
-  { scenario: 'drops the step instead of borrowing space above the trigger', summaryChars: 8_500, keepStep: false, latestChars: 16_000, pendingChars: 0 },
-  { scenario: 'protects pending input when the summary is long', summaryChars: 19_000, keepStep: false, latestChars: 16_000, pendingChars: 0 },
-  { scenario: 'excerpts oversized pending input after dropping the step', summaryChars: 20_000, keepStep: false, latestChars: 2_000, pendingChars: 14_000 },
+  { scenario: 'keeps the step out of the summary when it fits', summaryChars: 300, keepStep: true, latestChars: 18_500, pendingChars: 0 },
+  { scenario: 'keeps the step and pending input even if the summary exceeds the estimate', summaryChars: 65_000, keepStep: true, latestChars: 16_000, pendingChars: 0 },
+  { scenario: 'summarizes a step that would crowd out pending input', summaryChars: 19_000, keepStep: false, latestChars: 60_000, pendingChars: 0 },
+  { scenario: 'excerpts oversized pending input after summarizing the step', summaryChars: 20_000, keepStep: false, latestChars: 2_000, pendingChars: 68_000 },
 ])('$scenario', async ({ summaryChars, keepStep, latestChars, pendingChars }, { agent, model }) => {
-  agent.configure({
-    provider: { type: 'kimi', model: 'kimi-code', apiKey: 'test-key', baseUrl: 'https://api.example/v1' },
-    modelCapabilities: {
-      image_in: true, video_in: true, audio_in: false, thinking: true, tool_use: true, maxContextSize: 32_768,
-    },
-  });
+  agent.configure(config);
+  agent.kimiConfig = { ...agent.kimiConfig, loopControl: { reservedContextSize: 262_144 - 40_000 } };
   const prompt = async (text: string) => {
     await agent.rpc.prompt({ input: [{ type: 'text', text }] });
     expect(await agent.untilTurnEnd()).toContainEqual(
@@ -34,13 +37,13 @@ test.for([
   const latest = `latest reply ${'r'.repeat(latestChars)}`;
   model.script(
     withUsage({ input: 20_300, output: 50 }, say('first reply')),
-    withUsage({ input: 22_400, output: 5_600 }, say(latest)),
+    withUsage({ input: 36_400, output: 5_600 }, say(latest)),
     say('next file read'),
   );
   await prompt('initial request');
   await prompt('read a file');
 
-  const summary = `Summary including the latest reply. ${'s'.repeat(summaryChars)}`;
+  const summary = `Summary of earlier work. ${'s'.repeat(summaryChars)}`;
   model.lane('compaction').script(say(summary));
   const pendingHead = 'please read the next file';
   const pending = pendingChars > 0 ? `${pendingHead} ${'p'.repeat(pendingChars)} TAIL_END` : pendingHead;
@@ -48,7 +51,7 @@ test.for([
 
   const summaries = model.requests('compaction');
   expect(summaries).toHaveLength(1);
-  expect(summaries[0]!.texts('assistant')).toContain(latest);
+  expect(summaries[0]!.texts('assistant').includes(latest)).toBe(!keepStep);
   const request = model.requests('main').at(-1)!;
   const userText = request.texts('user').join('\n');
   const expectedPendingParts =
@@ -64,15 +67,11 @@ test.for([
 });
 
 test('keeps the original history if the summary would silently discard pending input', async ({ agent, model }) => {
-  agent.configure({
-    provider: { type: 'kimi', model: 'kimi-code', apiKey: 'test-key', baseUrl: 'https://api.example/v1' },
-    modelCapabilities: {
-      image_in: true, video_in: true, audio_in: false, thinking: true, tool_use: true, maxContextSize: 262_144,
-    },
-  });
+  agent.configure(config);
   agent.kimiConfig = { ...agent.kimiConfig, loopControl: { reservedContextSize: 262_144 - 40_000 } };
   agent.appendExchange(1, 'initial request', 'first reply', 100_000);
-  agent.appendExchange(2, 'read a file', 'latest reply', 220_000);
+  const latest = `latest reply ${'r'.repeat(65_000)}`;
+  agent.appendExchange(2, 'read a file', latest, 220_000);
   model.lane('compaction').script(say('s'.repeat(65_000)));
   const pending = 'Do not edit any files. Only list the affected APIs.';
   await agent.rpc.prompt({ input: [{ type: 'text', text: pending }] });
@@ -82,6 +81,27 @@ test('keeps the original history if the summary would silently discard pending i
   }));
   expect(model.requests('compaction')).toHaveLength(1);
   expect(model.requests('main')).toHaveLength(0);
-  expect(agent.compactHistory().map(entry => entry.text)).toContain('latest reply');
+  expect(agent.compactHistory().map(entry => entry.text)).toContain(latest);
   expect(agent.compactHistory().at(-1)?.text).toContain(pending);
+});
+
+test('keeps the first user request when the latest reply competes for space and the summary input shrinks', async ({ agent, model }) => {
+  agent.configure({ ...config, tools: ['Read'] });
+  const first = `Only inspect these files. ${'q'.repeat(540_000)}`;
+  const latest = `Latest findings ${'r'.repeat(64_000)}`;
+  agent.appendExchange(1, first, 'started', 191_000);
+  agent.appendExchange(2, 'a'.repeat(110_000), latest, 252_000);
+  model.lane('compaction').script(finishWith('truncated', say('Partial summary.')), say('Earlier findings.'));
+  model.script(say('Done.'));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'What changed?' }] });
+  await agent.untilTurnEnd();
+
+  const summaries = model.requests('compaction');
+  expect(summaries).toHaveLength(2);
+  expect(summaries[0]!.texts('user')).toContain(first);
+  expect(summaries[1]!.texts('user')).not.toContain(first);
+  expect(summaries[1]!.texts('assistant')).toContain(latest);
+  expect(model.requests('main')[0]!.texts('user')).toContain(first);
+  expect(model.requests('main')[0]!.texts('assistant')).not.toContain(latest);
+  await agent.expectResumeMatches();
 });

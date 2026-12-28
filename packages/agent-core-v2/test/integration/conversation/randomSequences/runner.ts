@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
-import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
+import { estimateContextUsagePrefixTokens, estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
@@ -37,6 +37,7 @@ import {
   type CompactionCut,
   shrinkCompactionHistoryAfterOverflow,
 } from '#/features/compaction/fullCompactionService';
+import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -1088,7 +1089,13 @@ export class Conversation {
 
   private planCut(): CompactionCut {
     const loop = this.loop();
-    return planCompactionCut([...loop.previewRequestContent().messages, ...loop.loop.state.inbox.remind]);
+    const { systemPrompt, tools, messages } = loop.previewRequestContent();
+    const overhead = estimateContextUsagePrefixTokens({ systemPrompt, tools: tools.filter(tool => !tool.deferred) });
+    const strategy = new RuntimeCompactionStrategy(() => loop.resolveModelContext());
+    return planCompactionCut([...messages, ...loop.loop.state.inbox.remind], {
+      keepThinking: shouldKeepUnsignedThinking(loop),
+      postCompactionBudget: strategy.postCompactionMessageBudget(overhead),
+    });
   }
 
   private observeAutomaticCompaction(): void {

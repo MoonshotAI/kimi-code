@@ -12,8 +12,11 @@ import {
 } from '#/agent/contextMemory/compactionHandoff';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 
-export const POST_COMPACT_PRESERVED_TAIL_NOTE =
+const PRESERVED_TAIL_MARKER =
   'The messages after this summary are the most recent step from before compaction, kept verbatim.';
+
+export const POST_COMPACT_PRESERVED_TAIL_NOTE =
+  `${PRESERVED_TAIL_MARKER} The summary excludes this step. Check its results before repeating any action.`;
 
 export interface PostCompactionBoundary {
   readonly summaryIndex: number;
@@ -157,7 +160,7 @@ export function createCompactionBoundaryResolver(): LlmResolver {
 
 function hasPreservedTailNote(content: readonly ContentPart[]): boolean {
   for (const part of content) {
-    if (part.type === 'text' && part.text.includes(POST_COMPACT_PRESERVED_TAIL_NOTE)) {
+    if (part.type === 'text' && part.text.includes(PRESERVED_TAIL_MARKER)) {
       return true;
     }
   }

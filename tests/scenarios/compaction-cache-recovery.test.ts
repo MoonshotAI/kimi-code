@@ -84,11 +84,11 @@ test('keeps the pending correction across a crash during a question, a smaller w
     expect(requests[3]!.texts('assistant')).toContain('Staying local.');
     const summaryMessages = model.requests('compaction')[0]!.view.messages;
     const questionId = model.callId(1, 0);
-    expect(summaryMessages.flatMap(message => message.calls).at(-1)).toMatchObject({ name: 'AskUserQuestion', id: questionId });
-    expect(summaryMessages.filter(message => message.role === 'tool')).toMatchObject([
-      { callId: questionId, text: '[Tool result omitted for compaction]' },
-    ]);
+    expect(summaryMessages.flatMap(message => message.calls)).toEqual([]);
+    expect(summaryMessages.filter(message => message.role === 'tool')).toEqual([]);
     for (const request of requests.slice(2)) {
+      expect(request.view.messages.flatMap(message => message.calls)).toMatchObject([{ name: 'AskUserQuestion', id: questionId }]);
+      expect(request.view.messages.filter(message => message.role === 'tool')).toMatchObject([{ callId: questionId }]);
       expect(request.texts('user').filter(text => text === 'Ask about storage.')).toHaveLength(1);
     }
     const entries = model.promptCache().filter(entry => entry.role === 'main' || entry.role === 'compaction');
