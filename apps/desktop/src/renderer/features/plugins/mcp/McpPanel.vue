@@ -10,12 +10,12 @@ import {
   type McpPanelGroups,
   type SectionExpansion,
 } from '../../../client/composables';
-import { Icon, IconButton } from '../../../ui';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import EnableSwitch from '../EnableSwitch.vue';
 import ExtensionRow from '../ExtensionRow.vue';
 import ListState from '../ListState.vue';
 import McpAuthActions from '../McpAuthActions.vue';
+import McpAuthLinkButton from '../McpAuthLinkButton.vue';
 import OverrideInfoIcon from '../OverrideInfoIcon.vue';
 import RowMenu from '../RowMenu.vue';
 import SectionList from '../SectionList.vue';
@@ -86,7 +86,6 @@ const {
   isMcpAuthAuthorized,
   canCancelAuth,
   waitingAuthorizationUrl,
-  openAuthorizationLink,
   cancelAuth,
   menuItems,
   hasActions,
@@ -162,22 +161,17 @@ const {
               v-if="authVisible(entry)"
               :state="authState(entry)!"
             />
+          </template>
+          <template v-if="waitingAuthorizationUrl(entry)" #title-action>
+            <McpAuthLinkButton :url="waitingAuthorizationUrl(entry)!" />
+          </template>
+          <template #source>
             <SourceTag
               :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
             <OverrideInfoIcon v-if="overrideHint(entry)" :text="overrideHint(entry)!" />
-          </template>
-          <template v-if="waitingAuthorizationUrl(entry)" #title-action>
-            <IconButton
-              size="inline"
-              :label="t('plugins.openAuthorizationLink')"
-              :tooltip="t('plugins.openAuthorizationLink')"
-              @click="openAuthorizationLink(entry)"
-            >
-              <Icon name="external-link" />
-            </IconButton>
           </template>
           <template v-if="!entry.description" #detail>
             <span class="mcp-row__endpoint">

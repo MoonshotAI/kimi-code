@@ -14,6 +14,7 @@ import {
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import ExtensionRow from './ExtensionRow.vue';
 import McpAuthActions from './McpAuthActions.vue';
+import McpAuthLinkButton from './McpAuthLinkButton.vue';
 import McpAuthStatusBadge from './McpAuthStatusBadge.vue';
 import RowMenu, { type RowMenuItem } from './RowMenu.vue';
 import StatusBadge from './StatusBadge.vue';
@@ -72,6 +73,11 @@ function authState(server: McpServer): McpAuthorizationViewState | undefined {
 function authVisible(server: McpServer): boolean {
   if (props.pluginId === undefined) return false;
   return isMcpAuthVisible(authState(server));
+}
+
+function waitingAuthUrl(server: McpServer): string | undefined {
+  const state = authState(server);
+  return state?.phase === 'waiting' ? state.authorizationUrl : undefined;
 }
 
 function authMenuItems(server: McpServer): RowMenuItem[] {
@@ -186,7 +192,10 @@ function confirmReset(): void {
               />
             </template>
             <template v-if="isMcpAuthInProgress(authState(server))" #detail>
-              <McpAuthStatusBadge :state="authState(server)!" />
+              <span class="plugin-capabilities__auth-progress">
+                <McpAuthStatusBadge :state="authState(server)!" />
+                <McpAuthLinkButton v-if="waitingAuthUrl(server)" :url="waitingAuthUrl(server)!" />
+              </span>
             </template>
             <template v-if="authVisible(server)" #actions>
               <RowMenu
@@ -198,7 +207,6 @@ function confirmReset(): void {
               <McpAuthActions
                 v-if="!isMcpAuthAuthorized(authState(server))"
                 :action-label="authState(server)?.phase === 'idle' ? t('plugins.authorize') : undefined"
-                :authorization-url="authState(server)?.phase === 'waiting' ? authState(server)?.authorizationUrl : undefined"
                 @action="authorize(server)"
               />
             </template>
@@ -320,6 +328,12 @@ function confirmReset(): void {
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
   line-height: 20px;
+}
+
+.plugin-capabilities__auth-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 
 .plugin-capabilities__hooks-header,

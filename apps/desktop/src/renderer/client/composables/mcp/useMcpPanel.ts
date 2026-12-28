@@ -227,11 +227,6 @@ export function useMcpPanel(options: {
     return state?.phase === 'waiting' ? state.authorizationUrl : undefined;
   }
 
-  function openAuthorizationLink(entry: AppMcpEntry): void {
-    const url = waitingAuthorizationUrl(entry);
-    if (url !== undefined) window.open(url, '_blank', 'noopener,noreferrer');
-  }
-
   function cancelAuth(entry: AppMcpEntry): void {
     void authFlow.cancel(authStateKeyOf(entry));
   }
@@ -257,7 +252,6 @@ export function useMcpPanel(options: {
     isMcpAuthAuthorized,
     canCancelAuth,
     waitingAuthorizationUrl,
-    openAuthorizationLink,
     cancelAuth,
     menuItems,
     hasActions,

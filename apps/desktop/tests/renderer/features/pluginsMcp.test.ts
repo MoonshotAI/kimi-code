@@ -523,6 +523,10 @@ describe('ExtensionsView MCP tab', () => {
     expect(waitingRow.querySelector('.ext-item__desc')?.textContent).toContain('Acme 内部工具服务');
     const openLink = waitingRow.querySelector<HTMLButtonElement>('.ext-item__title .ext-item__title-action button[aria-label="打开授权链接"]')!;
     expect(openLink).not.toBeNull();
+    expect(
+      [...waitingRow.querySelectorAll<HTMLElement>('.ext-item__title > *')].map((item) => item.className),
+    ).toEqual(['ext-item__name', 'ext-status-badge ext-status-badge--muted', 'ext-item__title-action', 'ext-source']);
+    expect(waitingRow.querySelector('.ext-item__title .ext-source')?.textContent?.trim()).toBe('来自 Acme Tools');
     const externalLinkPath = /d="([^"]+)"/.exec(getIcon('external-link')?.svg ?? '')?.[1];
     expect(externalLinkPath).toBeTruthy();
     expect(openLink.innerHTML).toContain(externalLinkPath!);
@@ -1509,6 +1513,9 @@ describe('ExtensionsView MCP tab', () => {
     const waitingRow = rowByTitle('linear');
     expect(waitingRow.querySelector('.ext-item__title .ext-status-badge--muted')?.textContent).toContain('等待授权');
     expect(waitingRow.querySelector('.ext-item__title .ext-item__title-action button[aria-label="打开授权链接"]')).not.toBeNull();
+    expect(
+      [...waitingRow.querySelectorAll<HTMLElement>('.ext-item__title > *')].map((item) => item.className),
+    ).toEqual(['ext-item__name', 'ext-status-badge ext-status-badge--muted', 'ext-item__title-action']);
     waitingRow.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
     await settle();
     expect(

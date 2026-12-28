@@ -2831,16 +2831,16 @@ describe('ExtensionsView', () => {
 
     clickButton('Installed');
     await nextTick();
-    clickButton('Vercel');
+    host.querySelector<HTMLButtonElement>('[data-plugin-row="vercel"]')!.click();
     await settle();
 
     const details = host.querySelector('.plugin-details')!;
-    expect(details.querySelector('.ext-status-badge--muted')?.textContent).toContain('Waiting for authorization…');
+    const progress = details.querySelector<HTMLElement>('.plugin-capabilities__auth-progress')!;
+    expect(progress.querySelector('.ext-status-badge--muted')?.textContent).toContain('Waiting for authorization…');
     expect(details.querySelector('.plugin-capabilities__authorization-note')).toBeNull();
     expect(details.textContent).not.toContain('The browser did not open the page');
-    const authorizationLink = [...details.querySelectorAll<HTMLButtonElement>('.ext-item__actions button')]
-      .find((button) => button.textContent?.includes('Open authorization link'))!;
-    expect(authorizationLink.textContent).toContain('Open authorization link');
+    const authorizationLink = progress.querySelector<HTMLButtonElement>('button[aria-label="Open authorization link"]')!;
+    expect(authorizationLink).not.toBeNull();
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     try {
       authorizationLink.click();
@@ -3876,9 +3876,15 @@ describe('ExtensionsView', () => {
     await settle();
     expect(authorization.authorizePlugin).toHaveBeenCalledWith('github');
     expect(host.querySelector('.ext-item .ext-status-badge--muted')?.textContent).toBe('等待授权…');
+    expect(
+      [...host.querySelectorAll<HTMLElement>('.ext-item__title > *')].map((item) => item.className),
+    ).toEqual(['ext-item__name', 'ext-status-badge ext-status-badge--muted', 'ext-item__title-action']);
+    expect(
+      host.querySelector('.ext-item__title .ext-item__title-action button[aria-label="打开授权链接"]'),
+    ).not.toBeNull();
     const waitingButtons = [...host.querySelectorAll<HTMLButtonElement>('.plugin-row__trailing button')]
       .map((button) => button.textContent?.trim());
-    expect(waitingButtons).toEqual(['打开授权链接', '取消授权']);
+    expect(waitingButtons).toEqual(['取消授权']);
 
     authorization.states['plugin-github:github'] = { status: 'oauth-authorized', phase: 'idle' };
     await settle();
@@ -4092,6 +4098,13 @@ describe('ExtensionsView', () => {
     await settle();
     expect(authorization.authorizePlugin).toHaveBeenCalledWith('github');
     expect(host.querySelector('.ext-item .ext-status-badge--muted')?.textContent?.trim()).toBe('等待授权…');
+    expect(
+      host.querySelector('.ext-item__title .ext-item__title-action button[aria-label="打开授权链接"]'),
+    ).not.toBeNull();
+    expect(
+      [...host.querySelectorAll<HTMLButtonElement>('.plugin-row__trailing button')]
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(['取消授权']);
 
     authorization.states['plugin-github:github'] = { status: 'oauth-authorized', phase: 'idle' };
     await settle();

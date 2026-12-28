@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { isMembershipCreditPlugin, type PluginViewModel, type PluginRowStatusBadge } from '../../client/composables';
 import ExtensionRow from './ExtensionRow.vue';
 import McpAuthActions from './McpAuthActions.vue';
+import McpAuthLinkButton from './McpAuthLinkButton.vue';
 import PluginActions from './PluginActions.vue';
 import PluginBrokenBadge from './PluginBrokenBadge.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
@@ -39,7 +40,7 @@ const description = computed(() =>
 );
 const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 const hasTrailingAction = computed(() =>
-  Boolean(props.actionLabel || props.authorizationUrl || props.showCancel),
+  Boolean(props.actionLabel || props.showCancel),
 );
 const actionsSurface = computed(() => (props.marketplace === true ? 'marketplace' : 'installed'));
 </script>
@@ -74,6 +75,9 @@ const actionsSurface = computed(() => (props.marketplace === true ? 'marketplace
         :loading="statusBadge.loading"
       />
     </template>
+    <template v-if="authorizationUrl" #title-action>
+      <McpAuthLinkButton :url="authorizationUrl" />
+    </template>
     <template #actions>
       <PluginActions
         :row="row"
@@ -88,7 +92,6 @@ const actionsSurface = computed(() => (props.marketplace === true ? 'marketplace
             <McpAuthActions
               :action-label="actionLabel"
               :busy="actionBusy"
-              :authorization-url="authorizationUrl"
               :show-cancel="showCancel"
               @action="emit('action')"
               @cancel="emit('cancelAction')"
