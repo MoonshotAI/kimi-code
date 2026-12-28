@@ -131,48 +131,139 @@ async function mount(editing: AppProvider | 'panel', all: AppProvider[]) {
   return { root, fake, button, buttons, row };
 }
 
+describe('ProvidersPanel api.json source groups', () => {
+  const openGroupMenu = async (root: HTMLElement) => {
+    root.querySelector<HTMLButtonElement>('.pp-source-more')!.click();
+    await nextTick();
+    await nextTick();
+    return root.querySelector<HTMLElement>('.pp-source-menu')!;
+  };
+
+  it('groups source providers under their host and hides an empty custom group', async () => {
+    const corpA = provider('corp-a');
+    const corpB = provider('corp-b');
+    const { root } = await mount('panel', [corpA, corpB]);
+
+    const head = root.querySelector<HTMLElement>('.pp-source-head')!;
+    expect(head.textContent).toContain('llm.corp.example.test');
+    expect(head.textContent).toContain('api.json');
+    expect(root.querySelectorAll('.pp-source .pp-row')).toHaveLength(2);
+    expect(root.textContent).not.toContain('Custom providers');
+    expect(root.textContent).not.toContain('api.json · llm.corp.example.test');
+  });
+
+  it('keeps manual providers in the custom group ahead of source groups', async () => {
+    const manual = provider('manual', { registry: undefined });
+    const { root } = await mount('panel', [manual, provider('corp-a')]);
+
+    expect(root.textContent).toContain('Custom providers');
+    const customSection = [...root.querySelectorAll<HTMLElement>('.settings-section')]
+      .find((el) => el.textContent?.includes('Custom providers'))!;
+    const customRows = [...customSection.querySelectorAll<HTMLElement>('.pp-row')];
+    expect(customRows.map((r) => r.textContent)).toHaveLength(1);
+    expect(customRows[0]!.textContent).toContain('manual');
+  });
+
+  it('restores deleted providers straight from the group menu without a dialog', async () => {
+    const corpA = provider('corp-a', { registry: { ...REGISTRY, excluded: ['corp-b'] } });
+    const { root, fake } = await mount('panel', [corpA]);
+    fake.importCustomRegistry.mockImplementation(async () => {
+      fake.providers.value = [provider('corp-a'), provider('corp-b')];
+      return { providers: [], modelsImported: 0 };
+    });
+
+    const menu = await openGroupMenu(root);
+    const restore = [...menu.querySelectorAll<HTMLButtonElement>('.ui-menu-item')][0]!;
+    expect(restore.textContent?.trim()).toBe('Restore 1 deleted provider');
+    restore.click();
+    await nextTick();
+    await nextTick();
+    await nextTick();
+
+    expect(fake.importCustomRegistry).toHaveBeenCalledWith({ url: REGISTRY.url });
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect((await openGroupMenu(root)).textContent).not.toContain('Restore');
+  });
+
+  it('omits the restore item when nothing was deleted', async () => {
+    const { root } = await mount('panel', [provider('corp-a')]);
+
+    const menu = await openGroupMenu(root);
+    expect(menu.textContent).not.toContain('Restore');
+    expect(menu.textContent).toContain('Remove api.json source');
+  });
+
+  it('removes the whole source from the group menu after confirming', async () => {
+    const { root, fake } = await mount('panel', [provider('corp-a'), provider('corp-b')]);
+    const dialog = useConfirmDialog();
+
+    const menu = await openGroupMenu(root);
+    [...menu.querySelectorAll<HTMLButtonElement>('.ui-menu-item')]
+      .find((item) => item.textContent?.includes('Remove api.json source'))!
+      .click();
+    await nextTick();
+
+    expect(dialog.current.value?.message).toBe(
+      'Removing “llm.corp.example.test” deletes its 2 providers and 2 models.',
+    );
+    dialog.settle(true);
+    await vi.waitFor(() => expect(fake.deleteProviderRegistry).toHaveBeenCalledWith('corp'));
+  });
+});
+
 describe('ProviderForm for a provider managed by an api.json source', () => {
-  it('shows the source, locks the registry-owned fields and names every provider the key applies to', async () => {
+  it('splits editable fields from a read-only source section without the old banner or remove button', async () => {
     const corpA = provider('corp-a');
     const { root, buttons } = await mount(corpA, [corpA, provider('corp-b')]);
     const text = root.textContent ?? '';
 
-    expect(text).toContain('api.json · llm.corp.example.test');
-    expect(text).toContain('Managed by the api.json source llm.corp.example.test.');
-    expect(text).toContain('Changing the API key also applies to the other providers of this api.json source');
-    const baseUrl = [...root.querySelectorAll('input')].find((input) => input.value === corpA.baseUrl);
-    expect(baseUrl?.disabled).toBe(true);
+    expect(text).not.toContain('Managed by the api.json source');
+    expect(text).not.toContain('api.json · llm.corp.example.test');
+    expect(buttons().some((b) => b.textContent?.trim() === 'Remove api.json source')).toBe(false);
     expect(buttons().some((b) => b.textContent?.trim() === 'Fetch model list')).toBe(false);
+    expect(text).toContain('After saving, all 2 providers under llm.corp.example.test will use the new API key');
+    expect(text).toContain('From api.json source');
+    expect(text).toContain('The following is provided by llm.corp.example.test and cannot be edited');
+    expect(root.querySelector('.pf-source')?.textContent).toContain(corpA.baseUrl);
+    expect([...root.querySelectorAll('.settings-model-chip')].map((el) => el.textContent)).toEqual(['m11000']);
+  });
+
+  it('collapses read-only model chips past ten behind an expand toggle', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => `corp-a/m${i + 1}`);
+    const corpA = provider('corp-a', { models: many });
+    const { root, button } = await mount(corpA, [corpA]);
+    client.current.config.value = {
+      providers: {},
+      models: Object.fromEntries(
+        many.map((key, i) => [key, { provider: 'corp-a', model: `m${i + 1}`, maxContextSize: 128_000 }]),
+      ),
+    };
+    await nextTick();
+    await nextTick();
+
+    expect(root.querySelectorAll('.settings-model-chip')).toHaveLength(10);
+    button('Show all (12)').click();
+    await nextTick();
+    expect(root.querySelectorAll('.settings-model-chip')).toHaveLength(12);
   });
 
   it('omits the shared-key note when the provider is the only one of its source', async () => {
     const corpA = provider('corp-a');
     const { root } = await mount(corpA, [corpA]);
 
-    expect(root.textContent).not.toContain('Changing the API key also applies');
+    expect(root.textContent).not.toContain('will use the new API key');
   });
 
-  it('lists hidden providers on demand and restores them by re-importing the source URL', async () => {
-    const corpA = provider('corp-a', { registry: { ...REGISTRY, excluded: ['corp-b'] } });
-    const { root, fake, button } = await mount(corpA, [corpA]);
-
-    expect(root.textContent).not.toContain('corp-b');
-    button('Show hidden providers (1)').click();
-    await nextTick();
-    expect(root.textContent).toContain('corp-b');
-    button('Restore all').click();
-    await nextTick();
-    expect(fake.importCustomRegistry).toHaveBeenCalledWith({ url: REGISTRY.url });
-  });
-
-  it('asks in a dialog before deleting a provider of a source', async () => {
+  it('explains in the delete dialog that a source provider can be restored from the list', async () => {
     const corpA = provider('corp-a');
     const { fake, button } = await mount(corpA, [corpA, provider('corp-b')]);
     const dialog = useConfirmDialog();
 
     button('Delete provider').click();
     await nextTick();
-    expect(dialog.current.value?.message).toBe('Delete the provider “corp-a”?');
+    expect(dialog.current.value?.message).toBe(
+      'Delete “corp-a” and its 1 models? You can restore it later from the “…” menu of “llm.corp.example.test” in the provider list.',
+    );
     dialog.settle(true);
     await vi.waitFor(() => expect(fake.deleteProvider).toHaveBeenCalledWith('corp-a'));
   });
@@ -194,22 +285,11 @@ describe('ProviderForm for a provider managed by an api.json source', () => {
 
     button('Delete provider').click();
     await nextTick();
-    expect(useConfirmDialog().current.value?.message).toContain('It is the last provider of its api.json source');
-  });
-
-  it('removes the whole source after confirming the dialog', async () => {
-    const corpA = provider('corp-a');
-    const { fake, button } = await mount(corpA, [corpA, provider('corp-b')]);
-    const dialog = useConfirmDialog();
-
-    button('Remove api.json source').click();
-    await nextTick();
-    expect(dialog.current.value?.message).toBe(
-      'Delete the api.json source this provider belongs to? This deletes its 2 providers and their 2 models.',
+    expect(useConfirmDialog().current.value?.message).toBe(
+      '“corp-a” is the last provider of “llm.corp.example.test”. Deleting it removes the whole source, which cannot be undone — you will need to add it again.',
     );
-    dialog.settle(true);
-    await vi.waitFor(() => expect(fake.deleteProviderRegistry).toHaveBeenCalledWith('corp'));
   });
+
 
   it('saves the source-owned fields the source currently has after it changed while the form was open', async () => {
     const corpA = provider('corp-a');
@@ -258,24 +338,6 @@ describe('ProviderForm for a provider managed by an api.json source', () => {
     await vi.waitFor(() => expect(fake.deleteProvider).toHaveBeenCalledWith('manual'));
   });
 
-  it('drops the hidden-providers notice once restoring brings them back', async () => {
-    const corpA = provider('corp-a', { registry: { ...REGISTRY, excluded: ['corp-b'] } });
-    const { root, fake, row, button } = await mount('panel', [corpA]);
-    fake.importCustomRegistry.mockImplementation(async () => {
-      fake.providers.value = [provider('corp-a'), provider('corp-b')];
-      return { providers: [], modelsImported: 0 };
-    });
-
-    row('corp-a').click();
-    await nextTick();
-    button('Show hidden providers (1)').click();
-    await nextTick();
-    button('Restore all').click();
-    await nextTick();
-    await nextTick();
-    expect(root.textContent).not.toContain('Show hidden providers');
-    expect(root.textContent).toContain('Changing the API key also applies to the other providers of this api.json source');
-  });
 });
 
 describe('ProviderForm in edit mode', () => {

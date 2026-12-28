@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { AppCatalogProvider, AppProvider } from '../../core/api';
-import { useConfirmDialog, useProviderRegistryActions, useModelProvider } from '../../client/composables';
+import { useConfirmDialog, useModelProvider } from '../../client/composables';
 import { showBarToast } from '../../client/client';
 import { configStore, warningsStore, modelsStore } from '../../client/stores';
 import {
@@ -35,11 +35,11 @@ import {
   type ProviderFormState,
   type ProviderPreset,
 } from '../../core/lib';
-import { Badge, Banner, Button, Dialog, IconButton, Input, Select, Spinner } from '../../ui';
+import { Badge, Button, Dialog, IconButton, Input, Select, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
 import SettingsSubpage from './SettingsSubpage.vue';
-import { BlockState, ExpandToggle } from './ui';
+import { BlockState, ExpandToggle, formatModelContext, ModelChip, SettingsRow, SettingsSection } from './ui';
 
 const props = defineProps<{
   mode: 'preset' | 'edit' | 'add';
@@ -64,7 +64,6 @@ const {
   deleteProvider,
   loadCatalogProviders,
   importCatalogProvider,
-  importCustomRegistry,
   fetchProviderModels,
 } = useModelProvider();
 const { catalogProviders: catalogItems, catalogState } = storeToRefs(modelsStore());
@@ -72,7 +71,6 @@ const { loadCatalogProviders: loadPresetCatalog } = modelsStore();
 const { config } = storeToRefs(configStore());
 const { pushWarning } = warningsStore();
 const { confirm } = useConfirmDialog();
-const { deleteProviderRegistry } = useProviderRegistryActions();
 
 const managed = computed(
   () => props.provider !== undefined && isManagedOAuthProvider(props.provider),
@@ -90,14 +88,11 @@ const registryProviders = computed(() => {
   return id === undefined ? [] : providers.value.filter((p) => p.registry?.id === id);
 });
 const isLastOfRegistry = computed(() => registry.value !== undefined && registryProviders.value.length <= 1);
-const registryModelCount = computed(() =>
-  registryProviders.value.reduce(
-    (total, p) => total + providerModelRows(p, config.value?.models).length,
-    0,
-  ),
+const READONLY_MODEL_LIMIT = 10;
+const registryModelsExpanded = ref(false);
+const visibleRegistryModels = computed(() =>
+  registryModelsExpanded.value ? form.models : form.models.slice(0, READONLY_MODEL_LIMIT),
 );
-
-const hiddenOpen = ref(false);
 
 /* ================= preset 元信息（新建预填 + 页头） ================= */
 
@@ -374,7 +369,6 @@ const validationError = ref<ProviderFormError | null>(null);
 const submitting = ref(false);
 const confirmingDelete = ref(false);
 const deleting = ref(false);
-const restoring = ref(false);
 
 const formRoot = ref<HTMLElement>();
 function showValidationError(code: ProviderFormError): void {
@@ -497,13 +491,14 @@ async function requestDelete(): Promise<void> {
     confirmingDelete.value = true;
     return;
   }
-  const id = providerDisplayName(p.id, t, [p]);
+  const name = providerDisplayName(p.id, t, [p]);
+  const host = registryHost.value;
   const ok = await confirm({
     title: t('providers.deleteProvider'),
     message: isLastOfRegistry.value
-      ? t('providers.registry.deleteLastConfirm', { id })
-      : t('providers.registry.deleteConfirm', { id }),
-    confirmLabel: t('providers.deleteConfirmYes'),
+      ? t('providers.registry.deleteLastConfirm', { name, host })
+      : t('providers.registry.deleteConfirm', { name, count: persistedModelCount.value, host }),
+    confirmLabel: t('providers.registry.deleteConfirmYes'),
     variant: 'danger',
   });
   if (ok) await confirmDelete();
@@ -523,41 +518,6 @@ async function confirmDelete(): Promise<void> {
     emit('deleted', p.id);
   } finally {
     deleting.value = false;
-  }
-}
-
-async function confirmRemoveRegistry(): Promise<void> {
-  const p = props.provider;
-  const r = registry.value;
-  if (p === undefined || r === undefined || deleting.value) return;
-  const ok = await confirm({
-    title: t('providers.registry.remove'),
-    message: t('providers.registry.removeConfirm', { count: registryProviders.value.length, models: registryModelCount.value }),
-    confirmLabel: t('providers.registry.removeConfirmYes'),
-    variant: 'danger',
-  });
-  if (!ok) return;
-  deleting.value = true;
-  emit('deleting');
-  try {
-    if (!(await deleteProviderRegistry(r.id))) return;
-    showBarToast({ tone: 'success', title: t('providers.registry.removed', { host: registryHost.value }) });
-    emit('deleted', p.id);
-  } finally {
-    deleting.value = false;
-  }
-}
-
-async function restoreRegistry(): Promise<void> {
-  const r = registry.value;
-  if (r === undefined || restoring.value) return;
-  restoring.value = true;
-  try {
-    const result = await importCustomRegistry({ url: r.url });
-    if (typeof result === 'string') return showError(result);
-    showBarToast({ tone: 'success', title: t('providers.registry.restored', { count: r.excluded.length }) });
-  } finally {
-    restoring.value = false;
   }
 }
 
@@ -587,34 +547,9 @@ const editTitle = computed(() =>
     </template>
     <template v-if="props.mode === 'edit' && props.provider !== undefined" #title-trail>
       <Badge size="sm">{{ props.provider.type }}</Badge>
-      <Badge v-if="registry !== undefined" size="sm">
-        {{ t('providers.registry.badge', { host: registryHost }) }}
-      </Badge>
     </template>
 
     <div ref="formRoot" class="pf provider-form">
-      <Banner v-if="registry !== undefined" class="provider-form__banner" tone="info">
-        <span class="pf-registry-banner">
-          <span>{{ t('providers.registry.managedBy', { host: registryHost }) }}</span>
-          <template v-if="registry.excluded.length > 0">
-            <ExpandToggle
-              class="pf-registry-toggle"
-              :expanded="hiddenOpen"
-              :label="t('providers.registry.showHidden', { count: registry.excluded.length })"
-              @update:expanded="hiddenOpen = $event"
-            />
-            <span v-if="hiddenOpen" class="pf-registry-hidden">
-              <span class="pf-registry-hidden-list">
-                <span v-for="id in registry.excluded" :key="id">{{ id }}</span>
-              </span>
-              <Button variant="secondary" size="xs" :loading="restoring" @click="restoreRegistry">
-                {{ t('providers.registry.restore') }}
-              </Button>
-            </span>
-          </template>
-        </span>
-      </Banner>
-
       <div class="provider-form__field">
         <label class="provider-form__label">{{ t('providers.fieldId') }}<span class="provider-form__req">*</span></label>
         <Input
@@ -630,10 +565,9 @@ const editTitle = computed(() =>
         <p v-if="nameError !== ''" class="provider-form__error">{{ nameError }}</p>
       </div>
 
-      <div class="provider-form__field">
+      <div v-if="registry === undefined" class="provider-form__field">
         <label class="provider-form__label">
           {{ t('providers.fieldType') }}<span class="provider-form__req">*</span>
-          <span v-if="registry !== undefined" class="provider-form__hint-inline">{{ t('providers.registry.lockedHint') }}</span>
         </label>
         <Select
           :model-value="form.type"
@@ -661,14 +595,13 @@ const editTitle = computed(() =>
         />
         <p v-if="validationError === 'apiKeyRequired'" class="provider-form__error">{{ t('providers.error.apiKeyRequired') }}</p>
         <p v-else-if="registry !== undefined && registryProviders.length > 1" class="provider-form__help">
-          {{ t('providers.registry.keyShared') }}
+          {{ t('providers.registry.keyShared', { host: registryHost, count: registryProviders.length }) }}
         </p>
       </div>
 
-      <div class="provider-form__field">
+      <div v-if="registry === undefined" class="provider-form__field">
         <label class="provider-form__label">
           {{ t('providers.fieldBaseUrl') }}<span class="provider-form__req">*</span>
-          <span v-if="registry !== undefined" class="provider-form__hint-inline">{{ t('providers.registry.lockedHint') }}</span>
         </label>
         <Input
           v-model="form.baseUrl"
@@ -683,7 +616,7 @@ const editTitle = computed(() =>
         <p v-if="validationError === 'baseUrlRequired'" class="provider-form__error">{{ t('providers.error.baseUrlRequired') }}</p>
       </div>
 
-      <div class="provider-form__field">
+      <div v-if="registry === undefined" class="provider-form__field">
         <div class="provider-form__label">
           {{ t('providers.fieldModels') }}<span class="provider-form__req">*</span>
           <span class="provider-form__hint-inline">{{ t('providers.modelCount', { count: form.models.length }) }}</span>
@@ -722,12 +655,46 @@ const editTitle = computed(() =>
         />
       </div>
 
+      <SettingsSection
+        v-if="registry !== undefined"
+        class="pf-source"
+        :title="t('providers.registry.sourceTitle')"
+        :description="t('providers.registry.sourceDesc', { host: registryHost })"
+      >
+        <SettingsRow :label="t('providers.fieldType')">
+          <template #trail>
+            <span class="pf-source-value">{{ t(`providers.types.${form.type}`) }}</span>
+          </template>
+        </SettingsRow>
+        <SettingsRow :label="t('providers.fieldBaseUrl')">
+          <template #trail>
+            <span class="pf-source-value">{{ form.baseUrl }}</span>
+          </template>
+        </SettingsRow>
+        <div class="pf-source-models">
+          <div class="pf-source-models-title">
+            {{ t('providers.fieldModels') }}（{{ form.models.length }}）
+          </div>
+          <div class="pf-source-chips">
+            <ModelChip
+              v-for="row in visibleRegistryModels"
+              :key="row.model"
+              :name="row.model"
+              :context="formatModelContext(row.maxContextSize) || undefined"
+            />
+          </div>
+          <ExpandToggle
+            v-if="form.models.length > READONLY_MODEL_LIMIT"
+            :expanded="registryModelsExpanded"
+            :label="registryModelsExpanded ? t('providers.collapseModels') : t('providers.expandAllModels', { count: form.models.length })"
+            @update:expanded="registryModelsExpanded = $event"
+          />
+        </div>
+      </SettingsSection>
+
       <div class="provider-form__foot">
         <Button v-if="props.mode === 'edit'" variant="secondary" danger :disabled="deleting" @click="requestDelete">
           {{ t('providers.deleteProvider') }}
-        </Button>
-        <Button v-if="registry !== undefined" variant="secondary" danger :disabled="deleting" @click="confirmRemoveRegistry">
-          {{ t('providers.registry.remove') }}
         </Button>
         <span class="provider-form__spacer" />
         <Button variant="secondary" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
@@ -768,23 +735,31 @@ const editTitle = computed(() =>
   line-height: var(--leading-settings-body);
   color: var(--color-text);
 }
-.pf-registry-banner {
+.pf-source {
+  margin-top: var(--space-6);
+}
+.pf-source-value {
+  font-size: var(--text-base);
+  line-height: var(--leading-settings-body);
+  color: var(--color-text-muted);
+  word-break: break-all;
+}
+.pf-source-models {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
 }
-.pf-registry-toggle { align-self: flex-start; }
-.pf-registry-hidden {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+.pf-source-models-title {
+  font-size: var(--text-base);
+  line-height: var(--leading-settings-body);
+  color: var(--color-text);
 }
-.pf-registry-hidden-list {
+.pf-source-chips {
   display: flex;
   flex-wrap: wrap;
-  flex: 1;
-  min-width: 0;
-  gap: var(--space-1) var(--space-2);
-  font-size: var(--text-xs);
+  gap: var(--space-1-5);
 }
 </style>

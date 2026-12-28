@@ -11,7 +11,7 @@ import { useModelProvider } from '../../client/composables';
 import { Badge, Button, Icon, IconButton, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import SettingsSubpage from './SettingsSubpage.vue';
-import { SettingsRow, SettingsSection } from './ui';
+import { formatModelContext, ModelChip, SettingsRow, SettingsSection } from './ui';
 
 const props = defineProps<{
   provider?: AppProvider;
@@ -53,14 +53,6 @@ async function refreshModels(): Promise<void> {
   } finally {
     refreshing.value = false;
   }
-}
-
-function formatContext(size: string): string {
-  const n = Number(size);
-  if (!Number.isFinite(n) || n <= 0) return size;
-  if (n >= 1048576) return `${Math.round(n / 1048576)}M`;
-  if (n >= 1024) return `${Math.round(n / 1024)}k`;
-  return size;
 }
 </script>
 
@@ -105,10 +97,12 @@ function formatContext(size: string): string {
           </IconButton>
         </div>
         <div class="mpv-chips">
-          <span v-for="m in models" :key="m.model" class="mpv-chip">
-            <span class="mpv-chip-name">{{ m.model }}</span>
-            <span v-if="formatContext(m.maxContextSize)" class="mpv-chip-ctx">{{ formatContext(m.maxContextSize) }}</span>
-          </span>
+          <ModelChip
+            v-for="m in models"
+            :key="m.model"
+            :name="m.model"
+            :context="formatModelContext(m.maxContextSize) || undefined"
+          />
         </div>
       </div>
     </SettingsSection>
@@ -170,24 +164,4 @@ function formatContext(size: string): string {
   height: 16px;
 }
 .mpv-chips { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
-.mpv-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 24px;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-xs);
-  background: var(--color-fill-2);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: var(--leading-settings-caption);
-  white-space: nowrap;
-}
-.mpv-chip-name {
-  max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--color-text);
-}
-.mpv-chip-ctx { color: var(--color-text-faint); }
 </style>

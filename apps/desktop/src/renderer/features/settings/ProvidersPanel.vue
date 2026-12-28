@@ -6,14 +6,17 @@ import type { AppProvider } from '../../core/api';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../../core/api';
 import { providerDisplayName, providerModelRows, providerRegistryHost } from '../../core/lib';
 import { configStore, authStore } from '../../client/stores';
-import { useModelProvider } from '../../client/composables';
-import { Badge, Button, Icon, Spinner } from '../../ui';
+import { useConfirmDialog, useModelProvider, useProviderRegistryActions } from '../../client/composables';
+import { showBarToast } from '../../client/client';
+import { Badge, Button, Icon, IconButton, Menu, MenuItem, Spinner, Tooltip } from '../../ui';
+import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import AddProviderPage from './AddProviderPage.vue';
 import ManagedProviderView from './ManagedProviderView.vue';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
+import ProviderListRow from './ProviderListRow.vue';
 import SettingsPageAction, { SettingsPageActionsKey } from './SettingsPageAction.vue';
-import { SettingsRow, SettingsSection, StatusLabel } from './ui';
+import { SettingsRow, SettingsSection } from './ui';
 
 const emit = defineEmits<{
   login: [];
@@ -26,7 +29,9 @@ type PanelView =
   | { kind: 'managed' };
 
 const { t } = useI18n();
-const { providers, loadModels, loadProviders } = useModelProvider();
+const { providers, loadModels, loadProviders, importCustomRegistry } = useModelProvider();
+const { deleteProviderRegistry } = useProviderRegistryActions();
+const { confirm } = useConfirmDialog();
 const { managedProviderStatus } = storeToRefs(authStore());
 const { config } = storeToRefs(configStore());
 const { loadConfig } = configStore();
@@ -44,6 +49,102 @@ const customProviders = computed<AppProvider[]>(() =>
     .filter((p) => p.id !== MANAGED_KIMI_CODE_PROVIDER_ID)
     .sort((a, b) => a.id.localeCompare(b.id)),
 );
+
+const manualProviders = computed<AppProvider[]>(() =>
+  customProviders.value.filter((p) => p.registry === undefined),
+);
+
+interface RegistryGroup {
+  id: string;
+  url: string;
+  host: string;
+  providers: AppProvider[];
+  excludedCount: number;
+  modelCount: number;
+}
+
+const registryGroups = computed<RegistryGroup[]>(() => {
+  const groups = new Map<string, RegistryGroup>();
+  for (const p of customProviders.value) {
+    const ref = p.registry;
+    if (ref === undefined) continue;
+    let group = groups.get(ref.id);
+    if (group === undefined) {
+      group = {
+        id: ref.id,
+        url: ref.url,
+        host: providerRegistryHost(ref.url),
+        providers: [],
+        excludedCount: ref.excluded.length,
+        modelCount: 0,
+      };
+      groups.set(ref.id, group);
+    }
+    group.providers.push(p);
+    group.modelCount += modelCountFor(p);
+  }
+  return [...groups.values()].toSorted((a, b) => a.host.localeCompare(b.host));
+});
+
+const showCustomSection = computed(
+  () => manualProviders.value.length > 0 || registryGroups.value.length === 0,
+);
+
+const groupMenuRef = ref<InstanceType<typeof Menu> | null>(null);
+const groupMenuId = ref('');
+const { open: groupMenuOpen, menuStyle: groupMenuStyle, showAnchored: showGroupMenu, close: closeGroupMenu } =
+  useAnchoredMenu(groupMenuRef);
+const menuGroup = computed(() => registryGroups.value.find((g) => g.id === groupMenuId.value));
+const groupBusyId = ref('');
+
+async function toggleGroupMenu(group: RegistryGroup, event: MouseEvent): Promise<void> {
+  if (groupMenuOpen.value && groupMenuId.value === group.id) {
+    closeGroupMenu();
+    return;
+  }
+  groupMenuId.value = group.id;
+  await showGroupMenu(event, 'right');
+}
+
+async function restoreGroup(group: RegistryGroup): Promise<void> {
+  closeGroupMenu();
+  if (groupBusyId.value !== '') return;
+  const count = group.excludedCount;
+  groupBusyId.value = group.id;
+  try {
+    const result = await importCustomRegistry({ url: group.url });
+    if (typeof result === 'string') {
+      showBarToast({ tone: 'danger', title: result });
+      return;
+    }
+    showBarToast({ tone: 'success', title: t('providers.registry.restored', { count }, count) });
+  } finally {
+    groupBusyId.value = '';
+  }
+}
+
+async function removeGroup(group: RegistryGroup): Promise<void> {
+  closeGroupMenu();
+  if (groupBusyId.value !== '') return;
+  const ok = await confirm({
+    title: t('providers.registry.remove'),
+    message: t('providers.registry.removeConfirm', {
+      host: group.host,
+      count: group.providers.length,
+      models: group.modelCount,
+    }),
+    confirmLabel: t('providers.registry.removeConfirmYes'),
+    variant: 'danger',
+  });
+  if (!ok) return;
+  groupBusyId.value = group.id;
+  try {
+    if (!(await deleteProviderRegistry(group.id))) return;
+    showBarToast({ tone: 'success', title: t('providers.registry.removed', { host: group.host }) });
+  } finally {
+    groupBusyId.value = '';
+  }
+}
 
 const managedProvider = computed<AppProvider | undefined>(() =>
   providers.value.find((p) => p.id === MANAGED_KIMI_CODE_PROVIDER_ID),
@@ -80,6 +181,7 @@ onUnmounted(() => {
 });
 
 function navigate(next: PanelView): void {
+  closeGroupMenu();
   view.value = next;
 }
 
@@ -153,38 +255,72 @@ function onManagedRow(): void {
           </SettingsRow>
         </SettingsSection>
 
-        <SettingsSection :title="t('providers.groupCustom')">
-          <div v-if="customProviders.length === 0" class="pp-empty">
+        <SettingsSection v-if="showCustomSection" :title="t('providers.groupCustom')">
+          <div v-if="manualProviders.length === 0" class="pp-empty">
             <div class="pp-empty-title">{{ t('providers.emptyCustom') }}</div>
             <div class="pp-empty-hint">{{ t('providers.emptyCustomHint') }}</div>
           </div>
-          <SettingsRow
-            v-for="p in customProviders"
+          <ProviderListRow
+            v-for="p in manualProviders"
             :key="p.id"
-            class="pp-row"
-            :class="{ flash: flashId === p.id }"
-            interactive
-            @click="navigate({ kind: 'edit', provider: p })"
-          >
-            <template #lead>
-              <ProviderBrandIcon :id="p.id" size="sm" />
-            </template>
-            <span class="pp-name">
-              <span class="pp-id">{{ providerDisplayName(p.id, t, [p]) }}</span>
-              <Badge size="sm">{{ p.type }}</Badge>
-              <Badge v-if="p.registry !== undefined" size="sm">
-                {{ t('providers.registry.badge', { host: providerRegistryHost(p.registry.url) }) }}
-              </Badge>
-              <StatusLabel v-if="!p.hasApiKey" status="pending" :label="t('providers.pendingConfig')" />
-            </span>
-            <template #trail>
-              <span v-if="p.hasApiKey" class="pp-count">
-                {{ t('providers.modelCount', { count: modelCountFor(p) }) }}
-              </span>
-              <Icon name="chevron-right" size="sm" class="pp-chev" />
-            </template>
-          </SettingsRow>
+            :provider="p"
+            :name="providerDisplayName(p.id, t, [p])"
+            :model-count="modelCountFor(p)"
+            :flash="flashId === p.id"
+            @open="navigate({ kind: 'edit', provider: p })"
+          />
         </SettingsSection>
+
+        <section v-for="group in registryGroups" :key="group.id" class="pp-source">
+          <header class="pp-source-head">
+            <Tooltip :text="group.url">
+              <span class="pp-source-host" tabindex="0">{{ group.host }}</span>
+            </Tooltip>
+            <Badge size="sm">{{ t('providers.registry.tag') }}</Badge>
+            <span class="pp-source-spacer" />
+            <IconButton
+              size="sm"
+              class="pp-source-more"
+              :class="{ open: groupMenuOpen && groupMenuId === group.id }"
+              :label="t('providers.registry.more')"
+              :tooltip="t('providers.registry.more')"
+              aria-haspopup="menu"
+              :aria-expanded="groupMenuOpen && groupMenuId === group.id"
+              :disabled="groupBusyId === group.id"
+              @click.stop="toggleGroupMenu(group, $event)"
+            >
+              <Icon name="dots-horizontal" />
+            </IconButton>
+          </header>
+          <div class="pp-source-list">
+            <ProviderListRow
+              v-for="p in group.providers"
+              :key="p.id"
+              :provider="p"
+              :name="providerDisplayName(p.id, t, [p])"
+              :model-count="modelCountFor(p)"
+              :flash="flashId === p.id"
+              @open="navigate({ kind: 'edit', provider: p })"
+            />
+          </div>
+        </section>
+
+        <Transition name="ui-menu-pop">
+          <Menu
+            v-if="groupMenuOpen && menuGroup"
+            ref="groupMenuRef"
+            class="ui-menu-floating pp-source-menu"
+            :style="groupMenuStyle"
+            @click.stop
+          >
+            <MenuItem v-if="menuGroup.excludedCount > 0" @click="restoreGroup(menuGroup)">
+              <Icon name="undo" size="sm" />{{ t('providers.registry.restoreDeleted', { count: menuGroup.excludedCount }, menuGroup.excludedCount) }}
+            </MenuItem>
+            <MenuItem danger @click="removeGroup(menuGroup)">
+              <Icon name="trash" size="sm" />{{ t('providers.registry.remove') }}
+            </MenuItem>
+          </Menu>
+        </Transition>
       </template>
     </template>
 
@@ -231,42 +367,6 @@ function onManagedRow(): void {
   color: var(--color-text);
 }
 
-.pp-row {
-  min-height: 52px;
-  padding: var(--space-3) 0;
-}
-.pp-row :deep(.settings-row__main) {
-  gap: var(--space-3);
-}
-.pp-row :deep(.settings-row__trail) {
-  gap: var(--space-3);
-}
-.pp-name {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.pp-id {
-  font-size: var(--text-base);
-  line-height: var(--leading-settings-body);
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pp-count {
-  flex: none;
-  font-size: var(--text-base);
-  line-height: var(--leading-settings-body);
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-.pp-chev {
-  flex: none;
-  color: var(--color-text-faint);
-}
-
 .pp-loading {
   display: flex;
   align-items: center;
@@ -296,5 +396,41 @@ function onManagedRow(): void {
   color: var(--color-text-faint);
 }
 
-.pp-row.flash { animation: ui-row-flash var(--duration-flash) var(--ease-out); }
+.pp-source {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-6);
+  font-family: var(--font-ui);
+}
+.pp-source-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: calc(44px * var(--ui-density));
+  padding-bottom: calc(18px * var(--ui-density));
+  box-sizing: border-box;
+}
+.pp-source-host {
+  max-width: 560px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  line-height: var(--space-6);
+  color: var(--color-text);
+}
+.pp-source-spacer {
+  flex: 1;
+  min-width: 0;
+}
+.pp-source-more.open {
+  background: var(--color-selected);
+}
+.pp-source-list > :deep(* + *) {
+  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+}
+.pp-source-menu {
+  width: calc(240px * var(--ui-density));
+}
 </style>
