@@ -91,9 +91,9 @@ export class TuiLayoutShell {
   mount(state: TUIState): void {
     this.disposeLayoutEffect?.();
     this.disposeLayoutEffect = undefined;
-    this.completionMenu?.dispose();
+    this.completionMenu?.remove();
     this.completionMenu = undefined;
-    this.imagePreview?.dispose();
+    this.imagePreview?.remove();
     this.imagePreview = undefined;
     this.stopMessageJumps?.();
     this.stopMessageJumps = undefined;
@@ -151,8 +151,15 @@ export class TuiLayoutShell {
       ui.clear();
       ui.setLayoutRoot(root);
       if (ui instanceof TuiDomScreen && state.editor instanceof Composer) {
-        this.completionMenu = new CompletionMenu(ui, state.editor, state.editor[DOM_ELEMENT]());
-        this.imagePreview = new ImagePreview(ui, state.editor, state.imageStore);
+        this.completionMenu = new CompletionMenu({
+          editor: state.editor,
+          anchor: state.editor[DOM_ELEMENT](),
+        });
+        this.imagePreview = new ImagePreview({
+          composer: state.editor,
+          attachments: state.imageStore,
+        });
+        ui.document.root.append(this.completionMenu, this.imagePreview);
       }
       if (ui instanceof TuiDomScreen) {
         this.stopMessageJumps = fullscreenView.listenForMessageJumps(ui);

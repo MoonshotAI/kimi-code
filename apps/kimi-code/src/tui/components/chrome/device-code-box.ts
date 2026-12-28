@@ -1,8 +1,12 @@
-import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { truncateToWidth, visibleWidth, type Component } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
 
-import { blankRow, ONE_ROW, singleLine } from '#/tui/components/dialogs/dialog-elements';
-import { HintRow } from '#/tui/components/dialogs/key-hints';
 import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
@@ -20,46 +24,130 @@ const PROMPT: LocalizedText = {
 const CODE_LABEL: LocalizedText = { en: 'Verification code:', zh: '验证码：' };
 const CODE_GAP = 2;
 
-export class DeviceCodeBoxComponent extends Box implements DomComponent {
-  private readonly params: DeviceCodeBoxParams;
+export interface DeviceCodeBoxViewOptions {
+  title?: string;
+  url?: string;
+  code?: string;
+  hint?: string;
+}
 
-  constructor(params: DeviceCodeBoxParams) {
+class CodeBoxLine extends TextBlock {
+  constructor(text = '') {
+    super(text);
+    this.style.textWrap = 'nowrap';
+    this.style.textOverflow = 'ellipsis';
+  }
+}
+
+class CodeBoxGap extends Box {
+  constructor() {
     super();
-    this.params = params;
-    const { title, url, code, hint } = params;
+    this.style.height = 1;
+  }
+}
+
+export class DeviceCodeBoxView extends Box {
+  readonly #title = new CodeBoxLine();
+  readonly #url = new CodeBoxLine();
+  readonly #code = new CodeBoxLine();
+  readonly #hint = new CodeBoxLine();
+  readonly #hintSection = new Box();
+
+  constructor(options: DeviceCodeBoxViewOptions = {}) {
+    super();
+
+    this.style.paddingTop = 1;
+    this.style.paddingBottom = 1;
+    this.#title.style.color = themeColor('textStrong');
+    this.#title.style.bold = true;
+    this.#url.style.color = themeColor('primary');
+    this.#code.style.color = themeColor('accent');
+    this.#code.style.bold = true;
+    this.#hint.style.color = themeColor('textDim');
+
+    const prompt = new CodeBoxLine(t(PROMPT));
+    prompt.style.color = themeColor('textDim');
+    const codeLabel = new CodeBoxLine(t(CODE_LABEL));
+    codeLabel.style.color = themeColor('textDim');
+    codeLabel.style.bold = true;
+    codeLabel.style.flexShrink = 0;
     const codeRow = new Box();
-    Object.assign(codeRow.style, { flexDirection: 'row', columnGap: CODE_GAP });
-    codeRow.append(
-      singleLine(t(CODE_LABEL), { flexShrink: 0, bold: true, color: themeColor('textDim') }),
-      singleLine(code, { bold: true, color: themeColor('accent') }),
-    );
+    codeRow.style.flexDirection = 'row';
+    codeRow.style.columnGap = CODE_GAP;
+    codeRow.append(codeLabel, this.#code);
+    const hintRow = new Box();
+    hintRow.style.userSelect = 'none';
+    hintRow.append(this.#hint);
+    this.#hintSection.append(new CodeBoxGap(), hintRow);
+
     const frame = new Box();
-    Object.assign(frame.style, {
-      borderStyle: 'rounded',
-      borderColor: themeColor('primary'),
-      paddingTop: 1,
-      paddingBottom: 1,
-      paddingLeft: 2,
-    });
+    frame.style.borderStyle = 'rounded';
+    frame.style.borderColor = themeColor('primary');
+    frame.style.paddingTop = 1;
+    frame.style.paddingBottom = 1;
+    frame.style.paddingLeft = 2;
     frame.append(
-      singleLine(title, { bold: true, color: themeColor('textStrong') }),
-      blankRow(),
-      singleLine(t(PROMPT), { color: themeColor('textDim') }),
-      singleLine(url, { color: themeColor('primary') }),
-      blankRow(),
+      this.#title,
+      new CodeBoxGap(),
+      prompt,
+      this.#url,
+      new CodeBoxGap(),
       codeRow,
+      this.#hintSection,
     );
-    if (hint !== undefined && hint.length > 0) {
-      frame.append(blankRow(), new HintRow({ ...ONE_ROW, color: themeColor('textDim') }, {}, hint).element);
-    }
-    Object.assign(this.style, { paddingTop: 1, paddingBottom: 1 });
     this.append(frame);
+
+    this.title = options.title ?? '';
+    this.url = options.url ?? '';
+    this.code = options.code ?? '';
+    this.hint = options.hint ?? '';
+  }
+
+  get title(): string {
+    return this.#title.textContent;
+  }
+
+  set title(value: string) {
+    this.#title.textContent = value;
+  }
+
+  get url(): string {
+    return this.#url.textContent;
+  }
+
+  set url(value: string) {
+    this.#url.textContent = value;
+  }
+
+  get code(): string {
+    return this.#code.textContent;
+  }
+
+  set code(value: string) {
+    this.#code.textContent = value;
+  }
+
+  get hint(): string {
+    return this.#hint.textContent;
+  }
+
+  set hint(value: string) {
+    this.#hint.textContent = value;
+    this.#hintSection.hidden = value === '';
+  }
+}
+
+export class DeviceCodeBoxComponent implements Component, DomComponent {
+  private readonly view: DeviceCodeBoxView;
+
+  constructor(private readonly params: DeviceCodeBoxParams) {
+    this.view = new DeviceCodeBoxView(params);
   }
 
   invalidate(): void {}
 
-  [DOM_ELEMENT](): Box {
-    return this;
+  [DOM_ELEMENT](): DeviceCodeBoxView {
+    return this.view;
   }
 
   render(width: number): string[] {

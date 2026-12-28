@@ -6,16 +6,18 @@ import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
 import {
   Box,
   DOM_ELEMENT,
+  eventMap,
   Span,
   spansFromAnsi,
   TextBlock,
   themeColor,
+  TuiCustomEvent,
   type DomComponent,
-  type ThemeColor,
+  type ElementEventMap,
 } from '@moonshot-ai/pi-tui/dom';
 import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 
-import { bindPointerLook, POINTER_BACKGROUNDS } from '#/tui/components/messages/truncated-header-line';
+import { CONTROL_ACTIVE_BG, CONTROL_HOVER_BG } from '#/tui/components/ui/styles';
 import { WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { ALL_TIPS, TRANSCRIPT_GROUPING_TIP, type ToolbarTip } from '#/tui/constant/tips';
 import { transcriptGroupingActive } from '#/tui/config';
@@ -27,7 +29,6 @@ import {
 import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, fgHex, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
-import type { PointerLook } from '#/tui/theme/theme';
 import type { AppState, EnvironmentSlotState } from '#/tui/types';
 import { PERMISSION_MODE_DISPLAY_NAMES } from '#/tui/utils/permission-mode';
 import { sessionWorkDir, sessionWorktree } from '#/tui/utils/session-work-dir';
@@ -81,23 +82,25 @@ type Line1Plan =
       readonly truncatedLeft: boolean;
     };
 
-interface FooterDom {
-  readonly root: Box;
-  readonly line1: Box;
-  readonly line1Parts: Map<string, FooterPart>;
-  readonly line1Spacer: Box;
-  readonly line1Right: FooterPart;
-  readonly line2: Box;
-  readonly line2Left: TextBlock;
-  readonly line2Spacer: Box;
-  readonly line2Right: TextBlock;
-  lastWidth: number;
-  lastExpandHint: ToolOutputExpandHint | null;
-  lastTipIndex: number;
-  lastDancePhase: number;
-  lastCustomLine: string | null;
-  line1Key: string;
-  line2Key: string;
+interface FooterHint {
+  readonly text: string;
+  readonly tone: 'warning' | 'textDim';
+  readonly maxWidth: number | undefined;
+}
+
+interface FooterContent {
+  readonly width: number;
+  readonly line1: Line1Plan;
+  readonly hint: FooterHint | null;
+  readonly context: string;
+}
+
+interface FooterInputs {
+  readonly width: number;
+  readonly expandHint: ToolOutputExpandHint | null;
+  readonly tipIndex: number;
+  readonly dancePhase: number;
+  readonly customLine: string | null;
 }
 
 const DEFAULT_STATUS_LINE_ITEMS = ['mode', 'goal', 'model', 'tasks', 'environment', 'cwd', 'git'] as const;
@@ -414,63 +417,282 @@ function partsOf(segments: readonly FooterSegment[]): FooterSegment[][] {
 }
 
 class SegmentSpan extends Span {
-  private ansi: string | undefined;
+  #segment: FooterSegment | undefined;
+  #shownAnsi: string | undefined;
 
-  show(segment: FooterSegment | undefined): void {
-    this.hidden = segment === undefined;
-    if (segment === undefined) return;
-    if (segment.kind !== 'ansi') this.textContent = segment.text;
-    else if (segment.ansi !== this.ansi) this.replaceChildren(...spansFromAnsi(segment.ansi));
-    this.ansi = segment.kind === 'ansi' ? segment.ansi : undefined;
+  get segment(): FooterSegment | undefined {
+    return this.#segment;
+  }
+
+  set segment(value: FooterSegment | undefined) {
+    this.#segment = value;
+    this.hidden = value === undefined;
+    if (value === undefined) return;
+    const ansi = value.kind === 'ansi' ? value.ansi : undefined;
+    if (value.kind !== 'ansi') this.textContent = value.text;
+    else if (ansi !== this.#shownAnsi) this.replaceChildren(...spansFromAnsi(value.ansi));
+    this.#shownAnsi = ansi;
     this.style.color =
-      segment.kind === 'styled'
-        ? themeColor(segment.color)
-        : segment.kind === 'pr-link'
+      value.kind === 'styled'
+        ? themeColor(value.color)
+        : value.kind === 'pr-link'
           ? themeColor('primary')
           : undefined;
-    this.style.bold = segment.kind === 'styled' && segment.bold === true ? true : undefined;
-    this.href = segment.kind === 'pr-link' ? safePullRequestUrl(segment.pullRequest) : undefined;
+    this.style.bold = value.kind === 'styled' && value.bold === true ? true : undefined;
+    this.href = value.kind === 'pr-link' ? safePullRequestUrl(value.pullRequest) : undefined;
+    const linkLook = this.href === undefined ? undefined : { underline: true };
+    this.style['&:hover'] = linkLook;
+    this.style['&:active'] = linkLook;
   }
 }
 
 class FooterPart extends TextBlock {
-  copyText: string | undefined;
-  private link = false;
-  private look: PointerLook | undefined;
-  private readonly spans: SegmentSpan[] = [];
+  readonly #spans: SegmentSpan[] = [];
+  #segments: readonly FooterSegment[] = [];
 
   constructor() {
-    super('');
-    Object.assign(this.style, { textWrap: 'nowrap', flexShrink: 0 });
-    bindPointerLook(this, (look) => {
-      this.look = look;
-      this.paint();
-    });
+    super();
+    this.style.textWrap = 'nowrap';
+    this.style.flexShrink = 0;
+    this.hidden = true;
   }
 
-  show(segments: readonly FooterSegment[], color?: ThemeColor): void {
-    const [first] = segments;
-    this.copyText = copyOf(first);
-    this.link = first?.kind === 'pr-link';
-    this.hidden = segments.length === 0;
-    this.style.color = color;
-    this.style.cursor = this.copyText === undefined ? undefined : 'pointer';
-    while (this.spans.length < segments.length) {
+  get copyText(): string | undefined {
+    return copyOf(this.#segments[0]);
+  }
+
+  get segments(): readonly FooterSegment[] {
+    return this.#segments;
+  }
+
+  set segments(value: readonly FooterSegment[]) {
+    this.#segments = value;
+    this.hidden = value.length === 0;
+    while (this.#spans.length < value.length) {
       const span = new SegmentSpan();
-      this.spans.push(span);
+      this.#spans.push(span);
       this.append(span);
     }
-    for (const [index, span] of this.spans.entries()) span.show(segments[index]);
-    this.paint();
+    for (const [index, span] of this.#spans.entries()) span.segment = value[index];
+    const copies = this.copyText !== undefined;
+    const clickable = copies || (value.length > 0 && this.#spans[0]?.href !== undefined);
+    this.style.cursor = copies ? 'pointer' : undefined;
+    this.style['&:hover'] = clickable ? { backgroundColor: CONTROL_HOVER_BG } : undefined;
+    this.style['&:active'] = clickable ? { backgroundColor: CONTROL_ACTIVE_BG } : undefined;
+  }
+}
+
+class FooterClock {
+  readonly environmentSpinner: SpinnerTicker;
+  readonly hintSpinner: SpinnerTicker;
+  private goalTimer: ReturnType<typeof setInterval> | null = null;
+  private running = false;
+  private disposed = false;
+  private goalActive = false;
+  private environmentConnecting = false;
+  private hintSpinning = false;
+
+  constructor(private readonly onTick: () => void) {
+    this.environmentSpinner = new SpinnerTicker(onTick);
+    this.hintSpinner = new SpinnerTicker(onTick);
   }
 
-  private paint(): void {
-    const [first] = this.spans;
-    const link = this.link ? first : undefined;
-    const look = this.copyText !== undefined || link?.href !== undefined ? this.look : undefined;
-    this.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
-    if (first !== undefined) first.style.underline = link === undefined || look === undefined ? undefined : true;
+  setGoalActive(active: boolean): void {
+    this.goalActive = active;
+    this.sync();
   }
+
+  setEnvironmentConnecting(connecting: boolean): void {
+    this.environmentConnecting = connecting;
+    this.sync();
+  }
+
+  setHintSpinning(spinning: boolean): void {
+    this.hintSpinning = spinning;
+    this.sync();
+  }
+
+  start(): void {
+    this.running = !this.disposed;
+    this.sync();
+  }
+
+  stop(): void {
+    this.running = false;
+    this.sync();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.stop();
+  }
+
+  private sync(): void {
+    if (this.running && this.environmentConnecting) this.environmentSpinner.start();
+    else this.environmentSpinner.stop();
+    if (this.running && this.hintSpinning) this.hintSpinner.start();
+    else this.hintSpinner.stop();
+    if (this.running && this.goalActive) {
+      if (this.goalTimer !== null) return;
+      this.goalTimer = setInterval(this.onTick, GOAL_TIMER_INTERVAL_MS);
+      this.goalTimer.unref?.();
+    } else if (this.goalTimer !== null) {
+      clearInterval(this.goalTimer);
+      this.goalTimer = null;
+    }
+  }
+}
+
+interface FooterViewOptions {
+  content?: FooterContent | null;
+  clock?: FooterClock | null;
+}
+
+interface FooterViewEventMap extends ElementEventMap {
+  copytext: TuiCustomEvent<{ readonly text: string }>;
+}
+
+class FooterView extends Box {
+  declare readonly [eventMap]: FooterViewEventMap;
+
+  readonly #line1 = new Box();
+  readonly #line1Parts = new Map<string, FooterPart>();
+  readonly #line1Spacer = new Box();
+  readonly #line1Right = new FooterPart();
+  readonly #hint = new TextBlock();
+  readonly #context = new TextBlock();
+  #line1Key = '';
+  #content: FooterContent | null = null;
+  #clock: FooterClock | null = null;
+
+  constructor(options: FooterViewOptions = {}) {
+    super();
+
+    this.style.userSelect = 'none';
+    this.#line1Spacer.style.flexGrow = 1;
+    this.#line1Spacer.style.flexBasis = 0;
+    this.#line1Spacer.style.minWidth = 0;
+    this.#line1Spacer.hidden = true;
+    this.#line1.style.flexDirection = 'row';
+    this.#line1.style.height = 1;
+    this.#line1.style.flexShrink = 0;
+    this.#line1.append(this.#line1Spacer, this.#line1Right);
+
+    this.#hint.style.textWrap = 'nowrap';
+    this.#hint.style.textOverflow = 'ellipsis';
+    this.#hint.style.flexShrink = 1;
+    this.#hint.style.minWidth = 0;
+    this.#hint.hidden = true;
+    this.#context.style.color = themeColor('text');
+    this.#context.style.textWrap = 'nowrap';
+    this.#context.style.textOverflow = 'ellipsis';
+    this.#context.style.flexShrink = 1;
+    this.#context.style.minWidth = 0;
+    const line2Spacer = new Box();
+    line2Spacer.style.flexGrow = 1;
+    line2Spacer.style.flexBasis = 0;
+    line2Spacer.style.minWidth = 0;
+    const line2 = new Box();
+    line2.style.flexDirection = 'row';
+    line2.style.height = 1;
+    line2.style.flexShrink = 0;
+    line2.append(this.#hint, line2Spacer, this.#context);
+    this.append(this.#line1, line2);
+
+    this.clock = options.clock ?? null;
+    this.content = options.content ?? null;
+  }
+
+  get content(): FooterContent | null {
+    return this.#content;
+  }
+
+  set content(value: FooterContent | null) {
+    this.#content = value;
+    if (value === null) return;
+    const line1Key = line1KeyOf(value.line1, value.width);
+    if (line1Key !== this.#line1Key) {
+      this.#line1Key = line1Key;
+      this.#showLine1(value.line1, value.width);
+    }
+    const { hint } = value;
+    this.#hint.hidden = hint === null;
+    if (hint !== null) {
+      this.#hint.style.color = themeColor(hint.tone);
+      this.#hint.style.bold = hint.tone === 'warning';
+      this.#hint.style.maxWidth = hint.maxWidth;
+      if (this.#hint.textContent !== hint.text) this.#hint.textContent = hint.text;
+    }
+    this.#context.style.maxWidth = value.width;
+    if (this.#context.textContent !== value.context) this.#context.textContent = value.context;
+  }
+
+  get clock(): FooterClock | null {
+    return this.#clock;
+  }
+
+  set clock(value: FooterClock | null) {
+    if (value === this.#clock) return;
+    this.#clock?.stop();
+    this.#clock = value;
+    if (this.isConnected) value?.start();
+    else value?.stop();
+  }
+
+  override connectedCallback(): void {
+    this.#clock?.start();
+  }
+
+  override disconnectedCallback(): void {
+    this.#clock?.stop();
+  }
+
+  #showLine1(plan: Line1Plan, width: number): void {
+    if (plan.kind === 'custom') {
+      const ansi = truncateToWidth(plan.text, width);
+      this.#showLine1Parts([{ key: 'custom', segments: [{ kind: 'ansi', ansi }] }]);
+      this.#line1Spacer.hidden = true;
+      this.#line1Right.segments = [];
+      return;
+    }
+    this.#showLine1Parts(plan.truncatedLeft ? cutParts(plan.left, width) : plan.left);
+    this.#line1Spacer.hidden = plan.right.length === 0;
+    this.#line1Right.segments = plan.right;
+  }
+
+  #showLine1Parts(parts: readonly LinePart[]): void {
+    const gone = new Set(this.#line1Parts.keys());
+    for (const [index, { key, segments }] of parts.entries()) {
+      gone.delete(key);
+      const part = this.#line1Parts.get(key) ?? this.#createLine1Part(key);
+      const at = this.#line1.children[index]!;
+      if (at !== part) this.#line1.insertBefore(part, at);
+      part.segments = segments;
+    }
+    for (const key of gone) {
+      this.#line1Parts.get(key)!.remove();
+      this.#line1Parts.delete(key);
+    }
+  }
+
+  #createLine1Part(key: string): FooterPart {
+    const part = new FooterPart();
+    if (key === 'custom') part.style.color = themeColor('text');
+    part.addEventListener('click', () => {
+      const text = part.copyText;
+      if (text !== undefined) {
+        this.dispatchEvent(new TuiCustomEvent('copytext', { detail: { text } }));
+      }
+    });
+    this.#line1Parts.set(key, part);
+    return part;
+  }
+}
+
+function line1KeyOf(plan: Line1Plan, width: number): string {
+  return plan.kind === 'custom'
+    ? `custom\u0000${String(width)}\u0000${plan.text}`
+    : `slots\u0000${plan.truncatedLeft ? String(width) : '0'}\u0000${partsKey(plan.left)}\u0000${segmentsKey(plan.right)}`;
 }
 
 export function formatFooterGitBadge(status: GitStatus, colors: ColorPalette): string {
@@ -493,20 +715,19 @@ export class FooterComponent implements Component, DomComponent {
   private transientHint: string | null = null;
   private transientHintSpinning = false;
   private readonly handleRefresh = (): void => {
-    this.syncDomIfMounted();
+    this.syncViewIfCreated();
     this.onRefresh();
   };
-  private readonly transientSpinner = new SpinnerTicker(this.handleRefresh);
+  private readonly clock = new FooterClock(this.handleRefresh);
   private warningHint: string | null = null;
   private expandHintProvider: (() => ToolOutputExpandHint | null) | null = null;
   private goalSnapshotKey: string | null = null;
   private goalObservedAtMs = Date.now();
-  private goalTimer: ReturnType<typeof setInterval> | null = null;
-  private readonly environmentSpinner = new SpinnerTicker(this.handleRefresh);
   private statusLineRunner: StatusLineCommandRunner | null = null;
   private backgroundBashTaskCount = 0;
   private backgroundAgentCount = 0;
-  private dom: FooterDom | undefined;
+  private view: FooterView | undefined;
+  private shownInputs: FooterInputs | undefined;
 
   constructor(
     state: AppState,
@@ -519,8 +740,8 @@ export class FooterComponent implements Component, DomComponent {
     this.runningFullscreen = runningFullscreen;
     this.copy = copy;
     this.syncGoalClock(state.goal);
-    this.syncGoalTimer(state.goal);
-    this.syncEnvironmentSpinner(state.environment);
+    this.syncClock(state);
+    this.clock.start();
     this.syncStatusLineRunner(state);
   }
 
@@ -530,11 +751,10 @@ export class FooterComponent implements Component, DomComponent {
       this.gitCache?.refresh();
     }
     this.syncGoalClock(state.goal);
-    this.syncGoalTimer(state.goal);
-    this.syncEnvironmentSpinner(state.environment);
+    this.syncClock(state);
     this.syncStatusLineRunner(state);
     this.state = state;
-    this.syncDomIfMounted();
+    this.syncViewIfCreated();
   }
 
   setRunningFullscreen(runningFullscreen: boolean): void {
@@ -546,7 +766,7 @@ export class FooterComponent implements Component, DomComponent {
   setGitBinding(resolve: (state: AppState) => FooterGitBinding | null): void {
     this.gitBinding = resolve;
     this.syncGitCache(this.state);
-    this.syncDomIfMounted();
+    this.syncViewIfCreated();
   }
 
   private syncGitCache(state: AppState): void {
@@ -576,12 +796,8 @@ export class FooterComponent implements Component, DomComponent {
     this.transientHint = hint;
     const spinning = hint !== null && hint.length > 0 && options?.spinning === true;
     this.transientHintSpinning = spinning;
-    if (spinning) {
-      this.transientSpinner.start();
-    } else {
-      this.transientSpinner.stop();
-    }
-    this.syncDomIfMounted();
+    this.clock.setHintSpinning(spinning);
+    this.syncViewIfCreated();
   }
 
   getTransientHint(): string | null {
@@ -590,18 +806,18 @@ export class FooterComponent implements Component, DomComponent {
 
   setWarningHint(hint: string | null): void {
     this.warningHint = hint;
-    this.syncDomIfMounted();
+    this.syncViewIfCreated();
   }
 
   setExpandHintProvider(provider: () => ToolOutputExpandHint | null): void {
     this.expandHintProvider = provider;
-    this.syncDomIfMounted();
+    this.syncViewIfCreated();
   }
 
   setBackgroundCounts(counts: { bashTasks: number; agentTasks: number }): void {
     this.backgroundBashTaskCount = Math.max(0, counts.bashTasks);
     this.backgroundAgentCount = Math.max(0, counts.agentTasks);
-    this.syncDomIfMounted();
+    this.syncViewIfCreated();
   }
 
   refreshGitStatus(): void {
@@ -609,92 +825,39 @@ export class FooterComponent implements Component, DomComponent {
   }
 
   invalidate(): void {
-    this.syncDomIfMounted();
+    this.syncViewIfCreated();
   }
 
   consumeLayoutChange(): boolean {
-    const { dom } = this;
-    if (dom?.root.isConnected !== true) return false;
-    const width = dom.root.getBoundingClientRect().width;
+    if (this.view?.isConnected !== true) return false;
+    const { width } = this.view.getBoundingClientRect();
     if (width <= 0) return false;
-    const expandHint = this.expandHintProvider?.() ?? null;
-    const tipIndex = currentTipIndex();
-    const dance = getRainbowDanceView();
-    const dancePhase = dance?.colored === true ? dance.phase : -1;
-    const customLine = this.refreshCustomStatusLine();
+    const inputs = this.currentInputs(width);
+    const shown = this.shownInputs;
     if (
-      width === dom.lastWidth &&
-      expandHint === dom.lastExpandHint &&
-      tipIndex === dom.lastTipIndex &&
-      dancePhase === dom.lastDancePhase &&
-      customLine === dom.lastCustomLine
+      inputs.width === shown?.width &&
+      inputs.expandHint === shown.expandHint &&
+      inputs.tipIndex === shown.tipIndex &&
+      inputs.dancePhase === shown.dancePhase &&
+      inputs.customLine === shown.customLine
     ) {
       return false;
     }
-    return this.syncDom(width, customLine);
+    this.syncView(this.view, inputs);
+    return true;
   }
 
   [DOM_ELEMENT](): Box {
-    if (this.dom !== undefined) return this.dom.root;
-    const root = new Box();
-    root.style.userSelect = 'none';
-
-    const line1Spacer = new Box();
-    Object.assign(line1Spacer.style, { flexGrow: 1, flexBasis: 0, minWidth: 0 });
-    line1Spacer.hidden = true;
-    const line1Right = new FooterPart();
-    line1Right.hidden = true;
-    const line1 = new Box();
-    Object.assign(line1.style, { flexDirection: 'row', height: 1, flexShrink: 0 });
-    line1.append(line1Spacer, line1Right);
-
-    const line2Left = new TextBlock('');
-    Object.assign(line2Left.style, {
-      textWrap: 'nowrap',
-      textOverflow: 'ellipsis',
-      flexShrink: 1,
-      minWidth: 0,
-    });
-    line2Left.hidden = true;
-    const line2Spacer = new Box();
-    Object.assign(line2Spacer.style, { flexGrow: 1, flexBasis: 0, minWidth: 0 });
-    const line2Right = new TextBlock('');
-    Object.assign(line2Right.style, {
-      color: themeColor('text'),
-      textWrap: 'nowrap',
-      textOverflow: 'ellipsis',
-      flexShrink: 1,
-      minWidth: 0,
-    });
-    const line2 = new Box();
-    Object.assign(line2.style, { flexDirection: 'row', height: 1, flexShrink: 0 });
-    line2.append(line2Left, line2Spacer, line2Right);
-
-    root.append(line1, line2);
-    const dom: FooterDom = {
-      root,
-      line1,
-      line1Parts: new Map(),
-      line1Spacer,
-      line1Right,
-      line2,
-      line2Left,
-      line2Spacer,
-      line2Right,
-      lastWidth: 0,
-      lastExpandHint: null,
-      lastTipIndex: -1,
-      lastDancePhase: -1,
-      lastCustomLine: null,
-      line1Key: '',
-      line2Key: '',
-    };
-    this.dom = dom;
-    this.syncDom(WIDTH_BEFORE_LAYOUT);
-    return root;
+    if (this.view === undefined) {
+      this.view = new FooterView({ clock: this.clock });
+      this.view.addEventListener('copytext', ({ detail }) => this.copy(detail.text));
+      this.syncView(this.view, this.currentInputs(WIDTH_BEFORE_LAYOUT));
+    }
+    return this.view;
   }
 
   render(width: number): string[] {
+    if (this.view?.isConnected !== true) this.clock.start();
     const colors = currentTheme.palette;
     const state = this.state;
     const customLine = this.refreshCustomStatusLine();
@@ -745,115 +908,41 @@ export class FooterComponent implements Component, DomComponent {
     return [truncateToWidth(line1, width), truncateToWidth(line2, width)];
   }
 
-  private syncDomIfMounted(): void {
-    if (this.dom !== undefined && this.dom.lastWidth > 0) {
-      this.syncDom(this.dom.lastWidth);
-    }
+  private syncViewIfCreated(): void {
+    if (this.view === undefined) return;
+    this.syncView(this.view, this.currentInputs(this.shownInputs?.width ?? WIDTH_BEFORE_LAYOUT));
   }
 
-  private syncDom(width: number, preloadedCustomLine?: string | null): boolean {
-    const { dom } = this;
-    if (dom === undefined) return false;
-    const safeWidth = Math.max(1, width);
-    const customLine =
-      preloadedCustomLine === undefined ? this.refreshCustomStatusLine() : preloadedCustomLine;
+  private currentInputs(width: number): FooterInputs {
     const dance = getRainbowDanceView();
-    dom.lastWidth = safeWidth;
-    dom.lastExpandHint = this.expandHintProvider?.() ?? null;
-    dom.lastTipIndex = currentTipIndex();
-    dom.lastDancePhase = dance?.colored === true ? dance.phase : -1;
-    dom.lastCustomLine = customLine;
-    let changed = false;
-
-    const plan = this.buildLine1Plan(safeWidth, customLine);
-    const line1Key =
-      plan.kind === 'custom'
-        ? `custom\u0000${String(safeWidth)}\u0000${plan.text}`
-        : `slots\u0000${plan.truncatedLeft ? String(safeWidth) : '0'}\u0000${partsKey(plan.left)}\u0000${segmentsKey(plan.right)}`;
-    if (line1Key !== dom.line1Key) {
-      dom.line1Key = line1Key;
-      this.applyLine1Dom(dom, plan, safeWidth);
-      changed = true;
-    }
-
-    const state = this.state;
-    const contextText = formatContextStatus(
-      state.contextUsage,
-      state.contextTokens,
-      state.maxContextTokens,
-    );
-    const contextWidth = visibleWidth(contextText);
-    const hint = this.activeLine2Hint();
-    let leftText = '';
-    let leftTone: 'warning' | 'textDim' | null = null;
-    let leftMaxWidth: number | undefined;
-    if (hint) {
-      const maxHintWidth = Math.max(0, safeWidth - contextWidth - 1);
-      if (maxHintWidth > 0) {
-        leftText = hint;
-        leftTone = 'warning';
-        leftMaxWidth = maxHintWidth;
-      }
-    } else {
-      const shortcut = customLine !== null ? this.expandShortcut() : null;
-      if (shortcut !== null && visibleWidth(shortcut) + 1 + contextWidth <= safeWidth) {
-        leftText = shortcut;
-        leftTone = 'textDim';
-      }
-    }
-    const line2Key = `${String(safeWidth)}\u0000${leftTone ?? ''}\u0000${leftMaxWidth === undefined ? '' : String(leftMaxWidth)}\u0000${leftText}\u0000${contextText}`;
-    if (line2Key !== dom.line2Key) {
-      dom.line2Key = line2Key;
-      dom.line2Left.hidden = leftTone === null;
-      if (leftTone !== null) {
-        dom.line2Left.style.color = themeColor(leftTone);
-        dom.line2Left.style.bold = leftTone === 'warning';
-        dom.line2Left.style.maxWidth = leftMaxWidth;
-        if (dom.line2Left.textContent !== leftText) dom.line2Left.textContent = leftText;
-      }
-      dom.line2Right.style.maxWidth = safeWidth;
-      if (dom.line2Right.textContent !== contextText) dom.line2Right.textContent = contextText;
-      changed = true;
-    }
-    return changed;
+    return {
+      width,
+      expandHint: this.expandHintProvider?.() ?? null,
+      tipIndex: currentTipIndex(),
+      dancePhase: dance?.colored === true ? dance.phase : -1,
+      customLine: this.refreshCustomStatusLine(),
+    };
   }
 
-  private applyLine1Dom(dom: FooterDom, plan: Line1Plan, width: number): void {
-    if (plan.kind === 'custom') {
-      const fitted = truncateToWidth(plan.text, width);
-      const custom: LinePart = { key: 'custom', segments: [{ kind: 'ansi', ansi: fitted }] };
-      this.showLine1Parts(dom, [custom], themeColor('text'));
-      dom.line1Spacer.hidden = true;
-      dom.line1Right.show([]);
-      return;
-    }
-
-    this.showLine1Parts(dom, plan.truncatedLeft ? cutParts(plan.left, width) : plan.left);
-    dom.line1Spacer.hidden = plan.right.length === 0;
-    dom.line1Right.show(plan.right);
+  private syncView(view: FooterView, inputs: FooterInputs): void {
+    this.shownInputs = inputs;
+    const { width, customLine } = inputs;
+    const { contextUsage, contextTokens, maxContextTokens } = this.state;
+    const context = formatContextStatus(contextUsage, contextTokens, maxContextTokens);
+    view.content = {
+      width,
+      line1: this.buildLine1Plan(width, customLine),
+      hint: this.fittingHint(width - visibleWidth(context) - 1, customLine),
+      context,
+    };
   }
 
-  private showLine1Parts(dom: FooterDom, parts: readonly LinePart[], color?: ThemeColor): void {
-    const gone = new Set(dom.line1Parts.keys());
-    for (const [index, { key, segments }] of parts.entries()) {
-      gone.delete(key);
-      let part = dom.line1Parts.get(key);
-      if (part === undefined) {
-        const created = new FooterPart();
-        created.addEventListener('click', () => {
-          if (created.copyText !== undefined) this.copy(created.copyText);
-        });
-        dom.line1Parts.set(key, created);
-        part = created;
-      }
-      const at = dom.line1.children[index]!;
-      if (at !== part) dom.line1.insertBefore(part, at);
-      part.show(segments, color);
-    }
-    for (const key of gone) {
-      dom.line1Parts.get(key)!.remove();
-      dom.line1Parts.delete(key);
-    }
+  private fittingHint(maxWidth: number, customLine: string | null): FooterHint | null {
+    const text = this.activeLine2Hint();
+    if (text) return maxWidth > 0 ? { text, tone: 'warning', maxWidth } : null;
+    const shortcut = customLine === null ? null : this.expandShortcut();
+    if (shortcut === null || visibleWidth(shortcut) > maxWidth) return null;
+    return { text: shortcut, tone: 'textDim', maxWidth: undefined };
   }
 
   private refreshCustomStatusLine(): string | null {
@@ -864,7 +953,7 @@ export class FooterComponent implements Component, DomComponent {
 
   private activeLine2Hint(): string | null {
     return this.transientHint !== null && this.transientHint.length > 0 && this.transientHintSpinning
-      ? `${this.transientSpinner.current} ${this.transientHint}`
+      ? `${this.clock.hintSpinner.current} ${this.transientHint}`
       : (this.transientHint ?? this.warningHint);
   }
 
@@ -1037,7 +1126,7 @@ export class FooterComponent implements Component, DomComponent {
           ? environment.connectError.split('\n', 1)[0]
           : undefined;
       const spinner =
-        environment.status === 'connecting' ? `${this.environmentSpinner.current} ` : '';
+        environment.status === 'connecting' ? `${this.clock.environmentSpinner.current} ` : '';
       const text =
         reason === undefined
           ? `${spinner}${label}`
@@ -1086,40 +1175,16 @@ export class FooterComponent implements Component, DomComponent {
     this.goalObservedAtMs = Date.now();
   }
 
-  private syncGoalTimer(goal: AppState['goal']): void {
-    if (goal?.status === 'active') {
-      if (this.goalTimer !== null) return;
-      this.goalTimer = setInterval(this.handleRefresh, GOAL_TIMER_INTERVAL_MS);
-      this.goalTimer.unref?.();
-      return;
-    }
-
-    if (this.goalTimer !== null) {
-      clearInterval(this.goalTimer);
-      this.goalTimer = null;
-    }
-  }
-
-  private syncEnvironmentSpinner(environment: AppState['environment']): void {
-    const connecting =
-      environment !== undefined &&
-      environment.environmentId !== 'local' &&
-      environment.status === 'connecting';
-    if (connecting) {
-      this.environmentSpinner.start();
-    } else {
-      this.environmentSpinner.stop();
-    }
+  private syncClock({ goal, environment }: AppState): void {
+    this.clock.setGoalActive(goal?.status === 'active');
+    this.clock.setEnvironmentConnecting(
+      isRemoteEnvironment(environment) && environment.status === 'connecting',
+    );
   }
 
   dispose(): void {
     this.gitCache?.dispose();
-    if (this.goalTimer !== null) {
-      clearInterval(this.goalTimer);
-      this.goalTimer = null;
-    }
-    this.environmentSpinner.dispose();
-    this.transientSpinner.dispose();
+    this.clock.dispose();
   }
 
   private goalWallClockMs(goal: AppState['goal']): number | undefined {

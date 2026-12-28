@@ -218,6 +218,50 @@ describe('copy toast', () => {
     host.stop();
   });
 
+  it('counts its time again when it is put back, and leaves the other toasts in place when removed early', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const side = fullscreen(true);
+    const host = domHost(side);
+    const { root } = host.document;
+    const first = new Toast({ message: 'first', duration: 1000 });
+    const second = new Toast({ message: 'second', duration: 3000 });
+    root.append(first, second);
+    expect([first.style.top, second.style.top]).toEqual([0, 1]);
+
+    await vi.advanceTimersByTimeAsync(600);
+    first.remove();
+    expect(second.style.top).toBe(0);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(toasts(host)).toEqual([' second ']);
+
+    root.append(first);
+    expect([second.style.top, first.style.top]).toEqual([0, 1]);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(toasts(host)).toEqual([' second ', ' first ']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(toasts(host)).toEqual([' second ']);
+    host.stop();
+  });
+
+  it('shows a new message and counts a new duration while it is up', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const side = fullscreen(true);
+    const host = domHost(side);
+    const toast = new Toast();
+    expect([toast.message, toast.duration]).toEqual(['', 1000]);
+    toast.message = 'Saving';
+    host.document.root.append(toast);
+    await vi.advanceTimersByTimeAsync(900);
+    toast.message = 'Saved';
+    toast.duration = 500;
+    expect(toasts(host)).toEqual([' Saved ']);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(toast.isConnected).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(toast.isConnected).toBe(false);
+    host.stop();
+  });
+
   it('says a value of a report was copied in a toast over the dialog', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const side = fullscreen(true);

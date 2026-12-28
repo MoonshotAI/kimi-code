@@ -22,7 +22,7 @@ import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 
-import { ElementGutter, GutterContainer } from './gutter-container';
+import { ElementGutter, GutterBox, GutterContainer } from './gutter-container';
 
 export interface DockLayout {
   readonly maxBodyRows: number;
@@ -102,6 +102,39 @@ export function createInteractiveChildView(
     },
   };
   return component;
+}
+
+interface DockPanelViewOptions {
+  maxBodyRows?: number;
+}
+
+class DockPanelView extends DomScrollView {
+  readonly head = new GutterBox({ left: CHROME_GUTTER, right: CHROME_GUTTER });
+  readonly bodyScroll = new DomScrollView();
+  readonly body = new GutterBox({ left: CHROME_GUTTER, right: CHROME_GUTTER });
+  readonly foot = new GutterBox({ left: CHROME_GUTTER, right: CHROME_GUTTER });
+
+  constructor(options: DockPanelViewOptions = {}) {
+    super();
+
+    this.style.overscrollBehavior = 'contain';
+    this.bodyScroll.style.flexShrink = 1;
+    this.bodyScroll.style.minHeight = 0;
+    this.bodyScroll.style.scrollbarGutter = 'stable';
+    this.bodyScroll.style.userSelect = 'contain';
+    this.bodyScroll.append(this.body);
+    this.append(this.head, this.bodyScroll, this.foot);
+
+    this.maxBodyRows = options.maxBodyRows;
+  }
+
+  get maxBodyRows(): number | undefined {
+    return this.bodyScroll.style.maxHeight;
+  }
+
+  set maxBodyRows(value: number | undefined) {
+    this.bodyScroll.style.maxHeight = value;
+  }
 }
 
 export abstract class DockSection extends VStack {
@@ -213,24 +246,17 @@ export abstract class DockSection extends VStack {
       root.append(partNode('head'), partNode('body'), partNode('foot'));
       return root;
     }
-    const root = new DomScrollView();
-    Object.assign(root.style, { overscrollBehavior: 'contain' });
-    const scroll = new DomScrollView();
-    Object.assign(scroll.style, {
-      flexShrink: 1,
-      minHeight: 0,
-      maxHeight: layout.maxBodyRows,
-      scrollbarGutter: 'stable',
-      userSelect: 'contain',
-    });
+    const root = new DockPanelView({ maxBodyRows: layout.maxBodyRows });
+    const scroll = root.bodyScroll;
     this.domScroll = scroll;
     this.domRoot = root;
-    scroll.append(gutterBox(partNode('body')));
+    root.body.append(partNode('body'));
     if (layout.follow === 'end') {
       this.domFollowingEnd = true;
       scroll.scrollTop = Number.MAX_SAFE_INTEGER;
     }
-    root.append(gutterBox(partNode('head')), scroll, gutterBox(partNode('foot')));
+    root.head.append(partNode('head'));
+    root.foot.append(partNode('foot'));
     root.addEventListener('wheel', (event) => {
       if (event.defaultPrevented || event.deltaY === 0) return;
       const panelScrolls = root.scrollHeight > root.clientHeight;
@@ -459,13 +485,6 @@ export abstract class DockSection extends VStack {
 
 function isFocusable(value: unknown): value is Focusable {
   return typeof value === 'object' && value !== null && 'focused' in value;
-}
-
-function gutterBox(child: Element): Box {
-  const box = new Box();
-  Object.assign(box.style, { paddingLeft: CHROME_GUTTER, paddingRight: CHROME_GUTTER });
-  box.append(child);
-  return box;
 }
 
 function padded(component: Component): GutterContainer {

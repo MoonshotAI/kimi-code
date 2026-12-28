@@ -10,7 +10,18 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  DOM_ELEMENT,
+  eventMap,
+  Span,
+  TextBlock,
+  themeColor,
+  TuiCustomEvent,
+  type Element,
+  type ElementEventMap,
+  type TuiPointerEvent,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 
@@ -21,11 +32,10 @@ import { currentTheme, type ColorToken } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 
-import { PointerPressTracker, singleLine, span } from '../dialogs/dialog-elements';
-import { ElementButtons } from '../dialogs/element-button';
 import { normalizeCapsLockedCtrl } from '../editor/custom-editor';
 
 import { DockSection, type DockLayout, type DockPart } from './dock-section';
+import { LabelButton } from './label-button';
 
 export interface NotifyPanelLayout extends DockLayout {
   readonly screenRows?: () => number;
@@ -74,20 +84,176 @@ interface HitTarget {
   readonly action: HeadAction;
 }
 
-interface HeadElements {
-  readonly box: Box;
-  key: string;
-}
-
-interface BodyElements {
-  readonly box: Box;
-  entry: NotifyEntry | undefined;
-  palette: typeof currentTheme.palette | undefined;
-  hidden: boolean;
+interface HeadContent {
+  readonly segments: readonly HeadSegment[];
+  readonly width: number;
+  readonly folded: boolean;
 }
 
 const BODY_INDENT = '  ';
 const EXPAND: HeadAction = { kind: 'expand' };
+
+interface NotifyPartEventMap extends ElementEventMap {
+  plainclick: TuiCustomEvent<null>;
+}
+
+class NotifyPartBox extends Box {
+  declare readonly [eventMap]: NotifyPartEventMap;
+
+  #press: { readonly x: number; readonly y: number; moved: boolean } | null = null;
+
+  constructor() {
+    super();
+    this.addEventListener(
+      'pointerdown',
+      ({ x, y, button }) => {
+        this.#press = button === 'left' ? { x, y, moved: false } : null;
+      },
+      { capture: true },
+    );
+    this.addEventListener(
+      'pointermove',
+      (event) => {
+        if (event.buttons !== 0) this.#trackDrag(event);
+      },
+      { capture: true },
+    );
+    this.addEventListener('pointerleave', (event) => this.#trackDrag(event));
+    this.addEventListener('click', (event) => {
+      const press = this.#press;
+      if (event.defaultPrevented || event.button !== 'left' || press === null || press.moved) return;
+      if (press.y !== event.y || Math.abs(press.x - event.x) > 1) return;
+      this.dispatchEvent(new TuiCustomEvent('plainclick', { detail: null }));
+    });
+  }
+
+  #trackDrag({ x, y }: TuiPointerEvent): void {
+    const press = this.#press;
+    if (press !== null && (x !== press.x || y !== press.y)) press.moved = true;
+  }
+}
+
+interface NotifyHeadViewOptions {
+  content?: HeadContent;
+  holdsFocus?: boolean;
+}
+
+interface NotifyHeadViewEventMap extends NotifyPartEventMap {
+  headaction: TuiCustomEvent<{ readonly action: HeadAction }>;
+}
+
+const EMPTY_HEAD: HeadContent = { segments: [], width: 0, folded: false };
+
+class NotifyHeadView extends NotifyPartBox {
+  declare readonly [eventMap]: NotifyHeadViewEventMap;
+
+  holdsFocus: boolean;
+  #content = EMPTY_HEAD;
+  #key = '';
+
+  constructor(options: NotifyHeadViewOptions = {}) {
+    super();
+    this.style.height = 1;
+    this.style.userSelect = 'none';
+    this.holdsFocus = options.holdsFocus ?? false;
+    this.content = options.content ?? EMPTY_HEAD;
+  }
+
+  get content(): HeadContent {
+    return this.#content;
+  }
+
+  set content(value: HeadContent) {
+    this.#content = value;
+    const key = headKey(value);
+    if (key === this.#key) return;
+    this.#key = key;
+    this.replaceChildren(value.folded ? this.#createStub(value) : this.#createTabs(value));
+  }
+
+  #createStub({ segments, width }: HeadContent): LabelButton {
+    const stub = new LabelButton();
+    stub.style.textOverflow = 'ellipsis';
+    stub.append(...segments.flatMap(segmentSpans));
+    const targets = hitTargetsOf(segments, width);
+    this.#bindAction(stub, ({ x }) => {
+      const column = x - stub.getBoundingClientRect().x;
+      return targets.find((hit) => column >= hit.from && column < hit.to)?.action ?? EXPAND;
+    });
+    return stub;
+  }
+
+  #createTabs({ segments }: HeadContent): Box {
+    const row = new Box();
+    row.style.flexDirection = 'row';
+    for (const run of runsOf(segments)) {
+      const action = run[0]!.action;
+      if (action === undefined) {
+        const rule = new TextBlock();
+        rule.style.textWrap = 'nowrap';
+        rule.style.flexShrink = 0;
+        rule.append(...run.flatMap(segmentSpans));
+        row.append(rule);
+        continue;
+      }
+      const button = new LabelButton();
+      button.append(...run.flatMap(segmentSpans));
+      this.#bindAction(button, () => action);
+      row.append(button);
+    }
+    return row;
+  }
+
+  #bindAction(button: LabelButton, actionAt: (event: TuiPointerEvent) => HeadAction): void {
+    button.addEventListener('pointerdown', (event) => {
+      if (event.button === 'left' && this.holdsFocus) event.preventDefault();
+    });
+    button.addEventListener('click', (event) => {
+      if (event.button !== 'left') return;
+      const request = new TuiCustomEvent('headaction', {
+        detail: { action: actionAt(event) },
+        cancelable: true,
+      });
+      if (!this.dispatchEvent(request)) event.preventDefault();
+    });
+  }
+}
+
+interface NotifyBodyViewOptions {
+  entry?: NotifyEntry;
+}
+
+class NotifyBodyView extends NotifyPartBox {
+  #entry: NotifyEntry | undefined;
+  #palette: typeof currentTheme.palette | undefined;
+
+  constructor(options: NotifyBodyViewOptions = {}) {
+    super();
+    this.style.paddingLeft = BODY_INDENT.length;
+    this.entry = options.entry;
+  }
+
+  get entry(): NotifyEntry | undefined {
+    return this.#entry;
+  }
+
+  set entry(value: NotifyEntry | undefined) {
+    const { palette } = currentTheme;
+    if (value === this.#entry && palette === this.#palette) return;
+    this.#entry = value;
+    this.#palette = palette;
+    const nodes: Element[] = [];
+    if (value?.title !== undefined) {
+      const title = new TextBlock(value.title);
+      title.style.color = themeColor('textStrong');
+      title.style.bold = true;
+      nodes.push(title);
+    }
+    const text = value?.text.trim() ?? '';
+    if (text !== '') nodes.push(entryMarkdown(text)[DOM_ELEMENT]());
+    this.replaceChildren(...nodes);
+  }
+}
 
 export class NotifyPanelComponent extends DockSection implements Focusable {
   private readonly channels: NotifyChannel[] = [];
@@ -99,13 +265,8 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
   private promptPending = false;
   private screenRows: (() => number) | undefined;
   private hitTargets: readonly HitTarget[] = [];
-  private readonly buttons = new ElementButtons({
-    cancelsPress: () => this.hasFocus,
-    onAct: () => this.syncView(),
-  });
-  private readonly press = new PointerPressTracker();
-  private head: HeadElements | undefined;
-  private body: BodyElements | undefined;
+  private head: { readonly box: NotifyHeadView } | undefined;
+  private body: { readonly box: NotifyBodyView } | undefined;
   private footBox: Box | undefined;
   private pendingMouseFocus = false;
   onReturnFocus: ((key: string | undefined) => void) | undefined;
@@ -329,46 +490,45 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
   }
 
   override consumeOverflowChange(): boolean {
-    let changed = super.consumeOverflowChange();
-    if (this.syncBody()) changed = true;
-    if (this.syncHead()) changed = true;
+    const changed = super.consumeOverflowChange();
+    this.syncView();
     return changed;
   }
 
   protected override partElement(part: DockPart): (() => Box) | undefined {
     if (this.layout === undefined) return undefined;
-    if (part === 'head') return () => this.ensureHead().box;
-    if (part === 'body') return () => this.ensureBody().box;
+    if (part === 'head') return () => this.ensureHead();
+    if (part === 'body') return () => this.ensureBody();
     return () => (this.footBox ??= new Box());
   }
 
-  private watchFocusClick(box: Box): void {
-    this.press.watch(box);
-    box.addEventListener('click', (event) => {
-      if (!this.hasFocus && !event.defaultPrevented && this.press.isPlainClick(event)) {
-        this.pendingMouseFocus = true;
-      }
-    });
+  private ensureHead(): NotifyHeadView {
+    if (this.head === undefined) {
+      const box = new NotifyHeadView();
+      box.addEventListener('plainclick', () => this.requestMouseFocus());
+      box.addEventListener('headaction', (event) => {
+        if (!this.runAction(event.detail.action) || this.hasFocus) event.preventDefault();
+        else this.pendingMouseFocus = true;
+        this.syncView();
+      });
+      this.head = { box };
+      this.syncHead();
+    }
+    return this.head.box;
   }
 
-  private ensureHead(): HeadElements {
-    if (this.head !== undefined) return this.head;
-    const box = new Box();
-    Object.assign(box.style, { height: 1, userSelect: 'none' });
-    this.watchFocusClick(box);
-    this.head = { box, key: '' };
-    this.syncHead();
-    return this.head;
+  private ensureBody(): NotifyBodyView {
+    if (this.body === undefined) {
+      const box = new NotifyBodyView();
+      box.addEventListener('plainclick', () => this.requestMouseFocus());
+      this.body = { box };
+      this.syncBody();
+    }
+    return this.body.box;
   }
 
-  private ensureBody(): BodyElements {
-    if (this.body !== undefined) return this.body;
-    const box = new Box();
-    box.style.paddingLeft = BODY_INDENT.length;
-    this.watchFocusClick(box);
-    this.body = { box, entry: undefined, palette: undefined, hidden: false };
-    this.syncBody();
-    return this.body;
+  private requestMouseFocus(): void {
+    if (!this.hasFocus) this.pendingMouseFocus = true;
   }
 
   private syncView(): void {
@@ -376,92 +536,31 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     this.syncHead();
   }
 
-  private syncBody(): boolean {
-    const { body } = this;
-    if (body === undefined) return false;
-    const hidden = this.channels.length === 0 || this.isFolded();
-    const entry = hidden ? undefined : this.currentEntry();
-    const palette = currentTheme.palette;
-    if (hidden === body.hidden && entry === body.entry && palette === body.palette) return false;
-    body.hidden = hidden;
-    body.entry = entry;
-    body.palette = palette;
-    body.box.hidden = hidden;
-    if (entry === undefined) {
-      body.box.replaceChildren();
-      return true;
-    }
-    const nodes: Element[] = [];
-    if (entry.title !== undefined) {
-      const title = new TextBlock(entry.title);
-      Object.assign(title.style, { color: themeColor('textStrong'), bold: true });
-      nodes.push(title);
-    }
-    const text = entry.text.trim();
-    if (text.length > 0) {
-      const markdown = new Markdown(
-        text,
-        0,
-        0,
-        createMarkdownTheme(),
-        undefined,
-        createMarkdownOptions(),
-      );
-      nodes.push(markdown[DOM_ELEMENT]());
-    }
-    body.box.replaceChildren(...nodes);
-    return true;
+  private syncBody(): void {
+    const box = this.body?.box;
+    if (box === undefined) return;
+    box.hidden = this.channels.length === 0 || this.isFolded();
+    box.entry = box.hidden ? undefined : this.currentEntry();
   }
 
-  private syncHead(): boolean {
-    const { head } = this;
-    if (head === undefined) return false;
-    const width = head.box.getBoundingClientRect().width;
+  private syncHead(): void {
+    const box = this.head?.box;
+    if (box === undefined) return;
+    const { width } = box.getBoundingClientRect();
     const folded = this.isFolded();
-    const segments =
-      this.channels.length === 0 || width <= 0
-        ? []
-        : folded
-          ? this.stubSegments(width)
-          : this.headSegments(width);
-    const key = `${String(this.channels.length)} ${String(width)} ${String(folded)}\n${segments
-      .map((segment) => `${segment.text}\t${segment.color}\t${String(segment.bold === true)}\t${actionKey(segment.action)}`)
-      .join('\n')}`;
-    if (key === head.key) return false;
-    head.key = key;
-    head.box.hidden = this.channels.length === 0;
-    this.buttons.clear();
-    if (folded) {
-      const stub = singleLine('');
-      stub.append(...segments.flatMap(segmentSpans));
-      const targets = hitTargetsOf(segments, width);
-      this.buttons.set('stub', stub, (event) => {
-        const column = event.x - stub.getBoundingClientRect().x;
-        const target = targets.find((hit) => column >= hit.from && column < hit.to);
-        if (!this.runAction(target?.action ?? EXPAND)) return undefined;
-        if (!this.hasFocus) this.pendingMouseFocus = true;
-        return { focus: true };
-      });
-      head.box.replaceChildren(stub);
-      return true;
-    }
-    const row = new Box();
-    row.style.flexDirection = 'row';
-    for (const [index, run] of runsOf(segments).entries()) {
-      const block = new TextBlock('');
-      Object.assign(block.style, { textWrap: 'nowrap', flexShrink: 0 });
-      block.append(...run.flatMap(segmentSpans));
-      row.append(block);
-      const action = run[0]!.action;
-      if (action === undefined) continue;
-      this.buttons.set(`${String(index)} ${actionKey(action)}`, block, () => {
-        if (!this.runAction(action)) return undefined;
-        if (!this.hasFocus) this.pendingMouseFocus = true;
-        return { focus: true };
-      });
-    }
-    head.box.replaceChildren(row);
-    return true;
+    const empty = this.channels.length === 0;
+    box.hidden = empty;
+    box.holdsFocus = this.hasFocus;
+    box.content = {
+      segments:
+        empty || width <= 0
+          ? []
+          : folded
+            ? this.stubSegments(width)
+            : this.headSegments(width),
+      width,
+      folded,
+    };
   }
 
   protected override handleDomFocusMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -532,14 +631,7 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
       entry.title === undefined
         ? []
         : wrapTextWithAnsi(entry.title, inner).map((row) => currentTheme.boldFg('textStrong', row));
-    const textRows = new Markdown(
-      entry.text.trim(),
-      0,
-      0,
-      createMarkdownTheme(),
-      undefined,
-      createMarkdownOptions(),
-    ).render(inner);
+    const textRows = entryMarkdown(entry.text.trim()).render(inner);
     return [...titleRows, ...textRows].map((row) => truncateToWidth(`${BODY_INDENT}${row}`, width));
   }
 
@@ -726,6 +818,18 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
   }
 }
 
+function entryMarkdown(text: string): Markdown {
+  return new Markdown(text, 0, 0, createMarkdownTheme(), undefined, createMarkdownOptions());
+}
+
+function headKey({ segments, width, folded }: HeadContent): string {
+  const parts = segments.map(
+    ({ text, color, bold, action }) =>
+      `${text}\t${color}\t${String(bold === true)}\t${actionKey(action)}`,
+  );
+  return `${String(width)} ${String(folded)}\n${parts.join('\n')}`;
+}
+
 function segmentsWidth(segments: readonly HeadSegment[]): number {
   return segments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
 }
@@ -757,8 +861,10 @@ function runsOf(segments: readonly HeadSegment[]): HeadSegment[][] {
 }
 
 function segmentSpans(segment: HeadSegment): Span[] {
-  const style = { color: themeColor(segment.color), bold: segment.bold === true };
   const reset = segment.text.indexOf('\u001B[0m');
-  if (reset < 0) return [span(segment.text, style)];
-  return [span(segment.text.slice(0, reset), style), new Span(stripVTControlCharacters(segment.text.slice(reset)))];
+  const styled = new Span(reset < 0 ? segment.text : segment.text.slice(0, reset));
+  styled.style.color = themeColor(segment.color);
+  styled.style.bold = segment.bold === true;
+  if (reset < 0) return [styled];
+  return [styled, new Span(stripVTControlCharacters(segment.text.slice(reset)))];
 }

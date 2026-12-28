@@ -294,14 +294,13 @@ describe('FooterComponent DOM element', () => {
 
       const restBg = screen.vt.getCell(x, y).bg;
       expect(prSpan?.style.underline).toBeUndefined();
+      expect(prSpan?.style['&:hover']).toEqual({ underline: true });
       sendPointer(screen, 35, 'M', x, y);
       await settle(screen);
-      expect(prSpan?.style.underline).toBe(true);
       expect(screen.vt.getCell(x, y).bg).not.toBe(restBg);
 
       sendPointer(screen, 35, 'M', 0, y);
       await settle(screen);
-      expect(prSpan?.style.underline).toBeUndefined();
       expect(screen.vt.getCell(x, y).bg).toBe(restBg);
 
       sendPointer(screen, 0, 'M', x, y);

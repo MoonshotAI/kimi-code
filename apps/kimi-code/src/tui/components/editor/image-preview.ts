@@ -1,11 +1,10 @@
-import type { TuiDomScreen } from '@moonshot-ai/pi-tui';
-import { DOM_ELEMENT, Image, Popover } from '@moonshot-ai/pi-tui/dom';
+import { DOM_ELEMENT, Image, Popover, type TextArea } from '@moonshot-ai/pi-tui/dom';
 
 import { imageSource, type ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { findMediaPlaceholders } from '#/tui/utils/image-placeholder';
 
 import type { Composer } from './composer';
-import { COMPOSER_COLORS } from './composer-view';
+import { COMPOSER_COLORS, followComposerView } from './composer-view';
 import type { TextPoint } from './prompt-input';
 import { offsetOf } from './prompt-text';
 
@@ -42,107 +41,156 @@ function imageMarkers(text: string, line: number): ImageMarker[] {
     .map(({ id, start, end }) => ({ id, line, start, end }));
 }
 
-export class ImagePreview {
-  private readonly composer: Composer;
-  private readonly attachments: ImageAttachmentStore;
-  private readonly popover = new Popover();
-  private readonly image = new Image();
-  private readonly disposeEffect: () => void;
-  private shown: ImageMarker | undefined;
-  private dismissed: number | undefined;
+export interface ImagePreviewOptions {
+  composer?: Composer | null;
+  attachments?: Pick<ImageAttachmentStore, 'get'> | null;
+}
 
-  constructor(
-    host: TuiDomScreen,
-    composer: Composer,
-    attachments: ImageAttachmentStore,
-  ) {
-    this.composer = composer;
-    this.attachments = attachments;
-    this.popover.anchor = composer[DOM_ELEMENT]();
-    this.popover.placement = 'top-start';
-    this.popover.closeOnOutsideClick = true;
-    Object.assign(this.popover.style, {
-      borderStyle: 'rounded',
-      borderColor: COMPOSER_COLORS.border,
+export class ImagePreview extends Popover {
+  readonly #image = new Image();
+  #composer: Composer | null = null;
+  #attachments: Pick<ImageAttachmentStore, 'get'> | null = null;
+  #abort: AbortController | null = null;
+  #shown: ImageMarker | undefined;
+  #dismissed: number | undefined;
+
+  constructor(options: ImagePreviewOptions = {}) {
+    super();
+
+    this.placement = 'top-start';
+    this.closeOnOutsideClick = true;
+    this.style.borderStyle = 'rounded';
+    this.style.borderColor = COMPOSER_COLORS.border;
+    this.#image.style.maxWidth = MAX_COLUMNS;
+    this.append(this.#image);
+    this.addEventListener('cancel', () => {
+      this.#dismissed = this.#shown?.id;
     });
-    this.popover.append(this.image);
-    this.popover.addEventListener('cancel', () => {
-      this.dismissed = this.shown?.id;
-    });
-    host.document.root.append(this.popover);
-    composer[DOM_ELEMENT]().addEventListener('click', ({ button }) => {
-      if (button !== 'left' || this.dismissed === undefined) return;
-      this.dismissed = undefined;
-      host.requestRender();
-    });
-    this.disposeEffect = host.addLayoutEffect(() => {
-      if (this.sync()) host.requestRender();
-    });
+
+    this.attachments = options.attachments ?? null;
+    this.composer = options.composer ?? null;
   }
 
-  dispose(): void {
-    this.disposeEffect();
-    this.popover.remove();
+  get composer(): Composer | null {
+    return this.#composer;
   }
 
-  private markerLeft(
-    lines: readonly string[],
-    marker: ImageMarker,
-    frameX: number,
-  ): number | undefined {
-    const { textArea } = this.composer;
-    const { y: top, height } = textArea.getBoundingClientRect();
-    const row = textArea
-      .createValueRange(
-        offsetOf(lines, { line: marker.line, col: marker.start }),
-        offsetOf(lines, { line: marker.line, col: marker.end }),
-      )
-      .getClientRects()
-      .find(({ y }) => y >= top && y < top + height);
-    return row === undefined ? undefined : Math.max(0, row.x - frameX);
+  set composer(value: Composer | null) {
+    if (value === this.#composer) return;
+    this.#composer = value;
+    this.#dismissed = undefined;
+    this.anchor = value?.[DOM_ELEMENT]() ?? null;
+    if (!this.isConnected) return;
+    this.#followComposer();
+    this.#sync();
   }
 
-  private sync(): boolean {
-    const { composer } = this;
+  get attachments(): Pick<ImageAttachmentStore, 'get'> | null {
+    return this.#attachments;
+  }
+
+  set attachments(value: Pick<ImageAttachmentStore, 'get'> | null) {
+    this.#attachments = value;
+    if (this.isConnected) this.#sync();
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.#followComposer();
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#abort?.abort();
+    this.#abort = null;
+  }
+
+  #followComposer(): void {
+    this.#abort?.abort();
+    this.#abort = null;
+    if (this.#composer === null) return;
+    this.#abort = new AbortController();
+    const { signal } = this.#abort;
+    const view = this.#composer[DOM_ELEMENT]();
+    followComposerView(view, () => this.#sync(), signal);
+    view.addEventListener(
+      'click',
+      ({ button }) => {
+        if (button !== 'left' || this.#dismissed === undefined) return;
+        this.#dismissed = undefined;
+        this.#sync();
+      },
+      { signal },
+    );
+  }
+
+  #sync(): void {
+    const composer = this.#composer;
+    if (composer === null) {
+      this.#hide();
+      return;
+    }
     const lines = composer.getLines();
     const marker = previewedMarker({
       lines,
       caret: composer.getCursor(),
       pastedText: composer.pastedText,
     });
-    if (marker?.id !== this.dismissed) this.dismissed = undefined;
-    const attachment = marker === undefined ? undefined : this.attachments.get(marker.id);
-    const frame = composer[DOM_ELEMENT]().getBoundingClientRect();
+    if (marker?.id !== this.#dismissed) this.#dismissed = undefined;
+    const attachment = marker === undefined ? undefined : this.#attachments?.get(marker.id);
+    const view = composer[DOM_ELEMENT]();
     const menuOpen = (composer.getAutocompleteList()?.suggestions.length ?? 0) > 0;
     if (
       marker === undefined ||
-      marker.id === this.dismissed ||
+      marker.id === this.#dismissed ||
       attachment?.kind !== 'image' ||
       !composer.focused ||
-      menuOpen ||
-      frame.y < 3
+      !view.isConnected ||
+      menuOpen
     ) {
-      return this.hide();
+      this.#hide();
+      return;
     }
-    const left = this.markerLeft(lines, marker, frame.x);
-    if (left === undefined) return this.hide();
-    this.image.src = imageSource(attachment);
-    if (this.image.naturalWidth === 0) return this.hide();
-    Object.assign(this.image.style, {
-      maxWidth: MAX_COLUMNS,
-      maxHeight: Math.min(MAX_ROWS, frame.y - 2),
-    });
-    this.popover.style.left = left;
-    this.shown = marker;
-    if (this.popover.open) return false;
-    this.popover.show();
-    return true;
+    const frame = view.getBoundingClientRect();
+    if (frame.y < 3) {
+      this.#hide();
+      return;
+    }
+    const left = markerLeft(composer.textArea, lines, marker, frame.x);
+    if (left === undefined) {
+      this.#hide();
+      return;
+    }
+    this.#image.src = imageSource(attachment);
+    if (this.#image.naturalWidth === 0) {
+      this.#hide();
+      return;
+    }
+    this.#image.style.maxHeight = Math.min(MAX_ROWS, frame.y - 2);
+    this.style.left = left;
+    this.#shown = marker;
+    if (!this.open) this.show();
   }
 
-  private hide(): boolean {
-    this.shown = undefined;
-    if (!this.popover.open) return false;
-    this.popover.close();
-    return true;
+  #hide(): void {
+    this.#shown = undefined;
+    if (this.open) this.close();
   }
+}
+
+function markerLeft(
+  textArea: TextArea,
+  lines: readonly string[],
+  marker: ImageMarker,
+  frameX: number,
+): number | undefined {
+  const { y: top, height } = textArea.getBoundingClientRect();
+  const row = textArea
+    .createValueRange(
+      offsetOf(lines, { line: marker.line, col: marker.start }),
+      offsetOf(lines, { line: marker.line, col: marker.end }),
+    )
+    .getClientRects()
+    .find(({ y }) => y >= top && y < top + height);
+  return row === undefined ? undefined : Math.max(0, row.x - frameX);
 }

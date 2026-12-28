@@ -8,10 +8,12 @@ import {
   visibleWidth,
   type Terminal,
 } from '@moonshot-ai/pi-tui';
+import { DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { Composer } from '#/tui/components/editor/composer';
 import { previewedMarker } from '#/tui/components/editor/image-preview';
 import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
@@ -360,6 +362,18 @@ describe('image preview on the DOM host', () => {
     }
     await settle(vt, previewShown);
     state.ui.stop();
+  });
+
+  it('leaves the input out of the document of a screen that stopped', async () => {
+    const { state, vt } = await start((placeholder) => placeholder);
+    await settle(vt, previewShown);
+    const { editor } = state;
+    if (!(editor instanceof Composer)) throw new Error('expected the element input');
+    const view = editor[DOM_ELEMENT]();
+    expect(view.isConnected).toBe(true);
+    state.ui.requestRender();
+    state.ui.stop();
+    expect(view.isConnected).toBe(false);
   });
 
   it('hides while its marker is below the visible rows of the input', async () => {

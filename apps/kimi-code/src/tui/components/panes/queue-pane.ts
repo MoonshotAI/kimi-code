@@ -1,10 +1,9 @@
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
-import { Box, type TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, TextBlock, themeColor, type StyleColor } from '@moonshot-ai/pi-tui/dom';
 import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk';
 
 import { SELECT_POINTER } from '../../constant/symbols';
 import { isQueuedCompactionBarrier, type QueuedMessage, type ScheduledCompaction } from '../../types';
-import { DECORATION, singleLine as singleLineBlock, span } from '../dialogs/dialog-elements';
 import { KeyHints } from '../dialogs/key-hints';
 import { modelDisplayName } from '../dialogs/model-selector';
 import { thinkingEffortText } from '../messages/status-panel';
@@ -21,25 +20,107 @@ export interface QueuePaneOptions {
   readonly availableModels?: Record<string, ModelAlias>;
 }
 
-interface QueuePaneDom {
-  readonly head: Box;
-  readonly body: Box;
-  readonly foot: Box;
+interface QueuePaneViews {
+  readonly rule: Box;
+  readonly list: QueueListView;
   readonly hints: KeyHints;
 }
 
 const ELLIPSIS = '…';
+
+interface QueueRowOptions {
+  text?: string;
+  color?: StyleColor;
+}
+
+class QueueRow extends TextBlock {
+  readonly #text = new Span();
+
+  constructor(options: QueueRowOptions = {}) {
+    super();
+
+    this.style.textWrap = 'nowrap';
+    this.style.textOverflow = 'ellipsis';
+    const pointer = new Span(`  ${SELECT_POINTER} `);
+    pointer.style.color = themeColor('accent');
+    pointer.style.userSelect = 'none';
+    pointer.style.pointerEvents = 'none';
+    this.append(pointer, this.#text);
+
+    this.text = options.text ?? '';
+    this.color = options.color ?? themeColor('accent');
+  }
+
+  get text(): string {
+    return this.#text.textContent;
+  }
+
+  set text(value: string) {
+    this.#text.textContent = value;
+  }
+
+  get color(): StyleColor | undefined {
+    return this.#text.style.color;
+  }
+
+  set color(value: StyleColor | undefined) {
+    this.#text.style.color = value;
+  }
+}
+
+interface QueueListViewOptions {
+  scheduled?: string;
+  rows?: readonly QueueRowOptions[];
+}
+
+class QueueListView extends Box {
+  readonly #scheduled = new Box();
+  readonly #scheduledText = new TextBlock();
+  #rows: readonly QueueRowOptions[] = [];
+
+  constructor(options: QueueListViewOptions = {}) {
+    super();
+
+    this.#scheduledText.style.color = themeColor('textDim');
+    this.#scheduledText.style.textWrap = 'nowrap';
+    this.#scheduledText.style.textOverflow = 'ellipsis';
+    this.#scheduled.style.paddingLeft = 2;
+    this.#scheduled.style.paddingRight = 2;
+    this.#scheduled.append(this.#scheduledText);
+
+    this.scheduled = options.scheduled ?? '';
+    this.rows = options.rows ?? [];
+  }
+
+  get scheduled(): string {
+    return this.#scheduledText.textContent;
+  }
+
+  set scheduled(value: string) {
+    this.#scheduledText.textContent = value;
+    this.#scheduled.hidden = value === '';
+  }
+
+  get rows(): readonly QueueRowOptions[] {
+    return this.#rows;
+  }
+
+  set rows(value: readonly QueueRowOptions[]) {
+    this.#rows = value;
+    this.replaceChildren(this.#scheduled, ...value.map((row) => new QueueRow(row)));
+  }
+}
 
 export class QueuePaneComponent extends DockSection {
   private messages: readonly QueuedMessage[] = [];
   private scheduledCompaction: ScheduledCompaction | undefined;
   private availableModels: Record<string, ModelAlias> = {};
   private hint: string | undefined;
-  private dom: QueuePaneDom | undefined;
+  private views: QueuePaneViews | undefined;
 
   override setLayout(layout?: DockLayout): void {
     super.setLayout(layout);
-    if (this.dom !== undefined) this.syncDom();
+    this.syncViews();
   }
 
   setOptions(options: QueuePaneOptions): void {
@@ -48,7 +129,7 @@ export class QueuePaneComponent extends DockSection {
     this.availableModels = options.availableModels ?? {};
     if (options.messages.length === 0 && options.scheduledCompaction === undefined) {
       this.hint = undefined;
-      this.syncDom();
+      this.syncViews();
       return;
     }
     const firstBarrier = options.messages.findIndex(isQueuedCompactionBarrier);
@@ -68,7 +149,7 @@ export class QueuePaneComponent extends DockSection {
         en: '  ↑ to withdraw · esc to cancel scheduled /compact',
         zh: '  ↑ 撤回 · esc 取消已安排的 /compact',
       });
-      this.syncDom();
+      this.syncViews();
       return;
     }
     this.hint =
@@ -86,54 +167,44 @@ export class QueuePaneComponent extends DockSection {
               en: `  ${count}↑ to edit · will send after current task`,
               zh: `  ${count}↑ 编辑 · 当前任务完成后发送`,
             });
-    this.syncDom();
+    this.syncViews();
   }
 
   protected override partElement(part: DockPart): (() => Box) | undefined {
-    if (part === 'head') return () => this.ensureDom().head;
-    if (part === 'body') return () => this.ensureDom().body;
-    return () => this.ensureDom().foot;
+    if (part === 'head') return () => this.ensureViews().rule;
+    if (part === 'body') return () => this.ensureViews().list;
+    return () => this.ensureViews().hints.element;
   }
 
-  private ensureDom(): QueuePaneDom {
-    if (this.dom !== undefined) return this.dom;
-    const head = new Box();
-    Object.assign(head.style, {
-      height: 1,
-      borderTopStyle: 'solid',
-      borderTopColor: themeColor('border'),
-      userSelect: 'none',
-    });
-    const body = new Box();
-    const hints = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0 });
-    this.dom = { head, body, foot: hints.element, hints };
-    this.syncDom();
-    return this.dom;
+  private ensureViews(): QueuePaneViews {
+    if (this.views === undefined) {
+      const rule = new Box();
+      rule.style.height = 1;
+      rule.style.borderTopStyle = 'solid';
+      rule.style.borderTopColor = themeColor('border');
+      rule.style.userSelect = 'none';
+      this.views = {
+        rule,
+        list: new QueueListView(),
+        hints: new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0 }),
+      };
+      this.syncViews();
+    }
+    return this.views;
   }
 
-  private syncDom(): void {
-    const { dom } = this;
-    if (dom === undefined) return;
-    const empty = this.messages.length === 0 && this.scheduledCompaction === undefined;
-    dom.head.hidden = empty;
-    dom.body.hidden = empty;
-    if (empty) {
-      if (dom.body.children.length > 0) dom.body.replaceChildren();
-      dom.foot.hidden = true;
-      dom.hints.text = '';
-      return;
-    }
-    const rows: (Box | TextBlock)[] = [];
-    if (this.scheduledCompaction !== undefined) {
-      rows.push(createScheduledCompactionElement(this.scheduledCompaction));
-    }
-    for (const item of this.messages) {
-      rows.push(createQueueItemElement(item, this.availableModels));
-    }
-    dom.body.replaceChildren(...rows);
-    const hasHint = this.hint !== undefined;
-    dom.foot.hidden = !hasHint;
-    dom.hints.text = this.hint?.trimStart() ?? '';
+  private syncViews(): void {
+    const { views, messages, scheduledCompaction, availableModels } = this;
+    if (views === undefined) return;
+    const empty = messages.length === 0 && scheduledCompaction === undefined;
+    const hint = empty ? undefined : this.hint;
+    views.rule.hidden = empty;
+    views.list.hidden = empty;
+    views.list.scheduled =
+      scheduledCompaction === undefined ? '' : scheduledCompactionText(scheduledCompaction);
+    views.list.rows = messages.map((item) => queueRow(item, availableModels));
+    views.hints.element.hidden = hint === undefined;
+    views.hints.text = hint?.trimStart() ?? '';
   }
 
   protected renderPart(part: DockPart, width: number): string[] {
@@ -170,13 +241,6 @@ function renderScheduledCompaction(scheduled: ScheduledCompaction, width: number
   return currentTheme.fg('textDim', `  ${text}`);
 }
 
-function createScheduledCompactionElement(scheduled: ScheduledCompaction): Box {
-  const row = new Box();
-  Object.assign(row.style, { paddingLeft: 2, paddingRight: 2 });
-  row.append(singleLineBlock(scheduledCompactionText(scheduled), { color: themeColor('textDim') }));
-  return row;
-}
-
 function queueItemSingleLine(item: QueuedMessage): string {
   return item.text.replaceAll(/\s+/g, ' ').trim();
 }
@@ -192,20 +256,17 @@ function modelSwitchText(
   });
 }
 
-function createQueueItemElement(
+function queueRow(
   item: QueuedMessage,
   availableModels: Record<string, ModelAlias>,
-): TextBlock {
-  const row = singleLineBlock('');
-  row.append(span(`  ${SELECT_POINTER} `, { color: themeColor('accent'), ...DECORATION }));
+): QueueRowOptions {
   if (item.mode === 'model-switch') {
-    row.append(span(modelSwitchText(item, availableModels), { color: themeColor('primary') }));
-  } else if (item.mode === 'bash') {
-    row.append(span(`$ ${queueItemSingleLine(item)}`, { color: themeColor('shellMode') }));
-  } else {
-    row.append(span(queueItemSingleLine(item), { color: themeColor('accent') }));
+    return { text: modelSwitchText(item, availableModels), color: themeColor('primary') };
   }
-  return row;
+  const text = queueItemSingleLine(item);
+  return item.mode === 'bash'
+    ? { text: `$ ${text}`, color: themeColor('shellMode') }
+    : { text, color: themeColor('accent') };
 }
 
 function renderItem(

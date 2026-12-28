@@ -1,7 +1,13 @@
-import { visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { visibleWidth, wrapTextWithAnsi, type Component } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  Span,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
 
-import { DECORATION, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 import type { BannerState } from '#/tui/types';
@@ -37,41 +43,100 @@ function bannerLayout(state: BannerState, width: number): BannerLayout {
   };
 }
 
-export class BannerComponent extends Box implements DomComponent {
-  private readonly head = new Box();
-  private readonly tag = multiLine('', { flexShrink: 0 });
-  private readonly tagGap = span(PADDING, {});
-  private readonly body = new Box();
-  private readonly description = new Box();
+export interface BannerViewOptions {
+  banner?: BannerState | null;
+  layoutWidth?: number;
+}
+
+export class BannerView extends Box {
+  readonly #head = new Box();
+  readonly #tag = new TextBlock();
+  readonly #tagText = new Span();
+  readonly #tagGap = new Span(PADDING);
+  readonly #body = new Box();
+  readonly #mainText = new TextBlock();
+  readonly #description = new Box();
+  readonly #subText = new TextBlock();
+  #banner: BannerState | null = null;
+  #layoutWidth = WIDTH_BEFORE_LAYOUT;
+
+  constructor(options: BannerViewOptions = {}) {
+    super();
+
+    this.style.paddingBottom = 1;
+    const star = new Span(`${PREFIX_STAR} `);
+    star.style.color = themeColor('primary');
+    star.style.bold = true;
+    star.style.userSelect = 'none';
+    star.style.pointerEvents = 'none';
+    this.#tagText.style.color = themeColor('primary');
+    this.#tagText.style.bold = true;
+    this.#tag.style.flexShrink = 0;
+    this.#tag.append(star, this.#tagText, this.#tagGap);
+
+    this.#mainText.style.color = themeColor('textStrong');
+    this.#mainText.style.bold = true;
+    this.#mainText.style.minHeight = 1;
+    this.#body.style.flexGrow = 1;
+    this.#body.style.flexShrink = 1;
+    this.#body.append(this.#mainText);
+    this.#head.append(this.#tag, this.#body);
+
+    this.#subText.style.color = themeColor('textDim');
+    this.#description.append(this.#subText);
+    this.append(this.#head, this.#description);
+
+    this.banner = options.banner ?? null;
+    this.layoutWidth = options.layoutWidth ?? WIDTH_BEFORE_LAYOUT;
+  }
+
+  get banner(): BannerState | null {
+    return this.#banner;
+  }
+
+  set banner(value: BannerState | null) {
+    this.#banner = value;
+    this.#tagText.textContent = value?.tag ?? '';
+    this.#mainText.textContent = value?.mainText ?? '';
+    this.#subText.textContent = value?.subText ?? '';
+    this.#syncLayout();
+  }
+
+  get layoutWidth(): number {
+    return this.#layoutWidth;
+  }
+
+  set layoutWidth(value: number) {
+    this.#layoutWidth = value;
+    this.#syncLayout();
+  }
+
+  #syncLayout(): void {
+    const banner = this.#banner;
+    this.hidden = banner === null;
+    if (banner === null) return;
+    const layout = bannerLayout(banner, this.#layoutWidth);
+    this.#tag.hidden = !layout.tagRendered;
+    this.#tagGap.hidden = !layout.inlineTag || layout.titleOnly;
+    this.#head.style.flexDirection = layout.inlineTag && !layout.titleOnly ? 'row' : 'column';
+    this.#body.hidden = layout.titleOnly;
+    this.#body.style.paddingLeft = layout.tagOnOwnLine ? HANGING_WIDTH : 0;
+    this.#description.hidden = !banner.subText;
+    this.#description.style.paddingLeft = layout.tagRendered ? HANGING_WIDTH : 0;
+  }
+}
+
+export class BannerComponent implements Component, DomComponent {
+  private readonly view: BannerView;
 
   constructor(private readonly state: BannerState) {
-    super();
-    const tagStyle = { bold: true, color: themeColor('primary') };
-    this.tag.append(
-      span(`${PREFIX_STAR} `, { ...tagStyle, ...DECORATION }),
-      span(state.tag ?? '', tagStyle),
-      this.tagGap,
-    );
-    Object.assign(this.body.style, { flexGrow: 1, flexShrink: 1 });
-    this.body.append(multiLine(state.mainText ?? '', { minHeight: 1, bold: true, color: themeColor('textStrong') }));
-    this.head.append(this.tag, this.body);
-    this.description.append(multiLine(state.subText ?? '', { color: themeColor('textDim') }));
-    this.description.hidden = !state.subText;
-    this.style.paddingBottom = 1;
-    this.append(this.head, this.description);
-    this.setLayoutWidth(WIDTH_BEFORE_LAYOUT);
+    this.view = new BannerView({ banner: state });
   }
 
   invalidate(): void {}
 
   setLayoutWidth(width: number): void {
-    const layout = bannerLayout(this.state, width);
-    this.tag.hidden = !layout.tagRendered;
-    this.tagGap.hidden = !layout.inlineTag || layout.titleOnly;
-    this.head.style.flexDirection = layout.inlineTag && !layout.titleOnly ? 'row' : 'column';
-    this.body.hidden = layout.titleOnly;
-    this.body.style.paddingLeft = layout.tagOnOwnLine ? HANGING_WIDTH : 0;
-    this.description.style.paddingLeft = layout.tagRendered ? HANGING_WIDTH : 0;
+    this.view.layoutWidth = width;
   }
 
   render(width: number): string[] {
@@ -136,7 +201,7 @@ export class BannerComponent extends Box implements DomComponent {
     return result;
   }
 
-  [DOM_ELEMENT](): Box {
-    return this;
+  [DOM_ELEMENT](): BannerView {
+    return this.view;
   }
 }

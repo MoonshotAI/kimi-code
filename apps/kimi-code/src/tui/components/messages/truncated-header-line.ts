@@ -10,7 +10,6 @@ import {
   withAlpha,
   type AlphaColor,
   type DomComponent,
-  type Element,
 } from '@moonshot-ai/pi-tui/dom';
 
 import {
@@ -24,31 +23,6 @@ export const POINTER_BACKGROUNDS: Readonly<Record<PointerLook, AlphaColor>> = {
   hovered: withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered),
   pressed: withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pressed),
 };
-
-export function bindPointerLook(
-  element: Element,
-  onChange: (look: PointerLook | undefined) => void,
-): void {
-  let current: PointerLook | undefined;
-  const set = (next: PointerLook | undefined): void => {
-    if (current === next) return;
-    current = next;
-    onChange(next);
-  };
-  element.addEventListener('pointerenter', () => set('hovered'));
-  element.addEventListener('pointerleave', () => set(undefined));
-  element.addEventListener('pointerdown', (event) =>
-    set(event.button === 'left' ? 'pressed' : 'hovered'),
-  );
-  element.addEventListener('pointerup', () => {
-    if (current !== undefined) set('hovered');
-  });
-  const prevDisconnected = element.disconnectedCallback.bind(element);
-  element.disconnectedCallback = (): void => {
-    set(undefined);
-    prevDisconnected();
-  };
-}
 
 export interface HeaderFlex {
   readonly text: string;

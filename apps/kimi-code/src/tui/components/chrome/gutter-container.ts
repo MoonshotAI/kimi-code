@@ -42,6 +42,35 @@ export interface GutterRows {
   rowsOf(index: number): ChildRows;
 }
 
+export interface GutterBoxOptions {
+  left?: number;
+  right?: number;
+}
+
+export class GutterBox extends Box {
+  constructor(options: GutterBoxOptions = {}) {
+    super();
+    this.left = options.left ?? 0;
+    this.right = options.right ?? 0;
+  }
+
+  get left(): number {
+    return this.style.paddingLeft ?? 0;
+  }
+
+  set left(value: number) {
+    this.style.paddingLeft = value;
+  }
+
+  get right(): number {
+    return this.style.paddingRight ?? 0;
+  }
+
+  set right(value: number) {
+    this.style.paddingRight = value;
+  }
+}
+
 export type UnhandledClick = (index: number, event?: TuiPointerEvent) => TuiMouseEventResult | undefined;
 
 export class GutterContainer extends Container {
@@ -87,8 +116,7 @@ export class GutterContainer extends Container {
   element(): Box {
     let box = this.box;
     if (box === undefined) {
-      box = new Box();
-      Object.assign(box.style, { paddingLeft: this.leftPad, paddingRight: this.rightPad });
+      box = new GutterBox({ left: this.leftPad, right: this.rightPad });
       box.addEventListener('click', (event) => {
         this.clickUnhandled(event);
       });

@@ -10,7 +10,6 @@ import {
 } from '@moonshot-ai/pi-tui';
 import {
   DOM_ELEMENT,
-  type Box,
   type DomComponent,
   type TextArea,
   type TextAreaMark,
@@ -23,7 +22,7 @@ import type { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { findMediaPlaceholders, type MediaPlaceholder } from '#/tui/utils/image-placeholder';
 
 import { Completion } from './completion';
-import type { CompletionList, CompletionMenuEditor } from './completion-menu';
+import type { CompletionList, CompletionMenuDomEditor } from './completion-menu';
 import {
   completionAfterDeleting,
   completionAfterTyping,
@@ -93,7 +92,7 @@ export interface ComposerOptions {
 
 export class Composer
   extends PromptInputCallbacks
-  implements PromptInput, CompletionMenuEditor, DomComponent
+  implements PromptInput, CompletionMenuDomEditor, DomComponent
 {
   focused = false;
   inputMode: InputMode = 'prompt';
@@ -102,7 +101,7 @@ export class Composer
   submitKey: SubmitKey = 'enter';
   pastedText: string | undefined;
 
-  private readonly view = new ComposerView();
+  private readonly view: ComposerView;
   private readonly completion: Completion;
   private readonly history: PromptHistory;
   private readonly attachments: ComposerOptions['attachments'];
@@ -135,6 +134,7 @@ export class Composer
     { disablePasteBurst, history, attachments }: ComposerOptions,
   ) {
     super();
+    this.view = new ComposerView({ screen: host });
     this.history = history;
     this.attachments = attachments;
     this.setDisablePasteBurst(disablePasteBurst);
@@ -144,13 +144,10 @@ export class Composer
       requestRender: () => host.requestRender(),
     });
     this.listen();
-    host.addLayoutEffect(() => {
-      if (this.view.root.isConnected) this.showState();
-    });
   }
 
-  [DOM_ELEMENT](): Box {
-    return this.view.root;
+  [DOM_ELEMENT](): ComposerView {
+    return this.view;
   }
 
   render(width: number): string[] {
@@ -210,7 +207,7 @@ export class Composer
   }
 
   typeKey(data: string): void {
-    if (this.focused && !this.view.root.isConnected) this.host.renderNow();
+    if (this.focused && !this.view.isConnected) this.host.renderNow();
     this.host.typeInto(this.textArea, data);
   }
 
@@ -346,7 +343,8 @@ export class Composer
   }
 
   private listen(): void {
-    const { root, textArea } = this.view;
+    const { view } = this;
+    const { textArea } = view;
     const onTextAreaKeydown = (event: TuiKeyboardEvent): void => {
       const key = readKey(event);
       this.pastedText = undefined;
@@ -358,10 +356,11 @@ export class Composer
       this.keyEdit = editOf(key);
       if (this.keyEdit.kind === 'type') this.burst?.onPlainChar(Date.now());
     };
-    root.addEventListener('pointerdown', ({ button, target }) => {
+    view.addEventListener('layoutupdate', () => this.showState());
+    view.addEventListener('pointerdown', ({ button, target }) => {
       if (button === 'left' && target !== textArea && this.isTerminalFocused) textArea.focus();
     });
-    root.addEventListener('click', ({ button }) => {
+    view.addEventListener('click', ({ button }) => {
       if (button !== 'left') return;
       this.pastedText = undefined;
       this.historyPlace = AT_DRAFT;
@@ -382,23 +381,16 @@ export class Composer
       this.completeAfter(this.keyEdit);
     });
 
-    root.bindDocumentInput({
-      paste: (event, docRoot) => {
-        if (event.target !== docRoot || event.defaultPrevented || !this.acceptsUnfocusedInput()) {
-          return;
-        }
-        event.preventDefault();
-        textArea.focus();
-        this.handlePaste(event.text);
-      },
-      keydown: (event, docRoot) => {
-        if (event.target !== docRoot || event.defaultPrevented || !this.acceptsUnfocusedInput()) {
-          return;
-        }
-        if (matchesKey(event.sequence, Key.tab)) return;
-        if (!matchesKey(event.sequence, Key.escape)) textArea.focus();
-        onTextAreaKeydown(event);
-      },
+    view.addEventListener('unfocusedpaste', ({ detail: { event } }) => {
+      if (!this.acceptsUnfocusedInput()) return;
+      event.preventDefault();
+      textArea.focus();
+      this.handlePaste(event.text);
+    });
+    view.addEventListener('unfocusedkeydown', ({ detail: { event } }) => {
+      if (!this.acceptsUnfocusedInput() || matchesKey(event.sequence, Key.tab)) return;
+      if (!matchesKey(event.sequence, Key.escape)) textArea.focus();
+      onTextAreaKeydown(event);
     });
   }
 
@@ -774,18 +766,15 @@ export class Composer
 
   private showState(): void {
     this.completion.follow();
-    this.view.showFrame({
-      mode: this.inputMode,
-      highlighted: this.borderHighlighted,
-      connectedAbove: this.connectedAbove,
-      active: this.focused && this.isTerminalFocused,
-      screenRows: this.host.terminal.rows,
-    });
+    this.view.mode = this.inputMode;
+    this.view.highlighted = this.borderHighlighted;
+    this.view.connectedAbove = this.connectedAbove;
+    this.view.active = this.focused && this.isTerminalFocused;
     this.view.markCommands(
       this.inputMode === 'bash' ? [] : commandRanges(this.getText(), this.settings.skillCommandNames),
     );
     this.view.markMedia(this.mediaPlaceholders());
-    this.view.showGhostText(this.ghostText());
+    this.view.ghost = this.ghostText();
   }
 
   private ghostText(): GhostText | undefined {

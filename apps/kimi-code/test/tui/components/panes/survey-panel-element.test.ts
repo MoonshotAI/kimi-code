@@ -72,7 +72,7 @@ function expectSurveySameAsLines(width: number, changes: readonly Partial<Survey
     },
     [
       () => {
-        expect(panel?.['elements']?.root.isConnected).toBe(true);
+        expect(panel?.[DOM_ELEMENT]().isConnected).toBe(true);
       },
       ...changes.map(
         (change): Step =>
@@ -93,7 +93,7 @@ async function showSurvey(view: SurveyPanelView, actions: SurveyPanelActions, wi
   screen.vt.sendInput('\u001B[?1;2c');
   screen.state.ui.setFocus(screen.state.editor);
   await settle(screen);
-  expect(panel['elements']?.root.isConnected).toBe(true);
+  expect(panel[DOM_ELEMENT]().isConnected).toBe(true);
   return screen;
 }
 

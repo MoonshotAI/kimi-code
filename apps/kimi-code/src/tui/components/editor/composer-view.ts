@@ -1,11 +1,15 @@
-import { visibleWidth } from '@moonshot-ai/pi-tui';
+import { visibleWidth, type TuiDomScreen } from '@moonshot-ai/pi-tui';
 import {
   Box,
+  eventMap,
+  ResizeObserver,
   Span,
   TextArea,
   TextBlock,
   themeColor,
+  TuiCustomEvent,
   type CharStyle,
+  type ElementEventMap,
   type ThemeColor,
   type TuiKeyboardEvent,
   type TuiPasteEvent,
@@ -14,13 +18,13 @@ import {
 import { t, type LocalizedText } from '#/tui/i18n';
 import type { ColorToken } from '#/tui/theme';
 
-import { showText, UNFOCUSED_OPACITY } from '../dialogs/dialog-elements';
 import type { InputMode } from './prompt-input';
 import type { TextRange } from './prompt-text';
 
 const SHELL_LABEL: LocalizedText = { en: ' ! shell mode ', zh: ' ! Shell 模式 ' };
 const MIN_VISIBLE_LINES = 5;
 const SCREEN_SHARE = 0.3;
+const UNFOCUSED_OPACITY = 0.55;
 
 export const COMPOSER_COLORS = {
   border: themeColor('border'),
@@ -39,32 +43,145 @@ export interface GhostText {
   readonly color: ThemeColor;
 }
 
-export interface ComposerFrame {
-  readonly mode: InputMode;
-  readonly highlighted: boolean;
-  readonly connectedAbove: boolean;
-  readonly active: boolean;
-  readonly screenRows: number;
+export type ComposerScreen = Pick<TuiDomScreen, 'addLayoutEffect' | 'terminal'>;
+
+export interface ComposerViewOptions {
+  screen?: ComposerScreen | null;
+  mode?: InputMode;
+  highlighted?: boolean;
+  connectedAbove?: boolean;
+  active?: boolean;
+  ghost?: GhostText;
 }
 
-export interface DocumentInputHandlers {
-  readonly keydown: (event: TuiKeyboardEvent, docRoot: Box) => void;
-  readonly paste: (event: TuiPasteEvent, docRoot: Box) => void;
+export interface ComposerViewEventMap extends ElementEventMap {
+  layoutupdate: TuiCustomEvent<null>;
+  unfocusedkeydown: TuiCustomEvent<{ readonly event: TuiKeyboardEvent }>;
+  unfocusedpaste: TuiCustomEvent<{ readonly event: TuiPasteEvent }>;
 }
 
-class ComposerRootBox extends Box {
+class FrameOverlay extends TextBlock {
+  constructor(text = '') {
+    super(text);
+    this.style.position = 'absolute';
+    this.style.top = 0;
+    this.style.userSelect = 'none';
+    this.style.textWrap = 'nowrap';
+  }
+}
+
+export class ComposerView extends Box {
+  declare readonly [eventMap]: ComposerViewEventMap;
+
+  readonly textArea = new TextArea();
+  readonly #frame = new Box();
+  readonly #symbol = new FrameOverlay();
+  readonly #shellLabel = new FrameOverlay();
+  readonly #shellLabelText = new Span();
+  readonly #leftConnector = new FrameOverlay('├');
+  readonly #rightConnector = new FrameOverlay('┤');
+  #screen: ComposerScreen | null = null;
+  #mode: InputMode = 'prompt';
+  #highlighted = false;
+  #connectedAbove = false;
+  #active = true;
+  #ghost: GhostText | undefined;
   #abort: AbortController | null = null;
-  #handlers: DocumentInputHandlers | null = null;
 
-  bindDocumentInput(handlers: DocumentInputHandlers): void {
-    this.#handlers = handlers;
-    if (this.isConnected) {
-      this.#attachDocumentListeners();
-    }
+  constructor(options: ComposerViewOptions = {}) {
+    super();
+
+    this.style.userSelect = 'contain';
+    this.#frame.style.borderStyle = 'rounded';
+    this.textArea.style.paddingLeft = 3;
+    this.textArea.style.paddingRight = 1;
+    this.textArea.autoFocus = true;
+    this.#symbol.style.left = 0;
+    this.#symbol.style.width = 3;
+    this.#symbol.style.pointerEvents = 'none';
+    this.#shellLabel.style.left = 1;
+    this.#shellLabelText.style.color = COMPOSER_COLORS.shellMode;
+    this.#shellLabelText.style.bold = true;
+    this.#leftConnector.style.left = 0;
+    this.#leftConnector.style.pointerEvents = 'none';
+    this.#rightConnector.style.right = 0;
+    this.#rightConnector.style.pointerEvents = 'none';
+
+    this.#shellLabel.append(this.#shellLabelText);
+    this.#frame.append(this.#symbol, this.textArea);
+    this.append(this.#frame, this.#shellLabel, this.#leftConnector, this.#rightConnector);
+
+    this.#screen = options.screen ?? null;
+    this.#mode = options.mode ?? 'prompt';
+    this.#highlighted = options.highlighted ?? false;
+    this.#connectedAbove = options.connectedAbove ?? false;
+    this.#active = options.active ?? true;
+    this.ghost = options.ghost;
+    this.#syncFrame();
+  }
+
+  get screen(): ComposerScreen | null {
+    return this.#screen;
+  }
+
+  set screen(value: ComposerScreen | null) {
+    if (value === this.#screen) return;
+    this.#screen = value;
+    if (this.isConnected) this.#listen();
+  }
+
+  get mode(): InputMode {
+    return this.#mode;
+  }
+
+  set mode(value: InputMode) {
+    if (value === this.#mode) return;
+    this.#mode = value;
+    this.#syncFrame();
+  }
+
+  get highlighted(): boolean {
+    return this.#highlighted;
+  }
+
+  set highlighted(value: boolean) {
+    if (value === this.#highlighted) return;
+    this.#highlighted = value;
+    this.#syncFrame();
+  }
+
+  get connectedAbove(): boolean {
+    return this.#connectedAbove;
+  }
+
+  set connectedAbove(value: boolean) {
+    if (value === this.#connectedAbove) return;
+    this.#connectedAbove = value;
+    this.#syncFrame();
+  }
+
+  get active(): boolean {
+    return this.#active;
+  }
+
+  set active(value: boolean) {
+    if (value === this.#active) return;
+    this.#active = value;
+    this.#syncFrame();
+  }
+
+  get ghost(): GhostText | undefined {
+    return this.#ghost;
+  }
+
+  set ghost(value: GhostText | undefined) {
+    this.#ghost = value;
+    this.textArea.ghostText = value?.text ?? '';
+    if (value !== undefined) this.textArea.style.ghostTextColor = value.color;
   }
 
   override connectedCallback(): void {
-    this.#attachDocumentListeners();
+    this.#listen();
   }
 
   override disconnectedCallback(): void {
@@ -72,78 +189,59 @@ class ComposerRootBox extends Box {
     this.#abort = null;
   }
 
-  #attachDocumentListeners(): void {
+  #listen(): void {
     this.#abort?.abort();
-    const handlers = this.#handlers;
-    const docRoot = this.ownerDocument?.root;
-    if (handlers === null || docRoot === undefined) {
-      this.#abort = null;
-      return;
-    }
     this.#abort = new AbortController();
     const { signal } = this.#abort;
-    docRoot.addEventListener(
-      'paste',
-      (event) => {
-        handlers.paste(event, docRoot);
-      },
-      { signal },
-    );
-    docRoot.addEventListener(
+    const root = this.ownerDocument?.root;
+    root?.addEventListener(
       'keydown',
       (event) => {
-        handlers.keydown(event, docRoot);
+        if (event.target !== root || event.defaultPrevented) return;
+        this.dispatchEvent(new TuiCustomEvent('unfocusedkeydown', { detail: { event } }));
       },
       { signal },
     );
-  }
-}
-
-export class ComposerView {
-  readonly root = new ComposerRootBox();
-  readonly textArea = new TextArea();
-  private readonly frame = new Box();
-  private readonly symbol = overlay({ left: 0, width: 3, pointerEvents: 'none' });
-  private readonly shellLabel = overlay({ left: 1 });
-  private readonly shellLabelText = new Span();
-  private readonly connectors = [
-    overlay({ left: 0, pointerEvents: 'none' }, '├'),
-    overlay({ right: 0, pointerEvents: 'none' }, '┤'),
-  ] as const;
-
-  constructor() {
-    this.root.style.userSelect = 'contain';
-    this.frame.style.borderStyle = 'rounded';
-    Object.assign(this.textArea.style, { paddingLeft: 3, paddingRight: 1 });
-    this.textArea.autoFocus = true;
-    Object.assign(this.shellLabelText.style, { color: COMPOSER_COLORS.shellMode, bold: true });
-    this.shellLabel.append(this.shellLabelText);
-    this.frame.append(this.symbol, this.textArea);
-    this.root.append(this.frame, this.shellLabel, ...this.connectors);
-  }
-
-  showFrame({ mode, highlighted, connectedAbove, active, screenRows }: ComposerFrame): void {
-    const shell = mode === 'bash';
-    const border = COMPOSER_COLORS[shell ? 'shellMode' : highlighted ? 'primary' : 'border'];
-    const lines = Math.max(MIN_VISIBLE_LINES, Math.floor(screenRows * SCREEN_SHARE));
-    this.root.style.opacity = active ? undefined : UNFOCUSED_OPACITY;
-    this.frame.style.borderColor = border;
-    this.frame.style.maxHeight = lines + 2;
-    this.textArea.style.maxHeight = lines;
-    showText(this.symbol, shell ? ' ! ' : ' > ');
-    this.symbol.style.color = shell ? border : undefined;
-    const { width } = this.root.getBoundingClientRect();
-    showText(this.shellLabelText, t(SHELL_LABEL));
-    this.shellLabel.hidden = !shell || width < visibleWidth(t(SHELL_LABEL)) + 2;
-    for (const connector of this.connectors) {
-      connector.hidden = !connectedAbove || highlighted;
-      connector.style.color = border;
+    root?.addEventListener(
+      'paste',
+      (event) => {
+        if (event.target !== root || event.defaultPrevented) return;
+        this.dispatchEvent(new TuiCustomEvent('unfocusedpaste', { detail: { event } }));
+      },
+      { signal },
+    );
+    const stopLayoutEffect = this.#screen?.addLayoutEffect(() => {
+      this.#syncFrame();
+      this.dispatchEvent(new TuiCustomEvent('layoutupdate', { detail: null }));
+    });
+    if (stopLayoutEffect !== undefined) {
+      signal.addEventListener('abort', stopLayoutEffect, { once: true });
     }
   }
 
-  showGhostText(ghost: GhostText | undefined): void {
-    this.textArea.ghostText = ghost?.text ?? '';
-    if (ghost !== undefined) this.textArea.style.ghostTextColor = ghost.color;
+  #syncFrame(): void {
+    const shell = this.#mode === 'bash';
+    const border = COMPOSER_COLORS[shell ? 'shellMode' : this.#highlighted ? 'primary' : 'border'];
+    const screenRows = this.#screen?.terminal.rows ?? 0;
+    const lines = Math.max(MIN_VISIBLE_LINES, Math.floor(screenRows * SCREEN_SHARE));
+    this.style.opacity = this.#active ? undefined : UNFOCUSED_OPACITY;
+    this.#frame.style.borderColor = border;
+    this.#frame.style.maxHeight = lines + 2;
+    this.textArea.style.maxHeight = lines;
+
+    const symbol = shell ? ' ! ' : ' > ';
+    if (this.#symbol.textContent !== symbol) this.#symbol.textContent = symbol;
+    this.#symbol.style.color = shell ? border : undefined;
+
+    const label = t(SHELL_LABEL);
+    if (this.#shellLabelText.textContent !== label) this.#shellLabelText.textContent = label;
+    this.#shellLabel.hidden = !shell || this.getBoundingClientRect().width < visibleWidth(label) + 2;
+
+    const connected = this.#connectedAbove && !this.#highlighted;
+    this.#leftConnector.hidden = !connected;
+    this.#leftConnector.style.color = border;
+    this.#rightConnector.hidden = !connected;
+    this.#rightConnector.style.color = border;
   }
 
   markCommands(ranges: readonly TextRange[]): void {
@@ -186,22 +284,11 @@ export class ComposerView {
   }
 }
 
-function overlay(
-  style: {
-    readonly left?: number;
-    readonly right?: number;
-    readonly width?: number;
-    readonly pointerEvents?: 'none';
-  },
-  text = '',
-): TextBlock {
-  const block = new TextBlock(text);
-  Object.assign(block.style, {
-    position: 'absolute',
-    top: 0,
-    userSelect: 'none',
-    textWrap: 'nowrap',
-    ...style,
+export function followComposerView(view: ComposerView, sync: () => void, signal: AbortSignal): void {
+  view.addEventListener('layoutupdate', sync, { signal });
+  const observer = new ResizeObserver(() => {
+    if (!view.isConnected) sync();
   });
-  return block;
+  observer.observe(view);
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
 }

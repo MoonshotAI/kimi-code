@@ -1,15 +1,15 @@
-import { parseColor, truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, type Span, type TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { parseColor, truncateToWidth, visibleWidth, type Component } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  Span,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 
-import {
-  blankRow,
-  DECORATION,
-  multiLine,
-  singleLine,
-  span,
-} from '#/tui/components/dialogs/dialog-elements';
 import { WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { danceWelcomeColors, isRainbowDancing, renderDanceWelcomeHeader } from '#/tui/easter-eggs/dance';
 import { t, type LocalizedText } from '#/tui/i18n';
@@ -34,24 +34,24 @@ const INFO_LABELS: Readonly<Record<InfoField, LocalizedText>> = {
 };
 const COMPACT_MODEL_LABEL: LocalizedText = { en: 'Model: ', zh: '模型：' };
 
-interface InfoRow {
+interface InfoItem {
   readonly field: InfoField;
   readonly value: string;
   readonly warning: boolean;
 }
 
-interface WelcomeView {
+interface WelcomeContent {
   readonly loggedOut: boolean;
   readonly prompt: string;
   readonly model: string;
-  readonly info: readonly InfoRow[];
+  readonly info: readonly InfoItem[];
 }
 
-function infoLabelWidth(info: readonly InfoRow[]): number {
+function infoLabelWidth(info: readonly InfoItem[]): number {
   return Math.max(...info.map(({ field }) => visibleWidth(t(INFO_LABELS[field])))) + 1;
 }
 
-function welcomeView(state: AppState): WelcomeView {
+function welcomeContent(state: AppState): WelcomeContent {
   const loggedOut = !state.model;
   const activeModel = state.availableModels[state.model];
   const effectiveActiveModel = activeModel === undefined ? undefined : effectiveModelAlias(activeModel);
@@ -59,7 +59,7 @@ function welcomeView(state: AppState): WelcomeView {
     ? t({ en: 'not set, run /login or /provider', zh: '未设置，运行 /login 或 /provider' })
     : (effectiveActiveModel?.displayName ?? effectiveActiveModel?.model ?? state.model);
   const worktree = sessionWorktree(state);
-  const info: InfoRow[] = [{ field: 'directory', value: sessionWorkDir(state), warning: false }];
+  const info: InfoItem[] = [{ field: 'directory', value: sessionWorkDir(state), warning: false }];
   if (worktree !== undefined) {
     info.push({
       field: 'worktree',
@@ -90,117 +90,176 @@ function welcomeView(state: AppState): WelcomeView {
   };
 }
 
-interface InfoElements {
-  readonly row: Box;
-  readonly label: TextBlock;
-  readonly value: TextBlock;
+class WelcomeLine extends TextBlock {
+  constructor() {
+    super();
+    this.style.textWrap = 'nowrap';
+    this.style.textOverflow = 'ellipsis';
+  }
 }
 
-export class WelcomeComponent extends Box implements DomComponent {
-  private readonly state: AppState;
-  private mounted = false;
-  private readonly boxed = new Box();
-  private readonly compact = new Box();
-  private readonly logoChars: readonly (readonly Span[])[];
-  private readonly titleLine = singleLine('');
-  private titleChars: readonly Span[] = [];
-  private readonly prompt = singleLine('', { color: themeColor('textDim') });
-  private readonly info: ReadonlyMap<InfoField, InfoElements>;
-  private readonly compactTitle = singleLine('', { bold: true, color: themeColor('primary') });
-  private readonly compactPrompt = singleLine('');
-  private readonly compactModelLabel = span('', {});
-  private readonly compactModel = span('', {});
+class WelcomeInfoRow extends Box {
+  readonly label = new WelcomeLine();
+  readonly value = new WelcomeLine();
 
-  constructor(state: AppState) {
+  constructor() {
     super();
-    this.state = state;
+    this.style.flexDirection = 'row';
+    this.label.style.flexShrink = 0;
+    this.label.style.bold = true;
+    this.label.style.color = themeColor('textDim');
+    this.append(this.label, this.value);
+  }
+}
 
-    const logo = multiLine('', { flexShrink: 0, ...DECORATION });
-    this.logoChars = LOGO.map((row, index) => {
-      const chars = Array.from(row, (char) => span(char, {}));
-      logo.append(...(index === 0 ? [] : ['\n']), ...chars);
-      return chars;
-    });
+export interface WelcomeViewOptions {
+  state?: AppState | null;
+  layoutWidth?: number;
+}
+
+export class WelcomeView extends Box {
+  readonly #boxed = new Box();
+  readonly #compact = new Box();
+  readonly #logoChars: readonly (readonly Span[])[];
+  readonly #title = new WelcomeLine();
+  readonly #prompt = new WelcomeLine();
+  readonly #info = new Map<InfoField, WelcomeInfoRow>();
+  readonly #compactTitle = new WelcomeLine();
+  readonly #compactPrompt = new WelcomeLine();
+  readonly #compactModelLabel = new Span();
+  readonly #compactModel = new Span();
+  #titleChars: readonly Span[] = [];
+  #state: AppState | null = null;
+  #layoutWidth = WIDTH_BEFORE_LAYOUT;
+
+  constructor(options: WelcomeViewOptions = {}) {
+    super();
+
+    const logo = new TextBlock();
+    logo.style.flexShrink = 0;
+    logo.style.userSelect = 'none';
+    logo.style.pointerEvents = 'none';
+    this.#logoChars = LOGO.map((row) => Array.from(row, (char) => new Span(char)));
+    for (const [index, chars] of this.#logoChars.entries()) {
+      if (index > 0) logo.append('\n');
+      logo.append(...chars);
+    }
+    this.#prompt.style.color = themeColor('textDim');
     const heading = new Box();
-    Object.assign(heading.style, { flexGrow: 1, flexBasis: 0 });
-    heading.append(this.titleLine, this.prompt);
+    heading.style.flexGrow = 1;
+    heading.style.flexBasis = 0;
+    heading.append(this.#title, this.#prompt);
     const header = new Box();
-    Object.assign(header.style, { flexDirection: 'row', columnGap: 2 });
+    header.style.flexDirection = 'row';
+    header.style.columnGap = 2;
     header.append(logo, heading);
 
-    const info = new Map<InfoField, InfoElements>();
+    const gap = new Box();
+    gap.style.height = 1;
     const frame = new Box();
-    Object.assign(frame.style, {
-      borderStyle: 'rounded',
-      borderColor: themeColor('primary'),
-      paddingTop: 1,
-      paddingBottom: 1,
-      paddingLeft: 2,
-    });
-    frame.append(header, blankRow());
+    frame.style.borderStyle = 'rounded';
+    frame.style.borderColor = themeColor('primary');
+    frame.style.paddingTop = 1;
+    frame.style.paddingBottom = 1;
+    frame.style.paddingLeft = 2;
+    frame.append(header, gap);
     for (const field of INFO_FIELDS) {
-      const row = new Box();
-      row.style.flexDirection = 'row';
-      const label = singleLine('', { flexShrink: 0, bold: true, color: themeColor('textDim') });
-      const value = singleLine('');
-      row.append(label, value);
+      const row = new WelcomeInfoRow();
+      this.#info.set(field, row);
       frame.append(row);
-      info.set(field, { row, label, value });
     }
-    this.info = info;
-    Object.assign(this.boxed.style, { paddingTop: 1, paddingBottom: 1 });
-    this.boxed.append(frame);
+    this.#boxed.style.paddingTop = 1;
+    this.#boxed.style.paddingBottom = 1;
+    this.#boxed.append(frame);
 
-    const compactModel = singleLine('');
-    compactModel.append(this.compactModelLabel, this.compactModel);
-    this.compact.style.paddingTop = 1;
-    this.compact.append(this.compactTitle, this.compactPrompt, compactModel);
+    this.#compactTitle.style.color = themeColor('primary');
+    this.#compactTitle.style.bold = true;
+    const compactModel = new WelcomeLine();
+    compactModel.append(this.#compactModelLabel, this.#compactModel);
+    this.#compact.style.paddingTop = 1;
+    this.#compact.append(this.#compactTitle, this.#compactPrompt, compactModel);
+    this.append(this.#boxed, this.#compact);
 
-    this.append(this.boxed, this.compact);
-    this.setLayoutWidth(WIDTH_BEFORE_LAYOUT);
+    this.layoutWidth = options.layoutWidth ?? WIDTH_BEFORE_LAYOUT;
+    this.state = options.state ?? null;
   }
+
+  get state(): AppState | null {
+    return this.#state;
+  }
+
+  set state(value: AppState | null) {
+    this.#state = value;
+    this.refresh();
+  }
+
+  get layoutWidth(): number {
+    return this.#layoutWidth;
+  }
+
+  set layoutWidth(value: number) {
+    this.#layoutWidth = value;
+    const boxed = value >= BOXED_MIN_WIDTH;
+    this.#boxed.hidden = !boxed;
+    this.#compact.hidden = boxed;
+  }
+
+  refresh(): void {
+    this.hidden = this.#state === null;
+    if (this.#state === null) return;
+    const content = welcomeContent(this.#state);
+    const title = t(TITLE);
+    if (this.#title.textContent !== title) {
+      this.#titleChars = Array.from(title, (char) => new Span(char));
+      this.#title.replaceChildren(...this.#titleChars);
+      this.#compactTitle.textContent = title;
+    }
+    this.#prompt.textContent = content.prompt;
+    this.#compactPrompt.textContent = content.prompt;
+    this.#compactPrompt.style.color = themeColor(content.loggedOut ? 'warning' : 'textDim');
+    this.#compactModelLabel.textContent = t(COMPACT_MODEL_LABEL);
+    this.#compactModel.textContent = content.model;
+    this.#compactModel.style.color = content.loggedOut ? themeColor('warning') : undefined;
+    const labelWidth = infoLabelWidth(content.info);
+    for (const [field, row] of this.#info) {
+      const shown = content.info.find((item) => item.field === field);
+      row.hidden = shown === undefined;
+      row.label.textContent = t(INFO_LABELS[field]);
+      row.label.style.width = labelWidth;
+      row.value.textContent = shown?.value ?? '';
+      row.value.style.color = shown?.warning === true ? themeColor('warning') : undefined;
+    }
+    const dance = danceWelcomeColors(LOGO, title);
+    for (const [row, chars] of this.#logoChars.entries()) {
+      paintChars(chars, dance?.logo[row], false);
+    }
+    paintChars(this.#titleChars, dance?.title, true);
+  }
+}
+
+export class WelcomeComponent implements Component, DomComponent {
+  private view: WelcomeView | undefined;
+  private layoutWidth = WIDTH_BEFORE_LAYOUT;
+
+  constructor(private readonly state: AppState) {}
 
   invalidate(): void {
     this.refresh();
   }
 
   setLayoutWidth(width: number): void {
-    const boxed = width >= BOXED_MIN_WIDTH;
-    this.boxed.hidden = !boxed;
-    this.compact.hidden = boxed;
+    this.layoutWidth = width;
+    if (this.view !== undefined) this.view.layoutWidth = width;
   }
 
   refresh(): void {
-    if (!this.mounted) return;
-    const view = welcomeView(this.state);
-    const title = t(TITLE);
-    if (this.titleLine.textContent !== title) {
-      this.titleChars = Array.from(title, (char) => span(char, {}));
-      this.titleLine.replaceChildren(...this.titleChars);
-      this.compactTitle.textContent = title;
-    }
-    this.prompt.textContent = view.prompt;
-    this.compactPrompt.textContent = view.prompt;
-    this.compactPrompt.style.color = themeColor(view.loggedOut ? 'warning' : 'textDim');
-    this.compactModelLabel.textContent = t(COMPACT_MODEL_LABEL);
-    this.compactModel.textContent = view.model;
-    this.compactModel.style.color = view.loggedOut ? themeColor('warning') : undefined;
-    const labelWidth = infoLabelWidth(view.info);
-    for (const [field, { row, label, value }] of this.info) {
-      const shown = view.info.find((item) => item.field === field);
-      row.hidden = shown === undefined;
-      label.textContent = t(INFO_LABELS[field]);
-      label.style.width = labelWidth;
-      value.textContent = shown?.value ?? '';
-      value.style.color = shown?.warning === true ? themeColor('warning') : undefined;
-    }
-    this.paintBrand();
+    this.view?.refresh();
   }
 
   render(width: number): string[] {
     const safeWidth = Math.max(0, width);
     const primary = (s: string): string => fgHex(currentTheme.palette.primary)(s);
-    const view = welcomeView(this.state);
+    const view = welcomeContent(this.state);
     const warn = fgHex(currentTheme.palette.warning);
 
     if (safeWidth < BOXED_MIN_WIDTH) {
@@ -267,33 +326,25 @@ export class WelcomeComponent extends Box implements DomComponent {
     return lines.map((line) => truncateToWidth(line, safeWidth, '…'));
   }
 
-  [DOM_ELEMENT](): Box {
-    if (!this.mounted) {
-      this.mounted = true;
-      this.refresh();
-    }
-    return this;
-  }
-
-  private paintBrand(): void {
-    const dance = danceWelcomeColors(LOGO, t(TITLE));
-    this.logoChars.forEach((chars, row) => {
-      paintChars(chars, dance?.logo[row], false);
-    });
-    paintChars(this.titleChars, dance?.title, true);
+  [DOM_ELEMENT](): WelcomeView {
+    this.view ??= new WelcomeView({ state: this.state, layoutWidth: this.layoutWidth });
+    return this.view;
   }
 }
 
-function paintChars(chars: readonly Span[], dance: readonly (string | undefined)[] | undefined, bold: boolean): void {
-  chars.forEach((char, index) => {
+function paintChars(
+  chars: readonly Span[],
+  dance: readonly (string | undefined)[] | undefined,
+  bold: boolean,
+): void {
+  for (const [index, char] of chars.entries()) {
+    const color = dance?.[index];
     if (dance === undefined) {
-      Object.assign(char.style, { bold, color: themeColor('primary') });
-      return;
+      char.style.color = themeColor('primary');
+      char.style.bold = bold;
+    } else {
+      char.style.color = color === undefined ? undefined : parseColor(color);
+      char.style.bold = bold && color !== undefined;
     }
-    const color = dance[index];
-    Object.assign(char.style, {
-      bold: bold && color !== undefined,
-      color: color === undefined ? undefined : parseColor(color),
-    });
-  });
+  }
 }

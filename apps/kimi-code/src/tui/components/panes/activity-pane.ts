@@ -3,21 +3,23 @@ import {
   AnsiComponentElement,
   Box,
   DOM_ELEMENT,
+  eventMap,
+  ResizeObserver,
   Span,
   spansFromAnsi,
   TextBlock,
   themeColor,
+  TuiCustomEvent,
   type DomComponent,
   type Element,
+  type ElementEventMap,
 } from '@moonshot-ai/pi-tui/dom';
 
 import type { MoonLoader } from '#/tui/components/chrome/moon-loader';
-import { blankRow, singleLine } from '#/tui/components/dialogs/dialog-elements';
-import { bindPointerLook, POINTER_BACKGROUNDS } from '#/tui/components/messages/truncated-header-line';
+import { CONTROL_ACTIVE_BG, CONTROL_HOVER_BG } from '#/tui/components/ui/styles';
 import { ACTIVITY_DETAIL_INDENT, WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
-import type { PointerLook } from '#/tui/theme/theme';
 import { workedSummary } from '#/tui/utils/activity-label';
 import type { TimelineReader } from '#/tui/utils/turn-timeline';
 
@@ -29,24 +31,6 @@ export interface ActivityPaneOptions {
   readonly tip?: string;
   readonly detail?: string;
   readonly copyDetail?: () => void;
-}
-
-interface LastTurnSummaryDom {
-  readonly root: Box;
-  readonly block: TextBlock;
-}
-
-interface ActivityPaneDom {
-  readonly root: Box;
-  spinner: { readonly of: MoonLoader; readonly element: Element } | undefined;
-  detail: DetailRow | undefined;
-}
-
-interface DetailRow {
-  readonly box: Box;
-  readonly text: Span;
-  shown: string | undefined;
-  look: PointerLook | undefined;
 }
 
 export function formatActivitySpinnerTip(tip: string | undefined): string {
@@ -68,13 +52,110 @@ function spinnerElement(spinner: MoonLoader): Element {
       });
 }
 
+export interface ActivityPaneViewOptions {
+  spinner?: Element | null;
+  detail?: string;
+  copyable?: boolean;
+}
+
+export interface ActivityPaneViewEventMap extends ElementEventMap {
+  copydetail: TuiCustomEvent<null>;
+}
+
+export class ActivityPaneView extends Box {
+  declare readonly [eventMap]: ActivityPaneViewEventMap;
+
+  readonly #detailRow = new Box();
+  readonly #detailText = new Span();
+  #spinner: Element | null = null;
+  #detail = '';
+  #copyable = false;
+  #resizeObserver: ResizeObserver | null = null;
+
+  constructor(options: ActivityPaneViewOptions = {}) {
+    super();
+
+    this.style.userSelect = 'none';
+    const gap = new Box();
+    gap.style.height = 1;
+    const block = new TextBlock();
+    block.style.color = themeColor('textDim');
+    block.append(this.#detailText);
+    this.#detailRow.append(block);
+    this.append(gap, this.#detailRow);
+    this.#detailText.addEventListener('click', () => {
+      if (this.#copyable) this.dispatchEvent(new TuiCustomEvent('copydetail', { detail: null }));
+    });
+
+    this.#padDetail(WIDTH_BEFORE_LAYOUT);
+    this.spinner = options.spinner ?? null;
+    this.detail = options.detail ?? '';
+    this.copyable = options.copyable ?? false;
+  }
+
+  get spinner(): Element | null {
+    return this.#spinner;
+  }
+
+  set spinner(value: Element | null) {
+    this.hidden = value === null;
+    if (value === this.#spinner && value?.parentElement === this) return;
+    if (this.#spinner?.parentElement === this) this.#spinner.remove();
+    this.#spinner = value;
+    if (value !== null) this.insertBefore(value, this.#detailRow);
+  }
+
+  get detail(): string {
+    return this.#detail;
+  }
+
+  set detail(value: string) {
+    this.#detailRow.hidden = value.trim() === '';
+    if (value === this.#detail) return;
+    this.#detail = value;
+    if (value.includes('\u001B')) this.#detailText.replaceChildren(...spansFromAnsi(value));
+    else this.#detailText.textContent = value;
+  }
+
+  get copyable(): boolean {
+    return this.#copyable;
+  }
+
+  set copyable(value: boolean) {
+    this.#copyable = value;
+    const { style } = this.#detailText;
+    style.cursor = value ? 'pointer' : undefined;
+    style['&:hover'] = value ? { backgroundColor: CONTROL_HOVER_BG } : undefined;
+    style['&:active'] = value ? { backgroundColor: CONTROL_ACTIVE_BG } : undefined;
+  }
+
+  override connectedCallback(): void {
+    this.#resizeObserver = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? 0;
+      if (width > 0) this.#padDetail(width);
+    });
+    this.#resizeObserver.observe(this);
+  }
+
+  override disconnectedCallback(): void {
+    this.#resizeObserver?.disconnect();
+    this.#resizeObserver = null;
+  }
+
+  #padDetail(width: number): void {
+    const padding = Math.min(ACTIVITY_DETAIL_INDENT, Math.max(0, Math.floor((width - 1) / 2)));
+    this.#detailRow.style.paddingLeft = padding;
+    this.#detailRow.style.paddingRight = padding;
+  }
+}
+
 export class ActivityPaneComponent extends Container implements DomComponent {
   private spinnerRef?: MoonLoader;
+  private spinnerView: { readonly of: MoonLoader; readonly element: Element } | undefined;
   private active = false;
   private detail?: string;
   private copyDetail?: () => void;
-  private dom: ActivityPaneDom | undefined;
-  private lastDomWidth = 0;
+  private view: ActivityPaneView | undefined;
 
   constructor(options: ActivityPaneOptions) {
     super();
@@ -102,7 +183,7 @@ export class ActivityPaneComponent extends Container implements DomComponent {
         this.addChild(new Text(currentTheme.fg('textDim', options.detail), ACTIVITY_DETAIL_INDENT, 0));
       }
     }
-    this.syncDom();
+    this.syncView();
   }
 
   override render(width: number): readonly string[] {
@@ -113,106 +194,72 @@ export class ActivityPaneComponent extends Container implements DomComponent {
   }
 
   consumeLayoutChange(): boolean {
-    let changed = false;
-    if (
+    return (
       this.spinnerRef !== undefined &&
       'consumeLayoutChange' in this.spinnerRef &&
       typeof this.spinnerRef.consumeLayoutChange === 'function' &&
       this.spinnerRef.consumeLayoutChange()
-    ) {
-      changed = true;
-    }
-    if (this.dom?.root.isConnected !== true) return changed;
-    const width = this.dom.root.getBoundingClientRect().width;
-    if (width > 0 && width !== this.lastDomWidth) {
-      if (this.syncDetailPadding(width)) changed = true;
-    }
-    return changed;
+    );
   }
 
-  [DOM_ELEMENT](): Box {
-    if (this.dom !== undefined) return this.dom.root;
-    const root = new Box();
-    root.style.userSelect = 'none';
-    root.append(blankRow());
-    this.dom = { root, spinner: undefined, detail: undefined };
-    this.lastDomWidth = WIDTH_BEFORE_LAYOUT;
-    this.syncDom();
-    return root;
+  [DOM_ELEMENT](): ActivityPaneView {
+    if (this.view === undefined) {
+      this.view = new ActivityPaneView();
+      this.view.addEventListener('copydetail', () => this.copyDetail?.());
+      this.syncView();
+    }
+    return this.view;
   }
 
-  private syncDom(): void {
-    const { dom } = this;
-    if (dom === undefined) return;
-    dom.root.hidden = !this.active;
-    if (this.active && this.spinnerRef !== undefined && this.spinnerRef !== dom.spinner?.of) {
-      dom.spinner?.element.remove();
-      const element = spinnerElement(this.spinnerRef);
-      dom.root.insertBefore(element, dom.detail?.box ?? null);
-      dom.spinner = { of: this.spinnerRef, element };
-    }
-    const detail = this.active && this.detail !== undefined && this.detail.trim().length > 0 ? this.detail : undefined;
-    if (detail === undefined) {
-      dom.detail?.box.remove();
-      dom.detail = undefined;
+  private syncView(): void {
+    const { view, spinnerRef } = this;
+    if (view === undefined) return;
+    if (!this.active || spinnerRef === undefined) {
+      view.spinner = null;
       return;
     }
-    const row = (dom.detail ??= this.createDetailRow(dom.root));
-    if (detail !== row.shown) {
-      row.shown = detail;
-      if (detail.includes('\u001B')) row.text.replaceChildren(...spansFromAnsi(detail));
-      else row.text.textContent = detail;
+    if (this.spinnerView?.of !== spinnerRef) {
+      this.spinnerView = { of: spinnerRef, element: spinnerElement(spinnerRef) };
     }
-    row.text.style.cursor = this.copyDetail === undefined ? undefined : 'pointer';
-    this.paintDetail(row);
-  }
-
-  private createDetailRow(root: Box): DetailRow {
-    const text = new Span();
-    text.addEventListener('click', () => this.copyDetail?.());
-    const block = new TextBlock('');
-    block.style.color = themeColor('textDim');
-    block.append(text);
-    const box = new Box();
-    box.append(block);
-    root.append(box);
-    padDetail(box, this.lastDomWidth);
-    const row: DetailRow = { box, text, shown: undefined, look: undefined };
-    bindPointerLook(text, (look) => {
-      row.look = look;
-      this.paintDetail(row);
-    });
-    return row;
-  }
-
-  private paintDetail(row: DetailRow): void {
-    const look = this.copyDetail === undefined ? undefined : row.look;
-    row.text.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
-  }
-
-  private syncDetailPadding(width: number): boolean {
-    this.lastDomWidth = width;
-    const box = this.dom?.detail?.box;
-    return box !== undefined && padDetail(box, width);
+    view.spinner = this.spinnerView.element;
+    view.detail = this.detail ?? '';
+    view.copyable = this.copyDetail !== undefined;
   }
 }
 
-function padDetail(box: Box, width: number): boolean {
-  const padX = Math.min(ACTIVITY_DETAIL_INDENT, Math.max(0, Math.floor((width - 1) / 2)));
-  let changed = false;
-  if (box.style.paddingLeft !== padX) {
-    box.style.paddingLeft = padX;
-    changed = true;
+export interface LastTurnSummaryViewOptions {
+  summary?: string;
+}
+
+export class LastTurnSummaryView extends Box {
+  readonly #text = new TextBlock();
+
+  constructor(options: LastTurnSummaryViewOptions = {}) {
+    super();
+
+    this.style.userSelect = 'none';
+    this.style.paddingLeft = 1;
+    this.style.paddingRight = 1;
+    this.#text.style.color = themeColor('textDim');
+    this.#text.style.textWrap = 'nowrap';
+    this.#text.style.textOverflow = 'ellipsis';
+    this.append(this.#text);
+
+    this.summary = options.summary ?? '';
   }
-  if (box.style.paddingRight !== padX) {
-    box.style.paddingRight = padX;
-    changed = true;
+
+  get summary(): string {
+    return this.#text.textContent;
   }
-  return changed;
+
+  set summary(value: string) {
+    this.hidden = value === '';
+    if (this.#text.textContent !== value) this.#text.textContent = value;
+  }
 }
 
 export class LastTurnSummary implements Component, DomComponent {
-  private dom: LastTurnSummaryDom | undefined;
+  private view: LastTurnSummaryView | undefined;
 
   constructor(private readonly timeline: Pick<TimelineReader, 'turn'>) {}
 
@@ -223,40 +270,23 @@ export class LastTurnSummary implements Component, DomComponent {
   }
 
   invalidate(): void {
-    this.syncDom();
+    this.syncView();
   }
 
   consumeLayoutChange(): boolean {
-    if (this.dom?.root.isConnected !== true) return false;
-    return this.syncDom();
+    return this.view?.isConnected === true && this.syncView();
   }
 
-  [DOM_ELEMENT](): Box {
-    if (this.dom === undefined) {
-      const root = new Box();
-      Object.assign(root.style, { userSelect: 'none', paddingLeft: 1, paddingRight: 1 });
-      const block = singleLine('', { color: themeColor('textDim') });
-      root.append(block);
-      this.dom = { root, block };
-    }
-    this.syncDom();
-    return this.dom.root;
+  [DOM_ELEMENT](): LastTurnSummaryView {
+    this.view ??= new LastTurnSummaryView();
+    this.syncView();
+    return this.view;
   }
 
-  private syncDom(): boolean {
-    const { dom } = this;
-    if (dom === undefined) return false;
+  private syncView(): boolean {
     const summary = workedSummary(this.timeline.turn());
-    const empty = summary === '';
-    let changed = false;
-    if (dom.root.hidden !== empty) {
-      dom.root.hidden = empty;
-      changed = true;
-    }
-    if (dom.block.textContent !== summary) {
-      dom.block.textContent = summary;
-      changed = true;
-    }
-    return changed;
+    if (this.view === undefined || this.view.summary === summary) return false;
+    this.view.summary = summary;
+    return true;
   }
 }
