@@ -9,7 +9,7 @@ import { createFakeModel, fakeModelConfig, type FakeModel } from '@moonshot-ai/t
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { PerfReport } from '../support/perf-metrics';
-import { median, ratio } from '../support/perf-stats';
+import { median, ratio, reopenGrowthStats } from '../support/perf-stats';
 
 const TURNS = 400;
 const REQUEST_GROWTH_LIMIT = 6.7;
@@ -31,6 +31,7 @@ describe('long session performance', () => {
   let reopenHalf = 0;
   let reopenFull = 0;
   let reopenHalfCost = 0;
+  let reopenEffectiveHalfCost = 0;
   let reopenFullCost = 0;
   let reopenGrowth = 0;
 
@@ -98,15 +99,23 @@ describe('long session performance', () => {
         await socket.close();
       }
     }
-    reopenTiny = median(reopen.tiny);
-    reopenHalf = median(reopen.half);
-    reopenFull = median(reopen.full);
+    const reopenStats = reopenGrowthStats({
+      tiny: reopen.tiny,
+      half: reopen.half,
+      full: reopen.full,
+      turns: TURNS,
+      noiseFloor: REOPEN_NOISE_FLOOR,
+    });
+    reopenTiny = reopenStats.tiny;
+    reopenHalf = reopenStats.half;
+    reopenFull = reopenStats.full;
     for (const [size, value] of [['tiny', reopenTiny], ['half', reopenHalf], ['full', reopenFull]] as const) {
       report.add({ name: `long_session.reopen.${size}`, value, unit: 'ms', kind: 'wallclock', labels });
     }
-    reopenHalfCost = median(reopen.half.map((value, round) => value - reopen.tiny[round]!));
-    reopenFullCost = median(reopen.full.map((value, round) => value - reopen.tiny[round]!));
-    reopenGrowth = ratio(reopenFullCost / (TURNS - 1), Math.max(reopenHalfCost, REOPEN_NOISE_FLOOR * reopenTiny) / (TURNS / 2 - 1));
+    reopenHalfCost = reopenStats.halfCost;
+    reopenEffectiveHalfCost = reopenStats.effectiveHalfCost;
+    reopenFullCost = reopenStats.fullCost;
+    reopenGrowth = reopenStats.growth;
     report.add({ name: 'long_session.reopen.growth', value: reopenGrowth, unit: 'ratio', kind: 'ratio', labels });
 
     const sessionsDir = join(home.dataDir, 'sessions');
@@ -142,9 +151,13 @@ describe('long session performance', () => {
   });
 
   it('reopens a long session in time that grows no faster than its history', () => {
+    const halfCostLabel =
+      reopenEffectiveHalfCost > reopenHalfCost
+        ? `${reopenHalfCost} ms (floored to ${reopenEffectiveHalfCost} ms)`
+        : `${reopenHalfCost} ms`;
     expect(
       reopenGrowth,
-      `Reopen latency: tiny ${reopenTiny} ms, half ${reopenHalf} ms, full ${reopenFull} ms; over the tiny session in the same round, half costs ${reopenHalfCost} ms and full ${reopenFullCost} ms; per-turn growth ${reopenGrowth}, limit ${REOPEN_GROWTH_LIMIT}; inspect replaying the session on open`,
+      `Reopen latency: tiny ${reopenTiny} ms, half ${reopenHalf} ms, full ${reopenFull} ms; over the median tiny session, half costs ${halfCostLabel} and full ${reopenFullCost} ms; per-turn growth ${reopenGrowth}, limit ${REOPEN_GROWTH_LIMIT}; inspect replaying the session on open`,
     ).toBeLessThanOrEqual(REOPEN_GROWTH_LIMIT);
   });
 });
