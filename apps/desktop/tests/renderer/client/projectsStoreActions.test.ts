@@ -73,7 +73,7 @@ describe('sidebar projects', () => {
     await projectActions().loadProjects();
     await projectActions().archiveProject('billing', true);
     await projectActions().renameProject('web', 'Website');
-    const times = { createdAt: expect.any(String), lastActivityAt: expect.any(String), recentFinishes: expect.any(Array) };
+    const times = { createdAt: expect.any(String), lastActivityAt: expect.any(String) };
     expect(store.sidebarProjects).toEqual([
       { id: 'atlas', name: 'Atlas Reader', icon: 'file-text', color: 'indigo', waiting: 3, ...times, archived: false, coordinatorSessionId: SID },
       { id: 'web', name: 'Website', icon: undefined, color: undefined, waiting: 1, ...times, archived: false, coordinatorSessionId: 'session_web' },

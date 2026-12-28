@@ -68,6 +68,8 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       pinnedSessions: computed(() => fakes.views.pinnedSessions),
       projectSessions: computed(() => fakes.views.projectSessions ?? []),
       pinnedEntries: computed(() => fakes.views.pinnedEntries),
+      isMainTurnActive: () => false,
+      sessionStatusFor: () => ({ status: 'idle' }),
     }),
     usePinnedOrdering: () => fakes.pinned,
     useSidebarSessionLists: () => fakes.lists,

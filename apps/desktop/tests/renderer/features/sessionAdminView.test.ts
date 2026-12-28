@@ -125,6 +125,7 @@ describe('filtering in the session management page', () => {
     expect(asked()).toEqual([{
       workspaceIds: ['ws-web', 'ws-docs'],
       archived: true,
+      excludeProjectChats: true,
       updatedAfter: undefined,
       updatedBefore: new Date(2026, 2, 3, 23, 59, 59, 999).toISOString(),
       sort: 'updated_at_desc',
