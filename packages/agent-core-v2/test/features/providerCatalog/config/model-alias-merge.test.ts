@@ -91,3 +91,17 @@ describe('mergeRefreshedModelAlias', () => {
     expect(merged.defaultEffort).toBeUndefined();
   });
 });
+
+
+describe('model fold config schema', () => {
+  it('rejects a non-boolean fold value with a field-level validation error', async () => {
+    const { ModelsSectionSchema } = await import('#/features/providerCatalog/config/configSection');
+    const parsed = ModelsSectionSchema.safeParse({
+      'kimi/folded': { provider: 'kimi', model: 'folded', maxContextSize: 131072, fold: 'yes' },
+    });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues.some((issue) => issue.path.includes('fold'))).toBe(true);
+    }
+  });
+});
