@@ -2,4 +2,4 @@
 'kimi-code-app': patch
 ---
 
-Show Agent and AgentSwarm tool card titles, subagent type, background label, and item count as soon as those fields finish streaming instead of waiting for the whole prompt argument.
+Show Agent, AgentSwarm, Skill, Cron, and NotifyUser tool card details as soon as each argument field finishes streaming instead of waiting for the full JSON argument, and keep raw partial JSON out of collapsed tool strips.

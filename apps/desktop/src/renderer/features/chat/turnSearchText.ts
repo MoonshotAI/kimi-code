@@ -109,6 +109,7 @@ import {
   parseArgRecord,
   parseBashToolArgs,
   parseEditToolView,
+  parseAgentToolInput,
   parseGlobToolArgs,
   parseGrepMatches,
   parseGrepToolArgs,
@@ -1135,17 +1136,7 @@ function pushToolCall(
   }
 
   if (kind === 'task') {
-    let description: string | undefined;
-    let subagentType: string | undefined;
-    let runInBackground = false;
-    try {
-      const obj = JSON.parse(tool.arg) as Record<string, unknown>;
-      description = typeof obj['description'] === 'string' ? obj['description'] : undefined;
-      subagentType = typeof obj['subagent_type'] === 'string' ? obj['subagent_type'] : undefined;
-      runInBackground = obj['run_in_background'] === true;
-    } catch {
-      description = undefined;
-    }
+    const { description, subagentType, runInBackground } = parseAgentToolInput(tool.arg);
     const agentTarget = tool.agentId ?? ctx.resolveAgentTaskId?.(tool.id);
     const taskState = runInBackground ? ctx.resolveAgentTaskState?.(tool.id, agentTarget) : undefined;
     const displayStatus = taskState === 'run'

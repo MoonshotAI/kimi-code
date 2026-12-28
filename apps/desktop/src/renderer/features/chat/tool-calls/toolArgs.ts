@@ -132,6 +132,22 @@ export function parseGlobToolArgs(args: Record<string, unknown> | null): { patte
   };
 }
 
+export interface AgentToolInput {
+  description?: string;
+  subagentType?: string;
+  runInBackground?: boolean;
+}
+
+export function parseAgentToolInput(arg: string): AgentToolInput {
+  const obj = parseArgRecord(arg);
+  if (!obj) return {};
+  return {
+    description: str(obj['description']),
+    subagentType: str(obj['subagent_type']),
+    runInBackground: obj['run_in_background'] === true,
+  };
+}
+
 export interface SwarmInput {
   description?: string;
   itemCount?: number;

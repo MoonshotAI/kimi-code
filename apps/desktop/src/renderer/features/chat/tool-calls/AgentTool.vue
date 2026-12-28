@@ -7,7 +7,7 @@ import { panelApiKey } from '../../../client/panel';
 import type { ToolCall } from '../../../core/client/types';
 import { ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey } from '../../../client/contracts';
 import { toolLabel } from '../../lib/toolMeta';
-import { parseArgRecord, str } from './toolArgs';
+import { parseAgentToolInput } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 
@@ -19,23 +19,7 @@ const emit = defineEmits<{ detach: [toolCallId: string] }>();
 
 const panelApi = inject(panelApiKey, undefined);
 
-interface AgentInput {
-  description?: string;
-  subagentType?: string;
-  runInBackground?: boolean;
-}
-
-function parseAgentInput(arg: string): AgentInput {
-  const obj = parseArgRecord(arg);
-  if (!obj) return {};
-  return {
-    description: str(obj['description']),
-    subagentType: str(obj['subagent_type']),
-    runInBackground: obj['run_in_background'] === true,
-  };
-}
-
-const input = computed(() => parseAgentInput(props.tool.arg));
+const input = computed(() => parseAgentToolInput(props.tool.arg));
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
 
 const task = computed(() => input.value.description || input.value.subagentType || toolLabel(t, props.tool.name));
