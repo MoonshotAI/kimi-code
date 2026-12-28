@@ -31,14 +31,15 @@ describe('DefaultCompactionStrategy', () => {
   });
 
   it.each([
+    { name: '256k window uses the reserved threshold', maxSize: 262_144, config: {}, overhead: 20_000, expected: 192_144 },
     { name: '128k window aligns with the 50k reserved threshold', maxSize: 131_072, config: {}, overhead: 1_072, expected: 80_000 },
     { name: '1M window aligns with the 85% ratio threshold', maxSize: 1_048_576, config: {}, overhead: 48_576, expected: 842_713 },
     { name: 'reserve larger than the window falls back to the ratio threshold', maxSize: 32_000, config: {}, overhead: 1_000, expected: 26_200 },
     { name: 'zero reserve uses the ratio threshold', maxSize: 10_000, config: { reservedContextSize: 0 }, overhead: 500, expected: 8_000 },
-    { name: 'overhead above the soft target keeps the hard-ceiling floor', maxSize: 10_000, config: { reservedContextSize: 0 }, overhead: 9_000, expected: 500 },
-    { name: 'overhead above the hard ceiling clamps to zero', maxSize: 10_000, config: { reservedContextSize: 0 }, overhead: 9_600, expected: 0 },
-    { name: 'high overhead falls back to the hard-window viable floor', maxSize: 8_000, config: { reservedContextSize: 0 }, overhead: 6_600, expected: 1_000 },
-    { name: 'heavy tool schemas keep a viable floor within a 5% output reserve', maxSize: 20_000, config: { reservedContextSize: 4_000 }, overhead: 18_032, expected: 968 },
+    { name: 'overhead above the trigger leaves no history budget', maxSize: 10_000, config: { reservedContextSize: 0 }, overhead: 9_000, expected: 0 },
+    { name: 'overhead near the window clamps to zero', maxSize: 10_000, config: { reservedContextSize: 0 }, overhead: 9_600, expected: 0 },
+    { name: 'high overhead leaves only the room below the trigger', maxSize: 8_000, config: { reservedContextSize: 0 }, overhead: 6_600, expected: 200 },
+    { name: 'heavy tool schemas can exhaust the history budget', maxSize: 20_000, config: { reservedContextSize: 4_000 }, overhead: 18_032, expected: 0 },
     { name: 'unknown window leaves the budget unbounded', maxSize: 0, config: {}, overhead: 500, expected: Number.POSITIVE_INFINITY },
   ])('computes post-compaction message budget: $name', ({ maxSize, config, overhead, expected }) => {
     const strategy = new DefaultCompactionStrategy(() => maxSize, {
@@ -65,7 +66,7 @@ describe('RuntimeCompactionStrategy', () => {
       compactionTriggerRatio: 0.8,
       reservedContextSize: 10_000,
     } as unknown as ProfileModelContext;
-    const strategy = new RuntimeCompactionStrategy(() => context, undefined, custom);
+    const strategy = new RuntimeCompactionStrategy(() => context, custom);
 
     expect(strategy.retentionStrategy).toBe(custom);
     expect(strategy.postCompactionMessageBudget(5_000)).toBe(75_000);
