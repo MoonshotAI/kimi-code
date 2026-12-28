@@ -29,9 +29,12 @@ import { appService, createCommandRunner, execEnvServices, mcpServices, MOCK_PRO
 import { RESUMED_AGENT_COMPACTED } from '../../../harness/resume-twin';
 import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/toolResultShapes';
 import type { RecordedEventEntry } from '../../../snapshot/events';
-import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
+import { planCompactionCut } from '#/features/compaction/compactionBudget';
+import {
+  renderCompactionInstruction,
+  shrinkCompactionHistoryAfterOverflow,
+} from '#/features/compaction/compactionSummaryRunner';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
-import { planCompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/features/compaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';

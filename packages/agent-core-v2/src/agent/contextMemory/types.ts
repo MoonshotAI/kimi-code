@@ -154,3 +154,38 @@ export interface AgentContextData {
   history: readonly ContextMessage[];
   tokenCount: number;
 }
+
+export function messagePromptOrigin(message: Message): PromptOrigin | undefined {
+  return (message.attributes?.origin as PromptOrigin | undefined) ?? (message as ContextMessage).origin;
+}
+
+export function isCompactionSummaryMessage(message: Message): boolean {
+  return messagePromptOrigin(message)?.kind === 'compaction_summary';
+}
+
+export function isRealUserInput(message: Message): boolean {
+  if (message.role !== 'user') return false;
+  const origin = messagePromptOrigin(message);
+  if (origin === undefined) return true;
+  switch (origin.kind) {
+    case 'user':
+      return true;
+    case 'skill_activation':
+    case 'plugin_command':
+      return origin.trigger === 'user-slash';
+    case 'injection':
+    case 'shell_command':
+    case 'compaction_summary':
+    case 'system_trigger':
+    case 'task':
+    case 'cron_job':
+    case 'cron_missed':
+    case 'hook_result':
+    case 'retry':
+      return false;
+    default: {
+      const _exhaustive: never = origin;
+      return _exhaustive;
+    }
+  }
+}

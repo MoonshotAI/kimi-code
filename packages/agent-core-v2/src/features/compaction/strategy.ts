@@ -1,17 +1,11 @@
-import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
-import type { Message } from '@moonshot-ai/core/llm/message';
-import {
-  defaultCompactionRetention,
-  type CompactionRetentionStrategy,
-} from '#/agent/contextMemory/compactionRetention';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 
 export interface CompactionConfig {
-  triggerRatio: number;
-  blockRatio: number;
-  reservedContextSize: number;
-  maxCompactionPerTurn: number;
-  maxOverflowCompactionAttempts: number;
+  readonly triggerRatio: number;
+  readonly blockRatio: number;
+  readonly reservedContextSize: number;
+  readonly maxCompactionPerTurn: number;
+  readonly maxOverflowCompactionAttempts: number;
 }
 
 export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
@@ -22,113 +16,86 @@ export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
   maxOverflowCompactionAttempts: 3,
 };
 
-export interface CompactionStrategy {
-  shouldCompact(usedSize: number): boolean;
-  shouldBlock(usedSize: number): boolean;
-  postCompactionMessageBudget(baseOverheadTokens: number): number;
-  readonly retentionStrategy: CompactionRetentionStrategy;
-  readonly checkAfterStep: boolean;
-  readonly maxCompactionPerTurn: number;
-  readonly maxOverflowCompactionAttempts: number;
+export function resolveModelCompactionConfig(model: ProfileModelContext): CompactionConfig {
+  const triggerRatio = model.compactionTriggerRatio ?? DEFAULT_COMPACTION_CONFIG.triggerRatio;
+  return {
+    ...DEFAULT_COMPACTION_CONFIG,
+    triggerRatio,
+    blockRatio: Math.max(triggerRatio, DEFAULT_COMPACTION_CONFIG.blockRatio),
+    reservedContextSize:
+      model.reservedContextSize ?? DEFAULT_COMPACTION_CONFIG.reservedContextSize,
+  };
 }
 
-export class RuntimeCompactionStrategy implements CompactionStrategy {
-  constructor(
-    private readonly context: () => ProfileModelContext,
-    private readonly estimateMessage: (message: Message) => number = estimateMessageTokens,
-    readonly retentionStrategy: CompactionRetentionStrategy = defaultCompactionRetention,
-  ) { }
-
-  shouldCompact(usedSize: number): boolean {
-    return this.delegate().shouldCompact(usedSize);
-  }
-
-  shouldBlock(usedSize: number): boolean {
-    return this.delegate().shouldBlock(usedSize);
-  }
-
-  postCompactionMessageBudget(baseOverheadTokens: number): number {
-    return this.delegate().postCompactionMessageBudget(baseOverheadTokens);
-  }
-
-  get checkAfterStep(): boolean {
-    return this.config().triggerRatio !== this.config().blockRatio;
-  }
-
-  get maxCompactionPerTurn(): number {
-    return DEFAULT_COMPACTION_CONFIG.maxCompactionPerTurn;
-  }
-
-  get maxOverflowCompactionAttempts(): number {
-    return DEFAULT_COMPACTION_CONFIG.maxOverflowCompactionAttempts;
-  }
-
-  private delegate(): DefaultCompactionStrategy {
-    const model = this.context();
-    return new DefaultCompactionStrategy(
-      () => model.model.maxInputSize ?? model.model.maxContextSize ?? 0,
-      this.config(model),
-      this.estimateMessage,
+export class CompactionStrategy {
+  static fromModelContext(
+    context: () => ProfileModelContext,
+    maxSize?: () => number,
+  ): CompactionStrategy {
+    return new CompactionStrategy(
+      maxSize ?? (() => {
+        const { model } = context();
+        return model.maxInputSize ?? model.maxContextSize ?? 0;
+      }),
+      () => resolveModelCompactionConfig(context()),
     );
   }
 
-  private config(model: ProfileModelContext = this.context()): CompactionConfig {
-    const triggerRatio = model.compactionTriggerRatio ?? DEFAULT_COMPACTION_CONFIG.triggerRatio;
-    const blockRatio = Math.max(triggerRatio, DEFAULT_COMPACTION_CONFIG.blockRatio);
-    return {
-      ...DEFAULT_COMPACTION_CONFIG,
-      triggerRatio,
-      blockRatio,
-      reservedContextSize:
-        model.reservedContextSize ?? DEFAULT_COMPACTION_CONFIG.reservedContextSize,
-    };
-  }
-}
-
-export class DefaultCompactionStrategy implements CompactionStrategy {
   constructor(
-    protected readonly maxSizeProvider: () => number,
-    protected readonly config: CompactionConfig = DEFAULT_COMPACTION_CONFIG,
-    protected readonly estimateMessage: (message: Message) => number = estimateMessageTokens,
-    readonly retentionStrategy: CompactionRetentionStrategy = defaultCompactionRetention,
-  ) { }
+    private readonly maxSizeProvider: () => number,
+    private readonly configProvider:
+      | CompactionConfig
+      | (() => CompactionConfig) = DEFAULT_COMPACTION_CONFIG,
+  ) {}
 
-  protected get maxSize(): number {
+  private get maxSize(): number {
     return this.maxSizeProvider();
   }
 
+  private get config(): CompactionConfig {
+    return typeof this.configProvider === 'function' ? this.configProvider() : this.configProvider;
+  }
+
   shouldCompact(usedSize: number): boolean {
-    if (this.maxSize <= 0) return false;
+    const maxSize = this.maxSize;
+    if (maxSize <= 0) return false;
+    const config = this.config;
     return (
-      usedSize >= this.ratioThreshold() ||
-      this.shouldUseReservedContext(usedSize)
+      usedSize >= maxSize * config.triggerRatio ||
+      exceedsReservedContext(usedSize, maxSize, config.reservedContextSize)
     );
   }
 
   shouldBlock(usedSize: number): boolean {
-    if (this.maxSize <= 0) return false;
+    const maxSize = this.maxSize;
+    if (maxSize <= 0) return false;
+    const config = this.config;
     return (
-      usedSize >= this.maxSize * this.config.blockRatio ||
-      this.shouldUseReservedContext(usedSize)
+      usedSize >= maxSize * config.blockRatio ||
+      exceedsReservedContext(usedSize, maxSize, config.reservedContextSize)
     );
   }
 
   postCompactionMessageBudget(baseOverheadTokens: number): number {
-    if (!Number.isFinite(this.maxSize) || this.maxSize <= 0) return Number.POSITIVE_INFINITY;
-    const reservedSize = this.config.reservedContextSize;
-    const softTarget = reservedSize > 0 && reservedSize < this.maxSize
-      ? Math.min(this.ratioThreshold(), this.maxSize - reservedSize)
-      : this.ratioThreshold();
+    const maxSize = this.maxSize;
+    if (!Number.isFinite(maxSize) || maxSize <= 0) return Number.POSITIVE_INFINITY;
+    const config = this.config;
+    const ratioTarget = maxSize * config.triggerRatio;
+    const reservedSize = config.reservedContextSize;
+    const softTarget =
+      reservedSize > 0 && reservedSize < maxSize
+        ? Math.min(ratioTarget, maxSize - reservedSize)
+        : ratioTarget;
     const overhead = Math.max(0, baseOverheadTokens);
-    const outputReserve = Math.min(2_048, Math.floor(this.maxSize * 0.05));
-    const hardBudget = Math.max(0, this.maxSize - outputReserve - overhead);
+    const outputReserve = Math.min(2_048, Math.floor(maxSize * 0.05));
+    const hardBudget = Math.max(0, maxSize - outputReserve - overhead);
     const softBudget = Math.max(0, softTarget - overhead);
-    const viableFloor = Math.min(hardBudget, 4_096);
-    return Math.floor(Math.max(softBudget, viableFloor));
+    return Math.floor(Math.max(softBudget, Math.min(hardBudget, 4_096)));
   }
 
   get checkAfterStep(): boolean {
-    return this.config.triggerRatio !== this.config.blockRatio;
+    const config = this.config;
+    return config.triggerRatio !== config.blockRatio;
   }
 
   get maxCompactionPerTurn(): number {
@@ -138,13 +105,8 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
   get maxOverflowCompactionAttempts(): number {
     return this.config.maxOverflowCompactionAttempts;
   }
+}
 
-  private ratioThreshold(): number {
-    return this.maxSize * this.config.triggerRatio;
-  }
-
-  private shouldUseReservedContext(usedSize: number): boolean {
-    const reservedSize = this.config.reservedContextSize;
-    return reservedSize > 0 && reservedSize < this.maxSize && usedSize + reservedSize >= this.maxSize;
-  }
+function exceedsReservedContext(usedSize: number, maxSize: number, reservedSize: number): boolean {
+  return reservedSize > 0 && reservedSize < maxSize && usedSize + reservedSize >= maxSize;
 }

@@ -1,6 +1,6 @@
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import type { AgentTaskInfo } from '#/features/task/agent/task';
-import type { CompactionResult } from '#/features/compaction/types';
+import type { CompactionResult } from '#/features/compaction/fullCompaction';
 import type { TurnEndedPayload } from '#/agent/loop/turnOps';
 import type { AgentConfigData, AgentConfigUpdateData } from '#/agent/profile/profile';
 import type { AgentContextData, ContextMessage } from '#/agent/contextMemory/types';

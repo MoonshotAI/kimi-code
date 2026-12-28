@@ -9,9 +9,9 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { USER_PROMPT_ORIGIN, type ContextMessage, type PromptOrigin, type TaskOrigin } from '#/agent/contextMemory/types';
 import {
   IAgentFullCompactionService,
+  type CompactionResult,
   type FullCompactionTask,
 } from '#/features/compaction/fullCompaction';
-import type { CompactionResult } from '#/features/compaction/types';
 import {
   onCoreLoopEvent,
   onCoreTurnLifecycle,

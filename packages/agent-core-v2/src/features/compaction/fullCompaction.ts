@@ -1,10 +1,24 @@
-import type {
-  CompactionResult,
-  CompactionSource,
-} from './types';
-import { createDecorator } from "#/_base/di/instantiation";
+import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
+
+export type CompactionSource = 'manual' | 'auto';
+
+export interface CompactionBeginData {
+  instruction?: string;
+  source: CompactionSource;
+}
+
+export interface CompactionResult {
+  summary: string;
+  contextSummary?: string;
+  compactedCount: number;
+  tokensBefore: number;
+  tokensAfter: number;
+  keptUserMessageCount?: number;
+  keptHeadUserMessageCount?: number;
+  droppedCount?: number;
+}
 
 export interface FullCompactionInput {
   readonly source: CompactionSource;
@@ -52,4 +66,6 @@ export interface IAgentFullCompactionService {
   readonly onDidFinishCompaction: Event<FullCompactionTask>;
 }
 
-export const IAgentFullCompactionService = createDecorator<IAgentFullCompactionService>('agentFullCompactionService');
+export const IAgentFullCompactionService = createDecorator<IAgentFullCompactionService>(
+  'agentFullCompactionService',
+);

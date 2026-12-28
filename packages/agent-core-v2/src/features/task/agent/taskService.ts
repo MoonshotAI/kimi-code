@@ -3,7 +3,7 @@ import { Service } from '#/_base/di/service';
 import { Emitter } from '#/_base/event';
 import { codePointBoundaryStart } from '@moonshot-ai/core/utils/code-points';
 import { userCancellationReason } from '#/_base/utils/abort';
-import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
+import { isCompactionSummaryMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';

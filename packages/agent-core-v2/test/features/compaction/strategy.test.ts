@@ -1,22 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  HEAD_TAIL_RETENTION_STRATEGY_ID,
-  type CompactionRetentionStrategy,
-} from '#/agent/contextMemory/compactionRetention';
-import { DefaultCompactionStrategy, RuntimeCompactionStrategy } from '#/features/compaction/strategy';
 import type { ProfileModelContext } from '#/agent/profile/profile';
+import { CompactionStrategy } from '#/features/compaction/strategy';
 
-describe('DefaultCompactionStrategy', () => {
+describe('CompactionStrategy', () => {
   it('reserves response context by default before the ratio threshold is reached', () => {
-    const strategy = new DefaultCompactionStrategy(() => 256_000);
+    const strategy = new CompactionStrategy(() => 256_000);
 
     expect(strategy.shouldCompact(210_000)).toBe(true);
     expect(strategy.shouldBlock(210_000)).toBe(true);
   });
 
   it('ignores reserved context when the reserve is not smaller than the model window', () => {
-    const strategy = new DefaultCompactionStrategy(() => 32_000, {
+    const strategy = new CompactionStrategy(() => 32_000, {
       triggerRatio: 0.85,
       blockRatio: 0.85,
       reservedContextSize: 50_000,
@@ -41,7 +37,7 @@ describe('DefaultCompactionStrategy', () => {
     { name: 'heavy tool schemas keep a viable floor within a 5% output reserve', maxSize: 20_000, config: { reservedContextSize: 4_000 }, overhead: 18_032, expected: 968 },
     { name: 'unknown window leaves the budget unbounded', maxSize: 0, config: {}, overhead: 500, expected: Number.POSITIVE_INFINITY },
   ])('computes post-compaction message budget: $name', ({ maxSize, config, overhead, expected }) => {
-    const strategy = new DefaultCompactionStrategy(() => maxSize, {
+    const strategy = new CompactionStrategy(() => maxSize, {
       triggerRatio: 0.85,
       blockRatio: 0.85,
       reservedContextSize: 50_000,
@@ -52,23 +48,16 @@ describe('DefaultCompactionStrategy', () => {
 
     expect(strategy.postCompactionMessageBudget(overhead)).toBe(expected);
   });
-});
 
-describe('RuntimeCompactionStrategy', () => {
-  it('uses the resolved model ratios and exposes the configured retention strategy', () => {
-    const custom: CompactionRetentionStrategy = {
-      id: 'custom-retention',
-      retain: () => ({ beforeSummary: [], afterSummary: [], keptUserMessageCount: 0 }),
-    };
-    const context: ProfileModelContext = {
+  it('derives window and thresholds dynamically from ProfileModelContext', () => {
+    const context = {
       model: { maxContextSize: 200_000, maxInputSize: 100_000 },
       compactionTriggerRatio: 0.8,
       reservedContextSize: 10_000,
     } as unknown as ProfileModelContext;
-    const strategy = new RuntimeCompactionStrategy(() => context, undefined, custom);
+    const strategy = CompactionStrategy.fromModelContext(() => context);
 
-    expect(strategy.retentionStrategy).toBe(custom);
     expect(strategy.postCompactionMessageBudget(5_000)).toBe(75_000);
-    expect(new RuntimeCompactionStrategy(() => context).retentionStrategy.id).toBe(HEAD_TAIL_RETENTION_STRATEGY_ID);
+    expect(strategy.checkAfterStep).toBe(true);
   });
 });

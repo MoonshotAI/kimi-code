@@ -11,27 +11,24 @@ import {
 } from '@moonshot-ai/core/llm/context-usage';
 import { grandTotal } from '@moonshot-ai/core/llm/usage';
 import { buildImageCompressionCaption } from '#/agent/media/image-compress';
+import { buildContextCompactionShape } from '#/features/compaction/compactionHandoff';
 import {
-  buildContextCompactionShape,
+  applyContextCompactionRecord,
+  readContextCompactionShapeInput,
+} from '#/features/compaction/compactionRecord';
+import {
   COMPACT_USER_MESSAGE_HEAD_TOKENS,
   COMPACT_USER_MESSAGE_MAX_TOKENS,
   COMPACTION_ELISION_VARIANT,
   COMPACTION_SUFFIX_ELISION_VARIANT,
   HEAD_TAIL_RETENTION_STRATEGY_ID,
-  isCompactionSummaryMessage,
   selectCompactionUserMessages,
   truncatePendingUserMessage,
-  type CompactionRetentionInput,
-  type CompactionRetentionStrategy,
   type TokenEstimate,
-} from '#/agent/contextMemory/compactionHandoff';
+} from '#/features/compaction/compactionRetention';
 import { ErrorCodes, isError2 } from '#/errors';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
-import {
-  applyContextCompactionRecord,
-  readContextCompactionShapeInput,
-} from '#/agent/contextMemory/contextOps';
-import { type ContextMessage } from '#/agent/contextMemory/types';
+import { isCompactionSummaryMessage, type ContextMessage } from '#/agent/contextMemory/types';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import {
   closeTrailingOpenToolExchange,
@@ -1372,30 +1369,32 @@ describe('Agent context', () => {
       expect(historyFromContextPreservingToolNotes(applyContextCompactionRecord(legacyHistory, record))).toEqual(live.messages);
     });
 
-    it('delegates retention to the injected strategy with the full committed history', () => {
+    it('strips assistant placeholders before applying head-tail retention to committed history', () => {
       const first = userMessage('first', { kind: 'user' });
       const pending = userMessage('pending', { kind: 'user' });
-      let seen: CompactionRetentionInput | undefined;
-      const custom: CompactionRetentionStrategy = {
-        id: 'custom-test',
-        retain: (input) => {
-          seen = input;
-          return { beforeSummary: [], afterSummary: [], keptUserMessageCount: 0 };
-        },
+      const placeholder: AssistantMessage = {
+        role: 'assistant',
+        content: [],
+        toolCalls: [],
+        attributes: { partial: true },
       };
-      const shape = buildContextCompactionShape([first, anchor(10_000), pending], {
-        summary,
-        compactedCount: 2,
-        droppedCount: 1,
-        tokensBefore: 10_000,
-        postCompactionBudget: 1_234,
-      }, undefined, custom);
+      const shape = buildContextCompactionShape(
+        [first, anchor(10_000), pending, placeholder],
+        {
+          summary,
+          compactedCount: 2,
+          tokensBefore: 10_000,
+          postCompactionBudget: 1_234,
+          retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
+        },
+      );
 
-      expect(seen?.history).toHaveLength(3);
-      expect(seen?.compactedCount).toBe(2);
-      expect(seen?.droppedCount).toBe(1);
-      expect(seen?.maxTokens).toBe(1_234);
-      expect(shape.messages.map((message) => originOf(message)?.kind)).toEqual(['compaction_summary', 'injection']);
+      expect(shape.keptUserMessageCount).toBe(1);
+      expect(shape.messages.map((message) => originOf(message)?.kind)).toEqual([
+        'user',
+        'compaction_summary',
+        'user',
+      ]);
     });
 
     it('replays unversioned pre-strategy records with the original truncated fragments so later cut points stay aligned', () => {

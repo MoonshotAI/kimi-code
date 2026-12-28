@@ -1,7 +1,7 @@
 import type { Message } from '@moonshot-ai/core/llm/message';
 import type { ModelRequest } from '@moonshot-ai/testkit/model';
 
-import { COMPACTION_TOOL_RESULT_STUB, planCompactionCut } from '#/features/compaction/fullCompactionService';
+import { COMPACTION_TOOL_RESULT_STUB, planCompactionCut } from '#/features/compaction/compactionBudget';
 
 export interface CompactedTools {
   readonly lane: string;

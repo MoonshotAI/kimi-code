@@ -1,5 +1,10 @@
 import type { ServiceRegistration } from '#/_base/di/test';
-import { buildContextCompactionShape, defaultCompactionRetention, type ContextCompactionShape, type ContextCompactionShapeInput } from '#/agent/contextMemory/compactionHandoff';
+import {
+  buildContextCompactionShape,
+  type ContextCompactionShape,
+  type ContextCompactionShapeInput,
+} from '#/features/compaction/compactionHandoff';
+import { HEAD_TAIL_RETENTION_STRATEGY_ID } from '#/features/compaction/compactionRetention';
 import { ContextApplyCompaction, ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
@@ -92,9 +97,7 @@ export function compactContext(
 ): Omit<ContextCompactionShape, 'messages'> {
   const shape = buildContextCompactionShape(
     historyFromContextPreservingToolNotes(loop.history()),
-    { retentionStrategy: defaultCompactionRetention.id, ...input },
-    undefined,
-    defaultCompactionRetention,
+    { retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID, ...input },
   );
   const { messages: _messages, ...result } = shape;
   void _messages;

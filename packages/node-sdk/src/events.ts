@@ -91,7 +91,7 @@ export type {
   CompactionCancelledEvent,
   CompactionCompletedEvent,
 } from '@moonshot-ai/agent-core-v2/features/compaction/compactionOps';
-export type { CompactionResult } from '@moonshot-ai/agent-core-v2/features/compaction/types';
+export type { CompactionResult } from '@moonshot-ai/agent-core-v2/features/compaction/fullCompaction';
 
 export type {
   BackgroundTaskStartedEvent,

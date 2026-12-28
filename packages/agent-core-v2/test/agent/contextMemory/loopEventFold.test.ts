@@ -6,7 +6,7 @@ import {
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { applyContextCompactionRecord } from '#/agent/contextMemory/contextOps';
+import { applyContextCompactionRecord } from '#/features/compaction/compactionRecord';
 import type { WireRecord } from '#/wire/record';
 
 describe('loop-event fold parity', () => {

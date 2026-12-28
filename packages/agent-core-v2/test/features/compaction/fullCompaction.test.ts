@@ -21,23 +21,25 @@ import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 
-import { compactionRequestUsedTokens } from '#/features/compaction/compactionBudget';
 import {
   COMPACTION_TOOL_RESULT_STUB,
+  compactionRequestUsedTokens,
   planCompactionCut,
+} from '#/features/compaction/compactionBudget';
+import {
+  buildCompactionContinuationText,
+  COMPACTION_SUMMARY_PREFIX,
+} from '#/features/compaction/compactionHandoff';
+import {
   fullCompactionActiveTurnIdKey,
   fullCompactionCompactionCountInTurnKey,
   fullCompactionConsecutiveOverflowCompactionsKey,
   fullCompactionLastCompactedTokenCountKey,
-} from '#/features/compaction/fullCompactionService';
+} from '#/features/compaction/compactionOps';
 import { DEFAULT_COMPACTION_CONFIG } from '#/features/compaction/strategy';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentStateService } from '#/agent/state/agentState';
-import {
-  buildCompactionContinuationText,
-  COMPACTION_SUMMARY_PREFIX,
-} from '#/agent/contextMemory/compactionHandoff';
 import type { SystemTriggerOrigin } from '#/agent/contextMemory/types';
 import { makeHookRunner } from '../../features/externalHooks/runner-stub';
 import type { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
@@ -82,7 +84,7 @@ import {
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
-import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
+import { renderCompactionInstruction } from '#/features/compaction/compactionSummaryRunner';
 import { IAgentToolSelectAnnouncementsService } from '#/features/toolSelect/toolSelectAnnouncements';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import {
