@@ -6,7 +6,7 @@ import type { AppCatalogProvider } from '../../core/api';
 import {
   buildAddProviderInput,
   catalogModelToRow,
-  catalogNameToProviderId,
+  catalogProviderId,
   uniqueProviderId,
   flattenCatalogModels,
   importedProviderDisplayName,
@@ -192,7 +192,7 @@ function selectEntry(entry: AppCatalogProvider): void {
   selected.value = entry;
   importForm.value = {
     name: entry.name,
-    id: uniqueProviderId(catalogNameToProviderId(entry.name, entry.id), new Set(providers.value.map((p) => p.id))),
+    id: uniqueProviderId(catalogProviderId(entry), new Set(providers.value.map((p) => p.id))),
     apiKey: '',
     baseUrl: kimiCodingProviderFor(entry.id)?.baseUrl ?? entry.baseUrl ?? '',
     models: entry.models.map(catalogModelToRow),

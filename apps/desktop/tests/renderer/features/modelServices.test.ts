@@ -348,7 +348,6 @@ describe('adding a well-known model service', () => {
       {
         catalogId: 'minimax-coding-plan',
         apiKey: 'sk-mm',
-        id: 'MiniMax Token Plan',
         displayName: 'MiniMax Token Plan (minimax.io)',
       },
     ]);
@@ -359,20 +358,20 @@ describe('adding a well-known model service', () => {
 
   it('changes the name of a service that is added again only when the user typed one', async () => {
     listCatalogProviders.mockResolvedValue([catalogEntry('minimax-coding-plan', 'MiniMax Token Plan (minimax.io)')]);
-    providers = [saved('MiniMax Token Plan', { displayName: 'Work plan' })];
+    providers = [saved('minimax-coding-plan', { displayName: 'Work plan' })];
     await open();
     await click(msg('providers.addProvider'));
     await fill(field('providers.fieldApiKey'), 'sk-mm');
     await click(msg('providers.save'));
     expect(importCatalogProvider.mock.calls[0]?.[0]).toMatchObject({ catalogId: 'minimax-coding-plan', apiKey: 'sk-mm' });
-    expect(importCatalogProvider.mock.calls[0]?.[0].id).toMatch(/^MiniMax Token Plan-[\da-f]{8}$/);
+    expect(importCatalogProvider.mock.calls[0]?.[0].id).toMatch(/^minimax-coding-plan-[\da-f]{8}$/);
     for (const [name, sent] of [['Team plan', 'Team plan'], ['MiniMax Token Plan', 'MiniMax Token Plan']] as const) {
       await click(msg('providers.addProvider'));
       await chooseSource('MiniMax Token Plan (minimax.io)');
       await fill(field('providers.fieldId'), name);
       await fill(field('providers.fieldApiKey'), 'sk-mm');
       await click(msg('providers.save'));
-      expect(importCatalogProvider.mock.lastCall![0].id).toMatch(/^MiniMax Token Plan-[\da-f]{8}$/);
+      expect(importCatalogProvider.mock.lastCall![0].id).toMatch(/^minimax-coding-plan-[\da-f]{8}$/);
       expect(importCatalogProvider.mock.lastCall![0]).toMatchObject({ displayName: sent });
     }
   });
@@ -396,7 +395,7 @@ describe('adding a well-known model service', () => {
     await fill(field('providers.fieldApiKey'), 'sk-mm');
     await click(msg('providers.save'));
     expect(importCatalogProvider.mock.calls).toEqual([
-      [{ catalogId: 'minimax-coding-plan', apiKey: 'sk-mm', id: 'MiniMax Token Plan', displayName: 'Team plan' }],
+      [{ catalogId: 'minimax-coding-plan', apiKey: 'sk-mm', displayName: 'Team plan' }],
     ]);
   });
 
@@ -412,7 +411,7 @@ describe('adding a well-known model service', () => {
     expect(field('providers.fieldId').value).toBe('MiniMax Token Plan (minimax.io)');
     await fill(field('providers.fieldApiKey'), 'sk-mm');
     await click(msg('providers.save'));
-    expect(importCatalogProvider.mock.calls.at(-1)?.[0].id).toBe('MiniMax Token Plan');
+    expect(importCatalogProvider.mock.calls.at(-1)?.[0]).toMatchObject({ catalogId: 'minimax-coding-plan' });
   });
 
   it('leaves the form alone when the directory arrives after the user typed an address', async () => {
@@ -440,7 +439,7 @@ describe('adding a well-known model service', () => {
     await click(msg('providers.save'));
     expect(importCatalogProvider).not.toHaveBeenCalled();
     expect(addProvider.mock.calls).toEqual([
-      [expect.objectContaining({ id: 'Kimi For Coding', type: 'kimi', baseUrl: 'https://api.kimi.com/coding/v1' })],
+      [expect.objectContaining({ id: 'kimi-for-coding', type: 'kimi', baseUrl: 'https://api.kimi.com/coding/v1' })],
     ]);
   });
 
@@ -464,7 +463,7 @@ describe('adding a well-known model service', () => {
     await change();
     await click(msg('providers.save'));
     expect(importCatalogProvider).not.toHaveBeenCalled();
-    expect(addProvider.mock.calls).toEqual([[expect.objectContaining({ id: 'DeepSeek', apiKey: 'sk-ds', ...sent })]]);
+    expect(addProvider.mock.calls).toEqual([[expect.objectContaining({ id: 'deepseek', apiKey: 'sk-ds', ...sent })]]);
   });
 
   it('sends the whole form once the user changed the address', async () => {
@@ -480,7 +479,7 @@ describe('adding a well-known model service', () => {
     await click(msg('providers.save'));
     expect(importCatalogProvider).not.toHaveBeenCalled();
     expect(addProvider.mock.calls.at(-1)![0]).toMatchObject({
-      id: 'DeepSeek',
+      id: 'deepseek',
       type: 'openai',
       apiKey: 'sk-ds',
       baseUrl: 'https://proxy.example.test/v1',
@@ -533,7 +532,7 @@ describe('importing from the directory', () => {
       catalogEntry('odd', 'Odd Cloud', { rejected: true, rejectReason: 'a-new-reason' }),
       catalogEntry('silent', 'Silent Cloud', { rejected: true }),
     ]);
-    providers = [saved('Acme AI', { displayName: 'My Acme' })];
+    providers = [saved('acme', { displayName: 'My Acme' })];
     await open();
     await click(msg('providers.addProvider'));
     await chooseSource(msg('providers.catalog.sourceCatalog'));
@@ -590,7 +589,7 @@ describe('importing from the directory', () => {
     await click(msg('providers.catalog.importAction'));
     const sent = importCatalogProvider.mock.calls[0]?.[0];
     expect(sent).toMatchObject({ catalogId: 'acme', apiKey: 'sk-acme', baseUrl: 'https://acme.example.test' });
-    expect(sent?.id).toMatch(/^Acme AI-[\da-f]{8}$/);
+    expect(sent?.id).toMatch(/^acme-[\da-f]{8}$/);
     expect(listed()).toEqual([listRow('My Acme', 'openai', 0), listRow('Acme AI', 'openai', 0)]);
   });
 
@@ -634,7 +633,7 @@ describe('importing from the directory', () => {
     getByText(host, 'Plan expired');
     await click(msg('providers.catalog.importAction'));
     expect(addProvider.mock.calls.at(-1)![0]).toMatchObject({
-      id: 'Kimi For Coding',
+      id: 'kimi-for-coding',
       type: 'kimi',
       apiKey: 'sk-kimi',
       baseUrl: 'https://api.kimi.com/coding/v1',
@@ -658,7 +657,7 @@ describe('importing from the directory', () => {
     await click(msg('providers.catalog.importAction'));
     getByText(host, 'Config is read-only');
     expect(updateProvider.mock.calls[0]).toEqual([
-      expect.stringMatching(/^Acme AI-[\da-f]{8}$/),
+      expect.stringMatching(/^acme-[\da-f]{8}$/),
       { type: 'openai', models: [expect.objectContaining({ model: 'acme-small' })] },
     ]);
     expect(notices()).toEqual([]);
