@@ -9,10 +9,10 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { IAgentPromptService } from '@moonshot-ai/agent-core-v2/agent/prompt/promptService';
 import { TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
+import { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 
 import { defineKlientConformance } from './helpers/conformance.js';
@@ -40,13 +40,14 @@ defineKlientConformance('memory', async () => {
 });
 
 describe('memory dispatcher specifics', () => {
-  it('projects turn.resumed origin/promptId and start-blocked promptIds from PromptService turn views', async () => {
+  it('projects turn.resumed origin/promptId and start-blocked promptIds from core turn facts', async () => {
     const { homeDir, app } = await makeEngine();
     const dispatcher = createMemoryDispatcher(app);
     const created = await dispatcher.call({}, 'sessionManager', 'create', [{ workDir: process.cwd() }]) as { id: string };
     const sessionId = created.id;
     await resumeSessionById(app.accessor, sessionId);
     const events: Array<Record<string, unknown>> = [];
+    const subscribeSpy = vi.spyOn(EventBusService.prototype, 'subscribe');
     const sub = dispatcher.listen({ sessionId, agentId: 'main' }, { kind: 'stream', name: 'events' }, (event) => {
       events.push(event as Record<string, unknown>);
     });
@@ -54,20 +55,31 @@ describe('memory dispatcher specifics', () => {
       await vi.waitFor(() => {
         const live = getLiveSessionById(app.accessor, sessionId);
         expect(live?.accessor.get(IAgentLifecycleService).handleOf('main')).toBeDefined();
+        expect(subscribeSpy.mock.calls.some(([typeOrHandler]) => typeOrHandler === AgentLoopEvent.type)).toBe(true);
       });
       const main = getLiveSessionById(app.accessor, sessionId)!.accessor.get(IAgentLifecycleService).handleOf('main')!;
-      const prompts = main.accessor.get(IAgentPromptService);
       const bus = main.accessor.get(IEventBus);
-      const emit = (event: ConstructorParameters<typeof AgentLoopEvent>[0]['event']) => {
-        prompts.observe(event);
-        bus.publish(new AgentLoopEvent({ agentId: 'main', event }));
-      };
       const resumed = {
         role: 'user' as const,
         content: [{ type: 'text' as const, text: 'resume me' }],
-        attributes: { promptId: 'p-resume', origin: { kind: 'system_trigger', name: 'stop_hook' } },
+        attributes: { promptId: 'p-resume', origin: { kind: 'system_trigger' as const, name: 'stop_hook' } },
       };
-      prompts.admit(resumed, false);
+      const turns: Record<number, NonNullable<AgentLoopEvent['turn']>> = {
+        3: {
+          id: 3, kind: 'resume', trigger: 'normal', step: 2, bypassMaxSteps: false, promptOnly: false,
+          pending: [], announced: true, startBlocked: false, gatePassed: true,
+          promptIds: ['p-resume'], headPromptId: 'p-resume', origin: resumed.attributes.origin, message: resumed,
+        },
+        4: {
+          id: 4, kind: 'prompt', trigger: 'normal', step: 0, bypassMaxSteps: false, promptOnly: false,
+          pending: [], announced: true, startBlocked: true, gatePassed: false,
+          promptIds: ['p-block'], headPromptId: 'p-block',
+        },
+      };
+      const emit = (event: ConstructorParameters<typeof AgentLoopEvent>[0]['event']) => {
+        const turn = 'turnId' in event ? turns[event.turnId] : undefined;
+        bus.publish(new AgentLoopEvent({ agentId: 'main', event, ...(turn === undefined ? {} : { turn }) }));
+      };
       emit({ type: 'turn.resumed', turnId: 3, step: 2, trigger: 'normal', promptIds: ['p-resume'] });
       emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
       emit({ type: 'turn.started', turnId: 4, trigger: 'normal', promptIds: ['p-block'], startBlocked: true });
@@ -76,10 +88,12 @@ describe('memory dispatcher specifics', () => {
         turnId: 4,
         outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked', message: 'no' } },
       });
-      const started = events.find((event) => event['type'] === 'turn.started' && event['turnId'] === 3);
-      expect(started).toMatchObject({ promptId: 'p-resume', prompt: 'resume me', origin: { kind: 'system_trigger', name: 'stop_hook' } });
-      const blocked = events.find((event) => event['type'] === 'turn.ended' && event['turnId'] === 4);
-      expect(blocked).toMatchObject({ reason: 'blocked', promptIds: ['p-block'] });
+      await vi.waitFor(() => {
+        const started = events.find((event) => event['type'] === 'turn.started' && event['turnId'] === 3);
+        expect(started).toMatchObject({ promptId: 'p-resume', prompt: 'resume me', origin: { kind: 'system_trigger', name: 'stop_hook' } });
+        const blocked = events.find((event) => event['type'] === 'turn.ended' && event['turnId'] === 4);
+        expect(blocked).toMatchObject({ reason: 'blocked', promptIds: ['p-block'] });
+      });
     } finally {
       sub.dispose();
       app.dispose();

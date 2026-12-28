@@ -10,7 +10,6 @@ import {
   getLiveSessionById,
   IEventBus,
   IAgentLoopService,
-  IAgentPromptService,
   IEventDispatcher,
   ISessionRequestAttributionService,
   ISessionManager,
@@ -103,20 +102,20 @@ class RatingClient {
       content: [{ type: 'text' as const, text: 'Please rate.' }],
       attributes: { origin },
     };
-    const prompts = agent.accessor.get(IAgentPromptService);
-    const emit = (event: AgentLoopEvent['event']) => {
-      prompts.observe(event);
-      bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event }));
-    };
     const promptId = `p-rate-${String(turnId)}`;
     const withId = { ...message, attributes: { ...message.attributes, promptId } };
+    const turn: AgentLoopEvent['turn'] = {
+      id: turnId, kind: 'prompt', trigger: 'normal', step: 1, bypassMaxSteps: false, promptOnly: false,
+      pending: [], announced: true, startBlocked: false, gatePassed: true,
+      promptIds: [promptId], headPromptId: promptId, origin, message: withId,
+    };
+    const emit = (event: AgentLoopEvent['event']) => {
+      bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event, turn }));
+    };
     emit({ type: 'prompt.submitted', message: withId });
     emit({ type: 'turn.started', promptIds: [promptId], turnId, trigger: 'normal' });
     emit({ type: 'message.appended', turnId, source: 'normal', promptId, message: withId });
-    bus.publish(new AgentLoopEvent({
-      agentId: MAIN_AGENT_ID,
-      event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` },
-    }));
+    emit({ type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` });
     during?.(bus);
     agent.accessor.get(ISessionRequestAttributionService).observe(MAIN_AGENT_ID, {
       type: 'llm.ended',

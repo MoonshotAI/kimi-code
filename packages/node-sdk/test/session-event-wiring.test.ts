@@ -13,9 +13,8 @@ import {
   ISessionUsageService,
   MAIN_AGENT_ID,
   makeAgentScopeContext,
+  type AgentLoopEvent,
   type ISessionScopeHandle,
-  IAgentPromptService,
-  PromptService,
 } from '@moonshot-ai/agent-core-v2';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
@@ -418,12 +417,6 @@ describe('SessionEventWiring status snapshot fold', () => {
 
   it('projects AgentLoopEvent turn lifecycle, retries, and stream deltas without leaking core.loop.event', () => {
     const sub = new FakeAgentHandle('agent-1');
-    const prompts = new PromptService(
-      { dispatch: async () => {} } as never,
-      makeAgentScopeContext({ agentId: 'agent-1', agentScope: 'agents/agent-1' }),
-      { invokeFunction: () => { throw new Error('no loop in fixture'); } } as never,
-    );
-    sub.set(IAgentPromptService, prompts);
     sub.set(ISessionRequestAttributionService, {
       turnSummary: () => ({
         requestId: 'req-1',
@@ -433,13 +426,30 @@ describe('SessionEventWiring status snapshot fold', () => {
     });
     const { sink, events } = collectingSink();
     const wiring = new SessionEventWiring(makeSession([sub]), sink);
+    const turns = new Map<number, NonNullable<AgentLoopEvent['turn']>>();
     const emitCore = (event: Record<string, unknown>, time = 100): void => {
-      prompts.observe(event as never);
+      if (event['type'] === 'turn.started') {
+        const promptIds = event['promptIds'] as string[];
+        const startBlocked = event['startBlocked'] === true;
+        turns.set(event['turnId'] as number, {
+          id: event['turnId'] as number, kind: 'prompt', trigger: event['trigger'] as 'normal',
+          step: 0, bypassMaxSteps: false, promptOnly: false, pending: [], announced: true,
+          startBlocked, gatePassed: !startBlocked, promptIds, headPromptId: promptIds[0],
+        });
+      } else if (event['type'] === 'message.appended' && event['source'] === 'normal') {
+        const turn = turns.get(event['turnId'] as number);
+        const message = event['message'] as NonNullable<AgentLoopEvent['turn']>['message'];
+        if (turn !== undefined && message !== undefined) {
+          turns.set(turn.id, { ...turn, message, origin: message.attributes?.origin, headPromptId: message.attributes?.promptId ?? turn.headPromptId });
+        }
+      }
+      const turn = typeof event['turnId'] === 'number' ? turns.get(event['turnId']) : undefined;
       sub.bus.emit({
         type: 'agent.loop.event',
         agentId: 'agent-1',
         time,
         event,
+        ...(turn === undefined ? {} : { turn }),
       });
     };
     try {

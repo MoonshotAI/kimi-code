@@ -14,7 +14,6 @@ import {
   IAgentLifecycleService,
   IAgentLoopService, ISessionRequestAttributionService,
   IAgentPermissionModeService,
-  IAgentPromptService,
   IAgentPlanService,
   IAgentProfileService,
   IAgentScopeContext,
@@ -191,7 +190,6 @@ function makeFakeHarness(toolUpdates = false) {
     ],
     [IAgentPermissionModeService, { mode: 'auto', setMode: vi.fn() }],
     [ISessionRequestAttributionService, { turnSummary: vi.fn(() => undefined) }],
-    [IAgentPromptService, { turnView: vi.fn(() => undefined) }],
     [
       IAgentPlanService,
       {

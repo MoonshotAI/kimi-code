@@ -2,7 +2,6 @@ import {
   AgentLoopEvent,
   IAgentLifecycleService,
   IAgentLoopService,
-  IAgentPromptService,
   IEventBus,
   interactions,
   PromptAborted,
@@ -15,7 +14,7 @@ import {
   type LoopSnapshot,
   type PromptState,
 } from '@moonshot-ai/agent-core-v2';
-import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import type { LoopEmitted, LoopTurn } from '@moonshot-ai/core/loop/index';
 
 import type { PendingInteraction } from '../../protocol/interaction';
 import { MAIN_AGENT_ID } from '../../transport/mainAgent';
@@ -35,8 +34,7 @@ export function watchSessionStopPoint(
   let disposed = false;
   const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
   const loop = main?.accessor.get(IAgentLoopService);
-  const prompts = main?.accessor.get(IAgentPromptService);
-  const work = new MainAgentWork(loop, prompts);
+  const work = new MainAgentWork(loop);
   const reached = (pending: readonly PendingInteraction[] = listPendingInteractions(sessionId)): boolean =>
     pending.length > 0
     || (work.idle() && promptIntake.inFlight(sessionId, MAIN_AGENT_ID).length === 0);
@@ -78,7 +76,7 @@ export function watchSessionStopPoint(
         check();
       }),
       bus.subscribe(AgentLoopEvent, (envelope) => {
-        work.project(envelope.event);
+        work.project(envelope.event, envelope.turn);
         check();
       }),
     );
@@ -97,10 +95,7 @@ export function watchSessionStopPoint(
 }
 
 class MainAgentWork {
-  constructor(
-    private readonly loop: IAgentLoopService | undefined,
-    private readonly prompts: IAgentPromptService | undefined,
-  ) {}
+  constructor(private readonly loop: IAgentLoopService | undefined) {}
 
   private readonly received = new Set<string>();
   private readonly turnPromptIds = new Map<number, Set<string>>();
@@ -113,7 +108,7 @@ class MainAgentWork {
     this.turnActive = snapshot.state === 'running';
     this.activeTurnId = snapshot.activeTurnId;
     if (snapshot.activeTurnId !== undefined) {
-      for (const promptId of this.prompts?.turnView(snapshot.activeTurnId)?.promptIds ?? []) {
+      for (const promptId of this.loop?.loop.state.turn?.promptIds ?? []) {
         this.attach(snapshot.activeTurnId, promptId);
       }
     }
@@ -154,7 +149,7 @@ class MainAgentWork {
     for (const promptId of promptIds) this.attach(this.activeTurnId, promptId);
   }
 
-  project(event: LoopEmitted): void {
+  project(event: LoopEmitted, turn?: LoopTurn): void {
     if (event.type === 'turn.started' || event.type === 'turn.resumed') {
       this.turnActive = true;
       this.activeTurnId = event.turnId;
@@ -166,7 +161,7 @@ class MainAgentWork {
       return;
     }
     if (event.type === 'turn.ended') {
-      const view = this.prompts?.turnView(event.turnId);
+      const view = turn?.id === event.turnId ? turn : undefined;
       if (!(view?.startBlocked === true && view.trigger === 'notify')) {
         for (const promptId of view?.promptIds ?? []) this.received.delete(promptId);
       }
