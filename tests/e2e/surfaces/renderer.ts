@@ -4701,7 +4701,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       }
     }
     await this.press('addProvider()', `the ${JSON.stringify(SAVE_PROVIDER)} button`, form.getByRole('button', { name: SAVE_PROVIDER, exact: true }));
-    const refusal = form.getByRole('status');
+    const refusal = form.getByRole('alert');
     const outcome = await this.wait(`the provider list to show ${JSON.stringify(provider.name)} or the form to refuse it`, async () => {
       if ((await row.count()) > 0) return 'listed';
       return (await refusal.first().isVisible()) ? 'refused' : undefined;

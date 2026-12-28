@@ -209,6 +209,7 @@ function onSelect(): void {
   line-height: 18px;
   color: var(--color-text-muted);
   white-space: nowrap;
+  pointer-events: none;
 }
 .manage-row__actions {
   display: flex;
@@ -222,13 +223,11 @@ function onSelect(): void {
   top: 50%;
   transform: translateY(-50%);
   opacity: 0;
-  pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 .manage-row:hover .manage-row__trail.has-size .manage-row__actions,
 .manage-row:focus-within .manage-row__trail.has-size .manage-row__actions {
   opacity: 1;
-  pointer-events: auto;
 }
 .manage-row:hover .manage-row__trail.has-size .manage-row__size,
 .manage-row:focus-within .manage-row__trail.has-size .manage-row__size {

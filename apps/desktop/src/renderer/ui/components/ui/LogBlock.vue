@@ -75,7 +75,7 @@ onUnmounted(clearCopiedTimer);
     >
       <Icon :name="copied ? 'check' : 'copy'" size="md" />
     </IconButton>
-    <span v-if="copyable" class="ui-log-block__status" role="status">{{ copied ? copiedText : '' }}</span>
+    <span v-if="copyable" class="ui-log-block__status" aria-live="polite">{{ copied ? copiedText : '' }}</span>
   </div>
 </template>
 

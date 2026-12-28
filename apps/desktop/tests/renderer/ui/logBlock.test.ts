@@ -55,7 +55,7 @@ describe('LogBlock', () => {
     const block = host.querySelector<HTMLElement>('.ui-log-block')!;
     expect(block.classList.contains('ui-log-block--copyable')).toBe(false);
     expect(copyButton(host)).toBeNull();
-    expect(block.querySelector('[role="status"]')).toBeNull();
+    expect(block.querySelector('.ui-log-block__status')).toBeNull();
   });
 
   it('copies text, announces the copied state, emits copy, and resets after 1200ms by default', async () => {
@@ -64,7 +64,7 @@ describe('LogBlock', () => {
     const onCopy = vi.fn();
     const { host } = render(LogBlock, { text: 'raw output', onCopy });
     const block = host.querySelector<HTMLElement>('.ui-log-block')!;
-    const status = block.querySelector<HTMLElement>('[role="status"]')!;
+    const status = block.querySelector<HTMLElement>('.ui-log-block__status')!;
 
     expect(status.textContent).toBe('');
     copyButton(host)!.click();
@@ -105,7 +105,7 @@ describe('LogBlock', () => {
     copyButton(host)!.click();
     await settle();
     expect(copyButton(host)?.getAttribute('aria-label')).toBe('Error details copied');
-    expect(block.querySelector('[role="status"]')?.textContent).toBe('Error details copied');
+    expect(block.querySelector('.ui-log-block__status')?.textContent).toBe('Error details copied');
 
     vi.advanceTimersByTime(400);
     await nextTick();
@@ -127,7 +127,7 @@ describe('LogBlock', () => {
     expect(onCopy).not.toHaveBeenCalled();
     expect(block.classList.contains('is-copied')).toBe(false);
     expect(iconName(host)).toBe('copy');
-    expect(block.querySelector('[role="status"]')?.textContent).toBe('');
+    expect(block.querySelector('.ui-log-block__status')?.textContent).toBe('');
   });
 
   it('clears the copied state when text changes', async () => {
