@@ -37,6 +37,7 @@ import {
   effortLabel,
   effortsOf,
   modelDisplayName,
+  lessModelsLabel,
   moreModelsLabel,
   providerDisplayName,
   segmentsFor,
@@ -116,10 +117,12 @@ type ProviderTab =
 
 type ListEntry =
   | { readonly kind: 'model'; readonly item: ModelItem }
-  | { readonly kind: 'more'; readonly count: number };
+  | { readonly kind: 'more'; readonly count: number }
+  | { readonly kind: 'less' };
 
 function entryKey(entry: ListEntry): string {
-  return entry.kind === 'model' ? entry.item.alias : '__more_models__';
+  if (entry.kind === 'model') return entry.item.alias;
+  return entry.kind === 'more' ? '__more_models__' : '__less_models__';
 }
 
 type ButtonLook = 'idle' | 'hovered' | 'pressed';
@@ -663,7 +666,7 @@ class ModelListView extends ScrollView {
   private paintRowNode(node: ModelRowNode): void {
     const isSelected = node.index === this.selectedIndex;
     const isHovered = node.index === this.hoveredIndex;
-    const isMore = node.entry.kind === 'more';
+    const isControl = node.entry.kind !== 'model';
     const isCurrent = node.entry.kind === 'model' && node.entry.item.alias === this.currentAlias;
     const rowBg = isSelected ? SELECT_ROW_BG : isHovered ? HOVER_ROW_BG : undefined;
 
@@ -671,15 +674,18 @@ class ModelListView extends ScrollView {
     node.markerSpan.style.color = themeColor('primary');
     node.markerSpan.style.bold = isSelected;
 
-    node.nameSpan.textContent = isMore
-      ? moreModelsLabel(node.entry.count)
-      : node.entry.item.name;
-    node.nameSpan.style.color = isMore && !isSelected
+    node.nameSpan.textContent =
+      node.entry.kind === 'model'
+        ? node.entry.item.name
+        : node.entry.kind === 'more'
+          ? moreModelsLabel(node.entry.count)
+          : lessModelsLabel();
+    node.nameSpan.style.color = isControl && !isSelected
       ? TEXT_MUTED_UI
       : themeColor(isSelected ? 'textStrong' : 'text');
     node.nameSpan.style.bold = isSelected;
 
-    const currentLabel = !isMore && isCurrent ? t(CURRENT_LABEL) : '';
+    const currentLabel = !isControl && isCurrent ? t(CURRENT_LABEL) : '';
     node.currentBlock.textContent = currentLabel;
     const minNameColumns = isCurrent ? MIN_CURRENT_NAME_COLUMNS : MIN_NAME_COLUMNS;
     node.leftBlock.style.minWidth =
@@ -688,7 +694,7 @@ class ModelListView extends ScrollView {
     node.nameBlock.style.backgroundColor = rowBg;
     node.currentBlock.style.backgroundColor = rowBg;
 
-    if (!isMore && this.showProvider) {
+    if (!isControl && this.showProvider) {
       node.metaText.hidden = false;
       node.metaText.textContent = `  ${node.entry.item.providerLabel}`;
       node.metaText.style.color = isSelected ? TEXT_SECONDARY : TEXT_MUTED_UI;
@@ -1472,6 +1478,7 @@ export class ModelPickerDialog {
     const entries: ListEntry[] = visible.map((item) => ({ kind: 'model', item }));
     if (this.foldExpanded) {
       entries.push(...folded.map((item) => ({ kind: 'model' as const, item })));
+      if (folded.length > 0) entries.push({ kind: 'less' });
     } else if (folded.length > 0) {
       entries.push({ kind: 'more', count: folded.length });
     }
@@ -1487,6 +1494,18 @@ export class ModelPickerDialog {
     const targetIndex = choices.findIndex(
       (entry) => entry.kind === 'model' && entry.item.model.fold === true,
     );
+    if (targetIndex >= 0 && choices[targetIndex] !== undefined) {
+      this.selectedIndex = targetIndex;
+      this.selectedAlias = entryKey(choices[targetIndex]!);
+    }
+    this.syncUI({ revealRow: true });
+  }
+
+  private collapseFolded(): void {
+    if (!this.foldExpanded) return;
+    this.foldExpanded = false;
+    const choices = this.filteredChoices();
+    const targetIndex = choices.length - 1;
     if (targetIndex >= 0 && choices[targetIndex] !== undefined) {
       this.selectedIndex = targetIndex;
       this.selectedAlias = entryKey(choices[targetIndex]!);
@@ -1605,8 +1624,11 @@ export class ModelPickerDialog {
     const choices = this.filteredChoices();
     const selected = choices[this.selectedIndex];
     if (selected === undefined) return;
-    if (selected.kind === 'more') {
-      if (!sessionOnly) this.expandFolded();
+    if (selected.kind === 'more' || selected.kind === 'less') {
+      if (!sessionOnly) {
+        if (selected.kind === 'more') this.expandFolded();
+        else this.collapseFolded();
+      }
       return;
     }
     const activeEffort = this.effectiveEffort(selected.item);
@@ -1654,7 +1676,7 @@ export class ModelPickerDialog {
     const selectedModelItem = selectedEntry?.kind === 'model' ? selectedEntry.item : undefined;
     const workbenchItem =
       selectedModelItem ??
-      (selectedEntry?.kind === 'more'
+      (selectedEntry !== undefined && selectedEntry.kind !== 'model'
         ? (this.allItems.find((item) => item.alias === this.opts.currentValue) ?? this.allItems[0])
         : undefined);
     const workbenchEffort = workbenchItem !== undefined ? this.effectiveEffort(workbenchItem) : 'off';

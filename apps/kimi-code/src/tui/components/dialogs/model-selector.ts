@@ -56,6 +56,10 @@ export function moreModelsLabel(count: number): string {
   return t({ en: `More models (${String(count)})`, zh: `更多模型（${String(count)}）` });
 }
 
+export function lessModelsLabel(): string {
+  return t({ en: 'Less models', zh: '收起更多模型' });
+}
+
 export type ProviderNames = Readonly<Record<string, { readonly displayName?: string }>>;
 
 export function providerDisplayName(provider: string, providers?: ProviderNames): string {
@@ -153,7 +157,8 @@ function commitEffort(choice: ModelChoice, draft: ThinkingEffort): ThinkingEffor
 
 type SelectorItem =
   | { readonly kind: 'model'; readonly choice: ModelChoice }
-  | { readonly kind: 'more'; readonly count: number };
+  | { readonly kind: 'more'; readonly count: number }
+  | { readonly kind: 'less' };
 
 export class ModelSelectorComponent extends DockSection implements Focusable {
   focused = false;
@@ -181,8 +186,13 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
     this.foldExpanded = this.foldedChoices.some((choice) => choice.alias === selectedValue);
     const initialItems = this.buildItems(false);
     this.minBodyRows =
-      opts.minBodyRows ??
-      (opts.layout !== undefined ? Math.min(opts.layout.maxBodyRows, initialItems.length) : 0);
+      this.foldedChoices.length > 0
+        ? Math.min(
+            opts.layout !== undefined ? opts.layout.maxBodyRows : (opts.pageSize ?? 8),
+            Math.max(opts.minBodyRows ?? 0, this.allChoices.length + 1),
+          )
+        : opts.minBodyRows ??
+          (opts.layout !== undefined ? Math.min(opts.layout.maxBodyRows, initialItems.length) : 0);
     const selectedIdx = initialItems.findIndex(
       (item) => item.kind === 'model' && item.choice.alias === selectedValue,
     );
@@ -205,8 +215,8 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       ? [...this.visibleChoices, ...this.foldedChoices]
       : this.visibleChoices;
     const items: SelectorItem[] = models.map((choice) => ({ kind: 'model', choice }));
-    if (!this.foldExpanded && this.foldedChoices.length > 0) {
-      items.push({ kind: 'more', count: this.foldedChoices.length });
+    if (this.foldedChoices.length > 0) {
+      items.push(this.foldExpanded ? { kind: 'less' } : { kind: 'more', count: this.foldedChoices.length });
     }
     return items;
   }
@@ -218,6 +228,13 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
   private expandFolded(): void {
     if (this.foldExpanded || this.foldedChoices.length === 0) return;
     this.foldExpanded = true;
+    this.syncItems();
+    this.list.moveTo(this.visibleChoices.length);
+  }
+
+  private collapseFolded(): void {
+    if (!this.foldExpanded) return;
+    this.foldExpanded = false;
     this.syncItems();
     this.list.moveTo(this.visibleChoices.length);
   }
@@ -295,8 +312,9 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
 
     if (matchesKey(data, Key.enter)) {
       const selected = this.list.selected();
-      if (selected?.kind === 'more') {
-        this.expandFolded();
+      if (selected?.kind === 'more' || selected?.kind === 'less') {
+        if (selected.kind === 'more') this.expandFolded();
+        else this.collapseFolded();
         const idx = this.selectedRowIndex();
         this.ensureBodyVisible(idx, idx + 1);
         return;
@@ -345,8 +363,9 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       shownAt,
       regions: this.choiceRegions,
       activate: (item, clickEvent) => {
-        if (item.kind === 'more') {
-          this.expandFolded();
+        if (item.kind === 'more' || item.kind === 'less') {
+          if (item.kind === 'more') this.expandFolded();
+          else this.collapseFolded();
           return;
         }
         this.commitChoice(item.choice, clickEvent.alt);
@@ -445,7 +464,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       const emptyLines = [
         currentTheme.fg('textMuted', t({ en: '   No matches', zh: '   没有匹配项' })),
       ];
-      if (unpaged) {
+      if (unpaged || this.foldedChoices.length > 0) {
         while (emptyLines.length < this.minBodyRows) emptyLines.push('');
       }
       return finishDialogLines(emptyLines, width, this.focused);
@@ -470,8 +489,8 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       const row = lines.length;
       const isSelected = i === view.selectedIndex;
       const pointer = isSelected ? SELECT_POINTER : ' ';
-      if (item.kind === 'more') {
-        const label = moreModelsLabel(item.count);
+      if (item.kind === 'more' || item.kind === 'less') {
+        const label = item.kind === 'more' ? moreModelsLabel(item.count) : lessModelsLabel();
         const line =
           currentTheme.fg(isSelected ? 'primary' : 'textDim', `  ${pointer} `) +
           (isSelected
@@ -498,7 +517,7 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
       regions.push({ start: row, end: lines.length, index: i });
     }
     this.choiceRegions = regions;
-    if (unpaged) {
+    if (unpaged || this.foldedChoices.length > 0) {
       while (lines.length < this.minBodyRows) lines.push('');
     }
     return finishDialogLines(lines, width, this.focused);

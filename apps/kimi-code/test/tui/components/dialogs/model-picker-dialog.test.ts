@@ -1376,9 +1376,13 @@ describe('ModelPickerDialog folded models', () => {
     expect(expanded.some((r) => r.includes('K3 Legacy') && r.includes('▪'))).toBe(true);
 
     vt.sendInput(DOWN);
-    await settle(vt, (s) => s.some((r) => r.includes('▪ K3 Flash')));
+    const onLessRow = await settle(vt, (s) => s.some((r) => r.includes('▪ Less models')));
+    expect(onLessRow.some((r) => r.includes('Thinking'))).toBe(true);
 
-    vt.sendInput(`${ESC}[A`);
+    vt.sendInput('\r');
+    await settle(vt, (s) => s.some((r) => r.includes('▪ More models (1)')));
+
+    vt.sendInput('\r');
     await settle(vt, (s) => s.some((r) => r.includes('▪ K3 Legacy')));
 
     vt.sendInput('\r');
