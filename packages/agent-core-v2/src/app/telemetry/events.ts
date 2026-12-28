@@ -356,6 +356,25 @@ export interface PredictionGeneratedEvent {
   request_id?: string;
 }
 
+export type CompactionPrecomputeDiscardReason =
+  | 'context_clear'
+  | 'context_undo'
+  | 'context_spliced'
+  | 'history_replaced'
+  | 'manual_instruction'
+  | 'tail_too_long'
+  | 'model_switched'
+  | 'flag_disabled'
+  | 'disposed'
+  | 'failed';
+
+export interface CompactionPrecomputeDiscardedEvent {
+  reason: CompactionPrecomputeDiscardReason;
+  status: 'pending' | 'ready';
+  duration_ms: number;
+  tokens_before: number;
+}
+
 export interface CompactionFinishedEvent {
   turn_id?: number;
   source: 'manual' | 'auto';
@@ -373,6 +392,9 @@ export interface CompactionFinishedEvent {
   input_cache_read?: number;
   input_cache_creation?: number;
   request_id?: string;
+  precomputed?: boolean;
+  precompute_wait_ms?: number;
+  live_suffix_tokens?: number;
 }
 
 export interface CompactionFailedEvent {
@@ -1432,6 +1454,22 @@ export const telemetryEventDefinitions = {
       input_cache_creation: 'Cache-creation input tokens',
       request_id:
         'Trace id of the final compaction request round; absent for non-Kimi protocols',
+      precomputed:
+        'Whether the handoff summary was precomputed in the background before compaction applied',
+      precompute_wait_ms:
+        'Foreground wait time in milliseconds when joining an in-flight background precompute, or 0 when already ready',
+      live_suffix_tokens:
+        'Estimated tokens in post-snapshot live suffix messages retained after a precomputed summary',
+    },
+  }),
+  compaction_precompute_discarded: defineAgentTelemetryEvent<CompactionPrecomputeDiscardedEvent>({
+    owner: 'kimi-code',
+    comment: 'A background precomputed compaction summary is discarded before applying.',
+    properties: {
+      reason: 'Bounded discard cause',
+      status: 'Whether the background precompute was still pending or already ready when discarded',
+      duration_ms: 'Elapsed wall-clock time since precompute started in milliseconds',
+      tokens_before: 'Token count at the precompute snapshot boundary',
     },
   }),
   compaction_failed: defineAgentTelemetryEvent<CompactionFailedEvent>({

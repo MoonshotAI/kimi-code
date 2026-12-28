@@ -172,7 +172,13 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       runtime: { historyRevision: () => this.loopContext().historyRevision },
     };
     this.noteModel(context);
-    return new AgentRequestObservation(this, source, context, infiniteRetry);
+    return new AgentRequestObservation(
+      this,
+      source,
+      context,
+      infiniteRetry,
+      this.states.get(llmRequesterLastMeasuredRequestKey),
+    );
   }
 
   setRequestId(source: AgentLLMRequestSource, requestId: string | undefined, active = true): void {
@@ -356,8 +362,20 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
         traceId: outcome.requestId,
         usage,
       };
-      this.trackCacheBreak(measured, recorded.messages);
-      this.states.set(llmRequesterLastMeasuredRequestKey, measured);
+      const isCompactionProbe = request.promptCacheProbe === 'compaction';
+      this.trackCacheBreak(
+        measured,
+        recorded.messages,
+        isCompactionProbe ? observation.baselineMeasured : undefined,
+      );
+      const latestMeasured = this.states.get(llmRequesterLastMeasuredRequestKey);
+      const keepTurnBaseline =
+        isCompactionProbe &&
+        latestMeasured !== undefined &&
+        latestMeasured.contextRevision === request.contextRevision;
+      if (!keepTurnBaseline) {
+        this.states.set(llmRequesterLastMeasuredRequestKey, measured);
+      }
     }
     void this.usage.record(
       this.scopeContext.agentContext,
@@ -532,8 +550,15 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     this.telemetry.track2('api_error', properties);
   }
 
-  private trackCacheBreak(curr: MeasuredRequest, messages: readonly Message[]): void {
-    const prev = this.states.get(llmRequesterLastMeasuredRequestKey);
+  private trackCacheBreak(
+    curr: MeasuredRequest,
+    messages: readonly Message[],
+    explicitPrev?: MeasuredRequest,
+  ): void {
+    const prev =
+      explicitPrev !== undefined
+        ? explicitPrev
+        : this.states.get(llmRequesterLastMeasuredRequestKey);
     if (prev === undefined || prev.contextRevision !== curr.contextRevision) return;
     if (!isCacheReported(prev.usage) || !isCacheReported(curr.usage)) return;
     const prevRead = prev.usage.inputCacheRead;
@@ -620,6 +645,7 @@ export class AgentRequestObservation implements LoopLlmRunObservation {
     readonly source: AgentLLMRequestSource,
     readonly context: ResolvedRequestContext,
     private readonly infiniteRetry: boolean,
+    readonly baselineMeasured?: MeasuredRequest,
   ) {
     this.setRequestId(undefined);
   }

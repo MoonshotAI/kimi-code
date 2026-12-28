@@ -247,6 +247,12 @@ export function buildCompactionContinuationText(): string {
   );
 }
 
+export function buildCompactionLiveSuffixNoteText(): string {
+  return wrapSystemReminder(
+    'The messages immediately following this summary executed while the summary was being prepared in the background and are not reflected above. Treat them as already completed steps that happened after the summary cutoff — do not repeat actions they already performed.',
+  );
+}
+
 function usesLegacyTailShape(input: ContextCompactionShapeInput): boolean {
   return input.legacyTail === true;
 }

@@ -5,14 +5,21 @@ import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { Emitter, type Event } from '#/_base/event';
 import { isAbortError } from '#/_base/utils/abort';
 import {
+  buildCompactionLiveSuffixNoteText,
   buildCompactionSummaryText,
   buildContextCompactionShape,
   compactionProtectedTailStart,
   isRealUserInput,
 } from '#/agent/contextMemory/compactionHandoff';
-import { ContextApplyCompaction } from '#/agent/contextMemory/contextEvents';
+import {
+  ContextApplyCompaction,
+  ContextClear,
+  ContextSpliced,
+  ContextUndo,
+} from '#/agent/contextMemory/contextEvents';
 import { newMessageId } from '#/agent/contextMemory/messageId';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
+import { ContextUndone } from '#/agent/undo/undoService';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type LoopSuspensionBarrier } from '#/agent/loop/loop';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
@@ -20,7 +27,12 @@ import type { ProfileModelContext } from '#/agent/profile/profile';
 import { agentContextOfScope, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventBus } from '#/app/event/eventBus';
-import type { CompactionFailedEvent, CompactionFinishedEvent } from '#/app/telemetry/events';
+import { IFlagService } from '#/app/flag/flag';
+import type {
+  CompactionFailedEvent,
+  CompactionFinishedEvent,
+  CompactionPrecomputeDiscardReason,
+} from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import {
   Error2,
@@ -74,8 +86,10 @@ import {
   shrinkCompactionHistoryAfterOverflow,
   type CompactionCut,
   type CompactionSummaryProgress,
+  type CompactionSummaryResult,
 } from './compactionSummary';
 import { renderContextRecoveryPointer } from './contextRecovery';
+import { ASYNC_COMPACTION_FLAG_ID } from './flag';
 import {
   IAgentFullCompactionService,
   type FullCompactionInput,
@@ -97,16 +111,40 @@ export {
 
 const OVERFLOW_CONTEXT_SAFETY_RATIO = 0.85;
 const OVERFLOW_STATUS_RECOVERY_RATIO = 0.5;
+const ASYNC_PRECOMPUTE_LEAD_MAX_TOKENS = 60_000;
+const ASYNC_PRECOMPUTE_LEAD_RATIO = 0.15;
+const ASYNC_MIN_BLOCK_THRESHOLD_TOKENS = 32_000;
+const ASYNC_MAX_LIVE_SUFFIX_TOKENS = 60_000;
+const ASYNC_MAX_LIVE_SUFFIX_BUDGET_RATIO = 0.35;
+const ASYNC_CACHE_WARM_WINDOW_MS = 270_000;
+const ASYNC_MAX_PRECOMPUTE_FAILURES = 2;
 
 type CompactionTelemetryProperties = Pick<
   CompactionFinishedEvent,
   'input_tokens' | 'output_tokens' | 'input_cache_read' | 'input_cache_creation'
 >;
 
+interface PrecomputedCompaction {
+  readonly snapshotPrefix: readonly Message[];
+  readonly compactedCount: number;
+  readonly tokensBefore: number;
+  readonly wireLinesPromise: Promise<WireLineRange | undefined>;
+  readonly modelAlias: string | undefined;
+  readonly originTurnId: number | undefined;
+  readonly abortController: AbortController;
+  readonly startedAt: number;
+  readonly promise: Promise<CompactionSummaryResult>;
+  readonly progress: CompactionSummaryProgress;
+  status: 'pending' | 'ready';
+  joinedByForeground: boolean;
+  result?: CompactionSummaryResult;
+}
+
 interface ActiveCompaction extends FullCompactionTask {
   readonly originTurnId?: number;
   readonly quiescence?: IDisposable;
   readonly promptId?: string;
+  readonly precomputed?: PrecomputedCompaction;
   trace?: LLMRequestTrace;
   blockedByTurn: boolean;
   historyChanged: boolean;
@@ -137,8 +175,13 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   private readonly observedMaxContextTokensByModel = new Map<string, number>();
   private _compacting: ActiveCompaction | null = null;
   private _pendingManual: ScheduledManualCompaction | null = null;
+  private _precomputed: PrecomputedCompaction | null = null;
   private lastCompactedTokenCount: number | null = null;
   private consecutiveOverflowCompactions = 0;
+  private precomputeFailuresInTurn = 0;
+  private lastAnchorMessage: Message | undefined = undefined;
+  private lastAnchorObservedAt = 0;
+  private lastAnchorModelAlias: string | undefined = undefined;
   private activeTurnId: number | undefined = undefined;
   private heldCompactionGates = 0;
   private lastAutoCompactionCompletedAt = 0;
@@ -158,12 +201,52 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     @IAgentStateService private readonly states: IAgentStateService,
     @IWireService private readonly wire: IWireService,
     @ISessionRunGate private readonly runGate: ISessionRunGate,
+    @IFlagService private readonly flags: IFlagService,
   ) {
     super();
     this.states.contributeState(fullCompactionKey);
     this.states.contributeState(fullCompactionWireRangesKey);
     this.strategy = CompactionStrategy.fromModelContext(() =>
       this.resolveModelContextWithEffectiveMax(),
+    );
+    this._register(
+      this.flags.onDidChangeFlags(() => {
+        if (!this.asyncCompactionEnabled()) {
+          this.discardPrecompute('flag_disabled');
+        }
+      }),
+    );
+    this._register(
+      this.eventBus.subscribe(ContextClear, (event) => {
+        if (event.agentId === this.agent.agentId) {
+          this.discardPrecompute('context_clear');
+        }
+      }),
+    );
+    this._register(
+      this.eventBus.subscribe(ContextUndo, (event) => {
+        if (event.agentId === this.agent.agentId) {
+          this.discardPrecompute('context_undo');
+        }
+      }),
+    );
+    this._register(
+      this.eventBus.subscribe(ContextUndone, (event) => {
+        if (event.agentId === this.agent.agentId) {
+          this.discardPrecompute('context_undo');
+        }
+      }),
+    );
+    this._register(
+      this.eventBus.subscribe(ContextSpliced, (event) => {
+        if (
+          event.agentId === this.agent.agentId &&
+          this._precomputed !== null &&
+          event.start < this._precomputed.compactedCount
+        ) {
+          this.discardPrecompute('context_spliced');
+        }
+      }),
     );
     this._register(
       this.dispatcher.afterRestore('full-compaction', () => {
@@ -284,6 +367,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         ErrorCodes.COMPACTION_UNABLE,
         'A compaction is already running. Wait for it to finish, then retry.',
       );
+    }
+    if (input.instruction !== undefined && input.instruction.trim().length > 0) {
+      this.discardPrecompute('manual_instruction');
     }
     const pending = this._pendingManual;
     if (pending !== null) {
@@ -568,18 +654,25 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         new FullCompactionBegin({ ...data, agentId: this.agent.agentId }),
       );
 
+      const precomputed = this.takeReusablePrecompute(data.instruction);
       const active = this.createActiveCompaction(
         data.source,
         tokenCount,
         data.source === 'auto' ? this.activeTurnId : undefined,
         quiescence,
         promptId,
+        precomputed,
       );
       if (quiescence !== undefined) this.heldCompactionGates += 1;
       this._compacting = active.task;
       active.task.abortController.signal.addEventListener(
         'abort',
-        () => this.cancelActive(active.task),
+        () => {
+          if (precomputed !== undefined && !precomputed.abortController.signal.aborted) {
+            precomputed.abortController.abort(active.task.abortController.signal.reason);
+          }
+          this.cancelActive(active.task);
+        },
         { once: true },
       );
       void this.compactionWorker(active.task, data).then(active.resolve, active.reject);
@@ -614,6 +707,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     originTurnId: number | undefined,
     quiescence: IDisposable | undefined,
     promptId?: string,
+    precomputed?: PrecomputedCompaction,
   ): {
     readonly task: ActiveCompaction;
     readonly resolve: (result: CompactionResult) => void;
@@ -636,6 +730,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         originTurnId,
         quiescence,
         promptId,
+        precomputed,
         get requestId() {
           return this.trace?.requestId;
         },
@@ -648,6 +743,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   override dispose(): void {
+    this.discardPrecompute('disposed');
     if (this._pendingManual !== null) this.clearScheduled(this._pendingManual);
     if (this._compacting !== null && !this._compacting.abortController.signal.aborted) {
       this._compacting.abortController.abort();
@@ -681,6 +777,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     if (this._compacting !== active) return false;
     void this.dispatcher.dispatch(new FullCompactionComplete({ agentId: this.agent.agentId }));
     if (active.trigger === 'auto') this.lastAutoCompactionCompletedAt = Date.now();
+    this.precomputeFailuresInTurn = 0;
     this._compacting = null;
     this.notifySettled();
     return true;
@@ -694,6 +791,228 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   private resetForTurn(): void {
     this.lastCompactedTokenCount = null;
     this.consecutiveOverflowCompactions = 0;
+    this.precomputeFailuresInTurn = 0;
+  }
+
+  private asyncCompactionEnabled(): boolean {
+    return this.flags.enabled(ASYNC_COMPACTION_FLAG_ID);
+  }
+
+  private precomputeThresholdTokens(): number {
+    const dueThreshold = this.strategy.thresholdTokens();
+    if (!Number.isFinite(dueThreshold)) return Number.POSITIVE_INFINITY;
+    if (dueThreshold < ASYNC_MIN_BLOCK_THRESHOLD_TOKENS) return Number.POSITIVE_INFINITY;
+    const lead = Math.min(
+      ASYNC_PRECOMPUTE_LEAD_MAX_TOKENS,
+      Math.floor(dueThreshold * ASYNC_PRECOMPUTE_LEAD_RATIO),
+    );
+    return Math.max(1, dueThreshold - lead);
+  }
+
+  private maxLiveSuffixTokens(): number {
+    const budget = this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens());
+    if (!Number.isFinite(budget) || budget <= 0) return ASYNC_MAX_LIVE_SUFFIX_TOKENS;
+    return Math.max(
+      1,
+      Math.min(
+        ASYNC_MAX_LIVE_SUFFIX_TOKENS,
+        Math.floor(budget * ASYNC_MAX_LIVE_SUFFIX_BUDGET_RATIO),
+      ),
+    );
+  }
+
+  private observeLatestAnchor(): void {
+    const rawHistory = this.loopService.rawHistory();
+    const anchor = latestMeasuredAssistantMessage(rawHistory);
+    if (anchor === undefined || anchor === this.lastAnchorMessage) return;
+    this.lastAnchorMessage = anchor;
+    this.lastAnchorObservedAt = Date.now();
+    this.lastAnchorModelAlias = this.loopService.data().modelAlias;
+  }
+
+  private isCacheWarmForPrecompute(): boolean {
+    if (this.lastAnchorObservedAt <= 0) return false;
+    if (Date.now() - this.lastAnchorObservedAt > ASYNC_CACHE_WARM_WINDOW_MS) return false;
+    return this.loopService.data().modelAlias === this.lastAnchorModelAlias;
+  }
+
+  private isPrecomputePrefixValid(
+    precomputed: PrecomputedCompaction,
+    history: readonly Message[],
+  ): boolean {
+    if (history.length < precomputed.snapshotPrefix.length) return false;
+    return precomputed.snapshotPrefix.every((message, index) => message === history[index]);
+  }
+
+  private precomputeModelMismatch(precomputed: PrecomputedCompaction): boolean {
+    return this.loopService.data().modelAlias !== precomputed.modelAlias;
+  }
+
+  private liveSuffixTokensOf(
+    precomputed: PrecomputedCompaction,
+    history: readonly Message[],
+  ): number {
+    const suffix = history.slice(precomputed.compactedCount);
+    if (suffix.length === 0) return 0;
+    const estimated = this.tokenCounting.estimateMessages(suffix);
+    for (let i = suffix.length - 1; i >= 0; i--) {
+      const usageTokens = assistantUsageTotal(suffix[i]!);
+      if (usageTokens !== undefined) {
+        const usageDelta =
+          Math.max(0, usageTokens - precomputed.tokensBefore) +
+          this.tokenCounting.estimateMessages(suffix.slice(i + 1));
+        return Math.max(estimated, usageDelta);
+      }
+    }
+    return estimated;
+  }
+
+  private precomputeInvalidReason(
+    precomputed: PrecomputedCompaction,
+    history: readonly Message[],
+  ): CompactionPrecomputeDiscardReason | undefined {
+    if (!this.isPrecomputePrefixValid(precomputed, history)) return 'history_replaced';
+    if (this.precomputeModelMismatch(precomputed)) return 'model_switched';
+    const suffix = history.slice(precomputed.compactedCount);
+    if (!isLiveSuffixClosed(suffix)) return 'history_replaced';
+    if (this.liveSuffixTokensOf(precomputed, history) > this.maxLiveSuffixTokens()) {
+      return 'tail_too_long';
+    }
+    return undefined;
+  }
+
+  private discardPrecompute(reason: CompactionPrecomputeDiscardReason): void {
+    const precomputed = this._precomputed;
+    if (precomputed === null) return;
+    this._precomputed = null;
+    const status = precomputed.status;
+    if (!precomputed.abortController.signal.aborted) {
+      precomputed.abortController.abort();
+    }
+    this.telemetry.track2('compaction_precompute_discarded', {
+      reason,
+      status,
+      duration_ms: Math.max(0, Date.now() - precomputed.startedAt),
+      tokens_before: precomputed.tokensBefore,
+    });
+  }
+
+  private takeReusablePrecompute(
+    instruction: string | undefined,
+  ): PrecomputedCompaction | undefined {
+    const precomputed = this._precomputed;
+    if (precomputed === null) return undefined;
+    if (instruction !== undefined && instruction.trim().length > 0) {
+      this.discardPrecompute('manual_instruction');
+      return undefined;
+    }
+    const invalidReason = this.precomputeInvalidReason(precomputed, this.loopService.rawHistory());
+    if (invalidReason !== undefined) {
+      this.discardPrecompute(invalidReason);
+      return undefined;
+    }
+    this._precomputed = null;
+    precomputed.joinedByForeground = true;
+    return precomputed;
+  }
+
+  private maybeStartPrecompute(): boolean {
+    if (!this.asyncCompactionEnabled()) return false;
+    if (this._compacting !== null || this._precomputed !== null || this._pendingManual !== null) {
+      return false;
+    }
+    if (this.precomputeFailuresInTurn >= ASYNC_MAX_PRECOMPUTE_FAILURES) return false;
+    const rawHistory = this.loopService.rawHistory();
+    if (rawHistory.length === 0) return false;
+    const usedTokens = latestAssistantUsageTotal(rawHistory);
+    if (usedTokens === undefined || usedTokens <= 0) return false;
+    if (this.lastCompactedTokenCount !== null && usedTokens <= this.lastCompactedTokenCount) {
+      return false;
+    }
+    if (usedTokens < this.precomputeThresholdTokens()) return false;
+    if (!this.isCacheWarmForPrecompute()) return false;
+
+    const preview = this.loopService.previewRequestContent();
+    const cut = planCompactionCut(preview.messages);
+    if (cut.anchorIndex < 0 || cut.compactedCount <= 0 || rawHistory.length < cut.compactedCount) {
+      return false;
+    }
+    const anchorUsageTokens = assistantUsageTotal(preview.messages[cut.anchorIndex]!);
+    if (anchorUsageTokens === undefined) return false;
+
+    const abortController = new AbortController();
+    const startedAt = Date.now();
+    const modelAlias = this.loopService.data().modelAlias;
+    const originTurnId = this.activeTurnId;
+    const snapshotPrefix = rawHistory.slice(0, cut.compactedCount);
+    const wireLinesPromise = this.captureWireLines();
+    const profileOverride = {
+      systemPrompt: preview.systemPrompt,
+      tools: [...preview.tools],
+    };
+    const progress: CompactionSummaryProgress = {
+      retryCount: 0,
+      thinkingEffort: this.loopService.data().thinkingLevel,
+    };
+
+    const promise = runCompactionSummary({
+      requester: this.loopService.requester,
+      tokenCounting: this.tokenCounting,
+      cut,
+      tokensBefore: anchorUsageTokens,
+      baseOverheadTokens: this.requestTokens([]),
+      instruction: renderCompactionInstruction({}),
+      resolveModelContext: () => this.loopService.resolveModelContext(),
+      resolveEffectiveMaxContextTokens: () => this.getEffectiveMaxContextTokens(),
+      resolveMaxOutputTokens: (cap) => this.loopService.resolveMaxOutputTokens(cap),
+      profileOverride,
+      originTurnId,
+      signal: abortController.signal,
+      shouldRecoverFromContextOverflow: (error, estimated) =>
+        this.shouldRecoverFromContextOverflow(error, estimated),
+      onContextOverflow: (estimated) => this.observeContextOverflow(estimated),
+      progress,
+    });
+
+    const entry: PrecomputedCompaction = {
+      snapshotPrefix,
+      compactedCount: cut.compactedCount,
+      tokensBefore: anchorUsageTokens,
+      wireLinesPromise,
+      modelAlias,
+      originTurnId,
+      abortController,
+      startedAt,
+      promise,
+      progress,
+      status: 'pending',
+      joinedByForeground: false,
+    };
+    this._precomputed = entry;
+
+    void promise.then(
+      (result) => {
+        if (this._precomputed === entry && !abortController.signal.aborted) {
+          entry.status = 'ready';
+          entry.result = result;
+        }
+      },
+      (error: unknown) => {
+        if (this._precomputed === entry) {
+          this._precomputed = null;
+          if (!entry.joinedByForeground && !abortController.signal.aborted && !isAbortError(error)) {
+            this.precomputeFailuresInTurn += 1;
+            this.telemetry.track2('compaction_precompute_discarded', {
+              reason: 'failed',
+              status: 'pending',
+              duration_ms: Math.max(0, Date.now() - startedAt),
+              tokens_before: anchorUsageTokens,
+            });
+          }
+        }
+      },
+    );
+    return true;
   }
 
   private async recoverFromContextOverflow(
@@ -727,7 +1046,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   private async beforeStep(signal: AbortSignal, turnId?: number): Promise<void> {
     this.activeTurnId = turnId;
     await this.atApplyBoundary(async () => {
-      this.checkAutoCompaction();
+      if (this.asyncCompactionEnabled()) {
+        this.checkAsyncBlockingCompaction();
+      } else {
+        this.checkAutoCompaction();
+      }
       await this.block(signal, turnId);
     });
   }
@@ -769,10 +1092,44 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   private async afterStep(answered: boolean): Promise<void> {
-    if (answered) this.consecutiveOverflowCompactions = 0;
+    if (answered) {
+      this.consecutiveOverflowCompactions = 0;
+      this.observeLatestAnchor();
+    }
+    if (this.asyncCompactionEnabled()) {
+      if (this._precomputed !== null) {
+        const invalidReason = this.precomputeInvalidReason(
+          this._precomputed,
+          this.loopService.rawHistory(),
+        );
+        if (invalidReason !== undefined) {
+          this.discardPrecompute(invalidReason);
+        }
+      }
+      this.maybeStartPrecompute();
+      return;
+    }
     if (this.strategy.checkAfterStep) {
       this.checkAutoCompaction();
     }
+  }
+
+  private checkAsyncBlockingCompaction(): boolean {
+    if (this._compacting) return true;
+    const rawHistory = this.loopService.rawHistory();
+    if (this._precomputed !== null) {
+      const invalidReason = this.precomputeInvalidReason(this._precomputed, rawHistory);
+      if (invalidReason !== undefined) {
+        this.discardPrecompute(invalidReason);
+      }
+    }
+    const usedTokens = latestAssistantUsageTotal(rawHistory);
+    if (usedTokens === undefined || usedTokens <= 0) return false;
+    if (this.lastCompactedTokenCount !== null && usedTokens <= this.lastCompactedTokenCount) {
+      return false;
+    }
+    if (!this.strategy.shouldCompact(usedTokens)) return false;
+    return this.beginAutoCompaction();
   }
 
   private checkAutoCompaction(): boolean {
@@ -845,7 +1202,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     data: Readonly<CompactionBeginData>,
   ): Promise<CompactionResult> {
     try {
-      const result = await this.compactionRound(active, data);
+      const result =
+        active.precomputed === undefined
+          ? await this.compactionRound(active, data)
+          : await this.applyPrecomputedRound(active, data, active.precomputed);
       if (this._compacting !== active) throw compactionCancelledReason(active);
       this.lastCompactedTokenCount = result.tokensAfter;
       if (!this.markCompleted(active)) {
@@ -882,6 +1242,88 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       } finally {
         this._onDidFinishCompaction.fire(active);
       }
+    }
+  }
+
+  private async applyPrecomputedRound(
+    active: ActiveCompaction,
+    data: Readonly<CompactionBeginData>,
+    precomputed: PrecomputedCompaction,
+  ): Promise<CompactionResult> {
+    const startedAt = Date.now();
+    try {
+      const signal = active.abortController.signal;
+      signal.throwIfAborted();
+
+      await Promise.all([...this.willCompactListeners].map(async (listener) => listener(active)));
+
+      const wasReady = precomputed.status === 'ready' && precomputed.result !== undefined;
+      const waitStartedAt = Date.now();
+      const attempt = precomputed.result ?? (await precomputed.promise);
+      const precomputeWaitMs = wasReady ? 0 : Math.max(0, Date.now() - waitStartedAt);
+      active.trace = { requestId: attempt.requestId ?? precomputed.progress.requestId };
+
+      const applyGate = await this.acquireApplyBoundary(active, data.source, signal);
+      try {
+        const preFlushRaw = this.loopService.rawHistory();
+        if (this.precomputeInvalidReason(precomputed, preFlushRaw) !== undefined) {
+          throw this.discardForChangedHistory(active);
+        }
+        const preFlushLength = preFlushRaw.length;
+        const wireLines = await precomputed.wireLinesPromise;
+        signal.throwIfAborted();
+
+        this.loopService.flushReminders();
+        const currentRaw = this.loopService.rawHistory();
+        const effectivePreFlush = Math.min(preFlushLength, currentRaw.length);
+        if (
+          currentRaw.length < preFlushLength ||
+          this.precomputeInvalidReason(precomputed, currentRaw.slice(0, effectivePreFlush)) !==
+            undefined ||
+          !onlyAllowedLateMessages(currentRaw.slice(effectivePreFlush))
+        ) {
+          throw this.discardForChangedHistory(active);
+        }
+
+        const liveSuffix = currentRaw.slice(precomputed.compactedCount, effectivePreFlush);
+        const hasPostSnapshotSteps = liveSuffix.some(
+          (message) => message.role === 'assistant' || message.role === 'tool',
+        );
+        const liveSuffixTokens = this.liveSuffixTokensOf(
+          precomputed,
+          currentRaw.slice(0, effectivePreFlush),
+        );
+        const protectedTailStart = compactionProtectedTailStart(currentRaw, effectivePreFlush);
+
+        return await this.commitCompactedHistory({
+          active,
+          data,
+          attempt,
+          currentRaw,
+          wireLines,
+          compactedCount: precomputed.compactedCount,
+          tokensBefore: precomputed.tokensBefore,
+          protectedTailStart,
+          startedAt,
+          hasPostSnapshotSteps,
+          precomputeTelemetry: {
+            precomputed: true,
+            precompute_wait_ms: precomputeWaitMs,
+            live_suffix_tokens: liveSuffixTokens,
+          },
+        });
+      } finally {
+        applyGate?.dispose();
+      }
+    } catch (error) {
+      return this.handleCompactionRoundError(
+        error,
+        active,
+        data,
+        precomputed.tokensBefore,
+        startedAt,
+        precomputed.progress,
+      );
     }
   }
 
@@ -935,155 +1377,218 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           throw this.discardForChangedHistory(active);
         }
 
-        const summary = await this.postProcessSummary(attempt.summary);
         const wireLines = await this.captureWireLines();
         signal.throwIfAborted();
-        const recoveryFooter = this.renderRecoveryFooter(wireLines);
-        const summaryText = buildCompactionSummaryText(summary);
-        const contextSummary =
-          recoveryFooter === undefined ? summaryText : `${summaryText}\n\n${recoveryFooter}`;
-        const summaryOutputTokens =
-          attempt.summaryOutputTokens === undefined
-            ? undefined
-            : attempt.summaryOutputTokens +
-              (recoveryFooter === undefined ? 0 : this.tokenCounting.estimateText(recoveryFooter));
-        const dropped = attempt.droppedCount === 0 ? undefined : attempt.droppedCount;
         this.loopService.flushReminders();
         const currentRaw = this.loopService.rawHistory();
         if (!historySafeToCompact(currentRaw, originalRaw)) {
           throw this.discardForChangedHistory(active);
         }
         const protectedTailStart = compactionProtectedTailStart(currentRaw, originalRaw.length);
-        const budget = this.strategy.postCompactionMessageBudget(
-          this.postCompactionOverheadTokens(),
-        );
-        const postCompactionBudget = Number.isFinite(budget) ? budget : undefined;
-        const compacted = buildContextCompactionShape(
-          currentRaw,
-          {
-            summary,
-            contextSummary,
-            compactedCount,
-            tokensBefore,
-            droppedCount: dropped,
-            postCompactionBudget,
-            protectedTailStart,
-            retentionStrategy: this.strategy.retentionStrategy.id,
-          },
-          {
-            text: (text) => this.tokenCounting.estimateText(text),
-            message: (message) => this.tokenCounting.estimateMessage(message),
-            messages: (messages) => this.tokenCounting.estimateMessages(messages),
-          },
-          this.strategy.retentionStrategy,
-        );
-        let tokensAfter = compacted.tokensAfter;
-        if (
-          !this.loopService.replaceHistory(
-            compacted.messages,
-            'compaction',
-            () => {
-              tokensAfter = this.tokenCounting.statusSize(agentContextOfScope(this.agent));
-              void this.dispatcher.dispatch(
-                new ContextApplyCompaction({
-                  agentId: this.agent.agentId,
-                  summary: compacted.summary,
-                  contextSummary: compacted.contextSummary,
-                  compactedCount: compacted.compactedCount,
-                  tokensBefore: compacted.tokensBefore,
-                  tokensAfter,
-                  summaryOutputTokens,
-                  keptUserMessageCount: compacted.keptUserMessageCount,
-                  keptHeadUserMessageCount: compacted.keptHeadUserMessageCount,
-                  appendedInjectionCount: compacted.appendedInjectionCount,
-                  droppedCount: dropped,
-                  postCompactionBudget: compacted.postCompactionBudget,
-                  protectedTailStart: compacted.protectedTailStart,
-                  retentionStrategy: compacted.retentionStrategy,
-                  wireLines,
-                }),
-              );
-              void this.dispatcher.dispatch(
-                new AgentStatusUpdated({
-                  agentId: this.agent.agentId,
-                  contextTokens: tokensAfter,
-                }),
-              );
-            },
-            {
-              keepFrom: compacted.compactedCount,
-              fields: {
-                compaction: {
-                  compactedCount: compacted.compactedCount,
-                  ...(compacted.protectedTailStart === undefined
-                    ? {}
-                    : { protectedTailStart: compacted.protectedTailStart }),
-                  ...(dropped === undefined ? {} : { droppedCount: dropped }),
-                },
-              },
-            },
-          )
-        ) {
-          throw new Error2(ErrorCodes.INTERNAL, 'Loop rejected compacted history');
-        }
-        const { messages: _messages, ...shape } = compacted;
-        const result = { ...shape, tokensAfter };
 
-        const properties: CompactionFinishedEvent = {
-          turn_id: active.originTurnId,
-          source: data.source,
-          tokens_before: result.tokensBefore,
-          tokens_after: result.tokensAfter,
-          summary_chars: attempt.summary.length,
-          duration_ms: Date.now() - startedAt,
-          compacted_count: result.compactedCount,
-          dropped_count: result.droppedCount,
-          retry_count: attempt.retryCount,
-          round: 1,
-          thinking_effort: attempt.thinkingEffort,
-          request_id: attempt.requestId,
-          ...usageTelemetry(attempt.usage),
-        };
-        this.telemetry.track2('compaction_finished', properties);
-        return result;
+        return await this.commitCompactedHistory({
+          active,
+          data,
+          attempt,
+          currentRaw,
+          wireLines,
+          compactedCount,
+          tokensBefore,
+          protectedTailStart,
+          startedAt,
+          hasPostSnapshotSteps: false,
+        });
       } finally {
         applyGate?.dispose();
       }
     } catch (error) {
-      active.trace = { requestId: progress.requestId ?? active.trace?.requestId };
-      if (isAbortError(error)) throw error;
-      const properties: CompactionFailedEvent = {
-        turn_id: active.originTurnId,
-        source: data.source,
-        tokens_before: tokensBefore,
-        duration_ms: Date.now() - startedAt,
-        round: 1,
-        retry_count: progress.retryCount,
-        thinking_effort: progress.thinkingEffort,
-        error_type: isLlmErrorMessage(error)
-          ? llmErrorName(error)
-          : error instanceof Error
-            ? error.name
-            : 'Unknown',
-        request_id: findRequestId(error) ?? active.requestId,
-      };
-      this.telemetry.track2('compaction_failed', properties);
-      if (isLlmErrorMessage(error) && error.kind === 'auth') {
-        throw fromErrorPayload(toKimiErrorPayload(error));
-      }
-      if (
-        isError2(error) &&
-        (error.code === ErrorCodes.AUTH_LOGIN_REQUIRED ||
-          error.code === ErrorCodes.PROVIDER_AUTH_ERROR)
-      ) {
-        throw error;
-      }
-      throw new Error2(
-        ErrorCodes.COMPACTION_FAILED,
-        isLlmErrorMessage(error) ? `${llmErrorName(error)}: ${error.message}` : String(error),
-        { cause: error },
-      );
+      return this.handleCompactionRoundError(error, active, data, tokensBefore, startedAt, progress);
     }
+  }
+
+  private async commitCompactedHistory(input: {
+    readonly active: ActiveCompaction;
+    readonly data: Readonly<CompactionBeginData>;
+    readonly attempt: CompactionSummaryResult;
+    readonly currentRaw: readonly Message[];
+    readonly wireLines: WireLineRange | undefined;
+    readonly compactedCount: number;
+    readonly tokensBefore: number;
+    readonly protectedTailStart: number;
+    readonly startedAt: number;
+    readonly hasPostSnapshotSteps: boolean;
+    readonly precomputeTelemetry?: Pick<
+      CompactionFinishedEvent,
+      'precomputed' | 'precompute_wait_ms' | 'live_suffix_tokens'
+    >;
+  }): Promise<CompactionResult> {
+    const {
+      active,
+      data,
+      attempt,
+      currentRaw,
+      wireLines,
+      compactedCount,
+      tokensBefore,
+      protectedTailStart,
+      startedAt,
+      hasPostSnapshotSteps,
+      precomputeTelemetry,
+    } = input;
+
+    const summary = await this.postProcessSummary(attempt.summary);
+    const recoveryFooter = this.renderRecoveryFooter(wireLines);
+    const liveSuffixNote = hasPostSnapshotSteps ? buildCompactionLiveSuffixNoteText() : undefined;
+    const summaryText = buildCompactionSummaryText(summary);
+    const extraFooters = [recoveryFooter, liveSuffixNote].filter(
+      (part): part is string => part !== undefined,
+    );
+    const contextSummary =
+      extraFooters.length === 0 ? summaryText : `${summaryText}\n\n${extraFooters.join('\n\n')}`;
+    const extraFooterTokens =
+      extraFooters.length === 0 ? 0 : this.tokenCounting.estimateText(extraFooters.join('\n\n'));
+    const summaryOutputTokens =
+      attempt.summaryOutputTokens === undefined
+        ? undefined
+        : attempt.summaryOutputTokens + extraFooterTokens;
+    const dropped = attempt.droppedCount === 0 ? undefined : attempt.droppedCount;
+    const budget = this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens());
+    const postCompactionBudget = Number.isFinite(budget) ? budget : undefined;
+
+    const compacted = buildContextCompactionShape(
+      currentRaw,
+      {
+        summary,
+        contextSummary,
+        compactedCount,
+        tokensBefore,
+        droppedCount: dropped,
+        postCompactionBudget,
+        protectedTailStart,
+        retentionStrategy: this.strategy.retentionStrategy.id,
+      },
+      {
+        text: (text) => this.tokenCounting.estimateText(text),
+        message: (message) => this.tokenCounting.estimateMessage(message),
+        messages: (messages) => this.tokenCounting.estimateMessages(messages),
+      },
+      this.strategy.retentionStrategy,
+    );
+
+    let tokensAfter = compacted.tokensAfter;
+    this.discardPrecompute('history_replaced');
+    if (
+      !this.loopService.replaceHistory(
+        compacted.messages,
+        'compaction',
+        () => {
+          tokensAfter = this.tokenCounting.statusSize(agentContextOfScope(this.agent));
+          void this.dispatcher.dispatch(
+            new ContextApplyCompaction({
+              agentId: this.agent.agentId,
+              summary: compacted.summary,
+              contextSummary: compacted.contextSummary,
+              compactedCount: compacted.compactedCount,
+              tokensBefore: compacted.tokensBefore,
+              tokensAfter,
+              summaryOutputTokens,
+              keptUserMessageCount: compacted.keptUserMessageCount,
+              keptHeadUserMessageCount: compacted.keptHeadUserMessageCount,
+              appendedInjectionCount: compacted.appendedInjectionCount,
+              droppedCount: dropped,
+              postCompactionBudget: compacted.postCompactionBudget,
+              protectedTailStart: compacted.protectedTailStart,
+              retentionStrategy: compacted.retentionStrategy,
+              wireLines,
+            }),
+          );
+          void this.dispatcher.dispatch(
+            new AgentStatusUpdated({
+              agentId: this.agent.agentId,
+              contextTokens: tokensAfter,
+            }),
+          );
+        },
+        {
+          keepFrom: compacted.compactedCount,
+          fields: {
+            compaction: {
+              compactedCount: compacted.compactedCount,
+              ...(compacted.protectedTailStart === undefined
+                ? {}
+                : { protectedTailStart: compacted.protectedTailStart }),
+              ...(dropped === undefined ? {} : { droppedCount: dropped }),
+            },
+          },
+        },
+      )
+    ) {
+      throw new Error2(ErrorCodes.INTERNAL, 'Loop rejected compacted history');
+    }
+    const { messages: _messages, ...shape } = compacted;
+    const result = { ...shape, tokensAfter };
+
+    const properties: CompactionFinishedEvent = {
+      turn_id: active.originTurnId,
+      source: data.source,
+      tokens_before: result.tokensBefore,
+      tokens_after: result.tokensAfter,
+      summary_chars: attempt.summary.length,
+      duration_ms: Date.now() - startedAt,
+      compacted_count: result.compactedCount,
+      dropped_count: result.droppedCount,
+      retry_count: attempt.retryCount,
+      round: 1,
+      thinking_effort: attempt.thinkingEffort,
+      request_id: attempt.requestId,
+      ...usageTelemetry(attempt.usage),
+      ...precomputeTelemetry,
+    };
+    this.telemetry.track2('compaction_finished', properties);
+    return result;
+  }
+
+  private handleCompactionRoundError(
+    error: unknown,
+    active: ActiveCompaction,
+    data: Readonly<CompactionBeginData>,
+    tokensBefore: number,
+    startedAt: number,
+    progress: CompactionSummaryProgress,
+  ): never {
+    active.trace = { requestId: progress.requestId ?? active.trace?.requestId };
+    if (isAbortError(error)) throw error;
+    const properties: CompactionFailedEvent = {
+      turn_id: active.originTurnId,
+      source: data.source,
+      tokens_before: tokensBefore,
+      duration_ms: Date.now() - startedAt,
+      round: 1,
+      retry_count: progress.retryCount,
+      thinking_effort: progress.thinkingEffort,
+      error_type: isLlmErrorMessage(error)
+        ? llmErrorName(error)
+        : error instanceof Error
+          ? error.name
+          : 'Unknown',
+      request_id: findRequestId(error) ?? active.requestId,
+    };
+    this.telemetry.track2('compaction_failed', properties);
+    if (isLlmErrorMessage(error) && error.kind === 'auth') {
+      throw fromErrorPayload(toKimiErrorPayload(error));
+    }
+    if (
+      isError2(error) &&
+      (error.code === ErrorCodes.AUTH_LOGIN_REQUIRED ||
+        error.code === ErrorCodes.PROVIDER_AUTH_ERROR)
+    ) {
+      throw error;
+    }
+    throw new Error2(
+      ErrorCodes.COMPACTION_FAILED,
+      isLlmErrorMessage(error) ? `${llmErrorName(error)}: ${error.message}` : String(error),
+      { cause: error },
+    );
   }
 
   private async postProcessSummary(summary: string): Promise<string> {
@@ -1117,16 +1622,42 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 }
 
+function latestMeasuredAssistantMessage(messages: readonly Message[]): Message | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (assistantUsageTotal(message) !== undefined) return message;
+  }
+  return undefined;
+}
+
+function isLiveSuffixClosed(messages: readonly Message[]): boolean {
+  if (messages[0]?.role === 'tool') return false;
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i]!;
+    if (message.role !== 'assistant' || message.toolCalls.length === 0) continue;
+    let answered = 0;
+    for (let j = i + 1; j < messages.length && messages[j]!.role === 'tool'; j++) {
+      answered += 1;
+    }
+    if (answered < message.toolCalls.length) return false;
+  }
+  return true;
+}
+
+function onlyAllowedLateMessages(messages: readonly Message[]): boolean {
+  return messages.every((message) => {
+    const origin = message.attributes?.origin as PromptOrigin | undefined;
+    return isRealUserInput(message) || origin?.kind === 'injection';
+  });
+}
+
 function historySafeToCompact(
   current: readonly Message[],
   original: readonly Message[],
 ): boolean {
   if (current.length < original.length) return false;
   if (!original.every((message, index) => message === current[index])) return false;
-  return current.slice(original.length).every((message) => {
-    const origin = message.attributes?.origin as PromptOrigin | undefined;
-    return isRealUserInput(message) || origin?.kind === 'injection';
-  });
+  return onlyAllowedLateMessages(current.slice(original.length));
 }
 
 function usageTelemetry(usage: TokenUsage | null): CompactionTelemetryProperties {

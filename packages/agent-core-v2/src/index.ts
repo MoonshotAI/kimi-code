@@ -652,6 +652,7 @@ export * from '#/features/worktree/agent/workdirMoveOps';
 export * from '#/features/worktree/agent/workdirMoveReminder';
 export * from '#/features/worktree/agent/workdirMoveService';
 export * from '#/features/compaction/strategy';
+export * from '#/features/compaction/flag';
 export * from '#/features/compaction/fullCompaction';
 export * from '#/features/compaction/fullCompactionService';
 export * from '#/features/compaction/compactionOps';

@@ -421,6 +421,40 @@ describe('prompt cache ledger', () => {
     expect(problemsOf(model)).toEqual([expect.stringContaining('request #3 (every request) does not extend request #0 under prompt cache key "session-1": tools[1] Bash is missing')]);
   });
 
+  it('lets a background precomputed compaction restart history after concurrent foreground steps while catching later breaks', async () => {
+    const model = fakeModel();
+    const ask = openai(model);
+    const liveStep: ChatCompletionMessageParam[] = [
+      ...SECOND_TURN,
+      { role: 'assistant', content: 'Intermediate live step.' },
+      { role: 'user', content: 'Continue while precompute finishes.' },
+    ];
+    const swapped: ChatCompletionMessageParam[] = [
+      SYSTEM,
+      { role: 'user', content: 'Summary: the notes say launch on friday.' },
+      { role: 'assistant', content: 'Intermediate live step.' },
+      { role: 'user', content: 'Continue while precompute finishes.' },
+    ];
+
+    await ask({ messages: SECOND_TURN, role: 'main' });
+    await ask({ messages: [...SECOND_TURN, { role: 'user', content: 'Summarize the conversation.' }], role: 'compaction' });
+    await ask({ messages: liveStep, role: 'main' });
+    await ask({ messages: swapped, role: 'main' });
+    await ask({ messages: [SYSTEM, { role: 'user', content: 'Unexplained second history rewrite.' }], role: 'main' });
+
+    const entries = model.promptCache();
+    expect(entries[2]?.break).toBeUndefined();
+    expect(entries[3]).toMatchObject({
+      baseline: 2,
+      break: { part: 'history' },
+      explanation: 'the history restarts after compaction',
+    });
+    expect(entries[4]?.explanation).toBeUndefined();
+    expect(problemsOf(model)).toEqual([
+      expect.stringContaining('request #4 (every request) does not extend request #3 under prompt cache key "session-1"'),
+    ]);
+  });
+
   it('lets the history restart on a model the conversation returns to after it compacted on another model', async () => {
     const model = fakeModel();
     const ask = openai(model);
