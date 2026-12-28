@@ -964,7 +964,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async pastePlainText(verb: string, text: string, copiedId?: string): Promise<void> {
     await this.press(verb, 'Search', this.sidebar().getByRole('button', { name: SEARCH }));
     const dialog = this.page.getByRole('dialog', { name: SEARCH_DIALOG, exact: true });
-    const input = dialog.getByPlaceholder(SEARCH_DIALOG, { exact: true });
+    const input = dialog.getByPlaceholder(SEARCH_INPUT, { exact: true });
     await this.fill(verb, 'the plain-text search field', input, text);
     if (copiedId) {
       await input.press('End');

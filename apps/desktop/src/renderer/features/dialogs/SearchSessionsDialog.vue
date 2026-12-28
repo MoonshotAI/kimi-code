@@ -64,6 +64,26 @@ const filterLabels = computed<Record<Filter, string>>(() => ({
   session: t('sidebar.searchFilterSessions'),
 }));
 
+type StatusDot = 'pending' | 'running' | 'failed' | 'unread';
+
+/** The dot on a session icon; `status` already carries the sidebar's priority. */
+function statusDot(session: Session): { kind: StatusDot; label?: string } | null {
+  switch (session.status) {
+    case 'awaiting-approval':
+      return { kind: 'pending', label: t('workspace.awaitingPermission') };
+    case 'awaiting-question':
+      return { kind: 'pending', label: t('workspace.awaitingAnswer') };
+    case 'running':
+      return { kind: 'running' };
+    case 'aborted':
+      return { kind: 'failed', label: t('workspace.aborted') };
+    case 'unread':
+      return { kind: 'unread' };
+    default:
+      return null;
+  }
+}
+
 function cycleFilter(delta: number): void {
   const i = FILTERS.indexOf(filter.value);
   filter.value = FILTERS[(i + delta + FILTERS.length) % FILTERS.length]!;
@@ -107,7 +127,8 @@ const items = computed<Item[]>(() => {
         inTitle,
         inWorkspace,
         contentOnly,
-        snippetText: last ? snippet(last, query.value, SNIPPET_RADIUS, contentOnly ? CONTENT_ONLY_SNIPPET_LEAD : SNIPPET_RADIUS) : '',
+        // Before a query is typed the row only names its project.
+        snippetText: q.length > 0 && last ? snippet(last, query.value, SNIPPET_RADIUS, contentOnly ? CONTENT_ONLY_SNIPPET_LEAD : SNIPPET_RADIUS) : '',
       },
     });
     if (sessions.length >= RESULT_CAP) break;
@@ -190,8 +211,9 @@ function onKeydown(e: KeyboardEvent): void {
   } else if (e.key === 'Enter') {
     e.preventDefault();
     openSelected();
-  } else if (e.key === 'Tab') {
-    // Tab switches the type filter; stop it before the dialog's focus trap.
+  } else if (e.key === 'Tab' && query.value.length > 0) {
+    // With text Tab switches the type, so stop it before the dialog's focus
+    // trap; with an empty box it moves focus as usual.
     e.preventDefault();
     e.stopPropagation();
     cycleFilter(e.shiftKey ? -1 : 1);
@@ -342,7 +364,16 @@ onMounted(() => {
               @click="openHit(item.hit.session.id)"
               @mousemove="selectedIndex = i"
             >
-              <Icon class="sd-icon" name="message" />
+              <span class="sd-icon sd-session-icon">
+                <Icon name="message" />
+                <span
+                  v-if="statusDot(item.hit.session)"
+                  class="sd-dot"
+                  :class="`sd-dot--${statusDot(item.hit.session)!.kind}`"
+                  :role="statusDot(item.hit.session)!.label ? 'img' : undefined"
+                  :aria-label="statusDot(item.hit.session)!.label"
+                ></span>
+              </span>
               <!-- eslint-disable vue/no-v-html -- highlightHtml escapes the source before injecting <mark>. -->
               <span
                 class="sd-title"
@@ -352,6 +383,7 @@ onMounted(() => {
               <span class="sd-sub">
                 <span
                   class="sd-meta-ws"
+                  :class="{ 'sd-meta-ws--capped': item.hit.snippetText }"
                   v-html="highlightHtml(item.hit.session.workspaceName ?? item.hit.session.workspaceId ?? '', item.hit.inWorkspace ? query : '')"
                 ></span>
                 <template v-if="item.hit.snippetText">
@@ -360,7 +392,7 @@ onMounted(() => {
                 </template>
               </span>
               <!-- eslint-enable vue/no-v-html -->
-              <span class="sd-time">{{ item.hit.session.time }}</span>
+              <span v-if="item.hit.session.pullRequest" class="sd-pr">PR #{{ item.hit.session.pullRequest.number }}</span>
             </button>
           </template>
         </template>
@@ -374,18 +406,18 @@ onMounted(() => {
 
       <div class="sd-foot" aria-hidden="true">
         <span class="sd-hint">
-          <span class="sd-keys"><Kbd :keys="['arrowup']" /><Kbd :keys="['arrowdown']" /></span>
           {{ t('sidebar.searchHintSelect') }}
+          <span class="sd-keys"><Kbd :keys="['arrowup']" /><Kbd :keys="['arrowdown']" /></span>
         </span>
         <span class="sd-hint">
+          {{ t('sidebar.searchHintSwitchType') }}
           <span class="sd-keys">
             <Kbd v-if="query.length > 0" :keys="['tab']" />
             <template v-else><Kbd :keys="['arrowleft']" /><Kbd :keys="['arrowright']" /></template>
           </span>
-          {{ t('sidebar.searchHintSwitchType') }}
         </span>
-        <span class="sd-hint"><Kbd :keys="['enter']" />{{ t('sidebar.searchHintOpen') }}</span>
-        <span class="sd-hint"><Kbd :keys="['escape']" />{{ t('sidebar.searchHintClose') }}</span>
+        <span class="sd-hint">{{ t('sidebar.searchHintOpen') }}<Kbd :keys="['enter']" /></span>
+        <span class="sd-hint">{{ t('sidebar.searchHintClose') }}<Kbd :keys="['escape']" /></span>
       </div>
     </div>
   </Dialog>
@@ -539,7 +571,52 @@ onMounted(() => {
   height: var(--sd-ic);
   color: var(--color-text);
 }
-/* One line: title, then path or "project｜snippet" 8 after it, time at the right edge. */
+.sd-session-icon { position: relative; }
+.sd-session-icon :deep(svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/*
+ * Status dot: 6 at the icon's top-right corner inside a 1.5 ring. The ring
+ * repaints the row's own fill, so it blends in on hover and selection too.
+ */
+.sd-dot {
+  position: absolute;
+  top: -1.5px;
+  right: -1.5px;
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+}
+.sd-row.on .sd-dot,
+.sd-row:focus-visible .sd-dot {
+  background: linear-gradient(var(--color-hover), var(--color-hover)), var(--color-surface-raised);
+}
+.sd-dot::after {
+  content: '';
+  position: absolute;
+  inset: 1.5px;
+  border-radius: var(--radius-full);
+  background: var(--color-text-faint);
+}
+.sd-dot--pending::after { background: var(--color-warning); }
+.sd-dot--failed::after { background: var(--color-danger); }
+.sd-dot--unread::after { background: var(--color-accent); }
+.sd-dot--running::after { animation: sd-dot-blink 1.2s ease-in-out infinite; }
+@keyframes sd-dot-blink {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-dot--running::after { animation: none; }
+}
+/*
+ * One line: title, then path or "project｜snippet" 8 after it, PR number at the
+ * right edge. When space runs out the snippet gives way first, then the project
+ * name, then the title; the PR number is always shown in full.
+ */
 .sd-title {
   flex: 0 1 auto;
   min-width: 0;
@@ -563,18 +640,25 @@ onMounted(() => {
   line-height: var(--sd-lh-c1);
   color: var(--color-text-faint);
 }
-.sd-time {
+.sd-pr {
   flex: none;
-  margin-left: var(--space-05);
+  /* With the row's 6 gap: 16 clear of a truncated project name. */
+  margin-left: 10px;
+  white-space: nowrap;
   font-size: var(--text-xs);
   line-height: var(--sd-lh-c1);
   color: var(--color-text-faint);
 }
 .sd-meta-ws {
-  flex: none;
-  max-width: 40%;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Leave room for the snippet that follows. */
+.sd-meta-ws--capped {
+  flex: none;
+  max-width: 40%;
 }
 .sd-meta-sep { flex: none; }
 .sd-meta-snippet {
@@ -634,24 +718,26 @@ onMounted(() => {
   color: var(--color-text);
 }
 
-/* ── Footer: 36 = 9 + keycap 18 + 9 ── */
+/* ── Footer: 40 = 11 + keycap 18 + 11 ── */
 .sd-foot {
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  padding: 9px var(--space-4);
+  gap: var(--space-5);
+  padding: 11px var(--space-4);
   border-top: var(--p-hairline) solid var(--color-line);
   font-size: var(--text-xs);
   line-height: var(--sd-lh-c1);
   color: var(--color-text-faint);
 }
+/* 3 inside a key pair, 8 to its label, 20 between hints, so each hint reads as one unit. */
 .sd-hint,
 .sd-keys {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
 }
+.sd-keys { gap: 3px; }
 /* Keycap symbols are Secondary; the hint labels stay Tertiary. */
 .sd-foot :deep(.ui-kbd) {
   color: var(--color-text-muted);

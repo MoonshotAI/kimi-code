@@ -104,7 +104,6 @@ export default {
   searchHintOpen: '打开',
   searchHintClose: '关闭',
   searchClear: '清除搜索',
-  searchNoResults: '没有匹配的会话或项目',
   searchNoResultsFor: '没有找到“{query}”',
   searchFilterAll: '全部',
   searchFilterWorkspaces: '项目',

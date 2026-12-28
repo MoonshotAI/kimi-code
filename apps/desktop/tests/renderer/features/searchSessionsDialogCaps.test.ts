@@ -133,6 +133,80 @@ describe('SearchSessionsDialog type filter', () => {
   });
 });
 
+describe('SearchSessionsDialog keyboard focus', () => {
+  it('leaves Tab to the browser while the box is empty', async () => {
+    await mountDialog(5, 5);
+    const input = document.querySelector<HTMLInputElement>('.sd-search input')!;
+    const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    await nextTick();
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.querySelector('.sd-tab.on')?.textContent?.trim()).toBe('All');
+  });
+});
+
+describe('SearchSessionsDialog session rows', () => {
+  async function mountSessions(sessions: Session[]): Promise<void> {
+    app = createApp({ render: () => h(SearchSessionsDialog, { sessions, workspaces: [], activeId: '' }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+  }
+
+  it('shows the conversation snippet only once a query is typed', async () => {
+    await mountSessions([{ ...session(1), lastPrompt: 'check the layout' }]);
+    expect(document.querySelector('.sd-sub')?.textContent?.trim()).toBe('project-1');
+    await search('project');
+    expect(document.querySelector('.sd-meta-snippet')?.textContent).toBe('check the layout');
+  });
+
+  it('marks each session status with one dot and leaves idle sessions plain', async () => {
+    const statuses = ['awaiting-approval', 'awaiting-question', 'running', 'aborted', 'unread', 'idle'] as const;
+    await mountSessions(statuses.map((status, i) => ({ ...session(i), status })));
+    const dots = [...document.querySelectorAll('.sd-row')].map(
+      (row) => row.querySelector('.sd-dot')?.className.replace('sd-dot sd-dot--', '') ?? null,
+    );
+    expect(dots).toEqual(['pending', 'pending', 'running', 'failed', 'unread', null]);
+  });
+});
+
+describe('SearchSessionsDialog session row metadata', () => {
+  async function mountSessions(sessions: Session[]): Promise<void> {
+    app = createApp({ render: () => h(SearchSessionsDialog, { sessions, workspaces: [], activeId: '' }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+  }
+
+  it('ends a row with its pull request number, before and after a query, and never the time', async () => {
+    await mountSessions([
+      { ...session(1), pullRequest: { number: 7378, state: 'open', url: 'https://example.test/pull/7378' } },
+      { ...session(2), pullRequest: null },
+    ]);
+    const labels = () => [...document.querySelectorAll('.sd-row')].map((row) => row.querySelector('.sd-pr')?.textContent ?? null);
+    expect(labels()).toEqual(['PR #7378', null]);
+    expect(document.querySelector('.sd-list')?.textContent).not.toContain('1m');
+    await search('project');
+    expect(labels()).toEqual(['PR #7378', null]);
+  });
+
+  it('caps the project name only while a snippet needs the room', async () => {
+    await mountSessions([{ ...session(1), lastPrompt: 'check the layout' }]);
+    expect(document.querySelector('.sd-meta-ws--capped')).toBeNull();
+    await search('project');
+    expect(document.querySelector('.sd-meta-ws--capped')).not.toBeNull();
+  });
+});
+
+describe('SearchSessionsDialog footer hints', () => {
+  it('puts each label before its keys', async () => {
+    await mountDialog(1, 1);
+    const hints = [...document.querySelectorAll('.sd-hint')];
+    expect(hints.map((hint) => hint.firstChild?.textContent?.trim())).toEqual(['Navigate', 'Switch type', 'Open', 'Close']);
+    expect(hints.map((hint) => hint.querySelectorAll('kbd').length)).toEqual([2, 2, 1, 1]);
+  });
+});
+
 describe('SearchSessionsDialog content matches', () => {
   it('narrows the title and starts the snippet just before the match only when the title does not match', async () => {
     const lastPrompt = 'rebuild every state of the inspector panel from code';

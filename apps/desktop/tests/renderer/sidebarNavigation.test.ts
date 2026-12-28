@@ -125,7 +125,7 @@ describe('searching sessions and projects', () => {
     typeInto(field, 'nothing like this');
     await settle();
     expect(hits()).toEqual([]);
-    expect(titled('No matching sessions or projects')).toBeTruthy();
+    expect(titled('No results for “nothing like this”')).toBeTruthy();
     await typeKey('ArrowDown');
     await typeKey('Enter');
     expect(emitted).toEqual([]);
