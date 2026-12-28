@@ -40,12 +40,15 @@ export interface McpAuthorizationViewState {
   cancelled?: boolean;
 }
 
+type CompletionOutcome = { ok: true } | { ok: false; error: unknown };
+
 interface ActiveFlow {
   flowId: string;
   authorizationUrl: string;
   controller: AbortController;
   targets: Map<string, McpAuthorizationTarget>;
   cancelling?: boolean;
+  outcome?: CompletionOutcome;
 }
 
 const AUTHORIZATION_TIMEOUT_MS = 900_000;
@@ -307,34 +310,11 @@ async function openFlow(
   }
 }
 
-async function watchCompletion(flow: ActiveFlow, completion: Promise<null>): Promise<void> {
-  try {
-    await completion;
-    if (activeFlows.get(flow.flowId) !== flow || flow.cancelling === true) return;
-    activeFlows.delete(flow.flowId);
-    for (const [runtimeName, target] of flow.targets) {
-      controllers.delete(runtimeName);
-      states[runtimeName] = {
-        ...states[runtimeName],
-        status: 'oauth-authorized',
-        phase: 'idle',
-        flowId: undefined,
-        authorizationUrl: undefined,
-        error: undefined,
-        errorKind: undefined,
-        openBlocked: undefined,
-        cancelled: undefined,
-      };
-      if (target.source !== 'global') {
-        const pluginState = states[target.pluginId];
-        if (pluginState !== undefined) pluginState.discoveryError = undefined;
-      }
-    }
-    await refresh().catch(() => undefined);
-  } catch (error) {
-    if (activeFlows.get(flow.flowId) !== flow || flow.cancelling === true) return;
-    activeFlows.delete(flow.flowId);
-    const cancelled = isMcpAuthCancelledError(error);
+async function applyCompletion(flow: ActiveFlow, outcome: CompletionOutcome): Promise<void> {
+  if (activeFlows.get(flow.flowId) !== flow) return;
+  activeFlows.delete(flow.flowId);
+  if (!outcome.ok) {
+    const cancelled = isMcpAuthCancelledError(outcome.error);
     for (const runtimeName of flow.targets.keys()) {
       controllers.delete(runtimeName);
       clearOpenedFlow(runtimeName, flow.flowId);
@@ -343,13 +323,46 @@ async function watchCompletion(flow: ActiveFlow, completion: Promise<null>): Pro
         phase: 'idle',
         flowId: undefined,
         authorizationUrl: undefined,
-        error: cancelled ? undefined : errorMessage(error),
-        errorKind: cancelled ? undefined : classifyMcpAuthError(error),
+        error: cancelled ? undefined : errorMessage(outcome.error),
+        errorKind: cancelled ? undefined : classifyMcpAuthError(outcome.error),
         openBlocked: undefined,
         cancelled: cancelled ? true : undefined,
       };
     }
+    return;
   }
+  for (const [runtimeName, target] of flow.targets) {
+    controllers.delete(runtimeName);
+    states[runtimeName] = {
+      ...states[runtimeName],
+      status: 'oauth-authorized',
+      phase: 'idle',
+      flowId: undefined,
+      authorizationUrl: undefined,
+      error: undefined,
+      errorKind: undefined,
+      openBlocked: undefined,
+      cancelled: undefined,
+    };
+    if (target.source !== 'global') {
+      const pluginState = states[target.pluginId];
+      if (pluginState !== undefined) pluginState.discoveryError = undefined;
+    }
+  }
+  await refresh().catch(() => undefined);
+}
+
+async function watchCompletion(flow: ActiveFlow, completion: Promise<null>): Promise<void> {
+  let outcome: CompletionOutcome;
+  try {
+    await completion;
+    outcome = { ok: true };
+  } catch (error) {
+    outcome = { ok: false, error };
+  }
+  flow.outcome = outcome;
+  if (flow.cancelling === true) return;
+  await applyCompletion(flow, outcome);
 }
 
 async function performAuthorization(
@@ -519,6 +532,10 @@ export function useMcpAuthorization() {
       await getClientApi().cancelMcpAuth(flow.flowId);
     } catch (error) {
       flow.cancelling = false;
+      if (flow.outcome !== undefined) {
+        await applyCompletion(flow, flow.outcome);
+        return;
+      }
       if (activeFlows.get(flow.flowId) === flow) {
         states[runtimeName] = {
           ...states[runtimeName],

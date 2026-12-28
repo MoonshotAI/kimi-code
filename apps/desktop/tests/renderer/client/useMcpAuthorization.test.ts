@@ -274,6 +274,49 @@ describe('useMcpAuthorization', () => {
     expect(auth.states[target.runtimeName]).toMatchObject({ phase: 'idle', cancelled: true });
   });
 
+  it.each([
+    {
+      outcome: 'succeeded',
+      settle: (completion: ReturnType<typeof deferred<null>>) => completion.resolve(null),
+      expected: { status: 'oauth-authorized', phase: 'idle', error: undefined, errorKind: undefined, cancelled: undefined },
+    },
+    {
+      outcome: 'failed',
+      settle: (completion: ReturnType<typeof deferred<null>>) => completion.reject(new Error('authorization expired')),
+      expected: { phase: 'idle', error: 'authorization expired', errorKind: 'failed', cancelled: undefined },
+    },
+    {
+      outcome: 'cancelled',
+      settle: (completion: ReturnType<typeof deferred<null>>) => completion.reject(new DaemonApiError({
+        code: 40929,
+        msg: 'OAuth flow for "vercel" failed: OAuth error: access_denied',
+        requestId: 'req-cancelled',
+        details: { reason: 'cancelled' },
+      })),
+      expected: { phase: 'idle', error: undefined, errorKind: undefined, cancelled: true },
+    },
+  ])('adopts a $outcome authorization result and allows a new flow when cancellation fails afterwards', async ({ settle, expected }) => {
+    const completion = deferred<null>();
+    const cancellation = deferred<null>();
+    apiMock.completeMcpAuth.mockReturnValue(completion.promise);
+    apiMock.cancelMcpAuth.mockReturnValue(cancellation.promise);
+    const auth = useMcpAuthorization();
+    await auth.authorize(target);
+
+    const cancelling = auth.cancel(target.runtimeName);
+    settle(completion);
+    await Promise.resolve();
+    await Promise.resolve();
+    cancellation.reject(new Error('network unavailable'));
+    await cancelling;
+
+    expect(auth.states[target.runtimeName]).toMatchObject(expected);
+
+    apiMock.beginMcpAuth.mockResolvedValue(authorizationRequired('flow-2'));
+    await auth.authorize(target);
+    expect(apiMock.beginMcpAuth).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a completion failure manual without retrying on refresh', async () => {
     const completion = deferred<null>();
     apiMock.completeMcpAuth.mockReturnValue(completion.promise);
