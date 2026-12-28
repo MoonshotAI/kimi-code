@@ -183,7 +183,7 @@ onBeforeUnmount(() => {
         <Tooltip :text="t('worktreeManage.batchDeleteTip', { n: deletablePaths.size })">
           <Button
             class="wtp-batch"
-            variant="secondary" danger
+            variant="secondary"
             size="md"
             :disabled="deletablePaths.size === 0"
             @click="batchMode = true"

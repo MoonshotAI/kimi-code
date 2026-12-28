@@ -320,9 +320,6 @@ function deviceMeta(device: RcDevice): string {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rc-device--offline .rc-device__name {
-  color: var(--color-text-faint);
-}
 .rc-device__rename {
   display: flex;
   align-items: center;

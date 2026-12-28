@@ -65,7 +65,7 @@ const icon = computed(() => (props.tone === 'danger' ? 'exclamation' : 'alert-tr
 .inline-notice__icon {
   display: inline-flex;
   align-items: center;
-  height: 18px;
+  height: var(--leading-settings-caption);
   flex: none;
 }
 .inline-notice__text {

@@ -3,7 +3,7 @@ export default {
   title: '已创建的工作树',
   total: '共占用 {size}。',
   totalReminder: '共占用 {size}，建议删除不再需要的工作树以释放空间。',
-  batchDelete: '批量删除',
+  batchDelete: '批量处理',
   batchDeleteTip: '选择要删除的工作树（可删除 {n} 个）。删除会移除工作树目录，其中未提交的改动将丢失。',
   refresh: '刷新',
   selectedCount: '已选 {n} 个',

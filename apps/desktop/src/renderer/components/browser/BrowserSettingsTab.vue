@@ -653,6 +653,10 @@ onUnmounted(() => {
 .bsp-nav {
   flex: none;
 }
+.bsp-toolbar .ui-search-field {
+  flex: 1 1 96px;
+  min-width: 96px;
+}
 .bsp-icon-18,
 .bsp-item-actions :deep(.kw-icon) {
   width: 18px;

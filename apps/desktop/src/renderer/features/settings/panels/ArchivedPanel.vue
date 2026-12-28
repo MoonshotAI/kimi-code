@@ -216,10 +216,14 @@ function archiveTime(iso: string): string {
 }
 .archive-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-height: var(--space-8);
   margin-bottom: var(--space-4);
+}
+.archive-search {
+  min-width: min(240px, 100%);
 }
 .archive-sort,
 .archive-ws {

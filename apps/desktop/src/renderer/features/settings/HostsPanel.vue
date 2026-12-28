@@ -576,7 +576,7 @@ void loadHosts();
           <p class="re-page-hint">{{ t('settings.hosts.formHint') }}</p>
 
           <div class="re-form">
-            <FormField :label="t('settings.hosts.nameLabel')" :error="name !== '' ? nameError : ''">
+            <FormField :label="t('settings.hosts.nameLabel')" :error="name !== '' ? nameError : ''" :reserve-message="false">
               <Input ref="nameInput" v-model="name" size="sm" :placeholder="t('settings.hosts.namePlaceholder')" :disabled="busy || testing" :error="name !== '' && nameError !== ''" autocomplete="off" spellcheck="false" @update:model-value="clearResult" />
             </FormField>
             <FormField :label="t('settings.hosts.targetLabel')" :error="targetTouched ? targetError : ''" :hint="t('settings.hosts.targetHint')">
@@ -868,7 +868,7 @@ void loadHosts();
 .re-row-setup-text { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); line-height: var(--leading-settings-caption); }
 .re-row-setup-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .re-notice { min-height: 42px; padding: var(--space-2) 0; }
-.re-form { display: flex; flex-direction: column; gap: var(--space-2); }
+.re-form { display: flex; flex-direction: column; gap: var(--space-4); }
 .re-empty {
   display: flex;
   flex-direction: column;

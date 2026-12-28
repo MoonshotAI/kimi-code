@@ -475,10 +475,10 @@ describe('batch mode', () => {
     }
   }
 
-  it('styles Batch Delete as destructive and explains how many worktrees it can delete', async () => {
+  it('styles the batch-manage entry as a neutral button and explains how many worktrees it can delete', async () => {
     mount();
 
-    expect(batchButton().classList.contains('ui-button--danger')).toBe(true);
+    expect(batchButton().classList.contains('ui-button--danger')).toBe(false);
     expect(await hoverBatch()).toBe(msg('worktreeManage.batchDeleteTip', { n: 4 }));
   });
 
