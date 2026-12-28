@@ -287,23 +287,31 @@ class ProviderTabBar extends Box {
       color: TEXT_SECONDARY,
     });
 
-    Object.assign(this.scroll.style, {
-      flexDirection: 'row',
-      gap: 1,
+    const scrollViewport = new Box();
+    Object.assign(scrollViewport.style, {
       flexGrow: 1,
       flexShrink: 1,
       height: 1,
+      userSelect: 'none',
+    });
+
+    Object.assign(this.scroll.style, {
+      flexDirection: 'row',
+      gap: 1,
+      flexShrink: 0,
+      height: 2,
+      minHeight: 2,
       overflowX: 'auto',
       overflowY: 'hidden',
-      scrollbarWidth: 'none',
       overscrollBehavior: 'contain',
       userSelect: 'none',
     });
+    scrollViewport.append(this.scroll);
 
     this.leftCtrl = this.bindArrow(this.leftBtn, () => this.canLeft, -1);
     this.rightCtrl = this.bindArrow(this.rightBtn, () => this.canRight, 1);
 
-    this.append(this.leftBtn, this.scroll, this.rightBtn);
+    this.append(this.leftBtn, scrollViewport, this.rightBtn);
   }
 
   setTabs(tabs: readonly ProviderTab[], activeKey: ProviderTab['key'], reveal: boolean): void {
@@ -478,7 +486,6 @@ class ModelListView extends ScrollView {
       borderColor: themeColor('primary'),
       paddingLeft: 0,
       paddingRight: 0,
-      scrollbarWidth: 'thin',
       overscrollBehavior: 'contain',
       userSelect: 'none',
     });

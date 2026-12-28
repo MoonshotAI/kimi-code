@@ -54,7 +54,7 @@ function hasLinkSpan(container: TextBlock | Span): boolean {
 function linkAt(event: TuiPointerEvent): string | undefined {
   const { target } = event;
   let directHref: string | undefined;
-  for (let current: Element | null = target; current !== null; current = current.parent) {
+  for (let current: Element | null = target; current !== null; current = current.parentElement) {
     if (current.hidden) return undefined;
     if (directHref === undefined && current instanceof Span && current.href !== undefined) {
       directHref = current.href;

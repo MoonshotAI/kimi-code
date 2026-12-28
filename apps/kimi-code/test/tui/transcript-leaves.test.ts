@@ -68,7 +68,7 @@ function ownerRoots(screen: Screen, leaves: readonly AnsiComponentElement[]): Ma
 function leafName(leaf: AnsiComponentElement, owners: ReadonlyMap<Element, string>): string {
   const { name } = leaf.component.constructor;
   if (name !== '' && name !== 'Object') return name;
-  for (let element = leaf.parent; element !== null; element = element.parent) {
+  for (let element = leaf.parentElement; element !== null; element = element.parentElement) {
     const owner = owners.get(element);
     if (owner !== undefined) return `anonymous in ${owner}`;
   }

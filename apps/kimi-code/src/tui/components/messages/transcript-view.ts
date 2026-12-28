@@ -192,12 +192,12 @@ export class TranscriptView extends VStack {
       this.contentBox = box;
       this.sizes.observe(box);
     }
-    if (transcript.parent !== box) box.append(transcript);
+    if (transcript.parentElement !== box) box.append(transcript);
     return box;
   }
 
   private scroller(): ScrollElement | undefined {
-    const scroller = this.contentBox?.parent;
+    const scroller = this.contentBox?.parentElement;
     return scroller instanceof ScrollElement ? scroller : undefined;
   }
 
@@ -238,7 +238,7 @@ function isMessage(component: Component): component is UserMessageComponent | As
 }
 
 function inDialogOrPopover(element: Element): boolean {
-  for (let node: Element | null = element; node !== null; node = node.parent) {
+  for (let node: Element | null = element; node !== null; node = node.parentElement) {
     if (node instanceof Dialog || node instanceof Popover) return true;
   }
   return false;

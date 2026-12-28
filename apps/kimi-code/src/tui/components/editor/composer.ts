@@ -630,7 +630,7 @@ export class Composer
     const held = this.heldInput;
     this.heldInput = undefined;
     for (const { sequence, text } of held) {
-      if (this.textArea.isFocused) this.host.handleInput(sequence);
+      if (this.textArea.ownerDocument?.activeElement === this.textArea) this.host.handleInput(sequence);
       else if (text !== undefined) this.insertTextAtCursor(text);
     }
   }

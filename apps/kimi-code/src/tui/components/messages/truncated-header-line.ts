@@ -463,9 +463,9 @@ export class TruncatedHeaderLine implements Component, DomComponent {
   }
 
   private dropUnmountedDetails(force: boolean): void {
-    if (!force && !this.detailTargets.some((item) => item.box.parent !== null)) return;
+    if (!force && !this.detailTargets.some((item) => item.box.parentElement !== null)) return;
     for (let idx = this.detailTargets.length - 1; idx >= 0; idx -= 1) {
-      if (this.detailTargets[idx]!.box.parent === null) {
+      if (this.detailTargets[idx]!.box.parentElement === null) {
         this.detailTargets.splice(idx, 1);
       }
     }

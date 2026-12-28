@@ -214,7 +214,7 @@ export abstract class DockSection extends VStack {
       return root;
     }
     const root = new DomScrollView();
-    Object.assign(root.style, { scrollbarWidth: 'thin', overscrollBehavior: 'contain' });
+    Object.assign(root.style, { overscrollBehavior: 'contain' });
     const scroll = new DomScrollView();
     Object.assign(scroll.style, {
       flexShrink: 1,

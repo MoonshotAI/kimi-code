@@ -16,7 +16,7 @@ export function paintMessage(message: DomComponent, surface: Surface, width = 10
   const paint = (): string[] => {
     screen.document.theme = documentTheme(currentTheme.palette);
     const element = message[DOM_ELEMENT]();
-    if (element.parent !== screen.document.root) screen.document.root.replaceChildren(element);
+    if (element.parentElement !== screen.document.root) screen.document.root.replaceChildren(element);
     return renderElementToAnsiLines(element, width);
   };
   paint();

@@ -325,7 +325,7 @@ function laidOutChildAt(layout: GutterRows, y: number): ChildAt | undefined {
 
 function shownChildAt(box: Box, event: TuiPointerEvent): number {
   let element: Element | null = event.target;
-  while (element !== null && element.parent !== box) element = element.parent;
+  while (element !== null && element.parentElement !== box) element = element.parentElement;
   if (element !== null) return box.children.indexOf(element);
   return box.children.findIndex((child) => {
     if (child.hidden) return false;

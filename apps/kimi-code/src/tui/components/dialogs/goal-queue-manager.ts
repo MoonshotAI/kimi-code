@@ -430,7 +430,6 @@ export class GoalQueueEditDialogComponent extends SingleFieldCardDialog {
     const textArea = new TextArea();
     Object.assign(textArea.style, {
       maxHeight: MAX_EDIT_INPUT_LINES,
-      scrollbarWidth: 'thin',
     });
     textArea.addEventListener('paste', (event) => {
       const cleaned = event.text.replaceAll(ANSI_CSI, '');
