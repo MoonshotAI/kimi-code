@@ -165,7 +165,7 @@ export default {
     cloudOnly: 'Cloud installation isn’t supported yet',
     customInstall: 'Install custom plugin',
     customInstallPlaceholder: "https://…, git{'@'}…, or /path/to/plugin",
-    customInstallHint: 'Accepts a Git / GitHub / GitLab repo or subdirectory URL, an HTTPS zip URL, or a local directory path',
+    customInstallHint: 'Accepts a Git / GitHub / GitLab repo or subdirectory, an HTTPS zip link, or a local plugin folder you can drag in',
     missingManifest: 'Cannot install plugin from {source}: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json',
     webbridgeGuideTitle: 'Connect browser extension',
     webbridgeGuideDescription: 'Select a browser, then install and enable the Kimi browser extension in its extension store',

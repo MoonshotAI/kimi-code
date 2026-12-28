@@ -369,7 +369,14 @@ describe('choosing the plugin to add', () => {
     typeInto(source(), '/plugins/other');
     await settle();
     expect(screen.queryByRole('alert')).toBeNull();
-    screen.getByText(msg('settings.plugins.customInstallHint'));
+    screen.getByText('Accepts a Git / GitHub / GitLab repo or subdirectory, an HTTPS zip link, or a local plugin folder you can drag in');
+  });
+
+  it('explains the accepted plugin sources in Chinese without a trailing period', async () => {
+    render(AddPluginDialog, { open: true }, { locale: 'zh', plugins: [clientPinia] });
+    await settle();
+    expect(textOf(screen.getByRole('dialog').querySelector('.pp-custom-hint')!))
+      .toBe('支持 Git / GitHub / GitLab 仓库或子目录、HTTPS zip 链接，也可直接拖入本地插件文件夹');
   });
 
   it('asks before replacing a plugin that the user changed, and only then', async () => {
