@@ -137,6 +137,7 @@ function createSessionViews() {
           archived: s.archived,
           workspaceId: workspacesStore().workspaceIdForSession(s),
           cwd: s.cwd,
+          ...(s.projectId ? { projectId: s.projectId } : {}),
         };
       });
   });

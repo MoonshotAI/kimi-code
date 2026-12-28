@@ -2125,6 +2125,7 @@ async function resolveOrCreateActiveWorkspaceSession(api: KimiWebApi): Promise<s
     .sessions.filter(
       (s) =>
         !s.archived &&
+        !s.projectId &&
         (wsId === undefined || workspacesStore().sessionBelongsToWorkspace(s, wsId)),
     )
     .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
@@ -2137,8 +2138,9 @@ async function resolveOrCreateActiveWorkspaceSession(api: KimiWebApi): Promise<s
       workspaceId: wsId,
       pageSize: 10,
       archived: false,
+      excludeProjectChats: true,
     });
-    const recent = listed.items.find((s) => !s.archived);
+    const recent = listed.items.find((s) => !s.archived && !s.projectId);
     if (recent) {
       if (!sessionsStore().sessions.some((s) => s.id === recent.id)) {
         sessionsStore().upsertSessionSorted(recent);

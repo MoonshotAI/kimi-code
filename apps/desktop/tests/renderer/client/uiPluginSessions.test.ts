@@ -355,6 +355,7 @@ describe('a plugin sends a prompt while no session is open', () => {
       sessionRow('latest', { updatedAt: '2026-12-03T00:00:00.000Z' }),
       sessionRow('archived', { updatedAt: '2026-12-09T00:00:00.000Z', archived: true }),
       sessionRow('elsewhere', { updatedAt: '2026-12-08T00:00:00.000Z', workspaceId: 'ws-beta', cwd: '/work/beta' }),
+      sessionRow('tower-chat', { updatedAt: '2026-12-07T00:00:00.000Z', projectId: 'atlas-reader' }),
     ];
     await expect(send(rows)).resolves.toEqual({ status: 'sent' });
     expect(selectSession.mock.calls).toEqual([['latest']]);
@@ -377,9 +378,9 @@ describe('a plugin sends a prompt while no session is open', () => {
   });
 
   it('looks on the server when none is loaded', async () => {
-    const listSessions = vi.fn(async () => ({ items: [sessionRow('old', { archived: true }), sessionRow('away')] }));
+    const listSessions = vi.fn(async () => ({ items: [sessionRow('old', { archived: true }), sessionRow('tower-chat', { projectId: 'atlas-reader' }), sessionRow('away')] }));
     await expect(send([], { listSessions })).resolves.toEqual({ status: 'sent' });
-    expect(listSessions.mock.calls).toEqual([[{ workspaceId: 'ws-alpha', pageSize: 10, archived: false }]]);
+    expect(listSessions.mock.calls).toEqual([[{ workspaceId: 'ws-alpha', pageSize: 10, archived: false, excludeProjectChats: true }]]);
     expect(sendPrompt.mock.calls).toEqual([[{ text: 'Plan the sprint', sessionId: 'away' }]]);
     expect(sessionsStore().sessions.map((session) => session.id)).toEqual(['away']);
   });
