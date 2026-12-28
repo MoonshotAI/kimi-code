@@ -107,8 +107,8 @@ export interface Decode1xOptions {
 
 export interface Decode1xFileOptions {
   readonly turnLimit?: number;
-  readonly onRecord?: (record: WireRecord, line: number, byteOffset: number) => void;
-  readonly onCorruptLine?: (line: number) => void;
+  readonly onRecord?: (record: WireRecord, line: number, byteOffset: number, preparedRecord: WireRecord) => void;
+  readonly onCorruptLine?: (line: number, truncatedTail: boolean) => void;
 }
 
 interface OpenTurnState {
@@ -901,7 +901,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
   const handle = await open(path, 'r');
   try {
     let pending: Buffer | undefined;
-    const consume = (lineBytes: Buffer): void => {
+    const consume = (lineBytes: Buffer, truncatedTail = false): void => {
       const startOffset = byteOffset;
       byteOffset += lineBytes.length + 1;
       lineNo += 1;
@@ -913,7 +913,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
         if (!isWireRecord(parsed)) throw new SyntaxError('Malformed wire record');
       } catch {
         skippedLines.push(lineNo);
-        options.onCorruptLine?.(lineNo);
+        options.onCorruptLine?.(lineNo, truncatedTail);
         return;
       }
       if (!sawMetadata) {
@@ -923,15 +923,23 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
           if (!isWireMetadataRecord(parsed)) throw new Error('Agent wire metadata is malformed');
           newerWireVersion = isNewerWireVersion(parsed.protocol_version);
           if (!newerWireVersion) migrations = resolveWireMigrations(parsed.protocol_version);
-          options.onRecord?.(parsed, lineNo, startOffset);
+          options.onRecord?.(parsed, lineNo, startOffset, parsed);
           entries.push({ record: parsed, line: lineNo });
           return;
         }
         migrations = [migrateV1_4ToV1_5];
       }
-      const migrated = newerWireVersion ? parsed : migrateWireRecord(parsed, migrations);
-      options.onRecord?.(parsed, lineNo, startOffset);
-      entries.push({ record: fromPersistentWireRecord(migrated), line: lineNo });
+      let prepared: WireRecord;
+      try {
+        const migrated = newerWireVersion ? parsed : migrateWireRecord(parsed, migrations);
+        prepared = fromPersistentWireRecord(migrated);
+      } catch {
+        skippedLines.push(lineNo);
+        options.onCorruptLine?.(lineNo, truncatedTail);
+        return;
+      }
+      options.onRecord?.(parsed, lineNo, startOffset, prepared);
+      entries.push({ record: prepared, line: lineNo });
     };
 
     const stream = handle.createReadStream({ highWaterMark: CHUNK_BYTES }) as AsyncIterable<Buffer>;
@@ -944,7 +952,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
       }
       pending = start === 0 ? data : data.subarray(start);
     }
-    if (pending !== undefined && pending.length > 0) consume(pending);
+    if (pending !== undefined && pending.length > 0) consume(pending, true);
   } finally {
     await handle.close();
   }
