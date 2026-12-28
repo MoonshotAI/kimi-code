@@ -590,6 +590,11 @@ it('Chaos Suite 1: ChangesPanel, FilePreview, TurnDiffPanel, WAAPI race, selecti
 
     await withChaosRenderer(session, async (ctx) => {
       const { page, errors, mod } = ctx;
+      const copyReport: Record<string, unknown> = {};
+      const suite1SoftFailures: string[] = [];
+      const softCheck1 = (cond: boolean, msg: string) => {
+        if (!cond) suite1SoftFailures.push(msg);
+      };
       try {
       await page.locator(`[data-session-id="${sid}"] .t`).click();
       await page.getByText('Updated src/mod-01.ts for review.', { exact: true }).last().waitFor();
@@ -711,11 +716,6 @@ it('Chaos Suite 1: ChangesPanel, FilePreview, TurnDiffPanel, WAAPI race, selecti
       errors.assertClean('recursive-stack-overflow-attack');
 
       // 1D: Real Selection & Copy accuracy attacks
-      const copyReport: Record<string, unknown> = {};
-      const suite1SoftFailures: string[] = [];
-      const softCheck1 = (cond: boolean, msg: string) => {
-        if (!cond) suite1SoftFailures.push(msg);
-      };
 
       // 1D-1: ChangesPanel virtualized single-hunk selection (Click row -> Scroll -> Shift+Click row -> Ctrl+C)
       const singleHunkCard = panel.locator('.cfc[data-path="src/long-single-hunk.ts"]');
@@ -1326,7 +1326,13 @@ it('Chaos Suite 2: Blob image cache >70 MiB concurrent eviction, same-path overw
         say('In-session refreshed ![target-live-big](chaos-imgs/big-5.png)\n\nSUITE2_LIVE_MUTATED'),
       );
       await session.server.prompt(sidA, 'Refresh image');
-      await session.server.waitIdle(sidA);
+      await session.server.waitIdle(sidA, {
+        onInteraction: async () => {
+          const approveBtn = page.locator('.appr').getByRole('button', { name: 'Approve', exact: true }).first();
+          await approveBtn.waitFor({ state: 'visible', timeout: 10_000 });
+          await approveBtn.click();
+        },
+      });
       await page.getByText('SUITE2_LIVE_MUTATED', { exact: true }).last().waitFor();
       await waitVisibleImgsLoaded('after-live-mutating-tool');
       const liveBigAfter = await sampleImageRgb('target-live-big');
@@ -1513,6 +1519,10 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
 
     await withChaosRenderer(session, async (ctx) => {
       const { page, errors, mod } = ctx;
+      const suite3SoftFailures: string[] = [];
+      const softCheck3 = (cond: boolean, msg: string) => {
+        if (!cond) suite3SoftFailures.push(msg);
+      };
       try {
       await page.locator(`[data-session-id="${sid}"] .t`).click();
       await page.getByText('SUITE3_READY_MARKER', { exact: true }).last().waitFor();
@@ -1618,11 +1628,6 @@ it('Chaos Suite 3: 80-turn virtualized Ctrl+F search, scroll stall, Markdown tab
         const m = /(\d+)\s*\/\s*(\d+)(\+?)/.exec(label);
         if (!m) return null;
         return { current: Number(m[1]), total: Number(m[2]), capped: m[3] === '+', raw: label };
-      };
-
-      const suite3SoftFailures: string[] = [];
-      const softCheck3 = (cond: boolean, msg: string) => {
-        if (!cond) suite3SoftFailures.push(msg);
       };
 
       const initialCountLabel = (await countEl.textContent())?.trim() ?? '';
