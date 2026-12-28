@@ -163,14 +163,15 @@ test.for(['fork during startup', 'close during startup', 'close after startup'] 
     const parent = await conversation(await create());
     const resumeId = action === 'fork during startup' ? 'fork' : ID;
     let closing: Promise<void> | undefined;
+    const expectedAborted = action === 'close during startup' ? 1 : 0;
     try {
       if (action === 'fork during startup') {
         await sessions.fork({ sourceSessionId: ID, newSessionId: resumeId });
       } else if (action === 'close during startup') {
         parent.send('never sent');
         closing = sessions.close(ID);
-        await expect.poll(() => parent.told('prompt.aborted').length, WAIT).toBe(1);
       }
+      await expect.poll(() => parent.told('prompt.aborted').length, WAIT).toBe(expectedAborted);
     } finally {
       connected.resolve();
     }

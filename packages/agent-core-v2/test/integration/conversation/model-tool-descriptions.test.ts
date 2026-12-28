@@ -107,8 +107,7 @@ test.for(['before', 'after'] as const)('resumes a /model binding %s the first tu
   const tools = model.requests('main').at(-1)!.view.tools;
   expect(tools.find((tool) => tool.name === 'Bash')?.description).toMatch(/^Shell guidance for /);
   const search = tools.find((tool) => tool.name === 'mcp__docs__search');
-  if (when === 'before') expect(search?.description).toBe('Local search.');
-  else expect(search).toBeUndefined();
+  expect(search?.description).toBe(when === 'before' ? 'Local search.' : undefined);
 });
 
 test('keeps the same tools on a fork and cold resume even without the cloud rule', async ({ agent, model }) => {
