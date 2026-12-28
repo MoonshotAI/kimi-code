@@ -1,4 +1,4 @@
-import { ansi256ToAnsi16, rgbToAnsi256, type TerminalColorMode } from "../colors.ts";
+import { ansi256ToAnsi16, rgbToAnsi16, rgbToAnsi256, type TerminalColorMode } from "../colors.ts";
 import { CURSOR_MARKER } from "../tui.ts";
 import { ansiCodeLength, graphemesOf, graphemeWidth, normalizeTerminalOutput, parseOsc8Hyperlink } from "../utils.ts";
 import {
@@ -234,16 +234,22 @@ export function serializeCells(
 	return output + resetPen(pen);
 }
 
-/** The color a terminal with `mode` shows for `color`, picked as chalk picks it. */
 function colorIn(mode: TerminalColorMode, color: number): number {
 	if (mode === "truecolor") return color;
 	if (mode === "none") return 0;
 	const kind = colorMode(color);
 	if (kind === ColorMode.Default || kind === ColorMode.Palette16) return color;
 	const value = colorValue(color);
-	const index = kind === ColorMode.Rgb ? rgbToAnsi256(value >> 16, (value >> 8) & 0xff, value & 0xff) : value;
-	if (mode === "256color") return packColor(ColorMode.Palette256, index);
-	return packColor(ColorMode.Palette16, ansi256ToAnsi16(index));
+	if (kind === ColorMode.Rgb) {
+		const red = value >> 16;
+		const green = (value >> 8) & 0xff;
+		const blue = value & 0xff;
+		return mode === "256color"
+			? packColor(ColorMode.Palette256, rgbToAnsi256(red, green, blue))
+			: packColor(ColorMode.Palette16, rgbToAnsi16(red, green, blue));
+	}
+	if (mode === "256color") return packColor(ColorMode.Palette256, value);
+	return packColor(ColorMode.Palette16, ansi256ToAnsi16(value));
 }
 
 function isErased(buffer: CellBuffer, index: number): boolean {

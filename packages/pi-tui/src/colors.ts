@@ -266,11 +266,10 @@ export function mixColors(first: Color, second: Color, amount: number, space: Co
 
 interface PaletteEntry {
 	readonly index: number;
-	readonly l: number;
-	readonly a: number;
-	readonly b: number;
+	readonly labL: number;
+	readonly labA: number;
+	readonly labB: number;
 	readonly chroma: number;
-	readonly luminance: number;
 	readonly contrastWhite: number;
 	readonly contrastBlack: number;
 }
@@ -298,16 +297,15 @@ function relativeLuminance(lr: number, lg: number, lb: number): number {
 
 function createPaletteEntry(index: number, { r, g, b }: RgbColor): PaletteEntry {
 	const linear = toLinearRgb(r, g, b);
-	const [l, a, bVal] = linearSrgbToOklab(linear);
-	const chroma = r === g && g === b ? 0 : Math.hypot(a, bVal);
+	const [labL, labA, labB] = linearSrgbToOklab(linear);
+	const chroma = r === g && g === b ? 0 : Math.hypot(labA, labB);
 	const luminance = relativeLuminance(linear[0], linear[1], linear[2]);
 	return {
 		index,
-		l,
-		a,
-		b: bVal,
+		labL,
+		labA,
+		labB,
 		chroma,
-		luminance,
 		contrastWhite: 1.05 / (luminance + 0.05),
 		contrastBlack: (luminance + 0.05) / 0.05,
 	};
@@ -347,9 +345,9 @@ function contrastFloor(contrast: number): number {
 }
 
 function nearestPalette256(
-	l: number,
-	a: number,
-	bVal: number,
+	labL: number,
+	labA: number,
+	labB: number,
 	isChromatic: boolean,
 	minContrastWhite: number,
 	minContrastBlack: number,
@@ -358,9 +356,9 @@ function nearestPalette256(
 	let bestScore = Number.POSITIVE_INFINITY;
 	for (const candidate of PALETTE_256) {
 		if (candidate.contrastWhite < minContrastWhite || candidate.contrastBlack < minContrastBlack) continue;
-		const dl = l - candidate.l;
-		const da = a - candidate.a;
-		const db = bVal - candidate.b;
+		const dl = labL - candidate.labL;
+		const da = labA - candidate.labA;
+		const db = labB - candidate.labB;
 		let score = Math.sqrt(dl * dl + da * da + db * db);
 		if (isChromatic && candidate.chroma === 0) score += CHROMATIC_GRAY_PENALTY;
 		if (score < bestScore) {
@@ -383,15 +381,15 @@ export function rgbToAnsi256(r: number, g: number, b: number): number {
 	}
 
 	const linear = toLinearRgb(r, g, b);
-	const [l, a, bVal] = linearSrgbToOklab(linear);
-	const chroma = Math.hypot(a, bVal);
+	const [labL, labA, labB] = linearSrgbToOklab(linear);
+	const chroma = Math.hypot(labA, labB);
 	const luminance = relativeLuminance(linear[0], linear[1], linear[2]);
 	const minContrastWhite = contrastFloor(1.05 / (luminance + 0.05));
 	const minContrastBlack = contrastFloor((luminance + 0.05) / 0.05);
 	const isChromatic = chroma >= ACHROMATIC_CHROMA_THRESHOLD;
 
-	let index = nearestPalette256(l, a, bVal, isChromatic, minContrastWhite, minContrastBlack);
-	if (index === -1) index = nearestPalette256(l, a, bVal, isChromatic, 0, 0);
+	let index = nearestPalette256(labL, labA, labB, isChromatic, minContrastWhite, minContrastBlack);
+	if (index === -1) index = nearestPalette256(labL, labA, labB, isChromatic, 0, 0);
 
 	if (key !== -1) {
 		if (ansi256Cache.size >= MAX_COLOR_CACHE_ENTRIES) ansi256Cache.clear();
@@ -412,23 +410,23 @@ export function rgbToAnsi16(r: number, g: number, b: number): number {
 	}
 
 	const linear = toLinearRgb(r, g, b);
-	const [l, a, bVal] = linearSrgbToOklab(linear);
-	const chroma = Math.hypot(a, bVal);
+	const [labL, labA, labB] = linearSrgbToOklab(linear);
+	const chroma = Math.hypot(labA, labB);
 
 	let index: number;
 	if (chroma < ACHROMATIC_CHROMA_THRESHOLD) {
 		const luminance = relativeLuminance(linear[0], linear[1], linear[2]);
-		if (l < 0.2 || luminance < 0.015) index = 0;
-		else if (l < 0.72) index = 8;
-		else if (l < 0.9) index = 7;
+		if (labL < 0.2 || luminance < 0.015) index = 0;
+		else if (labL < 0.72) index = 8;
+		else if (labL < 0.9) index = 7;
 		else index = 15;
 	} else {
 		let bestIndex = PALETTE_16_CHROMATIC[0]!.index;
 		let bestDistanceSq = Number.POSITIVE_INFINITY;
 		for (const candidate of PALETTE_16_CHROMATIC) {
-			const dl = l - candidate.l;
-			const da = a - candidate.a;
-			const db = bVal - candidate.b;
+			const dl = labL - candidate.labL;
+			const da = labA - candidate.labA;
+			const db = labB - candidate.labB;
 			const distanceSq = dl * dl + da * da + db * db;
 			if (distanceSq < bestDistanceSq) {
 				bestDistanceSq = distanceSq;
@@ -445,7 +443,6 @@ export function rgbToAnsi16(r: number, g: number, b: number): number {
 	return index;
 }
 
-/** Perceptual basic color (0 to 15) for a 256-color index on a 16-color terminal. */
 export function ansi256ToAnsi16(index: number): number {
 	if (index < 16) return index;
 	const { r, g, b } = indexedToRgb(index);

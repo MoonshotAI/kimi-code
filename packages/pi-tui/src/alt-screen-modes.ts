@@ -1,4 +1,5 @@
 import { OSC133_ZONE_PREFIX } from "./layout.ts";
+import { DISABLE_MOUSE_AND_FOCUS_SEQUENCE } from "./terminal.ts";
 import { isImageLine } from "./terminal-image.ts";
 import { CURSOR_MARKER, withLineReset } from "./tui.ts";
 import { sliceByColumn, visibleWidth } from "./utils.ts";
@@ -11,7 +12,7 @@ const DISABLE_AUTOWRAP = "\x1b[?7l";
 const ENABLE_AUTOWRAP = "\x1b[?7h";
 const ENABLE_BUTTON_MOTION_MOUSE = "\x1b[?1000h\x1b[?1002h\x1b[?1004h\x1b[?1006h";
 const ENABLE_ALL_MOTION_MOUSE = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h";
-const DISABLE_MOUSE = "\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
+const DISABLE_MOUSE = DISABLE_MOUSE_AND_FOCUS_SEQUENCE;
 
 function isMultiplexedTerminal(): boolean {
 	const term = process.env['TERM']?.toLowerCase() ?? "";

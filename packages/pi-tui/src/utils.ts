@@ -74,6 +74,18 @@ export const WRAP_KIND_SPACE = 1;
 export const WRAP_KIND_CJK = 2;
 export const WRAP_KIND_OPEN = 3;
 export const WRAP_KIND_CLOSE = 4;
+export const WRAP_KIND_CLOSE_WORD = 5;
+
+export type WrapKind =
+	| typeof WRAP_KIND_WORD
+	| typeof WRAP_KIND_SPACE
+	| typeof WRAP_KIND_CJK
+	| typeof WRAP_KIND_OPEN
+	| typeof WRAP_KIND_CLOSE
+	| typeof WRAP_KIND_CLOSE_WORD;
+
+/** UAX #14 QU/PO/IS characters that cannot start a line and also stay joined to a following Latin word (e.g. it’s, “foo”, 20°C). */
+const cjkCloseOrInWordRegex = /[°·’”‰‱℃℉]/u;
 
 /** UAX #14 line-start prohibited (CL/CP/EX/IS/NS/CJ) CJK/fullwidth punctuation and small kana. */
 export const cjkLineStartProhibitedRegex =
@@ -82,27 +94,21 @@ export const cjkLineStartProhibitedRegex =
 /** UAX #14 line-end prohibited (OP) CJK/fullwidth opening punctuation. */
 export const cjkLineEndProhibitedRegex = /[‘“〈《「『【〔〖〘〚〝（［｛｟｢]/u;
 
-export function isLineStartProhibited(segment: string): boolean {
-	return cjkLineStartProhibitedRegex.test(segment);
-}
-
-export function isLineEndProhibited(segment: string): boolean {
-	return cjkLineEndProhibitedRegex.test(segment);
-}
-
-export function classifyWrapGrapheme(segment: string): number {
+export function classifyWrapGrapheme(segment: string): WrapKind {
 	if (segment === " ") return WRAP_KIND_SPACE;
 	if (cjkLineEndProhibitedRegex.test(segment)) return WRAP_KIND_OPEN;
+	if (cjkCloseOrInWordRegex.test(segment)) return WRAP_KIND_CLOSE_WORD;
 	if (cjkLineStartProhibitedRegex.test(segment)) return WRAP_KIND_CLOSE;
 	if (cjkBreakRegex.test(segment)) return WRAP_KIND_CJK;
 	return WRAP_KIND_WORD;
 }
 
-export function shouldJoinWrapToken(prevKind: number, nextKind: number): boolean {
+export function shouldJoinWrapToken(prevKind: WrapKind, nextKind: WrapKind): boolean {
 	if (prevKind === WRAP_KIND_SPACE) return nextKind === WRAP_KIND_SPACE;
 	if (nextKind === WRAP_KIND_SPACE) return false;
 	if (prevKind === WRAP_KIND_OPEN) return true;
-	if (nextKind === WRAP_KIND_CLOSE) return true;
+	if (nextKind === WRAP_KIND_CLOSE || nextKind === WRAP_KIND_CLOSE_WORD) return true;
+	if (prevKind === WRAP_KIND_CLOSE_WORD) return nextKind === WRAP_KIND_WORD;
 	return prevKind === WRAP_KIND_WORD && nextKind === WRAP_KIND_WORD;
 }
 
@@ -1015,7 +1021,7 @@ function splitIntoTokensWithAnsi(text: string): string[] {
 	const tokens: string[] = [];
 	let current = "";
 	let pendingAnsi = ""; // ANSI codes waiting to be attached to next visible content
-	let currentKind = -1;
+	let currentKind: WrapKind | undefined;
 	let i = 0;
 
 	const flushCurrent = (): void => {
@@ -1024,7 +1030,7 @@ function splitIntoTokensWithAnsi(text: string): string[] {
 		}
 		tokens.push(current);
 		current = "";
-		currentKind = -1;
+		currentKind = undefined;
 	};
 
 	while (i < text.length) {
@@ -1053,7 +1059,7 @@ function splitIntoTokensWithAnsi(text: string): string[] {
 					: WRAP_KIND_WORD
 				: classifyWrapGrapheme(segment);
 
-			if (current && !shouldJoinWrapToken(currentKind, segmentKind)) {
+			if (current && currentKind !== undefined && !shouldJoinWrapToken(currentKind, segmentKind)) {
 				flushCurrent();
 			}
 

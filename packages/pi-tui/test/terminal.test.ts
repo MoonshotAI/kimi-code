@@ -696,7 +696,7 @@ describe("ProcessTerminal drainInput", () => {
 		};
 	}
 
-	it("disables mouse/focus tracking, sends DSR barrier on TTY, and wakes immediately on \\x1b[0n", async () => {
+	it("disables mouse/focus tracking, sends DA1 barrier on TTY, ignores in-flight \\x1b[0n, and wakes on DA1 reply even over quiet high-RTT SSH", async () => {
 		mock.timers.enable({ apis: ["setTimeout"] });
 		const harness = setupDrain({ stdinTTY: true, stdoutTTY: true });
 		const forwarded: string[] = [];
@@ -709,19 +709,18 @@ describe("ProcessTerminal drainInput", () => {
 				resolved = true;
 			});
 
-			assert.deepEqual(harness.writes, [DISABLE_MOUSE_AND_FOCUS, "\x1b[5n"]);
+			assert.deepEqual(harness.writes, [DISABLE_MOUSE_AND_FOCUS, "\x1b[c"]);
 			assert.equal(harness.hasStdinListener(), true);
 
-			// Simulate high-RTT mouse motion traffic arriving for 200ms before DSR OK reply.
-			for (let elapsed = 0; elapsed < 200; elapsed += 25) {
-				mock.timers.tick(25);
-				harness.emitStdin(`\x1b[<35;${elapsed};10M`);
-				await Promise.resolve();
-				assert.equal(resolved, false);
-			}
+			mock.timers.tick(180);
+			await Promise.resolve();
+			assert.equal(resolved, false);
 
-			// DSR OK reply wakes drainInput immediately without waiting for idleMs or maxMs.
 			harness.emitStdin("\x1b[0n");
+			await Promise.resolve();
+			assert.equal(resolved, false);
+
+			harness.emitStdin("\x1b[?62;22c");
 			await drainPromise;
 			assert.equal(resolved, true);
 			assert.equal(harness.hasStdinListener(), false);
@@ -733,7 +732,7 @@ describe("ProcessTerminal drainInput", () => {
 		}
 	});
 
-	it("detects \\x1b[0n split across multiple chunks and Buffer payloads", async () => {
+	it("detects DA1 reply split across multiple chunks and Buffer payloads", async () => {
 		mock.timers.enable({ apis: ["setTimeout"] });
 		const harness = setupDrain({ stdinTTY: true, stdoutTTY: true });
 
@@ -748,12 +747,12 @@ describe("ProcessTerminal drainInput", () => {
 			await Promise.resolve();
 			assert.equal(resolved, false);
 
-			harness.emitStdin(Buffer.from("[0"));
+			harness.emitStdin(Buffer.from("[?62;"));
 			mock.timers.tick(10);
 			await Promise.resolve();
 			assert.equal(resolved, false);
 
-			harness.emitStdin(Buffer.from("n"));
+			harness.emitStdin(Buffer.from("22c"));
 			await drainPromise;
 			assert.equal(resolved, true);
 			assert.equal(harness.hasStdinListener(), false);
@@ -763,33 +762,33 @@ describe("ProcessTerminal drainInput", () => {
 		}
 	});
 
-	it("resolves immediately when \\x1b[0n arrives synchronously during the DSR write", async () => {
+	it("resolves immediately when DA1 reply arrives synchronously during the barrier write", async () => {
 		const harness = setupDrain({
 			stdinTTY: true,
 			stdoutTTY: true,
 			onWrite(data) {
-				if (data === "\x1b[5n") {
-					harness.emitStdin("\x1b[0n");
+				if (data === "\x1b[c") {
+					harness.emitStdin("\x1b[?62;22c");
 				}
 			},
 		});
 
 		try {
 			await harness.terminal.drainInput(1000, 50);
-			assert.deepEqual(harness.writes, [DISABLE_MOUSE_AND_FOCUS, "\x1b[5n"]);
+			assert.deepEqual(harness.writes, [DISABLE_MOUSE_AND_FOCUS, "\x1b[c"]);
 			assert.equal(harness.hasStdinListener(), false);
 		} finally {
 			harness.cleanup();
 		}
 	});
 
-	it("writes Kitty pop and mouse/focus disable before sending the DSR barrier", async () => {
+	it("writes Kitty pop and mouse/focus disable before sending the DA1 barrier, and sends no query when maxMs <= 0", async () => {
 		const harness = setupDrain({
 			stdinTTY: true,
 			stdoutTTY: true,
 			onWrite(data) {
-				if (data === "\x1b[5n") {
-					harness.emitStdin("\x1b[0n");
+				if (data === "\x1b[c") {
+					harness.emitStdin("\x1b[?1;2c");
 				}
 			},
 		});
@@ -797,43 +796,27 @@ describe("ProcessTerminal drainInput", () => {
 
 		try {
 			await harness.terminal.drainInput(1000, 50);
-			assert.deepEqual(harness.writes, ["\x1b[<u", DISABLE_MOUSE_AND_FOCUS, "\x1b[5n"]);
+			assert.deepEqual(harness.writes, ["\x1b[<u", DISABLE_MOUSE_AND_FOCUS, "\x1b[c"]);
+			harness.writes.length = 0;
+			await harness.terminal.drainInput(0, 50);
+			assert.deepEqual(harness.writes, [DISABLE_MOUSE_AND_FOCUS]);
 		} finally {
 			harness.cleanup();
 		}
 	});
 
-	it("falls back to idleMs and maxMs when a TTY terminal does not answer \\x1b[5n", async () => {
+	it("falls back to maxMs when a TTY terminal does not answer \\x1b[c", async () => {
 		mock.timers.enable({ apis: ["setTimeout"] });
-		const idleHarness = setupDrain({ stdinTTY: true, stdoutTTY: true });
-		try {
-			let resolved = false;
-			const drainPromise = idleHarness.terminal.drainInput(1000, 50).then(() => {
-				resolved = true;
-			});
-			mock.timers.tick(49);
-			await Promise.resolve();
-			assert.equal(resolved, false);
-			mock.timers.tick(1);
-			await drainPromise;
-			assert.equal(resolved, true);
-		} finally {
-			idleHarness.cleanup();
-		}
-
 		const maxHarness = setupDrain({ stdinTTY: true, stdoutTTY: true });
 		try {
 			let resolved = false;
 			const drainPromise = maxHarness.terminal.drainInput(120, 50).then(() => {
 				resolved = true;
 			});
-			for (let elapsed = 0; elapsed < 90; elapsed += 30) {
-				mock.timers.tick(30);
-				maxHarness.emitStdin("\x1b[<35;1;1M");
-				await Promise.resolve();
-				assert.equal(resolved, false);
-			}
-			mock.timers.tick(30);
+			mock.timers.tick(119);
+			await Promise.resolve();
+			assert.equal(resolved, false);
+			mock.timers.tick(1);
 			await drainPromise;
 			assert.equal(resolved, true);
 		} finally {
@@ -842,7 +825,7 @@ describe("ProcessTerminal drainInput", () => {
 		}
 	});
 
-	it("skips DSR query when stdin or stdout is not a TTY and uses idleMs fallback", async () => {
+	it("skips DA1 query when stdin or stdout is not a TTY and uses idleMs fallback", async () => {
 		mock.timers.enable({ apis: ["setTimeout"] });
 		for (const flags of [
 			{ stdinTTY: false, stdoutTTY: true },
@@ -857,8 +840,7 @@ describe("ProcessTerminal drainInput", () => {
 				});
 
 				assert.deepEqual(harness.writes, [DISABLE_MOUSE_AND_FOCUS]);
-				// Stray \x1b[0n should not short-circuit when no DSR query was sent.
-				harness.emitStdin("\x1b[0n");
+				harness.emitStdin("\x1b[?62;22c");
 				await Promise.resolve();
 				assert.equal(resolved, false);
 

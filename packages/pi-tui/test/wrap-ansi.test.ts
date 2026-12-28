@@ -1,6 +1,14 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { isLineEndProhibited, isLineStartProhibited, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../src/utils.ts";
+import {
+	classifyWrapGrapheme,
+	stripTerminalSequences,
+	visibleWidth,
+	WRAP_KIND_CLOSE,
+	WRAP_KIND_CLOSE_WORD,
+	WRAP_KIND_OPEN,
+	wrapTextWithAnsi,
+} from "../src/utils.ts";
 
 describe("wrapTextWithAnsi", () => {
 	describe("underline styling", () => {
@@ -330,13 +338,19 @@ describe("wrapTextWithAnsi with CJK kinsoku rules", () => {
 			"、。，．·：；？！‼⁇⁈⁉…‥—–―～〜）」』】》〉〕〗〙〛｝］｠”’〟％‰‱°℃℉ーァィゥェォッャュョヮヵヶぁぃぅぇぉっゃゅょゎ";
 		const endProhibited = "（「『【《〈〔〖〘〚｛［｟“‘〝";
 		for (const char of startProhibited) {
-			assert.strictEqual(isLineStartProhibited(char), true, `expected start-prohibited: ${char}`);
-			assert.strictEqual(isLineEndProhibited(char), false, `unexpected end-prohibited: ${char}`);
+			const kind = classifyWrapGrapheme(char);
+			assert.ok(kind === WRAP_KIND_CLOSE || kind === WRAP_KIND_CLOSE_WORD, `expected start-prohibited: ${char}`);
 		}
 		for (const char of endProhibited) {
-			assert.strictEqual(isLineEndProhibited(char), true, `expected end-prohibited: ${char}`);
-			assert.strictEqual(isLineStartProhibited(char), false, `unexpected start-prohibited: ${char}`);
+			assert.strictEqual(classifyWrapGrapheme(char), WRAP_KIND_OPEN, `expected end-prohibited: ${char}`);
 		}
+	});
+
+	it("keeps Western contractions, quoted words with trailing ASCII punctuation, and degree units whole", () => {
+		assert.deepStrictEqual(wrapTextWithAnsi("Hello, it’s me", 10), ["Hello,", "it’s me"]);
+		assert.deepStrictEqual(wrapTextWithAnsi("You can’t do that", 8), ["You", "can’t do", "that"]);
+		assert.deepStrictEqual(wrapTextWithAnsi("say “foo”, bar", 9), ["say", "“foo”,", "bar"]);
+		assert.deepStrictEqual(wrapTextWithAnsi("Temp is 20°C today", 11), ["Temp is", "20°C today"]);
 	});
 
 	it("avoids forbidden closing punctuation at line start and opening punctuation at line end at widths 14..22", () => {
