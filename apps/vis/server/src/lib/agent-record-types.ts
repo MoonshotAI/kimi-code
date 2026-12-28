@@ -74,7 +74,7 @@ import type {
   ContextClear,
   ContextUndo,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer, ToolsSettled } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import type { TurnCancel, TurnEnded, TurnPrompt, TurnSteer, TurnSubagentModel, ToolsSettled } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type {
   TurnStepInterruptedPayload,
   TurnStepRetryingPayload,
@@ -246,6 +246,7 @@ export type AgentRecord =
   | WireRecordOf<'turn.steer', TurnSteer>
   | WireRecordOf<'turn.step.interrupted', TurnStepInterruptedPayload>
   | WireRecordOf<'turn.step.retrying', TurnStepRetryingPayload>
+  | WireRecordOf<'turn.subagent_model', TurnSubagentModel>
   | WireRecordOf<'usage.record', UsageRecord>
   | ContextUpdateTokenCountRecord
   | MicroCompactionApplyRecord

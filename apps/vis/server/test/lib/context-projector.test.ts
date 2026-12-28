@@ -20,6 +20,22 @@ describe('context-projector', () => {
   let cleanup: (() => Promise<void>) | null = null;
   afterEach(async () => { if (cleanup) await cleanup(); cleanup = null; });
 
+  it('keeps late feedback attribution out of the model context', async () => {
+    const fixture = await buildSessionFixture('sample-main');
+    cleanup = fixture.cleanup;
+    const wire = await readAgentWire(join(fixture.sessionDir, 'agents', 'main', 'wire.jsonl'));
+    const before = projectContext(wire.records);
+    expect(before.messages.length).toBeGreaterThan(0);
+    expect(projectContext([...wire.records, {
+      lineNo: wire.records.length + 1,
+      raw: {},
+      data: {
+        type: 'turn.subagent_model', agentId: 'main', turnId: 0,
+        modelStep: { step: 1, role: 'subagent', provider: 'example', model: 'helper', isKfc: false },
+      },
+    }])).toEqual(before);
+  });
+
   it('projects messages and aggregates usage', async () => {
     const { sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
     cleanup = c;

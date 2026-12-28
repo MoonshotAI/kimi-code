@@ -1280,6 +1280,19 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'turn.subagent_model': {
+    tone: 'subagent',
+    label: 'subagent model',
+    headline: ({ turnId, modelStep }) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>turn {turnId} · step {modelStep.step}</Mono>
+          <span className="truncate">{modelStep.provider} / {modelStep.model}</span>
+        </span>
+      ),
+    }),
+  },
+
   'turn.ended': {
     tone: 'turn',
     label: 'turn✓',

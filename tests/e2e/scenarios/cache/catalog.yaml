@@ -1004,6 +1004,11 @@ sources:
     entries: [D4]
 
   - kind: record
+    name: turn.subagent_model
+    affects: nothing
+    reason: Attributes a late subagent request to a past reply for feedback. Neither agent reads it when building model requests.
+
+  - kind: record
     name: usage.record
     affects: nothing
     reason: Token usage for accounting and display.

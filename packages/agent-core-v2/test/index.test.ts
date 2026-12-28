@@ -97,6 +97,7 @@ const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
   'changeNotifier.snapshot',
   'environment.set_binding',
   'turn.ended',
+  'turn.subagent_model',
   'prompt.aborted',
   'prompt.completed',
   'prompt.steered',

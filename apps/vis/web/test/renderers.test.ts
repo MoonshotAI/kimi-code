@@ -65,6 +65,19 @@ const HISTORICAL_OR_HEADER_TYPES = new Set([
 ]);
 
 describe('wire renderers', () => {
+  it('shows the original turn and step for a late subagent model', () => {
+    const renderer = WIRE_RENDERERS['turn.subagent_model'];
+    const headline = renderer.headline({
+      type: 'turn.subagent_model',
+      agentId: 'main',
+      turnId: 7,
+      modelStep: { role: 'subagent', step: 2, provider: 'example', model: 'helper', isKfc: false },
+    });
+    const markup = renderToStaticMarkup(headline.main);
+    expect(markup).toContain('turn 7 · step 2');
+    expect(markup).toContain('example / helper');
+  });
+
   it('covers every durable record and renders MCP failure resolution', async () => {    const manifestPath = resolve(
       import.meta.dirname,
       '../../../../packages/agent-core-v2/docs/wire-manifest.d.ts',
