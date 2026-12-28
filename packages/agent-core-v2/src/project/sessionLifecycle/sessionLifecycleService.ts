@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
 import { join } from 'pathe';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -157,6 +155,7 @@ import {
     type ForkSessionOptions,
     type MoveSessionOptions,
     changesOpenSession,
+    createSessionId,
     requestsDirs,
   type ResumeSessionOptions,
     type SessionArchivedEvent,
@@ -1820,10 +1819,6 @@ function isMissingFileError(error: unknown): boolean {
   if (unwrapped === null || typeof unwrapped !== 'object') return false;
   const code = (unwrapped as { readonly code?: unknown }).code;
   return code === 'ENOENT';
-}
-
-function createSessionId(): string {
-  return `session_${randomUUID()}`;
 }
 
 function forkedRecord(agentId: string): WireRecord {

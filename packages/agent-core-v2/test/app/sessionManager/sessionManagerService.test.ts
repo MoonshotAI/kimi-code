@@ -153,6 +153,60 @@ async function drainMicrotasks(ticks = 50): Promise<void> {
 }
 
 describe('SessionManager', () => {
+  it.each(['saved', 'rolled back'])('waits for a new session to be %s before resuming it, without holding up other sessions', async result => {
+    const fake = controller();
+    const workspace = {
+      id: 'workspace-1',
+      root: '/workspace',
+      program: { sessionControllerGeneration: 'generation-1', createSessionController: () => fake.service },
+    } as unknown as ProjectInstance;
+    const order: string[] = [];
+    let visible = true;
+    const manager = makeSessionManager(workspaceManager(workspace), {
+      get: async (id: string) => id === 'other' || visible ? { projectId: workspace.id, cwd: workspace.root } : undefined,
+    } as unknown as ISessionIndex);
+    let publish!: (id: string) => void;
+    let finish!: () => void;
+    const listed = new Promise<string>(resolve => { publish = resolve; });
+    const saving = new Promise<void>(resolve => { finish = resolve; });
+    vi.spyOn(fake.service, 'create').mockImplementation(async opts => {
+      publish(opts.sessionId ?? fake.handle.id);
+      await saving;
+      order.push(result);
+      if (result === 'rolled back') {
+        visible = false;
+        throw new Error('index sync failed');
+      }
+      return fake.handle;
+    });
+    vi.spyOn(fake.service, 'resume').mockImplementation(async id => {
+      order.push(id);
+      return fake.handle;
+    });
+    const creation = manager.create({ workDir: workspace.root });
+    const id = await listed;
+    const resumed = manager.resume(id);
+    const second = manager.resume(id);
+    try {
+      await manager.resume('other');
+      const before = order.slice();
+      finish();
+      if (result === 'rolled back') {
+        await expect(creation).rejects.toThrow('index sync failed');
+        expect(await Promise.all([resumed, second])).toEqual([undefined, undefined]);
+      } else {
+        await creation;
+        expect(await resumed).toBe(fake.handle);
+        expect(await second).toBe(fake.handle);
+      }
+      expect(before).toEqual(['other']);
+      expect(order).toEqual(result === 'saved' ? ['other', result, id] : ['other', result]);
+    } finally {
+      finish();
+      manager.dispose();
+    }
+  });
+
   it('serializes resume, close, and lifecycle critical sections per session', async () => {
     const didCreate = new Emitter<SessionCreatedEvent>();
     const didClose = new Emitter<SessionClosedEvent>();

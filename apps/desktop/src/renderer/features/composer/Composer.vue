@@ -16,6 +16,9 @@ export type ComposerEmits = {
 </script>
 
 <script setup lang="ts">
+import { promptStore } from '../../client/stores/prompt';
+import { firstPromptsFor, setFirstPromptComposition, takeFirstDraft, type FirstPrompt } from '../../client/lib/firstPromptDrafts';
+import FirstPromptNotice from './FirstPromptNotice.vue';
 import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
 import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserMentionReference, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
@@ -119,7 +122,13 @@ const {
 } = useSessionMentionSearch();
 const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
 
-const scopeId = computed(() => props.draftScopeKey ?? sessionId.value);
+const firstPrompts = computed(() => isSideChat.value ? [] : firstPromptsFor(
+  activeWorkspaceId.value, sessionId.value, promptStore().draftEntryNonce,
+));
+const firstPrompt = computed(() => firstPrompts.value.find(item => item.status === 'pending'));
+const scopeId = computed(() => props.draftScopeKey ?? firstPrompt.value?.id ?? sessionId.value);
+const waitingToSend = computed(() => firstPrompt.value !== undefined || (!sessionId.value && starting.value));
+const canEdit = computed(() => !waitingToSend.value || firstPrompt.value !== undefined);
 const running = computed(() => activity.value !== 'idle');
 const stopButtonVisible = computed(() =>
   isSideChat.value
@@ -147,7 +156,9 @@ const modKeyLabel = computed(() => formatShortcutText(['mod'])[0] ?? 'Ctrl');
 const placeholder = computed(() =>
   props.placeholderText !== undefined
     ? props.placeholderText
-    : starting.value
+    : firstPrompt.value
+      ? t('composer.draftWhileWaiting')
+      : starting.value
       ? t('composer.starting')
       : running.value && !isSideChat.value
         ? runningSendMode.value === 'steer'
@@ -431,7 +442,7 @@ onMounted(() => {
   releaseBrowserTarget = browserReferenceHost?.registerTarget({ editor: () => editor, accept: acceptBrowserCapture });
   handleInventoryChange(editor.getAttachmentInventory());
   editor.refreshAttachmentLabels();
-  editor.setEditable(!starting.value);
+  editor.setEditable(canEdit.value);
   editorRef.value = editor;
   stopMentionSelectionSync = startMentionSelectionSync(() => editorHostRef.value);
 
@@ -477,6 +488,7 @@ onMounted(() => {
   }
 
   restoreSessionState(scopeId.value);
+  if (firstPrompt.value && !sessionId.value && !isMobile.value) editor.focus();
   remintPreviews();
   adoptStoredDrafts();
 
@@ -485,7 +497,10 @@ onMounted(() => {
     (newSid, oldSid) => {
       if (!editor || newSid === oldSid) return;
       const previousScope = composerSessionScope(oldSid);
-      if (editorSessionScope === previousScope) editor.stashState(previousScope);
+      if (editorSessionScope === previousScope) {
+        if (firstPrompt.value && firstPrompt.value.id === newSid && !oldSid) discardStashedEditorState(previousScope);
+        else editor.stashState(previousScope);
+      }
       restoreSessionState(newSid);
       adoptStoredDrafts();
     },
@@ -505,10 +520,7 @@ onMounted(() => {
 
   watchForeignEntries();
 
-  watch(
-    () => starting.value,
-    (starting) => editor?.setEditable(!starting),
-  );
+  watch(canEdit, editable => editor?.setEditable(editable));
 
   watch(highlightCommands, (commands) => editor?.setSlashCommands(commands));
 
@@ -1019,7 +1031,7 @@ const { currentSubmitDecision, isBlockedByProjectTrust, canSend } = useSubmitDec
   text,
   editor: () => editor,
   isSideChat: () => isSideChat.value,
-  submitDisabled: () => props.submitDisabled === true,
+  submitDisabled: () => waitingToSend.value || props.submitDisabled === true,
   sessionBlocked: () => props.sessionSubmitBlockedReason !== undefined,
   context: () => ({
     skills: skills.value,
@@ -1042,6 +1054,7 @@ const { submitComposer, sendWhileRunning, clearAfterDispatch } = useComposerSubm
   isSideChat: () => isSideChat.value,
   running: () => running.value,
   sending: () => sending.value,
+  blocked: () => waitingToSend.value,
   runningSendMode: () => runningSendMode.value,
   sessionBlocked: () => props.sessionSubmitBlockedReason !== undefined,
   deferReset: () => props.deferSubmitReset === true,
@@ -1082,7 +1095,17 @@ function clearCompositionEndTimer(): void {
   }
 }
 
+let composingFirst: string | undefined;
+function finishFirstComposition(): void {
+  if (composingFirst) setFirstPromptComposition(composingFirst, false);
+  composingFirst = undefined;
+}
+
+onUnmounted(finishFirstComposition);
+
 function handleCompositionStart(): void {
+  composingFirst = firstPrompt.value?.id;
+  if (composingFirst) setFirstPromptComposition(composingFirst, true);
   clearCompositionEndTimer();
   isComposingText = true;
 }
@@ -1092,6 +1115,7 @@ function handleCompositionEnd(): void {
   compositionEndTimer = setTimeout(() => {
     compositionEndTimer = null;
     isComposingText = false;
+    finishFirstComposition();
   }, 0);
 }
 
@@ -1360,6 +1384,29 @@ function closeOverlays(): void {
 
 const isEmpty = () => text.value.trim().length === 0 && activeAttachmentEntries.value.length === 0;
 
+function restoreFirstInput(first: FirstPrompt, field: 'original' | 'followUp'): void {
+  const saved = first[field];
+  if (!saved || !editor || firstPrompt.value || !isEmpty() || editor.getText() || !firstPrompts.value.includes(first)) return;
+  loadForEdit(saved.text, saved.snapshot);
+  if (saved.snapshot) saveDraftSnapshot(scopeId.value, saved.snapshot);
+  takeFirstDraft(first, field);
+}
+
+function restoreAfterFirst(): void {
+  if (firstPrompt.value || !editor) return;
+  for (const item of firstPrompts.value) {
+    if (item.entry === undefined || item.status === 'pending') continue;
+    if (sessionId.value ? item.session !== sessionId.value : item.entry !== promptStore().draftEntryNonce) continue;
+    item.entry = undefined;
+    if (item.followUp) restoreFirstInput(item, 'followUp');
+    else if (item.status === 'failed') restoreFirstInput(item, 'original');
+  }
+}
+
+onMounted(restoreAfterFirst);
+watch(firstPrompts, restoreAfterFirst, { flush: 'post' });
+watch(firstPrompt, restoreAfterFirst, { flush: 'post' });
+
 function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): void {
   history.push(text, snapshot);
 }
@@ -1501,6 +1548,14 @@ function openHostSetup(): void {
     @dragleave="handleDragLeave"
     @drop="handleDrop"
   >
+    <FirstPromptNotice
+      v-for="item in firstPrompts"
+      :key="item.id"
+      :item="item"
+      :can-restore="!firstPrompt && isEmpty()"
+      @restore="restoreFirstInput(item, $event)"
+      @dismiss="takeFirstDraft(item, $event)"
+    />
     <BrowserReferenceDetails :state="browserDetails.state.value" @resolve="browserDetails.finish" />
     <MediaLightbox
       v-if="previewMedia"
@@ -1624,7 +1679,7 @@ function openHostSetup(): void {
         :host-setup-id="hostSetupId"
         :stop-button-visible="stopButtonVisible"
         :interrupt-armed="props.interruptArmed"
-        :starting="starting"
+        :starting="waitingToSend"
         :can-send="canSend"
         :is-inside-add-menu="(target) => addMenu?.el?.contains(target) ?? false"
         @add-files="onAddFiles"
