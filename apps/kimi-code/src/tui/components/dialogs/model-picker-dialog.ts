@@ -486,6 +486,7 @@ class ModelListView extends ScrollView {
       borderColor: themeColor('primary'),
       paddingLeft: 0,
       paddingRight: 0,
+      scrollbarGutter: 'stable',
       overscrollBehavior: 'contain',
       userSelect: 'none',
     });
@@ -601,7 +602,7 @@ class ModelListView extends ScrollView {
       minWidth: 0,
       userSelect: 'none',
     });
-    const rightGutter = singleLine('   ', {
+    const rightGutter = singleLine('  ', {
       flexShrink: 0,
       userSelect: 'none',
     });
@@ -710,7 +711,7 @@ class ModelListView extends ScrollView {
       node.metaText.hidden = true;
     }
 
-    node.rightGutter.textContent = '   ';
+    node.rightGutter.textContent = '  ';
     node.rightGutter.style.backgroundColor = rowBg;
   }
 

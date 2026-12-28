@@ -14,6 +14,7 @@ import {
   type DomComponent,
   type TextArea,
   type TextAreaMark,
+  type TuiKeyboardEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
 import type { SubmitKey } from '#/tui/config';
@@ -335,8 +336,28 @@ export class Composer
     return { lines: this.getLines(), ...this.getCursor() };
   }
 
+  private acceptsUnfocusedInput(): boolean {
+    return (
+      this.focused &&
+      this.isTerminalFocused &&
+      this.textArea.isConnected &&
+      this.host.document.activeElement === null
+    );
+  }
+
   private listen(): void {
     const { root, textArea } = this.view;
+    const onTextAreaKeydown = (event: TuiKeyboardEvent): void => {
+      const key = readKey(event);
+      this.pastedText = undefined;
+      this.keyEdit = undefined;
+      if (this.handleKey(key) === 'handled') {
+        event.preventDefault();
+        return;
+      }
+      this.keyEdit = editOf(key);
+      if (this.keyEdit.kind === 'type') this.burst?.onPlainChar(Date.now());
+    };
     root.addEventListener('pointerdown', ({ button, target }) => {
       if (button === 'left' && target !== textArea && this.isTerminalFocused) textArea.focus();
     });
@@ -353,23 +374,49 @@ export class Composer
       event.preventDefault();
       this.handlePaste(event.text);
     });
-    textArea.addEventListener('keydown', (event) => {
-      const key = readKey(event);
-      this.pastedText = undefined;
-      this.keyEdit = undefined;
-      if (this.handleKey(key) === 'handled') {
-        event.preventDefault();
-        return;
-      }
-      this.keyEdit = editOf(key);
-      if (this.keyEdit.kind === 'type') this.burst?.onPlainChar(Date.now());
-    });
+    textArea.addEventListener('keydown', onTextAreaKeydown);
     textArea.addEventListener('input', () => {
       if (this.keyEdit === undefined) return;
       this.historyPlace = AT_DRAFT;
       this.textChanged();
       this.completeAfter(this.keyEdit);
     });
+
+    let rootAbort: AbortController | undefined;
+    root.onConnect = () => {
+      rootAbort?.abort();
+      rootAbort = new AbortController();
+      const docRoot = root.ownerDocument?.root;
+      if (docRoot === undefined) return;
+      docRoot.addEventListener(
+        'paste',
+        (event) => {
+          if (event.target !== docRoot || event.defaultPrevented || !this.acceptsUnfocusedInput()) {
+            return;
+          }
+          event.preventDefault();
+          textArea.focus();
+          this.handlePaste(event.text);
+        },
+        { signal: rootAbort.signal },
+      );
+      docRoot.addEventListener(
+        'keydown',
+        (event) => {
+          if (event.target !== docRoot || event.defaultPrevented || !this.acceptsUnfocusedInput()) {
+            return;
+          }
+          if (matchesKey(event.sequence, Key.tab)) return;
+          if (!matchesKey(event.sequence, Key.escape)) textArea.focus();
+          onTextAreaKeydown(event);
+        },
+        { signal: rootAbort.signal },
+      );
+    };
+    root.onDisconnect = () => {
+      rootAbort?.abort();
+      rootAbort = undefined;
+    };
   }
 
   private handleKey(key: KeyPress): KeyOutcome {
