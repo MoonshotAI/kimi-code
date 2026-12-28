@@ -319,14 +319,27 @@ describe('choosing the plugin to add', () => {
     expect(api.installPlugin).not.toHaveBeenCalled();
   });
 
-  it('sizes the source input and the folder button to the 32px row', async () => {
+  it('renders the folder picker as a 32px icon button with a matching tooltip', async () => {
     render(AddPluginDialog, { open: true }, { plugins: [clientPinia] });
     await settle();
     expect(source().classList.contains('ui-input--sm')).toBe(true);
     const browse = screen.getByRole('button', { name: msg('settings.plugins.browseFolder') });
-    expect(browse.textContent?.trim()).toBe('Choose folder');
-    expect(browse.classList.contains('ui-button--md')).toBe(true);
+    expect(browse.getAttribute('aria-label')).toBe('Choose folder');
+    expect(browse.classList.contains('ui-icon-button--md')).toBe(true);
+    expect(browse.querySelector('svg[data-icon="folder-jump"]')).not.toBeNull();
     expect(browse.parentElement).toBe(source().parentElement);
+
+    vi.useFakeTimers();
+    try {
+      document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+      browse.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 24, clientY: 18 }));
+      await vi.advanceTimersByTimeAsync(1000);
+      const tooltip = screen.getByRole('tooltip');
+      expect(textOf(tooltip)).toBe('Choose folder');
+      expect(tooltip.classList.contains('ui-tip__bubble--arrow')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('covers the dialog with the drop card only while a folder is held over it', async () => {

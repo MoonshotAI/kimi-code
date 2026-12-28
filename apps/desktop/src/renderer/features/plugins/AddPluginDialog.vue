@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon, Input } from '../../ui';
+import { Button, Dialog, Icon, IconButton, Input } from '../../ui';
 import {
   canPickLocalPluginDirectory,
   CUSTOM_INSTALL_ROW_ID,
@@ -324,17 +324,18 @@ function onDrop(event: DragEvent): void {
           :placeholder="t('settings.plugins.customInstallPlaceholder')"
           :aria-label="t('settings.plugins.customInstall')"
         />
-        <Button
+        <IconButton
           v-if="canBrowseFolder"
-          type="button"
-          variant="secondary"
           size="md"
           class="pp-browse-btn"
+          :label="t('settings.plugins.browseFolder')"
+          :tooltip="t('settings.plugins.browseFolder')"
+          tooltip-arrow
           :disabled="busy || previewPending"
           @click="browseLocalFolder"
         >
-          {{ t('settings.plugins.browseFolder') }}
-        </Button>
+          <Icon name="folder-jump" />
+        </IconButton>
       </div>
       <p v-if="failure" class="pp-error" role="alert">{{ failure }}</p>
       <p v-else class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
@@ -432,8 +433,18 @@ function onDrop(event: DragEvent): void {
   box-shadow: none;
 }
 
-.pp-browse-btn {
-  flex: none;
+.pp-input-row .pp-browse-btn {
+  color: var(--color-text);
+}
+
+.pp-input-row .pp-browse-btn:disabled {
+  opacity: 1;
+  color: var(--color-text-quaternary);
+}
+
+.pp-input-row .pp-browse-btn :deep(svg) {
+  width: 18px;
+  height: 18px;
 }
 
 .pp-custom-hint,
