@@ -36,6 +36,7 @@ export default {
   list: {
     search: 'Search sub-sessions',
     searchCount: 'Search {n} sub-session | Search {n} sub-sessions',
+    noMatch: 'No sub-sessions match “{query}”',
     groups: {
       waitingOnYou: 'Waiting on you',
       working: 'Working',

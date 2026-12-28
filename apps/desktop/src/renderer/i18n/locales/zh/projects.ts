@@ -36,6 +36,7 @@ export default {
   list: {
     search: '搜索子会话',
     searchCount: '搜索 {n} 个子会话',
+    noMatch: '没有与“{query}”匹配的子会话',
     groups: {
       waitingOnYou: '等你处理',
       working: '进行中',

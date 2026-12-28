@@ -280,6 +280,15 @@ describe('thread switcher', () => {
     press(input, 'Enter');
     expect(picked).toHaveLength(1);
   });
+
+  it('says in words that no sub-session matches the search', async () => {
+    const host = mount(ThreadSwitcher, { threads, roles, activeThreadId: 'keep' });
+    const input = host.querySelector('input')!;
+    input.value = ' zzz-nothing ';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(host.querySelector('.thread-switcher-none')?.textContent).toBe('No sub-sessions match “zzz-nothing”');
+  });
 });
 
 describe('thread title menus', () => {
