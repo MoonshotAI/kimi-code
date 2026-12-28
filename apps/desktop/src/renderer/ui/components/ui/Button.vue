@@ -218,7 +218,6 @@ const capParts = computed<CapPart[]>(() =>
 }
 .ui-button--xs .ui-button__spinner { width: 16px; height: 16px; }
 .ui-button--lg .ui-button__spinner { width: 20px; height: 20px; }
-.ui-button__spinner :deep(.ui-spinner__track) { stroke: currentColor; opacity: 0.3; }
 
 .ui-button__cap {
   display: inline-flex;
