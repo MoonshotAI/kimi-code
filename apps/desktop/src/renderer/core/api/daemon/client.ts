@@ -182,6 +182,18 @@ const CAPABILITY_PERMISSIONS_TIMEOUT_MS = 250_000;
 
 const WORKTREE_SLOW_REQUEST_TIMEOUT_MS = 2 * 60_000;
 
+const MCP_DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
+const MCP_TEST_TIMEOUT_MARGIN_MS = 10_000;
+const MCP_TEST_TIMEOUT_MAX_MS = 2_147_483_647;
+
+function mcpTestTimeoutMs(entry: AppMcpEntryConfig): number {
+  const configured = entry['startupTimeoutMs'];
+  const startup = typeof configured === 'number' && Number.isFinite(configured) && configured > 0
+    ? configured
+    : MCP_DEFAULT_STARTUP_TIMEOUT_MS;
+  return Math.min(startup + MCP_TEST_TIMEOUT_MARGIN_MS, MCP_TEST_TIMEOUT_MAX_MS);
+}
+
 function fromWireManagedError(data: {
   message: string;
   status?: number;
@@ -2131,7 +2143,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       name,
       entry,
       ...(target.scope === 'project' ? { project_id: target.projectId } : {}),
-    }, { ...options, sensitive: true });
+    }, { ...options, sensitive: true, timeoutMs: mcpTestTimeoutMs(entry) });
     return {
       status: data.status,
       message: data.message,

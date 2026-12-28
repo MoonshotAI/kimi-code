@@ -1135,6 +1135,46 @@ describe('DaemonKimiWebApi request timeout budgets', () => {
     await expect(createApi().pluginNetFetch('board', { url: 'https://example.com/', timeoutMs: asked })).rejects.toMatchObject({ timeoutMs: waits, phase: 'fetch' });
   });
 
+  it('lets an MCP connection test finish inside its configured startup window and still cancels on demand', async () => {
+    vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('signal timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    });
+    const slow = deferredResponse();
+    vi.mocked(fetch)
+      .mockImplementationOnce(async (_url, init) => {
+        const response = await slow.promise;
+        init?.signal?.throwIfAborted();
+        return response.clone();
+      })
+      .mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('This operation was aborted', 'AbortError')), { once: true });
+      }));
+    try {
+      const api = createApi();
+      const caller = new AbortController();
+      const config = { command: 'npx', startupTimeoutMs: 60_000 };
+      const testing = api.testMcpEntry('slow', config);
+      const aborting = api.testMcpEntry('slow', config, { scope: 'global' }, { signal: caller.signal })
+        .catch((error: unknown) => error);
+
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(vi.mocked(fetch).mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+      slow.resolve(envelope({ status: 'connected', message: 'Connected', tool_count: 1 }));
+      await expect(testing).resolves.toEqual({ status: 'connected', message: 'Connected', toolCount: 1 });
+
+      caller.abort();
+      expect(vi.mocked(fetch).mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+      expect(await aborting).toMatchObject({ name: 'AbortError' });
+    } finally {
+      slow.resolve(envelope({}));
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('ordinary session actions keep the default 30s budget', async () => {
     vi.mocked(fetch).mockImplementation(timeoutRejection);
     const api = createApi();
