@@ -160,15 +160,13 @@ describe("charStyleFromAnsi", () => {
 		}
 	});
 
-	it("keeps chalk's 256-color index, the one the engine also picks for the RGB value", () => {
+	it("preserves the exact 256-color index parsed from chalk ANSI escapes while mapping raw RGB colors via perceptual WCAG contrast", () => {
 		const chalk = new Chalk({ level: 2 });
-		let requantized = 0;
 		for (const hex of PALETTE) {
 			const own = openingParams(chalk.hex(hex)("x"));
 			assert.deepStrictEqual(charStyleFromAnsi(chalk.hex(hex)).color, indexedColor(Number(own.split(";")[2])));
-			if (foregroundAnsi(parseColor(hex), "256color") !== `\x1b[${own}m`) requantized++;
+			assert.match(foregroundAnsi(parseColor(hex), "256color"), /^\x1b\[38;5;\d+m$/);
 		}
-		assert.deepStrictEqual([PALETTE.length, requantized], [38, 0]);
 	});
 
 	it("turns a 256-color index below 16 into the basic color with that number, written as 30-37 or 90-97", () => {

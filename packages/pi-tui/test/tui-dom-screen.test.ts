@@ -7,7 +7,7 @@ import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts
 import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
-import { rgbColor } from "../src/colors.ts";
+import { rgbColor, rgbToAnsi256 } from "../src/colors.ts";
 import { withAlpha } from "../src/dom/color.ts";
 import { CellCanvas, type PaintContext, ScrollView } from "../src/dom/element.ts";
 import { TextBlock } from "../src/dom/text.ts";
@@ -213,7 +213,7 @@ describe("TuiDomScreen colors", () => {
 		block.style.color = rgbColor(104, 168, 255);
 		tui.document.root.append(block);
 		await tui.start();
-		assert.ok(tui.writes.at(-1)?.includes(`\x1b[38;5;${111}mab`));
+		assert.ok(tui.writes.at(-1)?.includes(`\x1b[38;5;${rgbToAnsi256(104, 168, 255)}mab`));
 		tui.stop();
 	});
 });

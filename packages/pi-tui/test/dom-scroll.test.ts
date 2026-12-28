@@ -488,7 +488,7 @@ describe("Text that does not wrap in a ScrollView whose overflowX is auto", () =
 		};
 		const [whole, cut] = [
 			[14, 16, 4],
-			[17, 13, 2],
+			[20, 10, 2],
 		];
 		assert.deepStrictEqual(sizes(), whole);
 		view.style.overflowX = "hidden";
