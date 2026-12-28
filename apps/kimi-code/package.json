@@ -35,6 +35,7 @@
   ],
   "type": "module",
   "imports": {
+    "#/tui/components/ui": "./src/tui/components/ui/index.ts",
     "#/tui/theme": "./src/tui/theme/index.ts",
     "#/tui/commands": "./src/tui/commands/index.ts",
     "#/cli/sub/web": "./src/cli/sub/web/index.ts",
