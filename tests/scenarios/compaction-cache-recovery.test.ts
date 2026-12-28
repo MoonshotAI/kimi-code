@@ -82,7 +82,12 @@ test('keeps the pending correction across a crash during a question, a smaller w
       expect(request.rawBody.split(summary)).toHaveLength(2);
     }
     expect(requests[3]!.texts('assistant')).toContain('Staying local.');
-    expect(model.requests('compaction')[0]!.view.messages.some(({ role }) => role === 'tool')).toBe(false);
+    const summaryMessages = model.requests('compaction')[0]!.view.messages;
+    const questionId = model.callId(1, 0);
+    expect(summaryMessages.flatMap(message => message.calls).at(-1)).toMatchObject({ name: 'AskUserQuestion', id: questionId });
+    expect(summaryMessages.filter(message => message.role === 'tool')).toMatchObject([
+      { callId: questionId, text: '[Tool result omitted for compaction]' },
+    ]);
     for (const request of requests.slice(2)) {
       expect(request.texts('user').filter(text => text === 'Ask about storage.')).toHaveLength(1);
     }

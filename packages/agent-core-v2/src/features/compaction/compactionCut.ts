@@ -2,18 +2,11 @@ import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import {
   createToolMessage,
   readToolLifecycleMeta,
-  stripPrefixBoundSignatures,
   type Message,
   type ToolDescription,
   type ToolMessage,
 } from '@moonshot-ai/core/llm/message';
-import {
-  collectCompactableUserMessages,
-  createCompactionContinuationMessage,
-  createCompactionElisionMessage,
-  isRealUserInput,
-  type CompactionRetentionStrategy,
-} from '#/agent/contextMemory/compactionHandoff';
+import { COMPACTION_CONTINUATION_VARIANT } from '#/agent/contextMemory/compactionHandoff';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 
@@ -24,20 +17,14 @@ import {
 } from './compactionBoundary';
 
 export const COMPACTION_TOOL_RESULT_STUB = '[Tool result omitted for compaction]';
-export const MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS = 4_096;
 
-const MAX_PRESERVED_TAIL_SUMMARY_RESERVE_RATIO = 0.25;
 const LOADABLE_TOOLS_VARIANT = 'loadable-tools';
 const TOOLS_REMOVED_BLOCK = /<tools_removed>\n?([\s\S]*?)\n?<\/tools_removed>/g;
 
-export interface PlanCompactionCutOptions {
-  readonly preserveLatestStep?: boolean;
-  readonly postCompactionBudget?: number;
-  readonly estimateMessage?: (message: Message) => number;
-  readonly keepThinking?: boolean;
+interface PlanCompactionCutOptions {
   readonly hasDanglingToolCalls?: boolean;
   readonly requiresSignedToolThinking?: boolean;
-  readonly strategy?: CompactionRetentionStrategy;
+  readonly hasUnloadedDynamicToolCall?: boolean;
 }
 
 export interface CompactionCut {
@@ -46,7 +33,7 @@ export interface CompactionCut {
   readonly summaryPrefix: readonly Message[];
   readonly toolStubs: readonly ToolMessage[];
   readonly compactedCount: number;
-  readonly preserveLatestStep: boolean;
+  readonly canPreserveLatestStep: boolean;
 }
 
 export function planCompactionCut(
@@ -55,51 +42,37 @@ export function planCompactionCut(
 ): CompactionCut {
   const { index: latestUsageIndex } = findLatestPostCompactionUsageIndex(messages);
   const stepStart = findLatestCommittedAssistantIndex(messages);
-  if (stepStart < 0) {
+  const stepEnd = stepStart < 0 ? messages.length : findAssistantStepEnd(messages, stepStart);
+  const closed =
+    stepStart >= 0 &&
+    !options?.hasDanglingToolCalls &&
+    isStepToolExchangeClosed(messages, stepStart, stepEnd);
+  const anchorIndex = closed ? stepStart : latestUsageIndex;
+  const anchor = messages[anchorIndex];
+  if (anchor?.role !== 'assistant') {
     return {
       anchorIndex: -1,
       latestUsageIndex,
       summaryPrefix: messages,
       toolStubs: [],
       compactedCount: messages.length,
-      preserveLatestStep: false,
-    };
-  }
-  const latestStepEnd = findAssistantStepEnd(messages, stepStart);
-  const stepExchangeClosed = isStepToolExchangeClosed(messages, stepStart, latestStepEnd);
-  if (options?.hasDanglingToolCalls === true || !stepExchangeClosed) {
-    if (latestUsageIndex < 0) {
-      return {
-        anchorIndex: -1,
-        latestUsageIndex: -1,
-        summaryPrefix: messages,
-        toolStubs: [],
-        compactedCount: messages.length,
-        preserveLatestStep: false,
-      };
-    }
-    return buildInclusiveCompactionCut(messages, latestUsageIndex, latestUsageIndex);
-  }
-
-  if (
-    options?.preserveLatestStep !== false &&
-    canPreserveLatestStep(messages, stepStart, latestStepEnd, options)
-  ) {
-    const summaryPrefix = messages.slice(0, stepStart);
-    return {
-      anchorIndex: findLatestPostCompactionUsageIndex(summaryPrefix).index,
-      latestUsageIndex,
-      summaryPrefix,
-      toolStubs: [],
-      compactedCount: stepStart,
-      preserveLatestStep: true,
+      canPreserveLatestStep: false,
     };
   }
 
-  return buildInclusiveCompactionCut(messages, stepStart, latestUsageIndex, latestStepEnd);
+  return {
+    anchorIndex,
+    latestUsageIndex,
+    summaryPrefix: messages.slice(0, anchorIndex + 1),
+    toolStubs: anchor.toolCalls.map((call) => createToolMessage(call.id, COMPACTION_TOOL_RESULT_STUB)),
+    compactedCount: closed ? stepEnd : findAssistantStepEnd(messages, anchorIndex),
+    canPreserveLatestStep:
+      closed && !options?.hasUnloadedDynamicToolCall &&
+      canPreserveLatestStep(messages, stepStart, stepEnd, options),
+  };
 }
 
-export function collectCarriedPrefixToolSchemas(
+function collectCarriedPrefixToolSchemas(
   prefix: readonly Message[],
   suffix: readonly Message[],
 ): ToolDescription[] {
@@ -133,34 +106,10 @@ export function collectCarriedPrefixToolSchemas(
 export function estimateCarriedPrefixToolTokens(
   prefix: readonly Message[],
   suffix: readonly Message[],
-  estimateMessage: (message: Message) => number = estimateMessageTokens,
 ): number {
   const tools = collectCarriedPrefixToolSchemas(prefix, suffix);
   if (tools.length === 0) return 0;
-  return estimateMessage({ role: 'system', content: [], tools });
-}
-
-function buildInclusiveCompactionCut(
-  messages: readonly Message[],
-  anchorIndex: number,
-  latestUsageIndex: number,
-  stepEnd = findAssistantStepEnd(messages, anchorIndex),
-): CompactionCut {
-  const anchor = messages[anchorIndex]!;
-  const toolStubs: ToolMessage[] = [];
-  if (anchor.role === 'assistant' && anchor.toolCalls.length > 0) {
-    for (const call of anchor.toolCalls) {
-      toolStubs.push(createToolMessage(call.id, COMPACTION_TOOL_RESULT_STUB));
-    }
-  }
-  return {
-    anchorIndex,
-    latestUsageIndex,
-    summaryPrefix: messages.slice(0, anchorIndex + 1),
-    toolStubs,
-    compactedCount: stepEnd,
-    preserveLatestStep: false,
-  };
+  return estimateMessageTokens({ role: 'system', content: [], tools });
 }
 
 function canPreserveLatestStep(
@@ -186,57 +135,7 @@ function canPreserveLatestStep(
     return false;
   }
 
-  const noTrailingAssistantOrTool = messages
-    .slice(stepEnd)
-    .every((message) => message.role !== 'assistant' && message.role !== 'tool');
-  if (!noTrailingAssistantOrTool) return false;
-
-  const postBudget = options?.postCompactionBudget;
-  if (postBudget === undefined || !Number.isFinite(postBudget)) return true;
-
-  const keepThinking = options?.keepThinking ?? false;
-  const baseEstimate =
-    options?.estimateMessage ??
-    ((message: Message) => estimateMessageTokens(message, { keepThinking }));
-  const strippedStepAnchor = stripPrefixBoundSignatures(stepAnchor);
-  const wireMessageTokens = (message: Message): number =>
-    message === stepAnchor ? baseEstimate(strippedStepAnchor) : baseEstimate(message);
-  const wireMessagesTokens = (entries: readonly Message[]): number => {
-    let total = 0;
-    for (const entry of entries) total += wireMessageTokens(entry);
-    return total;
-  };
-
-  const prefix = messages.slice(0, stepStart);
-  const suffix = dropLeadingToolResults(messages.slice(stepStart));
-  const carriedToolTokens = estimateCarriedPrefixToolTokens(prefix, suffix, baseEstimate);
-  const summaryReserve = Math.min(
-    MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS,
-    Math.floor(postBudget * MAX_PRESERVED_TAIL_SUMMARY_RESERVE_RATIO),
-  );
-  const continuationTokens = needsContinuationMessage(suffix)
-    ? wireMessageTokens(createCompactionContinuationMessage())
-    : 0;
-  const summarizedUsers = collectCompactableUserMessages(prefix);
-  const firstUser = summarizedUsers[0];
-  const laterUsers = firstUser === undefined ? [] : summarizedUsers.slice(1);
-  const firstUserTokens = firstUser === undefined ? 0 : wireMessageTokens(firstUser);
-  const laterUsersTokens = wireMessagesTokens(laterUsers);
-  const baseRequiredTokens =
-    firstUserTokens +
-    summaryReserve +
-    wireMessagesTokens(suffix) +
-    continuationTokens +
-    carriedToolTokens;
-  const elisionTokens =
-    laterUsers.length > 0 && baseRequiredTokens + laterUsersTokens > postBudget
-      ? wireMessageTokens(
-          createCompactionElisionMessage(laterUsersTokens, {
-            hasHead: firstUser !== undefined,
-          }),
-        )
-      : 0;
-  return baseRequiredTokens + elisionTokens <= postBudget;
+  return messages.slice(stepEnd).every((message) => message.role !== 'assistant' && message.role !== 'tool');
 }
 
 function findAssistantStepEnd(messages: readonly Message[], stepStart: number): number {
@@ -246,13 +145,16 @@ function findAssistantStepEnd(messages: readonly Message[], stepStart: number): 
     while (stepEnd < messages.length && messages[stepEnd]!.role === 'tool') stepEnd += 1;
     while (stepEnd < messages.length && isDynamicToolSchemaMessage(messages[stepEnd]!)) stepEnd += 1;
   }
+  const next = messages[stepEnd] as ContextMessage | undefined;
+  const origin = (next?.attributes?.origin as PromptOrigin | undefined) ?? next?.origin;
+  if (origin?.kind === 'injection' && origin.variant === COMPACTION_CONTINUATION_VARIANT) stepEnd += 1;
   return stepEnd;
 }
 
 function isStepToolExchangeClosed(
   messages: readonly Message[],
   stepStart: number,
-  stepEnd = messages.length,
+  stepEnd: number,
 ): boolean {
   const stepAnchor = messages[stepStart];
   if (stepAnchor?.role !== 'assistant' || stepAnchor.toolCalls.length === 0) return true;
@@ -262,19 +164,6 @@ function isStepToolExchangeClosed(
     if (entry.role === 'tool') answeredIds.add(entry.toolCallId);
   }
   return stepAnchor.toolCalls.every((call) => answeredIds.has(call.id));
-}
-
-function needsContinuationMessage(suffix: readonly Message[]): boolean {
-  const lateStart = suffix.findLastIndex((message) => message.role !== 'user') + 1;
-  if (suffix.slice(lateStart).some(isRealUserInput)) return false;
-  const assistantIndex = suffix.findLastIndex((message) => message.role === 'assistant');
-  return assistantIndex < 0 || isStepToolExchangeClosed(suffix, assistantIndex, lateStart);
-}
-
-function dropLeadingToolResults(messages: readonly Message[]): Message[] {
-  let start = 0;
-  while (start < messages.length && messages[start]!.role === 'tool') start += 1;
-  return messages.slice(start);
 }
 
 function isDynamicToolSchemaMessage(

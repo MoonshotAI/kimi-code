@@ -13,7 +13,7 @@ import {
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 
 export const POST_COMPACT_PRESERVED_TAIL_NOTE =
-  'The messages after this summary are the most recent step from before compaction, kept verbatim. The summary was written without seeing them, so something it says has not happened yet may already have happened in them.';
+  'The messages after this summary are the most recent step from before compaction, kept verbatim.';
 
 export interface PostCompactionBoundary {
   readonly summaryIndex: number;

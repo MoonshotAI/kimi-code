@@ -33,7 +33,7 @@ import type { RecordedEventEntry } from '../../../snapshot/events';
 import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import {
-  type AgentFullCompactionService,
+  planCompactionCut,
   type CompactionCut,
   shrinkCompactionHistoryAfterOverflow,
 } from '#/features/compaction/fullCompactionService';
@@ -805,11 +805,7 @@ export class Conversation {
   }
 
   canRejectCompaction(): boolean {
-    const cut = this.planCut();
-    return (
-      cut.summaryPrefix.length > 1 ||
-      (cut.preserveLatestStep && this.planCut(false).summaryPrefix.length > 1)
-    );
+    return this.planCut().summaryPrefix.length > 1;
   }
 
   async compact(rejected = false): Promise<boolean> {
@@ -818,16 +814,10 @@ export class Conversation {
       estimateMessageTokens(message, { keepThinking });
     const cut = this.planCut();
     const prefix = cut.summaryPrefix;
-    let dropsOldest =
+    const dropsOldest =
       rejected &&
       prefix.length > 1 &&
       shrinkCompactionHistoryAfterOverflow(prefix, 1, estimate).length > 0;
-    if (rejected && !dropsOldest && cut.preserveLatestStep) {
-      const fallbackPrefix = this.planCut(false).summaryPrefix;
-      dropsOldest =
-        fallbackPrefix.length > 1 &&
-        shrinkCompactionHistoryAfterOverflow(fallbackPrefix, 1, estimate).length > 0;
-    }
     const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
     if (!cannotComplete) this.declarePendingBreaks({ prefix, dropsOldest });
@@ -1096,8 +1086,9 @@ export class Conversation {
     return sent;
   }
 
-  private planCut(preserveLatestStep?: boolean): CompactionCut {
-    return (this.agent.get(IAgentFullCompactionService) as AgentFullCompactionService).planCut(preserveLatestStep);
+  private planCut(): CompactionCut {
+    const loop = this.loop();
+    return planCompactionCut([...loop.previewRequestContent().messages, ...loop.loop.state.inbox.remind]);
   }
 
   private observeAutomaticCompaction(): void {
