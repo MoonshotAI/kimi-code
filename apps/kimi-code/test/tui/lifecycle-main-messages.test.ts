@@ -2,6 +2,7 @@ import type { GoalSnapshot } from '@moonshot-ai/kimi-code-sdk';
 import { TuiDomScreen, type Component } from '@moonshot-ai/pi-tui';
 import {
   DOM_ELEMENT,
+  renderElementToAnsiLines,
   ScrollView,
   TextBlock,
   TuiPointerEvent,
@@ -527,6 +528,44 @@ describe('main messages and MermaidBlock DOM component lifecycle', () => {
       expect(scroller!.scrollHeight).toBeGreaterThan(scroller!.clientHeight);
       expect(container[DOM_ELEMENT]().getBoundingClientRect().width).toBe(initialWidth);
     } finally {
+      screen.stop();
+    }
+  });
+
+  it('flushes throttled ToolCallGroupComponent snapshot updates upon reattachment', async () => {
+    vi.useFakeTimers();
+    const vt = new VirtualTerminal(80, 12);
+    const screen = new TuiDomScreen(vt);
+    screen.document.theme = documentTheme(currentTheme.palette);
+
+    try {
+      const tool = new ToolCallComponent(
+        { id: 'tc-read-1', name: 'Read', args: { path: '/work/old.ts' } },
+        undefined,
+        screen,
+        '/work',
+      );
+      const group = new ReadGroupComponent(screen);
+      group.setExpanded(true);
+      group.attach('tc-read-1', tool);
+      const el = group[DOM_ELEMENT]();
+
+      screen.document.root.append(el);
+      screen.renderNow();
+      expect(renderElementToAnsiLines(el, 80).join('\n')).toContain('old.ts');
+
+      tool.updateToolCall({ id: 'tc-read-1', name: 'Read', args: { path: '/work/updated.ts' } });
+      expect(renderElementToAnsiLines(el, 80).join('\n')).toContain('old.ts');
+
+      el.remove();
+      vi.advanceTimersByTime(500);
+
+      screen.document.root.append(el);
+      screen.renderNow();
+      expect(renderElementToAnsiLines(el, 80).join('\n')).toContain('updated.ts');
+      expect(group.render(80).join('\n')).toContain('updated.ts');
+    } finally {
+      vi.useRealTimers();
       screen.stop();
     }
   });

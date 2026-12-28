@@ -28,6 +28,7 @@ export abstract class ToolCallGroupComponent<
   private readonly lines = new Container();
   private dom: TElements | undefined;
   private throttleTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingFlush = false;
   private lastFlushPhases = new Map<string, TSnapshot['phase']>();
   private projectionVersion = 0;
 
@@ -86,10 +87,17 @@ export abstract class ToolCallGroupComponent<
     return this;
   }
 
+  override connectedCallback(): void {
+    if (this.pendingFlush) {
+      this.flushRender();
+    }
+  }
+
   override disconnectedCallback(): void {
     if (this.throttleTimer !== null) {
       clearTimeout(this.throttleTimer);
       this.throttleTimer = null;
+      this.pendingFlush = true;
     }
   }
 
@@ -98,6 +106,7 @@ export abstract class ToolCallGroupComponent<
       clearTimeout(this.throttleTimer);
       this.throttleTimer = null;
     }
+    this.pendingFlush = false;
     for (const e of this.entries) {
       e.tc.setSnapshotListener(undefined);
     }
@@ -116,6 +125,7 @@ export abstract class ToolCallGroupComponent<
       clearTimeout(this.throttleTimer);
       this.throttleTimer = null;
     }
+    this.pendingFlush = false;
     const calls = this.calls();
     this.showLines(calls);
     if (this.dom !== undefined) this.showElement(this.dom, calls);
@@ -124,6 +134,10 @@ export abstract class ToolCallGroupComponent<
   }
 
   private scheduleRender(): void {
+    if (this.dom !== undefined && !this.isConnected) {
+      this.pendingFlush = true;
+      return;
+    }
     if (this.detectPhaseTransition()) {
       this.flushRender();
       return;
