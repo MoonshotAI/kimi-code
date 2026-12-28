@@ -3,11 +3,10 @@ import {
   Box,
   DOM_ELEMENT,
   type DomComponent,
-  type TextBlock,
+  TextBlock,
   themeColor,
 } from '@moonshot-ai/pi-tui/dom';
 
-import { DECORATION, multiLine, showText } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { t } from '#/tui/i18n';
@@ -32,28 +31,40 @@ export class CronMessageComponent extends Box implements DomComponent {
     this.tone = data.stale === true || missed ? 'warning' : 'accent';
     this.prompt = prompt;
     this.promptText = new Text(currentTheme.fg('text', prompt), 0, 0);
-    const marker = multiLine(STATUS_BULLET, {
-      width: MESSAGE_INDENT.length,
-      flexShrink: 0,
-      ...DECORATION,
-      bold: true,
-      color: themeColor(this.tone),
-    });
+    const marker = new TextBlock(STATUS_BULLET);
+    marker.style.textWrap = 'wrap';
+    marker.style.width = MESSAGE_INDENT.length;
+    marker.style.flexShrink = 0;
+    marker.style.userSelect = 'none';
+    marker.style.pointerEvents = 'none';
+    marker.style.bold = true;
+    marker.style.color = themeColor(this.tone);
     const body = new Box();
-    Object.assign(body.style, { flexGrow: 1, flexBasis: 0 });
+    body.style.flexGrow = 1;
+    body.style.flexBasis = 0;
     const detail = cronDetail(data);
-    this.titleLine = multiLine(cronTitle(data), { bold: true, color: themeColor(this.tone) });
-    this.detailLine = multiLine(detail ?? '', { color: themeColor('textDim') });
+    this.titleLine = new TextBlock(cronTitle(data));
+    this.titleLine.style.textWrap = 'wrap';
+    this.titleLine.style.bold = true;
+    this.titleLine.style.color = themeColor(this.tone);
+    this.detailLine = new TextBlock(detail ?? '');
+    this.detailLine.style.textWrap = 'wrap';
+    this.detailLine.style.color = themeColor('textDim');
     body.append(this.titleLine);
     if (detail !== undefined) body.append(this.detailLine);
-    body.append(multiLine(prompt, { color: themeColor('text') }));
+    const promptBlock = new TextBlock(prompt);
+    promptBlock.style.textWrap = 'wrap';
+    promptBlock.style.color = themeColor('text');
+    body.append(promptBlock);
     Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
     this.append(marker, body);
   }
 
   invalidate(): void {
-    showText(this.titleLine, cronTitle(this.data));
-    showText(this.detailLine, cronDetail(this.data) ?? '');
+    const nextTitle = cronTitle(this.data);
+    if (this.titleLine.textContent !== nextTitle) this.titleLine.textContent = nextTitle;
+    const nextDetail = cronDetail(this.data) ?? '';
+    if (this.detailLine.textContent !== nextDetail) this.detailLine.textContent = nextDetail;
     this.promptText.setText(currentTheme.fg('text', this.prompt));
     this.promptText.invalidate();
   }

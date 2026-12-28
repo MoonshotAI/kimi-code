@@ -1,8 +1,7 @@
 import { Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, type TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Box, DOM_ELEMENT, type DomComponent, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import type { GoalSnapshot, GoalStatus } from '@moonshot-ai/kimi-code-sdk';
 
-import { DECORATION, multiLine } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT, WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { t } from '#/tui/i18n';
@@ -34,23 +33,28 @@ function renderLifecycleLine(label: string, width: number): string[] {
 }
 
 function bulletColumn(tone: ColorToken): TextBlock {
-  return multiLine(STATUS_BULLET, {
-    width: MESSAGE_INDENT.length,
-    flexShrink: 0,
-    ...DECORATION,
-    bold: true,
-    color: themeColor(tone),
-  });
+  const block = new TextBlock(STATUS_BULLET);
+  block.style.textWrap = 'wrap';
+  block.style.width = MESSAGE_INDENT.length;
+  block.style.flexShrink = 0;
+  block.style.userSelect = 'none';
+  block.style.pointerEvents = 'none';
+  block.style.bold = true;
+  block.style.color = themeColor(tone);
+  return block;
 }
 
 class GoalLifecycleMessage extends Box implements DomComponent {
   constructor(private readonly label: string) {
     super();
     Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
-    this.append(
-      bulletColumn('primary'),
-      multiLine(label, { flexGrow: 1, flexBasis: 0, bold: true, color: themeColor('primary') }),
-    );
+    const labelBlock = new TextBlock(label);
+    labelBlock.style.textWrap = 'wrap';
+    labelBlock.style.flexGrow = 1;
+    labelBlock.style.flexBasis = 0;
+    labelBlock.style.bold = true;
+    labelBlock.style.color = themeColor('primary');
+    this.append(bulletColumn('primary'), labelBlock);
   }
 
   invalidate(): void {}
@@ -92,8 +96,17 @@ export class GoalCompletionMessageComponent extends Box implements DomComponent 
     this.details = details.join('\n').trim();
     const body = new Box();
     Object.assign(body.style, { flexGrow: 1, flexBasis: 0 });
-    body.append(multiLine(this.headline, { bold: true, color: themeColor('success') }));
-    if (this.details.length > 0) body.append(multiLine(this.details, { color: themeColor('textDim') }));
+    const headlineBlock = new TextBlock(this.headline);
+    headlineBlock.style.textWrap = 'wrap';
+    headlineBlock.style.bold = true;
+    headlineBlock.style.color = themeColor('success');
+    body.append(headlineBlock);
+    if (this.details.length > 0) {
+      const detailsBlock = new TextBlock(this.details);
+      detailsBlock.style.textWrap = 'wrap';
+      detailsBlock.style.color = themeColor('textDim');
+      body.append(detailsBlock);
+    }
     Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
     this.append(bulletColumn('success'), body);
     this.hidden = this.headline.length === 0;
@@ -182,8 +195,8 @@ export function buildGoalReportLines(goal: GoalSnapshot, wrapWidth: number = WRA
 function goalReportParts(goal: GoalSnapshot, wrapWidth: number): PanelPart[][] {
   const statusColor = statusToken(goal.status);
   const bar: PanelPart[] = [
-    { text: '▌', tone: statusColor, ...DECORATION },
-    { text: ' ', ...DECORATION },
+    { text: '▌', tone: statusColor, userSelect: 'none', pointerEvents: 'none' },
+    { text: ' ', userSelect: 'none', pointerEvents: 'none' },
   ];
   const value = (text: string): PanelPart => ({ text, tone: 'text' });
   const muted = (text: string): PanelPart => ({ text, tone: 'textDim' });

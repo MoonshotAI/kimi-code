@@ -10,7 +10,6 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 
 import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
-import { DECORATION, multiLine, singleLine } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET, SUCCESS_MARK } from '#/tui/constant/symbols';
 import { WORKTREE_ERROR_OUTPUT_LINES } from '#/tui/constant/worktree';
@@ -110,6 +109,16 @@ export class WorktreeProgressComponent extends Box implements DomComponent {
 
   dispose(): void {
     this.spinner.dispose();
+  }
+
+  override connectedCallback(): void {
+    if (this.progress.phase === 'creating' && this.progress.rows.some((row) => row.status === 'running')) {
+      this.spinner.start();
+    }
+  }
+
+  override disconnectedCallback(): void {
+    this.spinner.stop();
   }
 
   render(width: number): string[] {
@@ -374,11 +383,22 @@ function wrapped(prefix: string, text: string, width: number): string[] {
 }
 
 function markBlock(): TextBlock {
-  return multiLine('', { width: MESSAGE_INDENT.length, flexShrink: 0, ...DECORATION });
+  const block = new TextBlock();
+  block.style.textWrap = 'wrap';
+  block.style.width = MESSAGE_INDENT.length;
+  block.style.flexShrink = 0;
+  block.style.userSelect = 'none';
+  block.style.pointerEvents = 'none';
+  return block;
 }
 
 function outputLine(): TextBlock {
-  return singleLine('', { minHeight: 1, color: themeColor('textMuted') });
+  const block = new TextBlock();
+  block.style.textWrap = 'nowrap';
+  block.style.textOverflow = 'ellipsis';
+  block.style.minHeight = 1;
+  block.style.color = themeColor('textMuted');
+  return block;
 }
 
 function showTinted(block: TextBlock, { text, token }: Tinted): void {

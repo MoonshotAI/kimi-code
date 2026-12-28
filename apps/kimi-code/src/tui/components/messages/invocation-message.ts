@@ -1,7 +1,6 @@
 import { Container, Spacer, Text } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 
-import { DECORATION, indented, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 
@@ -24,14 +23,28 @@ export class InvocationMessageComponent extends Box implements DomComponent {
     this.headLine = new Text(this.renderHead(), 0, 0);
     this.lines.addChild(new Spacer(1));
     this.lines.addChild(this.headLine);
-    const head = multiLine('', { bold: true, color: themeColor('primary') });
-    head.append(span(MARKER, DECORATION), action, span(subject, { color: themeColor('roleUser') }));
+    const head = new TextBlock();
+    head.style.textWrap = 'wrap';
+    head.style.bold = true;
+    head.style.color = themeColor('primary');
+    const markerSpan = new Span(MARKER);
+    markerSpan.style.userSelect = 'none';
+    markerSpan.style.pointerEvents = 'none';
+    const subjectSpan = new Span(subject);
+    subjectSpan.style.color = themeColor('roleUser');
+    head.append(markerSpan, action, subjectSpan);
     this.style.paddingTop = 1;
     this.append(head);
     if (this.preview !== undefined) {
       this.previewLine = new Text(renderPreview(this.preview), 0, 0);
       this.lines.addChild(this.previewLine);
-      this.append(indented(MESSAGE_INDENT.length, multiLine(this.preview, { color: themeColor('textDim') })));
+      const previewBlock = new TextBlock(this.preview);
+      previewBlock.style.textWrap = 'wrap';
+      previewBlock.style.color = themeColor('textDim');
+      const previewRow = new Box();
+      previewRow.style.paddingLeft = MESSAGE_INDENT.length;
+      previewRow.append(previewBlock);
+      this.append(previewRow);
     }
   }
 

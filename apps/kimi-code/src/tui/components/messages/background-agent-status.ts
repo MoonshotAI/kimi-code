@@ -1,7 +1,6 @@
 import { Text, truncateToWidth } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 
-import { DECORATION, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET } from '#/tui/constant/symbols';
 import { t } from '#/tui/i18n';
@@ -22,14 +21,23 @@ export class BackgroundAgentStatusComponent extends Box implements DomComponent 
       data.detail !== undefined && data.detail.length > 0
         ? t({ en: ` (${data.detail})`, zh: `（${data.detail}）` })
         : undefined;
-    const markerBlock = multiLine(this.marker, {
-      width: MESSAGE_INDENT.length,
-      flexShrink: 0,
-      ...DECORATION,
-      color: themeColor(this.tone),
-    });
-    const text = multiLine(data.headline, { flexGrow: 1, flexBasis: 0, color: themeColor(this.tone) });
-    if (this.suffix !== undefined) text.append(span(this.suffix, { color: themeColor('textDim') }));
+    const markerBlock = new TextBlock(this.marker);
+    markerBlock.style.textWrap = 'wrap';
+    markerBlock.style.width = MESSAGE_INDENT.length;
+    markerBlock.style.flexShrink = 0;
+    markerBlock.style.userSelect = 'none';
+    markerBlock.style.pointerEvents = 'none';
+    markerBlock.style.color = themeColor(this.tone);
+    const text = new TextBlock(data.headline);
+    text.style.textWrap = 'wrap';
+    text.style.flexGrow = 1;
+    text.style.flexBasis = 0;
+    text.style.color = themeColor(this.tone);
+    if (this.suffix !== undefined) {
+      const suffixSpan = new Span(this.suffix);
+      suffixSpan.style.color = themeColor('textDim');
+      text.append(suffixSpan);
+    }
     Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
     this.append(markerBlock, text);
   }

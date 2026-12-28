@@ -1,14 +1,7 @@
 import { truncateToWidth } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, type Span, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 import type { GoalChange } from '@moonshot-ai/kimi-code-sdk';
 
-import {
-  DECORATION,
-  indented,
-  multiLine,
-  singleLine,
-  span,
-} from '#/tui/components/dialogs/dialog-elements';
 import { inlineHint } from '#/tui/components/dialogs/key-hints';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { t } from '#/tui/i18n';
@@ -52,21 +45,33 @@ export class GoalMarkerComponent extends Box implements DomComponent {
     this.expandable = options.expandable ?? true;
     this.indent = options.indent ?? HEAD_INDENT;
     this.leadingBlank = options.leadingBlank ?? false;
+    const hintText = new Span(EXPAND_HINT);
+    hintText.style.color = themeColor('textMuted');
     this.hint = inlineHint(' ');
-    this.hint.append(span(EXPAND_HINT, { color: themeColor('textMuted') }));
-    const head = singleLine('');
-    head.append(
-      span(this.marker, { color: themeColor(accentToken), ...DECORATION }),
-      span(' ', DECORATION),
-      span(headline, { color: themeColor(this.textToken) }),
-      this.hint,
-    );
-    const headRow = indented(this.indent.length, head);
+    this.hint.append(hintText);
+    const head = new TextBlock();
+    head.style.textWrap = 'nowrap';
+    head.style.textOverflow = 'ellipsis';
+    const markerSpan = new Span(this.marker);
+    markerSpan.style.color = themeColor(accentToken);
+    markerSpan.style.userSelect = 'none';
+    markerSpan.style.pointerEvents = 'none';
+    const spaceSpan = new Span(' ');
+    spaceSpan.style.userSelect = 'none';
+    spaceSpan.style.pointerEvents = 'none';
+    const headlineSpan = new Span(headline);
+    headlineSpan.style.color = themeColor(this.textToken);
+    head.append(markerSpan, spaceSpan, headlineSpan, this.hint);
+    const headRow = new Box();
+    headRow.style.paddingLeft = this.indent.length;
+    headRow.append(head);
     if (this.expandable) headRow.style.userSelect = 'none';
-    this.detailRow = indented(
-      DETAIL_INDENT.length,
-      multiLine(collapseWhitespace(detail ?? ''), { color: themeColor('textDim') }),
-    );
+    const detailBlock = new TextBlock(collapseWhitespace(detail ?? ''));
+    detailBlock.style.textWrap = 'wrap';
+    detailBlock.style.color = themeColor('textDim');
+    this.detailRow = new Box();
+    this.detailRow.style.paddingLeft = DETAIL_INDENT.length;
+    this.detailRow.append(detailBlock);
     this.style.paddingTop = this.leadingBlank ? 1 : 0;
     this.append(headRow, this.detailRow);
     this.showExpansion();

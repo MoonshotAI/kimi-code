@@ -43,6 +43,11 @@ export function bindPointerLook(
   element.addEventListener('pointerup', () => {
     if (current !== undefined) set('hovered');
   });
+  const prevDisconnected = element.disconnectedCallback.bind(element);
+  element.disconnectedCallback = (): void => {
+    set(undefined);
+    prevDisconnected();
+  };
 }
 
 export interface HeaderFlex {
@@ -347,7 +352,6 @@ export class TruncatedHeaderLine implements Component, DomComponent {
   private renderedDomWidth = 0;
   private detailWidth = 76;
   private readonly detailTargets: { readonly box: Box; readonly block: TextBlock; width: number }[] = [];
-  private pointerLook: PointerLook | undefined;
 
   constructor(private content: HeaderContent) {}
 
@@ -388,7 +392,7 @@ export class TruncatedHeaderLine implements Component, DomComponent {
     for (const item of this.detailTargets) {
       if (item.width !== next) {
         item.width = next;
-        this.populateHeaderBlock(item.block, undefined, next);
+        this.populateHeaderBlock(item.block, next);
       }
     }
   }
@@ -399,22 +403,6 @@ export class TruncatedHeaderLine implements Component, DomComponent {
 
   wasTruncatedAt(width: number): boolean {
     return layoutHeaderContent(this.content, width).truncated;
-  }
-
-  setPointerLook(look: PointerLook | undefined): void {
-    if (this.pointerLook === look) return;
-    this.pointerLook = look;
-    this.applyDomPointerLook();
-  }
-
-  protected getPointerBackground(): AlphaColor | undefined {
-    return this.pointerLook === undefined ? undefined : POINTER_BACKGROUNDS[this.pointerLook];
-  }
-
-  protected applyDomPointerLook(): void {
-    if (this.domBlock !== undefined) {
-      this.domBlock.style.backgroundColor = this.getPointerBackground();
-    }
   }
 
   [DOM_ELEMENT](): Box {
@@ -435,7 +423,7 @@ export class TruncatedHeaderLine implements Component, DomComponent {
     const box = new Box();
     const block = new TextBlock();
     Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
-    this.populateHeaderBlock(block, undefined, targetWidth);
+    this.populateHeaderBlock(block, targetWidth);
     box.append(block);
     if (width === undefined) {
       this.dropUnmountedDetails(true);
@@ -456,7 +444,7 @@ export class TruncatedHeaderLine implements Component, DomComponent {
       Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
       this.domBlock = block;
     }
-    this.populateHeaderBlock(this.domBlock, this.getPointerBackground(), targetWidth);
+    this.populateHeaderBlock(this.domBlock, targetWidth);
     if (this.domBox.children.length !== 1 || this.domBox.children[0] !== this.domBlock) {
       this.domBox.replaceChildren(this.domBlock);
     }
@@ -477,17 +465,12 @@ export class TruncatedHeaderLine implements Component, DomComponent {
     for (const item of this.detailTargets) {
       const width = item.box.getBoundingClientRect().width || this.detailWidth;
       item.width = width;
-      this.populateHeaderBlock(item.block, undefined, width);
+      this.populateHeaderBlock(item.block, width);
     }
   }
 
-  private populateHeaderBlock(
-    block: TextBlock,
-    background: AlphaColor | undefined,
-    width: number,
-  ): void {
+  private populateHeaderBlock(block: TextBlock, width: number): void {
     const nodes = buildHeaderDomNodes(this.content, width);
-    block.style.backgroundColor = background;
     if (nodes.length === 0) {
       block.replaceChildren(' ');
       block.style.userSelect = 'none';

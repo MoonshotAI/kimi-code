@@ -12,7 +12,7 @@ import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
 
-import { bindPointerLook, POINTER_BACKGROUNDS } from '../truncated-header-line';
+import { POINTER_BACKGROUNDS } from '../truncated-header-line';
 import { outcomeRows } from './outcome';
 import { PREVIEW_LINES, WidthAwareDomBox, type ResultRenderer } from './types';
 
@@ -30,33 +30,25 @@ export function trimTrailingEmptyLines(lines: string[]): string[] {
 
 export function buildExpandHintRow(indent: number, hintText: string, interactive: boolean): Box {
   const hintBox = new Box();
-  Object.assign(hintBox.style, { flexDirection: 'row', userSelect: 'none' });
-  const blocks: TextBlock[] = [];
+  hintBox.style.flexDirection = 'row';
+  hintBox.style.userSelect = 'none';
   if (indent > 0) {
     const indentBlock = new TextBlock(' '.repeat(indent));
-    Object.assign(indentBlock.style, {
-      width: indent,
-      flexShrink: 0,
-      textWrap: 'nowrap',
-    });
+    indentBlock.style.width = indent;
+    indentBlock.style.flexShrink = 0;
+    indentBlock.style.textWrap = 'nowrap';
     hintBox.append(indentBlock);
-    blocks.push(indentBlock);
   }
   const hintBlock = new TextBlock(hintText);
-  Object.assign(hintBlock.style, {
-    flexGrow: 1,
-    flexBasis: 0,
-    textWrap: 'nowrap',
-    textOverflow: 'ellipsis',
-    dim: true,
-  });
+  hintBlock.style.flexGrow = 1;
+  hintBlock.style.flexBasis = 0;
+  hintBlock.style.textWrap = 'nowrap';
+  hintBlock.style.textOverflow = 'ellipsis';
+  hintBlock.style.dim = true;
   hintBox.append(hintBlock);
-  blocks.push(hintBlock);
   if (interactive) {
-    bindPointerLook(hintBox, (look) => {
-      const background = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
-      for (const block of blocks) block.style.backgroundColor = background;
-    });
+    hintBox.style['&:hover'] = { backgroundColor: POINTER_BACKGROUNDS.hovered };
+    hintBox.style['&:active'] = { backgroundColor: POINTER_BACKGROUNDS.pressed };
   }
   return hintBox;
 }

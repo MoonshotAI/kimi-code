@@ -1,9 +1,8 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import { Container, Spacer, Text } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, Span, type TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Box, DOM_ELEMENT, type DomComponent, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
-import { multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
@@ -25,7 +24,9 @@ export class StatusMessageComponent extends Box implements DomComponent {
     this.content = parts.map(styledPart).join('');
     this.tone = color ?? 'textDim';
     this.line = new Text(this.renderText(), 0, 0);
-    const block = multiLine('', { color: themeColor(this.tone) });
+    const block = new TextBlock();
+    block.style.textWrap = 'wrap';
+    block.style.color = themeColor(this.tone);
     block.append(...parts.map(partNode));
     this.style.paddingLeft = MESSAGE_INDENT.length;
     this.append(block);
@@ -58,7 +59,10 @@ function styledPart(part: StatusPart): string {
 function partNode(part: StatusPart): Span | string {
   if (typeof part === 'string') return plain(part);
   if ('command' in part) {
-    return span(plain(part.command), { color: themeColor('primary'), bold: true });
+    const command = new Span(plain(part.command));
+    command.style.color = themeColor('primary');
+    command.style.bold = true;
+    return command;
   }
   return link(plain(part.text), part.href);
 }
@@ -86,7 +90,10 @@ export class NoticeMessageComponent extends Box implements DomComponent {
     this.lines.addChild(new Spacer(1));
     this.lines.addChild(this.titleLine);
     Object.assign(this.style, { paddingTop: 1, paddingLeft: MESSAGE_INDENT.length });
-    this.append(multiLine(title, { color: themeColor('textStrong') }));
+    const titleBlock = new TextBlock(title);
+    titleBlock.style.textWrap = 'wrap';
+    titleBlock.style.color = themeColor('textStrong');
+    this.append(titleBlock);
     if (detail !== undefined && detail.length > 0) {
       this.detail = { text: detail, href: detailHref };
       this.detailLine = new Text(renderDetail(this.detail), 0, 0);
@@ -115,7 +122,9 @@ export class NoticeMessageComponent extends Box implements DomComponent {
 }
 
 function detailBlock({ text, href }: Detail): TextBlock {
-  const block = multiLine(href === undefined ? text : '', { color: themeColor('textDim') });
+  const block = new TextBlock(href === undefined ? text : '');
+  block.style.textWrap = 'wrap';
+  block.style.color = themeColor('textDim');
   if (href !== undefined) block.append(link(text, href));
   return block;
 }

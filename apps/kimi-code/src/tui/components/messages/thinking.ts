@@ -12,7 +12,6 @@ import {
   themeColor,
 } from '@moonshot-ai/pi-tui/dom';
 
-import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { renderHeaderContent } from '#/tui/components/messages/truncated-header-line';
 import { MESSAGE_INDENT, THINKING_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
@@ -68,6 +67,7 @@ export class ThinkingComponent extends Box implements DomComponent {
   private projectionVersion = 0;
 
   private dom: ThinkingElements | undefined;
+  private bodyObserver: ResizeObserver | undefined;
   private bodyRows = 0;
 
   private readonly lineFullBox = new Box();
@@ -112,11 +112,10 @@ export class ThinkingComponent extends Box implements DomComponent {
       }),
     );
 
-    Object.assign(this.lineMarkerBlock.style, {
-      width: MESSAGE_INDENT.length,
-      flexShrink: 0,
-      ...DECORATION,
-    });
+    this.lineMarkerBlock.style.width = MESSAGE_INDENT.length;
+    this.lineMarkerBlock.style.flexShrink = 0;
+    this.lineMarkerBlock.style.userSelect = 'none';
+    this.lineMarkerBlock.style.pointerEvents = 'none';
     const content = new Box();
     Object.assign(content.style, { flexGrow: 1, flexBasis: 0 });
     content.append(this.lineBodyBlock);
@@ -190,6 +189,17 @@ export class ThinkingComponent extends Box implements DomComponent {
 
   dispose(): void {
     this.disposed = true;
+    this.bodyObserver?.disconnect();
+    this.stopFrames();
+  }
+
+  override connectedCallback(): void {
+    if (this.dom !== undefined) this.bodyObserver?.observe(this.dom.bodyText);
+    if (this.mode === 'live') this.scheduleFrame();
+  }
+
+  override disconnectedCallback(): void {
+    this.bodyObserver?.disconnect();
     this.stopFrames();
   }
 
@@ -290,12 +300,11 @@ export class ThinkingComponent extends Box implements DomComponent {
     Object.assign(dom.openedTitle.style, { ...line, color: themeColor('textDim') });
     dom.openedHeader.style.paddingLeft = MESSAGE_INDENT.length;
     dom.openedHeader.append(dom.openedTitle);
-    Object.assign(dom.bullet.style, {
-      width: MESSAGE_INDENT.length,
-      flexShrink: 0,
-      ...DECORATION,
-      color: themeColor('textDim'),
-    });
+    dom.bullet.style.width = MESSAGE_INDENT.length;
+    dom.bullet.style.flexShrink = 0;
+    dom.bullet.style.userSelect = 'none';
+    dom.bullet.style.pointerEvents = 'none';
+    dom.bullet.style.color = themeColor('textDim');
     Object.assign(dom.bodyColumn.style, { flexGrow: 1, flexBasis: 0 });
     Object.assign(dom.bodyText.style, { flexShrink: 0, italic: true, color: themeColor('textDim') });
     dom.bodyClip.append(dom.bodyText);
@@ -306,9 +315,10 @@ export class ThinkingComponent extends Box implements DomComponent {
     dom.foldHintRow.style.paddingLeft = MESSAGE_INDENT.length;
     dom.foldHintRow.append(dom.foldHint);
     this.append(dom.liveTitle, dom.openedHeader, dom.bodyLine, dom.foldHintRow);
-    new ResizeObserver(([entry]) => {
+    this.bodyObserver = new ResizeObserver(([entry]) => {
       if (entry !== undefined) this.bodyResized(dom, entry.contentRect.height);
-    }).observe(dom.bodyText);
+    });
+    if (this.isConnected) this.bodyObserver.observe(dom.bodyText);
     if (this.mode === 'live') this.paintTitle(dom);
     this.syncElement(dom);
     return dom;

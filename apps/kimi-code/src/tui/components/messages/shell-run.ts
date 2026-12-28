@@ -12,11 +12,10 @@ import { HintRow } from '#/tui/components/dialogs/key-hints';
 import { SHELL_OUTPUT_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
-import type { PointerLook } from '#/tui/theme/theme';
 import { formatBashOutputForDisplay, sanitizeShellOutput } from '#/tui/utils/shell-output';
 
 import { TruncatedOutputComponent } from './tool-renderers/truncated';
-import { bindPointerLook, POINTER_BACKGROUNDS } from './truncated-header-line';
+import { POINTER_BACKGROUNDS } from './truncated-header-line';
 
 const RUNNING_TAIL_LINES = 5;
 const TIMER_INTERVAL_MS = 1000;
@@ -55,8 +54,8 @@ export class ShellRunComponent extends Box implements DomComponent {
   private readonly textComponent: Text;
   private finishedOutput: TruncatedOutputComponent | undefined;
   private dom: ShellRunElements | undefined;
+  private resizeObserver: ResizeObserver | undefined;
   private observedWidth: number | undefined;
-  private timingLook: PointerLook | undefined;
   private finalOutput = '';
   private combined = '';
   private combinedTruncated = false;
@@ -118,6 +117,19 @@ export class ShellRunComponent extends Box implements DomComponent {
 
   dispose(): void {
     this.disposed = true;
+    this.resizeObserver?.disconnect();
+    this.clearTimer();
+  }
+
+  override connectedCallback(): void {
+    if (this.dom !== undefined) this.resizeObserver?.observe(this);
+    if (!this.disposed && this.running && this.timer === undefined) {
+      this.timer = setInterval(() => this.tick(), TIMER_INTERVAL_MS);
+    }
+  }
+
+  override disconnectedCallback(): void {
+    this.resizeObserver?.disconnect();
     this.clearTimer();
   }
 
@@ -201,16 +213,13 @@ export class ShellRunComponent extends Box implements DomComponent {
       finished: undefined,
     };
     this.append(dom.statusRow, dom.notice.element, dom.outputRow, dom.timingRow, dom.hint.element);
-    bindPointerLook(dom.timingRow, (look) => {
-      this.timingLook = look;
-      this.showTimingLook();
-    });
-    new ResizeObserver((entries) => {
+    this.resizeObserver = new ResizeObserver((entries) => {
       const width = entries.at(-1)?.contentRect.width ?? 0;
       if (width <= 0 || width === this.observedWidth) return;
       this.observedWidth = width;
       this.finishedOutput?.setLayoutWidth(width);
-    }).observe(this);
+    });
+    if (this.isConnected) this.resizeObserver.observe(this);
     return dom;
   }
 
@@ -253,8 +262,13 @@ export class ShellRunComponent extends Box implements DomComponent {
   private showTimingLook(): void {
     const row = this.dom?.timingRow;
     if (row === undefined) return;
-    const look = this.running && this.runningHidesRows ? this.timingLook : undefined;
-    row.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
+    if (this.running && this.runningHidesRows) {
+      row.style['&:hover'] = { backgroundColor: POINTER_BACKGROUNDS.hovered };
+      row.style['&:active'] = { backgroundColor: POINTER_BACKGROUNDS.pressed };
+    } else {
+      row.style['&:hover'] = undefined;
+      row.style['&:active'] = undefined;
+    }
   }
 
   private clearTimer(): void {

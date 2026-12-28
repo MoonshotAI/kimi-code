@@ -2,7 +2,6 @@ import type { Component } from '@moonshot-ai/pi-tui';
 import { Container, Text } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 
-import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
@@ -111,7 +110,8 @@ export class ShellExecutionComponent extends Container implements CloneableDomCo
     for (const [index, line] of lines.entries()) {
       if (index > 0) block.append('\n');
       const prefix = new Span(index === 0 ? '$ ' : '  ');
-      Object.assign(prefix.style, DECORATION);
+      prefix.style.userSelect = 'none';
+      prefix.style.pointerEvents = 'none';
       if (index === 0) prefix.style.color = themeColor('shellMode');
       block.append(prefix);
       if (line.length > 0) {

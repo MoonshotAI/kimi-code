@@ -84,9 +84,6 @@ function buildMermaidArtNodes(art: MermaidArt): (Span | string)[] {
 export class MermaidBlock extends Box implements DomComponent {
   private copyState: CopyState = 'idle';
   private pressed = false;
-  private hovered = false;
-  private domPressed = false;
-  private releaseDomPress: (() => void) | undefined;
   private copyRevertTimer: ReturnType<typeof setTimeout> | undefined;
   private codeMarkdown: PiMarkdown | undefined;
   private drawResult: MermaidDrawResult | undefined;
@@ -137,6 +134,13 @@ export class MermaidBlock extends Box implements DomComponent {
   [DOM_ELEMENT](): Box {
     if (this.domBody === undefined) this.buildElement();
     return this;
+  }
+
+  override disconnectedCallback(): void {
+    if (this.copyRevertTimer !== undefined) {
+      clearTimeout(this.copyRevertTimer);
+      this.copyRevertTimer = undefined;
+    }
   }
 
   render(width: number): string[] {
@@ -261,22 +265,12 @@ export class MermaidBlock extends Box implements DomComponent {
       textWrap: 'nowrap',
       textOverflow: 'ellipsis',
     });
-    button.addEventListener('pointerenter', () => {
-      this.hovered = true;
-      this.updateCopyButton();
-    });
-    button.addEventListener('pointerleave', () => {
-      this.hovered = false;
-      this.updateCopyButton();
-    });
-    button.addEventListener('pointermove', (event: TuiPointerEvent) => {
-      if (this.domPressed && (event.buttons & 1) === 0) this.endDomPress();
-    });
+    button.style['&:hover'] = { backgroundColor: HOVER_BACKGROUND };
+    button.style['&:active'] = { backgroundColor: PRESSED_BACKGROUND, bold: true };
     button.addEventListener('pointerdown', (event: TuiPointerEvent) => {
       if (event.button !== 'left') return;
       event.preventDefault();
       event.stopPropagation();
-      this.startDomPress(button);
     });
     button.addEventListener('click', (event: TuiPointerEvent) => {
       event.preventDefault();
@@ -289,40 +283,11 @@ export class MermaidBlock extends Box implements DomComponent {
     return row;
   }
 
-  private startDomPress(button: Element): void {
-    this.releaseDomPress?.();
-    this.domPressed = true;
-    this.hovered = true;
-    let root: Element = button;
-    while (root.parentElement !== null) root = root.parentElement;
-    const onRelease = (): void => {
-      this.endDomPress();
-    };
-    root.addEventListener('pointerup', onRelease, { capture: true, once: true });
-    this.releaseDomPress = () => root.removeEventListener('pointerup', onRelease, { capture: true });
-    this.updateCopyButton();
-  }
-
-  private endDomPress(): void {
-    this.releaseDomPress?.();
-    this.releaseDomPress = undefined;
-    if (!this.domPressed) return;
-    this.domPressed = false;
-    this.updateCopyButton();
-  }
-
   private updateCopyButton(): void {
     const button = this.copyButton;
     if (button === undefined) return;
     button.textContent = t(COPY_STATE_LABEL[this.copyState]);
-    const pressedLook = this.domPressed && this.hovered;
     button.style.color = themeColor(COPY_STATE_TONE[this.copyState]);
-    button.style.backgroundColor = pressedLook
-      ? PRESSED_BACKGROUND
-      : this.hovered
-        ? HOVER_BACKGROUND
-        : undefined;
-    button.style.bold = pressedLook || undefined;
   }
 
   private showsCopyButton(): boolean {
@@ -348,6 +313,7 @@ export class MermaidBlock extends Box implements DomComponent {
       () => {
         if (this.copyRevertTimer !== undefined) clearTimeout(this.copyRevertTimer);
         this.setCopyState('copied');
+        if (this.domBody !== undefined && !this.isConnected) return;
         this.copyRevertTimer = setTimeout(() => {
           this.copyRevertTimer = undefined;
           this.setCopyState('idle');

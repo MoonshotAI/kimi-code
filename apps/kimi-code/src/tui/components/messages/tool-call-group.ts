@@ -86,6 +86,13 @@ export abstract class ToolCallGroupComponent<
     return this;
   }
 
+  override disconnectedCallback(): void {
+    if (this.throttleTimer !== null) {
+      clearTimeout(this.throttleTimer);
+      this.throttleTimer = null;
+    }
+  }
+
   dispose(): void {
     if (this.throttleTimer !== null) {
       clearTimeout(this.throttleTimer);

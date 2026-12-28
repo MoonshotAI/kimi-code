@@ -1,7 +1,5 @@
 import { Box, Span, TextBlock, type SpanStyle } from '@moonshot-ai/pi-tui/dom';
 
-import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
-
 export interface CardText {
   readonly text: string;
   readonly style?: Pick<SpanStyle, 'bold' | 'color' | 'dim' | 'userSelect' | 'pointerEvents'>;
@@ -23,7 +21,8 @@ export class CardHeader extends Box {
   constructor() {
     super();
     this.style.flexDirection = 'row';
-    Object.assign(this.markerBlock.style, DECORATION);
+    this.markerBlock.style.userSelect = 'none';
+    this.markerBlock.style.pointerEvents = 'none';
     this.titleBlock.style.textOverflow = 'ellipsis';
     this.append(this.markerBlock, this.titleBlock, this.tailBlock);
   }
@@ -42,7 +41,10 @@ export class CardBranchRow extends Box {
   constructor(branchWidth: number) {
     super();
     Object.assign(this.style, { paddingLeft: 2, flexDirection: 'row' });
-    Object.assign(this.branchBlock.style, { width: branchWidth, flexShrink: 0, ...DECORATION });
+    this.branchBlock.style.width = branchWidth;
+    this.branchBlock.style.flexShrink = 0;
+    this.branchBlock.style.userSelect = 'none';
+    this.branchBlock.style.pointerEvents = 'none';
     Object.assign(this.contentBlock.style, { flexGrow: 1, flexBasis: 0 });
     this.append(this.branchBlock, this.contentBlock);
   }

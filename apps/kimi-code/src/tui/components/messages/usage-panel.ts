@@ -3,14 +3,13 @@ import {
   Box,
   DOM_ELEMENT,
   type DomComponent,
-  type Span,
-  type TextBlock,
+  Span,
+  TextBlock,
   themeColor,
 } from '@moonshot-ai/pi-tui/dom';
 import { formatDuration } from '@moonshot-ai/kimi-code-account';
 import type { SessionUsage, TokenUsage } from '@moonshot-ai/kimi-code-sdk';
 
-import { DECORATION, singleLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { t } from '#/tui/i18n';
 import {
   formatTokenCount,
@@ -338,14 +337,15 @@ export class UsagePanelComponent extends Box implements DomComponent {
       paddingRight: SIDE_PADDING,
     });
     frame.append(this.titleRoom, this.rows);
-    this.titleLine = singleLine('', {
-      position: 'absolute',
-      top: 0,
-      left: 1,
-      right: 1,
-      color: themeColor(borderToken),
-      userSelect: 'none',
-    });
+    this.titleLine = new TextBlock();
+    this.titleLine.style.textWrap = 'nowrap';
+    this.titleLine.style.textOverflow = 'ellipsis';
+    this.titleLine.style.position = 'absolute';
+    this.titleLine.style.top = 0;
+    this.titleLine.style.left = 1;
+    this.titleLine.style.right = 1;
+    this.titleLine.style.color = themeColor(borderToken);
+    this.titleLine.style.userSelect = 'none';
     const card = new Box();
     card.append(frame, this.titleLine);
     Object.assign(this.style, { flexDirection: 'row', paddingLeft: LEFT_MARGIN });
@@ -427,12 +427,14 @@ export function renderUsagePanel(
 }
 
 class PanelRow extends Box {
-  private readonly block = singleLine('');
+  private readonly block = new TextBlock();
   private shown = '';
 
   constructor(line: PanelLine) {
     super();
     this.style.minHeight = 1;
+    this.block.style.textWrap = 'nowrap';
+    this.block.style.textOverflow = 'ellipsis';
     this.append(this.block);
     this.show(line);
   }
@@ -453,7 +455,9 @@ class PanelRow extends Box {
       if (afterUnselectable && part.userSelect !== 'none') {
         const rest = text.replace(/^ +/, '');
         const gap = text.slice(0, text.length - rest.length);
-        if (gap !== '') nodes.push(partNode({ ...part, text: gap, ...DECORATION }));
+        if (gap !== '') {
+          nodes.push(partNode({ ...part, text: gap, userSelect: 'none', pointerEvents: 'none' }));
+        }
         text = rest;
       }
       if (text === '') continue;
@@ -466,11 +470,18 @@ class PanelRow extends Box {
 }
 
 function partNode({ text, tone, bold, userSelect, pointerEvents }: PanelSpan): Span | string {
-  if (tone === undefined && bold === undefined && userSelect === undefined) return text;
-  return span(text, {
-    ...(tone === undefined ? {} : { color: themeColor(tone) }),
-    ...(bold === undefined ? {} : { bold }),
-    ...(userSelect === undefined ? {} : { userSelect }),
-    ...(pointerEvents === undefined ? {} : { pointerEvents }),
-  });
+  if (
+    tone === undefined &&
+    bold === undefined &&
+    userSelect === undefined &&
+    pointerEvents === undefined
+  ) {
+    return text;
+  }
+  const node = new Span(text);
+  if (tone !== undefined) node.style.color = themeColor(tone);
+  if (bold !== undefined) node.style.bold = bold;
+  if (userSelect !== undefined) node.style.userSelect = userSelect;
+  if (pointerEvents !== undefined) node.style.pointerEvents = pointerEvents;
+  return node;
 }

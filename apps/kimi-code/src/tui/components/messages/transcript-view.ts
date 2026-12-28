@@ -187,18 +187,31 @@ export class TranscriptView extends VStack {
     const transcript = this.transcript[DOM_ELEMENT]();
     let box = this.contentBox;
     if (box === undefined) {
-      box = new Box();
+      box = new TranscriptContentBox(
+        (connected) => {
+          this.sizes.observe(connected);
+          const scroller = this.scroller();
+          if (scroller !== undefined) this.sizes.observe(scroller);
+        },
+        () => {
+          this.sizes.disconnect();
+        },
+      );
       box.style.paddingTop = this.paddingTop;
       this.contentBox = box;
-      this.sizes.observe(box);
     }
     if (transcript.parentElement !== box) box.append(transcript);
+    this.scroller();
     return box;
   }
 
   private scroller(): ScrollElement | undefined {
     const scroller = this.contentBox?.parentElement;
-    return scroller instanceof ScrollElement ? scroller : undefined;
+    if (!(scroller instanceof ScrollElement)) return undefined;
+    if (scroller.style.scrollbarGutter !== 'stable') {
+      scroller.style.scrollbarGutter = 'stable';
+    }
+    return scroller;
   }
 
   private followScroller(): void {
@@ -242,4 +255,21 @@ function inDialogOrPopover(element: Element): boolean {
     if (node instanceof Dialog || node instanceof Popover) return true;
   }
   return false;
+}
+
+class TranscriptContentBox extends Box {
+  constructor(
+    private readonly onConnect: (box: TranscriptContentBox) => void,
+    private readonly onDisconnect: () => void,
+  ) {
+    super();
+  }
+
+  override connectedCallback(): void {
+    this.onConnect(this);
+  }
+
+  override disconnectedCallback(): void {
+    this.onDisconnect();
+  }
 }

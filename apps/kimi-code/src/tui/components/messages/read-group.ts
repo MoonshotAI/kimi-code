@@ -5,13 +5,11 @@ import { Box, themeColor } from '@moonshot-ai/pi-tui/dom';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { t } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
-import type { PointerLook } from '#/tui/theme/theme';
 
 import { CardBranchRow, CardHeader, type CardHeaderParts, type CardText } from './card-header';
 import type { ToolCallComponent, ToolCallReadSnapshot } from './tool-call';
 import { ToolCallGroupComponent, type GroupedCall } from './tool-call-group';
 import {
-  bindPointerLook,
   POINTER_BACKGROUNDS,
   TruncatedHeaderLine,
   type HeaderContent,
@@ -46,7 +44,6 @@ export class ReadGroupComponent extends ToolCallGroupComponent<
   ReadGroupElements,
   TruncatedHeaderLine
 > {
-  private headerLook: PointerLook | undefined;
   private expanded = false;
 
   constructor(ui: TUI | undefined) {
@@ -86,10 +83,6 @@ export class ReadGroupComponent extends ToolCallGroupComponent<
     const header = new CardHeader();
     const body = new Box();
     this.append(header, body);
-    bindPointerLook(header, (look) => {
-      this.headerLook = look;
-      this.showHeaderLook(header);
-    });
     return { header, body, rows: new Map() };
   }
 
@@ -117,8 +110,13 @@ export class ReadGroupComponent extends ToolCallGroupComponent<
   }
 
   private showHeaderLook(header: CardHeader): void {
-    const look = this.hasHiddenContent() ? this.headerLook : undefined;
-    header.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
+    if (this.hasHiddenContent()) {
+      header.style['&:hover'] = { backgroundColor: POINTER_BACKGROUNDS.hovered };
+      header.style['&:active'] = { backgroundColor: POINTER_BACKGROUNDS.pressed };
+    } else {
+      header.style['&:hover'] = undefined;
+      header.style['&:active'] = undefined;
+    }
   }
 }
 

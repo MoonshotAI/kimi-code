@@ -20,7 +20,6 @@ import {
   type StyleColor,
 } from '@moonshot-ai/pi-tui/dom';
 
-import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import {
   AgentSwarmProgressEstimator,
   type AgentSwarmProgressEstimate,
@@ -340,6 +339,22 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
 
   dispose(): void {
     this.disposed = true;
+    this.watchScroller(undefined);
+    this.dom?.observer.disconnect();
+    this.stopAnimation();
+  }
+
+  override connectedCallback(): void {
+    if (this.dom !== undefined) {
+      this.dom.observer.observe(this);
+      this.watchScroller(scrollViewAround(this));
+    }
+    this.startAnimationIfNeeded();
+  }
+
+  override disconnectedCallback(): void {
+    this.watchScroller(undefined);
+    this.dom?.observer.disconnect();
     this.stopAnimation();
   }
 
@@ -1011,9 +1026,13 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
     const description = new Span();
     const modelGap = new Span();
     const model = new Span();
-    Object.assign(descriptionGap.style, { color: themeColor('primary'), ...DECORATION });
+    descriptionGap.style.color = themeColor('primary');
+    descriptionGap.style.userSelect = 'none';
+    descriptionGap.style.pointerEvents = 'none';
     description.style.color = themeColor('text');
-    Object.assign(modelGap.style, { color: themeColor('primary'), ...DECORATION });
+    modelGap.style.color = themeColor('primary');
+    modelGap.style.userSelect = 'none';
+    modelGap.style.pointerEvents = 'none';
     Object.assign(model.style, { color: themeColor('textDim'), userSelect: 'none' });
     const title = new TextBlock();
     Object.assign(title.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
@@ -1050,7 +1069,7 @@ export class AgentSwarmProgressComponent extends Box implements DomComponent {
     const observer = new ResizeObserver((entries) => {
       this.resized(entries);
     });
-    observer.observe(this);
+    if (this.isConnected) observer.observe(this);
     return {
       observer,
       lead,
@@ -2331,7 +2350,11 @@ class AgentSwarmCell extends Box {
   constructor() {
     super();
     Object.assign(this.style, { flexDirection: 'row', flexShrink: 0, columnGap: 1 });
-    Object.assign(this.id.style, { flexShrink: 0, textWrap: 'nowrap', color: themeColor('primary'), ...DECORATION });
+    this.id.style.flexShrink = 0;
+    this.id.style.textWrap = 'nowrap';
+    this.id.style.color = themeColor('primary');
+    this.id.style.userSelect = 'none';
+    this.id.style.pointerEvents = 'none';
     Object.assign(this.bar.style, { flexShrink: 0, textWrap: 'nowrap', userSelect: 'none' });
     this.open.style.color = themeColor('textMuted');
     this.close.style.color = themeColor('textMuted');
@@ -2342,7 +2365,8 @@ class AgentSwarmCell extends Box {
       textWrap: 'nowrap',
       textOverflow: 'ellipsis',
     });
-    Object.assign(this.labelMark.style, DECORATION);
+    this.labelMark.style.userSelect = 'none';
+    this.labelMark.style.pointerEvents = 'none';
     this.label.append(this.labelMark, this.labelText);
     this.append(this.id, this.bar, this.label);
   }

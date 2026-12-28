@@ -19,7 +19,6 @@ import {
   themeColor,
   type DomComponent,
 } from '@moonshot-ai/pi-tui/dom';
-import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { Markdown, type KimiMarkdownOptions } from '#/tui/components/markdown/markdown';
 import { highlightLines, langFromPath, splitPlainLines } from '#/tui/components/media/code-highlight';
 import { renderClusteredDiff, renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
@@ -49,7 +48,6 @@ import {
 import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, fgHex } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
-import type { PointerLook } from '#/tui/theme/theme';
 import type { Elapsed, ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import type { TokenUsage } from '@moonshot-ai/kimi-code-sdk';
 import { appendStreamingArgsPreview } from '#/tui/utils/event-payload';
@@ -65,7 +63,7 @@ import { formatTokenCount } from '#/utils/usage/usage-format';
 import { agentSwarmResultSummaryFromOutput } from './agent-swarm-progress';
 import { PlanBoxComponent } from './plan-box';
 import {
-  bindPointerLook,
+  POINTER_BACKGROUNDS,
   TruncatedHeaderLine,
   unselectableAnsiNodes,
   type HeaderContent,
@@ -584,11 +582,10 @@ class PrefixedWrappedLine extends WidthAwareDomBox {
       maxHeight: this.tailLines,
     });
     const gutterBlock = new TextBlock();
-    Object.assign(gutterBlock.style, {
-      width: prefixWidth,
-      flexShrink: 0,
-      ...DECORATION,
-    });
+    gutterBlock.style.width = prefixWidth;
+    gutterBlock.style.flexShrink = 0;
+    gutterBlock.style.userSelect = 'none';
+    gutterBlock.style.pointerEvents = 'none';
     for (let index = 0; index < rowCount; index++) {
       if (index > 0) gutterBlock.append('\n');
       gutterBlock.append(...spansFromAnsi(index === 0 ? this.firstPrefix : this.continuationPrefix));
@@ -597,7 +594,8 @@ class PrefixedWrappedLine extends WidthAwareDomBox {
     Object.assign(contentBlock.style, { flexGrow: 1, flexBasis: 0 });
     const hasVisibleText = tail.some((line) => stripTerminalSequences(line).trim().length > 0);
     if (!hasVisibleText) {
-      Object.assign(contentBlock.style, DECORATION);
+      contentBlock.style.userSelect = 'none';
+      contentBlock.style.pointerEvents = 'none';
       contentBlock.append(' ');
     } else {
       contentBlock.append(...spansFromAnsi(tail.join('\n')));
@@ -695,8 +693,6 @@ class NotifyUserHeader extends TruncatedHeaderLine {
   private title: string | undefined;
   private expanded = false;
   private expandedCache: { width: number; lines: string[] } | undefined;
-  private domExpandedPrefix: TextBlock | undefined;
-  private domExpandedTitle: TextBlock | undefined;
 
   constructor(content: HeaderContent) {
     super(content);
@@ -726,61 +722,42 @@ class NotifyUserHeader extends TruncatedHeaderLine {
     super.invalidate();
   }
 
-  protected override applyDomPointerLook(): void {
-    if (this.domExpandedPrefix !== undefined && this.domExpandedTitle !== undefined) {
-      const background = this.getPointerBackground();
-      this.domExpandedPrefix.style.backgroundColor = background;
-      this.domExpandedTitle.style.backgroundColor = background;
-      return;
-    }
-    super.applyDomPointerLook();
-  }
-
   protected override syncDomElement(width?: number): void {
     const box = this[DOM_ELEMENT]();
     if (this.title === undefined || !this.expanded) {
-      this.domExpandedPrefix = undefined;
-      this.domExpandedTitle = undefined;
       box.style.flexDirection = 'column';
       super.syncDomElement(width);
       return;
     }
-    const { prefixBlock, titleBlock } = this.buildExpandedDomRow(this.getPointerBackground());
+    const { prefixBlock, titleBlock } = this.buildExpandedDomRow();
     box.style.flexDirection = 'row';
     box.replaceChildren(prefixBlock, titleBlock);
-    this.domExpandedPrefix = prefixBlock;
-    this.domExpandedTitle = titleBlock;
   }
 
   override createDomElement(width?: number): Box {
     if (this.title === undefined || !this.expanded) return super.createDomElement(width);
     const box = new Box();
     box.style.flexDirection = 'row';
-    const { prefixBlock, titleBlock } = this.buildExpandedDomRow(undefined);
+    const { prefixBlock, titleBlock } = this.buildExpandedDomRow();
     box.append(prefixBlock, titleBlock);
     return box;
   }
 
-  private buildExpandedDomRow(background: ReturnType<TruncatedHeaderLine['getPointerBackground']>): {
+  private buildExpandedDomRow(): {
     prefixBlock: TextBlock;
     titleBlock: TextBlock;
   } {
     const prefixBlock = new TextBlock();
-    Object.assign(prefixBlock.style, {
-      width: visibleWidth(this.prefix),
-      flexShrink: 0,
-      ...DECORATION,
-      backgroundColor: background,
-    });
+    prefixBlock.style.width = visibleWidth(this.prefix);
+    prefixBlock.style.flexShrink = 0;
+    prefixBlock.style.userSelect = 'none';
+    prefixBlock.style.pointerEvents = 'none';
     prefixBlock.append(...spansFromAnsi(this.prefix));
     const titleBlock = new TextBlock(this.title ?? '');
-    Object.assign(titleBlock.style, {
-      flexGrow: 1,
-      flexBasis: 0,
-      bold: true,
-      color: themeColor('textStrong'),
-      backgroundColor: background,
-    });
+    titleBlock.style.flexGrow = 1;
+    titleBlock.style.flexBasis = 0;
+    titleBlock.style.bold = true;
+    titleBlock.style.color = themeColor('textStrong');
     return { prefixBlock, titleBlock };
   }
 
@@ -978,7 +955,8 @@ class WritePreviewComponent extends MultiLineTextDomBox {
       block.append(
         styledToolSpan(String(lineNumber).padStart(4) + '  ', {
           dim: true,
-          ...DECORATION,
+          userSelect: 'none',
+          pointerEvents: 'none',
         }),
         ...spansFromAnsi(highlighted),
       );
@@ -1003,9 +981,9 @@ function splitNodesWithUnselectablePrefix(
     if (text.length <= remaining) {
       remaining -= text.length;
       if (typeof node === 'string') {
-        out.push(styledToolSpan(text, DECORATION));
+        out.push(styledToolSpan(text, { userSelect: 'none', pointerEvents: 'none' }));
       } else {
-        const clone = styledToolSpan(text, { ...node.style, ...DECORATION });
+        const clone = styledToolSpan(text, { ...node.style, userSelect: 'none', pointerEvents: 'none' });
         if (node.href !== undefined) clone.href = node.href;
         out.push(clone);
       }
@@ -1015,9 +993,9 @@ function splitNodesWithUnselectablePrefix(
     const tailText = text.slice(remaining);
     remaining = 0;
     if (typeof node === 'string') {
-      out.push(styledToolSpan(headText, DECORATION), tailText);
+      out.push(styledToolSpan(headText, { userSelect: 'none', pointerEvents: 'none' }), tailText);
     } else {
-      const headClone = styledToolSpan(headText, { ...node.style, ...DECORATION });
+      const headClone = styledToolSpan(headText, { ...node.style, userSelect: 'none', pointerEvents: 'none' });
       const tailClone = styledToolSpan(tailText, { ...node.style });
       if (node.href !== undefined) {
         headClone.href = node.href;
@@ -1117,11 +1095,11 @@ export class ToolCallComponent extends Container implements DomComponent {
   private headerText: TruncatedHeaderLine;
   private callPreviewEndIndex = 0;
   private domElement: Box | undefined;
+  private domHeaderRow: Box | undefined;
   private domBodyBox: Box | undefined;
   private domRowDetail: Box | undefined;
   private cardLayoutWidth = 80;
   private detailLayoutWidth = 80;
-  private headerLook: PointerLook | undefined;
 
   private subagentAgentId: string | undefined;
   private subagentAgentName: string | undefined;
@@ -1300,14 +1278,23 @@ export class ToolCallComponent extends Container implements DomComponent {
 
   [DOM_ELEMENT](): Box {
     if (this.domElement === undefined) {
-      const { root, headerRow, bodyBox } = createToolCardFrame(this.headerText[DOM_ELEMENT]());
-      bindPointerLook(headerRow, (look) => {
-        this.headerLook = look;
-        this.syncHeaderPointerLook();
+      const { root, headerRow, bodyBox } = createToolCardFrame(this.headerText[DOM_ELEMENT](), {
+        onConnect: () => {
+          this.syncStreamingProgressTimer();
+          this.syncSubagentElapsedTimer();
+          this.syncDetachHintTimer();
+        },
+        onDisconnect: () => {
+          this.stopStreamingProgressTimer();
+          this.stopSubagentElapsedTimer();
+          this.stopDetachHintTimer();
+        },
       });
       this.domElement = root;
+      this.domHeaderRow = headerRow;
       this.domBodyBox = bodyBox;
       this.syncDomCardBody();
+      this.syncHeaderPointerLook();
     }
     return this.domElement;
   }
@@ -1373,8 +1360,15 @@ export class ToolCallComponent extends Container implements DomComponent {
   }
 
   private syncHeaderPointerLook(): void {
-    const active = this.expanded || this.hasHiddenContent();
-    this.headerText.setPointerLook(active ? this.headerLook : undefined);
+    const headerRow = this.domHeaderRow;
+    if (headerRow === undefined) return;
+    if (this.expanded || this.hasHiddenContent()) {
+      headerRow.style['&:hover'] = { backgroundColor: POINTER_BACKGROUNDS.hovered };
+      headerRow.style['&:active'] = { backgroundColor: POINTER_BACKGROUNDS.pressed };
+    } else {
+      headerRow.style['&:hover'] = undefined;
+      headerRow.style['&:active'] = undefined;
+    }
   }
 
   private computeTruncatedAtWidth(width: number): boolean {
@@ -1841,7 +1835,20 @@ export class ToolCallComponent extends Container implements DomComponent {
       this.showDetachHint();
       return;
     }
-    const remaining = startedAtMs + FOREGROUND_BASH_HINT_DELAY_MS - Date.now();
+    this.syncDetachHintTimer();
+  }
+
+  private syncDetachHintTimer(): void {
+    if (
+      this.result !== undefined ||
+      this.foregroundTaskStartMs === undefined ||
+      this.detachHintVisible ||
+      this.detachHintTimer !== undefined ||
+      !this.isDetachHintEligible()
+    ) {
+      return;
+    }
+    const remaining = this.foregroundTaskStartMs + FOREGROUND_BASH_HINT_DELAY_MS - Date.now();
     if (remaining <= 0) {
       this.showDetachHint();
       return;
@@ -2818,9 +2825,21 @@ export class ToolCallComponent extends Container implements DomComponent {
         ];
         if (keyArg) nodes.push(styledToolSpan(` (${keyArg})`, { dim: true }));
         if (current.phase === 'failed') {
-          nodes.push(styledToolSpan(' ✗', { color: themeColor('error'), ...DECORATION }));
+          nodes.push(
+            styledToolSpan(' ✗', {
+              color: themeColor('error'),
+              userSelect: 'none',
+              pointerEvents: 'none',
+            }),
+          );
         } else if (current.phase === 'done') {
-          nodes.push(styledToolSpan(' ✓', { color: themeColor('success'), ...DECORATION }));
+          nodes.push(
+            styledToolSpan(' ✓', {
+              color: themeColor('success'),
+              userSelect: 'none',
+              pointerEvents: 'none',
+            }),
+          );
         }
         return nodes;
       },
@@ -3250,7 +3269,8 @@ export class ToolCallComponent extends Container implements DomComponent {
               nodes.push(
                 styledToolSpan(entry.mark, {
                   color: themeColor(entry.color),
-                  ...DECORATION,
+                  userSelect: 'none',
+                  pointerEvents: 'none',
                 }),
                 styledToolSpan(entry.text, { color: themeColor(entry.color) }),
               );
@@ -3281,7 +3301,11 @@ export class ToolCallComponent extends Container implements DomComponent {
         paddingRight: 2,
         build: () => [
           styledToolSpan(lead, { color: themeColor('textDim') }),
-          styledToolSpan(statusMark, { color: themeColor(colorToken), ...DECORATION }),
+          styledToolSpan(statusMark, {
+            color: themeColor(colorToken),
+            userSelect: 'none',
+            pointerEvents: 'none',
+          }),
           styledToolSpan(statusText, { color: themeColor(colorToken) }),
         ],
       }),

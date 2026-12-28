@@ -26,7 +26,6 @@ import { t } from '#/tui/i18n';
 import { currentTheme, fgHex } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { mixColors } from '#/tui/theme/color-mix';
-import type { PointerLook } from '#/tui/theme/theme';
 import {
   hasDetailLayoutWidth,
   hasRowDetail,
@@ -58,7 +57,6 @@ import {
 } from '#/tui/utils/turn-timeline';
 import { TitleSweep } from './running-title';
 import {
-  bindPointerLook,
   POINTER_BACKGROUNDS,
   renderHeaderContent,
   TruncatedHeaderLine,
@@ -173,7 +171,6 @@ interface MemberElementSlot {
   item: LogicalTranscriptItem;
   form: RowForm;
   branch: Branch;
-  look: PointerLook | undefined;
   showsMemberDetail: boolean;
 }
 
@@ -259,12 +256,11 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     if (entry !== undefined) this.followWidth(entry.contentRect.width);
   });
 
+  private titleGroupBox: Box | undefined;
   private titleBox: Box | undefined;
   private titleHeadBlock: TextBlock | undefined;
   private titleFlexBlock: TextBlock | undefined;
   private titleTailBlock: TextBlock | undefined;
-  private titleHover: PointerLook | undefined;
-  private tailHover: PointerLook | undefined;
   private tailLitWithTitle = false;
   private expandedElements: ExpandedElements | undefined;
   private tailBox: Box | undefined;
@@ -307,9 +303,20 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
 
   dispose(): void {
     this.disposed = true;
+    this.sizes.disconnect();
     this.stopFrames();
     this.frame = undefined;
     this.lastElementKey = undefined;
+  }
+
+  override connectedCallback(): void {
+    if (this.titleBox !== undefined) this.sizes.observe(this);
+    this.syncFrames();
+  }
+
+  override disconnectedCallback(): void {
+    this.sizes.disconnect();
+    this.stopFrames();
   }
 
   [DOM_ELEMENT](): Box {
@@ -346,12 +353,18 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     this.syncTitleElement(view, now);
     this.syncTailElement(key.tail);
 
+    const titleGroupBox = this.titleGroupBox!;
     if (!this.model.expanded) {
       this.expandedElements = undefined;
       this.style.paddingTop = 1;
       this.style.userSelect = 'none';
-      setBoxChildren(this, [this.titleBox, ...this.hideSlotsShowingMemberDetails(), this.tailBox!]);
-      this.applyTitleLook();
+      if (this.tailLitWithTitle) {
+        setBoxChildren(titleGroupBox, [this.titleBox, this.tailBox!]);
+        setBoxChildren(this, [titleGroupBox, ...this.hideSlotsShowingMemberDetails()]);
+      } else {
+        setBoxChildren(titleGroupBox, [this.titleBox]);
+        setBoxChildren(this, [titleGroupBox, ...this.hideSlotsShowingMemberDetails(), this.tailBox!]);
+      }
       return true;
     }
 
@@ -366,14 +379,14 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     expanded.showLessBox.hidden = !showLess;
     this.style.paddingTop = 1;
     this.style.userSelect = undefined;
+    setBoxChildren(titleGroupBox, [this.titleBox]);
     setBoxChildren(this, [
-      this.titleBox,
+      titleGroupBox,
       expanded.gapBox,
       ...slots.map((slot) => slot.box),
       expanded.showLessBox,
       this.tailBox!,
     ]);
-    this.applyTitleLook();
     return true;
   }
 
@@ -528,8 +541,6 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
       if (spec.form !== 'none') {
         this.syncSlotRowElement(slot, borderColor, now);
         slotChildren.push(slot.rowBox);
-      } else {
-        slot.look = undefined;
       }
       if (spec.open) {
         if (hasDetailLayoutWidth(spec.item.display)) {
@@ -547,7 +558,6 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
       }
       slot.showsMemberDetail = slotChildren.includes(slot.detailWrapper);
       setBoxChildren(slot.box, slotChildren);
-      this.applySlotLook(slot);
       return slot;
     });
   }
@@ -764,27 +774,14 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     return this.titleBox !== undefined && this.isConnected;
   }
 
-  private applyTitleLook(): void {
-    const tailLook = this.tailLitWithTitle ? this.tailHover : undefined;
-    const look: PointerLook | undefined =
-      this.titleHover === 'pressed' || tailLook === 'pressed'
-        ? 'pressed'
-        : (this.titleHover ?? tailLook);
-    const background = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
-    if (this.titleBox !== undefined) this.titleBox.style.backgroundColor = background;
-    if (this.tailBox !== undefined) {
-      this.tailBox.style.backgroundColor = this.tailLitWithTitle ? background : undefined;
-    }
-  }
-
-  private applySlotLook(slot: MemberElementSlot): void {
-    slot.rowBox.style.backgroundColor = slot.look === undefined ? undefined : POINTER_BACKGROUNDS[slot.look];
-  }
-
   private ensureElementShell(): void {
     if (this.titleBox !== undefined) return;
     this.style.paddingTop = 1;
-    this.sizes.observe(this);
+    if (this.isConnected) this.sizes.observe(this);
+
+    const titleGroupBox = new Box();
+    titleGroupBox.style['&:hover'] = { backgroundColor: POINTER_BACKGROUNDS.hovered };
+    titleGroupBox.style['&:active'] = { backgroundColor: POINTER_BACKGROUNDS.pressed };
 
     const titleBox = new Box();
     Object.assign(titleBox.style, { flexDirection: 'row', userSelect: 'none' });
@@ -796,10 +793,8 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     titleTailBlock.style.flexShrink = 0;
     titleBox.append(titleHeadBlock, titleFlexBlock, titleTailBlock);
     this.onClick(titleBox, () => ({ kind: 'toggleGroup' }));
-    bindPointerLook(titleBox, (look) => {
-      this.titleHover = look;
-      this.applyTitleLook();
-    });
+    titleGroupBox.append(titleBox);
+    this.titleGroupBox = titleGroupBox;
     this.titleBox = titleBox;
     this.titleHeadBlock = titleHeadBlock;
     this.titleFlexBlock = titleFlexBlock;
@@ -812,10 +807,6 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     const tailBlankBox = new Box();
     tailBlankBox.style.height = 1;
     this.onClick(tailBox, () => (this.tailLitWithTitle ? { kind: 'toggleGroup' } : undefined));
-    bindPointerLook(tailBox, (look) => {
-      this.tailHover = look;
-      this.applyTitleLook();
-    });
     this.tailBox = tailBox;
     this.tailBlock = tailBlock;
     this.tailBlankBox = tailBlankBox;
@@ -828,15 +819,14 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
 
     const showLessBox = new Box();
     showLessBox.style.userSelect = 'none';
+    showLessBox.style['&:hover'] = { backgroundColor: POINTER_BACKGROUNDS.hovered };
+    showLessBox.style['&:active'] = { backgroundColor: POINTER_BACKGROUNDS.pressed };
     const showLessBlock = singleLineBlock();
     showLessBox.append(showLessBlock);
     this.onClick(showLessBox, () => {
       const top = this.getBoundingClientRect().y;
       const rect = showLessBox.getBoundingClientRect();
       return { kind: 'showLess', removedLines: Math.max(0, rect.y - top + rect.height - 2) };
-    });
-    bindPointerLook(showLessBox, (look) => {
-      showLessBox.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
     });
     return { gapBox, showLessBox, showLessBlock };
   }
@@ -845,6 +835,8 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     const slotBox = new Box();
     const rowBox = new Box();
     Object.assign(rowBox.style, { flexDirection: 'row', userSelect: 'none' });
+    rowBox.style['&:hover'] = { backgroundColor: POINTER_BACKGROUNDS.hovered };
+    rowBox.style['&:active'] = { backgroundColor: POINTER_BACKGROUNDS.pressed };
 
     const guideBox = new Box();
     Object.assign(guideBox.style, { width: 2, flexShrink: 0 });
@@ -877,17 +869,12 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
       item,
       form: 'line',
       branch: 'middle',
-      look: undefined,
       showsMemberDetail: false,
     };
     this.onClick(slotBox, () =>
       bodyOf(this.model, deriveGroupView(this.model, monotonicNow())).kind === 'rows'
         ? { kind: 'toggleRow', item: slot.item }
         : { kind: 'toggleGroup' });
-    bindPointerLook(rowBox, (look) => {
-      slot.look = look;
-      this.applySlotLook(slot);
-    });
     return slot;
   }
 
@@ -1094,7 +1081,6 @@ export class TranscriptRowComponent extends Box implements DomComponent {
   private verbBlock: TextBlock | undefined;
   private textBlock: TextBlock | undefined;
   private statusBlock: TextBlock | undefined;
-  private rowLook: PointerLook | undefined;
 
   constructor(
     private item: LogicalTranscriptItem,
@@ -1124,6 +1110,17 @@ export class TranscriptRowComponent extends Box implements DomComponent {
 
   dispose(): void {
     this.disposed = true;
+    this.sizes.disconnect();
+    this.stopFrames();
+  }
+
+  override connectedCallback(): void {
+    if (this.rowBox !== undefined) this.sizes.observe(this);
+    this.syncFrames();
+  }
+
+  override disconnectedCallback(): void {
+    this.sizes.disconnect();
     this.stopFrames();
   }
 
@@ -1236,7 +1233,7 @@ export class TranscriptRowComponent extends Box implements DomComponent {
   private ensureElementShell(): void {
     if (this.rowBox !== undefined) return;
     this.style.paddingTop = 1;
-    this.sizes.observe(this);
+    if (this.isConnected) this.sizes.observe(this);
 
     const rowBox = new Box();
     Object.assign(rowBox.style, { flexDirection: 'row', userSelect: 'none' });
@@ -1258,11 +1255,6 @@ export class TranscriptRowComponent extends Box implements DomComponent {
         this.syncElement();
         event.preventDefault();
       }
-    });
-
-    bindPointerLook(rowBox, (look) => {
-      this.rowLook = look;
-      this.applyRowLook(monotonicNow());
     });
 
     this.rowBox = rowBox;
@@ -1288,8 +1280,13 @@ export class TranscriptRowComponent extends Box implements DomComponent {
 
   private applyRowLook(now: Instant): void {
     if (this.rowBox === undefined) return;
-    const active = this.rowLook !== undefined && this.canToggleAt(now);
-    this.rowBox.style.backgroundColor = active ? POINTER_BACKGROUNDS[this.rowLook!] : undefined;
+    if (this.canToggleAt(now)) {
+      this.rowBox.style['&:hover'] = { backgroundColor: POINTER_BACKGROUNDS.hovered };
+      this.rowBox.style['&:active'] = { backgroundColor: POINTER_BACKGROUNDS.pressed };
+    } else {
+      this.rowBox.style['&:hover'] = undefined;
+      this.rowBox.style['&:active'] = undefined;
+    }
   }
 
   private live(now: Instant): boolean {

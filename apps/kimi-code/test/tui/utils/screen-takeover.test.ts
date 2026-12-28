@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Component, Terminal } from '@moonshot-ai/pi-tui';
-import { Text, TuiAltScreen, TuiMainScreen } from '@moonshot-ai/pi-tui';
+import { Text, TuiAltScreen, TuiDomScreen, TuiMainScreen } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, TextBlock, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 
 import {
@@ -130,5 +131,38 @@ describe('screen-takeover', () => {
     endScreenTakeover(ui, { kind: 'children', children: [original] });
     expect(hasActiveScreenTakeover(ui)).toBe(false);
     expect(ui.children).toEqual([replacement]);
+  });
+
+  it('replaces the layout root directly on TuiDomScreen without wrapping the previous root', async () => {
+    const vt = new VirtualTerminal(20, 3);
+    const ui = new TuiDomScreen(vt);
+    const mainBox = new Box();
+    mainBox.append(new TextBlock('dom-main'));
+    const mainRoot: DomComponent = {
+      render: () => ['dom-main'],
+      invalidate: () => {},
+      [DOM_ELEMENT]: () => mainBox,
+    };
+    const viewer = line('dom-viewer');
+    ui.setLayoutRoot(mainRoot);
+    ui.start();
+    try {
+      expect(await shown(vt)).toEqual(['dom-main', '', '']);
+      expect(mainBox.isConnected).toBe(true);
+
+      const takeover = beginScreenTakeover(ui, viewer);
+      expect(ui.getLayoutRoot()).toBe(viewer);
+      expect(hasActiveScreenTakeover(ui)).toBe(true);
+      expect(await shown(vt)).toEqual(['dom-viewer', '', '']);
+      expect(mainBox.isConnected).toBe(false);
+
+      endScreenTakeover(ui, takeover);
+      expect(ui.getLayoutRoot()).toBe(mainRoot);
+      expect(hasActiveScreenTakeover(ui)).toBe(false);
+      expect(await shown(vt)).toEqual(['dom-main', '', '']);
+      expect(mainBox.isConnected).toBe(true);
+    } finally {
+      ui.stop();
+    }
   });
 });

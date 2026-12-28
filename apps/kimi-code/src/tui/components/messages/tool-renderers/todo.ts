@@ -1,7 +1,6 @@
 import { truncateToWidth } from '@moonshot-ai/pi-tui';
 import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 
-import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { OUTCOME_ROW_INDENT, TRUNCATION_ELLIPSIS } from '#/tui/constant/rendering';
 import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
@@ -180,7 +179,8 @@ function buildTodoRowElement(todo: TodoItem): Box {
   const block = new TextBlock();
   Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
   const marker = new Span();
-  Object.assign(marker.style, DECORATION);
+  marker.style.userSelect = 'none';
+  marker.style.pointerEvents = 'none';
   const title = new Span(todo.title);
   switch (todo.status) {
     case 'in_progress':

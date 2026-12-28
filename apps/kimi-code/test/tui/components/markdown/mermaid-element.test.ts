@@ -498,9 +498,11 @@ describe('MermaidBlock on TuiDomScreen', () => {
 
       const outsideCell: Cell = [buttonCell[0] + 20, buttonCell[1]];
       await emitPointer(vt, screen, 32, 'M', outsideCell);
+      expect(bgKey(vt, buttonCell)).toBe(pressBg);
+      expect(vt.getCell(buttonCell[0], buttonCell[1]).bold).toBe(true);
+      await emitPointer(vt, screen, 0, 'm', outsideCell);
       expect(bgKey(vt, buttonCell)).toBe(idleBg);
       expect(vt.getCell(buttonCell[0], buttonCell[1]).bold).toBe(false);
-      await emitPointer(vt, screen, 0, 'm', outsideCell);
       expect(copyTextToClipboard).not.toHaveBeenCalled();
 
       await emitPointer(vt, screen, 0, 'M', outsideCell);
