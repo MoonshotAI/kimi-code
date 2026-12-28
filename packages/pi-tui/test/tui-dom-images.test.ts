@@ -16,6 +16,7 @@ import { TextBlock } from "../src/dom/text.ts";
 import {
 	encodeKitty,
 	getCellDimensions,
+	isImageLine,
 	registerKittyImageMetadata,
 	resetCapabilitiesCache,
 	setCapabilities,
@@ -234,6 +235,8 @@ function createSide<F extends { readonly root: Component }>(host: "alt" | "dom",
 
 function imageCommands(output: string): string[] {
 	const commands: string[] = [];
+	// A row is written from its first column; what draws an image or places the cursor there writes no row.
+	const writesRow = (output: string) => /^\x1b\[\d+;1H(?!\x1b\[\?25)/.test(output) && !isImageLine(output);
 	let row = "none";
 	const pattern = /\x1b\[(\d+);\d+H|\x1b\[2J|\x1b_G[^\x1b]*\x1b\\|\x1b\]1337;File=[^\x07]*\x07/g;
 	for (const match of output.matchAll(pattern)) {
@@ -243,8 +246,11 @@ function imageCommands(output: string): string[] {
 		} else if (sequence === "\x1b[2J") {
 			commands.push("clear screen");
 		} else {
-			const erasedAfter = output.slice(match.index + sequence.length).split("\x1b[2K").length - 1;
-			commands.push(`row ${row}, ${erasedAfter} rows erased after: ${sequence}`);
+			const writtenAfter = output
+				.slice(match.index + sequence.length)
+				.split(/(?=\x1b\[\d+;\d+H)/)
+				.filter(writesRow).length;
+			commands.push(`row ${row}, ${writtenAfter} rows written after: ${sequence}`);
 		}
 	}
 	return commands;
@@ -379,7 +385,7 @@ describe("TuiDomScreen images", () => {
 		const frame = terminal.writes.at(-1) ?? "";
 		assert.ok(terminal.getViewport()[ROWS - 3]?.includes("PANEL"));
 		const placement = `\x1b_Ga=p,q=2,C=1,c=4,r=3,i=${FIRST_IMAGE_ID + IMAGE_COUNT}\x1b\\`;
-		assert.strictEqual(imageCommands(frame).at(-1), `row ${ROWS - 2}, 0 rows erased after: ${placement}`);
+		assert.strictEqual(imageCommands(frame).at(-1), `row ${ROWS - 2}, 0 rows written after: ${placement}`);
 		tui.stop();
 	});
 
@@ -472,7 +478,7 @@ describe("TuiDomScreen image elements", () => {
 
 		dialog.showModal();
 		await tui.draw();
-		assert.deepStrictEqual(imageCommands(tui.writes.at(-1)!), ["row none, 6 rows erased after: \x1b_Ga=d,d=a,q=2\x1b\\"]);
+		assert.deepStrictEqual(imageCommands(tui.writes.at(-1)!), ["row none, 6 rows written after: \x1b_Ga=d,d=a,q=2\x1b\\"]);
 
 		dialog.close();
 		await tui.draw();
@@ -496,7 +502,7 @@ describe("TuiDomScreen image elements", () => {
 
 		popover.show();
 		await tui.draw();
-		assert.deepStrictEqual(imageCommands(tui.writes.at(-1)!), ["row none, 4 rows erased after: \x1b_Ga=d,d=a,q=2\x1b\\"]);
+		assert.deepStrictEqual(imageCommands(tui.writes.at(-1)!), ["row none, 4 rows written after: \x1b_Ga=d,d=a,q=2\x1b\\"]);
 
 		popover.close();
 		await tui.draw();

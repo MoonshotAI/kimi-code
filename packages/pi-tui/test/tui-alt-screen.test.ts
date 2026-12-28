@@ -3691,3 +3691,108 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 });
+
+describe("TuiAltScreen frames", () => {
+	const writesOf = (terminal: RecordingTerminal) =>
+		terminal.events.flatMap((event) => (event.type === "write" ? [event.data] : []));
+
+	it("writes over a changed row, and erases only past its end", async () => {
+		const terminal = new RecordingTerminal(10, 3);
+		const tui = new TuiAltScreen(terminal);
+		const text = new Text("0123456789\na longer", 0, 0);
+		tui.setLayoutRoot(text);
+		tui.start();
+		await terminal.waitForRender();
+		text.setText("9876543210\nshort");
+		tui.requestRender();
+		await terminal.waitForRender();
+		const frame = writesOf(terminal).at(-1)!;
+		assert.ok(!frame.includes("\x1b[2K"), JSON.stringify(frame));
+		assert.deepStrictEqual(
+			terminal.getViewport().map((line) => line.trimEnd()),
+			["9876543210", "short", ""],
+		);
+		tui.stop();
+	});
+
+	it("writes nothing for a frame that shows what the last one did", async () => {
+		const terminal = new RecordingTerminal(20, 3);
+		const tui = new TuiAltScreen(terminal);
+		const text = new Text("one", 0, 0);
+		tui.setLayoutRoot(text);
+		tui.start();
+		await terminal.waitForRender();
+		const written = terminal.events.length;
+		tui.requestRender();
+		await terminal.waitForRender();
+		assert.strictEqual(terminal.events.length, written);
+		text.setText("two");
+		tui.requestRender();
+		await terminal.waitForRender();
+		assert.strictEqual(terminal.events.length, written + 1);
+		tui.stop();
+	});
+
+	it("draws every row again when the terminal was another size for a moment", async () => {
+		const terminal = new RecordingTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal);
+		tui.setLayoutRoot(new Text("one\ntwo", 0, 0));
+		tui.start();
+		await terminal.waitForRender();
+		for (const [columns, rows] of [[10, 4], [20, 2]] as const) {
+			const redraws = tui.fullRedraws;
+			terminal.resize(columns, rows);
+			terminal.resize(20, 4);
+			await terminal.waitForRender();
+			assert.strictEqual(tui.fullRedraws, redraws + 1);
+			assert.deepStrictEqual(
+				terminal.getViewport().map((line) => line.trimEnd()),
+				["one", "two", "", ""],
+			);
+		}
+		tui.stop();
+	});
+});
+
+describe("TuiAltScreen wheel gestures", () => {
+	it("keeps scrolling the view a gesture scrolled first, though another slides under the pointer", async (t) => {
+		let now = 1000;
+		t.mock.method(performance, "now", () => now);
+		const terminal = new VirtualTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, { wheelScrollLines: 1 });
+		const numbered = (name: string, count: number) =>
+			new Text(Array.from({ length: count }, (_, index) => `${name}${index}`).join("\n"), 0, 0);
+		const inner = new ScrollView(numbered("i", 9));
+		const outer = new ScrollView(new VStack([numbered("head", 2), { component: inner, basis: 3 }, numbered("tail", 12)]), {
+			primary: true,
+		});
+		tui.setLayoutRoot(outer);
+		tui.start();
+		await terminal.waitForRender();
+		const wheel = async (after: number, button = 65, row = 1) => {
+			now += after;
+			terminal.sendInput(`\x1b[<${button};1;${row}M`);
+			tui.renderNow();
+			await terminal.flush();
+			return [outer.scrollTop, inner.scrollTop];
+		};
+
+		// The third turn finds the inner view under the pointer.
+		assert.deepStrictEqual(await wheel(0), [1, 0]);
+		assert.deepStrictEqual(await wheel(100), [2, 0]);
+		assert.deepStrictEqual(await wheel(200), [3, 0]);
+		// A pause, another cell and another direction each start a gesture with what is under the pointer.
+		assert.deepStrictEqual(await wheel(201), [3, 1]);
+		assert.deepStrictEqual(await wheel(16), [3, 2]);
+		assert.deepStrictEqual(await wheel(16, 65, 4), [4, 2]);
+		assert.deepStrictEqual(await wheel(16, 65, 1), [4, 3]);
+		assert.deepStrictEqual(await wheel(16, 64, 1), [4, 2]);
+		// The view under the pointer takes over once the one that scrolls is at its end.
+		outer.scrollTo(1);
+		inner.scrollTo(3);
+		tui.renderNow();
+		assert.deepStrictEqual(await wheel(500, 64, 1), [0, 3]);
+		assert.deepStrictEqual(await wheel(16, 64, 1), [0, 3]);
+		tui.stop();
+	});
+});

@@ -66,6 +66,30 @@ function bufferWithLines(width: number, lines: readonly string[]): CellBuffer {
 	return buffer;
 }
 
+/** The rows of a chat page 100 columns wide, with a scroll bar, `from` lines down a conversation; the input stays. */
+function chatPage(from: number, scrollbarTop = 3): string[] {
+	const rows = Array.from({ length: 26 }, (_, y) => {
+		const line = from + y;
+		const text = `\x1b[38;2;${line % 256};120;200m● line ${line}\x1b[39m 会话内容 ${"word ".repeat(line % 14)}`;
+		const thumb = y >= scrollbarTop && y < scrollbarTop + 4 ? "┃" : "│";
+		return `${line % 5 === 0 ? "" : text}\x1b[0m\x1b[100G${thumb}`;
+	});
+	return [...rows, `╭${"─".repeat(98)}╮`, `│ > ${" ".repeat(95)}│`, `╰${"─".repeat(98)}╯`, "  status"];
+}
+
+/** A frame of the lines, where ESC[100G goes to the last column, which a cell buffer has no sequence for. */
+function pageBuffer(lines: readonly string[]): CellBuffer {
+	const buffer = new CellBuffer(100, lines.length);
+	lines.forEach((line, y) => {
+		const [text = "", edge] = line.split("\x1b[100G");
+		buffer.writeLine(parseAnsiLine(text), 0, y, 0, 100);
+		if (edge !== undefined) buffer.writeLine(parseAnsiLine(edge), 99, y, 0, 100);
+	});
+	return buffer;
+}
+
+const HIDDEN_CURSOR = { cursor: null, showHardwareCursor: false };
+
 describe("FramePresenter", () => {
 	it("leaves the screen as a full redraw would after any sequence of incremental frames", async () => {
 		const width = 20;
@@ -111,7 +135,7 @@ describe("FramePresenter", () => {
 		}
 	});
 
-	it("writes only the frame brackets and the cursor for a frame without changes", () => {
+	it("writes only the frame brackets and the cursor when nothing else changed, and nothing when nothing did", () => {
 		const presenter = new FramePresenter();
 		const frame = bufferWithLines(10, ["\x1b[31mred\x1b[0m", "plain"]);
 		presenter.present(frame, { fullRedraw: true, cursor: null, showHardwareCursor: false });
@@ -121,7 +145,17 @@ describe("FramePresenter", () => {
 			`${BEGIN}\x1b[2;4H\x1b[?25h${END}`,
 		);
 		assert.strictEqual(
+			presenter.present(frame, { fullRedraw: false, cursor: { row: 1, col: 3 }, showHardwareCursor: true }),
+			"",
+		);
+		assert.strictEqual(
 			presenter.present(frame, { fullRedraw: false, cursor: null, showHardwareCursor: true }),
+			`${BEGIN}\x1b[?25l${END}`,
+		);
+		assert.strictEqual(presenter.present(frame, { fullRedraw: false, cursor: null, showHardwareCursor: false }), "");
+		presenter.forgetCursor();
+		assert.strictEqual(
+			presenter.present(frame, { fullRedraw: false, cursor: null, showHardwareCursor: false }),
 			`${BEGIN}\x1b[?25l${END}`,
 		);
 	});
@@ -140,14 +174,14 @@ describe("FramePresenter", () => {
 		assert.deepStrictEqual(terminal.getViewport(), reference.getViewport());
 	});
 
-	it("erases and rewrites each changed row from its first column and skips unchanged rows", () => {
+	it("writes the cells that changed, erases what is left past the end of a row and skips unchanged rows", () => {
 		const presenter = new FramePresenter();
 		const options = { fullRedraw: false, cursor: null, showHardwareCursor: false };
 		presenter.present(bufferWithLines(10, ["one", "\x1b[1mtwo\x1b[0m", "three"]), { ...options, fullRedraw: true });
 
 		assert.strictEqual(
 			presenter.present(bufferWithLines(10, ["one", "\x1b[1mtwX\x1b[0m", ""]), options),
-			`${BEGIN}\x1b[2;1H\x1b[2K\x1b[1mtwX\x1b[0m\x1b[3;1H\x1b[2K\x1b[?25l${END}`,
+			`${BEGIN}\x1b[2;3H\x1b[1mX\x1b[0m\x1b[3;1H\x1b[K\x1b[?25l${END}`,
 		);
 	});
 
@@ -207,7 +241,7 @@ describe("FramePresenter", () => {
 			presenter.present(bufferWithLines(12, ["a", "b"]), { ...options, fullRedraw: true }),
 			`${BEGIN}\x1b[2J\x1b[1;1H\x1b[2Ka\x1b[2;1H\x1b[2Kb\x1b[?25l${END}`,
 		);
-		assert.strictEqual(presenter.present(bufferWithLines(12, ["a", "b"]), options), `${BEGIN}\x1b[?25l${END}`);
+		assert.strictEqual(presenter.present(bufferWithLines(12, ["a", "b"]), options), "");
 	});
 
 	it("writes sequences before the rows, every row on request, and images at their cells with their rows or last", () => {
@@ -226,7 +260,7 @@ describe("FramePresenter", () => {
 				before: deletion,
 				images,
 			}),
-			`${BEGIN}${deletion}\x1b[1;1H\x1b[2Kone\x1b[2;1H\x1b[2K\x1b[2;5H${image}\x1b[3;1H\x1b[2Kthree\x1b[?25l${END}`,
+			`${BEGIN}${deletion}\x1b[1;1Hone\x1b[K\x1b[2;1H\x1b[K\x1b[2;5H${image}\x1b[3;1Hthree\x1b[K\x1b[?25l${END}`,
 		);
 		assert.strictEqual(
 			presenter.present(bufferWithLines(10, ["one", "", "three"]), {
@@ -235,11 +269,165 @@ describe("FramePresenter", () => {
 				images,
 				imagesLast: true,
 			}),
-			`${BEGIN}\x1b[1;1H\x1b[2Kone\x1b[2;1H\x1b[2K\x1b[3;1H\x1b[2Kthree\x1b[2;5H${image}\x1b[?25l${END}`,
+			`${BEGIN}\x1b[1;1Hone\x1b[K\x1b[2;1H\x1b[K\x1b[3;1Hthree\x1b[K\x1b[2;5H${image}\x1b[?25l${END}`,
 		);
 		assert.strictEqual(
 			presenter.present(bufferWithLines(10, ["one", "", "3"]), { ...options, images }),
-			`${BEGIN}\x1b[3;1H\x1b[2K3\x1b[?25l${END}`,
+			`${BEGIN}\x1b[3;1H3\x1b[K\x1b[?25l${END}`,
+		);
+	});
+
+	it("never blanks a cell that has text before and after the frame, however the output is cut up", async () => {
+		const pages = [
+			bufferWithLines(40, ["plain text", "\x1b[44mblue row\x1b[0m", "中文 row 👍 with emoji", "x".repeat(40), "", "end"]),
+			bufferWithLines(40, ["PLAIN text, longer", "\x1b[41mred\x1b[0m", "中文 ROW 👍 with emoji", "y".repeat(40), "new", ""]),
+			bufferWithLines(40, ["short", "\x1b[44mblue row\x1b[0m", "英文 row 👍 and more", "x".repeat(39), "", "end"]),
+		];
+		for (const rewriteRows of [false, true]) {
+			const terminal = createTerminal(40, 6);
+			const presenter = new FramePresenter();
+			terminal.write(presenter.present(pages[0]!, { ...HIDDEN_CURSOR, fullRedraw: true }));
+			await terminal.flush();
+			for (const page of [pages[1]!, pages[2]!, pages[0]!]) {
+				const before = screenCells(terminal, 40, 6);
+				const output = Buffer.from(presenter.present(page, { ...HIDDEN_CURSOR, fullRedraw: false, rewriteRows }));
+				const steps: VirtualTerminalCell[][][] = [];
+				const decoder = new TextDecoder();
+				for (let at = 0; at < output.length; at += 32) {
+					terminal.write(decoder.decode(output.subarray(at, at + 32), { stream: true }));
+					await terminal.flush();
+					steps.push(screenCells(terminal, 40, 6));
+				}
+				const after = steps.at(-1)!;
+				for (const [step, cells] of steps.entries()) {
+					cells.forEach((row, y) => {
+						row.forEach((cell, x) => {
+							if (before[y]![x]!.chars.trim() === "" || after[y]![x]!.chars.trim() === "") return;
+							assert.notStrictEqual(cell.chars, " ", `step ${step}, column ${x}, row ${y}`);
+						});
+					});
+				}
+			}
+		}
+	});
+
+	it("does not erase to the end of a row that fills the terminal", async () => {
+		const presenter = new FramePresenter();
+		const terminal = createTerminal(10, 2);
+		terminal.write(presenter.present(bufferWithLines(10, ["", ""]), { ...HIDDEN_CURSOR, fullRedraw: true }));
+		const next = bufferWithLines(10, ["0123456789", "中文中文中"]);
+		const output = presenter.present(next, { ...HIDDEN_CURSOR, fullRedraw: false });
+		terminal.write(output);
+		assert.ok(!output.includes("\x1b[K"));
+		assert.deepStrictEqual(await terminal.flushAndGetViewport(), ["0123456789", "中文中文中"]);
+	});
+
+	it("resets the background before it erases the rest of a row", async () => {
+		const presenter = new FramePresenter();
+		const terminal = createTerminal(10, 1);
+		terminal.write(presenter.present(bufferWithLines(10, ["0123456789"]), { ...HIDDEN_CURSOR, fullRedraw: true }));
+		terminal.write(presenter.present(bufferWithLines(10, ["\x1b[44mab"]), { ...HIDDEN_CURSOR, fullRedraw: false }));
+		await terminal.flush();
+		assert.deepStrictEqual(Array.from({ length: 10 }, (_, x) => terminal.getCell(x, 0).bgMode !== 0), [
+			true,
+			true,
+			...Array.from({ length: 8 }, () => false),
+		]);
+	});
+
+	it("scrolls the terminal's rows when the page scrolls, and draws only what differs from that", async () => {
+		const presenter = new FramePresenter();
+		const terminal = createTerminal(100, 30);
+		terminal.write(presenter.present(pageBuffer(chatPage(40)), { ...HIDDEN_CURSOR, fullRedraw: true }));
+		for (const [from, scrollbarTop, scroll] of [
+			[41, 3, "\x1b[1S"],
+			[44, 4, "\x1b[3S"],
+			[43, 4, "\x1b[1T"],
+			[38, 2, "\x1b[5T"],
+		] as const) {
+			const next = pageBuffer(chatPage(from, scrollbarTop));
+			const output = presenter.present(next, { ...HIDDEN_CURSOR, fullRedraw: false });
+			const whole = new FramePresenter().present(next, { ...HIDDEN_CURSOR, fullRedraw: true });
+			assert.ok(output.includes(scroll), JSON.stringify(output));
+			const share = Buffer.byteLength(output) / Buffer.byteLength(whole);
+			assert.ok(share < (scroll.includes("1") ? 0.15 : 0.5), `${scroll}: ${share}`);
+			terminal.write(output);
+			await terminal.flush();
+			const reference = createTerminal(100, 30);
+			reference.write(whole);
+			await reference.flush();
+			assert.deepStrictEqual(screenCells(terminal, 100, 30), screenCells(reference, 100, 30), scroll);
+		}
+	});
+
+	it("scrolls no rows in a frame that rewrites them, nor while images are on the screen", () => {
+		const images = [{ row: 2, column: 0, sequence: "\x1b_Ga=p,i=1,q=2\x1b\\" }];
+		const present = (presenter: FramePresenter, from: number, options: object) =>
+			presenter.present(pageBuffer(chatPage(from)), { ...HIDDEN_CURSOR, fullRedraw: false, ...options });
+		const presenter = new FramePresenter();
+		present(presenter, 0, { fullRedraw: true });
+		assert.doesNotMatch(present(presenter, 1, { rewriteRows: true, images }), /\x1b\[\d+[ST]/);
+		assert.doesNotMatch(present(presenter, 2, {}), /\x1b\[\d+[ST]/);
+		present(presenter, 2, { rewriteRows: true });
+		assert.match(present(presenter, 3, {}), /\x1b\[1S/);
+	});
+
+	it("shows what a full redraw would after any sequence of scrolls and changes", async () => {
+		const [width, height] = [24, 14];
+		const random = createRandom(0x5c011);
+		const row = () => {
+			let line = "";
+			for (let token = random(9); token > 0; token--) {
+				line += random(4) > 0 ? GRAPHEMES[random(GRAPHEMES.length)] : CODES[random(CODES.length)];
+			}
+			return line;
+		};
+		const incremental = new FramePresenter();
+		const terminal = createTerminal(width, height);
+		let lines = Array.from({ length: height }, row);
+		terminal.write(incremental.present(bufferWithLines(width, lines), { ...HIDDEN_CURSOR, fullRedraw: true }));
+		let scrolls = 0;
+		for (let frame = 0; frame < 150; frame++) {
+			const top = random(4);
+			const bottom = height - random(4);
+			const shift = random(9) - 4;
+			const band = lines.slice(top, bottom);
+			const fresh = Array.from({ length: Math.abs(shift) }, row);
+			const moved = shift > 0 ? [...band.slice(shift), ...fresh] : [...fresh, ...band.slice(0, band.length + shift)];
+			lines = [...lines.slice(0, top), ...moved, ...lines.slice(bottom)];
+			if (random(2) === 0) lines[random(height)] = row();
+			const next = bufferWithLines(width, lines);
+			const output = incremental.present(next, { ...HIDDEN_CURSOR, fullRedraw: false });
+			if (/\x1b\[\d+[ST]/.test(output)) scrolls++;
+			terminal.write(output);
+			const reference = createTerminal(width, height);
+			reference.write(new FramePresenter().present(next, { ...HIDDEN_CURSOR, fullRedraw: true }));
+			await Promise.all([terminal.flush(), reference.flush()]);
+			assert.deepStrictEqual(
+				screenCells(terminal, width, height),
+				screenCells(reference, width, height),
+				`frame ${frame}: ${JSON.stringify(output)}`,
+			);
+		}
+		assert.ok(scrolls > 50, `${scrolls} frames scrolled`);
+	});
+
+	it("moves to the cells that changed in a row, and rewrites a row with emoji from its start", () => {
+		const page = chatPage(40);
+		const presenter = new FramePresenter();
+		const cursor = { cursor: { row: 27, col: 4 }, showHardwareCursor: true };
+		presenter.present(pageBuffer(page), { ...cursor, fullRedraw: true });
+		page[12] = page[12]!.replace("line", "lime");
+		const output = presenter.present(pageBuffer(page), { ...cursor, fullRedraw: false });
+		assert.ok(Buffer.byteLength(output) <= 70, `${Buffer.byteLength(output)} bytes`);
+		assert.match(output, /\x1b\[13;\d+H/);
+		assert.doesNotMatch(output, /\x1b\[13;1H/);
+
+		const emoji = new FramePresenter();
+		emoji.present(bufferWithLines(30, ["✅ a row with an emoji"]), { ...HIDDEN_CURSOR, fullRedraw: true });
+		assert.strictEqual(
+			emoji.present(bufferWithLines(30, ["✅ a row with an emojI"]), { ...HIDDEN_CURSOR, fullRedraw: false }),
+			`${BEGIN}\x1b[1;1H✅ a row with an emojI\x1b[K\x1b[?25l${END}`,
 		);
 	});
 });

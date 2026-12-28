@@ -49,6 +49,7 @@ import {
 	type TerminalCapabilities,
 } from "./terminal-image.ts";
 import {
+	CLEAR_TO_LINE_END,
 	type Component,
 	Container,
 	compositeOverlayPatches,
@@ -68,6 +69,7 @@ import {
 	type TuiStopOptions,
 	VIEWPORT_TUI,
 	type ViewportTUI,
+	WHEEL_GESTURE_MS,
 } from "./tui.ts";
 import {
 	extractAnsiCode,
@@ -151,6 +153,15 @@ interface WheelEvent {
 function decodeWheel(button: number, x: number, y: number): WheelEvent {
 	const direction = button & 3;
 	return { direction: direction === 0 || direction === 2 ? -1 : 1, sideways: direction >= 2, x, y, button };
+}
+
+/** The scroll view that the last turn of the wheel scrolled, which keeps the turns that go on with it. */
+interface WheelGesture {
+	readonly scrollView: ScrollView;
+	readonly direction: number;
+	readonly x: number;
+	readonly y: number;
+	readonly time: number;
 }
 
 interface ScrollbarDrag {
@@ -532,6 +543,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private readonly mouseTrackingReassertTimers = new Set<NodeJS.Timeout>();
 	private readonly sidewaysWheelScroll: WheelScrollAccelerator;
 	private readonly wheelAxisLock = new WheelAxisLock();
+	private wheelGesture?: WheelGesture;
 	private readonly refocusMouseGuardMs: number;
 	private readonly searchMatchStyle: (text: string) => string;
 	private readonly searchCurrentMatchStyle: (text: string) => string;
@@ -865,7 +877,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		if (fullRedraw) {
 			if (this.imageProtocol === "kitty" && hadUploadedKittyImages) {
 				// Kitty frees image data without placements on ED 2, which would break placement-only reuse.
-				// Every row is rewritten after an EL 2, so keep the uploads and skip the screen clear.
+				// Every row is written over up to its last column, so keep the uploads and skip the screen clear.
 				before += deleteAllKittyPlacements();
 			} else {
 				before += `${this.deleteKittyImages()}\x1b[2J`;
@@ -1534,10 +1546,22 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	private routeWheel(event: WheelEvent, delta: number): void {
 		let remaining = delta;
+		let scrolled: ScrollView | undefined;
+		const scroll = (scrollView: ScrollView): void => {
+			const before = remaining;
+			remaining = scrollView.scrollBy(before);
+			if (remaining !== before) scrolled = scrollView;
+		};
+		let scrollViews = this.currentLayout ? getScrollViewsAt(this.currentLayout, event.x, event.y) : [];
+		const latched = this.latchedScrollView(event.x, event.y, delta);
+		if (latched) {
+			const index = scrollViews.indexOf(latched);
+			scrollViews = index < 0 ? [latched] : scrollViews.slice(index);
+		}
 		const seen = new Set<ScrollView>();
-		for (const scrollView of this.currentLayout ? getScrollViewsAt(this.currentLayout, event.x, event.y) : []) {
+		for (const scrollView of scrollViews) {
 			seen.add(scrollView);
-			remaining = scrollView.scrollBy(remaining);
+			scroll(scrollView);
 			if (remaining === 0) break;
 			if (scrollView.overscroll === "contain") {
 				remaining = 0;
@@ -1545,11 +1569,35 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			}
 		}
 		const primary = this.getPrimaryScrollView();
-		if (remaining !== 0 && !seen.has(primary)) primary.scrollBy(remaining);
+		if (remaining !== 0 && !seen.has(primary)) scroll(primary);
+		this.wheelGesture = scrolled && {
+			scrollView: scrolled,
+			direction: Math.sign(delta),
+			x: event.x,
+			y: event.y,
+			time: performance.now(),
+		};
 		this.updateScrollbarHover(event.x, event.y);
 		// Scrolling moves the viewport only. Reusing the previous component output keeps a wheel
 		// frame O(viewport); re-rendering a long transcript on every wheel event saturated a core.
 		this.requestViewRender();
+	}
+
+	/**
+	 * The scroll view that a turn of the wheel at the cell goes on scrolling, as the view did for the turn right before,
+	 * though another view slid under the pointer since. Undefined once the view is off the screen or at its end.
+	 */
+	protected latchedScrollView(x: number, y: number, delta: number): ScrollView | undefined {
+		const gesture = this.wheelGesture;
+		if (!gesture || !this.currentLayout || performance.now() - gesture.time > WHEEL_GESTURE_MS) return undefined;
+		if (gesture.x !== x || gesture.y !== y || gesture.direction !== Math.sign(delta)) return undefined;
+		const { scrollView } = gesture;
+		const box = getScrollViewBox(this.currentLayout, scrollView);
+		if (!box || box.clip.width <= 0 || box.clip.height <= 0) return undefined;
+		const contentHeight = box.children[0]?.rect.height ?? box.scrollContentLines?.().length ?? 0;
+		const canScroll =
+			delta < 0 ? scrollView.scrollTop > 0 : scrollView.scrollTop < contentHeight - scrollView.viewportHeight;
+		return canScroll ? scrollView : undefined;
 	}
 
 	/**
@@ -2173,6 +2221,8 @@ export class TuiAltScreen extends AltScreenTuiBase {
 	private previousScreen: string[] = [];
 	private previousScreenWidth = 0;
 	private previousScreenHeight = 0;
+	/** The cursor sequence of the last frame, or undefined once something else may have moved or hidden the cursor. */
+	private previousCursor: string | undefined;
 	private readonly screenRows = this.createScreenRowModel(() => this.previousScreen);
 	protected override readonly textSelection = new TextSelection(this.screenRows);
 
@@ -2186,6 +2236,11 @@ export class TuiAltScreen extends AltScreenTuiBase {
 		this.previousScreen = [];
 		this.previousScreenWidth = 0;
 		this.previousScreenHeight = 0;
+	}
+
+	protected override hideTerminalCursor(): void {
+		super.hideTerminalCursor();
+		this.previousCursor = undefined;
 	}
 
 	protected override layoutFrame(
@@ -2206,7 +2261,11 @@ export class TuiAltScreen extends AltScreenTuiBase {
 		const { width, height } = frame;
 		const { lines: screen, cursor } = this.finishScreen(this.composeScreen(frame, frame.content), width, height);
 		const fullRedraw =
-			this.previousScreen.length === 0 || this.previousScreenWidth !== width || this.previousScreenHeight !== height;
+			this.previousScreen.length === 0 ||
+			this.previousScreenWidth !== width ||
+			this.previousScreenHeight !== height ||
+			this.sawWidthResize ||
+			this.sawHeightResize;
 		if (fullRedraw) this.fullRedrawCount += 1;
 		const changed = screen.map((line, row) => line !== this.previousScreen[row]);
 		const images = this.prepareImageFrame(screen, this.previousScreen, fullRedraw, {
@@ -2214,40 +2273,41 @@ export class TuiAltScreen extends AltScreenTuiBase {
 			has: (row) => changed[row]!,
 		});
 
-		let buffer = BEGIN_SYNCHRONIZED_OUTPUT + images.before;
-		if (images.drawImagesLast) {
-			for (let row = 0; row < height; row++) {
-				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
-				buffer += `\x1b[${row + 1};1H\x1b[2K`;
-			}
-			for (let row = 0; row < height; row++) {
-				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
-				if (isImageLine(images.lines[row] ?? "")) continue;
-				buffer += `\x1b[${row + 1};1H${images.lines[row] ?? ""}`;
-			}
-			for (let row = 0; row < height; row++) {
-				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
-				if (!isImageLine(images.lines[row] ?? "")) continue;
-				buffer += `\x1b[${row + 1};1H${images.lines[row] ?? ""}`;
-			}
-		} else {
-			for (let row = 0; row < height; row++) {
-				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
-				buffer += `\x1b[${row + 1};1H\x1b[2K${images.lines[row] ?? ""}`;
-			}
+		let content = images.before;
+		let lastImages = "";
+		for (let row = 0; row < height; row++) {
+			if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
+			const line = images.lines[row] ?? "";
+			const start = `\x1b[${row + 1};1H`;
+			// Written over the old row, which stays on screen until then: erasing it first would show as a blank row on a
+			// terminal without synchronized output. The rest of the row is erased before an image is drawn on it.
+			const text = isImageLine(line) ? textOfImageLine(line) : line;
+			content += start + text + (visibleWidth(text) < width ? CLEAR_TO_LINE_END : "");
+			if (!isImageLine(line)) continue;
+			if (images.drawImagesLast) lastImages += start + line;
+			else content += start + line;
 		}
+		content += lastImages;
 
+		let cursorSequence = "\x1b[?25l";
 		if (cursor) {
-			buffer += `\x1b[${cursor.row + 1};${Math.min(width, cursor.col) + 1}H`;
-			buffer += this.getShowHardwareCursor() ? "\x1b[?25h" : "\x1b[?25l";
-		} else {
-			buffer += "\x1b[?25l";
+			const position = `\x1b[${cursor.row + 1};${Math.min(width, cursor.col) + 1}H`;
+			cursorSequence = position + (this.getShowHardwareCursor() ? "\x1b[?25h" : "\x1b[?25l");
 		}
-		buffer += END_SYNCHRONIZED_OUTPUT;
-		this.terminal.write(buffer);
+		if (content !== "" || cursorSequence !== this.previousCursor) {
+			this.terminal.write(BEGIN_SYNCHRONIZED_OUTPUT + content + cursorSequence + END_SYNCHRONIZED_OUTPUT);
+		}
 
+		this.previousCursor = cursorSequence;
 		this.previousScreen = screen;
 		this.previousScreenWidth = width;
 		this.previousScreenHeight = height;
+		this.forgetResizes();
 	}
+}
+
+/** The text of a line with an image, without its styles; none when the line moves the cursor to place the image. */
+function textOfImageLine(line: string): string {
+	const text = stripTerminalSequences(line);
+	return text.includes("\x1b") ? "" : text;
 }
