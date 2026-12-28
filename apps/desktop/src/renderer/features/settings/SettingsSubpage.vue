@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, onBeforeUnmount, onMounted, ref } from 'vue';
+import { inject, onBeforeUnmount, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { isImeKeyEvent } from '../../ui';
 import { BackLink } from './ui';
@@ -9,7 +9,6 @@ const props = defineProps<{ parentTitle: string; title: string; description?: st
 const emit = defineEmits<{ back: [] }>();
 
 const { t } = useI18n();
-const backRef = ref<InstanceType<typeof BackLink>>();
 const host = inject(SettingsSubpageHostKey, null);
 const subpageDepth = inject(SettingsSubpageDepthKey, null);
 
@@ -22,10 +21,11 @@ function onKeydown(event: KeyboardEvent): void {
 onMounted(() => {
   if (subpageDepth) subpageDepth.value += 1;
   if (props.fit) host?.fit();
-  backRef.value?.el?.focus({ preventScroll: true });
+  document.addEventListener('keydown', onKeydown);
 });
 onBeforeUnmount(() => {
   if (subpageDepth) subpageDepth.value -= 1;
+  document.removeEventListener('keydown', onKeydown);
   host?.release();
 });
 </script>
@@ -35,7 +35,6 @@ onBeforeUnmount(() => {
     <header class="settings-subpage-head">
       <div class="settings-subpage-headline">
         <BackLink
-          ref="backRef"
           class="settings-subpage-back"
           :label="parentTitle"
           :aria-label="t('settings.backTo', { page: parentTitle })"

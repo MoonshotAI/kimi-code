@@ -105,7 +105,7 @@ describe('font settings child page', () => {
     expect(page()?.textContent).toContain('Code blocks, diffs, and file previews');
     expect(back()?.textContent).toContain('General');
     expect(back()?.getAttribute('aria-label')).toBe('Back to General');
-    expect(document.activeElement).toBe(back());
+    expect(document.activeElement).toBe(row('code'));
     expect(page()?.querySelectorAll('[role="radio"]')).toHaveLength(3);
   });
 

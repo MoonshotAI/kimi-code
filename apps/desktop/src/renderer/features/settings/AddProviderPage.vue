@@ -51,7 +51,6 @@ const { catalogProviders: presetCatalogItems, catalogState: presetCatalogState }
 const { loadCatalogProviders: loadPresetCatalog } = modelsStore();
 
 const subpageDepth = inject(SettingsSubpageDepthKey, null);
-const backRef = ref<InstanceType<typeof BackLink>>();
 
 const source = ref<Source>('preset');
 const presetKey = ref<string>(PROVIDER_PRESETS[0]?.key ?? '');
@@ -152,12 +151,13 @@ async function loadCatalog(): Promise<void> {
 
 onMounted(() => {
   if (subpageDepth) subpageDepth.value += 1;
-  backRef.value?.el?.focus({ preventScroll: true });
+  document.addEventListener('keydown', onKeydown);
   void loadCatalog();
 });
 
 onBeforeUnmount(() => {
   if (subpageDepth) subpageDepth.value -= 1;
+  document.removeEventListener('keydown', onKeydown);
 });
 
 const search = ref('');
@@ -383,7 +383,6 @@ async function submitRegistry(): Promise<void> {
     <header class="ap-head">
       <div class="ap-headline">
         <BackLink
-          ref="backRef"
           class="ap-back"
           :label="t('settings.tabs.providers')"
           :aria-label="t('settings.backTo', { page: t('settings.tabs.providers') })"

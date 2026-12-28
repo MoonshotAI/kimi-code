@@ -205,7 +205,7 @@ async function openRuntimeEnvironment(): Promise<void> {
 const onAppVersionClick = createRuntimeEnvironmentVersionTrigger(openRuntimeEnvironment);
 
 function handleKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && !e.defaultPrevented && !isConfirmOpen.value && !remoteControl.conflictDialogOpen.value && !runtimeEnvironmentOpen.value) {
+  if (e.key === 'Escape' && !e.defaultPrevented && !subpageOpen.value && !isConfirmOpen.value && !remoteControl.conflictDialogOpen.value && !runtimeEnvironmentOpen.value) {
     e.stopPropagation();
     void requestClose();
   }

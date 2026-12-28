@@ -25,7 +25,7 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 4; i++) await nextTick();
 }
 
-it('grows the real Settings dialog to fit a font page and handles Escape from its focused back button', async () => {
+it('grows the real Settings dialog to fit a font page and handles Escape without focusing the back button', async () => {
   const { IconResolverKey } = await import('../../src/renderer/ui');
   const { KimiI18nKey } = await import('../../src/renderer/i18n');
   const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
@@ -76,12 +76,13 @@ it('grows the real Settings dialog to fit a font page and handles Escape from it
   expect(document.querySelector('.settings-page-head')).toBeNull();
   expect(document.querySelector('.settings-tab-list [role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('General');
   await vi.waitFor(() => expect(dialog().style.height).toBe('960px'));
-  expect(document.activeElement).toBe(back);
+  const openDialog = dialog();
   const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-  back.dispatchEvent(event);
+  document.body.dispatchEvent(event);
   await flush();
   expect(event.defaultPrevented).toBe(true);
   expect(document.querySelector('.settings-subpage')).toBeNull();
+  expect(dialog()).toBe(openDialog);
   expect(document.querySelector('.settings-tab-list [role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('General');
   expect(dialog().style.height).toBe('');
 }, 60_000);
