@@ -24,6 +24,7 @@ import {
   type RetryState,
   type ToolCallItem,
   type TurnEndReason,
+  type TurnHook,
   type UserMessageItem,
 } from '../../protocol/conversation';
 import {
@@ -135,6 +136,7 @@ export interface ConversationState {
   pendingModelContext: ModelContextItem[];
   modelContextSeq: number;
   modelContextSnapshot: ModelContextSnapshot;
+  pendingHooks: Record<string, TurnHook[]>;
 }
 
 export function createConversationState(agentId: string, fork?: ConversationFork, debug = false): ConversationState {
@@ -163,6 +165,7 @@ export function createConversationState(agentId: string, fork?: ConversationFork
     pendingModelContext: [],
     modelContextSeq: 0,
     modelContextSnapshot: {},
+    pendingHooks: {},
   };
 }
 
@@ -171,6 +174,11 @@ const TASK_ORIGIN_KINDS: ReadonlySet<string> = new Set(['task', 'background_task
 const TURN_OPENING_SYSTEM_TRIGGERS: ReadonlySet<string> = new Set(['goal_continuation', 'subagent']);
 
 export function applyConversationRecord(state: ConversationState, record: WireRecord): void {
+  applyRecord(state, record);
+  claimPendingHooks(state, record);
+}
+
+function applyRecord(state: ConversationState, record: WireRecord): void {
   if (applyModelContextSnapshot(state, record)) return;
   const time = numberField(record.time) ?? state.clock;
   state.clock = time;
@@ -255,6 +263,9 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
       return;
     case 'task.started':
       applyTaskStarted(state, record);
+      return;
+    case 'hook.executed':
+      applyHookExecuted(state, record);
       return;
     case 'full_compaction.begin':
       state.compaction = {
@@ -410,6 +421,7 @@ export function undoConversationTurns(state: ConversationState, count: number): 
   state.awaitingContinuationTurnNumber = undefined;
   state.promptTurnNumbers.clear();
   state.pendingModelContext = [];
+  state.pendingHooks = {};
   return state;
 }
 
@@ -883,6 +895,66 @@ function applyTaskStarted(state: ConversationState, record: WireRecord): void {
   if (found !== undefined) found.item.task_id = taskId;
 }
 
+function applyHookExecuted(state: ConversationState, record: WireRecord): void {
+  const executed = turnHooksOf(stringField(record['hookEvent']), record['hooks']);
+  if (executed.length === 0) return;
+  const turnNumber = numberField(record['turnId']);
+  const turn = turnNumber === undefined ? openTurn(state) : findTurnByNumber(state, turnNumber);
+  if (turn !== undefined) {
+    mergeTurnHooks((turn.hooks ??= []), executed);
+    return;
+  }
+  if (turnNumber !== undefined) mergeTurnHooks((state.pendingHooks[String(turnNumber)] ??= []), executed);
+}
+
+function turnHooksOf(event: string | undefined, hooks: unknown): TurnHook[] {
+  if (event === undefined || !Array.isArray(hooks)) return [];
+  const executed: TurnHook[] = [];
+  for (const entry of hooks as readonly unknown[]) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const { source, command, pluginId, matcher } = entry as Record<string, unknown>;
+    if (source !== 'command' && source !== 'plugin') continue;
+    executed.push({
+      event,
+      source,
+      command: stringField(command),
+      plugin_id: stringField(pluginId),
+      matcher: stringField(matcher),
+      count: 1,
+    });
+  }
+  return executed;
+}
+
+function mergeTurnHooks(into: TurnHook[], executed: readonly TurnHook[]): void {
+  for (const hook of executed) {
+    const known = into.find(
+      (candidate) =>
+        candidate.event === hook.event &&
+        candidate.source === hook.source &&
+        candidate.command === hook.command &&
+        candidate.plugin_id === hook.plugin_id &&
+        candidate.matcher === hook.matcher,
+    );
+    if (known === undefined) into.push({ ...hook });
+    else known.count += hook.count;
+  }
+}
+
+function claimPendingHooks(state: ConversationState, record: WireRecord): void {
+  const waiting = Object.keys(state.pendingHooks);
+  if (waiting.length === 0) return;
+  for (const turnNumber of waiting) {
+    const turn = findTurnByNumber(state, Number(turnNumber));
+    if (turn === undefined) continue;
+    mergeTurnHooks((turn.hooks ??= []), state.pendingHooks[turnNumber]!);
+    delete state.pendingHooks[turnNumber];
+  }
+  if (record.type !== 'turn.ended') return;
+  const ended = numberField(record['turnId']);
+  if (ended !== undefined) delete state.pendingHooks[String(ended)];
+}
+
 function applyCompactionSummary(state: ConversationState, record: WireRecord, time: number): void {
   const details = {
     summary: compactionSummaryText(record['summary']) ?? stringField(record['contextSummary']),
@@ -994,6 +1066,7 @@ function clearConversation(state: ConversationState): void {
   state.compaction = undefined;
   state.modelContext = {};
   state.pendingModelContext = [];
+  state.pendingHooks = {};
 }
 
 function startTurn(state: ConversationState, time: number): ConversationTurn {

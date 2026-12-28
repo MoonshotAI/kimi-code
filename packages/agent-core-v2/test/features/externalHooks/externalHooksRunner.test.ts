@@ -216,6 +216,55 @@ describe('ExternalHooksRunnerService', () => {
     expect(results).toHaveLength(1);
   });
 
+  it('tells the caller once which command hooks it ran, leaving out duplicates and hooks whose matcher missed', async () => {
+    const command = nodeShellCommand('process.exit(0);');
+    const other = nodeShellCommand('process.exit(2);');
+    const runner = makeHookRunner([
+      { event: 'PreToolUse', matcher: 'Bash', command, timeout: 5 },
+      { event: 'PreToolUse', matcher: 'Bash', command, timeout: 5 },
+      { event: 'PreToolUse', command: other, timeout: 5 },
+      { event: 'PreToolUse', matcher: 'Read', command: nodeShellCommand('process.exit(1);'), timeout: 5 },
+    ]);
+    const onExecuted = vi.fn();
+
+    await runner.trigger('PreToolUse', { matcherValue: 'Bash', inputData: {}, onExecuted });
+    await runner.trigger('Stop', { inputData: {}, onExecuted });
+
+    expect(onExecuted.mock.calls).toEqual([[[
+      { source: 'command', command, matcher: 'Bash' },
+      { source: 'command', command: other },
+    ]]]);
+  });
+
+  it('keeps the hook results when the caller fails while being told what ran', async () => {
+    const runner = makeHookRunner([{ event: 'Stop', command: nodeShellCommand('process.exit(2);'), timeout: 5 }]);
+
+    const results = await runner.trigger('Stop', {
+      inputData: {},
+      onExecuted: () => {
+        throw new Error('listener failed');
+      },
+    });
+
+    expect(results.map((result) => result.action)).toEqual(['block']);
+  });
+
+  it('counts a plugin runtime hook as run only when it was invoked', async () => {
+    const runner = makeHookRunner([], {
+      plugins: {
+        getPluginInfo: (async ({ id }: { id: string }) => ({ enabled: id !== 'disabled-plugin', state: 'ok' })) as never,
+      },
+    });
+    await runner.registerRuntimeHook({ id: 'blocks', pluginId: 'acme', connectionId: 'c', event: 'PreToolUse', matcher: 'Bash', invoke: async () => ({ action: 'block' }) });
+    await runner.registerRuntimeHook({ id: 'after-block', pluginId: 'beta', connectionId: 'c', event: 'PreToolUse', invoke: async () => ({}) });
+    await runner.registerRuntimeHook({ id: 'other-tool', pluginId: 'acme', connectionId: 'c', event: 'PreToolUse', matcher: 'Read', invoke: async () => ({}) });
+    const onExecuted = vi.fn();
+
+    await runner.trigger('PreToolUse', { matcherValue: 'Bash', onExecuted });
+
+    expect(onExecuted.mock.calls).toEqual([[[{ source: 'plugin', pluginId: 'acme', matcher: 'Bash' }]]]);
+  });
+
   it('does not dedupe hooks that share a command but have different cwd', async () => {
     const command = nodeShellCommand('process.stdout.write(process.cwd() + "\\n");');
     const runner = makeHookRunner([

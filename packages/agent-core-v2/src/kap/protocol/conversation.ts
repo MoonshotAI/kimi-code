@@ -276,6 +276,16 @@ export const conversationItemSchema = z.union([
 ]);
 export type ConversationItem = z.infer<typeof conversationItemSchema>;
 
+export const turnHookSchema = z.object({
+  event: z.string().min(1),
+  source: z.enum(['command', 'plugin']),
+  command: z.string().optional(),
+  plugin_id: z.string().optional(),
+  matcher: z.string().optional(),
+  count: z.number().int().positive(),
+});
+export type TurnHook = z.infer<typeof turnHookSchema>;
+
 export const conversationTurnHeaderSchema = z.object({
   turn_id: z.string().min(1),
   ordinal: z.number().int().nonnegative(),
@@ -293,6 +303,7 @@ export const conversationTurnHeaderSchema = z.object({
   duration_ms: z.number().nonnegative().optional(),
   usage: usageSchema.optional(),
   steps: z.array(stepSummarySchema),
+  hooks: z.array(turnHookSchema).optional(),
 });
 export type ConversationTurnHeader = z.infer<typeof conversationTurnHeaderSchema>;
 
@@ -338,6 +349,7 @@ export const turnUpdatedMessageSchema = z.object({
   turn_id: z.string().min(1),
   step: stepSummarySchema.optional(),
   retry: retryStateSchema.optional(),
+  hooks: z.array(turnHookSchema).optional(),
 });
 
 export const itemMessageSchema = z.object({

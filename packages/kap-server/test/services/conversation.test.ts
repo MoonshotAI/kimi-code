@@ -5,6 +5,7 @@ import {
   IEventBus,
   IEventDispatcher,
   ILogService,
+  HookExecuted,
   InteractionRequestEvent,
   InteractionResolvedEvent,
   makeAgentScopeContext,
@@ -2278,6 +2279,139 @@ describe('model context for the debug view', () => {
       'start',
       'first:0',
       'ctx_0',
+    ]);
+    h.dispatcher.dispose();
+  });
+});
+
+describe('hooks a turn ran', () => {
+  const command = (text: string, matcher?: string): Record<string, unknown> => ({ source: 'command', command: text, matcher });
+  const hookExecuted = (turnId: number | undefined, hookEvent: string, ...hooks: Record<string, unknown>[]): WireRecord =>
+    record('hook.executed', { turnId, hookEvent, hooks });
+  const ran = (turnId: number | undefined, hookEvent: string, ...hooks: HookExecuted['hooks'][number][]): HookExecuted =>
+    new HookExecuted({ agentId: 'main', turnId, hookEvent, hooks });
+
+  it('counts each hook per turn in the order it first ran, also after the turn ended, and leaves turns without hooks as they were', () => {
+    const state = fold([
+      turnPrompt(0, 'p0'), userMessage('p0', 'first'),
+      hookExecuted(0, 'PreToolUse', command('lint.sh', '^Bash$'), { source: 'plugin', pluginId: 'acme', matcher: 'Bash' }),
+      hookExecuted(0, 'PreToolUse', command('lint.sh', '^Bash$')),
+      hookExecuted(undefined, 'PostToolUse', command('lint.sh', '^Bash$')),
+      hookExecuted(0, 'PreToolUse', command('lint.sh')),
+      turnEnded(0, 'completed'),
+      hookExecuted(undefined, 'Notification', command('late.sh')),
+      turnPrompt(1, 'p1'), userMessage('p1', 'second'),
+      hookExecuted(0, 'Stop', command('notify.sh')),
+      hookExecuted(7, 'Stop', command('lost.sh')),
+      hookExecuted(1, 'Stop', { source: 'unknown', command: 'ignored.sh' }),
+      turnEnded(1, 'completed'),
+    ]);
+
+    expect(state.turns.map((turn) => turn.hooks)).toEqual([
+      [
+        { event: 'PreToolUse', source: 'command', command: 'lint.sh', matcher: '^Bash$', count: 2 },
+        { event: 'PreToolUse', source: 'plugin', plugin_id: 'acme', matcher: 'Bash', count: 1 },
+        { event: 'PostToolUse', source: 'command', command: 'lint.sh', matcher: '^Bash$', count: 1 },
+        { event: 'PreToolUse', source: 'command', command: 'lint.sh', count: 1 },
+        { event: 'Stop', source: 'command', command: 'notify.sh', count: 1 },
+      ],
+      undefined,
+    ]);
+    expect(Object.keys(state.turns[1]!)).not.toContain('hooks');
+    expect(JSON.parse(JSON.stringify(state.turns[0]!.hooks))).toEqual([
+      { event: 'PreToolUse', source: 'command', command: 'lint.sh', matcher: '^Bash$', count: 2 },
+      { event: 'PreToolUse', source: 'plugin', plugin_id: 'acme', matcher: 'Bash', count: 1 },
+      { event: 'PostToolUse', source: 'command', command: 'lint.sh', matcher: '^Bash$', count: 1 },
+      { event: 'PreToolUse', source: 'command', command: 'lint.sh', count: 1 },
+      { event: 'Stop', source: 'command', command: 'notify.sh', count: 1 },
+    ]);
+  });
+
+  it('gives a hook that ran before its turn was recorded to that turn, and forgets it when the turn never appears', () => {
+    const state = fold([
+      hookExecuted(0, 'UserPromptSubmit', command('gate.sh')),
+      turnEnded(0, 'cancelled'),
+      hookExecuted(0, 'UserPromptSubmit', command('gate.sh')),
+      hookExecuted(0, 'TurnStarted', command('started.sh')),
+      turnPrompt(0, 'p0'), userMessage('p0', 'first'),
+      hookExecuted(0, 'UserPromptSubmit', command('gate.sh')),
+      turnEnded(0, 'completed'),
+      hookExecuted(1, 'UserPromptSubmit', command('gate.sh')),
+      turnEnded(1, 'blocked', { promptIds: ['p1'], error: { code: 'prompt.blocked', message: 'no' } }),
+    ]);
+
+    expect(state.turns.map((turn) => [turn.turn_number, turn.end_reason, turn.hooks])).toEqual([
+      [0, undefined, [
+        { event: 'UserPromptSubmit', source: 'command', command: 'gate.sh', count: 2 },
+        { event: 'TurnStarted', source: 'command', command: 'started.sh', count: 1 },
+      ]],
+      [1, 'blocked', [{ event: 'UserPromptSubmit', source: 'command', command: 'gate.sh', count: 1 }]],
+    ]);
+    expect(state.pendingHooks).toEqual({});
+  });
+
+  it('drops the hooks of undone and cleared turns', () => {
+    const records = [
+      turnPrompt(0, 'p0'), userMessage('p0', 'first'), hookExecuted(0, 'Stop', command('a.sh')), turnEnded(0, 'completed'),
+      turnPrompt(1, 'p1'), userMessage('p1', 'second'), hookExecuted(1, 'Stop', command('b.sh')), turnEnded(1, 'completed'),
+      hookExecuted(2, 'UserPromptSubmit', command('gate.sh')),
+    ];
+    const undone = fold([...records, record('context.undo', { count: 1 })]);
+    expect(undone.turns.map((turn) => turn.hooks?.map((hook) => hook.command))).toEqual([['a.sh']]);
+    expect(undone.pendingHooks).toEqual({});
+    const cleared = fold([...records, record('context.clear', {})]);
+    expect(cleared.turns).toEqual([]);
+    expect(cleared.pendingHooks).toEqual({});
+  });
+
+  it('sends the hooks of a running and of an ended turn as turn updates, ends the turn once, and restores them from the log', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+    await h.dispatcher.dispatch(ran(0, 'PreToolUse', { source: 'command', command: 'lint.sh', matcher: 'Bash' }));
+    await flushed();
+    await h.dispatcher.dispatch(ran(0, 'PreToolUse', { source: 'command', command: 'lint.sh', matcher: 'Bash' }));
+    await flushed();
+    const lint = { event: 'PreToolUse', source: 'command', command: 'lint.sh', matcher: 'Bash' };
+    expect(h.events).toEqual([
+      expect.objectContaining({ type: 'turn.updated', hooks: [{ ...lint, count: 1 }] }),
+      expect.objectContaining({ type: 'turn.updated', hooks: [{ ...lint, count: 2 }] }),
+    ]);
+    expect(h.events.every((event) => event.type === 'turn.updated' && event.step === undefined && event.retry === undefined)).toBe(true);
+
+    h.events.length = 0;
+    await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }));
+    await flushed();
+    expect(h.events).toEqual([
+      expect.objectContaining({ type: 'turn.ended', turn: expect.objectContaining({ status: 'ended', hooks: [{ ...lint, count: 2 }] }) }),
+    ]);
+
+    h.events.length = 0;
+    await h.dispatcher.dispatch(ran(0, 'Stop', { source: 'plugin', pluginId: 'acme' }));
+    await flushed();
+    const hooks = [{ ...lint, count: 2 }, { event: 'Stop', source: 'plugin', plugin_id: 'acme', count: 1 }];
+    expect(h.events).toEqual([expect.objectContaining({ type: 'turn.updated', hooks })]);
+    expect((await h.feed.page(undefined, 20)).turns[0]).toMatchObject({ status: 'ended', hooks });
+
+    h.events.length = 0;
+    await h.dispatcher.restore();
+    await flushed();
+    expect(h.events).toEqual([]);
+    expect((await h.feed.page(undefined, 20)).turns[0]).toMatchObject({ status: 'ended', hooks });
+    h.dispatcher.dispose();
+  });
+
+  it('carries the hooks a turn already ran on the frame that announces it', async () => {
+    const h = feedHarness([]);
+    await h.dispatcher.restore();
+    await h.feed.ready;
+    await h.dispatcher.dispatch(ran(0, 'UserPromptSubmit', { source: 'command', command: 'gate.sh' }));
+    await flushed();
+    expect(h.events).toEqual([]);
+    await h.dispatcher.dispatch(prompt(0, 'p1'));
+    await h.dispatcher.dispatch(userPrompt('p1', 'run it'));
+    await flushed();
+    expect(h.events.filter((event) => event.type === 'turn.started' || event.type === 'turn.updated')).toEqual([
+      expect.objectContaining({ type: 'turn.started', turn: expect.objectContaining({ hooks: [{ event: 'UserPromptSubmit', source: 'command', command: 'gate.sh', count: 1 }] }) }),
     ]);
     h.dispatcher.dispose();
   });

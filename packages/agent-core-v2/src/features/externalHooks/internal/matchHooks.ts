@@ -22,6 +22,7 @@ export interface HookRunCallbacks {
     durationMs: number,
   ) => void;
   readonly onError?: (event: string, hook: HookDef, message: string) => void;
+  readonly onExecuted?: (event: string, hooks: readonly HookDef[]) => void;
 }
 
 export function indexHooks(hooks: readonly HookDef[]): Map<string, HookDef[]> {
@@ -56,6 +57,9 @@ export async function runMatchedHooks(
 
   try {
     callbacks.onTriggered?.(event, matcherValue, matched.length);
+  } catch {}
+  try {
+    callbacks.onExecuted?.(event, matched);
   } catch {}
 
   const inputData = toHookInputData({

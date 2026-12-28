@@ -38,6 +38,7 @@ import type {
   GoalClear,
   GoalCreate,
   GoalUpdate,
+  HookExecuted,
   InteractionRequestEvent,
   InteractionResolvedEvent,
   InterruptionCancellationRequested,
@@ -194,6 +195,7 @@ export type AgentRecord =
   | WireRecordOf<'goal.clear', GoalClear>
   | WireRecordOf<'goal.create', GoalCreate>
   | WireRecordOf<'goal.update', GoalUpdate>
+  | WireRecordOf<'hook.executed', HookExecuted>
   | WireRecordOf<'interaction.request', InteractionRequestEvent>
   | WireRecordOf<'interaction.resolved', InteractionResolvedEvent>
   | WireRecordOf<'interruptionReminder.recorded', InterruptionReminderRecorded>

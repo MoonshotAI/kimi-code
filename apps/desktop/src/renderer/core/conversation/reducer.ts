@@ -28,6 +28,7 @@ export function applyConversationFrame(view: ConversationView, frame: Conversati
         ...turn,
         steps: frame.step === undefined ? turn.steps : upsertStep(turn.steps, frame.step),
         retry: frame.retry,
+        hooks: frame.hooks ?? turn.hooks,
       }));
     case 'item.started':
     case 'item.ended':

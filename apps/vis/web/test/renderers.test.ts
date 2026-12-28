@@ -117,6 +117,36 @@ describe('wire renderers', () => {
     expect(renderToStaticMarkup(predictionRequest.main)).toContain('prediction');
   });
 
+  it('shows the event, the turn and each hook of an executed-hooks record', () => {
+    const renderer = WIRE_RENDERERS['hook.executed'];
+    const record = {
+      type: 'hook.executed',
+      agentId: 'main',
+      turnId: 3,
+      hookEvent: 'PreToolUse',
+      hooks: [
+        { source: 'command', command: 'echo checked', matcher: 'Bash' },
+        { source: 'plugin', pluginId: 'example-plugin' },
+      ],
+    } as const;
+    const headline = renderToStaticMarkup(renderer.headline(record).main);
+    expect(headline).toContain('PreToolUse');
+    expect(headline).toContain('turn 3');
+    expect(headline).toContain('2 hooks');
+    expect(headline).toContain('echo checked');
+    expect(headline).toContain('example-plugin');
+    const detail = renderToStaticMarkup(renderer.detail?.(record));
+    expect(detail).toContain('PreToolUse');
+    expect(detail).toContain('Bash');
+
+    const outsideTurn = renderToStaticMarkup(
+      renderer.headline({ type: 'hook.executed', agentId: 'main', hookEvent: 'Stop', hooks: [] }).main,
+    );
+    expect(outsideTurn).toContain('Stop');
+    expect(outsideTurn).toContain('0 hooks');
+    expect(outsideTurn).not.toContain('turn');
+  });
+
   it('renders a change-notifier snapshot written before the belief fields existed', () => {
     const renderer = WIRE_RENDERERS['changeNotifier.snapshot'];
     const legacy = {

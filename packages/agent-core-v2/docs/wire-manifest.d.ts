@@ -26,7 +26,7 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (66 record types)
+// Index (67 record types)
 //   auto_review.ancestry_recorded      autoReview.ancestry                                                                  src/features/autoReview/autoReviewEvents.ts
 //   auto_review.decision               autoReview.callDecisions                                                             src/features/autoReview/autoReviewEvents.ts
 //   changeNotifier.snapshot            changeNotifier.snapshot                                                              src/agent/changeNotifier/changeNotifierOps.ts
@@ -49,6 +49,7 @@
 //   goal.clear                         (none)                                                                               src/features/goal/goalOps.ts
 //   goal.create                        (none)                                                                               src/features/goal/goalOps.ts
 //   goal.update                        (none)                                                                               src/features/goal/goalOps.ts
+//   hook.executed                      (none)                                                                               src/features/externalHooks/agent/hookExecuted.ts
 //   interaction.request                (none)                                                                               src/features/interaction/interactionOps.ts
 //   interaction.resolved               (none)                                                                               src/features/interaction/interactionOps.ts
 //   interruptionReminder.recorded      interruptionReminder                                                                 src/features/interruptionReminder/interruptionReminderOps.ts
@@ -450,6 +451,23 @@ interface GoalUpdatePayload {
     wallClockBudgetMs?: number;
   };
   actor?: 'user' | 'model' | 'runtime' | 'system';
+}
+
+/**
+ * states: (none)
+ * owner: src/features/externalHooks/agent/hookExecuted.ts
+ */
+interface HookExecutedPayload {
+  _name: 'hook.executed';
+  agentId: string;
+  turnId?: number;
+  hookEvent: string;
+  hooks: {
+    source: 'command' | 'plugin';
+    command?: string;
+    matcher?: string;
+    pluginId?: string;
+  }[];
 }
 
 /**
@@ -1082,6 +1100,7 @@ interface WirePayloadMap {
   "goal.clear": GoalClearPayload;
   "goal.create": GoalCreatePayload;
   "goal.update": GoalUpdatePayload;
+  "hook.executed": HookExecutedPayload;
   "interaction.request": InteractionRequestPayload;
   "interaction.resolved": InteractionResolvedPayload;
   "interruptionReminder.recorded": InterruptionReminderRecordedPayload;
