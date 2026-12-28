@@ -1,5 +1,5 @@
 import {
-  getClientConfig,
+  recommendedEffortConfigSchema,
   RECOMMENDED_EFFORT_CONFIG_NAME,
   type ClientConfigFetchOptions,
   type RecommendedEffortConfig,
@@ -13,7 +13,7 @@ export type { RecommendedEffortConfig, RecommendedEffortEntry };
 export async function getRecommendedEffortConfig(
   options: ClientConfigFetchOptions = {},
 ): Promise<RecommendedEffortConfig | undefined> {
-  return getClientConfig(clientConfigs, RECOMMENDED_EFFORT_CONFIG_NAME, options);
+  return clientConfigs.get(RECOMMENDED_EFFORT_CONFIG_NAME, recommendedEffortConfigSchema, options);
 }
 
 export function resetRecommendedEffortConfigCache(): void {

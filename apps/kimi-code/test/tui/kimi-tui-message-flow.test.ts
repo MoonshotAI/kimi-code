@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import {
   deleteAllKittyImages,
   resetCapabilitiesCache,
@@ -41,7 +42,6 @@ import { StatusMessageComponent } from '#/tui/components/messages/status-message
 import { OAUTH_LOGIN_REQUIRED_CODE } from '#/tui/constant/kimi-tui';
 import { CacheHintDialogComponent } from '#/tui/components/dialogs/cache-hint-dialog';
 import * as cacheHintConfig from '#/utils/cache-hint-config';
-import { clientConfigs } from '#/utils/client-configs';
 import {
   peekModelSwitchConfirmConfig,
   refreshModelSwitchConfirmConfig,
@@ -126,10 +126,10 @@ vi.mock('#/tui/commands/prompts', async (importOriginal) => {
 vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
 
 vi.mock('#/utils/client-configs', () => ({
+  clientConfigsBaseUrl: () => 'https://api.example.test',
   clientConfigs: {
     region: vi.fn(() => 'mainland-cn'),
     get: vi.fn(async () => undefined),
-    getMany: vi.fn(async () => []),
     fetch: vi.fn(async () => undefined),
     peek: vi.fn(() => undefined),
     reset: vi.fn(),
@@ -162,12 +162,14 @@ async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<(
       },
     ],
   };
-  const getManyMock = vi.spyOn(clientConfigs, 'getMany').mockResolvedValue([config]);
-  const peekMock = vi.spyOn(clientConfigs, 'peek').mockReturnValue(config);
+  const services = createKimiServices();
+  services.clientConfig('model_switch_confirm', config);
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(services.fetch);
   await refreshModelSwitchConfirmConfig();
   return () => {
-    getManyMock.mockRestore();
-    peekMock.mockRestore();
+    fetchMock.mockRestore();
+    resetModelSwitchConfirmConfigCache();
+    void services.close();
   };
 }
 

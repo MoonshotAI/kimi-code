@@ -2,7 +2,7 @@ import { createKimiServices, serviceError, startKimiServices, type KimiServices 
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { ClientConfigClient, modelSwitchConfirmConfigSchema, RESOURCE_CONFIGS_PATH } from '#/client-configs/node/index';
+import { ClientConfigClient, requestClientConfigs, RESOURCE_CONFIGS_PATH } from '#/client-configs/node/index';
 
 const ACCESS_TOKEN = 'contract-token';
 
@@ -48,19 +48,19 @@ describe.each([
   });
 
   it('client configs in one batch, with unscripted names answered as null', async () => {
-    const { services, client, fetchImpl } = await start();
+    const { services, fetchImpl } = await start();
     services.clientConfig('survey_popup', { enable: true });
     services.clientConfig('estimated_cache_duration', CACHE_DURATION);
 
-    const [survey, cacheDuration, missing] = await client.getMany(
-      [
-        { name: 'survey_popup', schema: surveySchema, cache: 'none' },
-        { name: 'estimated_cache_duration', schema: cacheDurationSchema, cache: 'none' },
-        { name: 'model_switch_confirm', schema: modelSwitchConfirmConfigSchema, cache: 'none' },
-      ],
+    const result = await requestClientConfigs(
+      services.baseUrl,
+      ['survey_popup', 'estimated_cache_duration', 'model_switch_confirm'],
       { accessToken: ACCESS_TOKEN, fetchImpl },
     );
-
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.kind);
+    const { survey_popup: survey, estimated_cache_duration: cacheDuration, model_switch_confirm: missing } = result.configs;
+    expect(services.requests('client-configs')[0]?.authorization).toBe(`Bearer ${ACCESS_TOKEN}`);
     expect(survey).toEqual({ enable: true });
     expect(cacheDuration).toEqual(CACHE_DURATION);
     expect(missing).toBeUndefined();

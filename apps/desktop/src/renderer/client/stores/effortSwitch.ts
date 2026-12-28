@@ -7,7 +7,7 @@ import {
   type EffortSwitchConfig,
 } from '../../core/lib';
 import { clientPinia } from './pinia';
-import { CLIENT_CONFIG_LOADER, createClientConfigLoader } from './clientConfigLoader';
+import { createClientConfigLoader } from './clientConfigLoader';
 
 export interface EffortSwitchConfirmRequest {
   fromEffort: string;
@@ -50,7 +50,6 @@ export const useEffortSwitchStore = defineStore('kimi.effortSwitch', () => {
   }
 
   return {
-    [CLIENT_CONFIG_LOADER]: loader[CLIENT_CONFIG_LOADER],
     config,
     pending,
     refresh,

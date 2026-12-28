@@ -6,10 +6,9 @@ import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/features/serviceRe
 import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 import {
   CLIENT_CONFIG_SCHEMAS,
-  fetchClientConfigs,
+  requestClientConfigs,
   isRegisteredClientConfig as isProductClientConfig,
   resolveClientConfigsBaseUrl,
-  type ClientConfigQuery,
   type RegisteredClientConfigName,
 } from '@moonshot-ai/kimi-code-product/client-configs/node';
 
@@ -58,22 +57,21 @@ export function createClientConfigsService(core: Scope): ClientConfigsService {
     const result: Record<string, unknown> = Object.fromEntries(names.map((name) => [name, undefined]));
     const registered = [...new Set(names)].filter(isRegisteredClientConfig);
     if (registered.length === 0) return result;
-    const queries: ClientConfigQuery[] = registered.map((name) =>
-      name === FEEDBACK_FORM_CONFIG_NAME
-        ? { name, schema: feedbackFormSchema }
-        : { name, schema: CLIENT_CONFIG_SCHEMAS[name] },
-    );
     const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
-    const response = await fetchClientConfigs(baseUrl(), queries, {
+    const response = await requestClientConfigs(baseUrl(), registered, {
       accessToken: await resolveAccessToken(signal),
       headers: bootstrap.args.requestHeaders,
       signal,
       timeoutMs: FETCH_TIMEOUT_MS,
     });
     if (!response.ok) return result;
-    registered.forEach((name, index) => {
-      result[name] = response.values[index];
-    });
+    for (const name of registered) {
+      const raw = response.configs[name];
+      if (raw === undefined) continue;
+      const schema = name === FEEDBACK_FORM_CONFIG_NAME ? feedbackFormSchema : CLIENT_CONFIG_SCHEMAS[name];
+      const parsed = schema.safeParse(raw);
+      if (parsed.success) result[name] = parsed.data;
+    }
     return result;
   }
 

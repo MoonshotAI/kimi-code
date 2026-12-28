@@ -7,7 +7,7 @@ import {
   type ModelSwitchConfirmConfig,
 } from '../../core/lib';
 import { clientPinia } from './pinia';
-import { CLIENT_CONFIG_LOADER, createClientConfigLoader } from './clientConfigLoader';
+import { createClientConfigLoader } from './clientConfigLoader';
 
 export interface ModelSwitchConfirmRequest {
   fromModel: string;
@@ -112,7 +112,6 @@ export const useModelSwitchConfirmStore = defineStore('kimi.modelSwitchConfirm',
   }
 
   return {
-    [CLIENT_CONFIG_LOADER]: loader[CLIENT_CONFIG_LOADER],
     config,
     pending,
     refresh,

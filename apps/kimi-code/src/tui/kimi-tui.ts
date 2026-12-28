@@ -63,7 +63,7 @@ import { applyRecommendedEffort } from '#/utils/recommended-effort';
 import { getRecommendedEffortConfig } from '#/utils/recommended-effort-config';
 import {
   refreshClientConfigs,
-  STARTUP_CLIENT_CONFIG_NAMES,
+  SWITCH_CONFIRM_CONFIG_NAMES,
 } from '#/utils/switch-confirm-configs';
 import { migrateLegacySurveySetting } from '#/utils/survey-setting';
 import { detectFdPath, ensureFdPath } from '#/utils/process/fd-detect';
@@ -1176,7 +1176,7 @@ export class KimiTUI {
   private prefetchClientConfigsInBackground(): void {
     void (async () => {
       try {
-        await refreshClientConfigs(STARTUP_CLIENT_CONFIG_NAMES, {
+        await refreshClientConfigs(SWITCH_CONFIRM_CONFIG_NAMES, {
           accessToken: await this.harness.auth.getCachedAccessToken(),
         });
       } catch {}

@@ -1,7 +1,6 @@
 import {
   ESTIMATED_CACHE_DURATION_CONFIG_NAME,
-  getClientConfig,
-  peekClientConfig,
+  cacheHintConfigSchema,
   type CacheHintConfig,
   type ClientConfigFetchOptions,
 } from '@moonshot-ai/kimi-code-product/client-configs/node';
@@ -14,7 +13,7 @@ export type CacheHintConfigFetchOptions = ClientConfigFetchOptions;
 export async function getCacheHintConfig(
   options: CacheHintConfigFetchOptions = {},
 ): Promise<CacheHintConfig | undefined> {
-  return getClientConfig(clientConfigs, ESTIMATED_CACHE_DURATION_CONFIG_NAME, options);
+  return clientConfigs.get(ESTIMATED_CACHE_DURATION_CONFIG_NAME, cacheHintConfigSchema, options);
 }
 
 export function refreshCacheHintConfigInBackground(
@@ -24,7 +23,7 @@ export function refreshCacheHintConfigInBackground(
 }
 
 export function peekCacheHintConfig(now?: number): CacheHintConfig | undefined {
-  return peekClientConfig(clientConfigs, ESTIMATED_CACHE_DURATION_CONFIG_NAME, now);
+  return clientConfigs.peek(ESTIMATED_CACHE_DURATION_CONFIG_NAME, cacheHintConfigSchema, now);
 }
 
 export function resetCacheHintConfigCache(): void {

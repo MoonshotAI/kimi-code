@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
-import {
-  createClientConfigLoader,
-  refreshClientConfigs,
-} from '../../../src/renderer/client/stores/clientConfigLoader';
+import { refreshSwitchConfigs } from '../../../src/renderer/client/stores/switchConfigs';
 import { effortSwitchStore } from '../../../src/renderer/client/stores/effortSwitch';
 import { modelSwitchConfirmStore } from '../../../src/renderer/client/stores/modelSwitchConfirm';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
@@ -15,8 +12,7 @@ afterEach(() => {
   effortSwitchStore().resetForTest();
 });
 
-describe('refreshClientConfigs', () => {
-  const parse = (raw: unknown) => raw as { enable: boolean };
+describe('refreshSwitchConfigs', () => {
 
   it('fetches several loaders in one request and settles each with its parsed value', async () => {
     const getClientConfigs = vi.fn(async () => ({
@@ -24,17 +20,17 @@ describe('refreshClientConfigs', () => {
       effort_switch_confirm: null,
     }));
     initClientApi(createFakeKimiWebApi({ getClientConfigs } as never));
-    const model = createClientConfigLoader('model_switch_confirm', parse);
-    const effort = createClientConfigLoader('effort_switch_confirm', parse);
+    const model = modelSwitchConfirmStore();
+    const effort = effortSwitchStore();
 
-    await refreshClientConfigs([model, effort]);
+    await refreshSwitchConfigs();
 
     expect(getClientConfigs).toHaveBeenCalledExactlyOnceWith(
       ['model_switch_confirm', 'effort_switch_confirm'],
       undefined,
     );
-    expect(model.value.value).toEqual({ enable: true });
-    expect(effort.value.value).toBeUndefined();
+    expect(model.peek()).toEqual({ enable: true, rules: [] });
+    expect(effort.peek()).toBeUndefined();
     expect(model.needsLoad()).toBe(false);
     expect(effort.needsLoad()).toBe(false);
   });
@@ -47,11 +43,11 @@ describe('refreshClientConfigs', () => {
         }),
       } as never),
     );
-    const model = createClientConfigLoader('model_switch_confirm', parse);
+    const model = modelSwitchConfirmStore();
 
-    await refreshClientConfigs([model]);
+    await refreshSwitchConfigs();
 
-    expect(model.value.value).toBeUndefined();
+    expect(model.peek()).toBeUndefined();
     expect(model.needsLoad()).toBe(false);
   });
 
@@ -65,13 +61,13 @@ describe('refreshClientConfigs', () => {
         }),
       } as never),
     );
-    const model = createClientConfigLoader('model_switch_confirm', parse);
-    const effort = createClientConfigLoader('effort_switch_confirm', parse);
+    const model = modelSwitchConfirmStore();
+    const effort = effortSwitchStore();
 
-    await refreshClientConfigs([model, effort], { signal: controller.signal });
+    await refreshSwitchConfigs({ signal: controller.signal });
 
-    expect(model.value.value).toBeUndefined();
-    expect(effort.value.value).toBeUndefined();
+    expect(model.peek()).toBeUndefined();
+    expect(effort.peek()).toBeUndefined();
     expect(model.needsLoad()).toBe(true);
     expect(effort.needsLoad()).toBe(true);
   });
@@ -82,14 +78,14 @@ describe('refreshClientConfigs', () => {
     const getClientConfigs = vi.fn(async () => ({}));
     const getClientConfig = vi.fn(async () => ({ enable: true }));
     initClientApi(createFakeKimiWebApi({ getClientConfig, getClientConfigs } as never));
-    const model = createClientConfigLoader('model_switch_confirm', parse);
+    const model = modelSwitchConfirmStore();
 
-    await refreshClientConfigs([model], { signal: controller.signal });
+    await refreshSwitchConfigs({ signal: controller.signal });
     await model.refresh({ signal: controller.signal });
 
     expect(getClientConfigs).not.toHaveBeenCalled();
     expect(getClientConfig).not.toHaveBeenCalled();
-    expect(model.value.value).toBeUndefined();
+    expect(model.peek()).toBeUndefined();
     expect(model.needsLoad()).toBe(true);
   });
 
@@ -103,23 +99,23 @@ describe('refreshClientConfigs', () => {
     );
     const getClientConfig = vi.fn(async () => ({ enable: false }));
     initClientApi(createFakeKimiWebApi({ getClientConfig, getClientConfigs } as never));
-    const model = createClientConfigLoader('model_switch_confirm', parse);
-    const effort = createClientConfigLoader('effort_switch_confirm', parse);
+    const model = modelSwitchConfirmStore();
+    const effort = effortSwitchStore();
 
-    const batch = refreshClientConfigs([model, effort]);
+    const batch = refreshSwitchConfigs();
     const single = model.refresh();
     expect(getClientConfig).not.toHaveBeenCalled();
 
-    effort.reset();
+    effort.resetForTest();
     releaseBatch({
       model_switch_confirm: { enable: true },
-      effort_switch_confirm: { enable: true },
+      effort_switch_confirm: { confirm: { enable: true } },
     });
     await Promise.all([batch, single]);
 
-    expect(model.value.value).toEqual({ enable: true });
+    expect(model.peek()).toEqual({ enable: true, rules: [] });
     expect(model.needsLoad()).toBe(false);
-    expect(effort.value.value).toBeUndefined();
+    expect(effort.peek()).toBeUndefined();
     expect(effort.needsLoad()).toBe(true);
   });
 
@@ -134,10 +130,10 @@ describe('refreshClientConfigs', () => {
     );
     const getClientConfig = vi.fn(async () => ({ enable: true }));
     initClientApi(createFakeKimiWebApi({ getClientConfig, getClientConfigs } as never));
-    const model = createClientConfigLoader('model_switch_confirm', parse);
-    const effort = createClientConfigLoader('effort_switch_confirm', parse);
+    const model = modelSwitchConfirmStore();
+    const effort = effortSwitchStore();
 
-    const batch = refreshClientConfigs([model, effort], { signal: bootController.signal });
+    const batch = refreshSwitchConfigs({ signal: bootController.signal });
     const single = model.refresh();
     expect(getClientConfig).not.toHaveBeenCalled();
 
@@ -146,13 +142,13 @@ describe('refreshClientConfigs', () => {
     await Promise.all([batch, single]);
 
     expect(getClientConfig).toHaveBeenCalledExactlyOnceWith('model_switch_confirm', undefined);
-    expect(model.value.value).toEqual({ enable: true });
+    expect(model.peek()).toEqual({ enable: true, rules: [] });
     expect(model.needsLoad()).toBe(false);
-    expect(effort.value.value).toBeUndefined();
+    expect(effort.peek()).toBeUndefined();
     expect(effort.needsLoad()).toBe(true);
   });
 
-  it('accepts Pinia store instances directly and deduplicates targets without exposing internal loader hooks', async () => {
+  it('updates both switch stores without exposing loader hooks', async () => {
     const getClientConfigs = vi.fn(async () => ({
       model_switch_confirm: { enable: true, rules: [] },
       effort_switch_confirm: {
@@ -169,7 +165,7 @@ describe('refreshClientConfigs', () => {
     expect('accept' in effortStore).toBe(false);
     expect('name' in effortStore).toBe(false);
 
-    await refreshClientConfigs([modelStore, effortStore, modelStore]);
+    await refreshSwitchConfigs();
 
     expect(getClientConfigs).toHaveBeenCalledExactlyOnceWith(
       ['model_switch_confirm', 'effort_switch_confirm'],
@@ -200,24 +196,24 @@ describe('refreshClientConfigs', () => {
       });
     });
     initClientApi(createFakeKimiWebApi({ getClientConfigs } as never));
-    const model = createClientConfigLoader('model_switch_confirm', parse);
-    const effort = createClientConfigLoader('effort_switch_confirm', parse);
+    const model = modelSwitchConfirmStore();
+    const effort = effortSwitchStore();
 
-    await refreshClientConfigs([model, effort]);
-    expect(model.value.value).toEqual({ enable: true });
+    await refreshSwitchConfigs();
+    expect(model.peek()).toEqual({ enable: true, rules: [] });
 
-    const first = refreshClientConfigs([model, effort]);
-    const second = refreshClientConfigs([model, effort]);
+    const first = refreshSwitchConfigs();
+    const second = refreshSwitchConfigs();
     expect(getClientConfigs).toHaveBeenCalledTimes(2);
-    expect(model.value.value).toEqual({ enable: true });
+    expect(model.peek()).toEqual({ enable: true, rules: [] });
 
     releaseBatch({
       model_switch_confirm: { enable: false },
-      effort_switch_confirm: { enable: true },
+      effort_switch_confirm: { confirm: { enable: true } },
     });
     await Promise.all([first, second]);
 
-    expect(model.value.value).toEqual({ enable: false });
-    expect(effort.value.value).toEqual({ enable: true });
+    expect(model.peek()).toEqual({ enable: false, rules: [] });
+    expect(effort.peek()?.confirm.enable).toBe(true);
   });
 });

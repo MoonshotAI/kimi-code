@@ -12,12 +12,7 @@ import { z } from 'zod';
 
 import {
   ClientConfigClient,
-  CLIENT_CONFIG_REGISTRY,
   CLIENT_CONFIG_SCHEMAS,
-  fetchClientConfigs,
-  getClientConfig,
-  getClientConfigs,
-  peekClientConfig,
   requestClientConfigs,
   resolveClientConfigsBaseUrl,
   type RegisteredClientConfigName,
@@ -177,28 +172,6 @@ describe('fetchClientConfig', () => {
         body: JSON.stringify({ name: 'estimated_cache_duration' }),
       }),
     );
-  });
-
-  it('fans out individual POSTs for custom paths instead of appending /batch', async () => {
-    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
-      const parsed = JSON.parse(init?.body as string) as { name: string };
-      return jsonResponse({ name: parsed.name, config: CONFIG });
-    });
-
-    const result = await requestClientConfigs(
-      'https://api.kimi.com/coding/v1',
-      ['first_resource', 'second_resource'],
-      { path: '/resource_configs', fetchImpl: fetchImpl as typeof fetch },
-    );
-
-    expect(result).toEqual({
-      ok: true,
-      configs: { first_resource: CONFIG, second_resource: CONFIG },
-    });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    for (const [url] of fetchImpl.mock.calls) {
-      expect(url).toBe('https://api.kimi.com/coding/v1/resource_configs');
-    }
   });
 });
 
@@ -644,95 +617,48 @@ describe('client config fetch timeout', () => {
   });
 });
 
-describe('getMany', () => {
-  const confirmSchema = z.object({ enable: z.boolean() });
-
-  it('batches misses into one POST /client_configs/batch and treats null as missing', async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse({
-        model_switch_confirm: { enable: true, rules: [] },
-        effort_switch_confirm: null,
-      }),
-    );
-
-    const [model, effort] = await client.getMany(
-      [
-        { name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' },
-        { name: 'effort_switch_confirm', schema: confirmSchema, cache: 'memory' },
-      ],
-      { fetchImpl: fetchImpl as typeof fetch, cacheFile: null },
-    );
-
-    expect(model).toEqual({ enable: true });
-    expect(effort).toBeUndefined();
-    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
-      expect.stringMatching(/\/client_configs\/batch$/),
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ names: ['model_switch_confirm', 'effort_switch_confirm'] }),
-      }),
-    );
-    expect(client.peek('model_switch_confirm', confirmSchema)).toEqual({ enable: true });
-    expect(client.peek('effort_switch_confirm', confirmSchema)).toBeUndefined();
-  });
-
-  it('serves cached entries first and sends only the misses', async () => {
-    const now = Date.now();
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }),
-    );
-    await client.get('estimated_cache_duration', configSchema, {
-      fetchImpl: vi.fn(async () => jsonResponse(ENVELOPE)) as typeof fetch,
-      now,
-      cacheFile: null,
-    });
-
-    const [cached, fresh] = await client.getMany(
-      [
-        { name: 'estimated_cache_duration', schema: configSchema, cache: 'disk' },
-        { name: 'model_switch_confirm', schema: confirmSchema, cache: 'none' },
-      ],
-      { fetchImpl: fetchImpl as typeof fetch, now: now + 1000, cacheFile: null },
-    );
-
-    expect(cached).toEqual(CONFIG);
-    expect(fresh).toEqual({ enable: true });
-    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
-      expect.stringMatching(/\/client_configs$/),
-      expect.objectContaining({ body: JSON.stringify({ name: 'model_switch_confirm' }) }),
-    );
-    expect(client.peek('model_switch_confirm', confirmSchema, now + 1000)).toBeUndefined();
-  });
-
-  it('memory policy does not write disk files', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'client-configs-'));
-    cacheDir = dir;
-    try {
-      const fetchImpl = vi.fn(async () => jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }));
-      await client.getMany([{ name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' }], {
-        fetchImpl: fetchImpl as typeof fetch,
-      });
-      expect(client.peek('model_switch_confirm', confirmSchema)).toEqual({ enable: true });
-      expect(await readdir(dir)).toEqual([]);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('does not cache responses whose caller signal aborted', async () => {
-    const controller = new AbortController();
-    const fetchImpl = vi.fn(async () => {
-      controller.abort();
-      return jsonResponse({ name: 'model_switch_confirm', config: { enable: true } });
-    });
-
-    await client.getMany([{ name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' }], {
+describe('requestClientConfigs', () => {
+  it('deduplicates names and drops unconfigured entries before parsing', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ a: CONFIG, b: null }));
+    const result = await requestClientConfigs('https://example.com', ['a', 'b', 'a'], {
       fetchImpl: fetchImpl as typeof fetch,
-      signal: controller.signal,
-      cacheFile: null,
     });
+    expect(result).toEqual({ ok: true, configs: { a: CONFIG } });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      'https://example.com/client_configs/batch',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ names: ['a', 'b'] }) }),
+    );
+  });
 
-    expect(client.peek('model_switch_confirm', confirmSchema)).toBeUndefined();
+  it('does not let a reset or a newer fetch be overwritten by a late response', async () => {
+    let resolve!: (response: Response) => void;
+    const fetchImpl = () => new Promise<Response>((done) => { resolve = done; });
+    const pending = client.get(ENVELOPE.name, configSchema, { fetchImpl });
+    client.reset(ENVELOPE.name);
+    resolve(jsonResponse(ENVELOPE));
+    await pending;
+    expect(client.peek(ENVELOPE.name, configSchema)).toBeUndefined();
+
+    const earlier = client.get(ENVELOPE.name, configSchema, { fetchImpl });
+    const newer = { version: 1, config: {} };
+    await client.get(ENVELOPE.name, configSchema, {
+      fetchImpl: async () => jsonResponse({ name: ENVELOPE.name, config: newer }),
+    });
+    resolve(jsonResponse(ENVELOPE));
+    await earlier;
+    expect(client.peek(ENVELOPE.name, configSchema)).toEqual(newer);
+  });
+
+  it('does not cache responses whose caller aborted', async () => {
+    const controller = new AbortController();
+    await client.get(ENVELOPE.name, configSchema, {
+      signal: controller.signal,
+      fetchImpl: async () => {
+        controller.abort();
+        return jsonResponse(ENVELOPE);
+      },
+    });
+    expect(client.peek(ENVELOPE.name, configSchema)).toBeUndefined();
   });
 
   it('forwards custom headers alongside the bearer token', async () => {
@@ -762,196 +688,15 @@ describe('getMany', () => {
     for (const [impl, kind] of cases) {
       await expect(
         requestClientConfigs('https://example.com', ['a'], { fetchImpl: impl as typeof fetch }),
-      ).resolves.toEqual({ ok: false, kind });
+      ).resolves.toMatchObject({ ok: false, kind });
     }
-  });
-
-  it('fetchClientConfigs parses each query with its own schema', async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse({ a: { enable: true }, b: 'wrong-shape' }),
-    );
-
-    const result = await fetchClientConfigs(
-      'https://example.com',
-      [
-        { name: 'a', schema: confirmSchema },
-        { name: 'b', schema: confirmSchema },
-        { name: 'c', schema: confirmSchema },
-      ],
-      { fetchImpl: fetchImpl as typeof fetch },
-    );
-
-    expect(result).toEqual({ ok: true, values: [{ enable: true }, undefined, undefined] });
-  });
-
-  it('shares one request between concurrent getMany calls with the same auth context', async () => {
-    let release!: (response: Response) => void;
-    const fetchImpl = vi.fn(
-      () => new Promise<Response>((resolve) => { release = resolve; }),
-    );
-    const queries = [{ name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' as const }];
-
-    const first = client.getMany(queries, { fetchImpl: fetchImpl as typeof fetch, cacheFile: null });
-    const second = client.getMany(queries, { fetchImpl: fetchImpl as typeof fetch, cacheFile: null });
-    expect(fetchImpl).toHaveBeenCalledOnce();
-
-    release(jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }));
-    await expect(Promise.all([first, second])).resolves.toEqual([
-      [{ enable: true }],
-      [{ enable: true }],
-    ]);
-  });
-
-  it('discards a superseded response without disturbing siblings in the same batch', async () => {
-    const resolvers: ((response: Response) => void)[] = [];
-    const fetchImpl = vi.fn(
-      () => new Promise<Response>((resolve) => { resolvers.push(resolve); }),
-    );
-    const queries = [
-      { name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' as const, refresh: true },
-      { name: 'effort_switch_confirm', schema: confirmSchema, cache: 'memory' as const, refresh: true },
-    ];
-
-    const batch = client.getMany(queries, {
-      accessToken: 'old-token',
-      fetchImpl: fetchImpl as typeof fetch,
-      cacheFile: null,
-    });
-    const refreshed = client.getMany([queries[0]!], {
-      accessToken: 'new-token',
-      fetchImpl: fetchImpl as typeof fetch,
-      cacheFile: null,
-    });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-
-    resolvers[1]!(jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }));
-    await refreshed;
-    resolvers[0]!(jsonResponse({ model_switch_confirm: { enable: false }, effort_switch_confirm: { enable: true } }));
-    await expect(batch).resolves.toEqual([{ enable: false }, { enable: true }]);
-
-    expect(client.peek('model_switch_confirm', confirmSchema)).toEqual({ enable: true });
-    expect(client.peek('effort_switch_confirm', confirmSchema)).toEqual({ enable: true });
-  });
-
-  it('refresh queries always hit the network and clear the cached value on failure', async () => {
-    const query = { name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' as const, refresh: true };
-    const ok = vi.fn(async () => jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }));
-
-    await client.getMany([query], { fetchImpl: ok as typeof fetch, cacheFile: null });
-    await client.getMany([query], { fetchImpl: ok as typeof fetch, cacheFile: null });
-    expect(ok).toHaveBeenCalledTimes(2);
-    expect(client.peek('model_switch_confirm', confirmSchema)).toEqual({ enable: true });
-
-    const failing = vi.fn(async () => jsonResponse('no', 503));
-    await expect(
-      client.getMany([query], { fetchImpl: failing as typeof fetch, cacheFile: null }),
-    ).resolves.toEqual([undefined]);
-    expect(client.peek('model_switch_confirm', confirmSchema)).toBeUndefined();
-  });
-
-  it('reset drops an in-flight response so it cannot repopulate the cache', async () => {
-    let release!: (response: Response) => void;
-    const fetchImpl = vi.fn(
-      () => new Promise<Response>((resolve) => { release = resolve; }),
-    );
-
-    const pending = client.getMany(
-      [{ name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' }],
-      { fetchImpl: fetchImpl as typeof fetch, cacheFile: null },
-    );
-    client.reset('model_switch_confirm');
-    release(jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }));
-    await expect(pending).resolves.toEqual([{ enable: true }]);
-
-    expect(client.peek('model_switch_confirm', confirmSchema)).toBeUndefined();
-  });
-
-  it('does not let a mixed memory and disk batch overwrite a newer auth refresh started during the disk read', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'client-configs-race-'));
-    cacheDir = dir;
-    try {
-      const resolvers: ((response: Response) => void)[] = [];
-      const fetchImpl = vi.fn(
-        () => new Promise<Response>((resolve) => { resolvers.push(resolve); }),
-      );
-      const refreshQuery = {
-        name: 'model_switch_confirm',
-        schema: confirmSchema,
-        cache: 'memory' as const,
-        refresh: true,
-      };
-      const diskQuery = {
-        name: 'estimated_cache_duration',
-        schema: configSchema,
-        cache: 'disk' as const,
-      };
-
-      const batch = client.getMany([refreshQuery, diskQuery], {
-        accessToken: 'old-token',
-        fetchImpl: fetchImpl as typeof fetch,
-      });
-      const refreshed = client.getMany([refreshQuery], {
-        accessToken: 'new-token',
-        fetchImpl: fetchImpl as typeof fetch,
-        cacheFile: null,
-      });
-
-      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
-      resolvers[0]!(jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }));
-      await refreshed;
-      resolvers[1]!(
-        jsonResponse({
-          model_switch_confirm: { enable: false },
-          estimated_cache_duration: CONFIG,
-        }),
-      );
-      await batch;
-
-      expect(client.peek('model_switch_confirm', confirmSchema)).toEqual({ enable: true });
-      expect(client.peek('estimated_cache_duration', configSchema)).toEqual(CONFIG);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('keeps a shared in-flight request alive for remaining callers when the first caller aborts', async () => {
-    let release!: (response: Response) => void;
-    const fetchImpl = vi.fn(
-      (_input: unknown, init?: RequestInit) =>
-        new Promise<Response>((resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => {
-            reject(new DOMException('aborted', 'AbortError'));
-          });
-          release = resolve;
-        }),
-    );
-    const firstController = new AbortController();
-    const queries = [{ name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' as const }];
-
-    const first = client.getMany(queries, {
-      signal: firstController.signal,
-      fetchImpl: fetchImpl as typeof fetch,
-      cacheFile: null,
-    });
-    const second = client.getMany(queries, {
-      fetchImpl: fetchImpl as typeof fetch,
-      cacheFile: null,
-    });
-    expect(fetchImpl).toHaveBeenCalledOnce();
-
-    firstController.abort();
-    await expect(first).resolves.toEqual([undefined]);
-
-    release(jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }));
-    await expect(second).resolves.toEqual([{ enable: true }]);
-    expect(client.peek('model_switch_confirm', confirmSchema)).toEqual({ enable: true });
   });
 });
 
 describe('client config registry', () => {
   async function fetchRegistered(name: 'model_switch_confirm' | 'effort_switch_confirm', config: unknown) {
     const fetchImpl = vi.fn(async () => jsonResponse({ name, config }));
-    return getClientConfig(client, name, { fetchImpl: fetchImpl as typeof fetch, cache: 'none' });
+    return client.fetch(name, CLIENT_CONFIG_SCHEMAS[name], { fetchImpl: fetchImpl as typeof fetch });
   }
 
   it('drops malformed model_switch_confirm rules and falls back to disabled', async () => {
@@ -984,55 +729,6 @@ describe('client config registry', () => {
         confirm: { enable: false, rules: [] },
       });
     }
-  });
-
-  it('fetches several registered configs by name in one batch and serves peek from memory', async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse({
-        model_switch_confirm: { enable: true, rules: [] },
-        client_upgrade_policy: { cli_min_version: '0.6.0', desktop_min_version: '1.2.0' },
-      }),
-    );
-
-    const values = await getClientConfigs(client, ['model_switch_confirm', 'client_upgrade_policy'], {
-      fetchImpl: fetchImpl as typeof fetch,
-      cache: 'none',
-    });
-
-    expect(values.model_switch_confirm).toEqual({ enable: true, rules: [] });
-    expect(values.client_upgrade_policy).toEqual({
-      cliMinVersion: '0.6.0',
-      desktopMinVersion: '1.2.0',
-      channels: {},
-    });
-    expect(fetchImpl).toHaveBeenCalledOnce();
-    expect(CLIENT_CONFIG_REGISTRY.model_switch_confirm.cache).toBe('memory');
-    expect(CLIENT_CONFIG_REGISTRY.client_upgrade_policy.cache).toBe('none');
-    expect(peekClientConfig(client, 'model_switch_confirm')).toBeUndefined();
-  });
-
-  it('treats null entries in a batch response as missing for tolerant registered schemas', async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse({
-        model_switch_confirm: null,
-        effort_switch_confirm: null,
-        client_upgrade_policy: null,
-      }),
-    );
-
-    const values = await getClientConfigs(
-      client,
-      ['model_switch_confirm', 'effort_switch_confirm', 'client_upgrade_policy'],
-      { fetchImpl: fetchImpl as typeof fetch },
-    );
-
-    expect(values).toEqual({
-      model_switch_confirm: undefined,
-      effort_switch_confirm: undefined,
-      client_upgrade_policy: undefined,
-    });
-    expect(peekClientConfig(client, 'model_switch_confirm')).toBeUndefined();
-    expect(peekClientConfig(client, 'effort_switch_confirm')).toBeUndefined();
   });
 
   it('keeps every registered schema idempotent across kap-server and desktop reparsing', () => {
