@@ -33,14 +33,12 @@ function nextMacrotask(): Promise<void> {
 }
 
 async function expectWeakRefsCollected(gc: GcFunction, ...groups: readonly (readonly WeakRef<object>[])[]): Promise<void> {
-  const all = groups.flat();
-  for (let attempt = 0; attempt < 8 && all.some((ref) => ref.deref() !== undefined); attempt += 1) {
+  const expected = groups.map(() => 0);
+  await expect.poll(async () => {
     await nextMacrotask();
     await gc({ execution: 'async' });
-  }
-  for (const group of groups) {
-    expect(group.filter((ref) => ref.deref() !== undefined)).toHaveLength(0);
-  }
+    return groups.map((group) => group.filter((ref) => ref.deref() !== undefined).length);
+  }, { timeout: 3_000, interval: 0 }).toEqual(expected);
 }
 
 describe('onAbort', () => {
