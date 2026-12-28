@@ -65,6 +65,7 @@ export function useMediaPreview(options: {
   const currentMedia = computed(() => gallery[currentIndex.value] ?? props.media);
 
   const imageOpened = ref(false);
+  const zoomPercent = ref(100);
   let previewHandle: ImagePreviewHandle | null = null;
 
   const canReveal = computed(() => typeof revealInFolder === 'function' && localWorkspace.value && !!currentMedia.value.path);
@@ -85,6 +86,9 @@ export function useMediaPreview(options: {
       onSlideChange: (index) => {
         currentIndex.value = index;
         closeMenu();
+      },
+      onZoomChange: (percent) => {
+        zoomPercent.value = percent;
       },
       onImageContextMenu: openMenu,
     });
@@ -188,9 +192,25 @@ export function useMediaPreview(options: {
     }
   }
 
+  function zoomIn(): void {
+    previewHandle?.zoomIn();
+  }
+
+  function zoomOut(): void {
+    previewHandle?.zoomOut();
+  }
+
+  function resetZoom(): void {
+    previewHandle?.resetZoom();
+  }
+
   return {
     isImage,
     imageOpened,
+    zoomPercent,
+    zoomIn,
+    zoomOut,
+    resetZoom,
     canReveal,
     canOpenDefault,
     hasPath,
