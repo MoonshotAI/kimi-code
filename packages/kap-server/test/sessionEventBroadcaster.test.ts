@@ -1237,8 +1237,8 @@ describe('SessionEventBroadcaster', () => {
         });
         await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(2));
         expect(globalView.envelopes).toMatchObject([
-          { type: 'session', session: { project_id: 'atlas-00000000', visibility: ['desktop', 'cli'] } },
-          { type: 'workspace', workspace: { visibility: ['desktop', 'cli'] } },
+          { type: 'session', session: { project_id: 'atlas-00000000', visibility: ['desktop'] } },
+          { type: 'workspace', workspace: { visibility: ['desktop'] } },
         ]);
       } finally {
         await desktopBc.close();

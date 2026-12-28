@@ -29,7 +29,7 @@ import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } f
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
 import { resolvePluginIcon, useFailedIconUrls } from '../composables/usePluginIcons';
-import { useSessionMentions, useSidebarTabs } from '../core/composables';
+import { useHostProfile, useSessionMentions, useSidebarTabs } from '../core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useExtensionsNavigation, useSessionViews, useWorkspaceViews, useSidebarSessionLists, useProjectsNavigation } from '../client/composables';
@@ -182,6 +182,7 @@ function onExtensionsClick(): void {
 }
 
 const { openProjects, closeProjects } = useProjectsNavigation();
+const { towerProjectsAvailable } = useHostProfile();
 const projectsPageOpen = computed(() => mainView.value === 'projects' && activePluginPageKey.value === null);
 
 function onProjectsClick(): void {
@@ -464,6 +465,7 @@ function onLogoClick(): void {
           <span class="search-input">{{ t('sidebar.extensions') }}</span>
         </button>
         <button
+          v-if="towerProjectsAvailable"
           class="search projects-entry"
           :class="{ 'is-active': projectsPageOpen }"
           type="button"

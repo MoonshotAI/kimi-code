@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useHostProfile } from '../../core/composables';
 import { Icon, StatusDot } from '../../ui';
 import type { MobileTabKey } from './mobileRoute';
 
@@ -21,15 +22,18 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const { towerProjectsAvailable } = useHostProfile();
 
 const items = computed<{ key: MobileTabKey; icon: string; label: string; news?: string }[]>(() => [
   { key: 'sessions', icon: 'message', label: t('mobile.tabSessions') },
-  {
-    key: 'tower',
-    icon: props.modelValue === 'tower' ? 'tower-project-selected' : 'tower-project',
-    label: t('mobile.tabTower'),
-    news: props.towerNews,
-  },
+  ...(towerProjectsAvailable.value
+    ? [{
+        key: 'tower' as const,
+        icon: props.modelValue === 'tower' ? 'tower-project-selected' : 'tower-project',
+        label: t('mobile.tabTower'),
+        news: props.towerNews,
+      }]
+    : []),
   { key: 'projects', icon: 'folder-closed', label: t('mobile.tabProjects') },
   { key: 'devices', icon: 'device-desktop', label: t('mobile.tabDevices') },
 ]);

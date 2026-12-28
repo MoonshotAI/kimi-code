@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppSession } from '../../../api/types';
 import { useSessionToasts, useWorkspaceViews } from '../../../client/composables';
 import { hostsStore, projectsStore, sessionListStore, workspacesStore } from '../../../client/stores';
+import { useHostProfile } from '../../../core/composables';
 import { logWarn, nativePath, workspaceRootKey } from '../../../core/lib';
 import { Button, Icon, SegmentedControl, Select } from '../../../ui';
 import ArchivedProjects from '../../../components/settings/ArchivedProjects.vue';
@@ -87,10 +88,13 @@ const filteredArchived = computed<AppSession[]>(() => {
   return rows;
 });
 
+const { towerProjectsAvailable } = useHostProfile();
+const towerProjects = computed(() => (towerProjectsAvailable.value ? projectsStore().projects : []));
+
 const archivedProjects = computed(() => {
   if (archiveWsFilter.value !== 'all') return [];
   const q = archiveQuery.value.trim().toLowerCase();
-  const list = projectsStore().projects.filter(
+  const list = towerProjects.value.filter(
     (project) => project.archivedAt !== undefined && (q === '' || project.name.toLowerCase().includes(q)),
   );
   return list.toSorted((a, b) =>
@@ -102,7 +106,7 @@ const archivedProjects = computed(() => {
   );
 });
 const nothingArchived = computed(
-  () => archivedItems.value.length === 0 && projectsStore().projects.every((project) => project.archivedAt === undefined),
+  () => archivedItems.value.length === 0 && towerProjects.value.every((project) => project.archivedAt === undefined),
 );
 
 const groupedArchived = computed<{ id: string; label: string; path?: string; items: AppSession[] }[]>(() => {
@@ -201,7 +205,7 @@ function archiveTime(iso: string): string {
           </div>
         </section>
       </div>
-      <ProjectEmpty v-else-if="nothingArchived && projectsStore().projects.length > 0" kind="archive" size="lg" />
+      <ProjectEmpty v-else-if="nothingArchived && towerProjects.length > 0" kind="archive" size="lg" />
       <div v-else-if="archivedProjects.length === 0" class="archive-empty">
         {{ nothingArchived ? t('settings.archivedEmpty') : t('settings.archivedNoMatch') }}
       </div>

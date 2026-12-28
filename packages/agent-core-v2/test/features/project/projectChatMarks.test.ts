@@ -113,7 +113,7 @@ test('marks every chat of an earlier version, opened or not, and only folders wi
   expect(await Promise.all(chats.map(({ file }) => readFile(file, 'utf8')))).toEqual(files);
 });
 
-test('lists marked chats for the desktop and the CLI, also when the row has lost its project', async ({ open }) => {
+test('lists marked chats only for the desktop, also when the row has lost its project', async ({ open }) => {
   const engine = await open(WITH_DATABASE);
   const chat = await session(engine, 'chats', engine.projectId);
   const index = engine.get(ISessionIndex);
@@ -123,14 +123,16 @@ test('lists marked chats for the desktop and the CLI, also when the row has lost
   await engine.get(IQueryStore).batch([
     { kind: 'put', collection: SESSION_COLLECTION, key: chat.id, value: row },
   ]);
-  const listed = async (visibility: 'desktop' | 'cli' | 'acp') =>
+  const listed = async (visibility: 'desktop' | 'cli' | 'vscode' | 'acp') =>
     (await index.listRecent({ projectIds: [chat.folder], visibility })).items;
 
   expect(await index.count({ projectIds: [chat.folder], visibility: 'desktop' })).toBe(1);
   expect(await listed('desktop')).toMatchObject([{ id: chat.id, visibility: MARK, kimiProjectId: engine.projectId }]);
-  expect(await listed('cli')).toHaveLength(1);
-  expect(await listed('acp')).toEqual([]);
-  expect(listedVisibility((await index.get(chat.id))!)).toEqual(ORDINARY);
+  for (const other of ['cli', 'vscode', 'acp'] as const) {
+    expect(await listed(other)).toEqual([]);
+    expect(await index.count({ projectIds: [chat.folder], visibility: other })).toBe(0);
+  }
+  expect(listedVisibility((await index.get(chat.id))!)).toEqual(['desktop']);
 });
 
 test('a fork stays marked, and chats of a deleted project get normal visibility again, open or closed', async ({ open }) => {

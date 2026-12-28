@@ -11,6 +11,7 @@ import {
   type MainView,
 } from '../../core/lib';
 import { toast } from '../../client/client';
+import { useHostProfile } from '../../core/composables';
 import { phoneStepBack, useIsWideMobile } from '../../client/composables';
 import { projectNews, projectsStore } from '../../client/stores';
 import { AddWorkspaceDialog, BottomSheet } from '../../features';
@@ -100,6 +101,10 @@ const initialNav =
     : { narrow: null, activeTab: 'sessions' as MobileTabKey };
 const activeTab = ref<MobileTabKey>(initialNav.activeTab);
 const narrowDetail = ref<NarrowDetail | null>(initialNav.narrow);
+const { towerProjectsRuledOut } = useHostProfile();
+watch([activeTab, towerProjectsRuledOut], ([tab, ruledOut]) => {
+  if (tab === 'tower' && ruledOut) activeTab.value = 'sessions';
+}, { immediate: true });
 const wideProjectFilterId = ref<string | null>(null);
 const wideOverlay = ref<WideOverlay | null>(null);
 

@@ -439,7 +439,6 @@ function createSessionViews() {
         lastPrompt: s.lastPrompt,
         updatedAt: doneAt ?? s.updatedAt,
         workspaceId,
-        ...(s.projectId ? { projectId: s.projectId } : {}),
         workspaceName: ws?.name,
         hostId: ws?.hostId,
         archived: doneAt !== undefined,
@@ -450,11 +449,16 @@ function createSessionViews() {
     };
     const open = listedSessions.value
       .filter(
-        (s) => !s.parentSessionId && !s.archived && workspacesStore().workspaceIdForSession(s) === workspaceId,
+        (s) =>
+          !s.parentSessionId &&
+          !s.archived &&
+          !s.projectId &&
+          workspacesStore().workspaceIdForSession(s) === workspaceId,
       )
       .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
     const done = doneSessions.filter(
       (s) =>
+        !s.projectId &&
         isVisibleToClient(s.visibility, useHostProfile().visibilityKind.value) &&
         workspacesStore().workspaceIdForSession(s) === workspaceId,
     );

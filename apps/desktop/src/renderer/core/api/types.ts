@@ -518,6 +518,7 @@ export interface ListSessionsInput extends PageRequest {
   hasPrompt?: boolean;
   query?: string;
   localOnly?: boolean;
+  excludeProjectChats?: boolean;
   sort?: SessionsSort;
   include?: 'git';
   pageToken?: string;
@@ -572,6 +573,7 @@ export interface ListSessionIdsInput {
   updatedBefore?: string;
   archived?: boolean | 'all';
   hasPrompt?: boolean;
+  excludeProjectChats?: boolean;
   sort?: SessionsSort;
   pageSize?: number;
   pageToken?: string;
