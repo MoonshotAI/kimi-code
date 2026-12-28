@@ -638,7 +638,9 @@ async function submitRegistry(): Promise<void> {
 .ap-headline {
   display: flex;
   align-items: center;
+  box-sizing: border-box;
   min-height: var(--space-8);
+  padding-bottom: calc(var(--space-8) - 26px);
 }
 .ap-back {
   flex: none;

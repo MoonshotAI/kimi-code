@@ -430,8 +430,6 @@ defineExpose({ confirmDiscard });
 
 <style scoped src="../../features/settings/settings-heading.css"></style>
 
-<style scoped src="../../features/settings/settings-heading.css"></style>
-
 <style scoped>
 .sd {
   display: grid;
@@ -533,11 +531,14 @@ defineExpose({ confirmDiscard });
 .settings-page-head {
   display: flex;
   flex: none;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
   min-height: var(--space-8);
   margin-bottom: var(--space-4);
+}
+.settings-page-head:has(.settings-page-title) .settings-page-actions {
+  margin-top: calc((var(--space-6) - var(--space-8)) / 2);
 }
 .settings-page-head:not(:has(.settings-page-title)):has(.settings-page-actions:empty) { display: none; }
 .settings-page-head:not(:has(.settings-page-title)) { justify-content: flex-end; }
