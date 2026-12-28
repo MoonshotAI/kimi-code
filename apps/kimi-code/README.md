@@ -12,7 +12,9 @@ Kimi Code CLI is an AI coding agent that runs in your terminal. It can read and 
 
 The recommended install path is the official script. It does not require Node.js to be installed first.
 
-- **macOS / Linux**:
+Reinstalling can overwrite the installer’s `.bak` file. If you need a rollback copy, save the old backup elsewhere before reinstalling and the new one **before running `kimi`**. In some versions, including 2.11.0 and 2.11.1, even `kimi --version` can delete it.
+
+- **macOS 13.5+ or Linux with glibc 2.28+** (x64 or arm64):
 
 ```sh
 curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash
@@ -26,7 +28,7 @@ irm https://code.kimi.com/kimi-code/install.ps1 | iex
 
 > On Windows, install [Git for Windows](https://gitforwindows.org/) before first launch because Kimi Code CLI uses the bundled Git Bash as its shell environment. If Git Bash is installed in a custom location, set `KIMI_SHELL_PATH` to the absolute path of `bash.exe`.
 
-Then run it with a new Terminal session:
+Open a new terminal and check the version.
 
 ```sh
 kimi --version
@@ -34,7 +36,7 @@ kimi --version
 
 ### Alternative: npm
 
-If you prefer npm, use Node.js 22.19.0 or later:
+The npm package requires Node.js 24.15.0 or later. On Windows, we recommend the latest Node.js 24.x LTS release (at least 24.16.0) to avoid a crash in 24.15.0.
 
 ```sh
 npm install -g @moonshot-ai/kimi-code
@@ -46,7 +48,7 @@ Or with pnpm:
 pnpm add -g @moonshot-ai/kimi-code
 ```
 
-If `kimi --version` still shows the Python version or you see a retirement notice, [repair the npm command](https://moonshotai.github.io/kimi-code/en/guides/getting-started.html#check-the-npm-command) without reinstalling.
+On macOS or Linux, if npm reports success but `kimi --version` shows an older version, a retirement notice, `command not found`, or `No such file or directory`, [check the npm command](https://moonshotai.github.io/kimi-code/en/guides/getting-started.html#check-the-npm-command) without reinstalling.
 
 For upgrade and uninstall instructions, see the [Getting Started guide](https://moonshotai.github.io/kimi-code/en/guides/getting-started).
 

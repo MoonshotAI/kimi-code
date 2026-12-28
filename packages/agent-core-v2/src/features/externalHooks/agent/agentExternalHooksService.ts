@@ -15,15 +15,13 @@ import type { CompactionResult } from '#/features/compaction/types';
 import {
   onCoreLoopEvent,
   onCoreTurnLifecycle,
-  type CoreTurnEndResult,
   type CoreTurnStart,
 } from '#/agent/loop/coreLoopEvent';
-import { historyEntryFromContext } from '#/agent/loop/history';
 import {
   IAgentLoopService,
   type LoopStepTool,
 } from '#/agent/loop/loop';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { PromptAborted, PromptCompleted, PromptQueued } from '#/agent/prompt/promptEvents';
@@ -40,7 +38,7 @@ import {
 } from '#/agent/toolApproval/toolApprovalService';
 import { IEventBus } from '#/app/event/eventBus';
 import { AgentEvent2 } from '#/app/event/event2';
-import type { ContentPart, UserMessage } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type ContentPart, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { ToolDecision, ToolPrepareContext } from '@moonshot-ai/core/tool/types';
 import { denyToolExecution } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService, type AgentToolContext } from '#/agent/toolExecutor/toolExecutor';
@@ -63,6 +61,7 @@ import { IExternalHooksRunnerService, type HookExecutionError } from '../app/ext
 import {
   blockDecision,
   collectAdditionalContext,
+  collectAppendedToolOutputs,
   updatedInputDecision,
   updatedToolOutputDecision,
 } from '../internal/matchHooks';
@@ -106,6 +105,8 @@ interface SteeredPromptCheck {
   readonly controller: AbortController;
   readonly block: Promise<RenderedHookResult | undefined>;
 }
+
+const POST_TOOL_BATCH_TIMEOUT_MS = 5_000;
 
 export class AgentExternalHooksService extends Service implements IAgentExternalHooksService {
   declare readonly _serviceBrand: undefined;
@@ -452,9 +453,9 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       loop.addLoopHook({
         id: 'externalHooks:step-facts',
         point: 'step.stopping',
-        blocking: false,
+        order: -100,
         hook: async (event, signal) => {
-          if (event.draft.type === 'aborted') return;
+          if (event.draft.type === 'aborted') return undefined;
           const turn = this.loop.snapshot().turn;
           this.stepFactsByTurn.set(event.turnId, {
             turnId: event.turnId,
@@ -465,8 +466,11 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
           });
           const tools = this.loop.stepTools();
           if (tools.length > 0) {
-            await this.runPostToolBatch(event.turnId, event.step, tools, signal);
+            try {
+              await this.runPostToolBatch(event.turnId, event.step, tools, signal);
+            } catch {}
           }
+          return undefined;
         },
       }),
     );
@@ -481,10 +485,11 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     await this.runner.settled();
     if (!this.runner.hasHooksFor('PostToolBatch')) return;
     if (signal.aborted) return;
+    const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(POST_TOOL_BATCH_TIMEOUT_MS)]);
     const toolNames = tools.map((item) => item.toolCall.name);
     const results = await this.runner.trigger('PostToolBatch', {
       matcherValue: toolNames.join(','),
-      signal,
+      signal: batchSignal,
       cwd: await this.hookCwd(),
       sessionId: this.sessionContext.sessionId,
       inputData: this.withSessionFacts({
@@ -503,18 +508,10 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     const additionalContext = collectAdditionalContext(results);
     if (additionalContext === undefined) return;
     this.loop.remind(
-      historyEntryFromContext({
-        role: 'user',
-        content: [
-          {
-            type: 'text',
-            text: wrapSystemReminder(
-              `PostToolBatch hook additional context:\n${additionalContext}`,
-            ),
-          },
-        ],
-        origin: { kind: 'injection', variant: 'post_tool_batch_hook' },
-      }),
+      createUserMessage(
+        wrapSystemReminder(`PostToolBatch hook additional context:\n${additionalContext}`),
+        { origin: { kind: 'injection', variant: 'post_tool_batch_hook' } as PromptOrigin },
+      ),
     );
   }
 
@@ -654,21 +651,36 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       });
       return undefined;
     }
-    if (mutation.value === undefined) return undefined;
-    const replacedOutput = updatedToolOutputValue(mutation.value);
-    if (replacedOutput === undefined) {
+    const appended = collectAppendedToolOutputs(results);
+    if (appended.invalid !== undefined) {
       this.warnHookFailure({
         event,
         sessionId: this.sessionContext.sessionId,
-        message:
-          'PostToolUse hook returned updatedToolOutput content parts that are not valid content parts',
+        message: `PostToolUse hook returned a malformed appendToolOutput: ${appended.invalid}`,
       });
       return undefined;
     }
-    return replacedOutput;
+    let baseOutput: AgentToolResultData['output'] | undefined;
+    if (mutation.value !== undefined) {
+      const replacedOutput = updatedToolOutputValue(mutation.value);
+      if (replacedOutput === undefined) {
+        this.warnHookFailure({
+          event,
+          sessionId: this.sessionContext.sessionId,
+          message:
+            'PostToolUse hook returned updatedToolOutput content parts that are not valid content parts',
+        });
+        return undefined;
+      }
+      baseOutput = replacedOutput;
+    }
+    if (appended.value === undefined) {
+      return baseOutput;
+    }
+    return appendChunksToToolOutput(baseOutput ?? ctx.result.output, appended.value);
   }
 
-  private notifyTurnEnded(turnId: number, result: CoreTurnEndResult): void {
+  private notifyTurnEnded(turnId: number, result: Pick<TurnEndedPayload, 'reason' | 'error'>): void {
     const stopHookContinuation = this.stopHookContinuationTurnIds.delete(turnId);
     const facts = this.stepFactsByTurn.get(turnId);
     this.stepFactsByTurn.delete(turnId);
@@ -810,6 +822,24 @@ function toolOutputText(output: AgentToolResultData['output']): string {
     })
     .map((part) => part.text)
     .join('');
+}
+
+function appendChunksToToolOutput(
+  target: AgentToolResultData['output'],
+  chunks: readonly string[],
+): AgentToolResultData['output'] {
+  const suffix = chunks.map((chunk) => `\n${chunk}`).join('');
+  if (typeof target === 'string') {
+    return `${target}${suffix}`;
+  }
+  const nextParts: ContentPart[] = [...target];
+  const last = nextParts.at(-1);
+  if (last !== undefined && last.type === 'text') {
+    nextParts[nextParts.length - 1] = { ...last, text: `${last.text}${suffix}` };
+    return nextParts;
+  }
+  nextParts.push({ type: 'text', text: suffix });
+  return nextParts;
 }
 
 function updatedToolOutputValue(

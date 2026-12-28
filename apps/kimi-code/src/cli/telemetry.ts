@@ -46,6 +46,7 @@ export interface InitializeCliTelemetryOptions {
   readonly uiMode: string;
   readonly model?: string;
   readonly sessionId?: string;
+  readonly resendSavedEventsAfter?: Promise<void>;
 }
 
 export function createCliTelemetryBootstrap(): CliTelemetryBootstrap {
@@ -70,6 +71,7 @@ export function initializeCliTelemetry(options: InitializeCliTelemetryOptions): 
     uiMode: options.uiMode,
     model: options.model ?? options.config.defaultModel,
     sessionId: options.sessionId,
+    resendSavedEventsAfter: options.resendSavedEventsAfter,
     region: resolution.region,
     regionSource: resolution.source,
     resolveRegion: () => currentKimiRegionResolution(),

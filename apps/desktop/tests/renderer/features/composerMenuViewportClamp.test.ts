@@ -295,6 +295,7 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
 async function mountComposerWithNativeMenu(): Promise<{
   dispatchModelAction: (action: ModelSelectMenuAction) => void;
   closeMenu: (reason?: string) => void;
+  modelNativeCloseCount: () => number;
 }> {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 820 });
@@ -305,6 +306,7 @@ async function mountComposerWithNativeMenu(): Promise<{
   ]);
   let dispatchModelAction: (action: ModelSelectMenuAction) => void = () => {};
   let closeMenu: (reason?: string) => void = () => {};
+  let modelCloseCount = 0;
   app = createApp({
     render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),
   });
@@ -323,7 +325,11 @@ async function mountComposerWithNativeMenu(): Promise<{
         available: true,
         open,
         toggle: () => { open.value = !open.value; },
-        close: () => { open.value = false; },
+        close: () => {
+          if (!open.value) return;
+          if (options.modelMenu !== undefined) modelCloseCount += 1;
+          open.value = false;
+        },
         refresh: () => {},
       };
     },
@@ -333,6 +339,7 @@ async function mountComposerWithNativeMenu(): Promise<{
   return {
     dispatchModelAction: (action) => dispatchModelAction(action),
     closeMenu: (reason?: string) => closeMenu(reason),
+    modelNativeCloseCount: () => modelCloseCount,
   };
 }
 
@@ -801,6 +808,51 @@ describe('Composer recent model menu', () => {
     expect(clientState.setSessionModel).toHaveBeenCalledWith('sess-bg', 'gpt-6-astra', 'high');
   });
 
+  it('keeps an open native model menu open on host window resize events', async () => {
+    const nativeMenu = await mountComposerWithNativeMenu();
+    mockUncrushedToolbar();
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+    expect(modelPill.getAttribute('aria-expanded')).toBe('true');
+
+    const closesBeforeResize = nativeMenu.modelNativeCloseCount();
+    window.dispatchEvent(new Event('resize'));
+    await nextTick();
+    await nextTick();
+
+    expect(nativeMenu.modelNativeCloseCount()).toBe(closesBeforeResize);
+    expect(modelPill.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('commits a staged native model selection when reopened before the close acknowledgement arrives', async () => {
+    const nativeMenu = await mountComposerWithNativeMenu();
+    mockUncrushedToolbar();
+
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    nativeMenu.dispatchModelAction({ type: 'select-model', modelId: 'gpt-6-astra', effort: 'low' });
+    await nextTick();
+
+    modelPill.click();
+    await nextTick();
+    expect(modelPill.getAttribute('aria-expanded')).toBe('false');
+
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+    expect(modelPill.getAttribute('aria-expanded')).toBe('true');
+
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+    expect(clientState.selectModel).toHaveBeenCalledTimes(1);
+    expect(clientState.setThinking).toHaveBeenCalledWith('low');
+  });
+
   it('previews staged model and effort on the outer pill until the native menu closes', async () => {
     const nativeMenu = await mountComposerWithNativeMenu();
     mockUncrushedToolbar();
@@ -863,6 +915,12 @@ describe('Composer recent model menu', () => {
     expect(modelPill.querySelector('.think-suffix')?.textContent).toBe(' · Max');
     expect(clientState.selectModel).not.toHaveBeenCalled();
     expect(clientState.setThinking).not.toHaveBeenCalled();
+
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+    expect(modelPill.getAttribute('aria-expanded')).toBe('true');
+    expect(clientState.selectModel).not.toHaveBeenCalled();
   });
 
   it('updates the collapsed pill label during preview and restores it when dismissed', async () => {

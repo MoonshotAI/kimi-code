@@ -91,10 +91,20 @@ Always Ask mode also runs shell commands such as `ls`, `cat`, `rg`, `find`, or `
 
 ### Plan mode
 
-In Plan mode the agent first outputs an action plan and waits for your approval before modifying any files — useful for complex or high-risk tasks. Only you can turn Plan mode on; the agent never enters it on its own, even when you ask it to in chat.
+In Plan mode the agent first outputs an action plan and waits for your approval before carrying it out — useful for complex or high-risk tasks. Only you can turn Plan mode on; the agent never enters it on its own, even when you ask it to in chat.
 
 - Toggle: `Shift-Tab` or `/plan`
 - Clear the current plan: `/plan clear` (only while idle)
+
+While planning, the main agent's `Write` and `Edit` can change only the plan file. This limit does not cover sub-agents, whose `Write` and `Edit` can change other files. The agent's shell commands and MCP tools can also change files: Plan mode does not block them or add an approval, and your permission mode decides whether they run.
+
+| Permission mode | Shell commands and MCP tools while planning |
+| --- | --- |
+| Always Ask | Ask first; read-only shell commands run without asking |
+| Ask When Needed | Run without asking; dangerous commands such as `rm -rf` still ask |
+| Never Ask | Run without asking |
+
+To review these calls while planning, use Always Ask mode. Calls that match an `allow` rule, or that you approved for the session, still run without asking. The [permission rules](../configuration/config-files.md#permission) in your configuration file work the same way as outside Plan mode.
 
 After producing a plan the agent pauses for your review — you can approve it, reject it, or ask for revisions. Exiting Plan mode always requires your confirmation, in every permission mode, including Never Ask.
 
@@ -152,6 +162,16 @@ The input box remains usable while the agent is thinking or calling tools, and s
 Queued messages stay in the queue through follow-up turns triggered by background-task notifications, and are sent in order only after the engine has drained all pending turns.
 
 When the agent is waiting for background tasks through a positive-timeout `TaskOutput` call, sending a message with `Enter` steers it in and ends that wait early; messages already queued when the wait starts are steered in automatically as well. If the queue holds a shell command or a skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl-S` to manually steer non-shell inputs from the editor and the queue. Background tasks keep running and existing tool results are preserved. If other foreground tools remain in the same batch, the agent processes your message after they return.
+
+## Click to copy (Beta)
+
+With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on in `/lab`, one click in fullscreen mode copies text you may want to paste elsewhere:
+
+- **Working directory**: click it in the status bar to copy its full path, even when the status bar shortens it
+- **Git branch**: click it in the status bar to copy the branch name
+- **Retry error**: while a request is being retried, click the error under `Retrying` to copy the whole error
+
+Each of them lights up under the pointer and darkens while you press it. After a copy, the top-right corner shows `Copied!`, or `Copied via terminal` when no system clipboard was available and your terminal copied the text instead. If the copy fails, it shows the error.
 
 ## External editor
 

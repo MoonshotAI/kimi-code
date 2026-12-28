@@ -26,8 +26,8 @@ import {
 } from '../../core/lib';
 import { useSidebarTabs, useAppearance } from '../../core/composables';
 import { SESSIONS_EXPAND_BATCH } from '../../client/client';
-import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot } from '../../client/composables';
-import { cliSessionImportStore, hostsStore, sessionsStore, workspacesStore, sessionListStore } from '../../client/stores';
+import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot, whenActiveSessionShown } from '../../client/composables';
+import { cliSessionImportStore, hostsStore, workspacesStore, sessionListStore } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '../../ui';
@@ -39,6 +39,7 @@ import WorkspaceDirectory from './WorkspaceDirectory.vue';
 import WorkspaceHoverCard from './WorkspaceHoverCard.vue';
 import SidebarSectionHeader from './SidebarSectionHeader.vue';
 import { useWorkspaceHoverCard } from './useWorkspaceHoverCard';
+import { useSidebarHighlight } from './useSidebarHighlight';
 import { useWorkspaceRename } from './useWorkspaceRename';
 import {
   scopedActiveSessionId,
@@ -94,7 +95,6 @@ const {
 } = useSessionToasts();
 const { openSessionAdmin: openAdmin } = useSessionAdmin();
 const workspaces = workspacesStore();
-const sessionStore = sessionsStore();
 const { openWorkspace } = useWorkspaceNavigation();
 
 const {
@@ -124,7 +124,7 @@ const pinnedEntries = computed<PinnedEntry[]>(() => {
 });
 const { activeWorkspaceId } = useWorkspaceViews();
 const workspaceSortMode = computed(() => workspaces.workspaceSortMode);
-const activeId = computed(() => sessionStore.activeSessionId ?? '');
+const { activeSessionId: activeId, activeWorkspaceId: highlightedWorkspaceId } = useSidebarHighlight();
 
 const {
   workspace: hoverWorkspace,
@@ -456,12 +456,14 @@ watch(
   () => initialized.value,
   (ready) => {
     if (!ready) return;
-    if (props.statusTab === 'open' && listMode.value === 'flat') {
-      void ensureSidebarFlatSessions();
-    } else {
-      void ensureFlatSessions();
-    }
-    void ensureDoneSessions();
+    const flatShown = props.statusTab === 'open' && listMode.value === 'flat';
+    const doneShown = props.statusTab === 'done';
+    if (flatShown) void ensureSidebarFlatSessions();
+    if (doneShown) void ensureDoneSessions();
+    void whenActiveSessionShown().then(() => {
+      if (!flatShown) void ensureFlatSessions();
+      if (!doneShown) void ensureDoneSessions();
+    });
   },
   { immediate: true },
 );
@@ -777,7 +779,7 @@ defineExpose({
         <template #workspace="{ group: g }">
           <WorkspaceGroup
             :group="g"
-            :active-workspace-id="activeWorkspaceId"
+            :active-workspace-id="highlightedWorkspaceId"
             :active-id="groupActiveId(g.workspace.id)"
             :renaming-id="renamingId"
             :rename-value="renameValue"
@@ -934,7 +936,7 @@ defineExpose({
             >
               <WorkspaceGroup
                 :group="g"
-                :active-workspace-id="activeWorkspaceId"
+                :active-workspace-id="highlightedWorkspaceId"
                 :active-id="groupActiveId(g.workspace.id)"
                 :renaming-id="renamingId"
                 :rename-value="renameValue"

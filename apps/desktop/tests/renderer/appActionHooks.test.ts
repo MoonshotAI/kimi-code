@@ -268,7 +268,7 @@ describe('screenshots', () => {
     expect(composer.insertScreenshotAnnotation).not.toHaveBeenCalled();
     session.activeId.value = 's1';
     await nextTick();
-    expect(composer.insertScreenshotAnnotation).toHaveBeenCalledTimes(1);
+    expect(composer.insertScreenshotAnnotation).toHaveBeenCalledExactlyOnceWith(expect.any(File), 'look here');
     handlers.result(shot('c3'));
     expect(composer.insertScreenshotAnnotation).toHaveBeenCalledTimes(1);
   });

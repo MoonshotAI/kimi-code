@@ -7,7 +7,7 @@ import { useWorkspaceViews } from './useWorkspaceViews';
 
 export interface SteerPayload extends SendDraft {
   editText?: string;
-  skills?: { name: string; path?: string }[];
+  skills?: { name: string; path?: string; args?: string }[];
 }
 
 export interface SubmitPayload extends SteerPayload {

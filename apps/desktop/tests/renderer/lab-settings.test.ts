@@ -218,7 +218,8 @@ describe('SettingsDialog Lab two-tier layout', () => {
       labSections[0]!.querySelector('.settings-group button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
     expect(labSections[0]!.querySelectorAll('.settings-group .row')).toHaveLength(2);
-    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(6);
+    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(5);
+    expect(document.querySelector('[data-testid="settings-lab-ui-plugins-switch"]')).toBeNull();
 
     const betaMasterSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="开启全部 Beta 功能"]',
@@ -564,6 +565,92 @@ describe('SettingsDialog Lab two-tier layout', () => {
     await flush();
     expect(useConfirmDialog().current.value).toBeNull();
     expect(hints()).toHaveLength(1);
+  }, 60_000);
+
+  it('omits canary-stage ui_plugins from Settings > Lab even when present in experimentalFeatures', async () => {
+    vi.stubGlobal('kimiDesktop', undefined);
+    const setConfig = vi.fn().mockResolvedValue({ providers: {} });
+    const getMeta = vi.fn().mockResolvedValue(null);
+
+    const { IconResolverKey } = await import('../../src/renderer/ui');
+    const { KimiI18nKey } = await import('../../src/renderer/i18n');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+    const { clientPinia, configStore } = await import('../../src/renderer/client/stores');
+    const { default: i18n } = await import('../../src/renderer/locale');
+    const { default: SettingsDialog } = await import(
+      '../../src/renderer/components/settings/SettingsDialog.vue'
+    );
+
+    i18n.global.locale.value = 'zh';
+    initClientApi(createFakeKimiWebApi({ setConfig, getMeta } as never));
+    setKimiClientDeps({ t: (key: string) => key });
+    stopClient = startKimiClient();
+
+    configStore().experimentalBeta = {
+      profile: 'desktop',
+      enabled: false,
+      source: 'default',
+      env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
+    };
+    configStore().experimentalFeatures = [
+      {
+        id: 'tower',
+        title: 'Tower mode',
+        description: 'Multi-agent mode',
+        env: 'KIMI_CODE_EXPERIMENTAL_TOWER',
+        stage: 'experimental',
+        effectTiming: 'restart',
+        enabled: false,
+        active: false,
+        source: 'default',
+      },
+      {
+        id: 'ui_plugins',
+        title: 'UI extensions',
+        description: 'Enable sandboxed UI plugin extensions',
+        env: 'KIMI_CODE_EXPERIMENTAL_UI_PLUGINS',
+        stage: 'canary',
+        effectTiming: 'immediate',
+        enabled: true,
+        active: true,
+        source: 'default',
+      },
+    ];
+    configStore().experimentalFlags = {
+      tower: false,
+      ui_plugins: true,
+    };
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({
+      render: () =>
+        h(SettingsDialog, {
+          colorScheme: 'light',
+          fontScale: 'medium',
+          notify: false,
+          notifySound: false,
+          onFetchUsage: async () => ({ kind: 'error' }) as never,
+        }),
+    });
+    app.use(i18n);
+    app.use(clientPinia);
+    app.provide(KimiI18nKey, { t: (key: string) => key });
+    app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg') }));
+    app.mount(host);
+    await flush();
+
+    [...document.querySelectorAll<HTMLButtonElement>('button.tab')]
+      .find((btn) => btn.textContent?.includes('实验室'))!
+      .click();
+    await flush();
+
+    const labPanel = [...document.querySelectorAll<HTMLElement>('section.panel')].find(
+      (el) => el.style.display !== 'none',
+    )!;
+    expect(document.querySelector('[data-testid="settings-lab-ui-plugins-switch"]')).toBeNull();
+    expect(labPanel.textContent).not.toContain('UI 扩展');
+    expect(labPanel.textContent).not.toContain('UI Extensions');
   }, 60_000);
 });
 

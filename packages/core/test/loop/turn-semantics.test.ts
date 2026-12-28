@@ -131,9 +131,9 @@ describe('honest turn lifecycle and authoritative envelopes', () => {
       promptIds: ['p1'],
       origin: { kind: 'skill_activation' },
       requestId: 'req-2',
-      stopReason: 'completed',
       continuation: 'none',
     });
+    expect(ended).not.toHaveProperty('stopReason');
     expect(ended.durationMs).toBeGreaterThanOrEqual(0);
     expect(events.some((event) => event.type === 'message.appended' && event.source === 'normal' && event.step !== undefined)).toBe(false);
     expect(JSON.stringify(events)).not.toContain('turn.rejected');

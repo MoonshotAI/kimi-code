@@ -78,7 +78,7 @@ export interface OpaqueRange {
 	getBoundingClientRect(): Rect;
 }
 
-export interface TextControlEventMap<TSelf = TextControl> extends ElementEventMap<TSelf> {
+export interface TextControlEventMap<TSelf extends Element = TextControl> extends ElementEventMap<TSelf> {
 	/** Sent after a key, a paste, a cut, undo() or redo() changed the text, not after code set it. Bubbles. */
 	input: TuiEvent<TSelf, TSelf>;
 	/**
@@ -262,7 +262,7 @@ class ControlRowCells implements ParsedLine {
 	set(x: number, char: string, fg: number, bg: number, attrs: number): void {
 		this.chars[x] = char;
 		this.fg[x] = fg;
-		this.bg[x] = bg;
+		this.bg[x] = bg === 0 ? TRANSPARENT : bg;
 		this.attrs[x] = attrs;
 		this.links[x] = "";
 		this.hrefs[x] = "";

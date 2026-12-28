@@ -214,6 +214,25 @@ describe('Google GenAI response headers and request ids', () => {
     }));
   });
 
+  it.each(['FINISH_REASON_UNSPECIFIED', ''])('reports the error that ends a stream whose chunks carry the finish reason %j', async (finishReason) => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('gemini', {
+      sse: {
+        done: false,
+        events: [
+          { candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Partial answer' }] }, finishReason }] },
+          { error: { code: 503, status: 'UNAVAILABLE', message: 'Original UNAVAILABLE' } },
+        ],
+      },
+    }));
+
+    const { outcome } = await runGenerate(googleGenAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url, '/v1beta'),
+    });
+
+    expect(failedOutcome(outcome).error).toMatchObject({ kind: 'status', message: 'Original UNAVAILABLE', retryable: true });
+  });
+
   it('keeps a finished reply when an error follows it', async () => {
     server().llm.on({ predicate: () => true }, rawMockResponse('gemini', {
       sse: {

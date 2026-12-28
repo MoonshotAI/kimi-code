@@ -87,6 +87,8 @@ api_key = "sk-xxxxx"
 
 > 使用 Kimi Code 托管服务时，`/login` 登录后会自动配置 `base_url` 和凭证，无需手动填写。
 
+如果把 `base_url` 指向自建网关或第三方兼容服务，Kimi Code 向该地址发送模型请求时不再自动附带设备 ID、主机名等设备信息。你在 `custom_headers` 中指定的请求头仍会发送。
+
 ## `anthropic`
 
 用于对接 Claude API。标准 Claude 模型自动启用视觉、工具调用及 Thinking（如支持）；自定义或未覆盖的模型需在 `[models.<alias>]` 里显式声明 `capabilities`。

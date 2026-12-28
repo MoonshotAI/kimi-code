@@ -14,7 +14,7 @@ import {
   type AgentToolPrepared,
   type AgentToolUpdate,
 } from '#/agent/toolExecutor/toolPrepared';
-import { IAgentTaskService, type AgentTaskIncrementalOutput, type AgentTaskInfo } from '#/features/task/agent/task';
+import { IAgentTaskService, PARTIAL_OUTPUT_NOTICE, type AgentTaskIncrementalOutput, type AgentTaskInfo } from '#/features/task/agent/task';
 import { TERMINAL_STATUSES } from '#/features/task/agent/types';
 import { formatPlainObject, formatTaskRecord, terminalReason } from '#/features/task/agent/tools/format';
 import { taskToolPreparation } from '#/features/task/tools/taskPrepared';
@@ -59,7 +59,7 @@ function fullOutputHint(output: AgentTaskIncrementalOutput): string | undefined 
   if (!output.fullOutputAvailable || output.outputPath === undefined) return undefined;
   return (
     'Full log is at output_path; use Read with path, line_offset, and n_lines to page through it. ' +
-    `The next TaskOutput call on this task returns only output after byte ${String(output.cursorBytes)}.`
+    `The next TaskOutput call treats only bytes from ${String(output.cursorBytes)} onward as new.`
   );
 }
 
@@ -287,6 +287,14 @@ export class TaskOutputTool implements ITaskOutputTool {
         fullOutputHint: fullOutputHint(output),
       }),
     ];
+    const context = output.firstContext;
+    if (info.kind === 'agent' && output.newStartBytes > 0 && (output.oldOutput || output.newOutput)) {
+      const latest = info.status === 'running' ? this.getTask(info.taskId) ?? info : info;
+      const unfinished = latest.status !== 'completed' && (latest.status !== 'running' || latest.stopReason !== undefined);
+      if (unfinished && !(context?.text ?? output.oldOutput).startsWith(PARTIAL_OUTPUT_NOTICE)) {
+        lines.push('', PARTIAL_OUTPUT_NOTICE);
+      }
+    }
     if (output.oldOutput.length > 0) {
       lines.push(
         '',
@@ -294,11 +302,15 @@ export class TaskOutputTool implements ITaskOutputTool {
         output.oldOutput,
       );
     }
-    if (output.omittedBytes > 0) {
+    const omitted = context?.startBytes ?? output.omittedBytes;
+    if (omitted > 0) {
       lines.push(
         '',
-        `[note: ${String(output.omittedBytes)} bytes omitted before new_output${output.outputPath !== undefined ? `; full log: ${output.outputPath}` : ''}]`,
+        `[note: ${String(omitted)} bytes omitted before ${context ? 'earlier_context' : 'new_output'}${output.outputPath !== undefined ? `; full log: ${output.outputPath}` : ''}]`,
       );
+    }
+    if (context) {
+      lines.push('', `[earlier_context] (bytes ${String(context.startBytes)}..${String(output.newStartBytes)})`, context.text);
     }
     if (output.newOutput.length === 0) {
       lines.push('', '[new_output] (no new output since last check)');

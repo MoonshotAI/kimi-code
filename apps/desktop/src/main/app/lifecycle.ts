@@ -1,14 +1,14 @@
 import { flushBrowserRecords } from '../browser/browser-data';
 import { app, nativeTheme, powerMonitor } from 'electron';
 
-import { log, logStartup } from '../diagnostics/log';
+import { log, logStartup, onStartupStep } from '../diagnostics/log';
 import { installAppDiagnostics } from '../diagnostics/collector';
 import { exportDiagnostics, openLogsFolder } from '../diagnostics/diagnostics-export';
 import { markQuitStarted, startLaunchTracking } from './launch-state';
 import { acquireSingleInstanceLock } from './single-instance';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
-import { registerRendererProtocol } from './protocol';
+import { serveFirstPageFromDisk } from './protocol';
 import { connect, rendererDistRoot, closeServerHandle, killServerChildProcessesSync, recoverServerHosts, shutdownServerTelemetry } from '../server/connect';
 import { prepareSessionContinue } from '../server/session-continue';
 import { screenLocale, type ScreenAction } from './screens';
@@ -28,6 +28,7 @@ import { killAllTerminals, waitForTerminalExits } from '../terminal/manager';
 import { scheduleBrowserReceiptPruning } from '../browser/browser-receipts';
 import { initScreenshot, shutdownScreenshot } from '../screenshot/controller';
 import { initAutoUpdater } from '../release/updater';
+import { stopExtraPrPreviewProcesses } from '../release/pr-preview-extra-window';
 import { isCanaryVersion, isPreviewVersion, windowsAppId } from '../release/release-channel';
 import { parseLaunchArgs } from '../shell/jump-list';
 import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-link';
@@ -231,6 +232,7 @@ export function main(): void {
       shutdownScreenshot,
       stopShellEnvProbe,
       killAllTerminals,
+      stopExtraPrPreviewProcesses,
       destroyTray,
       unregisterGlobalShortcuts,
       restorePreventSleepBeforeQuit,
@@ -304,7 +306,7 @@ export function main(): void {
     });
     initDockIcon();
     void applyPreventSleepOnLaunch();
-    registerRendererProtocol(rendererDistRoot);
+    serveFirstPageFromDisk(rendererDistRoot, onStartupStep);
     initScreenshot();
     scheduleBrowserReceiptPruning();
     buildMenu();

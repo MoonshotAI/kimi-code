@@ -5,7 +5,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { InMemoryWireRecordPersistence, MOCK_PROVIDER, testAgent, type TestAgentContext } from '../../../harness';
 import { sequenceSetup } from './grammar';
 import { onlyUndoReminder, receipts, recoveryNotes, recoveryPlanSeed, recoveryProblems, sampleRecoveryPoints, undoReminder, type RecoveryPoint, type RecoveryTrace } from './recovery';
-import { checkSeed, compactionRoleOf, OTHER_MODEL } from './runner';
+import { checkSeed, compactionRoleOf, sequenceModels } from './runner';
 
 const operations = ['undo', 'fork', 'steer'] as const;
 interface Branch {
@@ -120,7 +120,7 @@ async function exercise(point: RecoveryPoint, pressure: boolean, path: RecoveryT
     persistence: new InMemoryWireRecordPersistence(point.records),
   });
   const capabilities = { maxContextSize: pressure ? 12000 : 1000000 };
-  initial.configureRuntimeModel({ ...MOCK_PROVIDER, model: OTHER_MODEL }, capabilities, true);
+  initial.configureRuntimeModel({ ...MOCK_PROVIDER, model: sequenceModels({ provider: 'kimi', images: false }).other }, capabilities, true);
   initial.configure({ modelCapabilities: capabilities, preserveProfile: true });
   const source: Branch = { agent: initial, model, expected: [] };
   branches.push(source);

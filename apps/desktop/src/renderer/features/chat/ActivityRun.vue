@@ -75,7 +75,7 @@ watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const { activityRunFolding } = useActivityRunFolding();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 const effectiveOpen = computed(() => props.forceOpen || !activityRunFolding.value || open.value);
-const { bodyMounted, bodyOpen } = useAnimatedFoldBody(effectiveOpen);
+const { bodyMounted, bodyOpen, bodyStyle, foldOnCompletion } = useAnimatedFoldBody(effectiveOpen, open);
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
@@ -110,7 +110,7 @@ watch(
       return;
     }
     if (prev === 'running') {
-      open.value = false;
+      foldOnCompletion();
       if (startedMs.value !== null) settledDurationMs.value = Date.now() - startedMs.value;
       startedMs.value = null;
     }
@@ -209,7 +209,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
       </Tooltip>
       <BrowserLiveEntry v-if="showLive" :items="items" />
     </div>
-    <div v-if="!historyState || bodyMounted" class="ar-body" :class="{ open: bodyOpen }" :inert="!effectiveOpen">
+    <div v-if="!historyState || bodyMounted" class="ar-body" :class="{ open: bodyOpen }" :style="bodyStyle" :inert="!effectiveOpen">
       <div class="ar-body-inner">
         <BrowserReceiptStrip :items="items" @open-media="emit('openMedia', $event)" />
         <BlockList :items="folded.items" :item-key="itemKey" :enabled="!!historyState" :scope="openKey" :gap="(_, index) => index ? 4 : 0"><template #default="{ item }">

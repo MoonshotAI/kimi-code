@@ -140,7 +140,7 @@ export class TelemetryClient {
   }
 
   async flush(signal?: AbortSignal): Promise<void> {
-    await this.sink?.flush(signal);
+    await this.sink?.flush({ signal });
   }
 
   flushSync(): void {
@@ -154,7 +154,7 @@ export class TelemetryClient {
     if (sink === null) return;
     sink.stopPeriodicFlush();
     if (options.timeoutMs === undefined) {
-      await sink.flush();
+      await sink.flush({ retry: false });
       return;
     }
     const controller = new AbortController();
@@ -162,7 +162,7 @@ export class TelemetryClient {
       controller.abort();
     }, options.timeoutMs);
     try {
-      await sink.flush(controller.signal);
+      await sink.flush({ signal: controller.signal, retry: false });
     } catch {
       sink.flushSync();
     } finally {

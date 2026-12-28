@@ -11,6 +11,7 @@ const TRUE_ENV_VALUES = new Set(['1', 'true', 't', 'yes', 'y']);
 export interface TelemetryBootstrapOptions {
   readonly enabled?: boolean;
   readonly initiallyEnabled?: boolean;
+  readonly resendSavedEventsAfter?: Promise<void>;
   readonly homeDir: string;
   readonly deviceId: string;
   readonly sessionId?: string;
@@ -88,8 +89,15 @@ export function initializeTelemetry(options: TelemetryBootstrapOptions): void {
 
   if (intakeEnabled) {
     void sink.refreshIdentity();
-    void sink.retryDiskEvents().catch(() => {});
+    void resendSavedEvents(sink, options.resendSavedEventsAfter);
   }
+}
+
+async function resendSavedEvents(sink: EventSink, ready: Promise<void> | undefined): Promise<void> {
+  try {
+    if (ready !== undefined) await ready;
+    await sink.retryDiskEvents();
+  } catch {}
 }
 
 export function setTelemetryIdentity(identity: TelemetryIdentity | null): void {

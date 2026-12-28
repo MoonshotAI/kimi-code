@@ -93,7 +93,7 @@ export interface UtilityEngine extends RemoteEngineHost {
 export async function startUtilityEngine(options: UtilityEngineOptions): Promise<UtilityEngine> {
   const child = utilityProcess.fork(engineEntryPath(), [], {
     serviceName: ENGINE_SERVICE_NAME,
-    stdio: ['ignore', 'inherit', 'pipe'],
+    stdio: ['ignore', 'ignore', 'pipe'],
     env: { ...process.env },
   });
   let pid: number | undefined;

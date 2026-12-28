@@ -2399,7 +2399,15 @@ export class AgentTestContext {
     const records = await this.mainRecords();
     const recorder: { agent?: AgentTestContext } = {};
     const resumed = createTestAgent(
-      { autoConfigure: false, cwd: this.cwd, providerCatalog: this.options.providerCatalog, hookEngine: this.options.hookEngine, storage: this.storage, ...model },
+      {
+        autoConfigure: false,
+        cwd: this.cwd,
+        providerCatalog: this.options.providerCatalog,
+        hookEngine: this.options.hookEngine,
+        storage: this.storage,
+        enableSpContextReminders: this.options.enableSpContextReminders,
+        ...model,
+      },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
       this.replayLogs(records, (event) => recorder.agent?.captureRecord(event), forkRecords),

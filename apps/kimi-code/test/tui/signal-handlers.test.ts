@@ -379,6 +379,46 @@ describe('KimiTUI signal handlers', () => {
       await stopping;
     });
 
+    it('keeps shutting down when a Kitty keyboard terminal reports that Ctrl+C was let go', async () => {
+      const inputListeners: Array<(data: string) => unknown> = [];
+      vi.spyOn(driver.state.ui, 'addInputListener').mockImplementation((listener) => {
+        inputListeners.push(listener);
+        return () => {};
+      });
+      tui.onExit = vi.fn(async () => {});
+      const stopping = tui.stop();
+      await vi.waitFor(() => {
+        expect(closeHarness).toHaveBeenCalledOnce();
+      });
+
+      expect(inputListeners.at(-1)?.('\u001B[99;5:3u')).toBeUndefined();
+      expect(tui.onExit).not.toHaveBeenCalled();
+
+      finishClose();
+      await stopping;
+      expect(tui.onExit).toHaveBeenCalledExactlyOnceWith(undefined);
+    });
+
+    it('still force quits when Ctrl+C is pressed again in a Kitty keyboard terminal', async () => {
+      const inputListeners: Array<(data: string) => unknown> = [];
+      vi.spyOn(driver.state.ui, 'addInputListener').mockImplementation((listener) => {
+        inputListeners.push(listener);
+        return () => {};
+      });
+      tui.onExit = vi.fn(async () => {});
+      const stopping = tui.stop();
+      await vi.waitFor(() => {
+        expect(closeHarness).toHaveBeenCalledOnce();
+      });
+
+      inputListeners.at(-1)?.('\u001B[99;5:3u');
+      expect(inputListeners.at(-1)?.('\u001B[99;5u')).toEqual({ consume: true });
+
+      expect(tui.onExit).toHaveBeenCalledWith(130);
+      finishClose();
+      await stopping;
+    });
+
     it('drops its handlers once stop() finishes', async () => {
       const stopping = tui.stop();
       finishClose();

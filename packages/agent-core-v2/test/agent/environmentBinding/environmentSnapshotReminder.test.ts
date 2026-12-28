@@ -12,6 +12,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { appService, createTestAgent, hostEnvironmentServices, InMemoryWireRecordPersistence, openTestAgent, sessionService, useTestkitModel, type TestAgentContext, type TestAgentServiceOverride } from '../../harness';
 import {
   compactForReminderTest,
+  loopReminderTexts,
   reminderTexts,
   runReminderTurn,
   runSubagentReminderTurn,
@@ -247,18 +248,35 @@ describe('environment_snapshot reminder', () => {
     expect(reminderTexts(ctx, 'environment_snapshot')).toHaveLength(1);
   });
 
-  it('does not inject environment snapshot for subagents', async () => {
-    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
+  it('injects environment snapshot once per subagent with cwd, OS, and directory listing while keeping SP static', async () => {
+    await writeFile(join(workDir, 'child-visible.txt'), 'x', 'utf-8');
+    await writeFile(join(extraDir, 'extra.txt'), 'extra', 'utf-8');
+    ctx = await openTestAgent(
+      { enableSpContextReminders: true },
+      { model: model(), cwd: workDir },
+      hostEnvironmentServices(homeDir),
+      projectInfoOverride([extraDir]),
+    );
     await bindMain();
     await runReminderTurn(ctx, model(), 'main turn');
     expect(reminderTexts(ctx, 'environment_snapshot')).toHaveLength(1);
 
-    const childLoop = await runSubagentReminderTurn(ctx, model());
-    expect(
-      childLoop.history().filter(
-        (message) =>
-          message.origin?.kind === 'injection' && message.origin.variant === 'environment_snapshot',
-      ),
-    ).toHaveLength(0);
+    const firstChild = await runSubagentReminderTurn(ctx, model(), 'agent-child-1');
+    const secondChild = await runSubagentReminderTurn(ctx, model(), 'agent-child-2');
+
+    for (const childLoop of [firstChild, secondChild]) {
+      const snapshots = loopReminderTexts(childLoop, 'environment_snapshot');
+      expect(snapshots).toHaveLength(1);
+      expect(snapshots[0]).toContain('You are running on **Linux**');
+      expect(snapshots[0]).toContain(`The current working directory is \`${resolve(workDir)}\`.`);
+      expect(snapshots[0]).toContain('child-visible.txt');
+      expect(snapshots[0]).toContain('## Additional Directories');
+      expect(snapshots[0]).toContain(`### ${resolve(extraDir)}`);
+      expect(childLoop.getSystemPrompt()).not.toContain('# Environment');
+    }
+
+    await runSubagentReminderTurn(ctx, model(), 'agent-child-1');
+    expect(loopReminderTexts(firstChild, 'environment_snapshot')).toHaveLength(1);
+    expect(reminderTexts(ctx, 'environment_snapshot')).toHaveLength(1);
   });
 });

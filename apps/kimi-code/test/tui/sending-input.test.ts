@@ -1,9 +1,11 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
+import { DOM_ELEMENT, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 import { solidPng } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it, vi } from 'vitest';
 
+import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import type { KimiTUI } from '#/tui/kimi-tui';
 
 import { ClipboardMediaError, readClipboardMedia } from '#/utils/clipboard/clipboard-image';
@@ -26,6 +28,9 @@ const ESC = '\u001B';
 const CTRL_C = '\u0003';
 const CTRL_G = '\u0007';
 const CTRL_S = '\u0013';
+const HOME = '\u001B[H';
+const UP = '\u001B[A';
+const DOWN = '\u001B[B';
 
 async function start(overrides: Record<string, unknown> = {}) {
   const session = {
@@ -193,6 +198,19 @@ describe('a shell command typed with !', () => {
     expect(live.state.appState.streamingPhase).toBe('idle');
   });
 
+  it('echoes the command in the shell color, held as a theme color', async () => {
+    const { live } = await start({ runShellCommand: async () => ({ stdout: 'built', stderr: '', isError: false }) });
+    const colors = (element: Element): unknown[] => [element.style.color, ...element.children.flatMap(colors)];
+
+    type(live, '!make');
+
+    await vi.waitFor(() => {
+      expect(live.screen()).toContain('built');
+    });
+    const echo = live.state.transcriptContainer.children.find((child) => child instanceof UserMessageComponent);
+    expect(colors(echo![DOM_ELEMENT]())).toContainEqual(themeColor('shellMode'));
+  });
+
   it('runs what the user typed meanwhile in the same order', async () => {
     const finish: Array<(result: { stdout: string; stderr: string; isError: boolean }) => void> = [];
     const runShellCommand = vi.fn(
@@ -238,6 +256,10 @@ describe('a shell command typed with !', () => {
 });
 
 describe('keys pressed in the prompt', () => {
+  function type(live: LiveTui, ...keys: string[]): void {
+    for (const key of keys) live.state.editor.handleInput?.(key);
+  }
+
   function startTurn(live: LiveTui): void {
     live.emit(
       { type: 'turn.started', turnId: 1, origin: { kind: 'user' } },
@@ -364,5 +386,34 @@ describe('keys pressed in the prompt', () => {
     expect(live.state.editor.getText()).toBe('a long prompt');
     expect(live.state.ui.getFocusedComponent()).toBe(live.state.editor);
     expect(live.state.externalEditorRunning).toBe(false);
+  });
+
+  it('Ctrl+G opens the whole text of a long paste, not the note that stands for it', async () => {
+    const { live } = await start();
+    vi.spyOn(live.state.ui, 'stop').mockImplementation(() => {});
+    vi.spyOn(live.state.ui, 'start').mockImplementation(() => {});
+    const pasted = Array.from({ length: 40 }, (_, line) => `line ${String(line)}`).join('\n');
+    vi.mocked(editInExternalEditor).mockClear();
+    type(live, 'fix: ', `\u001B[200~${pasted}\u001B[201~`);
+    expect(live.state.editor.getText()).not.toContain('line 20');
+
+    type(live, CTRL_G);
+
+    await vi.waitFor(() => {
+      expect(vi.mocked(editInExternalEditor).mock.calls.map(([text]) => text)).toEqual([`fix: ${pasted}`]);
+    });
+  });
+
+  it('going through earlier messages and back leaves a half-typed shell command a shell command', async () => {
+    const { live } = await start();
+    live.state.editor.addToHistory('!git status');
+    type(live, '!', 'make te');
+    expect(live.state.editor.inputMode).toBe('bash');
+
+    type(live, HOME, UP);
+    expect([live.state.editor.getText(), live.state.editor.inputMode]).toEqual(['git status', 'bash']);
+    type(live, DOWN);
+
+    expect([live.state.editor.getText(), live.state.editor.inputMode]).toEqual(['make te', 'bash']);
   });
 });

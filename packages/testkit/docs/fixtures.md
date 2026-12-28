@@ -32,6 +32,8 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 
 `testHome.dataDir` 放 `config.toml` 和产品数据，`testHome.workspace` 放待处理的项目文件，`testHome.home` 可以作为被测程序的 `HOME`。夹具在用例结束时清理这三处目录。手动创建时，用 `createTestHome()` 取得同样的对象，在 `finally` 里执行 `await home.remove()`。删除测试自己建的其他临时目录，用 `await removeDirectory(path)`，不要用带 `maxRetries` 的 `rm`：`removeDirectory` 遇到被占用或受保护的文件（`EBUSY`、`EPERM` 等）时整体重试约 5 秒，仍删不掉就报错并写出那个文件的路径；`rm` 的 `maxRetries` 在每层目录各重试一遍，深处一个删不掉的文件会让清理挂上几分钟甚至更久。目录名里带 `UNUSUAL_PATH_PART`（一个空格加一个中文字符），用例拼 shell 命令、写正则或比对显示出来的路径时，要按带空格、非 ASCII 字符的路径来写：命令里的路径加引号，正则不用 `\S+` 截路径。[临时目录和配置用例](../test/fixtures.test.ts)
 
+测试目录里要放一个指向别处（例如仓库）的目录链接时，用 `home.linkDirectory(target, path)`，不要自己调 `symlink`。`home.remove()` 会先逐个解开这些链接，解不开就报错停下；在 Windows 上，`rm` 删不掉链接时可能顺着它删掉目标里的文件。只有 `home.remove()` 知道有哪些链接：`removeDirectory(path)` 和 `useIsolatedTestProcess()` 在文件结束时的清理都不知道，所以用它指向仓库的单测要自己在 `finally` 里执行 `await home.remove()`。[链接用例](../test/fixtures.test.ts)
+
 Windows Desktop 需要在清理时取证，可以把同步回调传给 `home.remove(onFirstFailure)` 或 `removeDirectory(path, onFirstFailure)`。回调只在第一次删除失败时触发，原有重试和错误照常生效。用 `windowsFileOwners(path)` 只读查询 Restart Manager，异步取证与删除重试并行。空结果不证明之前没有占用。只关联当前隔离目录内的进程，PID 要和创建时间一起比较，不能据文件名、锁持有者名单或启动过的 PID 终止进程。
 
 用例失败、要附上产品留下的记录时，用 `await productRecords(home)`：它列出 `dataDir/logs/` 下的所有文件（名字是 `product-log-<相对路径>`），以及每个会话目录里的文件，例如 `wire.jsonl`、会话日志和 `state.json`（名字是 `product-session-<会话 ID 前 8 位>/<会话目录里的相对路径>`）。工作区文件的历史副本（`file-history`）、在线标记（`presence`）和会话索引不在其中。记录的 `path` 指向列出时复制出来的快照（在 `home.root/product-records/` 下），不是产品目录里的原文件：产品收尾时可能还在原子写入（先写 `state.json.tmp.*` 再改名），之后再去复制原文件会碰上它已经不在；列出时就已消失的文件直接跳过。超过 `PRODUCT_RECORD_MAX_BYTES`（16 MiB）的文件不附原文，换成一条写明路径和大小的说明。[实现](../src/fixtures/home.ts)
@@ -95,6 +97,8 @@ KAP 场景把配置交给 `scenarioFixtures({ mcpServers: { docs: fakeMcpServer(
 | 某状态只有查询接口 | `until(label, check, { timeoutMs })` 会轮询，回调返回 `undefined`、`null` 或 `false` 代表继续等待。超时信息含标签及最后的值或错误 |
 | 用假时钟测超时边界，要先确认被测代码已经安排了那个定时器 | `const armed = nextTimeout(3_000)`（`@moonshot-ai/testkit/vitest/timers`）在触发被测代码之前调用，等 `armed` 之后再 `vi.advanceTimersByTimeAsync`。它在被测代码调用延时正好为 3000 毫秒的 `setTimeout` 时兑现，不推进时钟；`vi.waitFor` 和 `expect.poll` 在假时钟下每次检查都会把时钟推进一个间隔，用它们等定时器会让边界偏移。被测代码只经过 mock 的 promise 就到达定时器时不需要它，`vi.advanceTimersByTimeAsync` 会先跑完这些微任务。同一时间只能有一个 `nextTimeout` 或 `holdTimeout` 在等，第二个会直接报错；测试结束时还没等到，也会把 `setTimeout` 还原 |
 | 被测代码有一个超时，但测试还要发真实的 HTTP 请求（`fetch`） | `const deadline = holdTimeout(3_000)`，触发被测代码后等 `deadline.scheduled`，再调用 `deadline.fire()` 让这个超时立即发生；其余定时器照常走真实时间。不要在这种测试里全局假 `setTimeout`：Node 自带的 undici 有一个模块级的定时器，在假时钟期间被创建后，换回真时钟就再也不触发，同一文件后面的 keep-alive 连接关不掉，`server.close()` 会一直等。要连 `Date` 一起控制时，只假 `Date`（`vi.useFakeTimers({ toFake: ['Date'] })`）配合 `vi.setSystemTime` |
+
+`TIMEOUTS` 是这些等待默认的上限：一次等待、一次请求、一帧各 10 秒，启动一个服务 30 秒，Windows 上全部乘 2。把环境变量 `TESTKIT_TIMEOUT_FACTOR` 设成 `1`，Windows 上就用和别的平台一样的上限。它只接受 `1`，别的值在加载时直接报错，所以不能用它把上限调长。新 E2E 的终端和 ACP 在 Windows 上这样跑，依据见[新 E2E 的说明](../../../tests/e2e/README.md#windows-上和别的平台不一样的地方)。
 
 测取消时，先等脚本进入、请求到达挂起点或客户端收到帧，再发取消操作。这样测试断言的是一个可观察的先后顺序，慢机器上也有相同含义。[生成回复时取消与流中插话](../../../tests/scenarios/conversation.test.ts) · [等待夹具](../src/fixtures/wait.ts)
 

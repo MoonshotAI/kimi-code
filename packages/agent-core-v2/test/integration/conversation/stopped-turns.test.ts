@@ -107,6 +107,50 @@ it('stopping an answer keeps what was written, and tells the model once that it 
   expect(received()).toEqual([...first, 'assistant: Done.', 'user: Instead of the third']);
 });
 
+it('stopping during the turn.ending hook still clears the request id and reply model', async () => {
+  await open();
+  const ending = deferred();
+  const release = deferred();
+  const hook = loop().addLoopHook({
+    id: 'test-hold-turn-ending',
+    point: 'turn.ending',
+    hook: async () => {
+      ending.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const { ended } = await send('Wrap up', { ...say('All done.'), headers: { 'x-trace-id': 'req-ending' } });
+    await ending.promise;
+    expect(loop().snapshot().activeRequestId).toBe('req-ending');
+    expect(await session.rpc.cancel({})).toBe(true);
+    release.resolve();
+    await ended;
+  } finally {
+    release.resolve();
+    hook.dispose();
+  }
+
+  expect(events('turn.ended')).toEqual([
+    expect.objectContaining({
+      type: 'turn.ended',
+      turnId: 0,
+      reason: 'cancelled',
+      interruptReason: 'user_cancelled',
+      requestId: undefined,
+      replyModel: undefined,
+    }),
+  ]);
+  const saved = (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.ended');
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ turnId: 0, reason: 'cancelled' });
+  expect(saved[0]).not.toHaveProperty('requestId');
+  expect(saved[0]).not.toHaveProperty('replyModel');
+
+  await ask('Next', say('Carry on.'));
+  expect(events('turn.ended').at(-1)).toMatchObject({ turnId: 1, reason: 'completed' });
+});
+
 it('of a stopped answer, only text and the thinking that the model signed before it are kept', async () => {
   await open();
   await askAndStop('Think', [think('pondering'), say('never shown')], { at: 'thinking.delta' });
@@ -181,7 +225,7 @@ it('stopping twice while a command does not exit ends the turn once, with one re
   await ended;
   expect(await stops()).toHaveLength(1);
   expect(events('turn.step.completed', 'turn.step.interrupted', 'turn.ended')).toMatchObject([
-    { type: 'turn.step.completed', step: 1, finishReason: 'tool_use' },
+    { type: 'turn.step.completed', step: 1, finishReason: 'tool_calls' },
     { type: 'turn.step.interrupted', step: 2, reason: 'aborted' },
     { type: 'turn.ended', reason: 'cancelled', interruptReason: 'user_cancelled' },
   ]);
@@ -266,7 +310,7 @@ it.each<[string, Waiting]>([
   expect(commands).toHaveLength(before);
 });
 
-it('a stop does not end background commands: the model waits, and goes on by itself when another one finishes', async () => {
+it('a stop does not end background commands: they keep running, and the model goes on by itself each time one finishes', async () => {
   const exits = new Map(['build', 'serve'].map((name) => [name, deferred<number>()]));
   const runner = createCommandRunner('');
   await open(execEnvServices({
@@ -284,20 +328,22 @@ it('a stop does not end background commands: the model waits, and goes on by its
   const running = async () => (await session.rpc.getTasks({ activeOnly: true })).length;
   const finished = (name: string) => expect.stringMatching(new RegExp(`^user: <notification [^]*${name} completed`));
   model().script(batch(inBackground('build'), inBackground('serve')));
-  await askAndStop('First', [say('Both are'), say(' running')], {
-    stop: async () => {
-      exits.get('build')!.resolve(0);
-      await expect.poll(running, POLL).toBe(1);
-      await session.rpc.cancel({});
-    },
-  });
+  await askAndStop('First', [say('Both are'), say(' running')]);
   await loop().settled();
   expect(model().requests('main')).toHaveLength(2);
   expect(events('turn.ended')).toMatchObject([{ reason: 'cancelled', continuation: 'background' }]);
+  expect(await running()).toBe(2);
+
+  model().script(say('The build is done.'));
+  exits.get('build')!.resolve(0);
+  await expect.poll(() => received().slice(-3), POLL).toEqual(['assistant: Both are', STOPPED, finished('build')]);
+  await loop().settled();
+  expect(await running()).toBe(1);
+  expect(events('turn.ended').at(-1)).toMatchObject({ reason: 'completed', continuation: 'background' });
 
   model().script(say('Both are done.'));
   exits.get('serve')!.resolve(0);
-  await expect.poll(() => received().slice(-4), POLL).toEqual(['assistant: Both are', STOPPED, finished('build'), finished('serve')]);
+  await expect.poll(() => received().slice(-2), POLL).toEqual(['assistant: The build is done.', finished('serve')]);
   await loop().settled();
   expect(events('turn.ended').at(-1)).toMatchObject({ reason: 'completed', continuation: 'none' });
 });

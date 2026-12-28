@@ -212,6 +212,7 @@ export { default as SessionListPanel } from './sidebar/SessionListPanel.vue';
 export { default as WorkspaceDirectory } from './sidebar/WorkspaceDirectory.vue';
 export { default as WorkspaceHoverCard } from './sidebar/WorkspaceHoverCard.vue';
 export { useWorkspaceHoverCard } from './sidebar/useWorkspaceHoverCard';
+export { useSidebarHighlight } from './sidebar/useSidebarHighlight';
 export { default as RcDeviceSwitcher } from './sidebar/RcDeviceSwitcher.vue';
 export { useWorkspaceRename } from './sidebar/useWorkspaceRename';
 

@@ -218,6 +218,7 @@ function ensureOverlay(): WebContentsView | null {
   if (overlay && !overlay.webContents.isDestroyed()) return overlay;
   const view = new WebContentsView({ webPreferences: {
     preload: join(__dirname, 'browser-control-preload.cjs'), contextIsolation: true,
+    focusOnNavigation: false,
     nodeIntegration: false, sandbox: true,
   } });
   view.setBackgroundColor('#00000000');

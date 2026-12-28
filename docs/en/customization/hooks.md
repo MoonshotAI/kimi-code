@@ -114,14 +114,15 @@ When the script exits with code `0`, it can print a JSON object on stdout and us
 | Field | Applies to | Effect |
 | --- | --- | --- |
 | `permissionDecision` / `permissionDecisionReason` | Blockable events | `"deny"` blocks, equivalent to exit code `2` |
-| `additionalContext` | `SessionStart`, `UserPromptSubmit` | Injects a piece of text into the model context; visible to the model but never shown as a message in the UI |
+| `additionalContext` | `SessionStart`, `UserPromptSubmit`, `PostToolBatch` | Injects a piece of text into the model context; visible to the model but never shown as a message in the UI |
 | `updatedInput` | `PreToolUse` | Replaces the tool call's input object entirely (not merged); schema validation, path/plan guards, and permission approval all see the replaced input |
 | `updatedToolOutput` | `PostToolUse` | Replaces the tool result, as a string or an array of content parts; both the model and the UI see the replaced content |
+| `appendToolOutput` | `PostToolUse` | Appends text in order after a newline at the end of the full original tool output (or `updatedToolOutput`) without dropping content beyond the 2,000-character `tool_output` preview; subject to the engine's overall 50,000-character tool output cap |
 
-When multiple hooks match the same event, results merge in configuration order: blocking wins; `updatedInput` / `updatedToolOutput` take the last valid rewrite; `additionalContext` values are concatenated in order. Malformed rewrites (such as a non-object `updatedInput`) are never silently ignored: `PreToolUse` blocks the call with an explanation, and `PostToolUse` keeps the original result and shows a one-time hook warning.
+When multiple hooks match the same event, results merge in configuration order: blocking wins; `updatedInput` / `updatedToolOutput` take the last valid rewrite; `appendToolOutput` and `additionalContext` values are concatenated in order. Malformed rewrites (such as a non-object `updatedInput`) are never silently ignored: `PreToolUse` blocks the call with an explanation, and `PostToolUse` keeps the original result and shows a one-time hook warning.
 
 ::: info Which events support blocking?
-Only **blockable events** (`PreToolUse`, `Stop`, `UserPromptSubmit`) can block the main flow. `PostToolUse` cannot block, but it can replace the tool result via `updatedToolOutput`, so the CLI waits for it to finish. All other events are **observation-only events**: they fire and forget, and the main flow is unaffected regardless of what the script returns.
+Only **blockable events** (`PreToolUse`, `Stop`, `UserPromptSubmit`) can block the main flow. `PostToolUse` cannot block, but it can rewrite the tool result via `updatedToolOutput` or `appendToolOutput`, so the CLI waits for it to finish; `PostToolBatch` runs after all tool calls in a step settle, and the CLI waits up to a bounded 5-second budget to collect `additionalContext` for the next step. All other events are **observation-only events**: they fire and forget, and the main flow is unaffected regardless of what the script returns.
 :::
 
 ## Event Reference
@@ -133,8 +134,9 @@ Only **blockable events** (`PreToolUse`, `Stop`, `UserPromptSubmit`) can block t
 | `PreToolUse` | Tool name | ✓ | Triggered before a tool call (before permission checks); the tool will not execute if blocked; `updatedInput` can replace the tool input |
 | `Stop` | Empty string | ✓ | Triggered after a turn completes; payload includes `turn_id`, `step`, `first_step_of_turn`, `finish_reason`, `usage` (token usage for the final step), `response_text` (the turn's final answer text, `null` when there is none), `transcript_path` (the session transcript file path), and `stop_hook_active` (whether this is a Stop continuation turn); if blocked, a message starts a new continuation turn; the continuation turn also triggers Stop (with `stop_hook_active` set to `true`), but its block is ignored to prevent loops |
 | `TurnStarted` | Turn origin kind (e.g. `user`, `task`, `system_trigger`) | — | Triggered when a new turn begins; payload includes `turn_id`, `origin_kind`, `origin_name`, `prompt` |
-| `PostToolUse` | Tool name | — | Triggered after a tool executes successfully; `updatedToolOutput` can replace the tool result, and the CLI waits for the script to finish |
+| `PostToolUse` | Tool name | — | Triggered after a tool executes successfully; `tool_output` in the payload previews the first 2,000 characters; `updatedToolOutput` can replace the result or `appendToolOutput` can append to the full output, and the CLI waits for the script to finish |
 | `PostToolUseFailure` | Tool name | — | Triggered after a tool fails or is blocked |
+| `PostToolBatch` | Comma-joined tool names in the step | — | Triggered after all tool calls in a step finish; payload includes `turn_id`, `step`, `tool_names`, and `tools` (`tool_call_id`, `tool_name`, `is_error`); the CLI waits up to 5 seconds, and returning `additionalContext` injects context before the next step |
 | `PermissionRequest` | Tool name | — | Triggered just before waiting for user approval |
 | `PermissionResult` | Tool name | — | Triggered after approval completes |
 | `SessionStart` | `startup` or `resume` | — | Triggered after a session starts or resumes; payload includes `source`, `model`, `profile`; returning `additionalContext` injects session background into the model (not shown to the user) |

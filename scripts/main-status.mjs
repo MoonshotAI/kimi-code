@@ -52,7 +52,7 @@ async function attemptsOf(github, run, runs) {
   for (let attempt = 1; attempt <= run.finishedAttempts; attempt += 1) {
     const jobs = await github.jobs(run.id, attempt);
     const ran = jobs.filter(job => !earlier.some(({ name, started_at: startedAt }) => name === job.name && startedAt === job.started_at));
-    attempts.push({ run, attempt, jobs: ran, surfaces: superseded ? new Map() : surfacesOf(ran) });
+    attempts.push({ run, attempt, jobs: ran, surfaces: superseded && attempt === run.finishedAttempts ? new Map() : surfacesOf(ran) });
     earlier = jobs;
   }
   return attempts;

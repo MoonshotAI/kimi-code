@@ -1,6 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentEvent2 } from '#/app/event/event2';
 import { defineState } from '#/state/state';
 
@@ -10,7 +11,7 @@ export type TaskModelState = Map<string, AgentTaskInfo>;
 
 const taskStartedSchema = z.object({
   agentId: z.string(),
-  info: z.custom<AgentTaskInfo>(),
+  info: allowMissing(z.custom<AgentTaskInfo>()),
 });
 
 export class TaskStarted extends AgentEvent2<z.infer<typeof taskStartedSchema>> {
@@ -26,7 +27,7 @@ export interface TaskStarted {
 
 const taskTerminatedSchema = z.object({
   agentId: z.string(),
-  info: z.custom<AgentTaskInfo>(),
+  info: allowMissing(z.custom<AgentTaskInfo>()),
 });
 
 export class TaskTerminated extends AgentEvent2<z.infer<typeof taskTerminatedSchema>> {

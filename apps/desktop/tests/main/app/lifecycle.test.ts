@@ -79,7 +79,7 @@ vi.mock('../../../src/main/app/ui-state', async (importOriginal) => ({
 }));
 vi.mock('../../../src/main/app/protocol', () => ({
   registerAppSchemes: vi.fn(),
-  registerRendererProtocol: vi.fn(),
+  serveFirstPageFromDisk: vi.fn(),
 }));
 vi.mock('../../../src/main/server/connect', () => ({
   connect: mocks.connect,

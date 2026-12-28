@@ -1,3 +1,4 @@
+import { t } from '#/tui/i18n';
 import type { SkillActivationTrigger } from '#/tui/types';
 
 import { InvocationMessageComponent } from './invocation-message';
@@ -8,7 +9,7 @@ export class SkillActivationComponent extends InvocationMessageComponent {
     args: string | undefined,
     readonly trigger?: SkillActivationTrigger,
   ) {
-    super('Activated skill: ', name, args);
+    super(t({ en: 'Activated skill: ', zh: '已激活技能：' }), name, args);
   }
 
   get loadedByModel(): boolean {
