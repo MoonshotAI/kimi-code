@@ -3,9 +3,11 @@ import type { z } from 'zod';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
+import type { Event } from '#/_base/event';
 
 export interface KimiCodeClientConfigOptions<T> {
   readonly name: string;
+  readonly minRefreshIntervalMs?: number;
   /** Parses the `config` field of the `client_configs` response. */
   readonly schema: z.ZodType<T>;
   /** Checked after config is ready; when it returns false nothing is fetched or served. */
@@ -14,12 +16,17 @@ export interface KimiCodeClientConfigOptions<T> {
   readonly workspace?: 'business';
 }
 
+export interface KimiCodeClientConfigSnapshot<T> {
+  readonly identityKey: string;
+  readonly config: T;
+}
+
 export interface KimiCodeClientConfig<T> extends IDisposable {
-  /**
-   * Waits for the startup fetch, then returns the value held for the current Kimi Code identity
-   * and refreshes it in the background.
-   */
+  readonly ready: Promise<void>;
+  readonly onDidChange: Event<void>;
   get(): Promise<T | undefined>;
+  peek(): KimiCodeClientConfigSnapshot<T> | undefined;
+  refreshInBackground(): void;
 }
 
 export interface IKimiCodeClientConfigService {
