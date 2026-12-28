@@ -1,3 +1,4 @@
+import { watch } from 'vue';
 import {
   buildAgentErrorNotice,
   isBusinessMembershipRevokedCode,
@@ -17,6 +18,7 @@ import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { promptStore } from '../stores/prompt';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
+import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
 import { useConfirmDialog } from './useConfirmDialog';
@@ -79,6 +81,30 @@ function createMainTurnLifecycle() {
   const { scheduleSessionRowRefresh } = useSessionMutations();
   const { isLocalManagedSession } = useSessionHost();
   const { confirm } = useConfirmDialog();
+
+  const promptedUnavailableModels = new Map<string, string>();
+
+  function maybePromptUnavailableModel(sessionId: string, model: string): void {
+    if (sessionId !== sessionsStore().activeSessionId) return;
+    if (promptedUnavailableModels.get(sessionId) === model) return;
+    promptedUnavailableModels.set(sessionId, model);
+    void confirm({
+      title: t('warnings.modelUnavailable.title'),
+      message: t('warnings.modelUnavailable.message', { model }),
+      confirmLabel: t('warnings.modelUnavailable.change'),
+      variant: 'primary',
+      action: () => openModelPicker(sessionId),
+    });
+  }
+
+  watch(
+    () => sessionsStore().activeSessionId,
+    (sessionId) => {
+      if (sessionId === undefined) return;
+      const model = sessionRuntimeStore().unavailableModelBySession[sessionId];
+      if (model !== undefined) maybePromptUnavailableModel(sessionId, model);
+    },
+  );
 
   const failedCompactionSettled = new Set<string>();
   const failedCompactionErrorDue = new Set<string>();
@@ -223,14 +249,11 @@ function createMainTurnLifecycle() {
       }
     }
     if (notice.code === 'model.not_configured') {
+      if (sessionRuntimeStore().unavailableModelBySession[sessionId] === undefined) {
+        promptedUnavailableModels.delete(sessionId);
+      }
       sessionRuntimeStore().unavailableModelBySession = { ...sessionRuntimeStore().unavailableModelBySession, [sessionId]: notice.title };
-      void confirm({
-        title: t('warnings.modelUnavailable.title'),
-        message: t('warnings.modelUnavailable.message', { model: notice.title }),
-        confirmLabel: t('warnings.modelUnavailable.change'),
-        variant: 'primary',
-        action: () => openModelPicker(sessionId),
-      });
+      maybePromptUnavailableModel(sessionId, notice.title);
       return;
     }
     if (notice.code === 'compaction.cancelled') {
@@ -280,6 +303,9 @@ function createMainTurnLifecycle() {
     onTurnsRemoved: onMainTurnsRemoved,
     onItem: (entry, item) => {
       if (item.type === 'user_message') {
+        if (item.origin.kind === 'user' || item.origin.kind === 'skill' || item.origin.kind === 'plugin_command') {
+          sessionViewsStore().clearUnread(entry.sessionId);
+        }
         if (item.placement === 'opener') noteAgentRunRecorded(entry.sessionId, item.prompt_ids[0]);
         pruneEchoedPrompts(entry.sessionId);
       }

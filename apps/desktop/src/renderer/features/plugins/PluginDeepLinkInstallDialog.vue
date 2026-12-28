@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Dialog, Icon, Spinner } from '../../ui';
-import { usePlugins } from '../../client/composables';
+import { useForegroundPluginInstallFlow, usePlugins } from '../../client/composables';
 import type { AppPluginCapabilities, AppPluginSummary } from '../../core/api';
 import { isAllowedRemotePluginInstallSource, isPluginVersionAhead } from '../../core/lib';
 import ItemIcon from './ItemIcon.vue';
@@ -112,6 +112,8 @@ async function loadPreview(source: string): Promise<void> {
     phase.value = 'error';
   }
 }
+
+useForegroundPluginInstallFlow?.(() => activeSource.value !== null);
 
 watch(
   activeSource,

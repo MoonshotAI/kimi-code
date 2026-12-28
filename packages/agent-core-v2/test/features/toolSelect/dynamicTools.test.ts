@@ -167,7 +167,7 @@ describe('renderLoadableToolsAnnouncement', () => {
 describe('shapeUnsupportedDynamicToolContext', () => {
   it('returns the identical array when there is nothing to strip', () => {
     const history = [userMessage('a'), userMessage('b')];
-    expect(shapeUnsupportedDynamicToolContext(history)).toBe(history);
+    expect(shapeUnsupportedDynamicToolContext(history, new Set(['initial']))).toBe(history);
   });
 
   it('drops snapshots and schemas while preserving runtime changes as reminders', () => {
@@ -180,7 +180,7 @@ describe('shapeUnsupportedDynamicToolContext', () => {
       schemaMessage(['t']),
       userMessage('b'),
     ];
-    const shaped = shapeUnsupportedDynamicToolContext(history);
+    const shaped = shapeUnsupportedDynamicToolContext(history, new Set(['initial']));
     expect(shaped.map((message) => message.role)).toEqual(['user', 'user', 'user']);
     expect(shaped[1]?.content[0]).toMatchObject({
       type: 'text',
@@ -191,6 +191,8 @@ describe('shapeUnsupportedDynamicToolContext', () => {
     expect(reminder).toContain('cannot load runtime tool additions with select_tools. Do not call select_tools.');
     expect(reminder).toContain('Removed tools may be unavailable or fail when called.');
     expect(reminder).toContain('<tools_removed>\nremoved\n</tools_removed>');
+    expect(reminder).toContain('<tools_unavailable>\nt\n</tools_unavailable>');
+    expect(reminder).not.toContain('<tools_added>');
     expect(reminder).not.toContain('replaced definitions');
     expect(shaped[1]?.content[0]).not.toHaveProperty('meta');
     expect(delta.content).toBe(original);
@@ -201,7 +203,7 @@ describe('shapeUnsupportedDynamicToolContext', () => {
       ...schemaMessage(['t']),
       content: [{ type: 'text', text: 'note' }],
     };
-    const stripped = shapeUnsupportedDynamicToolContext([mixed]);
+    const stripped = shapeUnsupportedDynamicToolContext([mixed], new Set());
     expect(stripped).toHaveLength(1);
     const message = stripped[0]!;
     if (message.role !== 'system') throw new Error('expected system message');

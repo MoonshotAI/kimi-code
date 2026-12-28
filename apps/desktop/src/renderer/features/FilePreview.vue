@@ -3,12 +3,13 @@ import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vu
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '../markdown';
 import type { FileData, FilePreviewRequest } from '../core/client/types';
-import { copyTextToClipboard, fileTypeIcon, pathDirname, resolveRelativePath } from '../core/lib';
+import { copyTextToClipboard, fileTypeIcon, isHomePathInput, pathDirname, resolveRelativePath } from '../core/lib';
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '../core/client';
 import { OpenFileLinkKey, OpenMarkdownImageKey, ResolveImageKey } from '../core/contracts';
-import { OpenInServiceKey, OpenWithDefaultAppKey } from '../client/contracts';
+import { OpenInServiceKey, OpenWithDefaultAppKey, type OpenInAppEntry, type OpenInService } from '../client/contracts';
 import { useIsMobile, useWorkspaceViews } from '../client/composables';
-import { useWarningsStore } from '../client/stores';
+import { hostsStore, useWarningsStore } from '../client/stores';
+import { listRemoteOpenInApps, openInAppIcon, openRemoteInNativeApp } from '../lib/nativeOpenIn';
 import { isOfficeDocumentPath } from '../core/lib/purePreview';
 import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, placeAnchoredMenu, SegmentedControl, Spinner } from '../ui';
 import { stripLeadingSlash } from './lib/displayPath';
@@ -44,7 +45,7 @@ provide(
 provide(OpenFileLinkKey, undefined);
 
 function resolveMarkdownLinkDir(href: string): string {
-  if (href === '~' || href.startsWith('~/') || href.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(href) || href.startsWith('\\\\')) {
+  if (isHomePathInput(href) || href.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(href) || href.startsWith('\\\\')) {
     return href;
   }
   return resolveRelativePath(href, markdownBaseDir.value);
@@ -87,6 +88,7 @@ function handleMarkdownOpenFile(target: { path: string; line?: number }): void {
 }
 
 const rootRef = ref<HTMLElement | null>(null);
+const codeRef = ref<InstanceType<typeof HighlightedCode> | null>(null);
 
 type ContentKind = 'markdown' | 'json' | 'html' | 'pdf' | 'csv' | 'image' | 'text' | 'binary';
 
@@ -157,13 +159,29 @@ const highlightPath = computed<string | undefined>(() =>
   props.file && sourceText.value.length <= MAX_HIGHLIGHT_CHARS ? props.file.path : undefined,
 );
 
+const codeViewProps = computed(() => ({
+  code: lines.value,
+  path: highlightPath.value,
+  lineNumbers: lineNumberList.value,
+  framed: false,
+  lineClass,
+  wrap: codeWrap.value,
+  targetLine: props.line,
+  virtualize: true,
+}));
+
 function scrollToLine(line: number | undefined, reset = false): void {
   if (!line) return;
   void nextTick(() => {
+    if (codeRef.value) {
+      codeRef.value.scrollToLine(line, 'center');
+      return;
+    }
     const bodyEl = rootRef.value?.querySelector<HTMLElement>('.fp-body');
-    const el = bodyEl?.querySelector<HTMLElement>(`[data-line="${line}"]`);
-    if (!bodyEl || !el) return;
+    if (!bodyEl) return;
     if (reset) bodyEl.scrollTop = 0;
+    const el = bodyEl.querySelector<HTMLElement>(`[data-line="${line}"]`);
+    if (!el) return;
     const bodyRect = bodyEl.getBoundingClientRect();
     const elRect = el.getBoundingClientRect();
     const relativeTop = elRect.top - bodyRect.top + bodyEl.scrollTop;
@@ -172,8 +190,10 @@ function scrollToLine(line: number | undefined, reset = false): void {
 }
 
 watch(
-  () => [props.file?.path, props.line] as const,
-  () => scrollToLine(props.line, true),
+  () => [props.file?.path, props.line, props.loading] as const,
+  () => {
+    if (!props.loading) scrollToLine(props.line, true);
+  },
   { immediate: true },
 );
 
@@ -296,13 +316,69 @@ const fileTitle = computed(() => stripLeadingSlash(props.displayPath || props.fi
 
 const openTargetPath = computed(() => props.displayPath || props.file?.path || '');
 
-const openInService = inject(OpenInServiceKey, undefined);
-const { isLocalWorkspace: localFiles } = useWorkspaceViews();
+const parentOpenInService = inject(OpenInServiceKey, undefined);
+const { isLocalWorkspace: localFiles, visibleWorkspace } = useWorkspaceViews();
 const hostActions = computed(() => Boolean(props.externalActions) && localFiles.value);
 const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const warningsStore = useWarningsStore();
+
+const remoteSshHost = computed(() => {
+  const hostId = visibleWorkspace?.value?.hostId;
+  return hostId === undefined ? undefined : hostsStore().hostFor(hostId)?.host;
+});
+const remoteApps = ref<OpenInAppEntry[]>([]);
+watch(
+  [remoteSshHost, openTargetPath] as const,
+  async ([host, targetPath], _prev, onCleanup) => {
+    if (host === undefined) {
+      remoteApps.value = [];
+      return;
+    }
+    let cancelled = false;
+    onCleanup(() => { cancelled = true; });
+    const apps = await listRemoteOpenInApps(targetPath || undefined);
+    if (!cancelled) remoteApps.value = apps;
+  },
+  { immediate: true },
+);
+
+const openInService: OpenInService = {
+  catalog: (kind, filePath) =>
+    localFiles.value
+      ? parentOpenInService?.catalog(kind, filePath) ?? Promise.resolve([])
+      : Promise.resolve(remoteApps.value),
+  open: async (appId, target) => {
+    if (localFiles.value) return parentOpenInService?.open(appId, target) ?? false;
+    const host = remoteSshHost.value;
+    if (host === undefined) return false;
+    const result = await openRemoteInNativeApp({
+      appId,
+      path: target.path,
+      host,
+      ...(target.line !== undefined ? { line: target.line } : {}),
+    });
+    if (!result.ok) {
+      warningsStore.pushWarning({
+        severity: 'warning',
+        title: t('filePreview.remoteOpenFailed'),
+        message: result.error,
+      });
+    }
+    return result.ok;
+  },
+  icon: (appId) => parentOpenInService?.icon(appId) ?? openInAppIcon(appId),
+};
+provide(OpenInServiceKey, openInService);
+
+const showOpenInMenu = computed(() =>
+  localFiles.value
+    ? parentOpenInService !== undefined
+    : remoteSshHost.value !== undefined &&
+      remoteApps.value.length > 0 &&
+      openTargetPath.value.startsWith('/'),
+);
 const canOpenInDefaultApp = computed(
-  () => openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
+  () => localFiles.value && openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
 );
 
 const unsupportedFileIsImage = computed(() => fileTypeIcon(openTargetPath.value) === 'ft-image');
@@ -329,6 +405,7 @@ const hasMenuItems = computed(
     (props.file != null && !props.file.isBinary && contentKind.value !== 'image') ||
     Boolean(props.downloadUrl),
 );
+const showMoreMenu = computed(() => hasMenuItems.value && !(localFiles.value && showOpenInMenu.value));
 
 function onMenuDocClick(e: MouseEvent): void {
   const target = e.target as Node;
@@ -464,7 +541,12 @@ function menuDownload(): void {
           >
             <Icon :name="codeWrap ? 'text-wrap-disabled' : 'text-wrap'" size="md" />
           </IconButton>
-          <OpenInMenu v-if="openInService && localFiles" :file-path="openTargetPath" />
+          <OpenInMenu
+            v-if="showOpenInMenu"
+            :key="localFiles ? 'local' : `remote:${remoteSshHost ?? ''}`"
+            :file-path="openTargetPath"
+            :line="localFiles ? undefined : line"
+          />
           <template v-else>
             <IconButton size="sm" :class="{ copied: copiedPath }" :label="copiedPath ? t('filePreview.copied') : t('filePreview.copyPath')" :tooltip="copiedPath ? t('filePreview.copied') : t('filePreview.copyPath')" @click="copyPath">
               <Icon v-if="!copiedPath" name="link" size="md" />
@@ -473,8 +555,9 @@ function menuDownload(): void {
             <IconButton v-if="hostActions" size="sm" :label="t('filePreview.reveal')" :tooltip="t('filePreview.reveal')" @click="emit('reveal')">
               <Icon name="folder" size="md" />
             </IconButton>
+          </template>
+          <template v-if="showMoreMenu">
             <IconButton
-              v-if="hasMenuItems"
               ref="menuTriggerRef"
               size="sm"
               :label="t('filePreview.moreActions')"
@@ -560,7 +643,7 @@ function menuDownload(): void {
             :resolve-mention-path="resolveMarkdownLinkDir"
           />
           <div v-else class="fp-code">
-            <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+            <HighlightedCode ref="codeRef" v-bind="codeViewProps" />
           </div>
         </div>
 
@@ -568,7 +651,7 @@ function menuDownload(): void {
              has FORMATTED display lines instead of source-file lines — the
              quote provenance marker tracks jsonReformatted) -->
         <div v-else-if="contentKind === 'json'" class="fp-body fp-code" data-panel-content :data-quote-display-lines="jsonReformatted || undefined">
-          <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+          <HighlightedCode ref="codeRef" v-bind="codeViewProps" />
         </div>
 
         <!-- Body: HTML (sandboxed preview + source mode) -->
@@ -581,7 +664,7 @@ function menuDownload(): void {
             :title="file.path"
           ></iframe>
           <div v-else class="fp-code">
-            <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+            <HighlightedCode ref="codeRef" v-bind="codeViewProps" />
           </div>
         </div>
 
@@ -626,7 +709,7 @@ function menuDownload(): void {
 
         <!-- Body: Text/Code (with line numbers) -->
         <div v-else-if="contentKind === 'text'" class="fp-body fp-code" data-panel-content>
-          <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
+          <HighlightedCode ref="codeRef" v-bind="codeViewProps" />
         </div>
 
         <!-- Body: Binary / unknown -->

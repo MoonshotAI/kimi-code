@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
@@ -8,6 +8,7 @@ import { parseArgs, promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 const { values } = parseArgs({ options: { entry: { type: 'string' } } });
 const bundlePath = resolve(values.entry ?? resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'main.mjs'));
+const appPath = resolve(dirname(bundlePath), 'app.mjs');
 const appRoot = resolve(dirname(bundlePath), '..');
 const loadRecorderPath = fileURLToPath(new URL('record-module-loads.mjs', import.meta.url));
 const CLIPBOARD_LOADED_WHEN_A_DISPLAY_IS_PRESENT = /\/node_modules\/@mariozechner\/clipboard(-[^/]+)?\//;
@@ -23,6 +24,7 @@ function fail(message) {
 async function ensureBundleExists() {
   try {
     await stat(bundlePath);
+    if (values.entry === undefined) await stat(appPath);
   } catch {
     fail(`Bundle not found at ${bundlePath}. Run \`pnpm build\` first.`);
   }
@@ -68,7 +70,7 @@ async function filesLoadedBy(args) {
 
 async function assertVersionLoadsOnlyTheBundle() {
   const outside = (await filesLoadedBy(['--version'])).filter(
-    (file) => resolve(file) !== bundlePath && !CLIPBOARD_LOADED_WHEN_A_DISPLAY_IS_PRESENT.test(file.replaceAll('\\', '/')),
+    (file) => ![bundlePath, appPath].includes(resolve(file)) && !CLIPBOARD_LOADED_WHEN_A_DISPLAY_IS_PRESENT.test(file.replaceAll('\\', '/')),
   );
   if (outside.length === 0) return;
   fail(
@@ -79,6 +81,32 @@ async function assertVersionLoadsOnlyTheBundle() {
       'Bundle the module, or load it only in the command that needs it.',
     ].join('\n'),
   );
+}
+
+async function assertNextStartIsCompiled() {
+  try {
+    await stat(appPath);
+  } catch {
+    return;
+  }
+  const directory = await mkdtemp(join(tmpdir(), 'kimi-smoke-cache-'));
+  try {
+    await execFileAsync(process.execPath, [bundlePath, '--version'], {
+      cwd: appRoot,
+      env: {
+        ...process.env,
+        KIMI_CODE_CACHE_DIR: directory,
+        NODE_COMPILE_CACHE: undefined,
+        NODE_DISABLE_COMPILE_CACHE: undefined,
+        NODE_V8_COVERAGE: undefined,
+      },
+    });
+    const saved = await readdir(join(directory, 'compile'), { recursive: true, withFileTypes: true }).catch(() => []);
+    const sizes = await Promise.all(saved.filter((entry) => entry.isFile()).map((entry) => stat(join(entry.parentPath, entry.name))));
+    if (!sizes.some((file) => file.size > 1024 * 1024)) fail(`"kimi --version" left no compiled code for the next start in ${directory}/compile.`);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 function assertIncludes(output, expected, command) {
@@ -93,6 +121,7 @@ await ensureRuntimeAssetsExist();
 const versionOutput = await runBundle(['--version']);
 assertIncludes(versionOutput, expectedVersion, '--version');
 await assertVersionLoadsOnlyTheBundle();
+await assertNextStartIsCompiled();
 
 const helpOutput = await runBundle(['--help']);
 assertIncludes(helpOutput, 'Usage: kimi', '--help');

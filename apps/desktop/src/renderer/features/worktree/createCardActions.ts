@@ -1,7 +1,6 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useKimiWebClient } from '../../client/client';
-import { openWorktreeSettings } from '../../client/composables';
+import { openWorktreeSettings, usePromptPipeline, useActiveSession } from '../../client/composables';
 import {
   createDecisionCardView,
   createInvalidCardView,
@@ -16,30 +15,31 @@ export interface CreateCardActions {
 }
 
 export function useCreateCardActions(): CreateCardActions {
-  const client = useKimiWebClient();
+  const { activeSessionWorktree, activeSessionId } = useActiveSession();
+  const { runSessionWorktreeAction } = usePromptPipeline();
   const { t } = useI18n();
   const busyAction = ref<CreateCardActionId | null>(null);
 
   const card = computed<CreateCardView | null>(
     () =>
-      createInvalidCardView(client.activeSessionWorktree.value, t) ??
-      createDecisionCardView(client.activeSessionWorktree.value, t),
+      createInvalidCardView(activeSessionWorktree.value, t) ??
+      createDecisionCardView(activeSessionWorktree.value, t),
   );
 
   function dispatch(sessionId: string, id: CreateCardActionId): Promise<boolean> {
     switch (id) {
       case 'retry':
-        return client.retrySessionWorktree(sessionId);
+        return runSessionWorktreeAction(sessionId, 'retry');
       case 'createFromLocal':
-        return client.retrySessionWorktree(sessionId, { useRemote: false });
+        return runSessionWorktreeAction(sessionId, 'retry', { useRemote: false });
       case 'createFromRemote':
-        return client.retrySessionWorktree(sessionId, { useRemote: true, includeLocalChanges: false });
+        return runSessionWorktreeAction(sessionId, 'retry', { useRemote: true, includeLocalChanges: false });
       case 'useLocal':
-        return client.useLocalForSessionWorktree(sessionId);
+        return runSessionWorktreeAction(sessionId, 'useLocal');
       case 'recreate':
-        return client.recreateSessionWorktree(sessionId);
+        return runSessionWorktreeAction(sessionId, 'recreate');
       case 'stop':
-        return client.cancelSessionWorktree(sessionId);
+        return runSessionWorktreeAction(sessionId, 'cancel');
       case 'manage':
       case 'viewOutput':
         return Promise.resolve(false);
@@ -53,7 +53,7 @@ export function useCreateCardActions(): CreateCardActions {
       openWorktreeSettings();
       return;
     }
-    const sessionId = client.activeSessionId.value;
+    const sessionId = activeSessionId.value;
     if (sessionId === undefined || sessionId === null || busyAction.value !== null) return;
     busyAction.value = id;
     try {

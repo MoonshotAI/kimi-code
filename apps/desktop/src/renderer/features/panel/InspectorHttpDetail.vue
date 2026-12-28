@@ -321,7 +321,9 @@ const phases = computed(() => {
   color: var(--color-text-faint);
 }
 .http-code {
+  flex: none;
   overflow-x: auto;
+  overflow-y: hidden;
   border-radius: var(--radius-sm);
   background: var(--color-well);
   user-select: text;

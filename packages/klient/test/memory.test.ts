@@ -14,7 +14,7 @@ import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fi
 
 import { defineKlientConformance } from './helpers/conformance.js';
 import { createKlient } from '../src/transports/memory/index.js';
-import { createMemoryDispatcher } from '../src/transports/memory/dispatcher.js';
+import { createMemoryDispatcher, wireClone } from '../src/transports/memory/dispatcher.js';
 import { RPCError } from '../src/core/errors.js';
 import { makeEngine } from './helpers/engine.js';
 
@@ -74,6 +74,45 @@ describe('memory dispatcher specifics', () => {
     ).rejects.toBeInstanceOf(RPCError);
     app.dispose();
     await removeDirectory(homeDir);
+  });
+
+  it('hands over what a JSON round trip would give', () => {
+    const value = {
+      text: 'caf\u00e9 \ud83d\ude00 \ud800',
+      numbers: [1.5, -0, Number.NaN, Number.POSITIVE_INFINITY],
+      dropped: undefined,
+      method: () => 1,
+      gaps: [undefined, null, () => 1],
+      date: new Date(0),
+      keyed: { toJSON: (key: string) => `at ${key}` },
+      hidden: { toJSON: () => undefined },
+      bytes: new Uint8Array([1, 2]),
+      buffer: Buffer.from('ok'),
+      map: new Map([['a', 1]]),
+      error: Object.assign(new Error('no'), { code: 'x' }),
+      args: JSON.parse('{"__proto__":{"admin":true},"constructor":1}') as unknown,
+      bare: Object.assign(Object.create(null) as object, { a: 1 }),
+      instance: new (class { readonly own = 1; get inherited() { return 2; } })(),
+    };
+
+    const cloned = wireClone(value);
+
+    expect(cloned).toStrictEqual(JSON.parse(JSON.stringify(value)));
+    expect(Object.is(cloned.numbers[1], 0)).toBe(true);
+    expect(wireClone(undefined)).toBeUndefined();
+    expect(() => wireClone({ id: 1n })).toThrow(TypeError);
+  });
+
+  it('hands over a history too long for one string', () => {
+    const image = 'A'.repeat(64 * 1024 * 1024);
+    const history = Array.from({ length: 9 }, (_, index) => ({ id: index, content: [{ type: 'image_url', imageUrl: { url: image } }] }));
+
+    const cloned = wireClone(history);
+    cloned[0]!.content.length = 0;
+
+    expect(cloned.map((message) => message.id)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(cloned[8]!.content[0]!.imageUrl.url).toHaveLength(image.length);
+    expect(history[0]!.content).toHaveLength(1);
   });
 
   it('delivers wire-cloned payloads including observable turn prompts', async () => {

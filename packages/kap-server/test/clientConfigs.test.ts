@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { KIMI_REGION_PROFILES } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { createKimiServices, serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

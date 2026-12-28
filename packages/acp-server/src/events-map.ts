@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, resolve, win32 } from 'node:path';
 
 import {
   type AvailableCommand,
@@ -11,12 +11,12 @@ import {
   type ToolCallLocation,
   type ToolKind,
 } from '@agentclientprotocol/sdk';
+import { isWindowsAbsolutePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
 import { isDaemonFileUrl } from '@moonshot-ai/agent-core-v2/agent/media/mediaRef';
-import type { ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
+import type { AgentEvent, ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 import type {
   AssistantDeltaEvent,
   ThinkingDeltaEvent,
-  TurnEndReason,
 } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import type {
   ToolCallDeltaEvent,
@@ -24,8 +24,9 @@ import type {
   ToolUpdatedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
+import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 
-import { displayBlockToAcpContent, toolResultToAcpContent } from './convert';
+import { type AcpImage, displayBlockToAcpContent, toolResultToAcpContent } from './convert';
 import type { AcpStopReason } from './types';
 
 export function assistantDeltaToSessionUpdate(
@@ -55,10 +56,14 @@ export type TurnEndAnswer =
   | { readonly stopReason: AcpStopReason }
   | { readonly error: RequestError };
 
-export function answerForTurnEnd(reason: TurnEndReason, error?: TurnEndError): TurnEndAnswer {
+export function answerForTurnEnd(
+  reason: Extract<AgentEvent, { type: 'turn.ended' }>['reason'],
+  error?: TurnEndError,
+  truncated = false,
+): TurnEndAnswer {
   switch (reason) {
     case 'completed':
-      return { stopReason: 'end_turn' };
+      return { stopReason: truncated ? 'max_tokens' : 'end_turn' };
     case 'cancelled':
       return { stopReason: 'cancelled' };
     case 'blocked':
@@ -73,6 +78,19 @@ export function answerForTurnEnd(reason: TurnEndReason, error?: TurnEndError): T
           error === undefined ? undefined : { code: error.code },
         ),
       };
+  }
+}
+
+export function answerForCoreTurnOutcome(outcome: TurnOutcome, error?: TurnEndError): TurnEndAnswer {
+  switch (outcome.type) {
+    case 'done':
+      return { stopReason: 'end_turn' };
+    case 'aborted':
+      return { stopReason: 'cancelled' };
+    case 'blocked':
+      return { stopReason: 'refusal' };
+    case 'failed':
+      return answerForTurnEnd('failed', error);
   }
 }
 
@@ -144,28 +162,33 @@ export function acpToolCallId(turnId: number, toolCallId: string): string {
 export function inferToolKind(name: string): ToolKind {
   switch (name) {
     case 'Read':
+      return 'read';
     case 'Glob':
     case 'Grep':
-      return 'read';
+      return 'search';
     case 'Write':
     case 'Edit':
       return 'edit';
     case 'Bash':
     case 'Terminal':
       return 'execute';
+    case 'FetchURL':
     case 'WebFetch':
     case 'WebSearch':
       return 'fetch';
     case 'Think':
       return 'think';
+    case 'EnterPlanMode':
+    case 'ExitPlanMode':
+      return 'switch_mode';
     default:
       return 'other';
   }
 }
 
-export function stringifyArgs(args: unknown): string {
+export function stringifyArgs(args: unknown, indent?: number): string {
   try {
-    return JSON.stringify(args) ?? String(args);
+    return JSON.stringify(args, undefined, indent) ?? String(args);
   } catch {
     return String(args);
   }
@@ -181,6 +204,12 @@ function argsPath(name: string, args: unknown): string | undefined {
     if (typeof value === 'string' && value.length > 0) return value;
   }
   return undefined;
+}
+
+function firstLineRead(name: string, args: unknown): number | undefined {
+  if (name !== 'Read' || typeof args !== 'object' || args === null) return undefined;
+  const offset = (args as Record<string, unknown>)['line_offset'];
+  return typeof offset === 'number' && Number.isInteger(offset) && offset > 0 ? offset : undefined;
 }
 
 export function toolCallLocations(
@@ -206,7 +235,75 @@ export function toolCallLocations(
     (candidate): candidate is string => candidate !== undefined && isAbsolute(candidate),
   );
   if (path === undefined) return undefined;
-  return [{ path }];
+  const line = firstLineRead(name, args);
+  return [line === undefined ? { path } : { path, line }];
+}
+
+function searchedDirectory(cwd: string | undefined): string {
+  if (cwd === undefined) return '.';
+  return isWindowsAbsolutePath(cwd) ? win32.resolve(cwd) : cwd;
+}
+
+export function replayedToolTitle(name: string, args: unknown, cwd?: string): string | undefined {
+  if (typeof args !== 'object' || args === null) return undefined;
+  const text = (key: string): string | undefined => {
+    const value = (args as Record<string, unknown>)[key];
+    return typeof value === 'string' && value.length > 0 ? value : undefined;
+  };
+  const titled = (prefix: string, value: string | undefined, max = Infinity): string | undefined =>
+    value === undefined ? undefined : `${prefix}${value.length > max ? `${value.slice(0, max)}…` : value}`;
+  const background = (args as Record<string, unknown>)['run_in_background'] === true;
+  switch (name) {
+    case 'Bash':
+      return titled(background ? 'Starting background: ' : 'Running: ', text('command'), 50);
+    case 'Read':
+      return titled('Reading ', text('path'));
+    case 'ReadMediaFile':
+      return titled('Reading media: ', text('path'));
+    case 'Write':
+      return titled('Writing ', text('path'));
+    case 'Edit':
+      return titled('Editing ', text('path'));
+    case 'Glob':
+      return titled('Searching ', text('pattern'));
+    case 'Grep':
+      return titled('Searching for ', text('pattern') && `'${text('pattern')}' in ${text('path') ?? searchedDirectory(cwd)}`);
+    case 'Agent':
+      return titled(`Launching ${background ? 'background ' : ''}${text('resume') === undefined ? (text('subagent_type') ?? 'coder') : 'subagent'} agent: `, text('description'));
+    case 'AgentSwarm':
+      return titled('Launching agent swarm: ', text('description'));
+    case 'FetchURL':
+      return titled('Fetching: ', text('url'), 50);
+    case 'WebSearch':
+      return titled('Searching: ', text('query'), 40);
+    case 'Skill':
+      return titled('Invoke skill ', text('skill'));
+    case 'TodoList': {
+      const { todos } = args as Record<string, unknown>;
+      if (!Array.isArray(todos)) return 'Reading todo list';
+      return todos.length === 0 ? 'Clearing todo list' : 'Updating todo list';
+    }
+    case 'ExitPlanMode':
+      return 'Presenting plan and exiting plan mode';
+    case 'AskUserQuestion':
+      return (args as Record<string, unknown>)['background'] === true ? undefined : 'Asking user questions';
+    case 'TaskList':
+      return 'Listing background tasks';
+    case 'TaskStop':
+      return titled('Stopping task ', text('task_id'));
+    case 'CreateGoal':
+      return 'Creating a goal';
+    case 'GetGoal':
+      return 'Reading the current goal';
+    case 'UpdateGoal':
+      return titled('Setting goal status: ', text('status'));
+    case 'CronList':
+      return 'Listing scheduled cron jobs';
+    case 'CronDelete':
+      return titled('Deleting cron ', text('id'));
+    default:
+      return undefined;
+  }
 }
 
 export function toolCallStartToSessionUpdate(
@@ -370,26 +467,31 @@ export function toolResultToSessionUpdate(
   sessionId: string,
   event: ToolResultEvent,
   locations?: ToolCallLocation[],
+  diff?: ToolCallContent,
+  images?: ReadonlyMap<string, AcpImage>,
 ): SessionNotification {
+  const content = toolResultToAcpContent(event, images);
   return {
     sessionId,
     update: {
       sessionUpdate: 'tool_call_update',
       toolCallId: acpToolCallId(event.turnId, event.toolCallId),
       status: event.isError ? 'failed' : 'completed',
-      content: toolResultToAcpContent(event),
+      content: diff === undefined || event.isError === true ? content : [diff, ...content],
       rawOutput: event.output,
       locations,
     },
   };
 }
 
+export function toolCallAbandonedToSessionUpdate(sessionId: string, toolCallId: string): SessionNotification {
+  return { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' } };
+}
+
 export function todoListToSessionUpdate(
   sessionId: string,
-  _turnId: number,
   items: ReadonlyArray<{ title: string; status: string }>,
-): SessionNotification | null {
-  if (items.length === 0) return null;
+): SessionNotification {
   const entries: PlanEntry[] = items.map((item) => ({
     content: item.title,
     priority: 'medium',
@@ -420,11 +522,10 @@ function mapTodoStatus(status: string): PlanEntryStatus {
 
 export function planFromDisplayBlock(
   sessionId: string,
-  turnId: number,
   display: ToolInputDisplay,
 ): SessionNotification | null {
   if (display.kind !== 'todo_list') return null;
-  return todoListToSessionUpdate(sessionId, turnId, display.items);
+  return todoListToSessionUpdate(sessionId, display.items);
 }
 
 export function availableCommandsUpdateNotification(

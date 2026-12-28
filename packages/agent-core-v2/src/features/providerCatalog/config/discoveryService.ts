@@ -1,10 +1,11 @@
+import type { ManagedKimiOAuthRef } from '@moonshot-ai/kimi-code-account';
 import {
   refreshProviderModels,
-  type ManagedKimiConfigShape,
-  type ManagedKimiOAuthRef,
   type RefreshProviderHost,
+  type RetiredDefaultModel,
   type RefreshResult,
-} from '@moonshot-ai/kimi-code-account';
+} from './refreshProviderModels';
+import type { ManagedKimiConfigShape } from './managedModels';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { Emitter, type Event } from '#/_base/event';
@@ -117,19 +118,20 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       scope: options.scope,
       providerId: options.providerId,
     });
-    const retired = result.retiredDefault;
-    if (retired !== undefined) {
-      for (const [alias, replacement] of this.retiredModels) {
-        if (replacement === retired.from) this.retiredModels.set(alias, retired.to);
-      }
-      this.retiredModels.set(retired.from, retired.to);
-      this._onDidRetireModel.fire({ from: retired.from, to: retired.to });
-    }
     const response = mapRefreshResult(result);
     if (response.changed.length > 0) {
       this.events.publish(new ModelCatalogChanged({ payload: response }));
     }
     return response;
+  }
+
+  private retireModel(retired: RetiredDefaultModel): void {
+    const { from, to } = retired;
+    for (const [alias, replacement] of this.retiredModels) {
+      if (replacement === from) this.retiredModels.set(alias, to);
+    }
+    this.retiredModels.set(from, to);
+    this._onDidRetireModel.fire({ from, to, fromDisplayName: retiredDisplayName(retired) });
   }
 
   private effectiveModelSource(provider: ProviderConfig): ModelSource | undefined {
@@ -179,6 +181,9 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       getConfig: async () => this.readUserConfigShape(exclusion),
       removeProvider: (providerId) => this.shapeWithoutProvider(providerId),
       setConfig: (patch) => this.applyRefreshPatch(patch, exclusion),
+      onDefaultRetired: (retired) => {
+        this.retireModel(retired);
+      },
       staticProviderIds: new Set(Object.keys(exclusion.providers)),
       resolveOAuthToken: (providerName, oauthRef) => this.resolveOAuthToken(providerName, oauthRef),
       userAgent,
@@ -310,10 +315,13 @@ function withoutKeys<T>(
   return Object.fromEntries(Object.entries(record).filter(([key]) => !(key in excluded)));
 }
 
+function retiredDisplayName({ from, fromModel }: RetiredDefaultModel): string {
+  const model = effectiveModelConfig(fromModel as ModelRecord);
+  return model.displayName ?? model.model ?? from;
+}
+
 function mapRefreshResult(result: RefreshResult): RefreshProviderModelsResponse {
   const retired = result.retiredDefault;
-  const retiredModel =
-    retired === undefined ? undefined : effectiveModelConfig(retired.fromModel as ModelRecord);
   return {
     changed: result.changed.map((change) => ({
       provider_id: change.providerId,
@@ -332,7 +340,7 @@ function mapRefreshResult(result: RefreshResult): RefreshProviderModelsResponse 
         : {
             from: retired.from,
             to: retired.to,
-            from_display_name: retiredModel?.displayName ?? retiredModel?.model ?? retired.from,
+            from_display_name: retiredDisplayName(retired),
           },
   };
 }

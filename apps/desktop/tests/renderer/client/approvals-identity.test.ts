@@ -85,20 +85,18 @@ describe('approvals store list identity', () => {
     expect(store.questionsBySession['s1']).not.toBe(before);
   });
 
-  it('keeps pendingBySession and attentionBySession identity when equal lists are re-set', () => {
+  it('keeps pendingBySession identity when equal lists are re-set', () => {
     const store = approvalsStore();
-    const { pendingBySession, attentionBySession } = useSessionViews();
+    const { pendingBySession } = useSessionViews();
     const a1 = approval('a1');
     store.setSessionApprovals('s1', [a1]);
     store.setSessionQuestions('s1', []);
     const pendingBefore = pendingBySession.value;
-    const attentionBefore = attentionBySession.value;
     expect(pendingBefore['s1']).toEqual({ approvals: 1, questions: 0 });
 
     store.setSessionApprovals('s1', [a1]);
     store.setSessionQuestions('s1', []);
 
     expect(pendingBySession.value).toBe(pendingBefore);
-    expect(attentionBySession.value).toBe(attentionBefore);
   });
 });

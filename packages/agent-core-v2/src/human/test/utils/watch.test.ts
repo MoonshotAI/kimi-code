@@ -4,6 +4,9 @@ import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
+import { FSWatcher as ChokidarFSWatcher } from 'chokidar';
+
+import { useFileWatching } from '@moonshot-ai/testkit/vitest/preset';
 import { shortPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -16,6 +19,8 @@ import {
   type WatchHandle,
   type WatchRuntime,
 } from '#/utils/watch';
+
+useFileWatching();
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const longTempDir = (prefix: string): Promise<string> =>
@@ -737,6 +742,253 @@ describe('watch chokidar mode', () => {
     await wait(300);
 
     expect(events).toHaveLength(0);
+  });
+
+  it('unrefs chokidar throttle timers and clears active ones on dispose', async () => {
+    root = await mkdtemp(join(tmpdir(), 'watch-throttle-'));
+    const file = join(root, 'a.txt');
+    await writeFile(file, 'v1');
+    const rootName = basename(root);
+    const trackedTimers: ReturnType<typeof setTimeout>[] = [];
+    const clearedTimers = new Set<ReturnType<typeof setTimeout>>();
+    const watchers = new Set<ChokidarFSWatcher>();
+    const originalClearTimeout = globalThis.clearTimeout;
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((
+      id: Parameters<typeof clearTimeout>[0],
+    ) => {
+      if (id !== undefined) clearedTimers.add(id as ReturnType<typeof setTimeout>);
+      return originalClearTimeout(id);
+    }) as typeof clearTimeout);
+    const throttleHost = ChokidarFSWatcher.prototype as unknown as {
+      _throttle(
+        this: ChokidarFSWatcher,
+        actionType: string,
+        path: string,
+        timeout: number,
+      ): { timeoutObject?: ReturnType<typeof setTimeout> } | false;
+    };
+    const originalThrottle = throttleHost._throttle;
+    const throttleSpy = vi
+      .spyOn(throttleHost, '_throttle')
+      .mockImplementation(function (this: ChokidarFSWatcher, actionType, path, timeout) {
+        const result = originalThrottle.call(this, actionType, path, timeout);
+        if (typeof path === 'string' && path.includes(rootName)) {
+          watchers.add(this);
+          if (result !== false && result.timeoutObject !== undefined) {
+            trackedTimers.push(result.timeoutObject);
+          }
+        }
+        return result;
+      });
+    onTestFinished(() => {
+      throttleSpy.mockRestore();
+      clearSpy.mockRestore();
+    });
+
+    const events = await start();
+    await untilWatching(events, root);
+
+    const modified = Promise.withResolvers<void>();
+    let activeAtDispose: ReturnType<typeof setTimeout>[] = [];
+    let refStatesBeforeDispose: boolean[] = [];
+
+    handle?.onDidChange((event) => {
+      if (event.path !== file || event.action !== 'modified' || handle === undefined) return;
+      const current = handle;
+      handle = undefined;
+      activeAtDispose = trackedTimers.filter((timer) => !clearedTimers.has(timer));
+      refStatesBeforeDispose = activeAtDispose.map((timer) => timer.hasRef());
+      current.dispose();
+      modified.resolve();
+    });
+
+    const writePromise = writeFile(file, 'v2-updated');
+    const waitTimeout = setTimeout(() => {
+      modified.reject(new Error(`timed out waiting for modified event on ${file}`));
+    }, 5000);
+    let clearedOnDispose = 0;
+    try {
+      await modified.promise;
+      clearedOnDispose = activeAtDispose.filter((timer) => clearedTimers.has(timer)).length;
+    } finally {
+      clearTimeout(waitTimeout);
+      await writePromise;
+    }
+
+    expect(activeAtDispose.length).toBeGreaterThan(0);
+    expect(refStatesBeforeDispose).toEqual(activeAtDispose.map(() => false));
+    expect(clearedOnDispose).toBe(activeAtDispose.length);
+
+    const [watcherInstance] = watchers;
+    expect(watcherInstance).toBeDefined();
+    const timerCountAfterDispose = trackedTimers.length;
+    const postDisposeThrottle = (
+      watcherInstance as unknown as {
+        _throttle(actionType: string, path: string, timeout: number): unknown;
+      }
+    )._throttle('readdir', root, 1000);
+    expect(postDisposeThrottle).toBe(false);
+    expect(trackedTimers.length).toBe(timerCountAfterDispose);
+  });
+
+  it('unrefs and clears real chokidar readdir 1000ms throttle timers on dispose', async () => {
+    root = await mkdtemp(join(tmpdir(), 'watch-readdir-throttle-'));
+    const rootName = basename(root);
+    const clearedTimers = new Set<ReturnType<typeof setTimeout>>();
+    const originalClearTimeout = globalThis.clearTimeout;
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((
+      id: Parameters<typeof clearTimeout>[0],
+    ) => {
+      if (id !== undefined) clearedTimers.add(id as ReturnType<typeof setTimeout>);
+      return originalClearTimeout(id);
+    }) as typeof clearTimeout);
+    const throttleHost = ChokidarFSWatcher.prototype as unknown as {
+      _throttle(
+        this: ChokidarFSWatcher,
+        actionType: string,
+        path: string,
+        timeout: number,
+      ): { timeoutObject?: ReturnType<typeof setTimeout> } | false;
+    };
+    const originalThrottle = throttleHost._throttle;
+    const observed = Promise.withResolvers<{
+      readonly timeout: number;
+      readonly activeBeforeDispose: boolean;
+      readonly hasRefBeforeDispose: boolean;
+      readonly clearedOnDispose: boolean;
+    }>();
+    let captured = false;
+    const throttleSpy = vi
+      .spyOn(throttleHost, '_throttle')
+      .mockImplementation(function (this: ChokidarFSWatcher, actionType, path, timeout) {
+        const result = originalThrottle.call(this, actionType, path, timeout);
+        if (
+          !captured &&
+          actionType === 'readdir' &&
+          typeof path === 'string' &&
+          path.includes(rootName) &&
+          result !== false &&
+          result.timeoutObject !== undefined
+        ) {
+          captured = true;
+          const timer = result.timeoutObject;
+          queueMicrotask(() => {
+            const activeBeforeDispose = !clearedTimers.has(timer);
+            const hasRefBeforeDispose = timer.hasRef();
+            handle?.dispose();
+            handle = undefined;
+            observed.resolve({
+              timeout,
+              activeBeforeDispose,
+              hasRefBeforeDispose,
+              clearedOnDispose: clearedTimers.has(timer),
+            });
+          });
+        }
+        return result;
+      });
+    onTestFinished(() => {
+      throttleSpy.mockRestore();
+      clearSpy.mockRestore();
+    });
+
+    handle = watch(root);
+    const waitTimeout = setTimeout(() => {
+      observed.reject(new Error(`timed out waiting for chokidar readdir throttle on ${root}`));
+    }, 5000);
+    try {
+      const snapshot = await observed.promise;
+      expect(snapshot.timeout).toBe(1000);
+      expect(snapshot.activeBeforeDispose).toBe(true);
+      expect(snapshot.hasRefBeforeDispose).toBe(false);
+      expect(snapshot.clearedOnDispose).toBe(true);
+    } finally {
+      clearTimeout(waitTimeout);
+    }
+  });
+
+  it('clears timeoutObject fallback entries and isolates throwing clear callbacks during dispose', async () => {
+    root = await mkdtemp(join(tmpdir(), 'watch-throttle-fallback-'));
+    const rootName = basename(root);
+    const clearedTimers = new Set<ReturnType<typeof setTimeout>>();
+    const watchers = new Set<ChokidarFSWatcher>();
+    const originalClearTimeout = globalThis.clearTimeout;
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((
+      id: Parameters<typeof clearTimeout>[0],
+    ) => {
+      if (id !== undefined) clearedTimers.add(id as ReturnType<typeof setTimeout>);
+      return originalClearTimeout(id);
+    }) as typeof clearTimeout);
+    const throttleHost = ChokidarFSWatcher.prototype as unknown as {
+      _throttle(
+        this: ChokidarFSWatcher,
+        actionType: string,
+        path: string,
+        timeout: number,
+      ): { timeoutObject?: ReturnType<typeof setTimeout> } | false;
+    };
+    const originalThrottle = throttleHost._throttle;
+    const throttleSpy = vi
+      .spyOn(throttleHost, '_throttle')
+      .mockImplementation(function (this: ChokidarFSWatcher, actionType, path, timeout) {
+        const result = originalThrottle.call(this, actionType, path, timeout);
+        if (typeof path === 'string' && path.includes(rootName)) {
+          watchers.add(this);
+        }
+        return result;
+      });
+    const fallbackTimer = setTimeout(() => {}, 10_000);
+    const throwingTimer = setTimeout(() => {}, 10_000);
+    const survivorTimer = setTimeout(() => {}, 10_000);
+    fallbackTimer.unref();
+    throwingTimer.unref();
+    survivorTimer.unref();
+    onTestFinished(() => {
+      throttleSpy.mockRestore();
+      clearSpy.mockRestore();
+      originalClearTimeout(fallbackTimer);
+      originalClearTimeout(throwingTimer);
+      originalClearTimeout(survivorTimer);
+    });
+
+    await start();
+    const [watcherInstance] = watchers;
+    expect(watcherInstance).toBeDefined();
+
+    const throttled = (
+      watcherInstance as unknown as {
+        _throttled: Map<string, Map<string, { timeoutObject?: ReturnType<typeof setTimeout>; clear?: () => void }>>;
+      }
+    )._throttled;
+    const survivorClear = vi.fn(() => {
+      clearTimeout(survivorTimer);
+    });
+    throttled.set('synthetic-fallback', new Map([['path-a', { timeoutObject: fallbackTimer }]]));
+    throttled.set(
+      'synthetic-drift',
+      new Map([
+        [
+          'throws',
+          {
+            timeoutObject: throwingTimer,
+            clear: () => {
+              throw new Error('chokidar API drift');
+            },
+          },
+        ],
+        ['survives', { timeoutObject: survivorTimer, clear: survivorClear }],
+      ]),
+    );
+    const closeSpy = vi.spyOn(watcherInstance!, 'close');
+
+    expect(() => handle?.dispose()).not.toThrow();
+    handle = undefined;
+
+    expect(clearedTimers.has(fallbackTimer)).toBe(true);
+    expect(clearedTimers.has(throwingTimer)).toBe(true);
+    expect(survivorClear).toHaveBeenCalledTimes(1);
+    expect(clearedTimers.has(survivorTimer)).toBe(true);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
   });
 
   it.skipIf(process.platform !== 'win32')(

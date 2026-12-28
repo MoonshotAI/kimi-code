@@ -320,6 +320,25 @@ describe('TranscriptList', () => {
     expect(sync).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the conversation height in layout while scrolling back replaces the placeholder', async () => {
+    const root = list()!;
+    const placeholder = root.querySelector<HTMLElement>('.transcript-space')!;
+    const layouts: { floor: string; placeholderMounted: boolean }[] = [];
+    Object.defineProperty(root, 'offsetHeight', {
+      configurable: true,
+      get: () => {
+        layouts.push({ floor: root.style.minHeight, placeholderMounted: placeholder.isConnected });
+        return listHeight();
+      },
+    });
+    scroll.onInput(new WheelEvent('wheel', { deltaY: -100 }));
+    rawTop = Math.max(0, rawTop - 1500);
+    scroll.onScroll();
+    await nextTick();
+    expect(placeholder.isConnected).toBe(false);
+    expect(layouts[0]).toEqual({ floor: '5000px', placeholderMounted: true });
+  });
+
   it('measures newly mounted rows into the model before the resize observer reports them', async () => {
     for (const key of props.items) rowHeights.set(key, 400);
     await settle();

@@ -41,13 +41,15 @@ export async function withToolWorkspace<T>(
     readonly view: EnvironmentWorkspaceView;
     readonly env: IHostEnvironment;
     readonly workspace: WorkspaceConfig;
-  }) => T,
+    readonly environment: Environment;
+  }) => T | Promise<T>,
 ): Promise<T> {
   const lease = await acquireOrWhenReady(environment, ['fs']);
   try {
     const inspected = lease.environment;
     const view = toolWorkspaceView(inspected, workspaceCtx, skillCatalog);
-    return run({
+    return await run({
+      environment: inspected,
       expectedGeneration: pinnedGeneration(inspected),
       view,
       env: toolWorkspaceEnv(view),

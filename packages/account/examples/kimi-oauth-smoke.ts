@@ -3,12 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-  applyManagedKimiCodeConfig,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
   type DeviceAuthorization,
   type KimiHostIdentity,
-  type ManagedKimiConfigShape,
 } from '@moonshot-ai/kimi-code-account';
 
 async function main(): Promise<void> {
@@ -16,17 +14,10 @@ async function main(): Promise<void> {
   const homeDir = explicitHomeDir ?? (await mkdtemp(join(tmpdir(), 'kimi-oauth-smoke-')));
   const keepToken = shouldKeepToken(explicitHomeDir !== undefined);
   const forceLogin = process.env['KIMI_OAUTH_SMOKE_FORCE_LOGIN'] === '1';
-  const config: ManagedKimiConfigShape = { providers: {} };
 
-  const toolkit = new KimiOAuthToolkit<ManagedKimiConfigShape>({
+  const toolkit = new KimiOAuthToolkit({
     homeDir,
     identity: smokeIdentityFromEnv(),
-    configAdapter: {
-      read: () => config,
-      write: () => {},
-      apply: applyManagedKimiCodeConfig,
-      configPath: '<memory>',
-    },
   });
 
   process.stdout.write(`home: ${homeDir}\n`);
@@ -44,22 +35,14 @@ async function main(): Promise<void> {
     const accessToken = await toolkit.tokenProvider(KIMI_CODE_PROVIDER_NAME).getAccessToken();
     const usage = await toolkit.getManagedUsage(KIMI_CODE_PROVIDER_NAME);
 
-    if (login.provision?.defaultModel === undefined) {
-      throw new Error('login did not provision a default model');
-    }
     if (status.providers[0]?.hasToken !== true) {
       throw new Error('status did not report a stored token after login');
     }
     if (accessToken.length === 0) {
       throw new Error('token provider returned an empty access token');
     }
-    if (config.providers[KIMI_CODE_PROVIDER_NAME] === undefined) {
-      throw new Error('managed provider was not written to config');
-    }
 
     process.stdout.write(`provider: ${login.providerName}\n`);
-    process.stdout.write(`default model: ${login.provision.defaultModel}\n`);
-    process.stdout.write(`models: ${String(login.provision.models.length)}\n`);
     printUsage(usage);
     process.stdout.write('oauth smoke passed\n');
   } finally {
@@ -99,7 +82,7 @@ function printDeviceCode(auth: DeviceAuthorization): void {
 }
 
 function printUsage(
-  result: Awaited<ReturnType<KimiOAuthToolkit<ManagedKimiConfigShape>['getManagedUsage']>>,
+  result: Awaited<ReturnType<KimiOAuthToolkit['getManagedUsage']>>,
 ): void {
   if (result.kind === 'error') {
     process.stderr.write(`quota request returned: ${result.message}\n`);

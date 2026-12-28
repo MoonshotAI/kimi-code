@@ -21,9 +21,14 @@ const { selectSession, toastSpy } = vi.hoisted(() => ({
   toastSpy: vi.fn(),
 }));
 
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useSessionSelection: () => ({ selectSession }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/renderer/client/client')>()),
-  useKimiWebClient: () => ({ selectSession }),
   toast: toastSpy,
 }));
 

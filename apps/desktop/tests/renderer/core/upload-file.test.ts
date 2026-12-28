@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DaemonKimiWebApi } from '../../../src/renderer/core/api/daemon/client';
-import { DaemonApiError, isDaemonTimeoutError } from '../../../src/renderer/core/api/errors';
+import { DaemonApiError, DaemonNetworkError, isDaemonTimeoutError } from '../../../src/renderer/core/api/errors';
 
 const identity = {
   clientId: 'web_t',
@@ -73,6 +73,37 @@ function stubXhr(response: unknown, progress: Array<{ loaded: number; total: num
 }
 
 describe('uploadFile transport', () => {
+  it('records why an upload failed for the diagnostics the user can send', async () => {
+    const restFailure = vi.fn();
+    const api = new DaemonKimiWebApi({ origin: 'http://test.local', identity, tracer: { restFailure } });
+    const upload = async (fail: (xhr: FakeXhr) => void) => {
+      stubXhr({});
+      vi.stubGlobal('XMLHttpRequest', class extends FakeXhr {
+        override send(): void {
+          this.sent = true;
+        }
+      });
+      const result = api.uploadFile({ file: new Blob(['x']), name: 'a.png', onProgress: () => {} });
+      const xhr = await vi.waitFor(() => {
+        expect(FakeXhr.instances[0]?.sent).toBe(true);
+        return FakeXhr.instances[0]!;
+      });
+      fail(xhr);
+      await expect(result).rejects.toBeInstanceOf(DaemonNetworkError);
+    };
+    await upload((xhr) => xhr.onerror?.());
+    await upload((xhr) => xhr.ontimeout?.());
+    await upload((xhr) => {
+      xhr.responseText = '<html>';
+      xhr.onload?.();
+    });
+    expect(restFailure.mock.calls.map(([failure]) => failure)).toEqual([
+      expect.objectContaining({ method: 'POST', path: '/files', phase: 'fetch', error: 'OK' }),
+      expect.objectContaining({ method: 'POST', path: '/files', phase: 'fetch', error: 'timeout' }),
+      expect.objectContaining({ method: 'POST', path: '/files', phase: 'parse', status: 200, bodyPreview: '<html>', error: expect.any(SyntaxError) }),
+    ]);
+  });
+
   it('with a progress consumer: takes the XHR path and forwards byte progress', async () => {
     stubXhr(
       { code: 0, msg: '', data: { id: 'f_1', name: 'a.png', media_type: 'image/png', size: 100 }, request_id: 'req_t' },
@@ -124,6 +155,37 @@ describe('uploadFile transport', () => {
       message: 'file too large',
     });
     await expect(makeApi().uploadFile({ file: new Blob(['x']), onProgress: () => {} })).rejects.toBeInstanceOf(DaemonApiError);
+  });
+
+  it.each([
+    { name: 'the connection drops', settle: (xhr: FakeXhr) => xhr.onerror?.(), message: 'Network error calling POST /files', phase: 'fetch' },
+    { name: 'the server takes too long', settle: (xhr: FakeXhr) => xhr.ontimeout?.(), message: 'Timeout calling POST /files', phase: 'fetch' },
+    {
+      name: 'a proxy answers with a page of its own',
+      settle: (xhr: FakeXhr) => {
+        xhr.status = 502;
+        xhr.statusText = 'Bad Gateway';
+        xhr.responseText = '<html>Bad Gateway</html>';
+        xhr.onload?.();
+      },
+      message: 'Failed to parse JSON response from POST /files',
+      phase: 'parse',
+      details: { status: 502, statusText: 'Bad Gateway', bodyPreview: '<html>Bad Gateway</html>' },
+    },
+  ])('fails the upload with the reason when $name', async ({ settle, message, phase, details = {} }) => {
+    stubXhr({});
+    vi.spyOn(FakeXhr.prototype, 'send').mockImplementation(function send(this: FakeXhr) {
+      this.sent = true;
+      queueMicrotask(() => settle(this));
+    });
+    const removeListener = vi.fn();
+    const signal = Object.assign(new AbortController().signal, { removeEventListener: removeListener });
+    const upload = makeApi().uploadFile({ file: new Blob(['x']), name: 'a.png', onProgress: () => {}, signal });
+    const error = await upload.catch((reason: unknown) => reason);
+    vi.restoreAllMocks();
+    expect(error).toBeInstanceOf(DaemonNetworkError);
+    expect(error).toMatchObject({ message, phase, method: 'POST', path: '/files', ...details });
+    expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function));
   });
 
   it('aborts an in-flight XHR upload through AbortSignal', async () => {

@@ -16,7 +16,7 @@ import type { AgentTaskInfo } from './types';
 import type { AgentTaskOutputSnapshot, AgentTaskOutputTail } from './task';
 import type { ToolOutput, ToolOutputStore } from '@moonshot-ai/core/tool/types';
 
-const QUESTION_ANSWER_INLINE_BYTES = 16_000;
+export const QUESTION_ANSWER_INLINE_BYTES = 16_000;
 export const INLINE_OUTPUT_BYTES = 2_048;
 
 export interface AgentTaskNotification extends Record<string, unknown> {
@@ -34,6 +34,7 @@ export interface AgentTaskNotification extends Record<string, unknown> {
 
 export interface IAgentTaskOutputService extends ToolOutputStore {
   readonly _serviceBrand: undefined;
+  memoryStats?(): ReturnType<AgentTaskPersistence['memoryStats']>;
   taskOutputPhysicalPath(taskId: string): string;
   appendTaskOutput(taskId: string, chunk: string): Promise<void>;
   writeTaskOutput(taskId: string, text: string): Promise<string>;
@@ -72,6 +73,10 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
     );
   }
 
+  memoryStats() {
+    return this.persistence.memoryStats();
+  }
+
   open(taskId: string): ToolOutput {
     return this.persistence.open(taskId);
   }
@@ -105,22 +110,7 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
     startOffset: number | (() => number | undefined),
     listener: (chunk: string, offset: number) => void,
   ): () => void {
-    const output = this.persistence.open(taskId);
-    if (output.follow !== undefined) return output.follow(startOffset, listener);
-    if (output.onAppend === undefined) return () => {};
-    if (typeof startOffset === 'function') {
-      return output.onAppend((chunk, offset) => listener(chunk, offset));
-    }
-    const start = Math.max(0, Math.trunc(startOffset));
-    return output.onAppend((chunk, offset) => {
-      const bytes = Buffer.from(chunk, 'utf8');
-      if (offset + bytes.byteLength <= start) return;
-      if (offset >= start) {
-        listener(chunk, offset);
-        return;
-      }
-      listener(bytes.subarray(start - offset).toString('utf8'), start);
-    });
+    return this.persistence.followTaskOutput(taskId, startOffset, listener);
   }
 
   async createCompletion(

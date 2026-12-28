@@ -5,6 +5,7 @@ import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager, type ISessionManager as SessionManager } from '#/app/sessionManager/sessionManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, isError2 } from '#/errors';
+import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import type { ResumeSessionOptions } from '#/project/sessionLifecycle/sessionLifecycle';
@@ -66,6 +67,31 @@ export async function closeSessionById(
   await accessor.get(ISessionManager).close(sessionId);
 }
 
+function leaseUnlessOccupied(locks: ISessionLockService, sessionId: string): SessionLockLease | undefined {
+  try {
+    return locks.lease(sessionId);
+  } catch (error) {
+    if (isError2(error) && error.code === ErrorCodes.SESSION_OCCUPIED) return undefined;
+    throw error;
+  }
+}
+
+/** Keeps the session lock from the close to the resume, so no other client can take the session in between. */
+export async function reopenSessionById(
+  accessor: ServicesAccessor,
+  sessionId: string,
+): Promise<ISessionScopeHandle | undefined> {
+  const locks = accessor.get(ISessionLockService);
+  const lease = leaseUnlessOccupied(locks, sessionId);
+  try {
+    await closeSessionById(accessor, sessionId);
+    return await resumeSessionById(accessor, sessionId);
+  } finally {
+    if (getLiveSessionById(accessor, sessionId) === undefined) locks.release(sessionId);
+    lease?.release();
+  }
+}
+
 export interface StaleReloadOptions {
   readonly retry?: boolean;
   readonly onReloaded?: (session: ISessionScopeHandle) => Promise<void>;
@@ -81,8 +107,7 @@ export async function reloadOnStale<T>(
     return await run();
   } catch (error) {
     if (!isError2(error) || error.code !== ErrorCodes.SESSION_STALE) throw error;
-    await closeSessionById(accessor, sessionId);
-    const session = await resumeSessionById(accessor, sessionId);
+    const session = await reopenSessionById(accessor, sessionId);
     if (session === undefined) throw error;
     await options?.onReloaded?.(session);
     if (options?.retry === false) throw error;

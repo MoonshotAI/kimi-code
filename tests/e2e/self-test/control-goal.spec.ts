@@ -23,6 +23,21 @@ selfTest('controlGoal', {
         expect(model.requests('main')).toHaveLength(3);
       },
     },
+    'pauses and resumes a goal with typed commands': {
+      run: async ({ product, model }) => {
+        model.script(held('drafting', say('Drafted an outline.')), updateGoal('complete'), say('The release notes are written.'));
+        await product.startGoal(OBJECTIVE);
+        await model.hold('drafting').reached();
+        await product.controlGoal('pause', 'command');
+        model.hold('drafting').release();
+        await product.waitIdle();
+        await product.expectGoal('paused');
+        await product.controlGoal('resume', 'command');
+        await product.waitIdle();
+        await product.expectReply('The release notes are written.');
+        await product.expectGoal('none');
+      },
+    },
     'cancels a goal while its turn runs': {
       run: async ({ product, model }) => {
         model.script(held('drafting', say('Never shown.')));

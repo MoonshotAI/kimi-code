@@ -45,7 +45,7 @@ If a test deliberately triggers a failure, declare it with `expectFailure(operat
 
 ## Released session corpora
 
-The [corpus directory](corpus/) contains sessions written by published `@moonshot-ai/kimi-code` versions. Import the helpers from `@moonshot-ai/testkit/fixtures`: `releasedCorpora()` lists them, `releasedCorpus(version)` selects one or reports the available versions, and `latestRichCorpus()` selects the highest numeric version with the rich recipe. `installCorpus(corpus, home)` copies its product data into a test home and replaces captured paths, including the workspace folder name under `sessions/`; expected snapshots stay in the corpus.
+The [corpus directory](corpus/) contains sessions written by published `@moonshot-ai/kimi-code` versions. Import the helpers from `@moonshot-ai/testkit/fixtures`: `releasedCorpora()` lists them, `releasedCorpus(version)` selects one or reports the available versions, and `latestRichCorpus()` selects the highest numeric version with the rich recipe. `installCorpus(corpus, home)` copies its product data into a test home and replaces captured paths, including the workspace folder name under `sessions/` and the project name in `projects.json`; expected snapshots stay in the corpus.
 
 Run `pnpm qa:capture-released <version>` from the repository root to add a corpus. Pass `--interactive` for a single-turn session with a title and last prompt, `--tools` for a Web-server session with `TodoList` and `ReadMediaFile`, or `--interactive-tools` (recent npm versions with KAP server support) for a KAP-driven session with ~20 real tool calls across Bash (foreground/background `disable_timeout`/`timeout`), task stop/wait/output/list, file write/read/edit, search, TodoList, Skill, CronCreate/CronDelete, plan mode and ExitPlanMode, ReadMediaFile (`full_resolution`), FetchURL (loopback), Agent subagents, AskUserQuestion, ExitPlanMode approvals and GetGoal, with interactions answered through `/interactions` and a title and last prompt. Published corpora are never rewritten.
 
@@ -73,6 +73,8 @@ test('runs a tool and answers', async ({ kap, model }) => {
 Define `test` in the test file itself with `base.extend(...)`. The repository's `vitest/no-standalone-expect` lint rule recognizes only `extend` chains of vitest's own `test` in the same file, so a `test` imported from a helper module fails lint.
 
 The `model` fixture calls `model.verify()` after the test and prints a request summary on failure. The `kap` fixture runs verification before shutdown so an unreleased hold stays visible. It then stops the server and removes the temporary home. A fixture that owns another driver of the model, such as the engine harness's `testkitAgentFixtures()`, calls `verifyModelOnce(model)` before tearing that driver down; the `model` fixture then skips its own verification.
+
+For models created by hand through `@moonshot-ai/testkit/model`, call `verify()` after your assertions and close the model in `finally`. The Vitest preset checks outstanding work when a passing test finishes. It checks a shared model in the test that scripts it and checks scripts from `beforeAll` at suite teardown. Adding work after `verifyModelOnce()` requires another check. When the model closes first, the preset saves verification errors before shutdown releases held requests. A failed test keeps its original error. Outside Vitest the caller owns verification and cleanup.
 
 Make assertions that need `kap` or `model` while the fixture is active. Teardown removes each instance from the Vitest task context so completed tests can release their servers and request histories. Failure hooks still print the saved diagnostics.
 
@@ -136,6 +138,8 @@ Tool calls get deterministic ids, `call_<requestIndex>_<callIndex>`; `model.call
 
 The model also answers the Kimi files API: `POST …/files` stores the upload and returns a ready file object with ID `file-<uploadIndex>`, and `GET …/files/<id>` returns it again. `model.uploads()` lists each upload's filename, purpose, content types and raw body. Use `await upload.fileBytes()` to read the binary file part without converting it to text. Match the upload ID to the URL in the model request first. After `model.holdUploads()`, uploads stay open until the client gives up, and are then recorded as `aborted`.
 
+For OpenAI Responses history, each reasoning item contributes its summary to the assistant's `reasoning` in `request.view.messages`. If the summary has no text, the view joins the item's `reasoning_text` content parts in order. To check which field was sent, inspect `request.body`.
+
 When inspecting Google request history, use the IDs in `request.view.messages` to match results to calls. The view preserves explicit wire IDs. Each call with an omitted ID gets its own ID, and results with omitted IDs match pending calls of the same name in order.
 
 A Google user content opens with its function responses when it starts with tool results; when a following user message, such as the compaction instruction after a tool call, merges into that content, its text parts are appended after the existing parts in their original order. User parts anywhere else in the content, such as between two results, keep their wire position and are still checked. Media right after a function response, which the engine sends for a tool result with images on models before Gemini 3, belongs to that result's tool message.
@@ -194,10 +198,10 @@ The checks also follow what the fake model returned. A later request to the same
 - for Claude models that check the prefix of a thinking block (Fable 5.2, Mythos 5.1 and 5.2, Opus 5.6, Sonnet 5.6), the same system prompt, tools and earlier messages as when the block was produced;
 - the `extensions` of an OpenAI chat tool call;
 - the `reasoning_content` of a Kimi tool call unchanged, unless the request turns thinking off;
-- on Gemini 3 and later, the `thoughtSignature` that came with a Google function call (`call(..., { extras: { thought_signature_b64 } })`), or one of the two placeholders Google documents. Like Gemini, the check covers only the first function call of each model step in the current turn, which starts at the last user content that is not only function responses. A call the fake model did not return needs a signature there too;
+- on Gemini 3 and later, the `thoughtSignature` that came with a Google function call (`call(..., { extras: { thought_signature_b64 } })`), or one of the two placeholders Google documents. When the same model and call ID move from OpenAI chat to native Gemini, the fake also checks the signature sent in `extensions.extra_content.google.thought_signature` or `extensions.provider_specific_fields.thought_signature`. Like Gemini, the check covers only the first function call of each model step in the current turn, which starts at the last user content that is not only function responses. A call the fake model did not return needs a signature there too;
 - parallel Google function calls together in one content.
 
-A call ID or signature that the same model returned twice with different values is not checked.
+If the same model returned a call ID or signature twice with different values, the fake skips the exact comparison. For a reused Gemini call ID, it still requires a signature when every reply with that ID was signed. If any reply omitted the signature, replaying the unsigned call is allowed.
 
 `checkFileReferences: true` also refuses a Kimi `ms://` file that this fake model never stored, a Kimi `video_url` that is not `data:` or `ms:` or has no data, and an `ms://` image on an OpenAI chat request. It is off by default, because engine tests seed histories with files nobody uploaded and with videos on the web; the E2E scenarios turn it on.
 
@@ -298,10 +302,16 @@ Use `failNextStorage(serviceError(503, 'busy'))` to fail a signed upload once af
 ### Protocol peers and plugin sources
 
 - `startOAuthServer()` from `@moonshot-ai/testkit/services` records actual POSTs on a loopback port. Use `enqueue(path, { status, body })` for raw JSON or `drop: true` for a transport failure. Independent client tests can queue unused retry sentinels. `close()` rejects unexpected requests.
-- `startMcpIssuer()` from `@moonshot-ai/testkit/fixtures` handles standalone registration and token exchange when discovery is preconfigured. Use `hold: 'exchange'`, await `exchangeStarted` and call `releaseExchange()`. `refresh` can return `invalid_grant` or `unavailable`. Close the issuer in teardown. For full discovery and consent use `startFakeMcpHttpServer({ oauth: true })`. A stdio tool can return `{ text: { asciiBytes: 33554432 } }` to generate a large payload inside the child.
+- `startMcpIssuer()` from `@moonshot-ai/testkit/fixtures` handles standalone registration and token exchange when discovery is preconfigured. Use `hold: 'exchange'`, await `exchangeStarted` and call `releaseExchange()`. `refresh` can return `invalid_grant` or `unavailable`. Close the issuer in teardown. For full discovery and consent use `startFakeMcpHttpServer({ oauth: true })`. That server never closes an idle connection: with a time limit it could close one just as a stalled product or test process sends a call, and the call would get no result. A stdio tool can return `{ text: { asciiBytes: 33554432 } }` to generate a large payload inside the child.
 - `createGitHubSource({ repository, commits, archive, ref })` from `@moonshot-ai/testkit/services` provides a fetch implementation for release lookup, Atom feeds and codeload downloads. Use `verify()` after the client finishes. Use `pluginArchive` on a listening Kimi service for direct ZIP URLs.
 - `createWebbridge({ statusSequence, binary })` serves local daemon status and the Webbridge binary. Use `createAssetDownload(bytes, advertisedBytes)` for an installer or a direct archive. Both expose `fetch` and the requested `downloads`.
 - `startHttpFixture(listener)` from `@moonshot-ai/testkit/fixtures` exposes `origin` and `close()` for protocol clients that need custom socket behavior, such as a deliberately truncated HTTP body. Keep malformed samples and expected bytes independent of the implementation being tested.
+
+## Desktop browser downloads
+
+Pass `{ directory, receipt }` to `systemBrowserEnv(log, { directory, receipt })` when launching Electron with `ELECTRON_BROWSER_PRELOAD`. Use the temporary Downloads directory and a fresh receipt path for each launch. The preload sets Electron's download path and writes the effective path to that file. The Desktop driver checks it before the first action. On macOS, setting `HOME` alone does not redirect Electron downloads.
+
+The loopback site from `startBrowserSite()` serves two attachments on `/reports`. The receipt has fixed contents. The archive has no declared length. It sends at most 101 MiB with backpressure and waits for the browser to disconnect. `site.interruptedArchiveBytes` counts bytes submitted to the response when that connection closes. Check the browser's reason and the files on disk separately. Close the site during teardown.
 
 ## The fake Remote Control relay
 

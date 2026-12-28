@@ -203,7 +203,6 @@ describe('GoalQueueManagerComponent on the new host', () => {
       expect(await copyRows(screen, copies, 'Upcoming goals', 'Write the migration')).toBe(
         [
           'Upcoming goals',
-          '↑↓ navigate · Space select · E edit · D delete · Esc cancel',
           '',
           'Ship the release notes',
           'Fix the flaky image paste test',

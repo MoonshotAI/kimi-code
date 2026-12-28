@@ -16,8 +16,8 @@ import { serializeMention } from '../../../src/renderer/editor/model';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
-import { startKimiClient, useKimiWebClient } from '../../../src/renderer/client/client/useKimiWebClient';
-import { buildPromptContent } from '../../../src/renderer/client/lib/browserReferenceSubmission';
+import { startKimiClient } from '../../../src/renderer/client/client';
+import { buildPromptContent, skillArgsForSubmit } from '../../../src/renderer/client/lib/browserReferenceSubmission';
 import {
   hasUnresolvedSessionReferences,
   resolveSessionReferences,
@@ -27,6 +27,7 @@ import {
 } from '../../../src/renderer/client/lib/sessionReferences';
 import { configStore } from '../../../src/renderer/client/stores/config';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
+import { useSessionMentionSearch } from '../../../src/renderer/client/composables';
 
 const APP_WORKSPACE = 'wd_app_0123456789ab';
 const API_WORKSPACE = 'wd_api_0123456789ab';
@@ -164,19 +165,18 @@ describe('session mentions lab switch', () => {
       session('hidden-cli', { clientKind: 'cli', visibility: ['cli'] }),
     ]);
     stopClient = startKimiClient();
-    const client = useKimiWebClient();
     const signal = new AbortController().signal;
 
-    expect(client.sessionMentionCandidates.value).toEqual([]);
-    expect(await client.searchSessionMentions('found', { signal })).toEqual([]);
+    expect(useSessionMentionSearch().sessionMentionCandidates.value).toEqual([]);
+    expect(await useSessionMentionSearch().searchSessionMentions('found', { signal })).toEqual([]);
     expect(listSessions).not.toHaveBeenCalled();
 
     expect(await configStore().setExperimentalFlag('session_mentions', true)).toBe(true);
 
     expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { session_mentions: true } } });
     expect(localStorage.getItem('kimi-web.session-mentions')).toBeNull();
-    expect(client.sessionMentionCandidates.value.map((candidate) => candidate.id)).toEqual(['loaded']);
-    expect((await client.searchSessionMentions('found', { signal })).map((candidate) => candidate.id)).toEqual(['found']);
+    expect(useSessionMentionSearch().sessionMentionCandidates.value.map((candidate) => candidate.id)).toEqual(['loaded']);
+    expect((await useSessionMentionSearch().searchSessionMentions('found', { signal })).map((candidate) => candidate.id)).toEqual(['found']);
     expect(listSessions).toHaveBeenCalledWith(expect.objectContaining({ query: 'found', localOnly: true }), { signal });
   });
 });
@@ -230,6 +230,20 @@ describe('withSessionReferences', () => {
       `<session id="session_9" title="Elsewhere" log="${logPath(API_WORKSPACE, 'session_9')}" />`,
       '</referenced_sessions>',
     ].join('\n'));
+  });
+
+  it('lists a session mentioned in the arguments of a skill, with or without the composer content', () => {
+    const args = `compare with ${mention('session_1', 'Fix login')}`;
+    const listed = [
+      args,
+      '',
+      '<referenced_sessions>',
+      `<session id="session_1" title="Fix login" log="${logPath(APP_WORKSPACE, 'session_1')}" />`,
+      '</referenced_sessions>',
+    ].join('\n');
+    expect(skillArgsForSubmit(args)).toBe(listed);
+    const snapshot = { version: 1, doc: { type: 'doc', content: [{ type: 'paragraph' }] }, attachments: [], attachmentOrder: [] };
+    expect(skillArgsForSubmit(args, snapshot as never)).toBe(listed);
   });
 
   it('leaves the prompt untouched until the server has reported its data directory', () => {

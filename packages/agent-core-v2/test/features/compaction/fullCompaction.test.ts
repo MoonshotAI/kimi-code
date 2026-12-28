@@ -1,4 +1,14 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+
+vi.mock('#/agent/profile/context', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('#/agent/profile/context')>();
+  return {
+    ...actual,
+    loadAgentsMdDetailed: async () => ({ content: '', warning: undefined, paths: [], files: new Map() }),
+  };
+});
+
+
 import { appendContext } from '../../agent/contextMemory/stubs';
 import { hostPathClass } from '../../mcpCore/stubs';
 import { tmpdir } from 'node:os';
@@ -121,15 +131,7 @@ const SNAPSHOT_VISIBLE_TOOLS = [
 const LARGE_MCP_TOOL = 'mcp__srv__large';
 const EXACT_COMPACTION_PROFILE: ResolvedAgentProfile = normalizeAgentProfile({
   name: 'exact-compaction-refresh',
-  systemPrompt: (context) =>
-    [
-      `cwd:${context.cwd ?? ''}`,
-      `os:${context.osKind ?? ''}`,
-      `shell:${context.shellName ?? ''}:${context.shellPath ?? ''}`,
-      `agents:${context.agentsMd ?? ''}`,
-      `ls:${context.cwdListing ?? ''}`,
-      `extra:${context.additionalDirsInfo ?? ''}`,
-    ].join('\n'),
+  systemPrompt: (context) => `cwd:${context.cwd ?? ''}`,
   tools: ['Read', 'Write', 'Skill'],
 });
 
@@ -777,7 +779,7 @@ describe('FullCompaction', () => {
       profile.update({ activeToolNames: ['Read'] });
 
       const before = profile.data().systemPrompt;
-      expect(before).toBe(exactCompactionPrompt(workDir, 'old project instructions'));
+      expect(before).toBe(exactCompactionPrompt(workDir));
 
       writeFileSync(join(workDir, 'AGENTS.md'), 'new project instructions', 'utf-8');
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
@@ -2454,6 +2456,32 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('compacts and answers after a switch to a Kimi model whose window is too small for the conversation', async () => {
+    model().lane('compaction').script(
+      httpError(401, { message: 'k3-256k supports only 256K context.' }),
+      say('Summary after the switch.'),
+    );
+    model().script(say('Answer after the switch.'));
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: { type: 'kimi', apiKey: 'test-key', baseUrl: 'https://api.example/v1', model: 'k3-256k' },
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 262_144 },
+    });
+    ctx.appendExchange(1, 'one', `first ${'a'.repeat(400_000)}`, 100_000);
+    ctx.appendExchange(2, 'two', `second ${'b'.repeat(400_000)}`, 200_000);
+    ctx.appendExchange(3, 'three', `third ${'c'.repeat(400_000)}`, 321_792);
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
+    const events = await ctx.untilTurnEnd();
+
+    expect(events).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+    expect(countEvents(events, 'compaction.completed')).toBe(1);
+    const [rejected, retried] = model().requests('compaction').map((request) => request.view.messages.length);
+    expect(retried).toBeLessThan(rejected!);
+  });
+
   it('cancels when the compacted prefix changes before completion', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
@@ -3351,9 +3379,12 @@ describe('FullCompaction', () => {
           "user: old user one",
           "assistant: old assistant one",
           "user: You are about to run out of context. Create a handoff summary for the
-      model that will resume this task after the earlier conversation is cleared.
+      model that will resume this conversation after the earlier conversation is
+      cleared.
 
       --- This message is a direct task, not part of the above conversation ---
+
+      CRITICAL: Respond with TEXT ONLY wrapped in <summary>...</summary> tags. Do NOT call any tools — tool calls are disabled during compaction and will be rejected. Even if the last message above is an unanswered user question or an unfinished step, do NOT answer or execute it; your only job right now is to summarize the conversation state.
 
       Do not impose rigid section headings; let the shape follow the task. Write it
       in the same language the conversation has been using — do not switch to English
@@ -3361,8 +3392,7 @@ describe('FullCompaction', () => {
 
       Make the summary self-sufficient: the next turn will see only the preserved
       messages and this summary — every other assistant message, tool call, and tool
-      result above will be gone. In your own words, preserve what you genuinely need
-      to continue:
+      result above will be gone. In your own words, preserve:
 
       - What the latest request is actually asking for: your reading of its intent and
         any ambiguity you have already resolved — not a re-transcription, since what
@@ -3372,18 +3402,18 @@ describe('FullCompaction', () => {
         above all the actual ask. If several requests are in play, say which one governs
         the next move, and re-quote any still-relevant earlier request that may have
         scrolled out of the kept messages.
-      - The instructions and constraints currently in force (user preferences,
-        project rules, environment and tooling limits) — condensed to what still
-        matters, keeping decisions you have already settled (what you chose and why)
-        separate from questions still open, so you neither silently reopen a closed
-        choice nor treat an undecided point as decided.
-      - What has actually been done, at high fidelity: keep the exact commands that
-        were run, the exact file paths touched, and whether each succeeded or failed —
-        and the results themselves, not just the commands: the concrete values
-        returned, the key lines or error text, the schema or signature a lookup
-        revealed, since re-running to recover them may be slow or impossible. Keep only
-        the final working version of any code; drop intermediate attempts and
-        already-resolved errors.
+      - The instructions and constraints in force (user preferences, project rules,
+        environment and tooling limits), keeping decisions you have already settled
+        (what you chose and why) separate from questions still open, so you neither
+        silently reopen a closed choice nor treat an undecided point as decided.
+      - What has actually been done across the conversation (including earlier
+        completed requests and any prior summary above), at high fidelity: keep the
+        exact commands that were run, the exact file paths touched, and whether each
+        succeeded or failed — and the results themselves, not just the commands: the
+        concrete values returned, the key lines or error text, the schema or signature
+        a lookup revealed, since re-running to recover them may be slow or impossible.
+        Keep only the final working version of any code; drop intermediate attempts
+        and already-resolved errors.
       - What you still don't know: context the next step depends on that this
         conversation never established — files or paths referenced but not yet read,
         schemas or APIs assumed but unseen, questions the user has not answered. Name
@@ -3395,10 +3425,9 @@ describe('FullCompaction', () => {
         set out the remaining sequence to finish, the decisions you have already
         made for those upcoming steps (so the next turn doesn't reopen them), the
         obstacles or edge cases you can already foresee and how you mean to handle
-        them, and any work you can commit to now — the exact patch, query, or shape
-        of the final answer you already know you will produce. Anything you settle
-        here is one less thing the next turn must rediscover. Include any required
-        format for the final answer.
+        them, and any work you can commit to now — the exact patch or query you
+        already know you will produce. Anything you settle here is one less thing the
+        next turn must rediscover.
 
       This conversation's event log stays on disk and a recovery pointer is appended below this summary automatically, so you need not reproduce long outputs verbatim — keep exact identifiers, key values and error lines, and name anything the next turn should look up.
 
@@ -3414,14 +3443,10 @@ describe('FullCompaction', () => {
       on it. Likewise, if the code a check covers changed after it passed, mark that
       result as unverified.
 
-      Be concise, and keep the summary proportional to the task: a long multi-step
-      task warrants detail, but a trivial or nearly finished exchange needs only a
-      sentence or two — do not pad it out. Include the critical data, identifiers, and
-      references needed to continue, and omit anything that does not change the next
-      move.
+      Keep the summary proportional to the conversation: a long session warrants
+      detail, while a trivial exchange needs only a sentence or two.
 
-      Respond with text only. Do not call any tools — you already have everything you
-      need in the conversation history.",
+      Wrap your entire handoff summary inside <summary>...</summary> tags and output nothing outside those tags. Respond with text only — do NOT call any tools; you already have everything you need in the conversation history.",
         ],
         [
           "user: old user one",
@@ -3646,6 +3671,27 @@ describe('FullCompaction', () => {
       }),
     );
     await ctx.expectResumeMatches();
+  });
+
+  it('gives up after three compactions when the model keeps rejecting the context', async () => {
+    const rejected = () => httpError(400, { message: 'context length exceeded', code: 'context_length_exceeded' });
+    model().script(rejected(), rejected(), rejected(), rejected());
+    model().lane('compaction').script(say('One.'), say('Two.'), say('Three.'));
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({ provider: CATALOGUED_PROVIDER, modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+    ctx.appendExchange(1, 'old user', 'old assistant', 1000);
+    ctx.newEvents();
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Go on' }] });
+    const events = await ctx.untilTurnEnd();
+
+    expect(events.filter((entry) => (entry as { event?: unknown }).event === 'compaction.completed')).toHaveLength(3);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: 'turn.ended',
+        args: expect.objectContaining({ reason: 'failed', error: expect.objectContaining({ code: 'context.overflow' }) }),
+      }),
+    );
   });
 
   it('does not compact plain 413 when estimated request is small', async () => {
@@ -3952,9 +3998,12 @@ describe('FullCompaction', () => {
           "user: old user one",
           "assistant: old assistant one",
           "user: You are about to run out of context. Create a handoff summary for the
-      model that will resume this task after the earlier conversation is cleared.
+      model that will resume this conversation after the earlier conversation is
+      cleared.
 
       --- This message is a direct task, not part of the above conversation ---
+
+      CRITICAL: Respond with TEXT ONLY wrapped in <summary>...</summary> tags. Do NOT call any tools — tool calls are disabled during compaction and will be rejected. Even if the last message above is an unanswered user question or an unfinished step, do NOT answer or execute it; your only job right now is to summarize the conversation state.
 
       Do not impose rigid section headings; let the shape follow the task. Write it
       in the same language the conversation has been using — do not switch to English
@@ -3962,8 +4011,7 @@ describe('FullCompaction', () => {
 
       Make the summary self-sufficient: the next turn will see only the preserved
       messages and this summary — every other assistant message, tool call, and tool
-      result above will be gone. In your own words, preserve what you genuinely need
-      to continue:
+      result above will be gone. In your own words, preserve:
 
       - What the latest request is actually asking for: your reading of its intent and
         any ambiguity you have already resolved — not a re-transcription, since what
@@ -3973,18 +4021,18 @@ describe('FullCompaction', () => {
         above all the actual ask. If several requests are in play, say which one governs
         the next move, and re-quote any still-relevant earlier request that may have
         scrolled out of the kept messages.
-      - The instructions and constraints currently in force (user preferences,
-        project rules, environment and tooling limits) — condensed to what still
-        matters, keeping decisions you have already settled (what you chose and why)
-        separate from questions still open, so you neither silently reopen a closed
-        choice nor treat an undecided point as decided.
-      - What has actually been done, at high fidelity: keep the exact commands that
-        were run, the exact file paths touched, and whether each succeeded or failed —
-        and the results themselves, not just the commands: the concrete values
-        returned, the key lines or error text, the schema or signature a lookup
-        revealed, since re-running to recover them may be slow or impossible. Keep only
-        the final working version of any code; drop intermediate attempts and
-        already-resolved errors.
+      - The instructions and constraints in force (user preferences, project rules,
+        environment and tooling limits), keeping decisions you have already settled
+        (what you chose and why) separate from questions still open, so you neither
+        silently reopen a closed choice nor treat an undecided point as decided.
+      - What has actually been done across the conversation (including earlier
+        completed requests and any prior summary above), at high fidelity: keep the
+        exact commands that were run, the exact file paths touched, and whether each
+        succeeded or failed — and the results themselves, not just the commands: the
+        concrete values returned, the key lines or error text, the schema or signature
+        a lookup revealed, since re-running to recover them may be slow or impossible.
+        Keep only the final working version of any code; drop intermediate attempts
+        and already-resolved errors.
       - What you still don't know: context the next step depends on that this
         conversation never established — files or paths referenced but not yet read,
         schemas or APIs assumed but unseen, questions the user has not answered. Name
@@ -3996,10 +4044,9 @@ describe('FullCompaction', () => {
         set out the remaining sequence to finish, the decisions you have already
         made for those upcoming steps (so the next turn doesn't reopen them), the
         obstacles or edge cases you can already foresee and how you mean to handle
-        them, and any work you can commit to now — the exact patch, query, or shape
-        of the final answer you already know you will produce. Anything you settle
-        here is one less thing the next turn must rediscover. Include any required
-        format for the final answer.
+        them, and any work you can commit to now — the exact patch or query you
+        already know you will produce. Anything you settle here is one less thing the
+        next turn must rediscover.
 
       This conversation's event log stays on disk and a recovery pointer is appended below this summary automatically, so you need not reproduce long outputs verbatim — keep exact identifiers, key values and error lines, and name anything the next turn should look up.
 
@@ -4015,22 +4062,21 @@ describe('FullCompaction', () => {
       on it. Likewise, if the code a check covers changed after it passed, mark that
       result as unverified.
 
-      Be concise, and keep the summary proportional to the task: a long multi-step
-      task warrants detail, but a trivial or nearly finished exchange needs only a
-      sentence or two — do not pad it out. Include the critical data, identifiers, and
-      references needed to continue, and omit anything that does not change the next
-      move.
+      Keep the summary proportional to the conversation: a long session warrants
+      detail, while a trivial exchange needs only a sentence or two.
 
-      Respond with text only. Do not call any tools — you already have everything you
-      need in the conversation history.",
+      Wrap your entire handoff summary inside <summary>...</summary> tags and output nothing outside those tags. Respond with text only — do NOT call any tools; you already have everything you need in the conversation history.",
         ],
         [
           "user: old user one",
           "assistant: old assistant one",
           "user: You are about to run out of context. Create a handoff summary for the
-      model that will resume this task after the earlier conversation is cleared.
+      model that will resume this conversation after the earlier conversation is
+      cleared.
 
       --- This message is a direct task, not part of the above conversation ---
+
+      CRITICAL: Respond with TEXT ONLY wrapped in <summary>...</summary> tags. Do NOT call any tools — tool calls are disabled during compaction and will be rejected. Even if the last message above is an unanswered user question or an unfinished step, do NOT answer or execute it; your only job right now is to summarize the conversation state.
 
       Do not impose rigid section headings; let the shape follow the task. Write it
       in the same language the conversation has been using — do not switch to English
@@ -4038,8 +4084,7 @@ describe('FullCompaction', () => {
 
       Make the summary self-sufficient: the next turn will see only the preserved
       messages and this summary — every other assistant message, tool call, and tool
-      result above will be gone. In your own words, preserve what you genuinely need
-      to continue:
+      result above will be gone. In your own words, preserve:
 
       - What the latest request is actually asking for: your reading of its intent and
         any ambiguity you have already resolved — not a re-transcription, since what
@@ -4049,18 +4094,18 @@ describe('FullCompaction', () => {
         above all the actual ask. If several requests are in play, say which one governs
         the next move, and re-quote any still-relevant earlier request that may have
         scrolled out of the kept messages.
-      - The instructions and constraints currently in force (user preferences,
-        project rules, environment and tooling limits) — condensed to what still
-        matters, keeping decisions you have already settled (what you chose and why)
-        separate from questions still open, so you neither silently reopen a closed
-        choice nor treat an undecided point as decided.
-      - What has actually been done, at high fidelity: keep the exact commands that
-        were run, the exact file paths touched, and whether each succeeded or failed —
-        and the results themselves, not just the commands: the concrete values
-        returned, the key lines or error text, the schema or signature a lookup
-        revealed, since re-running to recover them may be slow or impossible. Keep only
-        the final working version of any code; drop intermediate attempts and
-        already-resolved errors.
+      - The instructions and constraints in force (user preferences, project rules,
+        environment and tooling limits), keeping decisions you have already settled
+        (what you chose and why) separate from questions still open, so you neither
+        silently reopen a closed choice nor treat an undecided point as decided.
+      - What has actually been done across the conversation (including earlier
+        completed requests and any prior summary above), at high fidelity: keep the
+        exact commands that were run, the exact file paths touched, and whether each
+        succeeded or failed — and the results themselves, not just the commands: the
+        concrete values returned, the key lines or error text, the schema or signature
+        a lookup revealed, since re-running to recover them may be slow or impossible.
+        Keep only the final working version of any code; drop intermediate attempts
+        and already-resolved errors.
       - What you still don't know: context the next step depends on that this
         conversation never established — files or paths referenced but not yet read,
         schemas or APIs assumed but unseen, questions the user has not answered. Name
@@ -4072,10 +4117,9 @@ describe('FullCompaction', () => {
         set out the remaining sequence to finish, the decisions you have already
         made for those upcoming steps (so the next turn doesn't reopen them), the
         obstacles or edge cases you can already foresee and how you mean to handle
-        them, and any work you can commit to now — the exact patch, query, or shape
-        of the final answer you already know you will produce. Anything you settle
-        here is one less thing the next turn must rediscover. Include any required
-        format for the final answer.
+        them, and any work you can commit to now — the exact patch or query you
+        already know you will produce. Anything you settle here is one less thing the
+        next turn must rediscover.
 
       This conversation's event log stays on disk and a recovery pointer is appended below this summary automatically, so you need not reproduce long outputs verbatim — keep exact identifiers, key values and error lines, and name anything the next turn should look up.
 
@@ -4091,14 +4135,10 @@ describe('FullCompaction', () => {
       on it. Likewise, if the code a check covers changed after it passed, mark that
       result as unverified.
 
-      Be concise, and keep the summary proportional to the task: a long multi-step
-      task warrants detail, but a trivial or nearly finished exchange needs only a
-      sentence or two — do not pad it out. Include the critical data, identifiers, and
-      references needed to continue, and omit anything that does not change the next
-      move.
+      Keep the summary proportional to the conversation: a long session warrants
+      detail, while a trivial exchange needs only a sentence or two.
 
-      Respond with text only. Do not call any tools — you already have everything you
-      need in the conversation history.",
+      Wrap your entire handoff summary inside <summary>...</summary> tags and output nothing outside those tags. Respond with text only — do NOT call any tools; you already have everything you need in the conversation history.",
         ],
         [
           "user: old user zero",
@@ -4369,7 +4409,11 @@ describe('FullCompaction context recovery pointer', () => {
     const withCustom = renderCompactionInstruction({ customInstruction: ' keep the API facts ' });
 
     expect(withPointer).toContain('a recovery pointer is appended below this summary automatically');
-    expect(withPointer).toContain('format for the final answer.\n\nThis conversation');
+    expect(withPointer).toContain('one less thing the\n  next turn must rediscover.\n\nThis conversation');
+    expect(withPointer).toContain('including earlier\n  completed requests and any prior summary above');
+    expect(withPointer).not.toContain('omit anything that does not change the next');
+    expect(withPointer).not.toContain('nearly finished exchange needs only a');
+    expect(withPointer).not.toContain('format for the final answer');
     expect(withPointer).not.toContain('${');
     expect(withCustom).toContain('Optional user instruction:\nkeep the API facts');
   });
@@ -4393,16 +4437,10 @@ function countEvents(events: ReturnType<TestAgentContext['newEvents']>, type: st
   }).length;
 }
 
-function exactCompactionPrompt(workDir: string, agentsMd: string): string {
-  return [
-    `cwd:${nativeResolve(workDir)}`,
-    'os:Linux',
-    'shell:bash:/bin/bash',
-    `agents:<!-- From: ${join(workDir, 'AGENTS.md')} -->\n${agentsMd}`,
-    'ls:\u2514\u2500\u2500 AGENTS.md',
-    'extra:',
-  ].join('\n');
+function exactCompactionPrompt(workDir: string): string {
+  return `cwd:${nativeResolve(workDir)}`;
 }
+
 
 function oauthTestAgentOptions(
   getAccessToken: (options?: { readonly force?: boolean }) => Promise<string>,
@@ -4778,6 +4816,38 @@ describe('turn-boundary manual compaction', () => {
     } finally {
       model().hold('hold-esc-cmp-turn').release();
       model().hold('hold-running-compact').release();
+    }
+  });
+
+  it('is settled only once a cancelled compaction no longer blocks the next prompt', async () => {
+    model().script(say('reply A'));
+    model().lane('compaction').script(say('unused summary'));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    const wire = ctx.get(IWireService);
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }] });
+    await loop.settled();
+    let finishWriting = (): void => {};
+    const written = new Promise<void>((resolve) => { finishWriting = resolve; });
+    const flush = vi.spyOn(wire, 'flush').mockImplementationOnce(() => written);
+    const settled = vi.fn();
+    try {
+      compaction.submitManual();
+      await vi.waitFor(() => { expect(flush).toHaveBeenCalled(); });
+
+      compaction.cancel();
+      const waiting = compaction.settled().then(settled);
+      await Promise.resolve();
+
+      expect(loop.canDispatchImmediately()).toBe(false);
+      expect(settled).not.toHaveBeenCalled();
+      finishWriting();
+      await waiting;
+      expect(loop.canDispatchImmediately()).toBe(true);
+    } finally {
+      finishWriting();
+      flush.mockRestore();
     }
   });
 
@@ -5659,4 +5729,126 @@ describe('FullCompaction default-threshold invariants', () => {
       await ctx.expectResumeMatches();
     },
   );
+});
+
+describe('FullCompaction degenerate summary validation and recovery', () => {
+  const model = useTestkitModel({
+    checkPromptCache: true,
+    reportCachedTokens: true,
+    requirePromptCacheKey: true,
+    roleOf: (facts) =>
+      facts.view.messages.some((message) => message.text.includes('Create a handoff summary for the'))
+        ? 'compaction'
+        : undefined,
+  });
+
+  it.each(['kimi', 'anthropic', 'openai', 'openai_responses', 'google-genai'] as const)(
+    'recovers from a zero-text tool-calling compaction response without breaking the prompt cache over %s',
+    async (type) => {
+      const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+      ctx.configure({
+        provider: { ...CATALOGUED_PROVIDER, type },
+        modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 262_144 },
+        tools: ['Read'],
+      });
+      await ctx.restorePersisted();
+
+      model().script(withUsage({ input: 12_000, output: 100 }, say('protocol reply')));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: `PROTOCOL-TOOL-RETRY-${type}` }] });
+      await ctx.untilTurnEnd();
+
+      model().lane('compaction').script(
+        call('Read', { path: 'main.cpp' }, { id: 'call_zero_text' }),
+        say(`Here is the summary:\n\n<summary>\nRecovered summary over ${type}.\n</summary>`),
+      );
+      const compacted = ctx.once('compaction.completed');
+      await ctx.rpc.beginCompaction({});
+      await compacted;
+
+      expect(model().requests('compaction')).toHaveLength(2);
+      const summaryEntry = ctx.context.history().find((entry) => entry.origin?.kind === 'compaction_summary');
+      const summaryText = summaryEntry?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
+      expect(summaryText).toContain(`Recovered summary over ${type}.`);
+      expect(summaryText).not.toContain('Here is the summary:');
+      expect(summaryText).not.toContain('<summary>');
+
+      model().script(withUsage({ input: 8_000, output: 50 }, say('continued after recovered compaction')));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
+      await ctx.untilTurnEnd();
+      expect(model().promptCacheProblems()).toEqual([]);
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  it.each([
+    ['unclosed <summary> tag', '<summary>\nStarted writing summary without closing tag'],
+    ['empty <summary> block', '<summary>   \n  </summary>'],
+  ] as const)('rejects an %s and retries once with a corrective user message', async (_label, badReply) => {
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+      tools: ['Read'],
+    });
+    await ctx.restorePersisted();
+
+    model().script(withUsage({ input: 10_000, output: 80 }, say('initial reply')));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'initial question' }] });
+    await ctx.untilTurnEnd();
+
+    model().lane('compaction').script(
+      say(badReply),
+      say('<summary>Valid retried summary.</summary>'),
+    );
+    const compacted = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await compacted;
+
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(2);
+    expect(compactions[1]!.view.messages.slice(-2).map((m) => m.role)).toEqual(['assistant', 'user']);
+    expect(compactions[1]!.view.messages.at(-1)!.text).toContain('did not contain a valid <summary>...</summary> block');
+    const summaryEntry = ctx.context.history().find((entry) => entry.origin?.kind === 'compaction_summary');
+    const summaryText = summaryEntry?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
+    expect(summaryText).toContain('Valid retried summary.');
+    expect(model().promptCacheProblems()).toEqual([]);
+    await ctx.expectResumeMatches();
+  });
+
+  it('aborts compaction without wiping history when the model still calls tools on the corrective retry', async () => {
+    const records: TelemetryRecord[] = [];
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+      tools: ['Read'],
+    });
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
+    ctx.appendExchange(2, 'recent user two', 'recent assistant two', 80);
+
+    model().lane('compaction').script(
+      call('Read', { path: 'a.ts' }, { id: 'call_bad_1', text: '我先看一下' }),
+      call('Read', { path: 'b.ts' }, { id: 'call_bad_2', text: '再看一下' }),
+    );
+    const failed = ctx.once('error');
+    await ctx.rpc.beginCompaction({});
+    await failed;
+
+    expect(model().requests('compaction')).toHaveLength(2);
+    expect(records).toContainEqual({
+      event: 'compaction_failed',
+      properties: expect.objectContaining({
+        source: 'manual',
+        retry_count: 1,
+        error_type: 'CompactionInvalidSummaryError',
+      }),
+    });
+    expect(ctx.compactHistory()).toEqual([
+      { role: 'user', text: 'old user one' },
+      { role: 'assistant', text: 'old assistant one' },
+      { role: 'user', text: 'recent user two' },
+      { role: 'assistant', text: 'recent assistant two' },
+    ]);
+    await ctx.expectResumeMatches();
+  });
 });

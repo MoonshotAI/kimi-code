@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import {
+  extractZip,
   IAgentLoopService,
   IExternalHooksRunnerService,
   IPluginRuntimeToolService,
@@ -269,16 +270,30 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       `${baseUrl}/api/v1/plugin-assets/${acmeToken}/_runtime/host.html?pluginId=acme-board&theme=dark`,
     );
     expect(hostRes.status).toBe(200);
+    expect(hostRes.headers.get('cache-control')).toBe('no-store');
+    const hostCsp = hostRes.headers.get('content-security-policy')!;
+    const cspNonceMatch = /'nonce-([A-Za-z0-9_-]+)'/.exec(hostCsp);
+    expect(cspNonceMatch).not.toBeNull();
+    expect(hostCsp).toContain(
+      `script-src 'self' 'wasm-unsafe-eval' 'nonce-${cspNonceMatch![1]}' blob:;`,
+    );
+    expect(hostCsp).not.toContain("script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'");
     const hostHtml = await hostRes.text();
     expect(hostHtml).toContain('data-color-scheme="dark"');
-    expect(hostHtml).toContain('<link rel="stylesheet" href="./kimi-ui.css" />');
+    expect(hostHtml).not.toContain('<link rel="stylesheet" href="./kimi-ui.css" />');
+    expect(hostHtml).toContain('<style id="kimi-plugin-ui-css">');
+    expect(hostHtml).toContain('.kc-page');
     expect(hostHtml).toContain('data-plugin-id="acme-board"');
     expect(hostHtml).toContain('data-entry-src="../acme-board/dist/index.js"');
+    expect(hostHtml).toContain('id="kimi-plugin-entry-b64"');
+    expect(hostHtml).toContain(`<script type="module" nonce="${cspNonceMatch![1]}">`);
 
     const assetUrl = `${baseUrl}/api/v1/plugin-assets/${acmeToken}/acme-board/dist/index.js`;
     const assetRes1 = await fetch(assetUrl);
     expect(assetRes1.status).toBe(200);
     const csp1 = assetRes1.headers.get('content-security-policy')!;
+    expect(csp1).toContain("script-src 'self' 'wasm-unsafe-eval';");
+    expect(csp1).not.toContain('nonce-');
     expect(csp1).toContain("connect-src 'self' https://api.example.com wss://api.example.com");
     expect(csp1).toContain("frame-src 'none'");
     expect(csp1).toContain("object-src 'none'; base-uri 'none'; form-action 'none'");
@@ -739,6 +754,92 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
     await closedDone.promise;
   });
 
+  it('round-trips disclosure over plugin.tool.register, defaults to deferred, and rejects invalid values', async () => {
+    await setUiPluginsFlag(true);
+    const pluginDir = await writePluginFixture(fixturesDir, 'ws-inline-disclosure-plugin', {
+      name: 'ws-inline-plugin',
+      version: '0.1.0',
+      main: './dist/index.js',
+      permissions: { scopes: ['tools:register'] },
+    });
+    await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: pluginDir, grant_permissions: true }),
+    });
+
+    const wsUrl = `ws://${server.host}:${server.port}/api/v1/ws`;
+    const ws = new WebSocket(wsUrl, {
+      headers: { Authorization: `Bearer ${bearerToken(server)}` },
+    });
+    const responseWaiters = new Map<string, (res: { code: number; msg?: string }) => void>();
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    ws.on('message', (raw) => {
+      const text = Buffer.isBuffer(raw)
+        ? raw.toString('utf8')
+        : typeof raw === 'string'
+          ? raw
+          : Buffer.from(raw as ArrayBuffer).toString('utf8');
+      const frame = JSON.parse(text) as Record<string, unknown>;
+      if (frame['type'] === 'response' && typeof frame['request_id'] === 'string') {
+        const resolveWaiter = responseWaiters.get(frame['request_id']);
+        responseWaiters.delete(frame['request_id']);
+        resolveWaiter?.({ code: Number(frame['code']), msg: typeof frame['msg'] === 'string' ? frame['msg'] : undefined });
+      }
+    });
+    const sendCommand = (payload: Record<string, unknown>) =>
+      new Promise<{ code: number; msg?: string }>((resolve) => {
+        responseWaiters.set(String(payload['request_id']), resolve);
+        ws.send(JSON.stringify(payload));
+      });
+
+    try {
+      const inlineRes = await sendCommand({
+        type: 'plugin.tool.register',
+        request_id: 'req_inline_disclosure',
+        plugin_id: 'ws-inline-plugin',
+        name: 'inline_ws_tool',
+        description: 'Inline WS tool',
+        parameters: { type: 'object', properties: {} },
+        disclosure: 'inline',
+      });
+      expect(inlineRes.code).toBe(0);
+
+      const defaultRes = await sendCommand({
+        type: 'plugin.tool.register',
+        request_id: 'req_default_disclosure',
+        plugin_id: 'ws-inline-plugin',
+        name: 'default_ws_tool',
+        description: 'Default WS tool',
+        parameters: { type: 'object', properties: {} },
+      });
+      expect(defaultRes.code).toBe(0);
+
+      const bogusRes = await sendCommand({
+        type: 'plugin.tool.register',
+        request_id: 'req_bogus_disclosure',
+        plugin_id: 'ws-inline-plugin',
+        name: 'bogus_ws_tool',
+        description: 'Bogus disclosure WS tool',
+        parameters: { type: 'object', properties: {} },
+        disclosure: 'sometimes',
+      });
+      expect(bogusRes.code).toBe(40001);
+
+      const runtimeTools = server.core.accessor.get(IPluginRuntimeToolService);
+      expect(runtimeTools.listAll().find((entry) => entry.name === 'inline_ws_tool')?.disclosure).toBe('inline');
+      expect(runtimeTools.listAll().find((entry) => entry.name === 'default_ws_tool')?.disclosure).toBe('deferred');
+      expect(runtimeTools.listAll().some((entry) => entry.name === 'bogus_ws_tool')).toBe(false);
+    } finally {
+      const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+      ws.close();
+      await closed;
+    }
+  });
+
   it('supports hidden tool-free sessions via POST /sessions (hidden: true, tools: none), removes llm:complete-fast, and logs net:fetch origin blocks to diagnostics.log', async () => {
     await setUiPluginsFlag(true);
 
@@ -1141,6 +1242,1119 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       expect(ssoHopRequests).toBe(1);
     } finally {
       await upstreamFixture.close();
+    }
+  });
+
+  it('exports an installed plugin archive via GET /api/v1/plugins/{id}/package while filtering secrets, out-of-root symlinks, and plugin-data', async () => {
+    await setUiPluginsFlag(true);
+    const srcDir = await writePluginFixture(
+      fixturesDir,
+      'exportable-plugin',
+      {
+        id: 'exportable-plugin',
+        name: 'Exportable Plugin',
+        version: '2.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        settings: [{ key: 'apiToken', title: 'API Token', type: 'secret' }],
+      },
+      'export async function activate(ctx) { return ctx.pluginId; }\n',
+      {
+        '.env.example': 'PUBLIC_HINT=https://catalog.example.com\n',
+      },
+    );
+
+    const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: srcDir, overwrite: true, grant_permissions: true }),
+    });
+    expect(installRes.status).toBe(200);
+
+    const infoRes = await fetch(`${baseUrl}/api/v1/plugins/exportable-plugin`, {
+      headers: authHeaders(server),
+    });
+    const infoBody = (await infoRes.json()) as Envelope<{ root: string }>;
+    const installedRoot = infoBody.data.root;
+
+    await mkdir(path.join(installedRoot, '.git'), { recursive: true });
+    await writeFile(path.join(installedRoot, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+    await mkdir(path.join(installedRoot, 'node_modules', 'dep'), { recursive: true });
+    await writeFile(path.join(installedRoot, 'node_modules', 'dep', 'index.js'), '1;\n', 'utf8');
+    await writeFile(path.join(installedRoot, '.env'), 'SECRET_KEY=should-not-export\n', 'utf8');
+    await writeFile(path.join(installedRoot, '.DS_Store'), 'ds', 'utf8');
+
+    const outsideSecret = path.join(fixturesDir, 'outside-private.txt');
+    await writeFile(outsideSecret, 'OUTSIDE_PRIVATE_CONTENT', 'utf8');
+    await symlink(outsideSecret, path.join(installedRoot, 'outside-link.txt'));
+
+    await fetch(`${baseUrl}/api/v1/plugins/exportable-plugin/settings`, {
+      method: 'PUT',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ values: { apiToken: 'super-secret-value' } }),
+    });
+    await fetch(`${baseUrl}/api/v1/plugins/exportable-plugin/fs:write`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ path: 'private-notes.txt', content: 'USER_PLUGIN_DATA_PRIVATE' }),
+    });
+
+    const exportRes = await fetch(`${baseUrl}/api/v1/plugins/exportable-plugin/package`, {
+      headers: authHeaders(server),
+    });
+    expect(exportRes.status).toBe(200);
+    const exportBody = (await exportRes.json()) as Envelope<{
+      plugin_id: string;
+      version: string;
+      file_name: string;
+      zip_base64: string;
+      size_bytes: number;
+    }>;
+    expect(exportBody.code).toBe(0);
+    expect(exportBody.data.plugin_id).toBe('exportable-plugin');
+    expect(exportBody.data.version).toBe('2.1.0');
+    expect(exportBody.data.file_name).toBe('exportable-plugin-2.1.0.zip');
+
+    const unpackDir = path.join(fixturesDir, 'unpacked-export');
+    const zipBytes = Buffer.from(exportBody.data.zip_base64, 'base64');
+    expect(zipBytes.byteLength).toBe(exportBody.data.size_bytes);
+    await extractZip(zipBytes, unpackDir);
+
+    await expect(stat(path.join(unpackDir, 'kimi.plugin.json'))).resolves.toBeDefined();
+    await expect(stat(path.join(unpackDir, 'dist', 'index.js'))).resolves.toBeDefined();
+    await expect(stat(path.join(unpackDir, '.env.example'))).resolves.toBeDefined();
+    await expect(stat(path.join(unpackDir, '.git'))).rejects.toThrow();
+    await expect(stat(path.join(unpackDir, 'node_modules'))).rejects.toThrow();
+    await expect(stat(path.join(unpackDir, '.env'))).rejects.toThrow();
+    await expect(stat(path.join(unpackDir, '.DS_Store'))).rejects.toThrow();
+    await expect(stat(path.join(unpackDir, 'outside-link.txt'))).rejects.toThrow();
+    await expect(stat(path.join(unpackDir, 'private-notes.txt'))).rejects.toThrow();
+    expect(zipBytes.toString('utf8')).not.toContain('super-secret-value');
+    expect(zipBytes.toString('utf8')).not.toContain('USER_PLUGIN_DATA_PRIVATE');
+    expect(zipBytes.toString('utf8')).not.toContain('OUTSIDE_PRIVATE_CONTENT');
+
+    const missingRes = await fetch(`${baseUrl}/api/v1/plugins/non-existent-plugin/package`, {
+      headers: authHeaders(server),
+    });
+    const missingBody = (await missingRes.json()) as Envelope<null>;
+    expect(missingBody.code).not.toBe(0);
+  });
+
+  it('bootstraps self-contained host.html with inline .kc-* CSS, per-response CSP nonce, and zero subresource requests when Origin: null subrequests return 401', async () => {
+    await setUiPluginsFlag(true);
+
+    const quotaDir = await writePluginFixture(
+      fixturesDir,
+      'sample-quota-rc',
+      {
+        name: 'sample-quota',
+        displayName: 'Sample Quota',
+        version: '0.2.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        pages: [{ id: 'overview', title: 'Quota Overview' }],
+        sessionCards: [{ id: 'quota-card', title: 'Quota Summary' }],
+      },
+      [
+        'const literalClosingTag = "</script><script>window.__broken = true;</script>";',
+        'export async function activate(ctx) {',
+        '  ctx.ui.registerPage({',
+        '    id: "overview",',
+        '    title: "Quota Overview",',
+        '    mount(container) {',
+        '      container.textContent = "Quota 80% · 配额正常 · " + literalClosingTag.slice(0, 9);',
+        '    },',
+        '  });',
+        '  const card = ctx.ui.registerSessionCard({ id: "quota-card", title: "Quota Summary" });',
+        '  card.update({ badge: "80%", rows: [{ label: "Remaining", value: "80%" }] });',
+        '}',
+      ].join('\n'),
+    );
+
+    const multiChunkDir = await writePluginFixture(
+      fixturesDir,
+      'sample-multi-chunk-rc',
+      {
+        name: 'sample-multi-chunk',
+        displayName: 'Sample Multi Chunk',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        pages: [{ id: 'board', title: 'Chunk Board' }],
+      },
+      [
+        "import { formatBanner } from './chunks/banner.js';",
+        'export async function activate(ctx) {',
+        '  ctx.ui.registerPage({',
+        '    id: "board",',
+        '    title: "Chunk Board",',
+        '    mount(container) {',
+        '      container.textContent = formatBanner(ctx.pluginId);',
+        '    },',
+        '  });',
+        '}',
+      ].join('\n'),
+      {
+        'dist/chunks/banner.js':
+          'export function formatBanner(id) { return "Loaded chunk for " + id; }\n',
+      },
+    );
+
+    const installQuotaRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: quotaDir, grant_permissions: true }),
+    });
+    expect(installQuotaRes.status).toBe(200);
+    const quotaToken = ((await installQuotaRes.json()) as Envelope<{ asset_token?: string }>).data
+      .asset_token!;
+
+    const installMultiRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: multiChunkDir, grant_permissions: true }),
+    });
+    expect(installMultiRes.status).toBe(200);
+    const multiToken = ((await installMultiRes.json()) as Envelope<{ asset_token?: string }>).data
+      .asset_token!;
+
+    const unauthenticatedSubrequests: string[] = [];
+    const relayFixture = await startHttpFixture((req, res) => {
+      void (async () => {
+        const reqUrl = req.url ?? '/';
+        const cookie = req.headers.cookie ?? '';
+        if (!cookie.includes('rc_session=valid-relay-cookie')) {
+          unauthenticatedSubrequests.push(reqUrl);
+          res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end('Unauthorized');
+          return;
+        }
+        const upstream = await fetch(`${baseUrl}${reqUrl}`);
+        const headersRecord: Record<string, string> = {};
+        upstream.headers.forEach((value, key) => {
+          headersRecord[key] = value;
+        });
+        res.writeHead(upstream.status, headersRecord);
+        res.end(Buffer.from(await upstream.arrayBuffer()));
+      })();
+    });
+
+    try {
+      const directSubrequestRes = await fetch(
+        `${relayFixture.origin}/api/v1/plugin-assets/${quotaToken}/sample-quota/dist/index.js`,
+      );
+      expect(directSubrequestRes.status).toBe(401);
+      unauthenticatedSubrequests.length = 0;
+
+      const firstHostRes = await fetch(
+        `${relayFixture.origin}/api/v1/plugin-assets/${quotaToken}/_runtime/host.html?pluginId=sample-quota&nonce=hs-quota-1&theme=dark&v=1`,
+        { headers: { cookie: 'rc_session=valid-relay-cookie' } },
+      );
+      const secondHostRes = await fetch(
+        `${relayFixture.origin}/api/v1/plugin-assets/${quotaToken}/_runtime/host.html?pluginId=sample-quota&nonce=hs-quota-2&theme=light&v=2`,
+        { headers: { cookie: 'rc_session=valid-relay-cookie' } },
+      );
+      expect(firstHostRes.status).toBe(200);
+      expect(secondHostRes.status).toBe(200);
+
+      const firstCsp = firstHostRes.headers.get('content-security-policy')!;
+      const secondCsp = secondHostRes.headers.get('content-security-policy')!;
+      const firstNonce = /'nonce-([A-Za-z0-9_-]+)'/.exec(firstCsp)?.[1];
+      const secondNonce = /'nonce-([A-Za-z0-9_-]+)'/.exec(secondCsp)?.[1];
+      expect(firstNonce).toBeTruthy();
+      expect(secondNonce).toBeTruthy();
+      expect(firstNonce).not.toBe(secondNonce);
+
+      const hostHtml = await firstHostRes.text();
+      expect(hostHtml).toContain('<style id="kimi-plugin-ui-css">');
+      expect(hostHtml).toContain('.kc-card');
+      expect(hostHtml).not.toContain('<link rel="stylesheet"');
+      expect(hostHtml).not.toContain('src="./bridge.js"');
+
+      const entryB64Match =
+        /<script id="kimi-plugin-entry-b64" type="application\/octet-stream" data-mime="([^"]+)">([^<]+)<\/script>/.exec(
+          hostHtml,
+        );
+      expect(entryB64Match).not.toBeNull();
+
+      const inlineBridgeMatch = new RegExp(
+        `<script type="module" nonce="${firstNonce}">([\\s\\S]*?)<\\/script>`,
+      ).exec(hostHtml);
+      expect(inlineBridgeMatch).not.toBeNull();
+      const inlineBridgeCode = inlineBridgeMatch![1]!;
+      expect(inlineBridgeCode).toContain('loadSandboxedPluginModule');
+
+      const bridgeDataUrl = `data:text/javascript;base64,${Buffer.from(inlineBridgeCode, 'utf8').toString('base64')}`;
+      const bridgeMod = (await import(bridgeDataUrl)) as {
+        createKimiBridge: (
+          port: unknown,
+          env: Record<string, unknown>,
+          rootContainer?: unknown,
+        ) => Record<string, unknown>;
+        loadSandboxedPluginModule: (opts: {
+          document: {
+            getElementById: (id: string) => {
+              textContent: string;
+              getAttribute: (name: string) => string | null;
+            } | null;
+          };
+          entrySrc: string;
+          locationHref: string;
+          bootVersion: string;
+        }) => Promise<{ activate?: (ctx: unknown) => Promise<void> }>;
+      };
+
+      const fakeDoc = {
+        getElementById(id: string) {
+          if (id === 'kimi-plugin-entry-b64') {
+            return {
+              textContent: entryB64Match![2]!,
+              getAttribute(name: string) {
+                return name === 'data-mime' ? entryB64Match![1]! : null;
+              },
+            };
+          }
+          return null;
+        },
+      };
+
+      let createdBlobCount = 0;
+      let revokedBlobCount = 0;
+      const origCreateObjectUrl = URL.createObjectURL;
+      const origRevokeObjectUrl = URL.revokeObjectURL;
+      URL.createObjectURL = ((obj: Blob) => {
+        createdBlobCount += 1;
+        return origCreateObjectUrl(obj);
+      }) as typeof URL.createObjectURL;
+      URL.revokeObjectURL = ((url: string) => {
+        revokedBlobCount += 1;
+        origRevokeObjectUrl(url);
+      }) as typeof URL.revokeObjectURL;
+
+      let loadedQuotaMod: { activate?: (ctx: unknown) => Promise<void> };
+      try {
+        loadedQuotaMod = await bridgeMod.loadSandboxedPluginModule({
+          document: fakeDoc,
+          entrySrc: '../sample-quota/dist/index.js',
+          locationHref: `${relayFixture.origin}/api/v1/plugin-assets/${quotaToken}/_runtime/host.html?pluginId=sample-quota`,
+          bootVersion: '1',
+        });
+      } finally {
+        URL.createObjectURL = origCreateObjectUrl;
+        URL.revokeObjectURL = origRevokeObjectUrl;
+      }
+
+      expect(createdBlobCount).toBe(1);
+      expect(revokedBlobCount).toBe(1);
+      expect(unauthenticatedSubrequests).toEqual([]);
+
+      const channel = new MessageChannel();
+      const registeredPages: Array<Record<string, unknown>> = [];
+      const cardUpdates: Array<Record<string, unknown>> = [];
+      const pageRegistered = deferred();
+      const cardUpdated = deferred();
+      const mountDone = deferred<unknown>();
+
+      channel.port2.on('message', (msg: Record<string, unknown>) => {
+        if (msg['type'] === 'rpc.request') {
+          const id = msg['id'] as string;
+          const method = msg['method'] as string;
+          const params = (msg['params'] ?? {}) as Record<string, unknown>;
+          if (method === 'ui.registerPage') {
+            registeredPages.push(params);
+            pageRegistered.resolve();
+          } else if (method === 'ui.updateSessionCard') {
+            cardUpdates.push(params);
+            cardUpdated.resolve();
+          }
+          channel.port2.postMessage({ type: 'rpc.response', id, ok: true, result: null });
+          return;
+        }
+        if (msg['type'] === 'callback.result' && msg['id'] === 'cb-mount-1') {
+          mountDone.resolve(msg['result']);
+        }
+      });
+      channel.port2.start();
+
+      const fakeRootContainer = {
+        textContent: '',
+        innerHTML: '',
+        replaceChildren() {
+          this.textContent = '';
+          this.innerHTML = '';
+        },
+      };
+      const adaptedPort = {
+        postMessage(payload: unknown) {
+          channel.port1.postMessage(payload);
+        },
+        addEventListener(_type: string, fn: (ev: { data: unknown }) => void) {
+          channel.port1.on('message', (data) => fn({ data }));
+        },
+        start() {
+          channel.port1.start();
+        },
+      };
+
+      try {
+        const ctx = bridgeMod.createKimiBridge(
+          adaptedPort,
+          { pluginId: 'sample-quota', version: '0.2.0', theme: 'dark' },
+          fakeRootContainer,
+        );
+        await loadedQuotaMod.activate!(ctx);
+        await pageRegistered.promise;
+        await cardUpdated.promise;
+        expect(registeredPages[0]?.['id']).toBe('overview');
+        expect((cardUpdates[0]?.['data'] as { badge?: string })?.badge).toBe('80%');
+
+        channel.port2.postMessage({
+          type: 'callback.invoke',
+          id: 'cb-mount-1',
+          kind: 'ui.mount',
+          targetId: 'overview',
+          args: { viewKind: 'page' },
+        });
+        expect(await mountDone.promise).toBe(true);
+        expect(fakeRootContainer.textContent).toBe('Quota 80% · 配额正常 · </script>');
+        expect(unauthenticatedSubrequests).toEqual([]);
+      } finally {
+        channel.port1.close();
+        channel.port2.close();
+      }
+
+      const multiHostRes = await fetch(
+        `${relayFixture.origin}/api/v1/plugin-assets/${multiToken}/_runtime/host.html?pluginId=sample-multi-chunk&theme=light`,
+        { headers: { cookie: 'rc_session=valid-relay-cookie' } },
+      );
+      expect(multiHostRes.status).toBe(200);
+      const multiHtml = await multiHostRes.text();
+      const multiEntryMatch =
+        /<script id="kimi-plugin-entry-b64" type="application\/octet-stream" data-mime="([^"]+)">([^<]+)<\/script>/.exec(
+          multiHtml,
+        );
+      const multiModulesMatch =
+        /<script id="kimi-plugin-modules-json" type="application\/json">([\s\S]*?)<\/script>/.exec(
+          multiHtml,
+        );
+      expect(multiEntryMatch).not.toBeNull();
+      expect(multiModulesMatch).not.toBeNull();
+
+      const loadedMultiMod = await bridgeMod.loadSandboxedPluginModule({
+        document: {
+          getElementById(id: string) {
+            if (id === 'kimi-plugin-entry-b64') {
+              return {
+                textContent: multiEntryMatch![2]!,
+                getAttribute: (name: string) =>
+                  name === 'data-mime' ? multiEntryMatch![1]! : null,
+              };
+            }
+            if (id === 'kimi-plugin-modules-json') {
+              return {
+                textContent: multiModulesMatch![1]!,
+                getAttribute: () => null,
+              };
+            }
+            return null;
+          },
+        },
+        entrySrc: '../sample-multi-chunk/dist/index.js',
+        locationHref: `${relayFixture.origin}/api/v1/plugin-assets/${multiToken}/_runtime/host.html?pluginId=sample-multi-chunk`,
+        bootVersion: '1',
+      });
+
+      const multiChannel = new MessageChannel();
+      const multiMountDone = deferred<unknown>();
+      multiChannel.port2.on('message', (msg: Record<string, unknown>) => {
+        if (msg['type'] === 'rpc.request') {
+          multiChannel.port2.postMessage({
+            type: 'rpc.response',
+            id: msg['id'],
+            ok: true,
+            result: null,
+          });
+          return;
+        }
+        if (msg['type'] === 'callback.result' && msg['id'] === 'cb-mount-multi') {
+          multiMountDone.resolve(msg['result']);
+        }
+      });
+      multiChannel.port2.start();
+      const multiRoot = {
+        textContent: '',
+        innerHTML: '',
+        replaceChildren() {
+          this.textContent = '';
+          this.innerHTML = '';
+        },
+      };
+      try {
+        const multiCtx = bridgeMod.createKimiBridge(
+          {
+            postMessage: (p: unknown) => multiChannel.port1.postMessage(p),
+            addEventListener: (_t: string, fn: (ev: { data: unknown }) => void) =>
+              multiChannel.port1.on('message', (d) => fn({ data: d })),
+            start: () => multiChannel.port1.start(),
+          },
+          { pluginId: 'sample-multi-chunk', version: '0.1.0' },
+          multiRoot,
+        );
+        await loadedMultiMod.activate!(multiCtx);
+        multiChannel.port2.postMessage({
+          type: 'callback.invoke',
+          id: 'cb-mount-multi',
+          kind: 'ui.mount',
+          targetId: 'board',
+          args: { viewKind: 'page' },
+        });
+        expect(await multiMountDone.promise).toBe(true);
+        expect(multiRoot.textContent).toBe('Loaded chunk for sample-multi-chunk');
+        expect(unauthenticatedSubrequests).toEqual([]);
+      } finally {
+        multiChannel.port1.close();
+        multiChannel.port2.close();
+      }
+
+      const outsideTarget = path.join(fixturesDir, 'outside-entry.js');
+      await writeFile(outsideTarget, 'export const bad = 1;\n', 'utf8');
+      const managedEntryPath = path.join(
+        homeDir,
+        'plugins',
+        'managed',
+        'sample-quota',
+        'dist',
+        'index.js',
+      );
+      await rm(managedEntryPath, { force: true });
+      await symlink(outsideTarget, managedEntryPath);
+      const escapedHostRes = await fetch(
+        `${baseUrl}/api/v1/plugin-assets/${quotaToken}/_runtime/host.html?pluginId=sample-quota`,
+      );
+      expect(escapedHostRes.status).toBe(403);
+    } finally {
+      await relayFixture.close();
+    }
+  });
+
+  it('transmits non-UTF-8 binary request and response payloads (>5 MB up to 25 MB) losslessly via net:fetch and bridge Response', async () => {
+    await setUiPluginsFlag(true);
+
+    const pngLikeHeader = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x00, 0x80, 0xc3, 0x28, 0x9f,
+    ]);
+    const sixMegabytes = Buffer.alloc(6 * 1024 * 1024);
+    pngLikeHeader.copy(sixMegabytes, 0);
+    for (let i = pngLikeHeader.byteLength; i < sixMegabytes.byteLength; i += 4093) {
+      sixMegabytes[i] = (i * 73) & 0xff;
+    }
+
+    let receivedUploadBytes: Buffer = Buffer.alloc(0);
+    const binaryUpstream = await startHttpFixture((req, res) => {
+      if (req.url === '/binary-echo' && req.method === 'POST') {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          receivedUploadBytes = Buffer.concat(chunks);
+          res.writeHead(200, 'OK', { 'content-type': 'application/octet-stream' });
+          res.end(pngLikeHeader);
+        });
+        return;
+      }
+      if (req.url === '/large-6mb') {
+        res.writeHead(200, 'OK', { 'content-type': 'image/png' });
+        res.end(sixMegabytes);
+        return;
+      }
+      if (req.url === '/oversized-26mb') {
+        res.writeHead(200, 'OK', { 'content-type': 'application/octet-stream' });
+        res.end(Buffer.alloc(25 * 1024 * 1024 + 1024, 0xab));
+        return;
+      }
+      if (req.url === '/manual-302') {
+        res.writeHead(302, 'Found', {
+          location: 'https://auth.example.com/oauth/authorize?client_id=sample',
+        });
+        res.end();
+        return;
+      }
+      res.writeHead(404).end();
+    });
+
+    try {
+      const sampleDir = await writePluginFixture(fixturesDir, 'sample-binary-plugin', {
+        name: 'sample-binary-plugin',
+        version: '0.1.0',
+        main: './dist/index.js',
+        permissions: {
+          network: [binaryUpstream.origin],
+        },
+      });
+      const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source: sampleDir, overwrite: true, grant_permissions: true }),
+      });
+      expect(installRes.status).toBe(200);
+      const installBody = (await installRes.json()) as Envelope<{ asset_token?: string }>;
+      const bridgeRes = await fetch(
+        `${baseUrl}/api/v1/plugin-assets/${installBody.data.asset_token!}/_runtime/bridge.js`,
+      );
+      const bridgeJs = await bridgeRes.text();
+      const bridgeMod = (await import(
+        `data:text/javascript;base64,${Buffer.from(bridgeJs, 'utf8').toString('base64')}`
+      )) as {
+        createKimiBridge: (
+          port: {
+            postMessage: (msg: unknown) => void;
+            addEventListener: (type: string, fn: (ev: { data: unknown }) => void) => void;
+            start: () => void;
+          },
+          env: Record<string, unknown>,
+        ) => {
+          net: {
+            fetch: (input: unknown, init?: Record<string, unknown>) => Promise<Response>;
+          };
+        };
+      };
+
+      const channel = new MessageChannel();
+      channel.port2.on('message', (msg: Record<string, unknown>) => {
+        if (msg['type'] !== 'rpc.request' || msg['method'] !== 'net.fetch') return;
+        const rpcId = msg['id'] as string;
+        const params = (msg['params'] ?? {}) as Record<string, unknown>;
+        void fetch(`${baseUrl}/api/v1/plugins/sample-binary-plugin/net:fetch`, {
+          method: 'POST',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            url: params['url'],
+            ...(typeof params['method'] === 'string' ? { method: params['method'] } : {}),
+            ...(params['headers'] ? { headers: params['headers'] } : {}),
+            ...(typeof params['body'] === 'string' ? { body: params['body'] } : {}),
+            ...(typeof params['bodyBase64'] === 'string'
+              ? { body_base64: params['bodyBase64'] }
+              : {}),
+            ...(typeof params['redirect'] === 'string' ? { redirect: params['redirect'] } : {}),
+          }),
+        })
+          .then(async (proxyRes) => {
+            const env = (await proxyRes.json()) as Envelope<Record<string, unknown>>;
+            if (env.code === 0) {
+              channel.port2.postMessage({
+                type: 'rpc.response',
+                id: rpcId,
+                ok: true,
+                result: env.data,
+              });
+            } else {
+              channel.port2.postMessage({
+                type: 'rpc.response',
+                id: rpcId,
+                ok: false,
+                error: { message: env.msg, code: env.code },
+              });
+            }
+          })
+          .catch((err: unknown) => {
+            channel.port2.postMessage({
+              type: 'rpc.response',
+              id: rpcId,
+              ok: false,
+              error: { message: String(err) },
+            });
+          });
+      });
+      channel.port2.start();
+
+      try {
+        const ctx = bridgeMod.createKimiBridge(
+          {
+            postMessage: (p: unknown) => channel.port1.postMessage(p),
+            addEventListener: (_t: string, fn: (ev: { data: unknown }) => void) =>
+              channel.port1.on('message', (d) => fn({ data: d })),
+            start: () => channel.port1.start(),
+          },
+          { pluginId: 'sample-binary-plugin', version: '0.1.0' },
+        );
+
+        const uploadBytes = new Uint8Array(pngLikeHeader);
+        const echoRes = await ctx.net.fetch(`${binaryUpstream.origin}/binary-echo`, {
+          method: 'POST',
+          body: uploadBytes,
+        });
+        expect(echoRes.status).toBe(200);
+        expect(Buffer.compare(receivedUploadBytes, pngLikeHeader)).toBe(0);
+        const echoedBuffer = Buffer.from(await echoRes.arrayBuffer());
+        expect(Buffer.compare(echoedBuffer, pngLikeHeader)).toBe(0);
+
+        const largeRes = await ctx.net.fetch(`${binaryUpstream.origin}/large-6mb`);
+        expect(largeRes.status).toBe(200);
+        const largeBlob = await largeRes.blob();
+        expect(largeBlob.type).toBe('image/png');
+        const largeBytes = Buffer.from(await largeBlob.arrayBuffer());
+        expect(largeBytes.byteLength).toBe(sixMegabytes.byteLength);
+        expect(Buffer.compare(largeBytes, sixMegabytes)).toBe(0);
+
+        await expect(
+          ctx.net.fetch(`${binaryUpstream.origin}/oversized-26mb`),
+        ).rejects.toThrow('Plugin net:fetch response exceeded 25 MB limit');
+
+        const manualRedirectRes = await ctx.net.fetch(`${binaryUpstream.origin}/manual-302`, {
+          redirect: 'manual',
+        });
+        expect(manualRedirectRes.status).toBe(302);
+        expect(manualRedirectRes.redirected).toBe(false);
+        expect(manualRedirectRes.headers.get('location')).toBe(
+          'https://auth.example.com/oauth/authorize?client_id=sample',
+        );
+        expect(await manualRedirectRes.text()).toBe('');
+      } finally {
+        channel.port1.close();
+        channel.port2.close();
+      }
+    } finally {
+      await binaryUpstream.close();
+    }
+  });
+
+  it('exposes declarative activation_events on installed UI plugin summaries', async () => {
+    await setUiPluginsFlag(true);
+    const sampleDir = await writePluginFixture(fixturesDir, 'sample-activation-events', {
+      id: 'sample-activation-events',
+      name: 'Sample Activation Events',
+      version: '0.1.0',
+      apiVersion: 1,
+      main: './dist/index.js',
+      activationEvents: ['onStartup', 'onSessionOpen', 'onToolCall:Bash'],
+      pages: [{ id: 'overview', title: 'Overview' }],
+    });
+    const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: sampleDir, grant_permissions: true }),
+    });
+    expect(installRes.status).toBe(200);
+    const installBody = (await installRes.json()) as Envelope<{
+      id: string;
+      ui?: { activation_events?: string[] };
+    }>;
+    expect(installBody.data.ui?.activation_events).toEqual([
+      'onStartup',
+      'onSessionOpen',
+      'onToolCall:Bash',
+    ]);
+  });
+
+  it('serves interface_locales, mode=page host.html with data-kimi-slot rules, and WS tool title_template rendering', async () => {
+    await setUiPluginsFlag(true);
+    const notesDir = await writePluginFixture(
+      fixturesDir,
+      'sample-notes',
+      {
+        id: 'sample-notes',
+        displayName: 'Sample Notes',
+        version: '1.0.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        locales: './locales',
+        pages: [{ id: 'overview', title: 'Overview' }],
+        panels: [{ id: 'editor', title: 'Editor', keepAlive: true }],
+        permissions: { scopes: ['tools:register'] },
+      },
+      'export async function activate(ctx) { ctx.ui.registerPage({ id: "overview", mount(el) { el.textContent = ctx.i18n.t("greeting", { name: "Ada" }); } }); }\n',
+      {
+        'locales/zh-CN.json': JSON.stringify({
+          pages: { overview: '笔记概览' },
+          panels: { editor: '笔记编辑' },
+          greeting: '你好，{name}',
+        }),
+        'locales/en-US.json': JSON.stringify({
+          pages: { overview: 'Notes Overview' },
+          panels: { editor: 'Notes Editor' },
+          greeting: 'Hello, {name}',
+        }),
+      },
+    );
+
+    const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        source: notesDir,
+        overwrite: true,
+        grant_permissions: true,
+      }),
+    });
+    expect(installRes.status).toBe(200);
+
+    const listRes = await fetch(`${baseUrl}/api/v1/plugins?locale=zh-CN`, {
+      headers: authHeaders(server),
+    });
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as Envelope<{
+      plugins: Array<{
+        id: string;
+        asset_token?: string;
+        interface_locales?: Record<string, Record<string, unknown>>;
+      }>;
+    }>;
+    const notesSummary = listBody.data.plugins.find((item) => item.id === 'sample-notes')!;
+    expect(notesSummary).toBeDefined();
+    expect(notesSummary.interface_locales).toMatchObject({
+      'zh-CN': { greeting: '你好，{name}', pages: { overview: '笔记概览' } },
+      'en-US': { greeting: 'Hello, {name}', pages: { overview: 'Notes Overview' } },
+    });
+
+    const pageHostRes = await fetch(
+      `${baseUrl}/api/v1/plugin-assets/${notesSummary.asset_token}/_runtime/host.html?pluginId=sample-notes&mode=page&pageId=overview&theme=dark&v=1`,
+    );
+    expect(pageHostRes.status).toBe(200);
+    const pageHostHtml = await pageHostRes.text();
+    expect(pageHostHtml).toContain('[data-kimi-slot]');
+
+    const ws = new WebSocket(
+      `ws://${server.host}:${server.port}/api/v1/ws`,
+      `kimi-code.bearer.${bearerToken(server)}`,
+    );
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    try {
+      const ackPromise = new Promise<Record<string, unknown>>((resolve) => {
+        ws.on('message', (raw) => {
+          const text = Buffer.isBuffer(raw)
+            ? raw.toString('utf8')
+            : Array.isArray(raw)
+              ? Buffer.concat(raw).toString('utf8')
+              : Buffer.from(raw).toString('utf8');
+          const parsed = JSON.parse(text) as Record<string, unknown>;
+          if (parsed['request_id'] === 'req-tool-tpl-1') {
+            resolve(parsed);
+          }
+        });
+      });
+      ws.send(
+        JSON.stringify({
+          type: 'plugin.tool.register',
+          request_id: 'req-tool-tpl-1',
+          plugin_id: 'sample-notes',
+          name: 'compile_note',
+          overwrite: true,
+          description: 'Compile markdown note',
+          parameters: { type: 'object', properties: { path: { type: 'string' } } },
+          title: 'Compile Note',
+          title_template: 'Compile {{path}}',
+        }),
+      );
+      const ack = await ackPromise;
+      expect(ack['code']).toBe(0);
+
+      const runtimeTools = server.core.accessor.get(IPluginRuntimeToolService);
+      const registered = runtimeTools
+        .listForSession('sess-title-check')
+        .find((entry) => entry.pluginId === 'sample-notes' && entry.name === 'compile_note');
+      expect(registered).toBeDefined();
+      expect(registered?.title?.({ path: 'docs/spec.md' })).toBe('Compile docs/spec.md');
+    } finally {
+      ws.close();
+    }
+  });
+
+  it('serves sandboxed workspace:files and workspace:git routes while blocking unauthorized plugins, symlinks, ../outside, and .env', async () => {
+    await setUiPluginsFlag(true);
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const execFileAsync = promisify(execFile);
+
+    const outerDir = await mkdtemp(path.join(tmpdir(), 'kimi-kap-plugin-ws-guard-'));
+    const wsDir = path.join(outerDir, 'repo');
+    const outsideDir = path.join(outerDir, 'outside');
+    try {
+      await mkdir(path.join(wsDir, 'src'), { recursive: true });
+      await mkdir(outsideDir, { recursive: true });
+      await execFileAsync('git', ['init', '-b', 'feat/readonly-api'], { cwd: wsDir });
+      await execFileAsync('git', ['config', 'user.email', 'bot@example.com'], { cwd: wsDir });
+      await execFileAsync('git', ['config', 'user.name', 'Bot'], { cwd: wsDir });
+      await writeFile(path.join(wsDir, 'src', 'hello.ts'), 'export const msg = "hi";\n', 'utf8');
+      await writeFile(path.join(wsDir, '.env'), 'API_TOKEN=secret\n', 'utf8');
+      await writeFile(path.join(outsideDir, 'leak.txt'), 'secret outside\n', 'utf8');
+      await symlink(path.join(outsideDir, 'leak.txt'), path.join(wsDir, 'outside-link.txt'));
+      await execFileAsync('git', ['add', 'src/hello.ts'], { cwd: wsDir });
+      await execFileAsync('git', ['commit', '-m', 'add hello'], { cwd: wsDir });
+      await writeFile(path.join(wsDir, 'src', 'hello.ts'), 'export const msg = "updated";\n', 'utf8');
+
+      const addWsRes = await fetch(`${baseUrl}/api/v1/workspaces`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ root: wsDir, name: 'Readonly Repo' }),
+      });
+      const addWsBody = (await addWsRes.json()) as Envelope<{ id: string }>;
+      expect(addWsBody.code).toBe(0);
+      const workspaceId = addWsBody.data.id;
+
+      const unauthSrc = await writePluginFixture(fixturesDir, 'todo-board-unauth', {
+        id: 'todo-board',
+        name: 'Todo Board',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        permissions: { scopes: ['workspace:read', 'workspace:all'] },
+      });
+      const installUnauth = await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source: unauthSrc, overwrite: true, grant_permissions: true }),
+      });
+      expect(((await installUnauth.json()) as Envelope<unknown>).code).toBe(0);
+
+      for (const [endpoint, body] of [
+        ['workspace:list-files', { workspace_id: workspaceId }],
+        ['workspace:read-text', { workspace_id: workspaceId, path: 'src/hello.ts' }],
+        ['workspace:git-status', { workspace_id: workspaceId }],
+      ] as const) {
+        const deniedRes = await fetch(`${baseUrl}/api/v1/plugins/todo-board/${endpoint}`, {
+          method: 'POST',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify(body),
+        });
+        const deniedJson = (await deniedRes.json()) as Envelope<unknown>;
+        expect(deniedJson.code).toBe(40301);
+      }
+
+      const explorerSrc = await writePluginFixture(fixturesDir, 'workspace-explorer-src', {
+        id: 'workspace-explorer',
+        name: 'Workspace Explorer',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        permissions: { scopes: ['workspace:files', 'workspace:git'] },
+      });
+      const installExplorer = await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source: explorerSrc, overwrite: true, grant_permissions: true }),
+      });
+      expect(((await installExplorer.json()) as Envelope<unknown>).code).toBe(0);
+
+      const listRes = await fetch(`${baseUrl}/api/v1/plugins/workspace-explorer/workspace:list-files`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ workspace_id: workspaceId, include_hidden: true }),
+      });
+      const listJson = (await listRes.json()) as Envelope<{ files: string[]; truncated: boolean }>;
+      expect(listJson.code).toBe(0);
+      expect(listJson.data.files).toEqual(['src/hello.ts']);
+
+      const readRes = await fetch(`${baseUrl}/api/v1/plugins/workspace-explorer/workspace:read-text`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ workspace_id: workspaceId, path: 'src/hello.ts' }),
+      });
+      const readJson = (await readRes.json()) as Envelope<{ path: string; content: string }>;
+      expect(readJson.code).toBe(0);
+      expect(readJson.data.content).toBe('export const msg = "updated";\n');
+
+      for (const badPath of ['../outside/leak.txt', 'outside-link.txt', '.env']) {
+        const blockedRes = await fetch(
+          `${baseUrl}/api/v1/plugins/workspace-explorer/workspace:read-text`,
+          {
+            method: 'POST',
+            headers: authHeaders(server, { 'content-type': 'application/json' }),
+            body: JSON.stringify({ workspace_id: workspaceId, path: badPath }),
+          },
+        );
+        const blockedJson = (await blockedRes.json()) as Envelope<unknown>;
+        expect(blockedJson.code).toBe(40301);
+      }
+
+      const gitRes = await fetch(`${baseUrl}/api/v1/plugins/workspace-explorer/workspace:git-status`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ workspace_id: workspaceId }),
+      });
+      const gitJson = (await gitRes.json()) as Envelope<{
+        branch: string;
+        head_sha: string | null;
+        entries: Array<{ path: string; status: string; staged: boolean }>;
+      }>;
+      expect(gitJson.code).toBe(0);
+      expect(gitJson.data.branch).toBe('feat/readonly-api');
+      expect(gitJson.data.head_sha).toMatch(/^[0-9a-f]{7,40}$/);
+      expect(gitJson.data.entries).toEqual([
+        expect.objectContaining({ path: 'src/hello.ts', status: 'modified', staged: false }),
+      ]);
+    } finally {
+      await rm(outerDir, { recursive: true, force: true });
+    }
+  });
+
+  it('calls private Node.js backend methods through bridge.js ctx.backend.call and cancels in-flight calls via AbortSignal', async () => {
+    await setUiPluginsFlag(true);
+
+    const backendPluginDir = await writePluginFixture(
+      fixturesDir,
+      'latex-preview-bridge',
+      {
+        id: 'latex-preview-bridge',
+        name: 'LaTeX Preview Bridge',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        backend: './backend/index.mjs',
+      },
+      'export async function activate() {}\n',
+      {
+        'backend/index.mjs': [
+          'export default {',
+          '  async compilePdf(args, ctx) {',
+          '    return { pages: 3, texFile: args.texFile, caller: ctx.caller, pluginId: ctx.pluginId };',
+          '  },',
+          '  async waitForever(_args, _ctx, extra) {',
+          '    await new Promise((_, reject) => {',
+          '      extra.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });',
+          '    });',
+          '  }',
+          '};',
+          '',
+        ].join('\n'),
+      },
+    );
+
+    const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        source: backendPluginDir,
+        overwrite: true,
+        grant_permissions: true,
+        trust_local_process: true,
+      }),
+    });
+    expect(installRes.status).toBe(200);
+    const installBody = (await installRes.json()) as Envelope<{ asset_token?: string }>;
+    const bridgeRes = await fetch(
+      `${baseUrl}/api/v1/plugin-assets/${installBody.data.asset_token!}/_runtime/bridge.js`,
+    );
+    const bridgeJs = await bridgeRes.text();
+    const bridgeMod = (await import(
+      `data:text/javascript;base64,${Buffer.from(bridgeJs, 'utf8').toString('base64')}`
+    )) as {
+      createKimiBridge: (
+        port: {
+          postMessage: (msg: unknown) => void;
+          addEventListener: (type: string, fn: (ev: { data: unknown }) => void) => void;
+          start: () => void;
+        },
+        env: Record<string, unknown>,
+      ) => {
+        backend: {
+          call: (
+            method: string,
+            args?: unknown,
+            options?: { signal?: AbortSignal; timeoutMs?: number },
+          ) => Promise<unknown>;
+        };
+      };
+    };
+
+    const inFlightAborts = new Map<string, AbortController>();
+    const channel = new MessageChannel();
+    channel.port2.on('message', (msg: Record<string, unknown>) => {
+      if (msg['type'] !== 'rpc.request') return;
+      const rpcId = msg['id'] as string;
+      const params = (msg['params'] ?? {}) as Record<string, unknown>;
+      if (msg['method'] === 'backend.callAbort') {
+        const callReqId =
+          typeof params['callRequestId'] === 'string' ? params['callRequestId'] : '';
+        const ctrl = inFlightAborts.get(callReqId);
+        if (ctrl !== undefined) {
+          inFlightAborts.delete(callReqId);
+          ctrl.abort();
+        }
+        channel.port2.postMessage({
+          type: 'rpc.response',
+          id: rpcId,
+          ok: true,
+          result: { aborted: Boolean(ctrl) },
+        });
+        return;
+      }
+      if (msg['method'] !== 'backend.call') return;
+      const callReqId =
+        typeof params['callRequestId'] === 'string' ? params['callRequestId'] : '';
+      const httpAbort = new AbortController();
+      if (callReqId) inFlightAborts.set(callReqId, httpAbort);
+      void fetch(`${baseUrl}/api/v1/plugins/latex-preview-bridge/backend:call`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        signal: httpAbort.signal,
+        body: JSON.stringify({
+          method: params['method'],
+          ...(params['hasArgs'] === true ? { args: params['args'] } : {}),
+          ...(typeof params['timeoutMs'] === 'number' ? { timeout_ms: params['timeoutMs'] } : {}),
+        }),
+      })
+        .then(async (proxyRes) => {
+          const env = (await proxyRes.json()) as Envelope<Record<string, unknown>>;
+          if (env.code === 0) {
+            channel.port2.postMessage({
+              type: 'rpc.response',
+              id: rpcId,
+              ok: true,
+              result: env.data,
+            });
+          } else {
+            channel.port2.postMessage({
+              type: 'rpc.response',
+              id: rpcId,
+              ok: false,
+              error: { message: env.msg, code: env.code },
+            });
+          }
+        })
+        .catch((err: unknown) => {
+          channel.port2.postMessage({
+            type: 'rpc.response',
+            id: rpcId,
+            ok: false,
+            error: { message: String(err) },
+          });
+        })
+        .finally(() => {
+          if (callReqId) inFlightAborts.delete(callReqId);
+        });
+    });
+    channel.port2.start();
+
+    try {
+      const ctx = bridgeMod.createKimiBridge(
+        {
+          postMessage: (p: unknown) => channel.port1.postMessage(p),
+          addEventListener: (_t: string, fn: (ev: { data: unknown }) => void) =>
+            channel.port1.on('message', (d) => fn({ data: d })),
+          start: () => channel.port1.start(),
+        },
+        { pluginId: 'latex-preview-bridge', version: '0.1.0' },
+      );
+
+      const compiled = await ctx.backend.call('compilePdf', { texFile: 'main.tex' });
+      expect(compiled).toEqual({
+        pages: 3,
+        texFile: 'main.tex',
+        caller: 'ui',
+        pluginId: 'latex-preview-bridge',
+      });
+
+      const abortController = new AbortController();
+      const pending = ctx.backend.call('waitForever', undefined, {
+        signal: abortController.signal,
+      });
+      abortController.abort();
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
     }
   });
 });

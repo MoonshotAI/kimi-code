@@ -16,14 +16,14 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/cl
 import { approvalsStore } from '../../../src/renderer/client/stores/approvals';
 import { authStore } from '../../../src/renderer/client/stores/auth';
 import { modelsStore } from '../../../src/renderer/client/stores/models';
-import { permissionsStore, setPermissionsHooks } from '../../../src/renderer/client/stores/permissions';
+import { permissionsStore } from '../../../src/renderer/client/stores/permissions';
 import { promptStore } from '../../../src/renderer/client/stores/prompt';
 import { connectionStore, setEventConn } from '../../../src/renderer/client/stores/connection';
 import { sessionRuntimeStore } from '../../../src/renderer/client/stores/sessionRuntime';
 import { sessionShellStore } from '../../../src/renderer/client/stores/sessionShell';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../../../src/renderer/client/stores/sessionList';
-import { modeStore, setModeHooks } from '../../../src/renderer/client/stores/mode';
+import { modeStore } from '../../../src/renderer/client/stores/mode';
 import { goalStore } from '../../../src/renderer/client/stores/goal';
 import { tasksStore } from '../../../src/renderer/client/stores/tasks';
 import { configStore } from '../../../src/renderer/client/stores/config';
@@ -36,7 +36,7 @@ import { useConfirmDialog } from '../../../src/renderer/client/composables/useCo
 import { useOptimisticPrompts } from '../../../src/renderer/client/composables/useOptimisticPrompts';
 import { useSessionActivity } from '../../../src/renderer/client/composables/useSessionActivity';
 import { useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';
-import { useWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
+import { createWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
 import { createWorkspaceNavigationStub } from '../../../src/renderer/client/testing/workspaceNavigation';
 
 const { resetFilesSearch, searchFiles } = useWorkspaceFiles();
@@ -94,7 +94,7 @@ function sentPromptId(index = 0): string {
 
 const i18n = createKimiI18n({ locale: 'en' });
 const t: Translator = (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params));
-const { addWorkspaceByPath, createWorkspace, renameWorkspace } = useWorkspaceActions({
+const { addWorkspaceByPath, createWorkspace, renameWorkspace } = createWorkspaceActions({
   t,
   refreshWorkspaceSkills: vi.fn(),
   navigation: createWorkspaceNavigationStub(),
@@ -234,8 +234,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   resetClientApi();
   resetKimiClientDeps();
-  setModeHooks(null);
-  setPermissionsHooks(null);
 });
 
 function createSession(): AppSession {
@@ -2671,9 +2669,6 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     resetClientState();
     modeStore().planModeBySession = { sess_1: true };
     const deps = promptDeps();
-    setModeHooks({
-      persistSessionProfile: (patch, sid) => deps.persistSessionProfile(patch, sid),
-    });
     const ws = createWorkspaceRig(deps);
 
     ws.setPlanMode(false);
@@ -4718,7 +4713,6 @@ describe('useWorkspaceState — tower/swarm mutual exclusion', () => {
       persistSessionProfile: vi.fn().mockReturnValue(profileGate),
       whenSessionProfileSettled: vi.fn(async () => { await profileGate; return true; }),
     };
-    setModeHooks({ persistSessionProfile: deps.persistSessionProfile });
     apiMock.submitPrompt.mockReset();
     apiMock.submitPrompt.mockResolvedValue({ promptId: 'p1', userMessageId: 'm1' });
     resetClientState();

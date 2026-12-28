@@ -42,6 +42,8 @@ export default {
   tabMcp: 'MCP',
   filterAll: '全部',
   customMarketplaceUnavailable: '该市场源暂不可达',
+  customMarketplacePendingPermissionsBanner: '该集市插件请求新增权限以启用完整集市功能',
+  customMarketplaceApprovePermissionsAction: '查看并允许',
   scopeGlobal: '全局',
   scopeProject: '项目',
   searchProjects: '搜索项目',

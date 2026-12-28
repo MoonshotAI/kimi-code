@@ -1262,6 +1262,24 @@ describe('`kimi server ensure-daemon`', () => {
     );
   });
 
+  it('polls a newly spawned server every 20ms during early startup', async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const spawned = connection();
+    const deps = makeDeps({
+      connectSocket: async () => {
+        calls += 1;
+        return calls <= 3 ? undefined : spawned;
+      },
+      wait: async (ms) => {
+        waits.push(ms);
+      },
+    });
+
+    await expect(ensureDaemon(deps)).resolves.toEqual({ version: '1.0.0', stream: spawned.stream });
+    expect(waits).toEqual([20, 20]);
+  });
+
   it('replaces an idle daemon of another version after its socket closes', async () => {
     let state: 'old' | 'draining' | 'closed' | 'new' = 'old';
     const stopIfIdle = vi.fn(async () => {

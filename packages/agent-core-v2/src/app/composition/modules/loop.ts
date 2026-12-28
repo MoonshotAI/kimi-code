@@ -1,4 +1,5 @@
 import { ScopeActivation } from '#/_base/di/scope';
+import { AcpTurnRunnerService, IAcpTurnRunnerService } from '#/agent/acp/acpTurnRunnerService';
 import { AgentConversationUndoParticipantRegistry, IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopService } from '#/agent/loop/loopService';
@@ -14,6 +15,7 @@ export function loopModule(): CompositionModule {
     agent: (add) => {
       add(IEventDispatcher, EventDispatcherService, ScopeActivation.OnScopeCreated, 'state');
       add(IAgentConversationUndoParticipantRegistry, AgentConversationUndoParticipantRegistry, ScopeActivation.OnScopeCreated, 'conversationUndoParticipants');
+      add(IAcpTurnRunnerService, AcpTurnRunnerService, ScopeActivation.OnScopeCreated, 'acpTurnRunner');
       add(IAgentLoopService, AgentLoopService, ScopeActivation.OnScopeCreated, 'loop');
       add(IAgentConversationUndoService, AgentConversationUndoService, ScopeActivation.OnScopeCreated, 'undo');
     },

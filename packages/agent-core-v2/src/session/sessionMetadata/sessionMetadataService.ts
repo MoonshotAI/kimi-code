@@ -4,7 +4,7 @@ import { ILogService } from '#/_base/log/log';
 import { Error2, ErrorCodes } from '#/errors';
 import { defineState } from '#/state/state';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
-import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
+import { buildSessionSummary, parseAdditionalDirs } from '#/app/sessionIndex/sessionIndexSource';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { initialVisibility, parseClientKind, parseVisibility, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IProjectService } from '#/app/project/project';
@@ -359,6 +359,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           cwd: this.effectiveCwd,
           environmentId: this.data.environmentId,
           environmentCwd: this.data.environmentCwd,
+          additionalDirs: this.data.additionalDirs,
           title: this.data.title,
           lastPrompt: this.data.lastPrompt,
           createdAt: this.data.createdAt,
@@ -478,6 +479,7 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
     createdAt: toEpochMs(legacyCreatedAt),
     updatedAt: toEpochMs(legacyUpdatedAt),
     archived: clean.archived === true,
+    additionalDirs: parseAdditionalDirs(clean.additionalDirs),
     clientKind: parseClientKind(clean.clientKind),
     visibility: parseVisibility(clean.visibility),
   });

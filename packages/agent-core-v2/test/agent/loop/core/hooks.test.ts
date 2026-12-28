@@ -485,7 +485,7 @@ describe('tool.permitting', () => {
     expect(events.find((event) => event.type === 'tool.ended')).toMatchObject({
       outcome: {
         type: 'failed',
-        message: { attributes: { isError: true } },
+        isError: true,
       },
     });
     await loop.close();
@@ -549,7 +549,7 @@ describe('tool.permitting', () => {
     failedLoop.subscribe((event) => failedEvents.push(event));
     expect((await failedLoop.runTurn(prompt('work'))).type).toBe('done');
     expect(failedEvents.find((event) => event.type === 'tool.ended')).toMatchObject({
-      outcome: { type: 'failed', message: { attributes: { isError: true } } },
+      outcome: { type: 'failed', isError: true },
     });
     await failedLoop.close();
   });

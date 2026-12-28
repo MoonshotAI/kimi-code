@@ -34,6 +34,7 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
   initMainLogging: mocks.initMainLogging,
   logLaunchBanner: mocks.logLaunchBanner,
   log: { warn: vi.fn(), error: vi.fn() },
+  onStartupStep: () => () => {},
 }));
 vi.mock('../../../src/main/diagnostics/crash-reporter', () => ({ startCrashReporter: mocks.startCrashReporter }));
 vi.mock('../../../src/main/release/stable-settings-import', () => ({ consumePendingStableImport: mocks.importSettings }));

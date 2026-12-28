@@ -37,13 +37,13 @@ function ColorSwatch({ color }: { color: string }) {
   return <span className="inline-block size-2.75 rounded-sm align-middle mr-0.5 mb-0.5" style={{ backgroundColor: color }} />;
 }
 
-export function FileLink({ path, display }: { path: string; display: string }) {
+export function FileLink({ path, display, line, column }: { path: string; display: string; line?: number; column?: number }) {
   const onClick = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
-      void bridge.openFile(path);
+      void bridge.openFile(path, line, column);
     },
-    [path],
+    [path, line, column],
   );
   return (
     <button type="button" className="hover:text-zinc-900 dark:hover:text-white hover:underline cursor-pointer break-all text-left" onClick={onClick}>
@@ -82,7 +82,7 @@ function EnrichedText({ text, fileMap }: { text: string; fileMap: Record<string,
           );
         }
         if (seg.type === "file") {
-          return <FileLink key={i} path={seg.path} display={seg.value} />;
+          return <FileLink key={i} path={seg.path} display={seg.value} line={seg.line} column={seg.column} />;
         }
         return <span key={i}>{seg.value}</span>;
       })}

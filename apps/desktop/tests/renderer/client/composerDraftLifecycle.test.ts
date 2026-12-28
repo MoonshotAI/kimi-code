@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   draftAttachmentsStorageKey,
+  draftSnapshotStorageKey,
   draftStorageKey,
 } from '../../../src/renderer/core/lib';
 import { stashEditorState, takeEditorState } from '../../../src/renderer/editor/runtime/editorStateCache';
 import type { AttachmentEntry } from '../../../src/renderer/editor/features/attachment';
+import type { ComposerDocumentSnapshot } from '../../../src/renderer/editor/model';
 import {
   persistComposerDraftSnapshot,
   resetComposerAfterDispatch,
@@ -116,6 +118,28 @@ describe('persistComposerDraftSnapshot', () => {
         fileId: 'f_1',
       },
     ]);
+  });
+
+  it('keeps a formatted draft with its text and files, and lets go of it when a plain one follows', () => {
+    const notes: AttachmentEntry = {
+      attId: 'a2', key: 'f_2', kind: 'file', name: 'notes.md', refCount: 1, uploading: false, fileId: 'f_2',
+    };
+    const snapshot: ComposerDocumentSnapshot = {
+      version: 1,
+      doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Read this first' }] }] },
+      attachments: [notes],
+      attachmentOrder: ['a2'],
+    };
+    const stored = (key: string) => JSON.parse(globalThis.localStorage.getItem(key) ?? 'null') as unknown;
+    persistComposerDraftSnapshot('s1', '', [], snapshot);
+    expect(stored(draftSnapshotStorageKey('s1'))).toEqual(snapshot);
+    expect(globalThis.localStorage.getItem(draftStorageKey('s1'))).toBe('Read this first');
+    expect(stored(draftAttachmentsStorageKey('s1'))).toMatchObject([{ attId: 'a2', fileId: 'f_2' }]);
+
+    persistComposerDraftSnapshot('s1', 'plain');
+    expect(stored(draftSnapshotStorageKey('s1'))).toBeNull();
+    expect(globalThis.localStorage.getItem(draftStorageKey('s1'))).toBe('plain');
+    expect(stored(draftAttachmentsStorageKey('s1'))).toBeNull();
   });
 
   it('drops attachments that cannot be re-sent after a reload', () => {

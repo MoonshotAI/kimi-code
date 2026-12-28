@@ -4,6 +4,7 @@ export * from './collectTurnImages';
 export * from './conversationToTurns';
 export * from './diffFullTexts';
 export * from './diffLines';
+export * from './followDiffLines';
 export * from './toolCalls';
 export * from './mcpAuthCard';
 export * from './taskNotification';

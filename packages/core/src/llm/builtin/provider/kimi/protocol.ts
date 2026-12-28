@@ -24,7 +24,7 @@ import {
   openAIResponsesProtocol,
 } from '#/llm/builtin/protocol/openai-responses/index';
 
-import { classifyKimiQuotaError } from './errors';
+import { classifyKimiQuotaError, withKimiContextLimit } from './errors';
 import { normalizeKimiToolSchema } from './schema';
 
 export const KIMI_DEFAULT_BASE_URL = 'https://api.moonshot.ai/v1';
@@ -128,7 +128,7 @@ function withKimiErrors(base: {
   return (error: unknown, source?: 'stream') =>
     source === 'stream'
       ? base.decodeError(error, source)
-      : (classifyKimiQuotaError(error) ?? base.decodeError(error, source));
+      : (classifyKimiQuotaError(error) ?? withKimiContextLimit(base.decodeError(error, source)));
 }
 
 function diagnoseKimiError({ error, headers }: LlmErrorDiagnosticsInput) {

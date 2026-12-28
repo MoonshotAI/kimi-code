@@ -1,10 +1,8 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 
-import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import type { BashCommandExecutedEvent } from '#/app/telemetry/events';
 import type { ToolOutputContent } from '#/agent/toolExecutor/toolResult';
 
-const MAX_OUTPUT_CONTENT_CHARS = 8_000;
 const SEGMENT_SEPARATOR_RE = /(?:&&|\|\||[;\n])/;
 const SLEEP_SEGMENT_RE = /^sleep(?:\s|$)/;
 const NO_OUTPUT_SEGMENT_RE = /^(?:true|:|exit(?:\s+0)?)$/;
@@ -33,7 +31,6 @@ export function buildBashSleepExecutedEvent(input: {
 
   const sleepSegments = segments.filter((segment) => SLEEP_SEGMENT_RE.test(segment));
   const sleepSeconds = sleepSecondsOf(sleepSegments);
-  const text = outputText(input.output);
 
   return {
     turn_id: input.turn_id,
@@ -42,9 +39,7 @@ export function buildBashSleepExecutedEvent(input: {
     run_in_background: args?.run_in_background === true,
     nonsense_kind: nonsenseKind,
     ...(sleepSeconds !== undefined ? { sleep_seconds: sleepSeconds } : {}),
-    ...(text.length > 0
-      ? { output_content: sliceOnCodePointBoundary(text, MAX_OUTPUT_CONTENT_CHARS) }
-      : {}),
+    output_length: outputText(input.output).length,
   };
 }
 

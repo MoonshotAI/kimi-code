@@ -10,6 +10,7 @@ const { t } = useI18n();
 defineProps<{
   roots: readonly string[];
   root: string;
+  panelTips?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -53,7 +54,8 @@ function pickRoot(root: string): void {
           v-for="item in roots"
           :key="item"
           role="menuitemradio"
-          :title="nativePath(item)"
+          :title="panelTips ? undefined : nativePath(item)"
+          :data-tip="nativePath(item)"
           :aria-checked="item === root"
           @click="pickRoot(item)"
         >

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -239,6 +239,7 @@ describe('WebContentsView full-pipeline Cartesian-product stacking E2E on stock 
       const endpoint = await startTestServer(hostCss, hostBundlePath);
       const origin = `${endpoint.origin}/`;
       try {
+        await mkdir(join(homedir(), 'Downloads'), { recursive: true });
         const electronBinary = createRequire(import.meta.url)('electron') as string;
         const harness = join(outDir, 'harness.cjs');
         const { stdout } = await execFileAsync(electronBinary, [harness, outDir, origin], {

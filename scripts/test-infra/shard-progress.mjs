@@ -47,8 +47,8 @@ export default class ShardProgress {
 }
 
 export function sourceOf(name) {
-  const repeat = /^Repeat cases three times \(optional, (desktop|web|tui and acp)\)$/.exec(name);
-  if (repeat) return { source: `e2e-results-repeat-${repeat[1].replace(' and ', '-')}` };
+  const repeat = /^Repeat cases three times \(optional, (desktop inline engine|desktop|web|tui and acp)\)$/.exec(name);
+  if (repeat) return { source: `e2e-results-repeat-${repeat[1].replace(' and ', '-').replaceAll(' ', '-')}` };
   const regular = /^(?:(Windows|macOS) )?(TUI(?: (?:kitty|regular|dom))?|ACP|Desktop|Web) \(optional(?:, (\d+)\/(\d+))?\)$/i.exec(name);
   if (!regular) return undefined;
   const [, os, project, current, total] = regular;

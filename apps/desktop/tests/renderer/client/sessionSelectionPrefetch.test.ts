@@ -7,7 +7,7 @@ import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeK
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { createSessionSelection } from '../../../src/renderer/client/client/sessionSelection';
 import { createConversationPool } from '../../../src/renderer/client/composables/useConversations';
-import { useWorkspaceNavigation } from '../../../src/renderer/client/composables/useWorkspaceNavigation';
+import { createWorkspaceNavigation } from '../../../src/renderer/client/composables/useWorkspaceNavigation';
 import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
 import { sessionShellStore } from '../../../src/renderer/client/stores/sessionShell';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
@@ -104,7 +104,7 @@ describe('session selection transcript prefetch', () => {
       markSessionStatusSettled: vi.fn(),
       writeSessionUrl: vi.fn(),
     });
-    const { openWorkspaceDraft } = useWorkspaceNavigation({
+    const { openWorkspaceDraft } = createWorkspaceNavigation({
       selectSession: selection.selectSession,
       openDraft: () => {
         setActiveSessionId(undefined);

@@ -1,4 +1,4 @@
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { bash, call, held, say, updateGoal, type ScriptedStep } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -13,16 +13,21 @@ import {
   execEnvServices,
   openTestAgent,
   permissionModeServices,
+  permissionRulesServices,
   skillServices,
   telemetryServices,
   useTestkitModel,
   type TestAgentContext,
+  type TestAgentServiceOverride,
 } from '../../harness';
+
+const MANUAL = `The first rule.\n${`${'x'.repeat(99)}\n`.repeat(510)}The last rule.`;
 
 const model = useTestkitModel();
 let session: TestAgentContext;
 let telemetry: TelemetryRecord[];
 let saved: () => Promise<Record<string, unknown>>;
+let savedAt: (path: string) => Promise<string>;
 let command: { readonly started: ReturnType<typeof deferred<void>>; readonly finish: ReturnType<typeof deferred<void>> };
 
 afterEach(() => session.dispose());
@@ -33,16 +38,19 @@ const inProject = (project: string, name: string) => ({
 });
 
 function fill(skills: InMemorySkillCatalog): void {
-  for (const name of ['commit', 'review', 'security', 'retired']) skills.register(stubSkill(name, { content: `# How to ${name}` }));
+  for (const name of ['commit', 'review', 'security']) skills.register(stubSkill(name, { content: `# How to ${name}` }));
   skills.register(stubSkill('release', { metadata: { type: 'flow' } }));
   skills.register(stubSkill('background', { metadata: { type: 'reference' } }));
-  for (const name of ['parent', 'child']) {
+  skills.register(stubSkill('private', { content: 'Only for the user.', metadata: { disableModelInvocation: true } }));
+  skills.register(stubSkill('rename', { content: 'Run "$ARGUMENTS" with "${KIMI_SESSION_ID}".' }));
+  skills.register(stubSkill('manual', { content: MANUAL }));
+  for (const name of ['parent', 'child', 'retired']) {
     skills.register(inProject('A', name));
     skills.registerVariants([inProject('A', name), inProject('B', name)], { replace: true });
   }
 }
 
-async function open(loading: Promise<void> = Promise.resolve()): Promise<void> {
+async function open(loading: Promise<void> = Promise.resolve(), ...services: TestAgentServiceOverride[]): Promise<void> {
   const catalog = new InMemorySkillCatalog(new SkillDisablePolicy({ config: [{ name: 'retired', enabled: false }] }));
   const ready = loading.then(() => fill(catalog));
   telemetry = [];
@@ -51,6 +59,10 @@ async function open(loading: Promise<void> = Promise.resolve()): Promise<void> {
   saved = async () => {
     const [scope, file] = write.mock.calls.findLast(([, key]) => key === 'state.json')!;
     return JSON.parse(new TextDecoder().decode(await storage.read(scope, file))) as Record<string, unknown>;
+  };
+  savedAt = async (path) => {
+    const [scope, file] = write.mock.calls.findLast(([folder, key]) => path.endsWith(`/${folder}/${key}`))!;
+    return new TextDecoder().decode(await storage.read(scope, file));
   };
   const runner = createCommandRunner('the command ran');
   session = await openTestAgent(
@@ -77,6 +89,7 @@ async function open(loading: Promise<void> = Promise.resolve()): Promise<void> {
     }),
     { storage },
     { model: model() },
+    ...services,
   );
 }
 
@@ -170,6 +183,19 @@ it.each([
   expect(asked()).toEqual([[`${loaded('review')}${message}`]]);
 });
 
+it('a skill the model asks for while the skills are still loading arrives once they are loaded', async () => {
+  const loading = deferred();
+  await open(loading.promise);
+  model().script(call('Skill', { skill: 'review' }), say('Done.'));
+  const ended = session.untilTurnEnd();
+  await session.rpc.prompt({ input: [text('Go.')] });
+  await expect.poll(() => session.allEvents.some(({ event }) => event === 'tool.call.started'), { timeout: TIMEOUTS.wait }).toBe(true);
+  expect(model().requests()).toHaveLength(1);
+  loading.resolve();
+  await ended;
+  expect(asked()).toEqual([['Go.'], [expect.stringContaining('# How to review')]]);
+});
+
 it('skills attached to a message travel with it as one message, which is undone as a whole', async () => {
   await open();
   await turn(() => session.rpc.promptWithSkills({ input: [text('   ')], skills: [{ name: 'review', args: ' src ' }, { name: 'security' }] }), say('Done.'));
@@ -237,6 +263,61 @@ it('while the model works, a skill joins the work at once or waits for the next 
   await model().waitForRequest(7);
   await session.untilTurnEnd();
   expect(asked()[6]).toContain(`${loaded('review')}during the goal`);
+});
+
+it('the model loads the instructions of a skill by name, and learns why a skill cannot be used', async () => {
+  await open();
+  const load = (name: string, args?: string) => call('Skill', { skill: name, args });
+  const copies = ['A', 'B'].map((project) => ({ skill: 'retired', path: `/work/${project}/retired/SKILL.md` }));
+  const refused = [{ skill: 'missing' }, { skill: 'retired' }, { skill: 'Retired' }, ...copies, { skill: 'private' }, { skill: 'release' }, { skill: 'background' }];
+  await turn(
+    () => session.rpc.prompt({ input: [text('Go.')] }),
+    ...refused.map((args) => call('Skill', args)), call('Skill', {}, { invalid: true }), load('rename', 'Tokenizer "Myths"'), load('manual', 'src/app.ts'), say('Done.'),
+  );
+  const steps = model().requests('main').slice(1).map((request) => [request.texts('tool').at(-1)!.split('\n').slice(0, 2).at(-1), ...request.userTextsSinceReply]);
+  expect(steps.slice(0, 10)).toEqual([
+    ['Skill "missing" not found in the current skill listing.'],
+    ['Skill "retired" is disabled.'],
+    ['Skill "Retired" is disabled.'],
+    ['Skill "retired" is disabled.'],
+    ['Skill "retired" is disabled.'],
+    ['Skill "private" can only be triggered by the user (model invocation is disabled).'],
+    ['Skill "release" is not an inline skill and cannot be invoked by the model in v1.'],
+    ['Skill "background" is not an inline skill and cannot be invoked by the model in v1.'],
+    [expect.stringContaining(`must have required property 'skill'`)],
+    ['Skill "rename" loaded inline. Follow its instructions.', [
+      'Skill tool loaded instructions for this request. Follow them.',
+      '',
+      '<skill-loaded name="rename" trigger="model-tool" source="user" dir="/skills/rename" args="Tokenizer &quot;Myths&quot;">',
+      'Run "Tokenizer "Myths"" with "test-session".',
+      '</skill-loaded>',
+    ].join('\n')],
+  ]);
+  const manual = steps.at(-1)![1]!;
+  expect(manual).toMatch(/dir="\/skills\/manual" args="src\/app\.ts">\nTool output exceeded 50000 characters; .*The first rule\..*The last rule\.\n\nARGUMENTS: src\/app\.ts\n<\/skill-loaded>$/s);
+  expect(manual.length).toBeLessThan(10_000);
+  expect(await savedAt(/^output_path: (.+)$/m.exec(manual)![1]!)).toBe(`${MANUAL}\n\nARGUMENTS: src/app.ts`);
+  expect(JSON.stringify(model().requests('main').at(-1)!.body)).not.toMatch(/Only for the user|retired from/);
+  expect(tracked()).toEqual([
+    ...refused.map(({ skill }) => ['skill_invoked', skill, 'model-tool', 'error']),
+    ['skill_invoked', 'rename', 'model-tool', 'ok'], ['skill_invoked', 'manual', 'model-tool', 'ok'],
+  ]);
+});
+
+it('a rule for one skill asks the user before the model loads it, and leaves the others alone', async () => {
+  await open(undefined, permissionRulesServices([{ decision: 'ask', scope: 'user', pattern: 'Skill(comm*)' }]));
+  model().script(call('Skill', { skill: 'review' }), call('Skill', { skill: 'commit', args: 'src' }), say('Done.'));
+  await session.rpc.prompt({ input: [text('Go.')] });
+  const approval = await session.takeApprovalRequest();
+  expect(model().requests('main').at(-1)!.userTextsSinceReply.join('\n')).toContain('# How to review');
+  expect(session.allEvents.findLast(({ event }) => event === 'requestApproval')?.args).toMatchObject({
+    toolName: 'Skill',
+    action: 'Invoke skill commit',
+    display: { kind: 'skill_call', skill_name: 'commit', args: 'src' },
+  });
+  approval.respond({ decision: 'rejected' });
+  await session.untilTurnEnd();
+  expect(JSON.stringify(model().requests('main').at(-1)!.body)).not.toContain('# How to commit');
 });
 
 it('a skill the model loads by name comes from the project of the skill that led to it', async () => {

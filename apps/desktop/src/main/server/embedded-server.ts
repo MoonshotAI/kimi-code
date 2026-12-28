@@ -1,139 +1,172 @@
-import { IEnvironmentService } from '@moonshot-ai/agent-core-v2/app/environment/environment';
-import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
-import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
-import { windowsBashRuntimeSeed } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
-import {
-  startServer,
-  createServerLogger,
-} from '@moonshot-ai/kap-server';
-import {
-  installGlobalProxyDispatcher,
-  resolveKimiHome,
-} from '@moonshot-ai/kimi-code-sdk';
-import { app } from 'electron';
+import { app, session } from 'electron';
+import { Disposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
+import { Event } from '@moonshot-ai/agent-core-v2/_base/event';
 
-import {
-  DESKTOP_CLIENT_KIND,
-  DESKTOP_DISPLAY_NAME,
-  DESKTOP_REPLY_RENDERING,
-} from '../../shared/identity';
-import { resolveDesktopHostIdentity } from '../app/identity';
+import type { EngineHost, EngineHostOptions } from '../../engine/engine-host';
+import type { EventLoopDelay } from '../../engine/event-loop';
+import type { EngineHostInfo } from '../../engine/host';
+import type { createEngineServerLogger } from '../../engine/server-log';
 import { log } from '../diagnostics/log';
-import { logWindowsBashSelection, pruneUnusedWindowsBashRuntimes, resolveWindowsBashEnv } from './windows-bash-runtime';
-import { createDesktopServerLogger } from './server-log';
-import { createDesktopAuthTokenService } from './server-auth';
-import { createDesktopFeedbackProxyResolver } from './feedback-proxy';
+import { createRendererLogWriter } from '../diagnostics/renderer-log';
+import { desktopServerSecret } from './server-auth';
+import { resolveEngineProcessMode } from './engine-mode';
+import { startUtilityEngine } from './engine-process';
+import { startSupervisedEngine, type SupervisedEngine } from './engine-supervisor';
+import { installMainEnvProxy } from './env-proxy';
+import type { EngineProcessMode } from './engine-mode';
+import { reportEngineExit, reportHeldEngineExit } from '../diagnostics/engine-exit-report';
 import { wireDesktopTelemetry } from '../diagnostics/telemetry';
-import { HostBrowserFeature } from '../browser/browser-feature';
-import { IHostBrowser } from '../browser/browser-host-contract';
 import { createDesktopBrowserHost } from '../browser/browser-host';
 import { startBrowserTestEndpoint, type BrowserTestEndpoint } from '../browser/browser-test-endpoint';
 import { browserAgentControl, browserSubagentControl } from '../browser/browser-agent-control';
-import { registerBrowserDialogCleanup } from '../browser/browser-dialog-reminder';
 import { collectBrowserDialogReminder, forgetSessionBrowserDialogs } from '../browser/browser-automation';
 
 export interface DesktopServerHandle {
   readonly origin: string;
   readonly port: number;
+  readonly engineProcess: EngineProcessMode;
+  readonly onDidRestart: Event<string>;
+  readonly onDidFail: Event<Error>;
   readonly recoverHosts: () => void;
   readonly shutdownTelemetry: () => Promise<void>;
   readonly killChildProcessesSync: () => void;
   readonly close: () => Promise<void>;
 }
 
+const NEVER = <T>(): Event<T> => () => Disposable.None;
+
 export interface StartDesktopServerOptions {
   readonly webAssetsDir?: string;
   readonly extraCorsOrigins?: readonly string[];
-  readonly logger?: ReturnType<typeof createServerLogger>;
+  readonly logger?: ReturnType<typeof createEngineServerLogger>;
+  readonly port?: number;
+}
+
+export function desktopEngineHostInfo(): EngineHostInfo {
+  return {
+    packaged: app.isPackaged,
+    version: app.getVersion(),
+    appPath: app.getAppPath(),
+    resourcesPath: process.resourcesPath,
+    userDataPath: app.getPath('userData'),
+    singleInstance: app.hasSingleInstanceLock(),
+  };
+}
+
+async function startInlineEngine(options: Omit<EngineHostOptions, 'logger'> & { readonly logger: EngineHostOptions['logger'] | undefined }): Promise<EngineHost> {
+  const [{ createEngineHost }, { createEngineServerLogger }] = await Promise.all([
+    import('../../engine/engine-host'),
+    import('../../engine/server-log'),
+  ]);
+  return createEngineHost({
+    ...options,
+    logger: options.logger ?? createEngineServerLogger(options.info.packaged, createRendererLogWriter(undefined, undefined, 'server')),
+  });
+}
+
+function engineEventLoopDelay(engine: SupervisedEngine): () => Promise<EventLoopDelay | undefined> {
+  return () => engine.eventLoopDelay();
 }
 
 export async function startDesktopServer(
   opts: StartDesktopServerOptions,
 ): Promise<DesktopServerHandle> {
-  const bashEnv = await resolveWindowsBashEnv();
-  const envProxyInstalled = installGlobalProxyDispatcher();
-  const feedbackProxy = envProxyInstalled ? undefined : createDesktopFeedbackProxyResolver();
-  const homeDir = resolveKimiHome();
-  const host = resolveDesktopHostIdentity(homeDir);
-
-  process.env['KIMI_CODE_REGION_MARKER'] = 'off';
-
+  const info = desktopEngineHostInfo();
   const browserHost = createDesktopBrowserHost(browserAgentControl, browserSubagentControl, { collect: collectBrowserDialogReminder });
-  const browserTestToken = app.isPackaged ? undefined : process.env['KIMI_BROWSER_TEST_TOKEN'];
+  const browserTestToken = info.packaged ? undefined : process.env['KIMI_BROWSER_TEST_TOKEN'];
   let browserTestEndpoint: BrowserTestEndpoint | undefined;
-  let handle: Awaited<ReturnType<typeof startServer>>;
+  const mode = resolveEngineProcessMode();
+  const corsOrigins = ['app://renderer', ...(opts.extraCorsOrigins ?? [])];
+  const resolveProxy = (url: string): Promise<string> => session.defaultSession.resolveProxy(url);
+  const serverLog = createRendererLogWriter(undefined, undefined, 'server');
+  let engine: EngineHost;
+  let supervised: SupervisedEngine | undefined;
   try {
-    handle = await startServer({
-      host: '127.0.0.1',
-      port: 0,
-      logger: opts.logger ?? createDesktopServerLogger(),
-      webAssetsDir: opts.webAssetsDir,
-      env: { ...process.env },
-      serverVersion: __KIMI_CORE_VERSION__,
-      clientKind: DESKTOP_CLIENT_KIND,
-      hostIdentity: {
-        ...host.identity,
-        displayName: DESKTOP_DISPLAY_NAME,
-        replyRendering: DESKTOP_REPLY_RENDERING,
-      },
-      corsOrigins: ['app://renderer', ...(opts.extraCorsOrigins ?? [])],
-      authTokenService: createDesktopAuthTokenService(homeDir),
-      ...(feedbackProxy === undefined ? {} : { feedbackProxy }),
-      seeds: [[IHostBrowser, browserHost], ...(bashEnv === undefined ? [] : windowsBashRuntimeSeed(bashEnv))],
-      features: [HostBrowserFeature],
-    });
+    if (mode === 'utility') {
+      [supervised] = await Promise.all([startSupervisedEngine({
+        start: ({ port, keptBrowserSessions }) => startUtilityEngine({
+          info,
+          authSecret: desktopServerSecret(),
+          webAssetsDir: opts.webAssetsDir,
+          corsOrigins,
+          port,
+          keptBrowserSessions,
+          deps: { browser: browserHost, log, resolveProxy, onSessionDeleted: forgetSessionBrowserDialogs, serverLog },
+        }),
+        port: opts.port ?? 0,
+        keptBrowserSessions: () => [...browserHost.kept],
+        reportExit: reportEngineExit,
+        workingSetBytes: (pid) => {
+          const workingSetKb = app.getAppMetrics().find((metric) => metric.pid === pid)?.memory.workingSetSize;
+          return workingSetKb === undefined ? undefined : workingSetKb * 1024;
+        },
+        log,
+      }), installMainEnvProxy()]);
+      engine = supervised;
+    } else {
+      engine = await startInlineEngine({
+        info,
+        log,
+        authSecret: desktopServerSecret(),
+        logger: opts.logger,
+        webAssetsDir: opts.webAssetsDir,
+        corsOrigins,
+        port: opts.port,
+        browser: browserHost,
+        resolveProxy,
+        onSessionDeleted: forgetSessionBrowserDialogs,
+      });
+    }
   } catch (error) {
     browserHost.dispose();
     throw error;
   }
 
-  const environments = handle.core.accessor.get(IEnvironmentService);
-  const killChildProcessesSync = (): void => {
-    handle.core.dispose();
-    environments.killTrackedProcessesSync();
-  };
-  let dialogCleanup: ReturnType<typeof registerBrowserDialogCleanup> | undefined;
   let telemetry: Awaited<ReturnType<typeof wireDesktopTelemetry>>;
   const close = async (): Promise<void> => {
     const results = await Promise.allSettled([
-      Promise.resolve().then(() => dialogCleanup?.dispose()),
       Promise.resolve().then(() => browserTestEndpoint?.close()),
       Promise.resolve().then(() => telemetry?.shutdown()),
-      Promise.resolve().then(() => handle.close()),
+      Promise.resolve().then(() => engine.close()),
       Promise.resolve().then(() => browserHost.dispose()),
     ]);
-    killChildProcessesSync();
+    engine.killTrackedProcessesSync();
     const failures = results.filter(result => result.status === 'rejected');
     if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), 'Server cleanup failed');
   };
   try {
-    if (process.platform === 'win32') {
-      const environment = handle.core.accessor.get(IHostEnvironment);
-      void environment.ready.then(() => Promise.all([
-        logWindowsBashSelection(environment.shellPath),
-        pruneUnusedWindowsBashRuntimes(environment.shellPath),
-      ]))
-        .catch((error: unknown) => log.warn(`[kimi-desktop] Could not determine Windows Bash selection: ${error instanceof Error ? error.message : String(error)}`));
-    }
-    dialogCleanup = registerBrowserDialogCleanup(handle.core, forgetSessionBrowserDialogs);
     if (browserTestToken !== undefined) {
-      browserTestEndpoint = await startBrowserTestEndpoint(browserHost, browserTestToken, handle.core.accessor.get(IImageLimitsService));
+      browserTestEndpoint = await startBrowserTestEndpoint(browserHost, browserTestToken, () => engine.imageMaxEdgePx());
       log.info(`[kimi-desktop] Browser test endpoint listening on ${browserTestEndpoint.url}`);
     }
-    telemetry = await wireDesktopTelemetry(handle.core, { deviceId: host.deviceId });
-    log.info(`[kimi-desktop] embedded server listening on http://${handle.host}:${handle.port}`);
+    telemetry = await wireDesktopTelemetry(engine, {
+      deviceId: engine.deviceId,
+      engineProcess: mode,
+      ...(supervised === undefined ? {} : { engineEventLoopDelay: engineEventLoopDelay(supervised) }),
+    });
+    if (telemetry !== null) reportHeldEngineExit();
+    log.info(`[kimi-desktop] embedded server listening on http://${engine.host}:${engine.port} (engine ${mode})`);
     return {
-      origin: `http://${handle.host}:${handle.port}`,
-      port: handle.port,
+      get origin() {
+        return `http://${engine.host}:${engine.port}`;
+      },
+      get port() {
+        return engine.port;
+      },
+      engineProcess: mode,
+      onDidRestart: supervised === undefined ? NEVER<string>() : Event.map(supervised.onDidRestart, (address) => `http://${address.host}:${address.port}`),
+      onDidFail: supervised?.onDidFail ?? NEVER<Error>(),
       recoverHosts: () => {
-        handle.hostBridges.recover();
+        engine.recoverHosts();
       },
       shutdownTelemetry: () => telemetry?.shutdown() ?? Promise.resolve(),
-      killChildProcessesSync,
+      killChildProcessesSync: () => {
+        engine.killTrackedProcessesSync();
+      },
       close,
     };
   } catch (error) {
-    await close().catch(cleanupError => log.error('[kimi-desktop] failed to clean up server initialization', cleanupError));
+    await close().catch((cleanupError: unknown) => log.error('[kimi-desktop] failed to clean up server initialization', cleanupError));
     throw error;
   }
 }

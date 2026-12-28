@@ -16,7 +16,7 @@ describe('loop-event fold parity', () => {
   ): readonly ContextMessage[] {
     let next = state;
     for (const message of messages) {
-      next = foldAppendMessage(next, message);
+      next = foldAppendMessage(next, message, true);
     }
     return next;
   }
@@ -27,7 +27,7 @@ describe('loop-event fold parity', () => {
   ): readonly ContextMessage[] {
     let next = state;
     for (const event of events) {
-      next = foldLoopEvent(next, event);
+      next = foldLoopEvent(next, event, true);
     }
     return next;
   }
@@ -116,7 +116,7 @@ describe('loop-event fold parity', () => {
   });
 
   it('attaches step.end usage and timing to the sealed assistant message', () => {
-    const result = foldAll(foldAppendMessage([], { role: 'user', content: [{ type: 'text', text: 'u1' }] }), [
+    const result = foldAll(foldAppendMessage([], { role: 'user', content: [{ type: 'text', text: 'u1' }] }, true), [
       { type: 'step.begin', uuid: 'st1' },
       { type: 'content.part', stepUuid: 'st1', part: { type: 'text', text: 'a1' } },
       {
@@ -687,10 +687,10 @@ describe('context fold across compaction', () => {
     for (const record of records) {
       switch (record.type) {
         case 'context.append_message':
-          state = foldAppendMessage(state, record['message'] as ContextMessage);
+          state = foldAppendMessage(state, record['message'] as ContextMessage, true);
           break;
         case 'context.append_loop_event':
-          state = foldLoopEvent(state, record['event'] as LoopRecordedEvent);
+          state = foldLoopEvent(state, record['event'] as LoopRecordedEvent, true);
           break;
         case 'context.apply_compaction':
           state = applyContextCompactionRecord(state, record);

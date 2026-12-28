@@ -10,7 +10,7 @@ import {
 } from '../../client/contracts';
 import { useDeviceFs, useWorkspaceViews } from '../../client/composables';
 import { useWarningsStore } from '../../client/stores';
-import { copyTextToClipboard } from '../../core/lib';
+import { copyTextToClipboard, isHomePathInput } from '../../core/lib';
 import { Icon, Menu, MenuItem } from '../../ui';
 import {
   closeFileContextMenu,
@@ -38,7 +38,7 @@ watch(
   async ([open, path]) => {
     const seq = ++homeSeq;
     homePath.value = '';
-    homePending.value = open && (path === '~' || path.startsWith('~/'));
+    homePending.value = open && isHomePathInput(path);
     if (!homePending.value) return;
     try {
       const { home } = await getFsHome(visibleWorkspace.value?.hostId);

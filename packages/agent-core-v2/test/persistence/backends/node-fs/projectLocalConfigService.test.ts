@@ -58,6 +58,11 @@ describe('a local config file written by hand', () => {
     expect((await service.readAdditionalDirs('/repo/src')).additionalDirs).toEqual(['/lib', '/home/me/notes', '/home/me']);
   });
 
+  it('reads a file saved with a byte order mark', async () => {
+    const service = serviceReading('\uFEFF[workspace]\nadditional_dir = ["../lib"]\n', { '/lib': 'directory' });
+    expect((await service.readAdditionalDirs('/repo')).additionalDirs).toEqual(['/lib']);
+  });
+
   it.each([
     { written: 'one directory as a string', text: '[workspace]\nadditional_dir = "../lib"\n', code: 'config.invalid', message: 'workspace.additional_dir must be an array of strings' },
     { written: 'a number among the directories', text: '[workspace]\nadditional_dir = [1]\n', code: 'config.invalid', message: 'workspace.additional_dir must be an array of strings' },
@@ -191,6 +196,12 @@ describe('FileProjectLocalConfigService.resolveAdditionalDirs', () => {
       '/remote/home',
     ]);
     expect(remoteStated).toEqual(['/remote/home/shared', '/remote/home']);
+  });
+
+  it('expands a home path written with a backslash', async () => {
+    const { service: windows, stated } = service('/client/home', 'C:/Users/me');
+    await expect(windows.resolveAdditionalDirs('/repo', ['~\\data'])).resolves.toEqual(['C:/Users/me/data']);
+    expect(stated).toEqual(['C:/Users/me/data']);
   });
 
   it('leaves ~ unexpanded when the target home is unknown', async () => {

@@ -1,4 +1,4 @@
-import { dirname, isAbsolute, join, normalize, relative } from 'pathe';
+import { dirname, isAbsolute, join, normalize, relative, resolve } from 'pathe';
 
 import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import {
@@ -10,7 +10,7 @@ import { withToolWorkspace } from '#/agent/tools/toolWorkspace';
 import type { Environment } from '#/environment/environment';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { RgProbe } from '#/os/backends/node-local/tools/rgLocator';
-import { runRgOnce, type RunRgOutcome } from '#/os/backends/node-local/tools/runRg';
+import { MAX_OUTPUT_BYTES, runRgOnce, type RunRgOutcome } from '#/os/backends/node-local/tools/runRg';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
@@ -419,6 +419,87 @@ export function describeSkippedPaths(stderr: string): string | undefined {
   if (lines.some((line) => !SKIPPED_PATH_RE.test(line) && !/: line \d+: error parsing glob /.test(line))) return undefined;
   const more = skipped.length - MAX_REPORTED_SKIPS;
   return skipped.slice(0, MAX_REPORTED_SKIPS).join('\n') + (more > 0 ? `\n(+${String(more)} more)` : '');
+}
+
+export interface SearchOutputFilter {
+  readonly separator: '\n' | '\0';
+  readonly isDenied: (path: string) => boolean;
+  readonly pathsOf: (record: string) => readonly string[];
+  readonly isWhole?: (record: string) => boolean;
+}
+
+export async function runRgWithoutDenied(
+  processService: IHostProcessService,
+  args: readonly string[],
+  signal: AbortSignal,
+  cwd: string,
+  filter: SearchOutputFilter | undefined,
+): Promise<RunRgOutcome> {
+  if (filter === undefined) return runRgOnce(processService, args, signal, { cwd });
+  const { separator, isDenied, pathsOf, isWhole = () => true } = filter;
+  const denies = (record: string) => pathsOf(record).some((path) => isDenied(resolve(cwd, path)));
+  const decoder = new TextDecoder();
+  const kept: string[] = [];
+  let bytes = 0;
+  let pending = '';
+  let startOfName = '';
+  let insideDenied = false;
+  let truncated = false;
+  const keep = (part: string, isLast = false) => {
+    if (!isLast && !isWhole(part)) {
+      startOfName += part;
+      return;
+    }
+    const isSeparator = !isLast && /^--\r?\n$/.test(part);
+    const start = isSeparator ? '' : startOfName;
+    if (!isSeparator) startOfName = '';
+    const record = start + part;
+    if (denies(record) || pathsOf(part).some((path) => isDenied(resolve(cwd, start + path)))) return;
+    bytes += Buffer.byteLength(record);
+    if (bytes > MAX_OUTPUT_BYTES) truncated = true;
+    else kept.push(record);
+  };
+  const onStdout = (chunk: Buffer): boolean => {
+    const records = (pending + decoder.decode(chunk, { stream: true })).split(separator);
+    pending = records.pop() ?? '';
+    for (const record of records) {
+      if (insideDenied) insideDenied = false;
+      else keep(record + separator);
+      if (truncated) return false;
+    }
+    if (insideDenied) pending = '';
+    else if (pending.length > MAX_OUTPUT_BYTES) {
+      truncated = !denies(startOfName + pending);
+      insideDenied = !truncated;
+      pending = '';
+      startOfName = '';
+    }
+    return !truncated;
+  };
+  const run = await runRgOnce(processService, args, signal, { cwd, onStdout });
+  if (run.kind === 'aborted') return run;
+  if (startOfName + pending !== '' && !truncated && !run.timedOut) keep(pending, true);
+  const errors = run.stderrText.split(/\n(?=rg: )/).filter((line) => line.trim() !== '');
+  const shown = errors.filter((line) => !errorNamesDeniedPath(line, (path) => isDenied(resolve(cwd, path))));
+  const stdoutText = kept.join('');
+  return {
+    ...run,
+    stdoutText,
+    bufferTruncated: truncated,
+    ...(shown.length === errors.length ? {} : { stderrText: shown.join('\n') }),
+    ...(errors.length > 0 && shown.length === 0 ? { exitCode: stdoutText === '' ? 1 : 0 } : {}),
+  };
+}
+
+function errorNamesDeniedPath(line: string, isDenied: (path: string) => boolean): boolean {
+  const text = line.trim();
+  if (!SKIPPED_PATH_RE.test(text) && !/: line \d+: error parsing glob /.test(text)) return false;
+  const named = text.replace(/^rg: /, '');
+  return [...named.matchAll(/: /g)].some(({ index }) => isDenied(named.slice(0, index)));
+}
+
+export function deniedPathsNotice(tools: string): string {
+  return `Files covered by a ${tools} deny rule are never included in the results.`;
 }
 
 export function ignoredPathsNotice(count: number): string {

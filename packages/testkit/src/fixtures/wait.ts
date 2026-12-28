@@ -88,6 +88,7 @@ export async function until<T>(
 export interface EventWaitOptions {
   readonly timeoutMs: number;
   readonly describe: () => string;
+  readonly onTimeout?: (error: WaitTimeoutError) => void;
 }
 
 export type Subscribe<T> = (settle: (value: T) => void, fail: (error: Error) => void) => () => void;
@@ -100,7 +101,9 @@ export function waitForEvent<T>(subscribe: Subscribe<T>, options: EventWaitOptio
       if (done) return;
       done = true;
       unsubscribe();
-      reject(new WaitTimeoutError(`Timed out after ${options.timeoutMs} ms waiting for ${options.describe()}`));
+      const error = new WaitTimeoutError(`Timed out after ${options.timeoutMs} ms waiting for ${options.describe()}`);
+      reject(error);
+      options.onTimeout?.(error);
     }, options.timeoutMs);
     const finish = (): boolean => {
       if (done) return false;

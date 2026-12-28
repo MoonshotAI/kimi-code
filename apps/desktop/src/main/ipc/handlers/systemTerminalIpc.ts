@@ -1,9 +1,12 @@
 import { app, clipboard, dialog, ipcMain, shell } from 'electron';
 import type { OpenDialogOptions, SaveDialogOptions, WebContents } from 'electron';
-import { existsSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { basename, extname } from 'node:path';
 import { getMainWindow, sendToRenderer, windowForWebContents } from '../../window/window-registry';
-import { listAvailableOpenInApps, openInApp } from '../../system/open-in';
+import { listAvailableOpenInApps, openInApp, openRemoteInApp, pathOrAliasExists } from '../../system/open-in';
+import type { RemoteOpenInRequest } from '../../../shared/open-in';
 import { getTerminalManager, initTerminalManager, type NativeTerminalCreateOptions } from '../../terminal/manager';
 import { normalizeTerminalSshTarget } from '../../../shared/terminal-activity';
 import { startShellEnvProbe } from '../../system/shell-env';
@@ -13,6 +16,7 @@ import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
 import { isHttpUrl } from '../../shell/external-links';
 import { cancelScreenshotCapture, captureScreenshot } from '../../screenshot/controller';
 import { log, redactUrlForLog } from '../../diagnostics/log';
+import { whenServerReachable } from '../../server/connect';
 import { updateServerRegionToken } from '../../server/region';
 import { asProviderModelsFetchRequest, fetchProviderModelsViaNet } from '../../system/provider-models-fetch';
 import { createRendererLogWriter } from '../../diagnostics/renderer-log';
@@ -35,6 +39,28 @@ function asTerminalCreateOptions(value: unknown): NativeTerminalCreateOptions {
   const ssh = normalizeTerminalSshTarget(raw['ssh']);
   if (ssh !== undefined) options.ssh = ssh;
   return options;
+}
+
+function asRemoteOpenInRequest(value: unknown): RemoteOpenInRequest | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const appId = raw['appId'];
+  const host = raw['host'];
+  const path = raw['path'];
+  const line = raw['line'];
+  const isDirectory = raw['isDirectory'];
+  if (typeof appId !== 'string' || typeof host !== 'string' || typeof path !== 'string' || path.trim() === '') {
+    return null;
+  }
+  if (line !== undefined && (typeof line !== 'number' || !Number.isInteger(line) || line < 1)) return null;
+  if (isDirectory !== undefined && typeof isDirectory !== 'boolean') return null;
+  return {
+    appId,
+    host,
+    path,
+    ...(line !== undefined ? { line } : {}),
+    ...(isDirectory !== undefined ? { isDirectory } : {}),
+  };
 }
 
 function asRendererTrackEvent(
@@ -81,6 +107,10 @@ export function registerSystemTerminalIpc(): void {
     }
     return collectFeedbackDiagnosticsArchive();
   });
+  ipcMain.handle(IPC.serverReachable, async (event) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) return;
+    await whenServerReachable();
+  });
   ipcMain.handle(IPC.serverCredential, (event, token: unknown) => {
     if (event.sender !== undefined && !isAppRendererSender(event.sender)) return;
     if (typeof token === 'string' && token.length > 0) {
@@ -103,6 +133,51 @@ export function registerSystemTerminalIpc(): void {
     trackDesktopEvent('native_ipc_used', { channel: 'dialog-save' });
     return result;
   });
+  ipcMain.handle(IPC.saveFile, async (event, payload: unknown) => {
+    if (!isAppRendererSender(event.sender)) {
+      throw new Error('save-file: unknown sender');
+    }
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('save-file: invalid request');
+    }
+    const raw = payload as { defaultName?: unknown; bytes?: unknown };
+    if (typeof raw.defaultName !== 'string' || !(raw.bytes instanceof Uint8Array)) {
+      throw new Error('save-file: invalid request');
+    }
+    if (raw.bytes.byteLength > 50 * 1024 * 1024) {
+      throw new Error('save-file: file exceeds 50 MB limit');
+    }
+    const cleanedName = basename(raw.defaultName.trim().replaceAll('\\', '/')).replace(
+      /[\u0000-\u001f\u007f]/g,
+      '',
+    );
+    const defaultName =
+      cleanedName && cleanedName !== '.' && cleanedName !== '..' ? cleanedName : 'download';
+    const rawExt = extname(defaultName).slice(1).toLowerCase();
+    const filters = /^[a-z0-9]{1,16}$/.test(rawExt)
+      ? [
+          { name: rawExt.toUpperCase(), extensions: [rawExt] },
+          { name: 'All Files', extensions: ['*'] },
+        ]
+      : undefined;
+    const dialogOpts: SaveDialogOptions = {
+      defaultPath: defaultName,
+      ...(filters !== undefined ? { filters } : {}),
+    };
+    const win = (event.sender ? windowForWebContents(event.sender) : null) ?? getMainWindow();
+    const result = await (win === null || win.isDestroyed()
+      ? dialog.showSaveDialog(dialogOpts)
+      : dialog.showSaveDialog(win, dialogOpts));
+    trackDesktopEvent('native_ipc_used', { channel: 'dialog-save' });
+    if (result.canceled || !result.filePath) {
+      return { saved: false };
+    }
+    await writeFile(
+      result.filePath,
+      Buffer.from(raw.bytes.buffer, raw.bytes.byteOffset, raw.bytes.byteLength),
+    );
+    return { saved: true, fileName: basename(result.filePath) };
+  });
   ipcMain.handle(IPC.openInList, (_event, filePath: unknown) =>
     listAvailableOpenInApps({
       filePath: typeof filePath === 'string' && filePath.trim() !== '' ? filePath : undefined,
@@ -113,6 +188,16 @@ export function registerSystemTerminalIpc(): void {
       return { ok: false as const, error: 'invalid open-in arguments' };
     }
     const result = await openInApp(appId, path);
+    if (result.ok) {
+      trackDesktopEvent('native_ipc_used', { channel: 'open-in' });
+    }
+    return result;
+  });
+  ipcMain.handle(IPC.openInRemote, async (event, payload: unknown) => {
+    if (!isAppRendererSender(event.sender)) throw new Error('open-in-remote: unknown sender');
+    const input = asRemoteOpenInRequest(payload);
+    if (input === null) return { ok: false as const, error: 'invalid remote open-in arguments' };
+    const result = await openRemoteInApp(input);
     if (result.ok) {
       trackDesktopEvent('native_ipc_used', { channel: 'open-in' });
     }
@@ -165,7 +250,7 @@ export function registerSystemTerminalIpc(): void {
       }
     },
     homeDir: homedir(),
-    pathExists: (path) => existsSync(path),
+    pathExists: pathOrAliasExists,
     isDirectory: (path) => {
       try {
         return statSync(path).isDirectory();

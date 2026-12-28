@@ -307,4 +307,132 @@ describe('usePlugins custom marketplaces', () => {
     search.clearSearch();
     expect(search.activeMarketplaceSearch.value).toBe('');
   });
+
+  it('backfills custom marketplace iconUrl onto installed rows, installed search suggestions, and mixed-case entry IDs', async () => {
+    apiMock.listCustomPluginMarketplaces.mockResolvedValueOnce([
+      {
+        ...acmeInternal,
+        entries: [
+          {
+            id: 'acme-notes',
+            displayName: 'Acme Notes',
+            shortDescription: 'Team notes',
+            version: '1.2.0',
+            iconUrl: 'https://catalog.example.com/icons/acme-notes.png',
+            installSource: 'https://catalog.example.com/packages/acme-notes-1.2.0.zip',
+          },
+          {
+            id: 'Acme-Board',
+            displayName: 'Acme Board',
+            version: '2.0.0',
+            iconUrl: 'https://catalog.example.com/icons/acme-board.svg',
+            installSource: 'https://catalog.example.com/packages/acme-board-2.0.0.zip',
+          },
+          {
+            id: 'acme-local-icon',
+            displayName: 'Acme Local Icon',
+            version: '1.0.0',
+            installSource: 'https://catalog.example.com/packages/acme-local-icon-1.0.0.zip',
+          },
+        ],
+      },
+    ]);
+    apiMock.listPluginsState.mockResolvedValueOnce({
+      plugins: [
+        installed('acme-notes', '1.0.0'),
+        installed('acme-board', '2.0.0'),
+        {
+          ...installed('acme-local-icon', '1.0.0'),
+          icon: 'data:image/svg+xml;base64,PHN2Zy8+',
+        },
+      ],
+      uiPluginsEnabled: true,
+    });
+
+    const plugins = usePlugins({ locale: 'en' });
+    await plugins.refresh(true);
+
+    const installedById = new Map(plugins.installedRows.value.map((row) => [row.id, row]));
+    expect(installedById.get('acme-notes')?.iconUrl).toBe(
+      'https://catalog.example.com/icons/acme-notes.png',
+    );
+    expect(installedById.get('acme-board')?.iconUrl).toBe(
+      'https://catalog.example.com/icons/acme-board.svg',
+    );
+    expect(installedById.get('acme-local-icon')?.iconUrl).toBe(
+      'data:image/svg+xml;base64,PHN2Zy8+',
+    );
+    expect(
+      plugins.installedGroups.value.custom.map((row) => [row.id, row.iconUrl]),
+    ).toEqual([
+      ['acme-board', 'https://catalog.example.com/icons/acme-board.svg'],
+      ['acme-local-icon', 'data:image/svg+xml;base64,PHN2Zy8+'],
+      ['acme-notes', 'https://catalog.example.com/icons/acme-notes.png'],
+    ]);
+
+    const customById = new Map(plugins.customMarketplaceRows.value.map((row) => [row.id, row]));
+    expect(customById.get('Acme-Board')?.installedPlugin?.id).toBe('acme-board');
+
+    const topTab = ref<PluginSourceView>('installed');
+    const installedTab = ref<InstalledKindTab>('plugins');
+    const search = createApp(() => null).runWithContext(() =>
+      usePluginsSearch({
+        topTab,
+        installedTab,
+        marketplaceRows: plugins.marketplaceRows,
+        customMarketplaceGroups: plugins.customMarketplaceGroups,
+        installedRows: plugins.installedRows,
+        skillEntries: ref([]),
+        mcpEntries: ref([]),
+        onOpenSkill: () => {},
+        onEditMcp: () => {},
+        onOpenPlugin: () => {},
+        onOpenPluginById: () => {},
+      }),
+    );
+
+    search.activeDraft.value = 'notes';
+    expect(search.searchSuggestions.value).toMatchObject([
+      {
+        key: 'acme-notes',
+        iconUrl: 'https://catalog.example.com/icons/acme-notes.png',
+      },
+    ]);
+  });
+
+  it('loads custom marketplaces on first-screen installed-only refresh and still fetches catalogs on subsequent refresh()', async () => {
+    apiMock.listCustomPluginMarketplaces.mockResolvedValue([
+      {
+        ...acmeInternal,
+        entries: [
+          {
+            id: 'acme-notes',
+            displayName: 'Acme Notes',
+            version: '1.0.0',
+            iconUrl: 'https://catalog.example.com/icons/acme-notes.png',
+            installSource: 'https://catalog.example.com/packages/acme-notes-1.0.0.zip',
+          },
+        ],
+      },
+    ]);
+    apiMock.listPluginsState.mockResolvedValue({
+      plugins: [installed('acme-notes', '1.0.0')],
+      uiPluginsEnabled: true,
+    });
+
+    const plugins = usePlugins({ locale: 'zh-CN' });
+    await plugins.refreshInstalledOnly('zh-CN');
+    await vi.waitFor(() => {
+      expect(plugins.state.customMarketplacesLoaded).toBe(true);
+    });
+    expect(apiMock.listCustomPluginMarketplaces).toHaveBeenCalledWith('zh-CN');
+    expect(plugins.installedRows.value[0]?.iconUrl).toBe(
+      'https://catalog.example.com/icons/acme-notes.png',
+    );
+    expect(plugins.state.catalogLoaded).toBe(false);
+
+    await plugins.refresh();
+    expect(apiMock.listPluginMarketplace).toHaveBeenCalledTimes(1);
+    expect(plugins.state.catalogLoaded).toBe(true);
+  });
 });

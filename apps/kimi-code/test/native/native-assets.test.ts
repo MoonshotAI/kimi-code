@@ -5,11 +5,11 @@ import { basename, join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { getNativeCacheBase } from '#/native/cache-base';
 import {
   cleanupStaleNativeCacheForCurrent,
   getEmbeddedNativeAssetManifest,
   getNativeAssetCacheRoot,
-  getNativeCacheBase,
   getNativePackageRoot,
   NATIVE_ASSET_MANIFEST_VERSION,
   type NativeAssetManifest,

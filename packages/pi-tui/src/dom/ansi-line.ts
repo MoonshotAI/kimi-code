@@ -19,6 +19,7 @@ export interface ParsedLine {
 	readonly bg: Uint32Array;
 	readonly attrs: Uint8Array;
 	readonly links: readonly string[];
+	readonly hrefs: readonly string[];
 	readonly cursorColumn: number | null;
 }
 
@@ -64,6 +65,9 @@ export function parseAnsiLine(line: string, stopColumn = Number.POSITIVE_INFINIT
 	const bg: number[] = [];
 	const attrs: number[] = [];
 	const links: string[] = [];
+	const hrefs: string[] = [];
+	let parsedLink = "";
+	let href = "";
 	let cursorColumn: number | null = null;
 	let nextCode = 0;
 	const applyCodesUpTo = (offset: number): void => {
@@ -85,11 +89,16 @@ export function parseAnsiLine(line: string, stopColumn = Number.POSITIVE_INFINIT
 		if (width === 0) continue;
 		chars.push(grapheme);
 		for (let cell = 1; cell < width; cell++) chars.push(CONTINUATION);
+		if (pen.link !== parsedLink) {
+			parsedLink = pen.link;
+			href = parseOsc8Hyperlink(parsedLink)?.url ?? "";
+		}
 		for (let cell = 0; cell < width; cell++) {
 			fg.push(pen.fg);
 			bg.push(pen.bg);
 			attrs.push(pen.attrs);
 			links.push(pen.link);
+			hrefs.push(href);
 		}
 	}
 	applyCodesUpTo(offset);
@@ -101,6 +110,7 @@ export function parseAnsiLine(line: string, stopColumn = Number.POSITIVE_INFINIT
 		bg: Uint32Array.from(bg),
 		attrs: Uint8Array.from(attrs),
 		links,
+		hrefs,
 		cursorColumn,
 	};
 }

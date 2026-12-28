@@ -1,6 +1,7 @@
 import {
 	type SelectionModel,
 	type SelectionRange,
+	type SelectionRelease,
 	selectionColumns,
 	TextSelection,
 	topPaddingDelta,
@@ -8,24 +9,18 @@ import {
 } from "../alt-screen-selection.ts";
 import type { ScrollView as ScrollViewComponent } from "../components/scroll-view.ts";
 import { isImageLine } from "../terminal-image.ts";
-import {
-	getGraphemeCellRange,
-	parseOsc8Hyperlink,
-	sliceByColumn,
-	stripTerminalSequences,
-	visibleWidth,
-} from "../utils.ts";
+import { getGraphemeCellRange, sliceByColumn, stripTerminalSequences, visibleWidth } from "../utils.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
 import { CellAttr, type CellBuffer } from "./cell-buffer.ts";
 import { Dialog } from "./dialog.ts";
 import {
-	elementAt,
+	elementInFlowAt,
 	firstVisibleChild,
 	forEachVisibleChild,
 	MANY_CHILDREN,
 	placeChild,
+	pointerTargetAt,
 	type TuiDocument,
-	topLayerRects,
 } from "./document.ts";
 import {
 	Box,
@@ -38,13 +33,26 @@ import {
 	layoutSymbol,
 	overflows,
 	type Rect,
+	removingChildrenSymbol,
 	ScrollView,
+	selectableWithin,
 	type SelectionHolder,
 	takeSelection,
 } from "./element.ts";
 import { childScreenRect, columnGapOf } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
-import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
+import { hitTest } from "./pointer.ts";
+import {
+	inDocumentFrame,
+	type RowEllipsis,
+	rowEllipsis,
+	type SelectableText,
+	selectableText,
+	Span,
+	spanAt,
+	TextBlock,
+	textSweepSymbol,
+} from "./text.ts";
 import { TextControl } from "./text-control.ts";
 
 export interface TextPoint {
@@ -113,10 +121,6 @@ interface Bounds {
 	readonly endCutDepth: number;
 }
 
-function contains(rect: Rect, x: number, y: number): boolean {
-	return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
-}
-
 function clamp(value: number, min: number, max: number): number {
 	return Math.max(min, Math.min(max, value));
 }
@@ -139,14 +143,6 @@ function childSelectable(box: Box, selectable: boolean): boolean {
 	return selectableBy(box[layoutSymbol].style.userSelect, selectable);
 }
 
-function selectableWithin(element: Element | null): boolean {
-	for (let at = element; at; at = at.parent) {
-		const value = at[layoutSymbol].style.userSelect;
-		if (value !== undefined) return value !== "none";
-	}
-	return true;
-}
-
 /** Whether the parent placed the element, which it does not for a hidden one or one in the top layer. */
 function isPlaced(element: Element): boolean {
 	const node = element[layoutSymbol];
@@ -155,6 +151,11 @@ function isPlaced(element: Element): boolean {
 
 function isContain(element: Element): element is Box {
 	return element instanceof Box && element[layoutSymbol].style.userSelect === "contain";
+}
+
+function closestContain(element: Element, base: Box): Box {
+	for (let at = element; at !== base; at = at.parent!) if (isContain(at)) return at;
+	return base;
 }
 
 function elementOf(point: ElementPoint): Element {
@@ -228,16 +229,20 @@ function treeOrder(a: Element, b: Element): number | undefined {
 	return undefined;
 }
 
-/**
- * The dialog a press at the cell selects in. Null where a press selects nothing: over another element of the top layer,
- * or on the backdrop of a modal dialog. Undefined for the page.
- */
-function dialogAt(document: TuiDocument, x: number, y: number): Dialog | null | undefined {
-	const layers = topLayerRects(document);
-	for (let index = layers.length - 1; index >= 0; index--) {
-		const { element, rect, modal } = layers[index]!;
-		if (contains(rect, x, y)) return element instanceof Dialog ? element : null;
-		if (modal) return null;
+function selectionBaseAt(document: TuiDocument, x: number, y: number): Box | undefined {
+	const hit = hitTest(document, x, y);
+	if (!hit?.layer) return document.root;
+	return hit.layer instanceof Dialog && !hit.backdrop ? hit.layer : undefined;
+}
+
+function overInertContent(document: TuiDocument, x: number, y: number): boolean {
+	const hit = hitTest(document, x, y);
+	return hit?.backdrop === true && hit.element === document.root;
+}
+
+function hrefAround(element: Element): string | undefined {
+	for (let at: Element | null = element; at instanceof Span; at = at.parent) {
+		if (at.href) return at.href;
 	}
 	return undefined;
 }
@@ -277,27 +282,46 @@ function selectedText({ layout, ranges }: SelectableText, from: number, to: numb
 	return text;
 }
 
-function rowCount(text: SelectableText): number {
-	return text.layout.text === "" ? 0 : text.layout.lines.length;
-}
-
-function lineSpan({ layout, ranges }: SelectableText, line: number): LineSpan | undefined {
+function lineSpan({ block, layout, width, ranges }: SelectableText, line: number): LineSpan | undefined {
 	const row = layout.lines[line]!;
+	const ellipsis = rowEllipsis(block, layout, line, width);
+	const end = ellipsis?.cut ?? row.end;
 	let column = 0;
 	let span: LineSpan | undefined;
-	for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
-		const width = layout.graphemeWidth(index);
-		if (width > 0 && isSelectable(ranges, layout.graphemeStart(index))) {
+	for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < end; index++) {
+		const cells = layout.graphemeWidth(index);
+		if (cells > 0 && isSelectable(ranges, layout.graphemeStart(index))) {
 			span ??= { start: layout.graphemeStart(index), end: 0, left: column, right: 0 };
 			span.end = layout.graphemeEnd(index);
-			span.right = column + width;
+			span.right = column + cells;
 		}
-		column += width;
+		column += cells;
 	}
+	if (ellipsis) return withEllipsis(span, ranges, ellipsis);
 	if (span || !row.hardBreak) return span;
 	const selectedBreak =
 		row.end < layout.text.length ? isSelectable(ranges, row.end) : ranges.at(-1) === layout.text.length;
 	return selectedBreak ? { start: row.end, end: row.end, left: column, right: column } : undefined;
+}
+
+/** The span of a row, which takes in the ellipsis that ends the row where the ellipsis hides selectable text. */
+function withEllipsis(
+	span: LineSpan | undefined,
+	ranges: readonly number[],
+	ellipsis: RowEllipsis,
+): LineSpan | undefined {
+	const end = selectableEnd(ranges, ellipsis.end);
+	if (end <= ellipsis.cut) return span;
+	const start = span?.start ?? nearestSelectable(ranges, ellipsis.cut)!;
+	return { start, end, left: span?.left ?? ellipsis.column, right: ellipsis.column + 1 };
+}
+
+/** The end of the selectable text before an offset, or -1 where there is none. */
+function selectableEnd(ranges: readonly number[], offset: number): number {
+	for (let index = ranges.length - 2; index >= 0; index -= 2) {
+		if (ranges[index]! < offset) return Math.min(ranges[index + 1]!, offset);
+	}
+	return -1;
 }
 
 function logicalLine(text: string, offset: number): { start: number; end: number } {
@@ -328,10 +352,17 @@ function rowCell(scope: Box, leaf: AnsiComponentElement, row: number, col: numbe
 	return { kind: "row", scope, leaf, row, col, boundary: false };
 }
 
-function endOffset({ layout }: SelectableText, point: TextPoint): number {
+function endOffset(text: SelectableText, point: TextPoint): number {
+	const { layout } = text;
 	const { length } = layout.text;
 	if (point.boundary || point.offset >= length) return Math.min(point.offset, length);
-	return layout.graphemeEnd(layout.graphemeIndexAt(point.offset));
+	return ellipsisHiding(text, point.offset)?.end ?? layout.graphemeEnd(layout.graphemeIndexAt(point.offset));
+}
+
+/** The ellipsis that hides the text at an offset: one ending the offset's row, or a lineClamp that hides its row. */
+function ellipsisHiding({ block, layout, width, rows }: SelectableText, offset: number): RowEllipsis | undefined {
+	const ellipsis = rowEllipsis(block, layout, Math.min(layout.lineIndexAt(offset), rows - 1), width);
+	return ellipsis && offset >= ellipsis.cut && offset < ellipsis.end ? ellipsis : undefined;
 }
 
 function rowWidth(leaf: AnsiComponentElement, row: number): number {
@@ -355,7 +386,7 @@ function segmentOf({ element, rect, selectable }: VisibleLeaf, y: number, scope:
 	if (element instanceof TextBlock) {
 		const text = selectableText(element, selectable);
 		const line = y - rect.y;
-		const span = line < rowCount(text) ? lineSpan(text, line) : undefined;
+		const span = line < text.rows ? lineSpan(text, line) : undefined;
 		if (!span || span.left >= rect.width) return undefined;
 		return {
 			left: rect.x + span.left,
@@ -384,7 +415,7 @@ function leafStart({ element, rect, clip, selectable }: VisibleLeaf, scope: Box)
 	const end = first + clip.height;
 	if (element instanceof TextBlock) {
 		const text = selectableText(element, selectable);
-		for (let line = first; line < Math.min(end, rowCount(text)); line++) {
+		for (let line = first; line < Math.min(end, text.rows); line++) {
 			const span = lineSpan(text, line);
 			if (span) return textBoundary(scope, element, span.start);
 		}
@@ -403,7 +434,7 @@ function leafEnd({ element, rect, clip, selectable }: VisibleLeaf, scope: Box): 
 	const end = first + clip.height;
 	if (element instanceof TextBlock) {
 		const text = selectableText(element, selectable);
-		for (let line = Math.min(end, rowCount(text)) - 1; line >= first; line--) {
+		for (let line = Math.min(end, text.rows) - 1; line >= first; line--) {
 			const span = lineSpan(text, line);
 			if (span) return textBoundary(scope, element, span.end);
 		}
@@ -449,10 +480,13 @@ function isEmpty(rect: Rect): boolean {
 	return rect.width === 0 || rect.height === 0;
 }
 
-/** The deepest element at the cell in the scope, without going into a box set to contain. */
-function hitTest(scope: Box, { rect, clip, bound }: Placed, x: number, y: number, selectable: boolean): Hit {
-	const hit = elementAt(scope, rect, clip, bound, x, y, isContain) ?? { element: scope, rect, clip, bound };
-	return { ...hit, selectable: selectableIn(scope, hit.element, selectable) };
+function selectionHitAt(scope: Box, { rect, clip, bound }: Placed, x: number, y: number, selectable: boolean): Hit {
+	const target = pointerTargetAt(scope, rect, clip, bound, x, y, isContain) ?? { element: scope, rect, clip, bound };
+	const painted =
+		target.element !== scope && isContain(target.element)
+			? target
+			: (elementInFlowAt(target.element, target.rect, target.clip, target.bound, x, y, isContain) ?? target);
+	return { ...painted, selectable: selectableIn(scope, painted.element, selectable) };
 }
 
 /** Whether the parent of an element in the scope lets its children be selected, when the scope's parent does or not. */
@@ -465,15 +499,17 @@ function selectableIn(scope: Box, element: Element, selectable: boolean): boolea
 }
 
 function graphemeAt(text: SelectableText, rect: Rect, x: number, y: number): number | undefined {
-	const { layout } = text;
+	const { block, layout, width, rows } = text;
 	const line = y - rect.y;
-	if (line >= rowCount(text)) return undefined;
+	if (line >= rows) return undefined;
+	const ellipsis = rowEllipsis(block, layout, line, width);
+	if (ellipsis && x >= rect.x + ellipsis.column) return ellipsis.cut;
 	const row = layout.lines[line]!;
 	let left = rect.x;
 	for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
-		const width = layout.graphemeWidth(index);
-		if (width > 0 && x < left + width) return layout.graphemeStart(index);
-		left += width;
+		const cells = layout.graphemeWidth(index);
+		if (cells > 0 && x < left + cells) return layout.graphemeStart(index);
+		left += cells;
 	}
 	return undefined;
 }
@@ -489,13 +525,10 @@ function textPointAt(block: TextBlock, rect: Rect, x: number, y: number, selecta
 
 function startsSelection({ element, rect, selectable }: Hit, x: number, y: number): boolean {
 	if (element instanceof TextControl) return false;
-	if (selectable && !(element instanceof Box)) return true;
-	if (element instanceof TextBlock) {
-		const text = selectableText(element, selectable);
-		const offset = graphemeAt(text, rect, x, y);
-		if (offset !== undefined) return isSelectable(text.ranges, offset);
-	}
-	return selectableBy(element[layoutSymbol].style.userSelect, selectable);
+	let pressed: Element = element;
+	if (element instanceof TextBlock) pressed = spanAt(element, x - rect.x, y - rect.y) ?? element;
+	while (pressed !== element && pressed[layoutSymbol].style.userSelect === undefined) pressed = pressed.parent!;
+	return selectableBy(pressed[layoutSymbol].style.userSelect, selectable);
 }
 
 function blankRows(box: Box, rect: Rect, top: number, bottom: number): number {
@@ -524,7 +557,7 @@ function markShownRows(box: Box, rect: Rect, top: number, bottom: number, shown:
 			markShownRows(child, placed, top, bottom, shown);
 			continue;
 		}
-		const rows = child instanceof TextBlock ? rowCount(selectableText(child, true)) : placed.height;
+		const rows = child instanceof TextBlock ? selectableText(child, true).rows : placed.height;
 		for (let y = Math.max(top, placed.y); y < Math.min(bottom, placed.y + rows); y++) {
 			if (!(child instanceof AnsiComponentElement) || showsContent(child, placed, y)) shown[y - top] = 1;
 		}
@@ -577,8 +610,98 @@ function hasSelectableLeaf(element: Element, selectable: boolean): boolean {
 	if (element instanceof AnsiComponentElement) {
 		return (
 			selectableBy(element[layoutSymbol].style.userSelect, selectable) &&
-			element[renderedSymbol].lines.some((line) => !isImageLine(line) && stripTerminalSequences(line).trim() !== "")
+			element[renderedSymbol].lines.some(isTextRow)
 		);
+	}
+	return false;
+}
+
+function isTextRow(line: string): boolean {
+	return !isImageLine(line) && stripTerminalSequences(line).trim() !== "";
+}
+
+/**
+ * The point at the end of the last selectable text in the element, or at the start of the first, in the scope, where a
+ * box set to contain counts as one piece. A hidden element or one in the top layer has none, but one not laid out yet
+ * does.
+ */
+function textEdgeIn(element: Element, selectable: boolean, scope: Box, atEnd: boolean): ElementPoint | undefined {
+	if (!element[layoutSymbol].placedByParent) return undefined;
+	if (isContain(element)) return edgeOf(scope, element, atEnd);
+	if (element instanceof Box) {
+		const inner = childSelectable(element, selectable);
+		const children = element[layoutSymbol].children;
+		for (let index = 0; index < children.length; index++) {
+			const point = textEdgeIn(children[atEnd ? children.length - 1 - index : index]!, inner, scope, atEnd);
+			if (point) return point;
+		}
+		return undefined;
+	}
+	if (element instanceof TextBlock) {
+		const { ranges } = selectableText(element, selectable);
+		if (ranges.length === 0) return undefined;
+		return textBoundary(scope, element, atEnd ? ranges.at(-1)! : ranges[0]!);
+	}
+	if (!(element instanceof AnsiComponentElement) || !selectableBy(element[layoutSymbol].style.userSelect, selectable)) {
+		return undefined;
+	}
+	const { lines } = element[renderedSymbol];
+	const row = atEnd ? lines.findLastIndex(isTextRow) : lines.findIndex(isTextRow);
+	return row < 0 ? undefined : rowBoundary(scope, element, row, atEnd ? rowWidth(element, row) : 0);
+}
+
+function isInScope(point: ElementPoint): boolean {
+	return point.scope.contains(elementOf(point)) && point.scope.isConnected;
+}
+
+/**
+ * Where a point in a child of `parent` that `leaves` picks can go once the child leaves the document, best first. As a
+ * browser moves an end of a range out of a node it removes, the point goes to the end of the nearest selectable text
+ * before the child in its scope, or else to the start of the nearest one after it. Text in a sibling that leaves too
+ * goes first, for when the sibling is put back. Undefined for any other point, and for one whose scope leaves too.
+ */
+function removalPoints(
+	point: ElementPoint,
+	parent: Element,
+	leaves: (child: Element) => boolean,
+): ElementPoint[] | undefined {
+	const { scope } = point;
+	let removed = elementOf(point);
+	while (removed.parent !== parent) {
+		if (removed === scope || removed.parent === null) return undefined;
+		removed = removed.parent;
+	}
+	if (removed === scope || !leaves(removed)) return undefined;
+	const points: ElementPoint[] = [];
+	if (!addTextBeside(points, scope, removed, leaves, true)) addTextBeside(points, scope, removed, leaves, false);
+	return points;
+}
+
+/**
+ * Adds the edges of the selectable text on one side of the removed child in its scope, nearest first, up to the first
+ * one that stays in the document, and returns whether there was such a one.
+ */
+function addTextBeside(
+	points: ElementPoint[],
+	scope: Box,
+	removed: Element,
+	leaves: (child: Element) => boolean,
+	before: boolean,
+): boolean {
+	const step = before ? -1 : 1;
+	for (let at = removed; at !== scope; ) {
+		const parent = at.parent;
+		if (parent === null) return false;
+		const siblings = parent[layoutSymbol].children;
+		const selectable = selectableWithin(parent);
+		for (let index = siblings.indexOf(at) + step; index >= 0 && index < siblings.length; index += step) {
+			const sibling = siblings[index]!;
+			const point = textEdgeIn(sibling, selectable, scope, before);
+			if (!point) continue;
+			points.push(point);
+			if (at !== removed || !leaves(sibling)) return true;
+		}
+		at = parent;
 	}
 	return false;
 }
@@ -733,38 +856,35 @@ class TextCollector {
 }
 
 export class ElementSelectionModel implements SelectionModel<ElementPoint> {
-	readonly clickKeepsSelection = true;
 	private readonly document: TuiDocument;
 	private readonly cells: () => CellBuffer | undefined;
+	private readonly onLegacyScrollbar: (x: number, y: number) => boolean;
 	private readonly linesBeforeEffects = new Map<AnsiComponentElement, readonly string[]>();
 
-	constructor(document: TuiDocument, cells: () => CellBuffer | undefined) {
+	constructor(
+		document: TuiDocument,
+		cells: () => CellBuffer | undefined,
+		onLegacyScrollbar: (x: number, y: number) => boolean,
+	) {
 		this.document = document;
 		this.cells = cells;
+		this.onLegacyScrollbar = onLegacyScrollbar;
 	}
 
-	/**
-	 * Where a press at the cell starts a selection. One in a dialog selects in the dialog, as in a box set to contain;
-	 * one on the backdrop of a modal dialog, over another element of the top layer or over an overlay starts none.
-	 */
 	pressAt(x: number, y: number, overOverlay: boolean): ElementPoint | undefined {
-		const dialog = dialogAt(this.document, x, y);
-		if (dialog === null || (dialog === undefined && overOverlay)) return undefined;
-		const base = dialog ?? this.document.root;
+		const base = selectionBaseAt(this.document, x, y);
+		if (!base || (base === this.document.root && overOverlay)) return undefined;
 		const placed = placementIn(this.document.root, base);
 		if (!placed || placed.clip.width === 0 || placed.clip.height === 0) return undefined;
 		const { clip } = placed;
 		const column = clamp(x, clip.x, clip.x + clip.width - 1);
 		const row = clamp(y, clip.y, clip.y + clip.height - 1);
 		return this.inFrame(() => {
-			let scope: Box = base;
-			let hit = hitTest(scope, placed, column, row, selectableWithin(scope.parent));
-			while (hit.element !== scope && isContain(hit.element)) {
-				scope = hit.element;
-				hit = hitTest(scope, hit, column, row, hit.selectable);
-			}
-			if (!startsSelection(hit, column, row)) return undefined;
-			let point = this.pointIn(scope, column, row, undefined);
+			const pressed =
+				pointerTargetAt(base, placed.rect, clip, placed.bound, column, row) ?? { ...placed, element: base };
+			const selectable = selectableWithin(pressed.element.parent);
+			if (!startsSelection({ ...pressed, selectable }, column, row)) return undefined;
+			let point = this.pointIn(closestContain(pressed.element, base), column, row, undefined);
 			// A press beside a box set to contain starts at the nearest text in it, as on any margin. From the box's edge, a
 			// drag could only take all of the box or none of it.
 			while (point?.kind === "edge") point = this.pointIn(point.box, column, row, undefined);
@@ -773,6 +893,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	}
 
 	pointAt(x: number, y: number, anchor: ElementPoint): ElementPoint | undefined {
+		if (overInertContent(this.document, x, y)) return undefined;
 		return this.inFrame(() => this.pointIn(anchor.scope, x, y, anchor));
 	}
 
@@ -842,10 +963,11 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	}
 
 	linkAt(x: number, y: number): string | undefined {
+		const hit = hitTest(this.document, x, y);
+		if (!hit || (!hit.layer && this.onLegacyScrollbar(x, y))) return undefined;
+		if (!(hit.element instanceof AnsiComponentElement)) return hrefAround(hit.element);
 		const cells = this.cells();
-		if (!cells || dialogAt(this.document, x, y) === null) return undefined;
-		const link = cells.links[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)];
-		return link ? parseOsc8Hyperlink(link)?.url : undefined;
+		return cells?.hrefs[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)] || undefined;
 	}
 
 	isAttached(point: ElementPoint): boolean {
@@ -913,7 +1035,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 						const text = selectableText(child, inner);
 						const from = childOnStart && start.kind === "text" ? start.offset : 0;
 						const to = childOnEnd && end.kind === "text" ? endOffset(text, end) : Number.POSITIVE_INFINITY;
-						highlightText(text, childScreen, childClip, from, to, buffer, rowShift);
+						highlightText(child, text, childScreen, childClip, from, to, buffer, rowShift);
 					} else if (child instanceof AnsiComponentElement && selectableBy(child[layoutSymbol].style.userSelect, inner)) {
 						const rowStart = childOnStart && start.kind === "row" ? start : undefined;
 						const rowEnd = childOnEnd && end.kind === "row" ? end : undefined;
@@ -939,7 +1061,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		const column = clamp(x, clip.x, clip.x + clip.width - 1);
 		const row = clamp(y, clip.y, clip.y + clip.height - 1);
 		const selectable = selectableWithin(scope.parent);
-		const hit = hitTest(scope, placed, column, row, selectable);
+		const hit = selectionHitAt(scope, placed, column, row, selectable);
 		const { element } = hit;
 		if (anchor && element !== scope && isContain(element)) return edgeToward(anchor, element);
 		if (element instanceof AnsiComponentElement && selectableBy(element[layoutSymbol].style.userSelect, hit.selectable)) {
@@ -984,15 +1106,18 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 	}
 }
 
-function invertCells(buffer: CellBuffer, y: number, from: number, to: number, clip: Rect): void {
+function invertCells(buffer: CellBuffer, leaf: Element, y: number, from: number, to: number, clip: Rect): void {
 	if (y < 0 || y >= buffer.height) return;
 	const start = Math.max(from, clip.x, 0);
 	const end = Math.min(to, clip.x + clip.width, buffer.width);
 	const row = y * buffer.width;
-	for (let x = start; x < end; x++) buffer.attrs[row + x]! |= CellAttr.Inverse;
+	for (let cell = row + start; cell < row + end; cell++) {
+		if (!buffer.paintedOver(cell, leaf)) buffer.attrs[cell]! |= CellAttr.Inverse;
+	}
 }
 
 function highlightText(
+	leaf: TextBlock,
 	text: SelectableText,
 	rect: Rect,
 	clip: Rect,
@@ -1001,18 +1126,19 @@ function highlightText(
 	buffer: CellBuffer,
 	rowShift: number,
 ): void {
-	const { layout, ranges } = text;
-	const endLine = Math.min(clip.y + clip.height - rect.y, rowCount(text));
+	const { layout, ranges, rows } = text;
+	const endLine = Math.min(clip.y + clip.height - rect.y, rows);
 	for (let line = Math.max(clip.y - rect.y, layout.lineIndexAt(from)); line < endLine; line++) {
 		const row = layout.lines[line]!;
 		if (row.start >= to) break;
+		const rowEnd = rowEllipsis(leaf, layout, line, text.width)?.cut ?? row.end;
 		let x = rect.x;
-		for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < row.end; index++) {
+		for (let index = layout.graphemeIndexAt(row.start); layout.graphemeStart(index) < rowEnd; index++) {
 			const offset = layout.graphemeStart(index);
 			if (offset >= to) break;
 			const width = layout.graphemeWidth(index);
 			if (width > 0 && offset >= from && isSelectable(ranges, offset)) {
-				invertCells(buffer, rect.y + line - rowShift, x, x + width, clip);
+				invertCells(buffer, leaf, rect.y + line - rowShift, x, x + width, clip);
 			}
 			x += width;
 		}
@@ -1037,13 +1163,18 @@ function highlightRows(
 		const line = lines[row]!;
 		if (isImageLine(line)) continue;
 		const columns = rowColumns(line, row, start, end);
-		invertCells(buffer, rect.y + shown - rowShift, rect.x + columns.start, rect.x + columns.end, clip);
+		invertCells(buffer, leaf, rect.y + shown - rowShift, rect.x + columns.start, rect.x + columns.end, clip);
 	}
 }
 
 /** The selection in the text of a document, outside its text controls. */
 export class PageSelection extends TextSelection<ElementPoint> implements SelectionHolder {
 	private readonly document: TuiDocument;
+	/**
+	 * For each point the selection holds whose element left the document since the selection last settled, where it can
+	 * go instead, best first. It settles on the first of itself and these that is in the document by then.
+	 */
+	private fallbacks: Map<ElementPoint, readonly ElementPoint[]> | undefined;
 
 	constructor(document: TuiDocument, model: ElementSelectionModel) {
 		super(model);
@@ -1055,7 +1186,56 @@ export class PageSelection extends TextSelection<ElementPoint> implements Select
 		super.pressAt(x, y, overOverlay);
 	}
 
+	override releaseAt(x: number, y: number): SelectionRelease | undefined {
+		this.settle();
+		return super.releaseAt(x, y);
+	}
+
+	protected override releaseExtends(inPlace: boolean): boolean {
+		return !inPlace;
+	}
+
+	override dropDetached(): void {
+		this.settle();
+		super.dropDetached();
+	}
+
 	[collapseSelectionSymbol](): void {
 		this.clear();
+	}
+
+	// The DOM standard moves a live range end to (parent, index) as soon as its node is removed. Here an end moves in a
+	// microtask, or at a frame or a release that comes first, and stays where it was when its node is put back
+	// synchronously, because updates still move elements by taking them out and putting them back.
+	[removingChildrenSymbol](parent: Element, leaves: (child: Element) => boolean): void {
+		inDocumentFrame(this.document[textSweepSymbol], () => {
+			for (const point of this.points()) {
+				// When what the point would settle on now leaves, where that can go replaces the fallbacks after it.
+				const chain = [point, ...(this.fallbacks?.get(point) ?? [])];
+				const current = chain.findIndex(isInScope);
+				const next = current < 0 ? undefined : removalPoints(chain[current]!, parent, leaves);
+				if (!next) continue;
+				if (!this.fallbacks) {
+					this.fallbacks = new Map();
+					queueMicrotask(() => this.settle());
+				}
+				this.fallbacks.set(point, [...chain.slice(1, current + 1), ...next]);
+			}
+		});
+	}
+
+	/**
+	 * Moves each point whose element left the document to the first of its fallbacks in the document, as a browser
+	 * moves a range, and ends the selection if one has none.
+	 */
+	private settle(): void {
+		const { fallbacks } = this;
+		if (!fallbacks) return;
+		this.fallbacks = undefined;
+		// Rather than moved, a press that has selected nothing yet goes with its element, so its release is a click.
+		if (!this.pressSelectedNothing) {
+			this.movePoints((point) => [point, ...(fallbacks.get(point) ?? [])].find(isInScope) ?? point);
+		}
+		super.dropDetached();
 	}
 }

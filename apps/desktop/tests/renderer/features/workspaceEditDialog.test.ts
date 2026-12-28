@@ -7,6 +7,7 @@ import type { AppHost } from '../../../src/renderer/core/api';
 import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { hostsStore } from '../../../src/renderer/client/stores';
+import { getByRole, getByText } from './helpers/dom';
 
 
 
@@ -603,5 +604,36 @@ describe('WorkspaceEditDialog remote directories', () => {
 
     document.querySelector<HTMLButtonElement>('.we-add-directory')!.click();
     await vi.waitFor(() => expect(document.querySelector('.we-pick-error')).not.toBeNull());
+  });
+
+  it.each([
+    ['nothing new', async () => ['/a/second'], 'No importable directories in this project local.toml'],
+    ['an unreadable config', async (): Promise<undefined> => undefined, 'Failed to read the project config'],
+    ['a lost connection', async (): Promise<never> => { throw new Error('offline'); }, 'Failed to read the project config'],
+  ] as const)('explains an import that brought %s and keeps the directories', async (_case, importProjectConfig, text) => {
+    const { submit } = mountDialog({ initialDirs: ['/a/root', '/a/second'], importProjectConfig: importProjectConfig as never });
+    await nextTick();
+    getByRole(document.body, 'button', { name: 'Import config from primary directory' }).click();
+
+    await vi.waitFor(() => expect(getByText(document.body, text)).toBeTruthy());
+    submitButton().click();
+    expect(submit.mock.calls).toEqual([[{ name: 'root', dirs: ['/a/root', '/a/second'], projectConfigDirs: [] }]]);
+  });
+
+  it('submits with Enter in the name field but not while an input method is composing', async () => {
+    const { submit, cancel } = mountDialog({ initialDirs: ['/a/root'] });
+    await setName('My project');
+    nameInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+    nameInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }));
+    await nextTick();
+    expect(submit).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(nameInput().value).toBe('My project');
+
+    nameInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(submit.mock.calls[0]![0]).toMatchObject({ name: 'My project', dirs: ['/a/root'] });
+    nameInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });

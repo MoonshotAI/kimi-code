@@ -17,7 +17,7 @@ export interface LocalProjectOption {
 export function useExtensionsPageData(options: {
   active: Ref<boolean>;
   plugins: Pick<ReturnType<typeof usePlugins>, 'state' | 'customMarketplaceGroups' | 'refresh' | 'clearRowErrors'> &
-    Partial<Pick<ReturnType<typeof usePlugins>, 'refreshInstalledOnly'>>;
+    Partial<Pick<ReturnType<typeof usePlugins>, 'refreshInstalledOnly' | 'refreshCustomMarketplaces'>>;
   skills: ReturnType<typeof useSkills>;
   mcp: ReturnType<typeof useMcpEntries>;
   localProjects: ComputedRef<readonly LocalProjectOption[]>;
@@ -111,9 +111,20 @@ export function useExtensionsPageData(options: {
   }
 
   function refreshCurrentInstalledTab(): void {
-    if (installedTab.value === 'plugins') void refreshAuthorizations();
-    else if (installedTab.value === 'skills') void skills.refresh(skillsProjectId.value);
-    else void refreshMcpList(mcpProjectId.value);
+    if (installedTab.value === 'plugins') {
+      if (
+        state.uiPluginsEnabled &&
+        !(state.customMarketplacesLoaded ?? false) &&
+        !state.customMarketplacesLoading
+      ) {
+        void plugins.refreshCustomMarketplaces?.();
+      }
+      void refreshAuthorizations();
+    } else if (installedTab.value === 'skills') {
+      void skills.refresh(skillsProjectId.value);
+    } else {
+      void refreshMcpList(mcpProjectId.value);
+    }
   }
 
   watch(
@@ -124,6 +135,9 @@ export function useExtensionsPageData(options: {
         loadedOnce = true;
         clearRowErrors();
         connectEvents();
+        if (topTab.value === 'installed' && !state.loaded) {
+          void plugins.refreshInstalledOnly?.();
+        }
         void refresh(true).then(() => {
           void refreshAuthorizations();
           if (topTab.value !== 'installed') return;

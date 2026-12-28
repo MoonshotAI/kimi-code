@@ -264,9 +264,9 @@ export async function writeToolInteractiveSession({ spec, entry, work, model, en
     };
 
     model.script(
-      bash({ command: 'sleep 30', run_in_background: true, disable_timeout: true, description: 'long task to stop' }),
+      call('Bash', { command: 'sleep 30', run_in_background: true, disable_timeout: true, description: 'long task to stop' }),
       (request: ModelRequest) => taskStop(lastBashTaskId(request)),
-      bash({ command: 'printf "legacy-task-payload-4242\\n"', run_in_background: true, disable_timeout: true, description: 'release smoke task' }),
+      call('Bash', { command: 'printf "legacy-task-payload-4242\\n"', run_in_background: true, disable_timeout: true, description: 'release smoke task' }),
       (request: ModelRequest) => call('WaitFor', { timeout: 30, task_id: lastBashTaskId(request) }),
       (request: ModelRequest) => taskOutput(lastBashTaskId(request)),
       call('TaskList', {}),
@@ -309,7 +309,7 @@ export async function writeToolInteractiveSession({ spec, entry, work, model, en
 
     model.script(
       call('ReadMediaFile', { path: 'pixel.png', full_resolution: true }),
-      bash({ command: 'ls', timeout: 45, disable_timeout: false }),
+      call('Bash', { command: 'ls', timeout: 45, disable_timeout: false }),
       call('FetchURL', { url: localUrl }),
       agent({ prompt: subagentPrompt, description: 'Summarise notes' }),
       askUserQuestion({ questions: [{ question: 'Which colour label?', header: 'label', options: [{ label: 'Blue' }, { label: 'Green' }] }] }),

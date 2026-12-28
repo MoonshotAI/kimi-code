@@ -9,7 +9,7 @@ import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE, DaemonApiError } from '../../..
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
-import { authStore } from '../../../src/renderer/client/stores/auth';
+import { authStore, setAuthHooks } from '../../../src/renderer/client/stores/auth';
 import { modelsStore } from '../../../src/renderer/client/stores/models';
 
 
@@ -815,6 +815,54 @@ describe('kimi.auth — enterprise workspaces and membership revocation', () => 
     expect(authStore().managedWorkspacesError).toBe('Workspace directory temporarily unavailable');
   });
 
+  it('drops the team name of the account when the user goes back to the personal workspace', async () => {
+    const entry = (key: string, name: string, current: boolean) => ({
+      key, kind: key === 'personal' ? 'personal' : 'business', name, current, disabled: false, switchable: true, roles: [],
+    });
+    let answer!: (result: ManagedUserInfoResult) => void;
+    const getUserInfo = vi.fn()
+      .mockResolvedValueOnce({ kind: 'ok', userInfo: { ...profile, workspaceName: 'Acme Studio' } })
+      .mockImplementationOnce(() => new Promise<ManagedUserInfoResult>((resolve) => { answer = resolve; }))
+      .mockResolvedValue({ kind: 'ok', userInfo: profile });
+    initClientApi(createFakeKimiWebApi({
+      getAuth: vi.fn().mockResolvedValue(AUTHENTICATED),
+      getUserInfo,
+      listManagedWorkspaces: vi.fn().mockResolvedValue({
+        kind: 'ok', workspaces: [entry('personal', 'Personal', false), entry('business:biz_42', 'Acme Studio', true)],
+      }),
+      switchManagedWorkspace: vi.fn().mockResolvedValue({ kind: 'ok', provider: 'managed:kimi-code', target: { kind: 'personal' } }),
+    } as never));
+
+    await authStore().checkAuth();
+    await flushUserInfo();
+    expect(authStore().managedUserInfo).toMatchObject({ workspaceName: 'Acme Studio' });
+    const switching = authStore().switchManagedWorkspace({ kind: 'personal' }, 'Personal');
+    await vi.waitFor(() => expect(getUserInfo).toHaveBeenCalledTimes(2));
+    expect(authStore().managedUserInfo).toEqual(profile);
+    answer({ kind: 'ok', userInfo: profile });
+    await expect(switching).resolves.toMatchObject({ ok: true });
+  });
+
+  it('knows the user is signed out right after signing out, and says so when signing out fails', async () => {
+    let signedIn = true;
+    const logout = vi.fn().mockRejectedValueOnce(new Error('offline')).mockImplementation(async () => {
+      signedIn = false;
+      return { loggedOut: true };
+    });
+    initClientApi(createFakeKimiWebApi({
+      getAuth: vi.fn().mockImplementation(async () => (signedIn ? AUTHENTICATED : ANONYMOUS)),
+      getUserInfo: vi.fn().mockResolvedValue({ kind: 'ok', userInfo: profile }),
+      logout,
+    } as never));
+    await authStore().checkAuth();
+    await flushUserInfo();
+
+    await authStore().logout();
+    expect(authStore().signedIn).toBe(true);
+    await authStore().logout();
+    expect(authStore()).toMatchObject({ authChecked: true, signedIn: false, managedUserInfo: null });
+  });
+
   it('resolves probeMembership as soon as getUserInfo finishes without waiting on a slow listManagedWorkspaces call', async () => {
     let resolveWorkspaces!: (value: ManagedWorkspacesResult) => void;
     initClientApi(createFakeKimiWebApi({
@@ -1285,5 +1333,147 @@ describe('kimi.auth — enterprise workspaces and membership revocation', () => 
     expect(observedLoadingAtRefresh).toEqual([false]);
     expect(authStore().managedWorkspacesLoading).toBe(false);
     expect(authStore().managedWorkspaces.find((ws) => ws.key === 'business:biz_42')?.disabled).toBe(true);
+  });
+});
+
+describe('signing out and switching workspaces when something goes wrong', () => {
+  const PERSONAL = { key: 'personal', kind: 'personal', name: 'Kimi User', disabled: false } as const;
+  const ACME = { key: 'business:biz_42', kind: 'business', businessId: 'biz_42', name: 'Acme Studio', disabled: false } as const;
+  const REVOKED = { kind: 'error', status: 401, errorCode: 'REASON_BUSINESS_MEMBER_REMOVED', message: 'Removed.' } as const;
+  const reload = vi.fn(async () => {});
+  const pushOperationFailure = vi.fn();
+
+  function account(current: 'personal' | 'business', calls: Record<string, unknown>, authAfter: () => Promise<unknown> = async () => ANONYMOUS) {
+    const state = { signedIn: true };
+    const logout = vi.fn(async () => {
+      state.signedIn = false;
+      return { loggedOut: true };
+    });
+    const switchManagedWorkspace = vi.fn(async (): Promise<ManagedWorkspaceSwitchResult> => ({ kind: 'ok' } as ManagedWorkspaceSwitchResult));
+    initClientApi(createFakeKimiWebApi({
+      getAuth: async () => (state.signedIn ? AUTHENTICATED : authAfter()),
+      getUserInfo: async () => ({ kind: 'ok', userInfo: current === 'business' ? { ...profile, workspaceName: ACME.name } : profile }),
+      listManagedWorkspaces: async () => ({
+        kind: 'ok',
+        workspaces: [{ ...PERSONAL, current: current === 'personal' }, { ...ACME, current: current === 'business' }],
+      }),
+      logout,
+      switchManagedWorkspace,
+      ...calls,
+    } as never));
+    return { state, logout, switchManagedWorkspace };
+  }
+
+  async function signIn(): Promise<void> {
+    await authStore().checkAuth();
+    await vi.waitFor(() => expect([authStore().userInfoStatus, authStore().workspacesStatus]).toEqual(['ready', 'ready']));
+  }
+
+  beforeEach(() => {
+    reload.mockReset().mockResolvedValue(undefined);
+    pushOperationFailure.mockReset();
+    setAuthHooks({ reload, pushOperationFailure });
+  });
+
+  afterEach(() => setAuthHooks(null));
+
+  it.each([
+    { name: 'the server confirms it', authAfter: async () => ANONYMOUS },
+    { name: 'the server cannot be asked again', authAfter: async () => { throw new Error('offline'); } },
+  ])('stays signed in when a sign-out is refused, and forgets the account once it went through and $name', async ({ authAfter }) => {
+    const refusal = new Error('keychain is locked');
+    const { logout } = account('personal', {}, authAfter);
+    logout.mockRejectedValueOnce(refusal);
+    await signIn();
+
+    await authStore().logout();
+    expect(pushOperationFailure.mock.calls).toEqual([['logout', refusal]]);
+    expect(authStore().signedIn).toBe(true);
+    expect(authStore().managedUserInfo).toEqual(profile);
+    expect(reload).not.toHaveBeenCalled();
+
+    await authStore().logout();
+    expect(pushOperationFailure).toHaveBeenCalledTimes(1);
+    expect(authStore()).toMatchObject({ signedIn: false, managedUserInfo: null, managedWorkspaces: [], recentWorkspaceKeys: [] });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts no switch while signed out or while another one is running', async () => {
+    let finish!: (result: ManagedWorkspaceSwitchResult) => void;
+    const { switchManagedWorkspace } = account('personal', {});
+    switchManagedWorkspace.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await expect(authStore().switchManagedWorkspace({ kind: 'personal' })).resolves.toEqual({ ok: false });
+    expect(switchManagedWorkspace).not.toHaveBeenCalled();
+
+    await signIn();
+    const first = authStore().switchManagedWorkspace({ kind: 'business', businessId: 'biz_42' }, ACME.name);
+    await expect(authStore().switchManagedWorkspace({ kind: 'personal' })).resolves.toEqual({ ok: false });
+    expect(switchManagedWorkspace.mock.calls).toEqual([[{ kind: 'business', businessId: 'biz_42' }]]);
+    expect(authStore().switchingWorkspaceKey).toBe('business:biz_42');
+
+    authStore().resetAuth();
+    finish({ kind: 'ok' } as ManagedWorkspaceSwitchResult);
+    await expect(first).resolves.toEqual({ ok: false, revoked: false });
+    expect(authStore()).toMatchObject({ signedIn: false, managedWorkspaces: [], switchingWorkspaceKey: null });
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('drops the company name on the way back to the personal account and passes a failed refresh on', async () => {
+    const seen: unknown[] = [];
+    let switched = false;
+    account('business', {
+      getUserInfo: async () => {
+        if (switched) seen.push([authStore().managedUserInfo?.workspaceName, authStore().currentManagedWorkspace?.key]);
+        return { kind: 'ok', userInfo: switched ? profile : { ...profile, workspaceName: ACME.name } };
+      },
+      switchManagedWorkspace: async () => {
+        switched = true;
+        return { kind: 'ok', warning: 'Restart open sessions.' };
+      },
+      listManagedWorkspaces: async () => ({ kind: 'ok', workspaces: [{ ...PERSONAL, current: switched }, { ...ACME, current: !switched }] }),
+    });
+    await signIn();
+    expect(authStore().managedUserInfo?.workspaceName).toBe('Acme Studio');
+    reload.mockRejectedValueOnce(new Error('sessions did not load'));
+
+    await expect(authStore().switchManagedWorkspace({ kind: 'personal' })).resolves.toEqual({
+      ok: true, warning: 'Restart open sessions. sessions did not load',
+    });
+    expect(seen).toEqual([[undefined, 'personal']]);
+    expect(authStore().recentWorkspaceKeys).toEqual(['personal', 'business:biz_42']);
+  });
+
+  it('keeps the current workspace and gives the reason when the request does not get through', async () => {
+    account('personal', { switchManagedWorkspace: async () => { throw new Error('connection reset'); } });
+    await signIn();
+    await expect(authStore().switchManagedWorkspace({ kind: 'business', businessId: 'biz_42' })).resolves.toEqual({
+      ok: false, message: 'connection reset',
+    });
+    expect(authStore().currentManagedWorkspace?.key).toBe('personal');
+    expect(authStore().switchingWorkspaceKey).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: 'the switch itself', calls: { switchManagedWorkspace: async () => REVOKED } },
+    { name: 'the profile read after it', later: { getUserInfo: async () => REVOKED } },
+  ])('signs out a removed company member when $name says so', async ({ calls = {}, later = {} }) => {
+    const { logout, state } = account('personal', calls);
+    await signIn();
+    if ('getUserInfo' in later) {
+      initClientApi(createFakeKimiWebApi({
+        getAuth: async () => (state.signedIn ? AUTHENTICATED : ANONYMOUS),
+        listManagedWorkspaces: async () => ({ kind: 'ok', workspaces: [{ ...PERSONAL, current: true }] }),
+        switchManagedWorkspace: async () => ({ kind: 'ok' }),
+        logout,
+        ...later,
+      } as never));
+    }
+    await expect(authStore().switchManagedWorkspace({ kind: 'business', businessId: 'biz_42' }, ACME.name)).resolves.toEqual({
+      ok: false, revoked: true,
+    });
+    await vi.waitFor(() => expect(authStore().authChecked).toBe(true));
+    expect(logout.mock.calls).toEqual([[{ reason: 'revoked' }]]);
+    expect(authStore()).toMatchObject({ signedIn: false, businessMembershipRevokedOpen: true, managedWorkspaces: [] });
   });
 });

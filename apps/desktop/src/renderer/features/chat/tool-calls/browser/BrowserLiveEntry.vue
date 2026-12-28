@@ -78,7 +78,7 @@ function show(): void {
   gap: var(--space-2);
   flex: none;
   margin-block: calc(var(--space-05) * -1);
-  animation: kimi-card-in var(--duration-base) var(--ease-out);
+  animation: kimi-card-in var(--duration-base) var(--ease-out) backwards;
 }
 @media (prefers-reduced-motion: reduce) {
   .ble {

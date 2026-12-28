@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { expandWorkspacePathTilde } from '../../core/lib';
+import { expandWorkspacePathTilde, isHomePathInput } from '../../core/lib';
 import { absoluteFilePath } from '../lib/displayPath';
 
 export interface FileContextMenuState {
@@ -38,7 +38,7 @@ export function isAbsoluteFilePath(path: string): boolean {
 }
 
 export function resolveFileMenuPath(path: string, cwd?: string, homePath = ''): string {
-  if ((path === '~' || path.startsWith('~/')) && !homePath) return path;
+  if (isHomePathInput(path) && !homePath) return path;
   return absoluteFilePath({ path: expandWorkspacePathTilde(path, homePath), cwd });
 }
 

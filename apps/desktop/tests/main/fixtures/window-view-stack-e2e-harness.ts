@@ -370,6 +370,8 @@ const MENU_SURFACES = [
   'full-window-global-confirm-dialog',
 ] as const;
 
+const WINDOW_SIZE = { width: 1280, height: 820 };
+
 function panelBoundsForEnv(windowEnv: (typeof WINDOW_ENVIRONMENTS)[number]): Rectangle {
   if (windowEnv === 'narrow-chat-wide-browser') {
     return { x: 180, y: 56, width: 820, height: 540 };
@@ -413,8 +415,7 @@ async function run(): Promise<void> {
 
   const win = createMainWindow(
     {
-      width: 1280,
-      height: 820,
+      ...WINDOW_SIZE,
       show: false,
       enableLargerThanScreen: true,
       frame: false,
@@ -431,6 +432,8 @@ async function run(): Promise<void> {
   );
   setMainWindow(win);
   showQuiet(win);
+  win.setContentSize(WINDOW_SIZE.width, WINDOW_SIZE.height);
+  assert.deepEqual(win.getContentSize(), [WINDOW_SIZE.width, WINDOW_SIZE.height], 'the layout needs its full window size, also on a smaller screen');
   focusMainRendererOnWindowFocus(win, isBrowserOcclusionCapturingFocus);
   attachBrowserWindow(win);
   attachBrowserAnnotationWindow(win);

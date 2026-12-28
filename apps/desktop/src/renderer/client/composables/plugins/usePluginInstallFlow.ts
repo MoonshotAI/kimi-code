@@ -4,6 +4,7 @@ import {
   canReinstallBrokenPlugin,
   isCapabilityRepairNeeded,
   isMembershipCreditPlugin,
+  useForegroundPluginInstallFlow,
   type PluginInstallConflict,
   type PluginViewModel,
   type useCodeMembership,
@@ -237,6 +238,16 @@ export function usePluginInstallFlow(options: {
     resolveStopProcesses?.(confirmed);
     resolveStopProcesses = undefined;
   }
+
+  useForegroundPluginInstallFlow?.(
+    () =>
+      creditConfirmOpen.value ||
+      creditProbePending.value ||
+      stopProcessesConfirmOpen.value ||
+      permissionProbePending.value ||
+      permissionDialog.open ||
+      pendingOverwrite.value !== null,
+  );
 
   onBeforeUnmount(() => {
     disposed = true;

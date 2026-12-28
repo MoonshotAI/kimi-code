@@ -15,17 +15,26 @@ vi.mock('../../../src/renderer/markdown', async () => {
   };
 });
 
-vi.mock('../../../src/renderer/client/client', async () => {
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
   const vue = await import('vue');
   return {
-    useKimiWebClient: () => ({
-      experimentalFlags: vue.ref({}),
-      activeSessionId: vue.ref(null),
-      resolveImageUrl: (src: string) => src,
-      skills: vue.ref([]),
-      notify: vi.fn(),
-      unqueue: vi.fn(),
-    }),
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
+    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useWorkspaceFiles: () => ({ resolveImageUrl: (src: string) => src }),
+    useActiveSkills: () => ({ skills: vue.ref([]) }),
+    usePromptPipeline: () => ({ unqueue: vi.fn() }),
+    useActiveSession: () => ({ activeSessionId: vue.ref(null) }),
+  };
+});
+vi.mock('../../../src/renderer/client/client', async () => {
+  return {
     getClientApi: () => ({}),
     t: (key: string) => key,
   };

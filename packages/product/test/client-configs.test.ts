@@ -4,7 +4,10 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { KimiRegion } from '@moonshot-ai/kimi-code-account';
+import {
+  kimiRegionProfile,
+  type KimiRegion,
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { z } from 'zod';
 
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
@@ -16,7 +19,7 @@ let cacheDir: string | undefined;
 
 const client = new ClientConfigClient({
   region: () => region,
-  baseUrlOverride: () => baseUrlOverride,
+  baseUrlFor: (key) => baseUrlOverride ?? kimiRegionProfile(key).baseUrl,
   cacheDir: () => cacheDir,
 });
 
@@ -98,6 +101,17 @@ describe('fetchClientConfig', () => {
         fetchImpl: fetchImpl as typeof fetch,
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it('tells a config that does not exist from a request that failed', async () => {
+    const lookup = (status: number) =>
+      client.lookup('estimated_cache_duration', configSchema, {
+        fetchImpl: (async () => jsonResponse(ENVELOPE, status)) as typeof fetch,
+      });
+
+    await expect(lookup(200)).resolves.toEqual({ status: 'found', config: CONFIG });
+    await expect(lookup(404)).resolves.toEqual({ status: 'missing' });
+    await expect(lookup(503)).resolves.toEqual({ status: 'failed' });
   });
 
   it('returns undefined when the payload fails the caller schema', async () => {
@@ -472,7 +486,7 @@ describe('region awareness', () => {
           current = 'mainland-cn';
           return value;
         },
-        baseUrlOverride: () => undefined,
+        baseUrlFor: (key) => kimiRegionProfile(key).baseUrl,
         cacheDir: () => dir,
       });
       const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));

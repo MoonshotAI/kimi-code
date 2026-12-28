@@ -1,18 +1,19 @@
 import {
   KIMI_CODE_PROVIDER_NAME,
-  KIMI_REGION_PROFILES,
   OAuthUnauthorizedError,
   resolveKimiCodeRuntimeAuth,
   workspaceKindOf,
 } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 import { z } from 'zod';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
 import { abortable } from '#/_base/utils/abort';
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { kimiRegionEnv } from '#/app/region/regionService';
+import { kimiRegionEnv } from '#/features/serviceRegion/service';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IOAuthService, IOAuthToolkit } from '#/features/auth/auth';
 import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';
@@ -279,7 +280,7 @@ async function fetchClientConfig<T>(
     return transportFailure(error, request.signal);
   }
   const parsed = z
-    .object({ name: z.literal(options.name), config: options.schema })
+    .object({ name: z.literal(options.name), config: allowMissing(options.schema) })
     .safeParse(body);
   return parsed.success
     ? { kind: 'success', config: parsed.data.config }

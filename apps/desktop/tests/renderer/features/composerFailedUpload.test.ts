@@ -6,32 +6,27 @@ type Uploaded = { fileId: string; name: string; mediaType: string } | null;
 
 const client = vi.hoisted(() => ({ upload: vi.fn<() => Promise<Uploaded>>(), sessionId: '', sessions: 0 }));
 
-vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  const { ref } = await import('vue');
-  const off = Object.fromEntries(
-    ['working', 'isStartingFirstPrompt', 'inFlight', 'planMode', 'planArmed', 'swarmMode', 'towerMode', 'goalMode'].map((name) => [name, ref(false)]),
-  );
-  const none = Object.fromEntries(['goal', 'chatGateVerdict', 'promptPrediction'].map((name) => [name, ref(null)]));
-  const lists = Object.fromEntries(['queued', 'activationBadges', 'models', 'recentModelIds', 'skills'].map((name) => [name, ref([])]));
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
   return {
-    ...actual,
-    useKimiWebClient: () => ({
-      ...off,
-      ...none,
-      ...lists,
-      activeSessionId: ref(client.sessionId),
-      activeSessionEnvironment: ref('local'),
-      activity: ref('idle'),
-      status: ref({}),
-      thinking: ref('high'),
-      skillsLoaded: ref(true),
-      experimentalFlags: ref({}),
-      uploadImage: client.upload,
-      acceptPromptPrediction: () => null,
-      handlePromptPredictionInput: vi.fn(),
-      handlePromptPredictionSubmit: vi.fn(),
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useConversationStatus: () => ({ status: vue.ref({}) }),
+    useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
+    usePromptPipeline: () => ({ uploadImage: client.upload }),
+    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local'), activeSessionId: vue.ref(client.sessionId) }),
+    useSessionActivity: () => ({
+      activity: vue.ref('idle'),
+      working: vue.ref(false),
+      isStartingFirstPrompt: vue.ref(false),
+      inFlight: vue.ref(false),
     }),
+  };
+});
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
   };
 });
 
