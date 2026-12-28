@@ -1022,7 +1022,7 @@
     "packages/migration-legacy/test/sessions/fixtures.snapshot.test.ts": 1,
     "packages/migration-legacy/test/sessions/migrate-one.test.ts": 1,
     "packages/node-sdk/test/sdk-rpc-client-v2.test.ts": 5,
-    "packages/tree-sitter-bash/test/fuzz.test.ts": 6,
+    "packages/tree-sitter-bash/test/fuzz.test.ts": 5,
     "packages/tree-sitter-bash/test/parse.test.ts": 7,
     "packages/tree-sitter-bash/test/parser-compound.test.ts": 10,
     "packages/tree-sitter-bash/test/performance.test.ts": 2
