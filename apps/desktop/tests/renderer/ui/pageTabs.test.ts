@@ -188,11 +188,8 @@ describe('PageTabs', () => {
     );
   });
 
-  it('draws a centered 20×2px pill indicator only on the selected tab', () => {
-    expect(style).toMatch(
-      /\.ui-page-tabs__tab\.is-on::after\s*\{[^}]*bottom:\s*0;[^}]*left:\s*50%;[^}]*width:\s*20px;[^}]*height:\s*2px;[^}]*border-radius:\s*var\(--radius-full\);[^}]*background:\s*currentColor;[^}]*transform:\s*translateX\(-50%\);/,
-    );
-    expect(style).not.toMatch(/\.ui-page-tabs__tab:hover[^{]*::after/);
+  it('marks the selected tab by text color alone without an underline indicator', () => {
+    expect(style).not.toContain('::after');
   });
 
   it('keeps a focus-visible ring with clip room inside the horizontal scroller', () => {

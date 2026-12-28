@@ -85,7 +85,6 @@ function onKeydown(event: KeyboardEvent, index: number): void {
 }
 .ui-page-tabs::-webkit-scrollbar { display: none; }
 .ui-page-tabs__tab {
-  position: relative;
   flex: none;
   padding: var(--space-1) 0;
   border: none;
@@ -104,16 +103,5 @@ function onKeydown(event: KeyboardEvent, index: number): void {
 .ui-page-tabs__tab.is-on { color: var(--color-text); }
 .ui-page-tabs__tab.is-on { cursor: default; }
 .ui-page-tabs__tab:disabled { opacity: 0.5; cursor: not-allowed; }
-.ui-page-tabs__tab.is-on::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  width: 20px;
-  height: 2px;
-  border-radius: var(--radius-full);
-  background: currentColor;
-  transform: translateX(-50%);
-}
 .ui-page-tabs__tab:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 </style>
