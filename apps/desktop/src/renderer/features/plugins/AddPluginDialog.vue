@@ -298,7 +298,6 @@ function onDrop(event: DragEvent): void {
     :title="t('settings.plugins.customInstall')"
     size="md"
     panel-class="pp-custom-dialog"
-    :panel-style="{ width: 'min(560px, 100%)' }"
     initial-focus="input"
     :close-on-overlay="!busy"
     :close-on-esc="!busy"
@@ -449,7 +448,7 @@ function onDrop(event: DragEvent): void {
 
 .pp-custom-hint,
 .pp-error {
-  margin: 6px 0 0;
+  margin: var(--space-4) 0 0;
   font-size: var(--text-xs);
   line-height: 18px;
 }
@@ -468,7 +467,7 @@ function onDrop(event: DragEvent): void {
   z-index: 1;
   padding: var(--space-4);
   box-sizing: border-box;
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-2xl);
 }
 
 .pp-drop-overlay .drop-card {
@@ -480,6 +479,28 @@ function onDrop(event: DragEvent): void {
 
 <style>
 .ui-dialog.pp-custom-dialog {
+  --dialog-pad-x: var(--space-4);
   position: relative;
+  border-radius: var(--radius-2xl);
+}
+
+.ui-dialog.pp-custom-dialog .ui-dialog__head {
+  padding-top: var(--space-4);
+  padding-bottom: var(--space-3);
+}
+
+.ui-dialog.pp-custom-dialog .ui-dialog__body {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.ui-dialog.pp-custom-dialog .ui-dialog__foot {
+  padding-top: var(--space-4);
+}
+
+@media (max-width: 640px) {
+  .ui-dialog.pp-custom-dialog {
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
 }
 </style>

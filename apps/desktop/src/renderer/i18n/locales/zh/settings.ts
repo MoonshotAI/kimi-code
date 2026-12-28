@@ -165,7 +165,7 @@ export default {
     cloudOnly: '暂不支持云端安装',
     customInstall: '安装自定义插件',
     customInstallPlaceholder: "https://…、git{'@'}… 或 /本地/目录",
-    customInstallHint: '支持 Git / GitHub / GitLab 仓库或子目录、HTTPS zip 链接，也可直接拖入本地插件文件夹',
+    customInstallHint: '支持 Git / zip 链接、本地目录；也可拖入插件文件夹，或点右侧图标选择',
     missingManifest: '无法从 {source} 安装插件：缺少插件声明文件。请在插件根目录添加 kimi.plugin.json，或添加 .kimi-plugin/plugin.json 后重试',
     webbridgeGuideTitle: '连接浏览器扩展',
     webbridgeGuideDescription: '选择浏览器，在扩展商店中安装并启用 Kimi 浏览器扩展',

@@ -322,6 +322,9 @@ describe('choosing the plugin to add', () => {
   it('renders the folder picker as a 32px icon button with a matching tooltip', async () => {
     render(AddPluginDialog, { open: true }, { plugins: [clientPinia] });
     await settle();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.classList.contains('ui-dialog--md')).toBe(true);
+    expect(dialog.style.width).toBe('');
     expect(source().classList.contains('ui-input--sm')).toBe(true);
     const browse = screen.getByRole('button', { name: msg('settings.plugins.browseFolder') });
     expect(browse.getAttribute('aria-label')).toBe('Choose folder');
@@ -382,14 +385,14 @@ describe('choosing the plugin to add', () => {
     typeInto(source(), '/plugins/other');
     await settle();
     expect(screen.queryByRole('alert')).toBeNull();
-    screen.getByText('Accepts a Git / GitHub / GitLab repo or subdirectory, an HTTPS zip link, or a local plugin folder you can drag in');
+    screen.getByText('Supports Git / zip links or local folders; drag a folder in or click the icon');
   });
 
   it('explains the accepted plugin sources in Chinese without a trailing period', async () => {
     render(AddPluginDialog, { open: true }, { locale: 'zh', plugins: [clientPinia] });
     await settle();
     expect(textOf(screen.getByRole('dialog').querySelector('.pp-custom-hint')!))
-      .toBe('支持 Git / GitHub / GitLab 仓库或子目录、HTTPS zip 链接，也可直接拖入本地插件文件夹');
+      .toBe('支持 Git / zip 链接、本地目录；也可拖入插件文件夹，或点右侧图标选择');
   });
 
   it('asks before replacing a plugin that the user changed, and only then', async () => {
