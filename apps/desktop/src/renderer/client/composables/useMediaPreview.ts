@@ -6,6 +6,7 @@ import { getClientApi } from '../client';
 import { OpenWithDefaultAppKey, RevealInFolderKey } from '../contracts';
 import { openImagePreview, type ImagePreviewHandle } from '../lib';
 import { warningsStore as useWarningsStore } from '../stores';
+import { useIsMobile } from './useIsMobile';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
 const IMAGE_EXT: Record<string, string> = { jpeg: 'jpg', 'svg+xml': 'svg', 'vnd.microsoft.icon': 'ico', 'x-icon': 'ico' };
@@ -34,6 +35,7 @@ export function useMediaPreview(options: {
   const revealInFolder = inject(RevealInFolderKey, undefined);
   const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
   const { isLocalWorkspace: localWorkspace } = useWorkspaceViews();
+  const isMobile = useIsMobile();
 
   const isImage = computed(() => props.media.kind === 'image');
 
@@ -67,7 +69,7 @@ export function useMediaPreview(options: {
   const imageOpened = ref(false);
   let previewHandle: ImagePreviewHandle | null = null;
 
-  const canReveal = computed(() => typeof revealInFolder === 'function' && localWorkspace.value && !!currentMedia.value.path);
+  const canReveal = computed(() => typeof revealInFolder === 'function' && localWorkspace.value && !!currentMedia.value.path && !isMobile.value);
   const canOpenDefault = computed(() => typeof openWithDefaultApp === 'function' && localWorkspace.value && !!currentMedia.value.path);
   const hasPath = computed(() => !!currentMedia.value.path);
 
