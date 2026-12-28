@@ -35,7 +35,7 @@ export function computeSelectMenuLayout(input: {
   );
   const style: Record<string, string> = {
     left: `${Math.round(left)}px`,
-    width: `${Math.round(width)}px`,
+    width: `${Math.ceil(width)}px`,
   };
   if (available < menuHeight) style.maxHeight = `${Math.max(0, Math.round(available))}px`;
   if (flipUp) {

@@ -141,7 +141,7 @@ function positionMenu(): void {
   if (!trigger || !menu) return;
   menu.style.maxHeight = '';
   menu.style.width = 'max-content';
-  const contentWidth = menu.offsetWidth;
+  const contentWidth = Math.ceil(menu.getBoundingClientRect().width);
   menu.style.width = menuStyle.value.width ?? '';
   const rect = trigger.getBoundingClientRect();
   menuStyle.value = computeSelectMenuLayout({
@@ -453,7 +453,7 @@ onUnmounted(() => {
                 <span>{{ option.label }}</span>
                 <span class="ui-select__option-description">{{ option.description }}</span>
               </span>
-              <span v-else>{{ option.label }}</span>
+              <span v-else class="ui-select__option-label">{{ option.label }}</span>
               <Icon v-if="option.trailingIcon" class="ui-select__trailing" :name="option.trailingIcon" size="sm" />
             </button>
           </template>
@@ -615,6 +615,13 @@ onUnmounted(() => {
 .ui-select__option--with-description { align-items: flex-start; padding: var(--space-2); }
 .ui-select__option--with-description .ui-select__check { margin-top: 3px; }
 .ui-select__option-content { display: flex; min-width: 0; flex-direction: column; gap: var(--space-05); }
+.ui-select__option-label,
+.ui-select__option-content > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ui-select__option-description {
   color: var(--color-text-faint);
   font-size: var(--text-xs);
