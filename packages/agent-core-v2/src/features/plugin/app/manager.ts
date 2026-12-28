@@ -12,6 +12,7 @@ import {
   type ManagedPluginDescriptor,
   type ManagedPluginsPolicy,
 } from '#/app/managedPolicy/managedPolicy';
+import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import type { HookDef } from '#/features/externalHooks/internal/types';
 import { discoverFileSkills } from '#/features/skill/catalog/fileSkillDiscovery';
 import type { SkillDiscoveryResult } from '#/features/skill/catalog/skillDiscovery';
@@ -2240,11 +2241,22 @@ function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
   };
 }
 
+function pluginHooksInfo(hooks: readonly HookDefConfig[] | undefined): HookDefConfig[] | undefined {
+  if (hooks === undefined || hooks.length === 0) return undefined;
+  return hooks.map((hook) => ({
+    event: hook.event,
+    ...(hook.matcher !== undefined ? { matcher: hook.matcher } : {}),
+    command: hook.command,
+    ...(hook.timeout !== undefined ? { timeout: hook.timeout } : {}),
+  }));
+}
+
 function recordToInfo(
   record: PluginRecord,
   locale?: string,
   localTrusted = true,
 ): PluginInfo {
+  const hooks = pluginHooksInfo(record.manifest?.hooks);
   const backend = pluginBackendInfo(record.manifest?.backend, record.enabled && localTrusted);
   return {
     ...recordToSummary(record, locale),
@@ -2256,6 +2268,7 @@ function recordToInfo(
     manifest: record.manifest,
     skills: pluginSkillsInfo(record, locale),
     mcpServers: pluginMcpServersInfo(record, locale),
+    ...(hooks !== undefined ? { hooks } : {}),
     ...(backend !== undefined ? { backend } : {}),
     shadowedManifestPath: record.shadowedManifestPath,
     diagnostics: record.diagnostics,
@@ -2292,6 +2305,7 @@ function pluginCapabilities(
     localized?.longDescription ??
     record.manifest?.description;
   const icon = record.manifest?.icon ?? record.manifest?.ui?.icon;
+  const hooks = pluginHooksInfo(record.manifest?.hooks);
   const backend = pluginBackendInfo(record.manifest?.backend, true);
   return {
     target: {
@@ -2305,6 +2319,7 @@ function pluginCapabilities(
     },
     skills: pluginSkillsInfo(record, locale),
     mcpServers: pluginMcpServersInfo(record, locale),
+    ...(hooks !== undefined ? { hooks } : {}),
     ...(backend !== undefined ? { backend } : {}),
     ...(record.staticAgents !== undefined && record.staticAgents.length > 0
       ? { staticAgents: record.staticAgents }

@@ -1953,6 +1953,13 @@ export interface AppPluginSkillInfo {
   description?: string;
 }
 
+export interface AppPluginHookInfo {
+  event: string;
+  matcher?: string;
+  command: string;
+  timeout?: number;
+}
+
 export interface AppPluginMcpServerInfo {
   name: string;
   displayName?: string;
@@ -2001,6 +2008,7 @@ export interface AppPluginCapabilities {
   target?: AppPluginPreviewTarget;
   skills: AppPluginSkillInfo[];
   mcpServers: AppPluginMcpServerInfo[];
+  hooks?: AppPluginHookInfo[];
   backend?: AppPluginBackendInfo;
   staticAgents?: AppPluginStaticAgentInfo[];
   trustLevel?: AppPluginTrustLevel;
@@ -2098,6 +2106,12 @@ export interface AppMcpParseResult {
   errors: AppMcpParseError[];
 }
 
+export interface AppMcpTestResult {
+  status: 'connected' | 'needs-auth' | 'failed';
+  message: string;
+  toolCount?: number;
+}
+
 export interface AppMcpServerConflict {
   name: string;
   source: AppMcpEntrySource;
@@ -2168,6 +2182,10 @@ export interface AppSessionWarning {
   code: string;
   message: string;
   severity: 'info' | 'warning' | 'error';
+  details?: {
+    project_paths: string[];
+    session_paths: string[];
+  };
 }
 
 export interface MediaBlobOptions {
@@ -2456,6 +2474,12 @@ export interface KimiWebApi {
   listMcpEntries(query?: AppMcpEntriesQuery, options?: ReadRequestOptions): Promise<AppMcpEntry[]>;
   readMcpEntry(target: AppMcpEditTarget, name: string): Promise<AppMcpEntryContent>;
   parseMcpEntries(text: string, options?: ReadRequestOptions): Promise<AppMcpParseResult>;
+  testMcpEntry(
+    name: string,
+    entry: AppMcpEntryConfig,
+    target?: AppMcpEditTarget,
+    options?: ReadRequestOptions,
+  ): Promise<AppMcpTestResult>;
   saveMcpEntries(
     target: AppMcpEditTarget,
     mode: 'create' | 'update',
@@ -2567,6 +2591,10 @@ export interface KimiWebApi {
   ): Promise<QuotaResetCardUseResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
+  getClientConfigs(
+    names: readonly string[],
+    options?: ReadRequestOptions,
+  ): Promise<Record<string, unknown>>;
   getResourceConfigItem(
     name: string,
     clientVersion: string,

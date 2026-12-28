@@ -903,6 +903,8 @@ The `[workspace]` table groups project-level workspace settings:
 additional_dir = ["/absolute/path/to/shared"]
 ```
 
+If a path is missing or no longer points to a directory, Kimi Code skips it and shows a warning. You can still open the session and use the other directories. The path stays in `local.toml`. Reload the project after restoring the directory. Before importing the list manually, fix any invalid paths.
+
 Because directories are stored as absolute paths, which are specific to your machine, we recommend adding `.kimi-code/local.toml` to your project's `.gitignore` so it is not committed.
 
 Besides `local.toml`, the project `.kimi-code/` directory can also hold `mcp.json` (project MCP servers), which is gated by workspace trust: it only takes effect after you trust the project in the startup prompt. See [Model Context Protocol](../customization/mcp.md).

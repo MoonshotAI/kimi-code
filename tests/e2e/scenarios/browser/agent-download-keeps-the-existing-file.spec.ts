@@ -1,6 +1,6 @@
 import { held, say } from '@moonshot-ai/testkit/model';
 
-import { BROWSER_PERMISSION, browse, browserElement, browserTab, expect, lastBrowserText, openBrowserPage, scenario, type ScenarioContext } from '../../support/scenario';
+import { BROWSER_PERMISSION, browse, browserElement, browserTab, expect, lastBrowserText, openBrowserPage, scenario } from '../../support/scenario';
 
 const original = 'batch,items\nNovember,42\n';
 const saved = { 'receipt.csv': original, 'receipt (1).csv': 'batch,items\nDecember,17\n' };
@@ -45,7 +45,7 @@ scenario(
     );
     await product.send('Download the archive too.');
     await model.hold('stream').reached();
-    await expectArchiveInterruption(site);
+    await expect(site.waitForArchiveInterruption(), '传输超过 100 MB 后浏览器主动断开下载').resolves.toBeGreaterThan(100 * 1_024 ** 2);
     await expectDownloads(saved);
     model.hold('stream').release();
     await product.waitIdle();
@@ -58,44 +58,3 @@ scenario(
     await expectDownloads(saved);
   },
 );
-
-async function expectArchiveInterruption(site: ScenarioContext<'desktop'>['site']): Promise<void> {
-  const budget = 5_000;
-  const observationMs = 2 * budget;
-  const start = performance.now();
-  const observation = site.waitForArchiveInterruption({ timeoutMs: observationMs }).then(
-    () => undefined,
-    (error: unknown) => error instanceof Error ? error.message : String(error),
-  );
-  let passed = false;
-  try {
-    await expect.poll(() => site.interruptedArchiveBytes ?? 0, { message: '传输超过 100 MB 后浏览器主动断开下载' }).toBeGreaterThan(100 * 1_024 ** 2);
-    passed = true;
-  } finally {
-    const pollMs = performance.now() - start;
-    const bytesAtPollEnd = site.archiveTransfer?.bytes ?? 0;
-    const error = await observation;
-    const transfer = site.archiveTransfer;
-    const relative = (at: number | undefined) => at === undefined ? null : at - start;
-    const requestMs = relative(transfer?.requestedAt);
-    const lastChunkMs = relative(transfer?.lastChunkAt);
-    const closeMs = relative(transfer?.interruptedAt);
-    const siteClosedMs = relative(transfer?.siteClosedAt);
-    function phase(): string {
-      if (transfer === undefined || requestMs === null) return 'no-request';
-      if (transfer.requestNumber !== 1) return 'multiple-requests';
-      if (siteClosedMs !== null && closeMs === null) return 'site-closed';
-      if (requestMs > budget) return 'late-request';
-      if (closeMs === null) return lastChunkMs === null ? 'still-sending' : 'still-open';
-      if (lastChunkMs === null || transfer.bytes <= 100 * 1_024 ** 2) return 'early-close';
-      if (closeMs > observationMs) return 'overall-timeout';
-      return closeMs <= Math.max(0, lastChunkMs) + budget ? 'met' : 'late-close';
-    }
-    const result = phase();
-    console.log('archive-comparison', JSON.stringify({
-      pollPassed: passed, pollMs, bytesAtPollEnd,
-      requestMs, lastChunkMs, closeMs, siteClosedMs, bytes: transfer?.bytes ?? 0,
-      phase: result, withinFiveSeconds: result === 'met' && closeMs !== null && closeMs <= budget, error,
-    }));
-  }
-}

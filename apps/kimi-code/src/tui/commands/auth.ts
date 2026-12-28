@@ -24,6 +24,7 @@ import {
   KIMI_CODE_GLOBAL_PLATFORM_VALUE,
   refreshKimiRegion,
 } from '#/utils/region';
+import { resetSwitchConfirmConfigs } from '#/utils/switch-confirm-configs';
 import type { LoginProgressSpinnerHandle } from '../types';
 import {
   promptApiKey,
@@ -291,6 +292,7 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
 
   if (target === DEFAULT_OAUTH_PROVIDER_NAME) {
     await host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
+    resetSwitchConfirmConfigs();
   } else {
     host.track('logout', { provider: target, trigger: 'user' });
     await host.harness.removeProvider(target);

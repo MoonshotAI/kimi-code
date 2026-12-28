@@ -449,6 +449,7 @@ describe('child process environment', () => {
       expect(existsSync(repoPath('apps', 'kimi-code', 'src', 'main.ts'))).toBe(true);
       expect(kimiServiceStubs()).toEqual([
         { method: 'POST', url: `${KIMI_SERVICE_URL}/client_configs`, status: 404 },
+        { method: 'POST', url: `${KIMI_SERVICE_URL}/client_configs/batch`, status: 404 },
         { method: 'POST', url: `${KIMI_SERVICE_URL}/resource_configs`, status: 404 },
       ]);
     } finally {
@@ -2312,53 +2313,86 @@ it('serves a receipt and counts the unfinished archive only when the client disc
     expect(site.interruptedArchiveBytes).toBeGreaterThan(0);
     expect(bytes).toBe(site.interruptedArchiveBytes);
     await expect(site.waitForArchiveInterruption()).resolves.toBe(bytes);
-    expect(site.archiveTransfer?.bytes).toBe(bytes);
-    expect(site.archiveTransfer?.requestNumber).toBe(1);
     const next = await fetch(`${site.origin}/archive.bin`);
-    expect(site.archiveTransfer?.requestNumber).toBe(2);
-    expect(site.archiveTransfer?.interruptedAt).toBeUndefined();
     expect(site.interruptedArchiveBytes).toBeUndefined();
+    await expect(site.waitForArchiveInterruption()).rejects.toThrow('single /archive.bin request');
     await next.body!.cancel();
   } finally {
     await site.close();
   }
 });
 
-it('keeps the last archive write separate from the client disconnect', async () => {
+async function readArchive(response: Response) {
+  const reader = response.body!.getReader();
+  let received = 0;
+  while (received < 101 * 1_024 ** 2) {
+    const chunk = await reader.read();
+    if (chunk.done) throw new Error('The server ended the archive response');
+    received += chunk.value.byteLength;
+  }
+  return reader;
+}
+
+it('allows a prompt disconnect after a slow archive transfer crosses the original five-second deadline', async () => {
   const site = await startBrowserSite();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   try {
-    expect(site.archiveTransfer).toBeUndefined();
+    const interrupted = site.waitForArchiveInterruption();
     const response = await fetch(`${site.origin}/archive.bin`);
-    const reader = response.body!.getReader();
-    let received = 0;
-    while (received < 101 * 1_024 ** 2) {
-      const chunk = await reader.read();
-      if (chunk.done) throw new Error('The archive ended before the browser disconnected');
-      received += chunk.value.byteLength;
-    }
-    const open = site.archiveTransfer!;
-    expect(open.bytes).toBe(received);
-    expect(open.lastChunkAt).toBeGreaterThanOrEqual(open.requestedAt);
+    vi.advanceTimersByTime(4_430);
+    const reader = await readArchive(response);
+    vi.advanceTimersByTime(806);
     expect(site.interruptedArchiveBytes).toBeUndefined();
     await reader.cancel();
-    await expect(site.waitForArchiveInterruption()).resolves.toBe(received);
-    expect(site.archiveTransfer?.interruptedAt).toBeGreaterThanOrEqual(open.lastChunkAt!);
-    expect(open.interruptedAt).toBeUndefined();
+    await expect(interrupted).resolves.toBe(101 * 1_024 ** 2);
   } finally {
+    vi.useRealTimers();
+    await site.close();
+  }
+});
+
+it.each([
+  { sendMs: 1_000, remainingMs: 5_000 },
+  { sendMs: 8_000, remainingMs: 2_000 },
+])('gives the client $remainingMs ms to disconnect after a $sendMs ms archive transfer', async ({ sendMs, remainingMs }) => {
+  const site = await startBrowserSite();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    let settled = false;
+    const interrupted = site.waitForArchiveInterruption().finally(() => { settled = true; });
+    const rejected = expect(interrupted).rejects.toThrow('disconnect from /archive.bin');
+    const response = await fetch(`${site.origin}/archive.bin`);
+    vi.advanceTimersByTime(sendMs);
+    const reader = await readArchive(response);
+    await vi.advanceTimersByTimeAsync(remainingMs - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await rejected;
+    expect(site.interruptedArchiveBytes).toBeUndefined();
+    await reader.cancel();
+  } finally {
+    vi.useRealTimers();
     await site.close();
   }
 });
 
 it('distinguishes a missing archive request from a transfer still open at the deadline', async () => {
   const site = await startBrowserSite();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   try {
-    await expect(site.waitForArchiveInterruption({ timeoutMs: 0 })).rejects.toThrow('request /archive.bin');
+    const missing = expect(site.waitForArchiveInterruption()).rejects.toThrow('request /archive.bin');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await missing;
+    const stalled = expect(site.waitForArchiveInterruption()).rejects.toThrow(/last chunk of \/archive\.bin \(wrote [1-9]\d* bytes\)/);
+    await vi.advanceTimersByTimeAsync(4_000);
     const archive = await fetch(`${site.origin}/archive.bin`);
-    await expect(site.waitForArchiveInterruption({ timeoutMs: 0 })).rejects.toThrow(/disconnect from \/archive\.bin \(wrote [1-9]\d* bytes\)/);
+    await vi.advanceTimersByTimeAsync(6_000);
+    await stalled;
     expect(site.interruptedArchiveBytes).toBeUndefined();
     await archive.body!.cancel();
     await expect(site.waitForArchiveInterruption()).resolves.toBeGreaterThan(0);
   } finally {
+    vi.useRealTimers();
     await site.close();
   }
 });
@@ -2372,8 +2406,6 @@ it('does not count closing the site as the browser interrupting the archive', as
     await Promise.all([pending, site.close()]);
   }
   expect(site.interruptedArchiveBytes).toBeUndefined();
-  expect(site.archiveTransfer?.interruptedAt).toBeUndefined();
-  expect(site.archiveTransfer?.siteClosedAt).toEqual(expect.any(Number));
 });
 
 it('records saves and uploaded file names only after the browser site receives their POSTs', async () => {

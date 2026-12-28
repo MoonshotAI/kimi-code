@@ -381,6 +381,17 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(bashTurn, msg('tasks.fieldOutput'), { ...baseOpts, rowState: () => bashOpen })).toBe(1);
     expect(countInTurn(bashTurn, 'command stdout line', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
 
+    const commandLineTurn: ChatTurn = {
+      ...bashTurn,
+      id: 't-command-line',
+      blocks: [{
+        kind: 'tool',
+        tool: { id: 'bash-2', name: 'Bash', arg: JSON.stringify({ CommandLine: 'git status' }), status: 'ok', output: [] },
+      }],
+    };
+    expect(countInTurn(commandLineTurn, 'git status', baseOpts)).toBe(1);
+    expect(countInTurn(commandLineTurn, 'CommandLine', baseOpts)).toBe(0);
+
     const readTurn: ChatTurn = {
       id: 't-read',
       role: 'assistant',

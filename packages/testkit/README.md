@@ -313,9 +313,9 @@ Pass `{ directory, receipt }` to `systemBrowserEnv(log, { directory, receipt })`
 
 The loopback site from `startBrowserSite()` serves two attachments on `/reports`. The receipt has fixed contents. The archive has no declared length. It sends at most 101 MiB with backpressure and waits for the browser to disconnect.
 
-Use `await site.waitForArchiveInterruption()` to get the number of bytes submitted to the response when the client disconnected. It also handles a disconnect that happened before the wait started. The default timeout is `TIMEOUTS.wait`. On timeout the error says whether the request arrived and how many bytes the site wrote. `site.interruptedArchiveBytes` stays undefined until a disconnect. Check the browser's reason and the files on disk separately. Closing the site rejects a pending wait.
+Use `await site.waitForArchiveInterruption()` for the single archive download. The site must receive the request within 5 seconds. The last chunk is the first to cross 100 MiB. The client has 5 seconds to disconnect from that write or the start of the wait, whichever comes later. The entire wait is capped at 10 seconds. A second request or site shutdown fails the wait.
 
-For the archive comparison, `site.archiveTransfer` snapshots the latest request number, bytes submitted, and `performance.now()` timestamps for the request, last chunk, interruption and site shutdown. The final 1 MiB chunk is the first to cross the scenario's 100 MiB limit. Its timestamp describes the server write. The browser can receive the data later. The scenario logs `archive-comparison` for the same response. The original 5 s poll still decides the assertion. On failure the diagnostic can observe the connection until 10 s from the start of the poll, then propagates the original failure without releasing the model.
+An interruption that already happened is available immediately. The returned count measures bytes submitted by the server. Check it against the limit, then verify the browser's reason and the files on disk. `site.interruptedArchiveBytes` stays undefined while the response is open.
 
 ## The fake Remote Control relay
 
