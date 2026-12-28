@@ -76,7 +76,7 @@ describe("TuiDomScreen keys and pastes for an Input or TextArea", () => {
 			dialog.append(box);
 			for (const type of ["keydown", "paste"] as const) first.addEventListener(type, () => box.focus(), { once: true });
 			await send(input);
-			assert.strictEqual(box.isFocused, true);
+			assert.strictEqual(tui.document.activeElement, box);
 
 			first.focus();
 			for (const type of ["keydown", "paste"] as const) first.addEventListener(type, () => dialog.close(), { once: true });
@@ -213,14 +213,14 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 				await select("beta");
 				assert.deepStrictEqual([highlighted(), tui.host.hasActiveSelection()], ["beta", true], `the page after ${name}`);
 				assert.strictEqual(first.selectionStart, first.selectionEnd, `the caret after ${name}`);
-				assert.strictEqual(first.isFocused, true, `the focus after ${name}`);
+				assert.strictEqual(tui.document.activeElement, first, `the focus after ${name}`);
 				first.setSelectionRange(7, 7);
 			}
 
 			await select("red");
-			assert.deepStrictEqual([highlighted(), second.isFocused], ["red", true]);
+			assert.deepStrictEqual([highlighted(), tui.document.activeElement === second], ["red", true]);
 			await select("one");
-			assert.deepStrictEqual([highlighted(), first.isFocused], ["one", true]);
+			assert.deepStrictEqual([highlighted(), tui.document.activeElement === first], ["one", true]);
 			assert.strictEqual(second.selectionStart, second.selectionEnd);
 			tui.stop();
 		});
@@ -237,7 +237,7 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 
 	it("cancels the one selection with Escape, and closes the dialog with the next one", async () => {
 		const { tui, first, send, select, highlighted } = await openPage("dialog");
-		const dialog = first.parent as Dialog;
+		const dialog = first.parentElement as Dialog;
 		for (const selectOne of [() => send(SELECT_BACK), () => select("beta")]) {
 			await selectOne();
 			assert.notStrictEqual(highlighted(), "");
@@ -251,7 +251,7 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 
 	it("closes a popover above the dialog with Escape before it cancels the selection in the dialog", async () => {
 		const { tui, first, send, select, highlighted } = await openPage("dialog");
-		const dialog = first.parent as Dialog;
+		const dialog = first.parentElement as Dialog;
 		const popover = new Popover();
 		popover.append(new TextBlock("menu"));
 		popover.closeOnEscape = true;
@@ -287,7 +287,7 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 			await send("\x1b");
 			assert.deepStrictEqual([highlighted(), popover.open], [selected, false], name);
 		}
-		assert.strictEqual(first.isFocused, true);
+		assert.strictEqual(tui.document.activeElement, first);
 		tui.stop();
 	});
 
@@ -312,6 +312,39 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 		first.focus();
 		await tui.draw();
 		assert.deepStrictEqual([highlighted(), tui.host.hasActiveSelection()], ["one", false]);
+		tui.stop();
+	});
+
+	it("fires bubbling change on Enter/blur and non-bubbling selectionchange on TuiDomScreen", async () => {
+		const { tui, dialog, first, second, send } = await openDialog();
+		const changes: string[] = [];
+		const selectionChanges: string[] = [];
+		dialog.addEventListener("change", (event) => {
+			changes.push(`${event.target === first ? "first" : "second"}:${(event.target as Input | TextArea).value}`);
+		});
+		dialog.addEventListener("selectionchange" as never, () => {
+			selectionChanges.push("bubbled");
+		});
+		first.addEventListener("selectionchange", () => {
+			selectionChanges.push(`first:${first.selectionStart}-${first.selectionEnd}`);
+		});
+
+		await send("hi");
+		assert.deepStrictEqual(changes, []);
+		assert.deepStrictEqual(selectionChanges, ["first:1-1", "first:2-2"]);
+
+		// Enter commits change on Input; subsequent blur does not fire a second change
+		await send("\r");
+		assert.deepStrictEqual(changes, ["first:hi"]);
+		second.focus();
+		assert.deepStrictEqual(changes, ["first:hi"]);
+
+		// Enter inserts newline on TextArea without firing change; blur fires change
+		await send("a\rb");
+		assert.strictEqual(second.value, "a\nb");
+		assert.deepStrictEqual(changes, ["first:hi"]);
+		second.blur();
+		assert.deepStrictEqual(changes, ["first:hi", "second:a\nb"]);
 		tui.stop();
 	});
 });

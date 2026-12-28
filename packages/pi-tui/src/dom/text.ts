@@ -12,6 +12,7 @@ import {
 	SPACE,
 	TRANSPARENT,
 } from "./cell-buffer.ts";
+import type { StyleColor } from "./color.ts";
 import {
 	type BoxStyle,
 	boxAround,
@@ -20,22 +21,38 @@ import {
 	type Cursor,
 	dropLostFocus,
 	Element,
+	EMPTY_RECT,
+	ensureFreshLayout,
 	hooksSymbol,
 	hostOf,
+	inlineElementSymbol,
+	type InlineSiblingHooks,
 	invalidateLayout,
 	layoutSymbol,
 	NO_CHILDREN,
+	notifyConnected,
+	notifyDisconnected,
 	type PaintContext,
 	type Rect,
+	rendered,
 	rootOf,
-	type SpanStyle,
 	selectableWithin,
+	siblingMutationSymbol,
+	type SpanStyle,
 	styleChangedSymbol,
 	takesPointer,
 	takesPointerBy,
 	type TextBlockStyle,
 } from "./element.ts";
 import { TextLayout } from "./text-layout.ts";
+
+export const textReplacedSymbol = Symbol("pi-tui.dom.textReplaced");
+export const observesTextBlockSymbol = Symbol("pi-tui.dom.observesTextBlock");
+
+export interface TextChangeObserver {
+	[observesTextBlockSymbol]?(block: TextBlock): boolean;
+	[textReplacedSymbol]?(block: TextBlock, start: number, deleted: number, inserted: number): void;
+}
 
 type InlineNode = Span | string;
 
@@ -338,7 +355,7 @@ function runIndexAt(runs: readonly StyleRun[], offset: number): number {
 
 export function blockAround(node: TextBlock | Span): TextBlock | undefined {
 	let element: Element | null = node;
-	while (element instanceof Span) element = element.parent;
+	while (element instanceof Span) element = element.parentElement;
 	return element instanceof TextBlock ? element : undefined;
 }
 
@@ -383,72 +400,499 @@ function childrenOf(container: TextBlock | Span): readonly Span[] {
 	return node.children as readonly Span[];
 }
 
-function childrenIfRead(container: TextBlock | Span): Span[] | undefined {
-	const { children } = container[layoutSymbol];
-	return children === NO_CHILDREN ? undefined : (children as Span[]);
+function syncChildren(container: TextBlock | Span): void {
+	const node = container[layoutSymbol];
+	const spans = container[contentSymbol].nodes.filter((child): child is Span => typeof child !== "string");
+	if (node.children === NO_CHILDREN) {
+		if (spans.length > 0) node.children = spans;
+		return;
+	}
+	const children = node.children as Span[];
+	children.length = 0;
+	for (const span of spans) children.push(span);
 }
 
 function assertCanContain(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
 	for (const node of nodes) {
 		if (typeof node === "string") continue;
-		for (let ancestor: Element | null = container; ancestor; ancestor = ancestor.parent) {
+		for (let ancestor: Element | null = container; ancestor; ancestor = ancestor.parentElement) {
 			if (ancestor === node) throw new Error("An element cannot be inserted into itself or its descendants");
 		}
 	}
 }
 
-function appendNodes(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
+function textObserverOf(block: TextBlock): TextChangeObserver | undefined {
+	const holder = rootOf(block)[layoutSymbol].extras?.selectionHolder as TextChangeObserver | null | undefined;
+	if (!holder?.[textReplacedSymbol]) return undefined;
+	if (holder[observesTextBlockSymbol] && !holder[observesTextBlockSymbol](block)) return undefined;
+	return holder;
+}
+
+function renderedLengthOf(node: InlineNode): number {
+	if (typeof node === "string") return node.length;
+	if (node.hidden) return 0;
+	let length = 0;
+	for (const child of node[contentSymbol].nodes) length += renderedLengthOf(child);
+	return length;
+}
+
+function renderedLengthOfList(nodes: readonly InlineNode[], from = 0, to = nodes.length): number {
+	let length = 0;
+	for (let index = from; index < to; index++) length += renderedLengthOf(nodes[index]!);
+	return length;
+}
+
+function renderedTextOfNodes(nodes: readonly InlineNode[]): string {
+	let text = "";
+	for (const node of nodes) {
+		if (typeof node === "string") text += node;
+		else if (!node.hidden) text += renderedTextOfNodes(node[contentSymbol].nodes);
+	}
+	return text;
+}
+
+function renderedTextOfBlock(block: TextBlock): string {
+	const content = block[contentSymbol];
+	return content.stale ? renderedTextOfNodes(content.nodes) : content.renderedText;
+}
+
+function renderedStartOf(container: TextBlock | Span): { readonly block: TextBlock; readonly start: number } | undefined {
+	let offset = 0;
+	let current: Element = container;
+	while (current instanceof Span) {
+		if (current.hidden) return undefined;
+		const parent = current.parentElement;
+		if (!(parent instanceof TextBlock || parent instanceof Span)) return undefined;
+		for (const sibling of parent[contentSymbol].nodes) {
+			if (sibling === current) break;
+			offset += renderedLengthOf(sibling);
+		}
+		current = parent;
+	}
+	return current instanceof TextBlock ? { block: current, start: offset } : undefined;
+}
+
+function isHighSurrogate(code: number): boolean {
+	return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+	return code >= 0xdc00 && code <= 0xdfff;
+}
+
+function notifyTextDiff(observer: TextChangeObserver, block: TextBlock, oldText: string, newText: string): void {
+	if (oldText === newText) return;
+	const minLen = Math.min(oldText.length, newText.length);
+	let prefix = 0;
+	while (prefix < minLen && oldText.charCodeAt(prefix) === newText.charCodeAt(prefix)) prefix++;
+	if (prefix > 0 && isHighSurrogate(oldText.charCodeAt(prefix - 1))) prefix--;
+	const maxSuffix = minLen - prefix;
+	let suffix = 0;
+	while (
+		suffix < maxSuffix &&
+		oldText.charCodeAt(oldText.length - 1 - suffix) === newText.charCodeAt(newText.length - 1 - suffix)
+	) {
+		suffix++;
+	}
+	if (suffix > 0 && isLowSurrogate(oldText.charCodeAt(oldText.length - suffix))) suffix--;
+	const deleted = oldText.length - prefix - suffix;
+	const inserted = newText.length - prefix - suffix;
+	if (deleted > 0 || inserted > 0) observer[textReplacedSymbol]!(block, prefix, deleted, inserted);
+}
+
+function dedupeInlineNodes(nodes: readonly InlineNode[]): InlineNode[] {
+	const result: InlineNode[] = [];
+	let seenSpans: Set<Span> | undefined;
+	for (let index = nodes.length - 1; index >= 0; index--) {
+		const node = nodes[index]!;
+		if (typeof node === "string") {
+			if (node !== "") result.push(node);
+			continue;
+		}
+		seenSpans ??= new Set();
+		if (seenSpans.has(node)) continue;
+		seenSpans.add(node);
+		result.push(node);
+	}
+	result.reverse();
+	return result;
+}
+
+function mergeAdjacentStrings(list: InlineNode[]): void {
+	let write = 0;
+	for (let read = 0; read < list.length; read++) {
+		const node = list[read]!;
+		if (typeof node === "string") {
+			if (node === "") continue;
+			if (write > 0 && typeof list[write - 1] === "string") {
+				list[write - 1] = (list[write - 1] as string) + node;
+			} else {
+				list[write++] = node;
+			}
+		} else {
+			list[write++] = node;
+		}
+	}
+	list.length = write;
+}
+
+function detachSpan(span: Span, relayout: boolean, mergeStrings = true): void {
+	const parent = span.parentElement;
+	if (!(parent instanceof TextBlock || parent instanceof Span)) return;
+	const wasConnected = parent.isConnected;
+	const block = blockAround(parent);
+	const observer = block ? textObserverOf(block) : undefined;
+	const where = observer ? renderedStartOf(span) : undefined;
+	const deleted = where ? renderedLengthOf(span) : 0;
+	const list = parent[contentSymbol].nodes;
+	const index = list.indexOf(span);
+	if (index >= 0) list.splice(index, 1);
+	if (mergeStrings) mergeAdjacentStrings(list);
+	syncChildren(parent);
+	span[layoutSymbol].parent = null;
+	if (relayout) relayoutText(parent);
+	else if (block) {
+		changed(block[contentSymbol]);
+		invalidateLayout(block);
+	}
+	if (observer && where && deleted > 0) observer[textReplacedSymbol]!(where.block, where.start, deleted, 0);
+	if (wasConnected) notifyDisconnected(span);
+}
+
+function attachNodesInto(container: TextBlock | Span, index: number, nodes: readonly InlineNode[]): Span[] {
 	const content = container[contentSymbol];
 	const list = content.nodes;
 	const wasEmpty = list.length === 0;
+	const insertedSpans: Span[] = [];
 	for (const node of nodes) {
 		if (typeof node !== "string") {
-			removeSpan(node);
 			node[layoutSymbol].parent = container;
-			list.push(node);
-			childrenIfRead(container)?.push(node);
-		} else if (node !== "") {
-			const last = list.at(-1);
-			if (typeof last === "string") list[list.length - 1] = last + node;
-			else list.push(node);
+			insertedSpans.push(node);
 		}
 	}
+	if (index === list.length) {
+		for (const node of nodes) list.push(node);
+	} else {
+		list.splice(index, 0, ...nodes);
+	}
+	mergeAdjacentStrings(list);
 	// Pushing leaves room for more children, which most blocks and spans never get: keep a copy without it.
 	if (wasEmpty && list.length > 0) content.nodes = list.slice();
+	syncChildren(container);
+	return insertedSpans;
+}
+
+function insertInlineNodes(
+	container: TextBlock | Span,
+	nodes: readonly InlineNode[],
+	atStart: boolean,
+	relayout = true,
+): void {
+	assertCanContain(container, nodes);
+	const normalized = dedupeInlineNodes(nodes);
+	for (const node of normalized) {
+		if (typeof node !== "string") detachSpan(node, relayout);
+	}
+	const block = blockAround(container);
+	const observer = block ? textObserverOf(block) : undefined;
+	const where = observer ? renderedStartOf(container) : undefined;
+	const list = container[contentSymbol].nodes;
+	const insertAt = atStart ? 0 : list.length;
+	const offset = where ? where.start + (atStart ? 0 : renderedLengthOfList(list)) : 0;
+	const inserted = where ? renderedLengthOfList(normalized) : 0;
+	const insertedSpans = attachNodesInto(container, insertAt, normalized);
+	if (relayout) relayoutText(container);
+	else if (block) {
+		changed(block[contentSymbol]);
+		invalidateLayout(block);
+	}
+	if (observer && where && inserted > 0) observer[textReplacedSymbol]!(where.block, offset, 0, inserted);
+	if (container.isConnected) {
+		for (const span of insertedSpans) notifyConnected(span);
+	}
+}
+
+function clearInlineNodes(container: TextBlock | Span): Span[] {
+	const list = container[contentSymbol].nodes;
+	const removed: Span[] = [];
+	for (const node of list) {
+		if (typeof node !== "string") {
+			node[layoutSymbol].parent = null;
+			removed.push(node);
+		}
+	}
+	list.length = 0;
+	syncChildren(container);
+	return removed;
 }
 
 function removeSpan(span: Span): void {
-	const parent = span.parent;
-	if (!(parent instanceof TextBlock || parent instanceof Span)) return;
-	const list = parent[contentSymbol].nodes;
-	list.splice(list.indexOf(span), 1);
-	const children = childrenIfRead(parent);
-	children?.splice(children.indexOf(span), 1);
-	span[layoutSymbol].parent = null;
-	relayoutText(parent);
-}
-
-function clearNodes(container: TextBlock | Span): void {
-	const list = container[contentSymbol].nodes;
-	for (const node of list) {
-		if (typeof node !== "string") node[layoutSymbol].parent = null;
-	}
-	list.length = 0;
-	const children = childrenIfRead(container);
-	if (children) children.length = 0;
+	detachSpan(span, true);
 }
 
 function append(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
-	assertCanContain(container, nodes);
-	appendNodes(container, nodes);
-	relayoutText(container);
+	insertInlineNodes(container, nodes, false, true);
 }
 
-function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
+function prepend(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
+	insertInlineNodes(container, nodes, true, true);
+}
+
+function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode[], relayout = true): void {
 	assertCanContain(container, nodes);
-	clearNodes(container);
-	appendNodes(container, nodes);
-	relayoutText(container);
+	const normalized = dedupeInlineNodes(nodes);
+	const block = blockAround(container);
+	const observer = block ? textObserverOf(block) : undefined;
+	const where = observer ? renderedStartOf(container) : undefined;
+	const deleted = where ? renderedLengthOfList(container[contentSymbol].nodes) : 0;
+	const wasConnected = container.isConnected;
+	const removed = clearInlineNodes(container);
+	if (wasConnected) {
+		for (const span of removed) notifyDisconnected(span);
+	}
+	for (const node of normalized) {
+		if (typeof node !== "string") detachSpan(node, relayout);
+	}
+	const inserted = where ? renderedLengthOfList(normalized) : 0;
+	const insertedSpans = attachNodesInto(container, 0, normalized);
+	if (relayout) relayoutText(container);
+	else if (block) {
+		changed(block[contentSymbol]);
+		invalidateLayout(block);
+	}
+	if (observer && where && (deleted > 0 || inserted > 0)) {
+		observer[textReplacedSymbol]!(where.block, where.start, deleted, inserted);
+	}
+	if (container.isConnected) {
+		for (const span of insertedSpans) notifyConnected(span);
+	}
+}
+
+function mutateAroundSpan(
+	target: Span,
+	rawNodes: readonly InlineNode[],
+	mode: "before" | "after" | "replaceWith",
+): void {
+	const parent = target.parentElement;
+	if (!(parent instanceof TextBlock || parent instanceof Span)) return;
+	assertCanContain(parent, rawNodes);
+	const normalized = dedupeInlineNodes(rawNodes);
+	const spanSet = new Set<Span>();
+	for (const node of normalized) {
+		if (typeof node !== "string") spanSet.add(node);
+	}
+	const list = parent[contentSymbol].nodes;
+	const targetIdx = list.indexOf(target);
+	if (targetIdx < 0) return;
+
+	let boundaryEnd: number;
+	if (mode === "before") {
+		let prevIdx = targetIdx - 1;
+		while (prevIdx >= 0 && typeof list[prevIdx] !== "string" && spanSet.has(list[prevIdx] as Span)) prevIdx--;
+		boundaryEnd = prevIdx + 1;
+	} else {
+		let nextIdx = targetIdx + 1;
+		while (nextIdx < list.length && typeof list[nextIdx] !== "string" && spanSet.has(list[nextIdx] as Span)) nextIdx++;
+		boundaryEnd = nextIdx;
+	}
+
+	let insertIdx = 0;
+	for (let index = 0; index < boundaryEnd; index++) {
+		const item = list[index]!;
+		if (typeof item !== "string" && (spanSet.has(item) || (mode === "replaceWith" && item === target))) continue;
+		insertIdx++;
+	}
+
+	// Single-event fast path for replaceWith when target is not re-inserted and no moved spans live in the same block.
+	const targetBlock = blockAround(parent);
+	const sameBlockMove =
+		targetBlock !== undefined &&
+		[...spanSet].some((span) => span !== target && blockAround(span) === targetBlock);
+
+	if (mode === "replaceWith" && !spanSet.has(target) && !sameBlockMove) {
+		const observer = targetBlock ? textObserverOf(targetBlock) : undefined;
+		const where = observer ? renderedStartOf(target) : undefined;
+		const deleted = where ? renderedLengthOf(target) : 0;
+		const wasConnected = parent.isConnected;
+		list.splice(targetIdx, 1);
+		target[layoutSymbol].parent = null;
+		syncChildren(parent);
+		if (wasConnected) notifyDisconnected(target);
+		for (const node of normalized) {
+			if (typeof node !== "string") detachSpan(node, true, false);
+		}
+		const inserted = where ? renderedLengthOfList(normalized) : 0;
+		const insertedSpans = attachNodesInto(parent, insertIdx, normalized);
+		relayoutText(parent);
+		if (observer && where && (deleted > 0 || inserted > 0)) {
+			observer[textReplacedSymbol]!(where.block, where.start, deleted, inserted);
+		}
+		if (parent.isConnected) {
+			for (const span of insertedSpans) notifyConnected(span);
+		}
+		return;
+	}
+
+	if (mode === "replaceWith" && !spanSet.has(target)) {
+		detachSpan(target, true, false);
+	}
+	for (const node of normalized) {
+		if (typeof node !== "string") detachSpan(node, true, false);
+	}
+	const observer = targetBlock ? textObserverOf(targetBlock) : undefined;
+	const where = observer ? renderedStartOf(parent) : undefined;
+	const offset = where ? where.start + renderedLengthOfList(list, 0, insertIdx) : 0;
+	const inserted = where ? renderedLengthOfList(normalized) : 0;
+	const insertedSpans = attachNodesInto(parent, insertIdx, normalized);
+	relayoutText(parent);
+	if (observer && where && inserted > 0) observer[textReplacedSymbol]!(where.block, offset, 0, inserted);
+	if (parent.isConnected) {
+		for (const span of insertedSpans) notifyConnected(span);
+	}
+}
+
+function isStyleColor(value: unknown): value is StyleColor {
+	if (typeof value !== "object" || value === null) return false;
+	const kind = (value as { readonly kind?: unknown }).kind;
+	return (
+		kind === "theme" || kind === "alpha" || kind === "mix" || kind === "rgb" || kind === "indexed" || kind === "oklch"
+	);
+}
+
+function sameStyleColor(a: StyleColor, b: StyleColor): boolean {
+	if (a === b) return true;
+	if (a.kind !== b.kind) return false;
+	if (a.kind === "theme" && b.kind === "theme") return a.name === b.name;
+	if (a.kind === "indexed" && b.kind === "indexed") return a.index === b.index;
+	if (a.kind === "rgb" && b.kind === "rgb") return a.r === b.r && a.g === b.g && a.b === b.b;
+	if (a.kind === "oklch" && b.kind === "oklch") {
+		return Object.is(a.l, b.l) && Object.is(a.c, b.c) && Object.is(a.h, b.h);
+	}
+	if (a.kind === "mix" && b.kind === "mix") {
+		return Object.is(a.ratio, b.ratio) && sameStyleColor(a.a, b.a) && sameStyleColor(a.b, b.b);
+	}
+	if (a.kind === "alpha" && b.kind === "alpha") {
+		return Object.is(a.alpha, b.alpha) && sameStyleColor(a.color, b.color);
+	}
+	return false;
+}
+
+function sameSpanStyle(a: object, b: object): boolean {
+	const keysA = Object.keys(a);
+	const keysB = Object.keys(b);
+	if (keysA.length !== keysB.length) return false;
+	for (const key of keysA) {
+		if (!Object.hasOwn(b, key)) return false;
+		const va = Reflect.get(a, key);
+		const vb = Reflect.get(b, key);
+		if (Object.is(va, vb)) continue;
+		if (isStyleColor(va) && isStyleColor(vb) && sameStyleColor(va, vb)) continue;
+		return false;
+	}
+	return true;
+}
+
+function sameSpanProps(a: Span, b: Span): boolean {
+	return a.href === b.href && a.hidden === b.hidden && sameSpanStyle(a[layoutSymbol].style, b[layoutSymbol].style);
+}
+
+function inlineNodeEquals(a: InlineNode, b: InlineNode): boolean {
+	if (a === b) return true;
+	if (typeof a === "string" || typeof b === "string") return false;
+	if (!sameSpanProps(a, b)) return false;
+	return inlineNodeListsEqual(a[contentSymbol].nodes, b[contentSymbol].nodes);
+}
+
+function inlineNodeListsEqual(a: readonly InlineNode[], b: readonly InlineNode[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let index = 0; index < a.length; index++) {
+		if (!inlineNodeEquals(a[index]!, b[index]!)) return false;
+	}
+	return true;
+}
+
+function detachSpanSilently(span: Span): void {
+	const parent = span.parentElement;
+	if (!(parent instanceof TextBlock || parent instanceof Span)) return;
+	const list = parent[contentSymbol].nodes;
+	const index = list.indexOf(span);
+	if (index >= 0) list.splice(index, 1);
+	syncChildren(parent);
+	span[layoutSymbol].parent = null;
+}
+
+function reconcileInlineNodes(container: TextBlock | Span, nextNodes: InlineNode[]): boolean {
+	mergeAdjacentStrings(nextNodes);
+	const oldNodes = container[contentSymbol].nodes;
+	let prefix = 0;
+	const minLen = Math.min(oldNodes.length, nextNodes.length);
+	while (prefix < minLen && inlineNodeEquals(oldNodes[prefix]!, nextNodes[prefix]!)) prefix++;
+	if (prefix === oldNodes.length && prefix === nextNodes.length) return false;
+
+	let mutated = false;
+	if (prefix < oldNodes.length && prefix < nextNodes.length) {
+		const oldNode = oldNodes[prefix]!;
+		const nextNode = nextNodes[prefix]!;
+		if (typeof oldNode === "string" && typeof nextNode === "string") {
+			oldNodes[prefix] = nextNode;
+			prefix++;
+			mutated = true;
+		} else if (
+			oldNode instanceof Span &&
+			nextNode instanceof Span &&
+			!container.contains(nextNode) &&
+			sameSpanProps(oldNode, nextNode)
+		) {
+			if (reconcileInlineNodes(oldNode, dedupeInlineNodes(nextNode[contentSymbol].nodes))) mutated = true;
+			prefix++;
+		}
+	}
+
+	if (prefix === oldNodes.length && prefix === nextNodes.length) return mutated;
+
+	const wasConnected = container.isConnected;
+	const oldTail = oldNodes.splice(prefix);
+	const disconnected: Span[] = [];
+	for (const node of oldTail) {
+		if (typeof node !== "string") {
+			node[layoutSymbol].parent = null;
+			disconnected.push(node);
+		}
+	}
+	const newTail = nextNodes.slice(prefix);
+	const connected: Span[] = [];
+	for (const node of newTail) {
+		if (typeof node !== "string") {
+			detachSpanSilently(node);
+			node[layoutSymbol].parent = container;
+			connected.push(node);
+		}
+		oldNodes.push(node);
+	}
+	mergeAdjacentStrings(oldNodes);
+	syncChildren(container);
+	if (wasConnected) {
+		for (const span of disconnected) notifyDisconnected(span);
+		for (const span of connected) notifyConnected(span);
+	}
+	return true;
+}
+
+/**
+ * Incrementally reconciles `target`'s inline nodes to match `nodes` without asking the document for a frame, keeping
+ * unchanged prefix nodes in place and notifying any active selection of the exact rendered text diff.
+ */
+export function reconcileTextWhileLayingOut(target: TextBlock, nodes: readonly InlineNode[]): void {
+	assertCanContain(target, nodes);
+	const observer = textObserverOf(target);
+	const oldText = observer ? renderedTextOfBlock(target) : undefined;
+	const changedTree = reconcileInlineNodes(target, dedupeInlineNodes(nodes));
+	if (!changedTree) return;
+	changed(target[contentSymbol]);
+	invalidateLayout(target);
+	if (observer && oldText !== undefined) {
+		notifyTextDiff(observer, target, oldText, renderedTextOfNodes(target[contentSymbol].nodes));
+	}
 }
 
 /**
@@ -456,26 +900,18 @@ function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode
  * that shows it is being laid out, which is too late to ask for that frame and too early to need another.
  */
 export function replaceTextWhileLayingOut(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
-	assertCanContain(container, nodes);
-	clearNodes(container);
-	appendNodes(container, nodes);
-	const block = blockAround(container);
-	if (!block) return;
-	changed(block[contentSymbol]);
-	invalidateLayout(block);
+	replaceChildren(container, nodes, false);
 }
 
-/** Moves the children of `from` into `to`, in place of its own, as replaceTextWhileLayingOut() replaces them. */
+/** Reconciles the children of `from` into `to` incrementally without asking the document for a frame. */
 export function moveTextWhileLayingOut(from: TextBlock, to: TextBlock): void {
-	replaceTextWhileLayingOut(to, [...from[contentSymbol].nodes]);
+	reconcileTextWhileLayingOut(to, [...from[contentSymbol].nodes]);
 }
 
 function setTextContent(container: TextBlock | Span, text: string): void {
 	const list = container[contentSymbol].nodes;
 	if (text === "" ? list.length === 0 : list.length === 1 && list[0] === text) return;
-	clearNodes(container);
-	appendNodes(container, [text]);
-	relayoutText(container);
+	replaceChildren(container, text === "" ? [] : [text], true);
 }
 
 class RowCells implements ParsedLine {
@@ -733,7 +1169,7 @@ export function isTextSelectable(block: TextBlock, renderedOffset: number): bool
 	const content = block[contentSymbol];
 	if (content.stale) flatten(content);
 	const own = content.runs[runIndexAt(content.runs, renderedOffset)]?.style.userSelect;
-	return own !== undefined ? own !== "none" : selectableWithin(block.parent);
+	return own !== undefined ? own !== "none" : selectableWithin(block.parentElement);
 }
 
 export interface TextHit {
@@ -758,7 +1194,7 @@ export function textCursorAt(block: TextBlock, localX: number, localY: number): 
 function hitAt(content: BlockContent, offset: number, block: TextBlock): TextHit {
 	const run = content.runs[runIndexAt(content.runs, offset)]?.style;
 	if (!run || run.pointerEvents === "none") return OFF_TEXT;
-	const selectable = run.userSelect !== undefined ? run.userSelect !== "none" : selectableWithin(block.parent);
+	const selectable = run.userSelect !== undefined ? run.userSelect !== "none" : selectableWithin(block.parentElement);
 	return { onText: true, cursor: run.cursor, hasLink: run.href !== "", selectable };
 }
 
@@ -775,7 +1211,7 @@ export class TextBlock extends Element {
 
 	constructor(text = "") {
 		super();
-		appendNodes(this, [text]);
+		if (text !== "") attachNodesInto(this, 0, [text]);
 	}
 
 	/** The spans among the children, in one array that changes as they do; strings are text, which is not an element. */
@@ -792,8 +1228,49 @@ export class TextBlock extends Element {
 		setTextContent(this, text);
 	}
 
+	get clientWidth(): number {
+		return this.laidOutRect()?.width ?? 0;
+	}
+
+	get clientHeight(): number {
+		return this.laidOutRect()?.height ?? 0;
+	}
+
+	get scrollWidth(): number {
+		const rect = this.laidOutRect();
+		if (!rect) return 0;
+		const content = this[contentSymbol];
+		return withTemporaryText(() => {
+			const layout = layOut(content, Math.max(1, rect.width));
+			if (this[layoutSymbol].style.textWrap === "nowrap") {
+				return Math.max(rect.width, layout.maxHardLineWidth);
+			}
+			if (layout.maxHardLineWidth <= rect.width) return rect.width;
+			let widest = rect.width;
+			for (const line of layout.lines) {
+				if (line.width > widest) widest = line.width;
+			}
+			return widest;
+		});
+	}
+
+	get scrollHeight(): number {
+		const rect = this.laidOutRect();
+		if (!rect) return 0;
+		const content = this[contentSymbol];
+		return withTemporaryText(() => {
+			const layout = layOut(content, Math.max(1, rect.width));
+			const totalRows = layout.text === "" ? 0 : layout.lines.length;
+			return Math.max(rect.height, totalRows);
+		});
+	}
+
 	append(...nodes: (Span | string)[]): void {
 		append(this, nodes);
+	}
+
+	prepend(...nodes: (Span | string)[]): void {
+		prepend(this, nodes);
 	}
 
 	replaceChildren(...nodes: (Span | string)[]): void {
@@ -805,6 +1282,12 @@ export class TextBlock extends Element {
 		changed(this[contentSymbol]);
 		super[styleChangedSymbol](key);
 	}
+
+	private laidOutRect(): Rect | undefined {
+		ensureFreshLayout(this);
+		const rect = this[layoutSymbol].rect;
+		return rect !== EMPTY_RECT && rendered(this) ? rect : undefined;
+	}
 }
 
 /**
@@ -812,14 +1295,21 @@ export class TextBlock extends Element {
  * it, as to an inline element in a browser, unless it is set to pointerEvents "none".
  */
 export class Span extends Element {
+	declare readonly [inlineElementSymbol]: true;
 	declare readonly style: SpanStyle;
 	/** @internal */
 	readonly [contentSymbol]: SpanContent = { nodes: [], href: undefined, renderedStart: 0, renderedEnd: 0 };
+	/** @internal */
+	readonly [siblingMutationSymbol]: InlineSiblingHooks = {
+		before: (nodes) => mutateAroundSpan(this, nodes, "before"),
+		after: (nodes) => mutateAroundSpan(this, nodes, "after"),
+		replaceWith: (nodes) => mutateAroundSpan(this, nodes, "replaceWith"),
+	};
 
 	constructor(text = "") {
 		super();
 		this[layoutSymbol].inline = true;
-		appendNodes(this, [text]);
+		if (text !== "") attachNodesInto(this, 0, [text]);
 	}
 
 	get href(): string | undefined {
@@ -839,9 +1329,22 @@ export class Span extends Element {
 
 	override set hidden(hidden: boolean) {
 		if (hidden === this[layoutSymbol].hidden) return;
-		this[layoutSymbol].hidden = hidden;
-		relayoutText(this);
-		if (hidden) dropLostFocus(rootOf(this));
+		const block = blockAround(this);
+		const observer = block ? textObserverOf(block) : undefined;
+		if (hidden) {
+			const where = observer ? renderedStartOf(this) : undefined;
+			const deleted = where ? renderedLengthOf(this) : 0;
+			this[layoutSymbol].hidden = true;
+			relayoutText(this);
+			if (observer && where && deleted > 0) observer[textReplacedSymbol]!(where.block, where.start, deleted, 0);
+			dropLostFocus(rootOf(this));
+		} else {
+			this[layoutSymbol].hidden = false;
+			const where = observer ? renderedStartOf(this) : undefined;
+			const inserted = where ? renderedLengthOf(this) : 0;
+			relayoutText(this);
+			if (observer && where && inserted > 0) observer[textReplacedSymbol]!(where.block, where.start, 0, inserted);
+		}
 	}
 
 	/** The spans among the children, in one array that changes as they do; strings are text, which is not an element. */
@@ -862,6 +1365,10 @@ export class Span extends Element {
 		append(this, nodes);
 	}
 
+	prepend(...nodes: (Span | string)[]): void {
+		prepend(this, nodes);
+	}
+
 	replaceChildren(...nodes: (Span | string)[]): void {
 		replaceChildren(this, nodes);
 	}
@@ -878,7 +1385,7 @@ export class Span extends Element {
 	/** One rect for each row the span's text takes, as a browser gives an inline element that wraps. */
 	override getClientRects(): readonly Rect[] {
 		let block: Element | null = this;
-		for (; block instanceof Span; block = block.parent) {
+		for (; block instanceof Span; block = block.parentElement) {
 			if (block.hidden) return [];
 		}
 		if (!(block instanceof TextBlock)) return [];

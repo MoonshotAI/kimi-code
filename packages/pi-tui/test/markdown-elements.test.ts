@@ -633,4 +633,43 @@ describe("Markdown elements", () => {
 		assert.ok(tui.terminal.writes.some((write) => write.includes(image)));
 		tui.stop();
 	});
+
+	it("updates the element tree synchronously in setText() and keeps unchanged prefix spans in place", () => {
+		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		const theme = appTheme(3);
+		const markdown = new Markdown("See [docs](https://example.com) and **wor", 0, 0, theme);
+		const root = markdown[DOM_ELEMENT]();
+		const document = new TuiDocument({ requestRender: () => {} });
+		document.root.append(root);
+		layoutDocument(document, 60, 10);
+
+		const block = root.children[0] as TextBlock;
+		const linkSpan = block.children[0]!;
+		assert.strictEqual(block.textContent, "See docs and **wor");
+		assert.strictEqual(linkSpan.href, "https://example.com");
+
+		// setText updates DOM immediately without calling [DOM_ELEMENT]()
+		markdown.setText("See [docs](https://example.com) and **world**");
+		assert.strictEqual(root.children[0], block);
+		assert.strictEqual(block.textContent, "See docs and world");
+		assert.strictEqual(block.children[0], linkSpan);
+
+		// Multi-line growth updates geometry synchronously via ensureFreshLayout
+		markdown.setText("Line one\n\nLine two\n\nLine three");
+		assert.strictEqual(root.children.length, 5);
+		assert.strictEqual((root.children[4] as TextBlock).textContent, "Line three");
+		assert.strictEqual((root.children[4] as TextBlock).scrollHeight, 1);
+
+		// CodeBlockElement preserves unchanged prefix spans across streamed lines
+		const codeMd = new Markdown("```js\nconst a = 1;\n```", 0, 0, theme);
+		const codeRoot = codeMd[DOM_ELEMENT]();
+		const codeBlock = codeRoot.children[0]!;
+		const codeText = codeBlock.children[1] as TextBlock;
+		const firstLineSpans = [...codeText.children];
+		assert.ok(firstLineSpans.length > 0);
+		codeMd.setText("```js\nconst a = 1;\nconst b = 2;\n```");
+		assert.strictEqual(codeRoot.children[0], codeBlock);
+		assert.strictEqual(codeText.children[0], firstLineSpans[0]);
+		assert.ok(codeText.textContent.includes("const b = 2;"));
+	});
 });

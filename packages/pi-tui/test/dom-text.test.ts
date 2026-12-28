@@ -379,8 +379,8 @@ describe("TextBlock", () => {
 		assert.strictEqual(outer.textContent, "bcd");
 		assert.deepStrictEqual(block.children, [outer]);
 		assert.deepStrictEqual(outer.children, [inner]);
-		assert.strictEqual(outer.parent, block);
-		assert.strictEqual(inner.parent, outer);
+		assert.strictEqual(outer.parentElement, block);
+		assert.strictEqual(inner.parentElement, outer);
 	});
 
 	it("replaces its children with the text it is given as textContent", () => {
@@ -393,7 +393,7 @@ describe("TextBlock", () => {
 		block.textContent = "new";
 		assert.deepStrictEqual(render(), ["new", ""]);
 		assert.deepStrictEqual(block.children, []);
-		assert.strictEqual(span.parent, null);
+		assert.strictEqual(span.parentElement, null);
 		block.textContent = "";
 		assert.deepStrictEqual(render(), ["", ""]);
 		assert.strictEqual(block.getBoundingClientRect().height, 0);
@@ -417,7 +417,7 @@ describe("TextBlock", () => {
 		assert.deepStrictEqual(render(), ["one two", "three four", "six", "after", ""]);
 		span.remove();
 		assert.deepStrictEqual(render(), ["one two", "three four", "after", "", ""]);
-		assert.strictEqual(span.parent, null);
+		assert.strictEqual(span.parentElement, null);
 	});
 
 	it("streams appended text to the same cells as the whole text laid out at once", () => {
@@ -484,7 +484,7 @@ describe("TextBlock", () => {
 		second.append(outer, "]");
 		outer.append(span);
 		assert.strictEqual(second.textContent, "2:[moved]");
-		assert.strictEqual(span.parent, outer);
+		assert.strictEqual(span.parentElement, outer);
 		assert.strictEqual(span.isConnected, false);
 	});
 
@@ -539,11 +539,11 @@ describe("TextBlock", () => {
 		span.append(inner);
 		const block = new TextBlock();
 		block.append(span);
-		assert.throws(() => new Box().append(span));
+		assert.throws(() => new Box().append(span as never));
 		assert.throws(() => inner.append(span));
 		assert.throws(() => span.replaceChildren("x", span));
-		assert.strictEqual(span.parent, block);
-		assert.strictEqual(inner.parent, span);
+		assert.strictEqual(span.parentElement, block);
+		assert.strictEqual(inner.parentElement, span);
 		assert.strictEqual(block.textContent, "ab");
 	});
 
@@ -811,7 +811,7 @@ describe("Span bounds", () => {
 		const block = new TextBlock("first\nab");
 		block.append(span, "cd");
 		const view = new ScrollView();
-		Object.assign(view.style, { flexBasis: 0, flexGrow: 1, scrollbarWidth: "none" });
+		Object.assign(view.style, { flexBasis: 0, flexGrow: 1, overflowY: "hidden" });
 		view.append(block);
 		document.root.append(view);
 		render();
@@ -901,5 +901,233 @@ describe("Box borders and sizes", () => {
 		assert.deepStrictEqual(short.getBoundingClientRect(), { x: 9, y: 0, width: 1, height: 1 });
 		assert.deepStrictEqual(spacer.getBoundingClientRect(), { x: 0, y: 3, width: 10, height: 1 });
 		assert.deepStrictEqual(narrow.getBoundingClientRect(), { x: 0, y: 4, width: 4, height: 2 });
+	});
+});
+
+describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
+	it("supports prepend on TextBlock and Span, including moving existing spans and deduplicating arguments", () => {
+		const block = new TextBlock("end");
+		const a = new Span("A");
+		const b = new Span("B");
+		block.prepend(a, "-", b, ":");
+		assert.strictEqual(block.textContent, "A-B:end");
+		assert.deepStrictEqual(block.children, [a, b]);
+
+		block.prepend(b, "!", b);
+		assert.strictEqual(block.textContent, "!BA-:end");
+		assert.deepStrictEqual(block.children, [b, a]);
+
+		const inner = new Span("inner");
+		a.prepend("(", inner, ")");
+		assert.strictEqual(a.textContent, "(inner)A");
+		assert.strictEqual(inner.parentElement, a);
+		assert.throws(() => inner.prepend(a));
+	});
+
+	it("supports WHATWG ChildNode before, after, and replaceWith on Span, including self and sibling edge cases", () => {
+		const detached = new Span("x");
+		detached.before("a");
+		detached.after("b");
+		detached.replaceWith("c");
+		assert.strictEqual(detached.parentElement, null);
+
+		const a = new Span("a");
+		const b = new Span("b");
+		const c = new Span("c");
+		const block = new TextBlock();
+		block.append(a, b, c);
+
+		b.before("1");
+		assert.strictEqual(block.textContent, "a1bc");
+		b.after("2");
+		assert.strictEqual(block.textContent, "a1b2c");
+
+		// Passing preceding sibling and self to before/after (viablePreviousSibling of b is "1")
+		b.before(a, "0");
+		assert.strictEqual(block.textContent, "1a0b2c");
+		assert.deepStrictEqual(block.children, [a, b, c]);
+
+		b.before(b, "x");
+		assert.strictEqual(block.textContent, "1a0bx2c");
+		assert.deepStrictEqual(block.children, [a, b, c]);
+
+		// viableNextSibling of b is "x2", so c and "y" are inserted right before "x2"
+		b.after(c, "y");
+		assert.strictEqual(block.textContent, "1a0bcyx2");
+		assert.deepStrictEqual(block.children, [a, b, c]);
+
+		// When c is immediately adjacent after b, viableNextSibling skips c to end ("yx2")
+		const p = new Span("p");
+		const q = new Span("q");
+		const r = new Span("r");
+		const adj = new TextBlock();
+		adj.append(p, q, r);
+		q.after(r, "!");
+		assert.strictEqual(adj.textContent, "pqr!");
+		assert.deepStrictEqual(adj.children, [p, q, r]);
+		q.before(p, "?");
+		assert.strictEqual(adj.textContent, "p?qr!");
+		assert.deepStrictEqual(adj.children, [p, q, r]);
+		p.replaceWith(q);
+		assert.strictEqual(adj.textContent, "q?r!");
+		assert.strictEqual(p.parentElement, null);
+		assert.deepStrictEqual(adj.children, [q, r]);
+		// Adjacent replaceWith(nextSibling)
+		q.replaceWith(r);
+		assert.strictEqual(adj.textContent, "r?!");
+		assert.deepStrictEqual(adj.children, [r]);
+		const [x, y, z] = [new Span("x"), new Span("y"), new Span("z")];
+		const trio = new TextBlock();
+		trio.append(x, y, z);
+		x.replaceWith(y);
+		assert.strictEqual(trio.textContent, "yz");
+		assert.deepStrictEqual(trio.children, [y, z]);
+
+		// replaceWith containing self and adjacent siblings
+		b.replaceWith("[", b, "]");
+		assert.strictEqual(block.textContent, "1a0[b]cyx2");
+		assert.deepStrictEqual(block.children, [a, b, c]);
+
+		b.replaceWith(c, "!");
+		assert.strictEqual(block.textContent, "1a0[c!]yx2");
+		assert.strictEqual(b.parentElement, null);
+		assert.deepStrictEqual(block.children, [a, c]);
+
+		// replaceWith empty removes the span
+		c.replaceWith();
+		assert.strictEqual(c.parentElement, null);
+		assert.deepStrictEqual(block.children, [a]);
+
+		// Cannot insert ancestor into descendant via sibling mutation
+		const outer = new Span("o");
+		const inner = new Span("i");
+		outer.append(inner);
+		block.append(outer);
+		assert.throws(() => inner.before(outer));
+		assert.throws(() => inner.after(outer));
+		assert.throws(() => inner.replaceWith(outer));
+	});
+
+	it("fires connectedCallback and disconnectedCallback when Spans enter or leave a connected TextBlock", () => {
+		const events: string[] = [];
+		class TrackedSpan extends Span {
+			private readonly label: string;
+			constructor(label: string) {
+				super(label);
+				this.label = label;
+			}
+			override connectedCallback(): void {
+				events.push(`+${this.label}:${this.isConnected}`);
+			}
+			override disconnectedCallback(): void {
+				events.push(`-${this.label}:${this.isConnected}`);
+			}
+		}
+
+		const { document } = createDocument(20, 4);
+		const block = new TextBlock();
+		const s1 = new TrackedSpan("s1");
+		const s2 = new TrackedSpan("s2");
+		const child = new TrackedSpan("child");
+		s1.append(child);
+
+		// Mutations while detached fire no lifecycle callbacks
+		block.append(s1);
+		assert.deepStrictEqual(events, []);
+
+		// Connecting the block connects its nested spans
+		document.root.append(block);
+		assert.deepStrictEqual(events, ["+s1:true", "+child:true"]);
+		events.length = 0;
+
+		// Inserting/replacing/removing spans while connected fires callbacks
+		block.prepend(s2);
+		assert.deepStrictEqual(events, ["+s2:true"]);
+		events.length = 0;
+
+		const s3 = new TrackedSpan("s3");
+		s2.replaceWith(s3);
+		assert.deepStrictEqual(events, ["-s2:false", "+s3:true"]);
+		events.length = 0;
+
+		// Moving a connected span fires disconnect then connect
+		block.append(s3);
+		assert.deepStrictEqual(events, ["-s3:false", "+s3:true"]);
+		events.length = 0;
+
+		// Removing the span fires disconnect on subtree
+		s1.remove();
+		assert.deepStrictEqual(events, ["-s1:false", "-child:false"]);
+		events.length = 0;
+
+		// Replacing children with textContent disconnects remaining spans
+		block.textContent = "plain";
+		assert.deepStrictEqual(events, ["-s3:false"]);
+	});
+
+	it("reports clientWidth, clientHeight, scrollWidth, and scrollHeight with fresh layout", () => {
+		const { document, paint } = createDocument(8, 10);
+		const unmounted = new TextBlock("hello world");
+		assert.deepStrictEqual(
+			[unmounted.clientWidth, unmounted.clientHeight, unmounted.scrollWidth, unmounted.scrollHeight],
+			[0, 0, 0, 0],
+		);
+
+		const wrapped = new TextBlock("hello wide world");
+		const nowrap = new TextBlock("hello wide world");
+		Object.assign(nowrap.style, { textWrap: "nowrap", textOverflow: "ellipsis" });
+		const clamped = new TextBlock("one\ntwo\nthree");
+		clamped.style.lineClamp = 2;
+		const fixedHeight = new TextBlock("one\ntwo\nthree");
+		fixedHeight.style.height = 1;
+		const empty = new TextBlock("");
+		document.root.append(wrapped, nowrap, clamped, fixedHeight, empty);
+
+		// Not laid out yet -> all zeros
+		assert.deepStrictEqual(
+			[wrapped.clientWidth, wrapped.clientHeight, wrapped.scrollWidth, wrapped.scrollHeight],
+			[0, 0, 0, 0],
+		);
+
+		paint();
+		assert.deepStrictEqual(
+			[wrapped.clientWidth, wrapped.clientHeight, wrapped.scrollWidth, wrapped.scrollHeight],
+			[8, 3, 8, 3],
+		);
+		assert.deepStrictEqual(
+			[nowrap.clientWidth, nowrap.clientHeight, nowrap.scrollWidth, nowrap.scrollHeight],
+			[8, 1, 16, 1],
+		);
+		assert.deepStrictEqual(
+			[clamped.clientWidth, clamped.clientHeight, clamped.scrollWidth, clamped.scrollHeight],
+			[8, 2, 8, 3],
+		);
+		assert.deepStrictEqual(
+			[fixedHeight.clientWidth, fixedHeight.clientHeight, fixedHeight.scrollWidth, fixedHeight.scrollHeight],
+			[8, 1, 8, 3],
+		);
+		assert.deepStrictEqual(
+			[empty.clientWidth, empty.clientHeight, empty.scrollWidth, empty.scrollHeight],
+			[8, 0, 8, 0],
+		);
+
+		// Reading geometry after mutation triggers ensureFreshLayout without calling paint/layoutDocument
+		clamped.textContent = "one\ntwo\nthree\nfour";
+		assert.strictEqual(clamped.clientHeight, 2);
+		assert.strictEqual(clamped.scrollHeight, 4);
+
+		// Hidden block returns all zeros
+		wrapped.hidden = true;
+		assert.deepStrictEqual(
+			[wrapped.clientWidth, wrapped.clientHeight, wrapped.scrollWidth, wrapped.scrollHeight],
+			[0, 0, 0, 0],
+		);
+
+		// Wide character in a 1-column block reports unclipped scrollWidth
+		const narrowDoc = createDocument(1, 3);
+		const wide = new TextBlock("汉");
+		narrowDoc.document.root.append(wide);
+		narrowDoc.paint();
+		assert.deepStrictEqual([wide.clientWidth, wide.scrollWidth], [1, 2]);
 	});
 });

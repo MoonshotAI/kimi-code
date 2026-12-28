@@ -459,9 +459,9 @@ describe("DOM Input and TextArea", () => {
 	it("scrolls TextArea with wheel, chains overscroll, and hides off-screen caret", () => {
 		const env = createTestEnv(16, 6, { copyOnSelect: true });
 		const outer = new ScrollView();
-		Object.assign(outer.style, { height: 6, scrollbarWidth: "none" });
+		outer.style.height = 6;
 		const area = new TextArea();
-		Object.assign(area.style, { height: 3, scrollbarWidth: "thin" });
+		area.style.height = 3;
 		area.value = Array.from({ length: 8 }, (_, i) => `row-${i} word`).join("\n");
 		outer.append(
 			area,
@@ -626,7 +626,7 @@ describe("The caret of an Input or TextArea when the control changes its size", 
 	}
 
 	it("stays on the screen while a TextArea gets narrower, wider, lower and higher", () => {
-		for (const style of [{}, { paddingRight: 1 }, { scrollbarWidth: "thin" }, { scrollbarWidth: "none" }] as const) {
+		for (const style of [{}, { paddingRight: 1 }, { scrollbarGutter: "auto" }, { scrollbarGutter: "stable" }] as const) {
 			const env = createTestEnv(60, 20);
 			const area = new TextArea();
 			Object.assign(area.style, style);
@@ -914,7 +914,7 @@ describe("Editing a long text in an Input or TextArea", () => {
 	it("sends a scroll event when a layout that shows more rows scrolls it back", () => {
 		const env = createTestEnv(20, 12);
 		const area = new TextArea();
-		Object.assign(area.style, { height: 3, scrollbarWidth: "none" });
+		area.style.height = 3;
 		area.value = Array.from({ length: 10 }, (_, line) => `line ${line}`).join("\n");
 		env.document.root.append(area);
 		area.setSelectionRange(0, 0);
@@ -924,7 +924,7 @@ describe("Editing a long text in an Input or TextArea", () => {
 		const tops: number[] = [];
 		area.addEventListener("scroll", () => tops.push(area.scrollTop));
 		area.style.height = 8;
-		assert.strictEqual(env.render()[0], "line 2");
+		assert.strictEqual(env.render()[0]!.slice(0, area.clientWidth).trimEnd(), "line 2");
 		assert.deepStrictEqual(tops, [2]);
 	});
 
@@ -1005,7 +1005,7 @@ describe("The ghostText of an Input or TextArea", () => {
 		] as const) {
 			for (const control of [new Input(), new TextArea()]) {
 				const env = createTestEnv(columns, 3);
-				Object.assign(control.style, { height: control instanceof TextArea ? 3 : 1, scrollbarWidth: "none" });
+				control.style.height = control instanceof TextArea ? 3 : 1;
 				env.document.root.append(control);
 				control.value = value;
 				control.ghostText = ghost;
@@ -1094,7 +1094,7 @@ describe("TextControl.createValueRange", () => {
 	function mount<T extends TextControl>(control: T, value: string, width: number, height: number) {
 		const env = createTestEnv(40, 12, { showHardwareCursor: false });
 		Object.assign(env.document.root.style, { paddingLeft: 2, paddingTop: 1, alignItems: "start" });
-		Object.assign(control.style, { width: width + 2, height: height + 2, borderStyle: "solid", scrollbarWidth: "none" });
+		Object.assign(control.style, { width: width + 2, height: height + 2, borderStyle: "solid" });
 		control.value = value;
 		env.document.root.append(control);
 		control.focus();
@@ -1208,7 +1208,7 @@ describe("TextControl.createValueRange", () => {
 		assertNowhere();
 	});
 
-	it("makes a range that ends before its start empty, drops fractions, and throws for offsets outside the value", () => {
+	it("makes a range that ends before its start empty, drops fractions, and clamps offsets into the value", () => {
 		const area = new TextArea();
 		mount(area, "abcdef", 13, 1);
 		const reversed = area.createValueRange(4, 1);
@@ -1216,14 +1216,16 @@ describe("TextControl.createValueRange", () => {
 		assert.deepStrictEqual(reversed.getBoundingClientRect(), { x: 7, y: 2, width: 0, height: 1 });
 		assert.deepStrictEqual(area.createValueRange(1.9, 3.9).getClientRects(), [{ x: 4, y: 2, width: 2, height: 1 }]);
 		assert.deepStrictEqual(area.createValueRange(-0.5, 6.5).getClientRects(), [{ x: 3, y: 2, width: 6, height: 1 }]);
-		for (const [start, end] of [
-			[-1, 2],
-			[0, 7],
-			[7, 7],
-			[5, -1],
-		] as const) {
-			assert.throws(() => area.createValueRange(start, end), RangeError, `${start}, ${end}`);
-		}
+		assert.deepStrictEqual(area.createValueRange(-1, 2).getClientRects(), [{ x: 3, y: 2, width: 2, height: 1 }]);
+		assert.deepStrictEqual(area.createValueRange(0, 7).getClientRects(), [{ x: 3, y: 2, width: 6, height: 1 }]);
+		assert.deepStrictEqual(area.createValueRange(-Infinity, Infinity).getClientRects(), [
+			{ x: 3, y: 2, width: 6, height: 1 },
+		]);
+		assert.deepStrictEqual(area.createValueRange(Number.NaN, 3).getClientRects(), [{ x: 3, y: 2, width: 3, height: 1 }]);
+		assert.deepStrictEqual(area.createValueRange(7, 7).getClientRects(), []);
+		assert.deepStrictEqual(area.createValueRange(7, 7).getBoundingClientRect(), { x: 9, y: 2, width: 0, height: 1 });
+		assert.deepStrictEqual(area.createValueRange(5, -1).getClientRects(), []);
+		assert.deepStrictEqual(area.createValueRange(5, -1).getBoundingClientRect(), { x: 8, y: 2, width: 0, height: 1 });
 	});
 
 	it("puts an empty range on the cell the caret is drawn on, where a line wraps and after a last newline", () => {
@@ -1242,7 +1244,6 @@ describe("TextControl.createValueRange", () => {
 
 		const narrow = new TextArea();
 		const env = createTestEnv(1, 3);
-		narrow.style.scrollbarWidth = "none";
 		narrow.value = "a";
 		env.document.root.append(narrow);
 		narrow.focus();
@@ -1273,7 +1274,7 @@ describe("Selecting in an Input or TextArea with the mouse", () => {
 
 	function mount<T extends TextControl>(control: T, value: string, width: number, height: number) {
 		const env = createTestEnv(30, 6, { copyOnSelect: true });
-		Object.assign(control.style, { width, height, scrollbarWidth: "none" });
+		Object.assign(control.style, { width, height });
 		control.value = value;
 		env.document.root.append(control);
 		control.focus();
@@ -1588,7 +1589,7 @@ describe("Up, Down and clicks in the wrapped text of a TextArea", () => {
 	function mount(value: string, height = 9, width = 20) {
 		const env = createTestEnv(width, 9);
 		const area = new TextArea();
-		Object.assign(area.style, { height, scrollbarWidth: "none" });
+		area.style.height = height;
 		area.value = value;
 		for (const { index, 0: text } of value.matchAll(/\[.*?\]/g)) {
 			area.addMark({ start: index, end: index + text.length, atomic: true });
@@ -1771,7 +1772,7 @@ describe("Up, Down and clicks in the wrapped text of a TextArea", () => {
 				assert.ok(moved, `${JSON.stringify(key)} went from ${before} to ${after} in ${JSON.stringify(value)}`);
 
 				env.render();
-				const [x, y] = [random(width), random(4)];
+				const [x, y] = [random(Math.max(1, area.clientWidth)), random(4)];
 				const row = Math.min(area.scrollHeight - 1, area.scrollTop + y);
 				const { offset } = click(x, y);
 				// A row in the middle of a mark that wraps has no place for the caret.
@@ -1780,5 +1781,197 @@ describe("Up, Down and clicks in the wrapped text of a TextArea", () => {
 				}
 			}
 		}
+	});
+});
+
+describe("TextControl scrollbarGutter, geometry invariants, selectionchange, and change", () => {
+	it("reserves a 1-column gutter for scrollbarGutter stable, satisfies scroll >= client, and refreshes dirty layout on read", () => {
+		const env = createTestEnv(12, 6);
+		const area = new TextArea();
+		area.style.height = 4;
+		area.value = "short";
+		assert.deepStrictEqual([area.clientWidth, area.clientHeight, area.scrollWidth, area.scrollHeight], [0, 0, 0, 0]);
+
+		env.document.root.append(area);
+		env.render();
+		// Default scrollbarGutter: "auto" without overflow -> full width, scroll >= client
+		assert.deepStrictEqual([area.clientWidth, area.clientHeight, area.scrollWidth, area.scrollHeight], [12, 4, 12, 4]);
+
+		// Switching to "stable" reserves 1 column immediately when geometry is read (via ensureFreshLayout)
+		area.style.scrollbarGutter = "stable";
+		assert.deepStrictEqual([area.clientWidth, area.clientHeight, area.scrollWidth, area.scrollHeight], [11, 4, 11, 4]);
+
+		// Switching back to "auto" and overflowing reserves 1 column and exposes scrollHeight > clientHeight
+		area.style.scrollbarGutter = "auto";
+		area.value = "1\n2\n3\n4\n5\n6";
+		assert.strictEqual(area.clientWidth, 11);
+		assert.strictEqual(area.clientHeight, 4);
+		assert.strictEqual(area.scrollWidth, 11);
+		assert.strictEqual(area.scrollHeight, 6);
+
+		// Hidden or detached control returns 0 geometry
+		area.hidden = true;
+		assert.deepStrictEqual([area.clientWidth, area.clientHeight, area.scrollWidth, area.scrollHeight], [0, 0, 0, 0]);
+		area.hidden = false;
+		area.remove();
+		assert.deepStrictEqual([area.clientWidth, area.clientHeight, area.scrollWidth, area.scrollHeight], [0, 0, 0, 0]);
+
+		// Input satisfies scrollWidth >= clientWidth
+		const input = new Input();
+		env.document.root.append(input);
+		env.render();
+		input.value = "hi";
+		assert.deepStrictEqual([input.clientWidth, input.scrollWidth, input.clientHeight, input.scrollHeight], [12, 12, 1, 1]);
+		input.value = "0123456789abcdefghij";
+		assert.deepStrictEqual([input.clientWidth, input.scrollWidth], [12, 20]);
+	});
+
+	it("dispatches non-bubbling selectionchange on Input and TextArea only when selectionStart, selectionEnd, or selectionDirection changes", () => {
+		const env = createTestEnv(30, 5);
+		const parent = new Box();
+		const input = new Input();
+		parent.append(input);
+		env.document.root.append(parent);
+		input.focus();
+		env.render();
+
+		const events: Array<{ start: number; end: number; dir: string; bubbles: boolean }> = [];
+		let bubbled = 0;
+		parent.addEventListener("selectionchange" as never, () => bubbled++);
+		input.addEventListener("selectionchange", (event) => {
+			events.push({
+				start: input.selectionStart,
+				end: input.selectionEnd,
+				dir: input.selectionDirection,
+				bubbles: event.bubbles,
+			});
+		});
+
+		// Setting value changes caret 0 -> 5
+		input.value = "hello";
+		assert.deepStrictEqual(events, [{ start: 5, end: 5, dir: "none", bubbles: false }]);
+
+		// Re-assigning same-length value keeps caret at 5 -> no duplicate event
+		input.value = "world";
+		assert.strictEqual(events.length, 1);
+
+		// Right arrow at end does not change selection -> no event
+		env.sendKey(input, "\x1b[C");
+		assert.strictEqual(events.length, 1);
+
+		// Left arrow moves 5 -> 4
+		env.sendKey(input, "\x1b[D");
+		assert.deepStrictEqual(events.at(-1), { start: 4, end: 4, dir: "none", bubbles: false });
+
+		// select() selects all forward
+		input.select();
+		assert.deepStrictEqual(events.at(-1), { start: 0, end: 5, dir: "forward", bubbles: false });
+
+		// Idempotent setSelectionRange does not fire
+		input.setSelectionRange(0, 5, "forward");
+		assert.strictEqual(events.length, 3);
+
+		// Changing selectionDirection fires
+		input.setSelectionRange(0, 5, "backward");
+		assert.deepStrictEqual(events.at(-1), { start: 0, end: 5, dir: "backward", bubbles: false });
+
+		// setRangeText updates selection and fires
+		input.setRangeText("!", 5, 5, "end");
+		assert.deepStrictEqual(events.at(-1), { start: 6, end: 6, dir: "none", bubbles: false });
+
+		// Typing fires input before selectionchange
+		const order: string[] = [];
+		input.addEventListener("input", () => order.push("input"), { once: true });
+		input.addEventListener("selectionchange", () => order.push("selectionchange"), { once: true });
+		env.sendKey(input, "?");
+		assert.deepStrictEqual(order, ["input", "selectionchange"]);
+
+		// Mouse click and drag fire only on net selection change
+		env.render();
+		const beforeClick = events.length;
+		env.pointer.handle(ptr("press", 2, 0), false);
+		assert.strictEqual(events.length, beforeClick + 1);
+		assert.deepStrictEqual(events.at(-1), { start: 2, end: 2, dir: "none", bubbles: false });
+		// Dragging in place on pressed cell produces no net change
+		env.pointer.handle(ptr("drag", 2, 0), false);
+		assert.strictEqual(events.length, beforeClick + 1);
+		env.pointer.handle(ptr("drag", 4, 0), false);
+		assert.strictEqual(events.length, beforeClick + 2);
+		assert.deepStrictEqual(events.at(-1), { start: 2, end: 5, dir: "forward", bubbles: false });
+		env.pointer.handle(ptr("release", 4, 0), false);
+
+		assert.strictEqual(bubbled, 0);
+	});
+
+	it("dispatches bubbling change on blur (and Enter in Input) only when user-edited value differs from committedValue", () => {
+		const env = createTestEnv(30, 6);
+		const form = new Box();
+		const input = new Input();
+		const area = new TextArea();
+		form.append(input, area);
+		env.document.root.append(form);
+		env.render();
+
+		const changes: Array<{ target: string; value: string; bubbles: boolean }> = [];
+		form.addEventListener("change", (event) => {
+			changes.push({
+				target: event.target === input ? "input" : "area",
+				value: (event.target as TextControl).value,
+				bubbles: event.bubbles,
+			});
+		});
+
+		// Programmatic value set + focus + blur without user edits -> no change
+		input.value = "init";
+		input.focus();
+		input.blur();
+		assert.deepStrictEqual(changes, []);
+
+		// Edit then revert to initial value -> blur fires no change
+		input.focus();
+		env.sendKey(input, "!");
+		env.sendKey(input, "\x7f");
+		input.blur();
+		assert.deepStrictEqual(changes, []);
+
+		// User edit + Enter on Input fires bubbling change; subsequent blur does not fire again
+		input.focus();
+		env.sendKey(input, "!");
+		assert.strictEqual(env.sendKey(input, "\r"), true);
+		assert.deepStrictEqual(changes, [{ target: "input", value: "init!", bubbles: true }]);
+		// Second Enter without further edit does not fire
+		assert.strictEqual(env.sendKey(input, "\r"), false);
+		assert.strictEqual(changes.length, 1);
+		input.blur();
+		assert.strictEqual(changes.length, 1);
+
+		// Edit + preventDefault() on Enter keydown does not commit on Enter, still commits on blur
+		input.focus();
+		env.sendKey(input, "?");
+		input.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
+		assert.strictEqual(env.sendKey(input, "\r"), false);
+		assert.strictEqual(changes.length, 1);
+		input.blur();
+		assert.deepStrictEqual(changes, [
+			{ target: "input", value: "init!", bubbles: true },
+			{ target: "input", value: "init!?", bubbles: true },
+		]);
+
+		// Programmatic value assignment while focused resets committedValue -> no change on blur
+		input.focus();
+		env.sendKey(input, "x");
+		input.value = "programmatic";
+		input.blur();
+		assert.strictEqual(changes.length, 2);
+
+		// TextArea: Enter inserts newline (no change), blur fires bubbling change
+		area.focus();
+		env.sendKey(area, "a");
+		env.sendKey(area, "\r");
+		env.sendKey(area, "b");
+		assert.strictEqual(area.value, "a\nb");
+		assert.strictEqual(changes.length, 2);
+		area.blur();
+		assert.deepStrictEqual(changes.at(-1), { target: "area", value: "a\nb", bubbles: true });
 	});
 });
