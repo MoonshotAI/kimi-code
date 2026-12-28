@@ -25,7 +25,7 @@ export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
 export interface CompactionStrategy {
   shouldCompact(usedSize: number): boolean;
   shouldBlock(usedSize: number): boolean;
-  postCompactionMessageBudget(baseOverheadTokens: number): number;
+  postCompactionMessageBudget(baseOverheadTokens: number, bound?: 'target' | 'limit'): number;
   readonly retentionStrategy: CompactionRetentionStrategy;
   readonly checkAfterStep: boolean;
   readonly maxCompactionPerTurn: number;
@@ -47,8 +47,8 @@ export class RuntimeCompactionStrategy implements CompactionStrategy {
     return this.delegate().shouldBlock(usedSize);
   }
 
-  postCompactionMessageBudget(baseOverheadTokens: number): number {
-    return this.delegate().postCompactionMessageBudget(baseOverheadTokens);
+  postCompactionMessageBudget(baseOverheadTokens: number, bound?: 'target' | 'limit'): number {
+    return this.delegate().postCompactionMessageBudget(baseOverheadTokens, bound);
   }
 
   get checkAfterStep(): boolean {
@@ -113,7 +113,7 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
     );
   }
 
-  postCompactionMessageBudget(baseOverheadTokens: number): number {
+  postCompactionMessageBudget(baseOverheadTokens: number, bound: 'target' | 'limit' = 'target'): number {
     if (!Number.isFinite(this.maxSize) || this.maxSize <= 0) return Number.POSITIVE_INFINITY;
     const reservedSize = this.config.reservedContextSize;
     const softTarget = reservedSize > 0 && reservedSize < this.maxSize
@@ -122,6 +122,7 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
     const overhead = Math.max(0, baseOverheadTokens);
     const outputReserve = Math.min(2_048, Math.floor(this.maxSize * 0.05));
     const hardBudget = Math.max(0, this.maxSize - outputReserve - overhead);
+    if (bound === 'limit') return Math.floor(hardBudget);
     const softBudget = Math.max(0, softTarget - overhead);
     const viableFloor = Math.min(hardBudget, 4_096);
     return Math.floor(Math.max(softBudget, viableFloor));

@@ -53,7 +53,6 @@ test('keeps the pending correction across a crash during a question, a smaller w
     }
 
     await writeKimiConfig(home.dataDir, fakeModelConfig(model, { maxContextSize: 131_072 }));
-    model.expectCacheBreak('the smaller window summarizes only completed steps before the interrupted question', { at: 'history', keepsBefore: 'Ask about storage.' });
     model.lane('compaction').script(say(summary));
     model.script(say('Staying local.'), say('Saved locally.'));
     const second = await start();
@@ -83,14 +82,14 @@ test('keeps the pending correction across a crash during a question, a smaller w
       expect(request.rawBody.split(summary)).toHaveLength(2);
     }
     expect(requests[3]!.texts('assistant')).toContain('Staying local.');
-    expect(model.requests('compaction')[0]!.texts('user')).not.toContain('Ask about storage.');
+    expect(model.requests('compaction')[0]!.view.messages.some(({ role }) => role === 'tool')).toBe(false);
     for (const request of requests.slice(2)) {
       expect(request.texts('user').filter(text => text === 'Ask about storage.')).toHaveLength(1);
     }
     const entries = model.promptCache().filter(entry => entry.role === 'main' || entry.role === 'compaction');
     expect(entries.map(entry => entry.role)).toEqual(['main', 'main', 'compaction', 'main', 'main']);
     expect(entries.map(entry => entry.baseline)).toEqual([undefined, entries[0]!.request, entries[1]!.request, entries[1]!.request, entries[3]!.request]);
-    expect(entries.map(entry => entry.break?.part)).toEqual([undefined, undefined, 'history', 'history', undefined]);
+    expect(entries.map(entry => entry.break?.part)).toEqual([undefined, undefined, undefined, 'history', undefined]);
   } finally {
     await home.remove();
   }

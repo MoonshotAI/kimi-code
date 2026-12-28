@@ -32,7 +32,9 @@ import { timeoutOutcome } from '#/_base/utils/promise';
 
 import {
   collectCurrentDynamicTools,
+  collectLoadedDynamicTools,
   collectPendingSchemaUpdateNames,
+  DYNAMIC_TOOL_SCHEMA_VARIANT,
   foldAnnouncedToolNames,
   isDynamicToolSchemaMessage,
   isLoadableToolsAnnouncement,
@@ -41,6 +43,7 @@ import {
   renderLoadableToolsAnnouncement,
   shapeUnsupportedDynamicToolContext,
 } from './dynamicTools';
+import { findPostCompactionBoundary } from '#/features/compaction/compactionBoundary';
 import {
   IAgentToolSelectService,
   SELECT_TOOLS_TOOL_NAME,
@@ -128,7 +131,8 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private history(): readonly ContextMessage[] {
     const space = this.scopeContext.agentContext.space;
-    return space instanceof AgentSpaceImpl ? space.readHistory() as readonly ContextMessage[] : [];
+    const raw = space instanceof AgentSpaceImpl ? space.readHistory() as readonly ContextMessage[] : [];
+    return this.withPreservedDynamicSchemas(raw);
   }
 
   enabled(capabilities: ToolSelectCapabilities | undefined = this.profile.getModelCapabilities()): boolean {
@@ -655,9 +659,10 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
   }
 
   private shapeActiveHistory(
-    messages: readonly ContextMessage[],
+    inputMessages: readonly ContextMessage[],
     tools: readonly Tool[],
   ): readonly ContextMessage[] {
+    const messages = this.withPreservedDynamicSchemas(inputMessages);
     const inlineNames = new Set(tools.filter((tool) => tool.deferred !== true).map((tool) => tool.name));
     const declaredDynamicTools = new Set<string>();
     let shaped: ContextMessage[] | undefined;
@@ -675,6 +680,72 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
       if (next !== undefined) shaped.push(next);
     }
     return shaped ?? messages;
+  }
+
+  private withPreservedDynamicSchemas(
+    messages: readonly ContextMessage[],
+  ): readonly ContextMessage[] {
+    const { preservedAssistantIndex } = findPostCompactionBoundary(messages);
+    if (preservedAssistantIndex < 0) return messages;
+    const preserved = messages[preservedAssistantIndex];
+    if (preserved?.role !== 'assistant' || preserved.toolCalls.length === 0) return messages;
+
+    const declaredBefore = new Set(
+      collectLoadedDynamicTools(messages.slice(0, preservedAssistantIndex)).keys(),
+    );
+    let removedAfter: Set<string> | undefined;
+    const carried: Tool[] = [];
+    for (const call of preserved.toolCalls) {
+      if (call.name === SELECT_TOOLS_TOOL_NAME || declaredBefore.has(call.name)) continue;
+      const schema = this.dynamicSchemaForPreservedCall(call.name, () => {
+        removedAfter ??= collectRemovedNamesAfter(messages.slice(preservedAssistantIndex + 1));
+        return removedAfter;
+      });
+      if (schema === undefined) continue;
+      declaredBefore.add(call.name);
+      carried.push(schema);
+    }
+    if (carried.length === 0) return messages;
+    const origin = { kind: 'injection' as const, variant: DYNAMIC_TOOL_SCHEMA_VARIANT };
+    const declaration: ContextMessage = {
+      role: 'system',
+      content: [],
+      tools: carried,
+      origin,
+      attributes: { origin },
+    };
+    return [
+      ...messages.slice(0, preservedAssistantIndex),
+      declaration,
+      ...messages.slice(preservedAssistantIndex),
+    ];
+  }
+
+  private dynamicSchemaForPreservedCall(
+    name: string,
+    removedAfter: () => ReadonlySet<string>,
+  ): Tool | undefined {
+    const current = this.currentTools().find((entry) => entry.name === name);
+    if (current !== undefined) {
+      if (!this.isDynamicallyLoadable(current)) return undefined;
+      return {
+        name: current.name,
+        description: current.description,
+        parameters: current.parameters,
+      };
+    }
+    if (!removedAfter().has(name)) return undefined;
+    const state = this.modelState();
+    const historical = [
+      ...state.changes.flatMap((change) => [...change.removed, ...change.added]).toReversed(),
+      ...(state.initial ?? []),
+    ].find((entry) => entry.name === name);
+    if (historical === undefined || !this.isDynamicallyLoadable(historical)) return undefined;
+    return {
+      name: historical.name,
+      description: historical.description,
+      parameters: historical.parameters,
+    };
   }
 
   private shapeLifecycleAnnouncement(
@@ -890,4 +961,28 @@ function inactiveLoadedToolOutput(name: string): string {
     `Tool "${name}" was loaded but is no longer active. ` +
     'Ask the user to enable it before calling it again.'
   );
+}
+
+const PRESERVED_TOOLS_REMOVED_BLOCK = /<tools_removed>\n?([\s\S]*?)\n?<\/tools_removed>/g;
+
+function collectRemovedNamesAfter(messages: readonly ContextMessage[]): Set<string> {
+  const removed = new Set<string>();
+  for (const message of messages) {
+    for (const part of message.content) {
+      const lifecycle = readToolLifecycleMeta(part);
+      if (lifecycle !== undefined) {
+        for (const name of lifecycle.removed) removed.add(name);
+      }
+    }
+    if (!isLoadableToolsAnnouncement(message)) continue;
+    const text = message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+    PRESERVED_TOOLS_REMOVED_BLOCK.lastIndex = 0;
+    for (const match of text.matchAll(PRESERVED_TOOLS_REMOVED_BLOCK)) {
+      for (const line of (match[1] ?? '').split('\n')) {
+        const name = line.trim();
+        if (name.length > 0) removed.add(name);
+      }
+    }
+  }
+  return removed;
 }

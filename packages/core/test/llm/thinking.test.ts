@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
-import { createAssistantMessage } from '#/llm/message';
+import { createAssistantMessage, stripPrefixBoundSignatures, type Message } from '#/llm/message';
 import type { LlmModelSpec, LlmRequestModel, ModelThinkingMetadata } from '#/llm/request';
 import {
   defaultThinkingEffortForModel,
@@ -177,5 +177,32 @@ describe('thinking protocol encoding', () => {
         { supportEfforts: ['low', 'high'], alwaysThinking: true },
       ),
     }))).toThrow(/always reasons/);
+  });
+
+  it('degrades stripped OpenAI reasoning_details entries to plain reasoning text without orphan indexed summaries', () => {
+    const stripped: Message = stripPrefixBoundSignatures({
+      role: 'assistant',
+      content: [
+        { type: 'think', think: 'Summary thought.', encrypted: 'enc_blob', detailsIndex: 0 },
+        { type: 'think', think: '', encrypted: 'enc_only', detailsIndex: 1 },
+        { type: 'text', text: 'Answer.' },
+      ],
+      toolCalls: [],
+    });
+
+    const encoded = openAIProtocol.encode(
+      testModule({
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'Summary' }] },
+          stripped,
+          { role: 'user', content: [{ type: 'text', text: 'Follow up' }] },
+        ],
+      }),
+    );
+
+    const assistant = encoded.params.messages[1] as unknown as Record<string, unknown>;
+    expect(assistant['reasoning_details']).toBeUndefined();
+    expect(assistant['reasoning_content']).toBe('Summary thought.');
+    expect(assistant['content']).toBe('Answer.');
   });
 });

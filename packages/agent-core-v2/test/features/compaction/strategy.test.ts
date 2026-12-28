@@ -8,6 +8,15 @@ import { DefaultCompactionStrategy, RuntimeCompactionStrategy } from '#/features
 import type { ProfileModelContext } from '#/agent/profile/profile';
 
 describe('DefaultCompactionStrategy', () => {
+  it.each([
+    { window: 32_000, limit: 29_400 },
+    { window: 256_000, limit: 252_952 },
+  ])('reserves output space and request overhead at the $window hard limit', ({ window, limit }) => {
+    const strategy = new DefaultCompactionStrategy(() => window);
+    expect(strategy.postCompactionMessageBudget(1_000, 'limit')).toBe(limit);
+    expect(strategy.postCompactionMessageBudget(1_000)).toBeLessThan(limit);
+  });
+
   it('reserves response context by default before the ratio threshold is reached', () => {
     const strategy = new DefaultCompactionStrategy(() => 256_000);
 
