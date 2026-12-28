@@ -104,6 +104,19 @@ describe('formatBrowserToolResult', () => {
     const decoded = decode(formatBrowserToolResult({ ok: true, operation: 'page.elements.snapshot', elements: snapshot })) as Record<string, unknown>;
     expect(typeof decoded['partialScanNotice']).toBe('string');
     expect(decoded['partialScanNotice']).toBeTruthy();
+    expect(String(decoded['partialScanNotice'])).toMatch(/Narrow the results with filter/);
+  });
+
+  it('guides empty truncated element lists without suggesting to narrow an already-empty filter', () => {
+    const snapshot = {
+      snapshotId: 's-empty', scope: 'document' as const, total: 0, maxChars: 8000, scanTruncated: true, truncated: true, nextCursor: null,
+      elements: [],
+    };
+    const decoded = decode(formatBrowserToolResult({ ok: true, operation: 'page.elements.snapshot', elements: snapshot })) as Record<string, unknown>;
+    expect(typeof decoded['partialScanNotice']).toBe('string');
+    expect(String(decoded['partialScanNotice'])).toContain('not because the page has no matching elements');
+    expect(String(decoded['partialScanNotice'])).toContain('page.text.snapshot');
+    expect(String(decoded['partialScanNotice'])).not.toContain('Narrow the results with filter');
   });
 
   it('omits partialScanNotice when nextCursor has more cached pages or scanning was not truncated', () => {
