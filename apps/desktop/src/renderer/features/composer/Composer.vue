@@ -17,7 +17,7 @@ export type ComposerEmits = {
 
 <script setup lang="ts">
 import { promptStore } from '../../client/stores/prompt';
-import { firstPromptsFor, setFirstPromptComposition, takeFirstDraft, type FirstPrompt } from '../../client/lib/firstPromptDrafts';
+import { firstPromptsFor, hasPendingFirstDraft, setFirstPromptComposition, takeFirstDraft, type FirstPrompt } from '../../client/lib/firstPromptDrafts';
 import FirstPromptNotice from './FirstPromptNotice.vue';
 import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
@@ -127,7 +127,11 @@ const firstPrompts = computed(() => isSideChat.value ? [] : firstPromptsFor(
 ));
 const firstPrompt = computed(() => firstPrompts.value.find(item => item.status === 'pending'));
 const scopeId = computed(() => props.draftScopeKey ?? firstPrompt.value?.id ?? sessionId.value);
-const waitingToSend = computed(() => firstPrompt.value !== undefined || (!sessionId.value && starting.value));
+const waitingToSend = computed(() => {
+  if (firstPrompt.value) return true;
+  if (!starting.value) return false;
+  return !sessionId.value || !hasPendingFirstDraft();
+});
 const canEdit = computed(() => !waitingToSend.value || firstPrompt.value !== undefined);
 const running = computed(() => activity.value !== 'idle');
 const stopButtonVisible = computed(() =>

@@ -97,6 +97,10 @@ export function isFirstDraftScope(key: string | undefined) {
   return key?.startsWith('first:') === true;
 }
 
+export function hasPendingFirstDraft() {
+  return Array.from(records.values()).some(item => item.status === 'pending');
+}
+
 export function pendingFirstPrompt(key: string | undefined) {
   const item = key ? records.get(key) : undefined;
   return item?.status === 'pending' ? item : undefined;
