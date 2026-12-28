@@ -272,6 +272,7 @@ import {
   type ResumePlan,
 } from './utils/session-location';
 import { isSessionOccupiedError } from './utils/session-lock-errors';
+import { formatSessionWarning } from './utils/session-warning';
 import { formatStepRetryDetail, formatStepRetryError, formatStepRetryLabel } from './utils/step-retry';
 import { formatBashOutputForDisplay } from './utils/shell-output';
 import { hasUnavailableSessionModel, lazyModelSelection } from './utils/model-switch';
@@ -1314,10 +1315,7 @@ export class KimiTUI {
       if (this.session !== session) return;
       for (const warning of warnings) {
         const severity = warning.severity === 'error' ? 'error' : 'warning';
-        this.showStatus(
-          t({ en: `Warning: ${warning.message}`, zh: `警告：${warning.message}` }),
-          severity,
-        );
+        this.showStatus(formatSessionWarning(warning), severity);
       }
     } catch {}
   }

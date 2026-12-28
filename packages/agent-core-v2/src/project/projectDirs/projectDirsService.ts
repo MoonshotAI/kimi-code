@@ -41,6 +41,7 @@ export class ProjectDirsService implements IProjectDirs {
   private projectRoot: string;
   private configPath: string;
   private readonly legacyProjectConfig: boolean;
+  private skippedFileDirs: readonly string[] = [];
   readonly ready: Promise<void>;
   private readonly onDidChangeEmitter = this._register(new Emitter<void>());
   readonly onDidChange: Event<void> = this.onDidChangeEmitter.event;
@@ -115,6 +116,10 @@ export class ProjectDirsService implements IProjectDirs {
     return [...new Set([...this.fileDirs, ...this.registryDirs])];
   }
 
+  get skippedDirs(): readonly string[] {
+    return this.skippedFileDirs;
+  }
+
   addDir(input: ProjectAddDirInput): Promise<ProjectAdditionalDirsResult> {
     return this.enqueue(() => this.applyAddDir(input));
   }
@@ -139,7 +144,7 @@ export class ProjectDirsService implements IProjectDirs {
   }
 
   private async applyAddDir(input: ProjectAddDirInput): Promise<ProjectAdditionalDirsResult> {
-    const onDisk = await this.localConfig.readAdditionalDirs(this.primary);
+    const onDisk = await this.localConfig.readAdditionalDirs(this.primary, 'skipUnavailable');
     this.projectRoot = onDisk.projectRoot;
     this.configPath = onDisk.configPath;
 
@@ -179,9 +184,10 @@ export class ProjectDirsService implements IProjectDirs {
   }
 
   private async reloadFromDisk(): Promise<void> {
-    const onDisk = await this.localConfig.readAdditionalDirs(this.primary);
+    const onDisk = await this.localConfig.readAdditionalDirs(this.primary, 'skipUnavailable');
     this.projectRoot = onDisk.projectRoot;
     this.configPath = onDisk.configPath;
+    this.skippedFileDirs = onDisk.skippedDirs;
     if (this.setFileDirs(onDisk.additionalDirs)) this.fireChange();
   }
 
