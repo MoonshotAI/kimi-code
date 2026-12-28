@@ -149,7 +149,7 @@ export class LocalFetchURLProvider implements UrlFetcher {
 
     let body = '';
     if (response.body !== null) {
-      const reader = response.body.getReader();
+      const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       const chunks: Uint8Array[] = [];
       let total = 0;
       try {

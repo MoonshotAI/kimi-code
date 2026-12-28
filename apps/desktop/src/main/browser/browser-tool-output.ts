@@ -33,10 +33,10 @@ function projectBrowserToolResult(result: BrowserRunResult): Record<string, unkn
     projected['crop'] = metadata;
   }
   if (elements !== undefined) projected['elements'] = { ...elements, elements: elementRows(elements) };
-  if (result.text !== undefined && result.text.scanTruncated === true && result.text.nextCursor == null) {
+  if (result.text !== undefined && result.text.scanTruncated && result.text.nextCursor === null) {
     projected['partialScanNotice'] = TEXT_PARTIAL_SCAN_NOTICE;
   }
-  if (result.elements !== undefined && result.elements.scanTruncated === true && result.elements.nextCursor == null) {
+  if (result.elements !== undefined && result.elements.scanTruncated && (result.elements.nextCursor === null || result.elements.nextCursor === undefined)) {
     projected['partialScanNotice'] = ELEMENTS_PARTIAL_SCAN_NOTICE;
   }
   return projected;

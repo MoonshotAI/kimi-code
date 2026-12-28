@@ -161,6 +161,8 @@ it('keeps partialScanNotice on the final page of a truncated scan within maxChar
   mocks.execute.mockResolvedValue({ blocks, scanTruncated: true });
   const base = { protocol: 'kimi.browser/1.0.0' as const, operation: 'page.text.snapshot' as const, tabId: 'tab' };
   const texts: string[] = [];
+  const nonFinalNoticesUndefined: boolean[] = [];
+  let finalNotice: unknown;
   let cursor: string | undefined;
   let pages = 0;
   let pagesWithMore = 0;
@@ -173,10 +175,9 @@ it('keeps partialScanNotice on the final page of a truncated scan within maxChar
     const decoded = decode(formatted) as { partialScanNotice?: unknown };
     for (const block of page.blocks) texts.push(block.text);
     if (page.nextCursor === null) {
-      expect(typeof decoded.partialScanNotice).toBe('string');
-      expect(decoded.partialScanNotice).toBeTruthy();
+      finalNotice = decoded.partialScanNotice;
     } else {
-      expect(decoded.partialScanNotice).toBeUndefined();
+      nonFinalNoticesUndefined.push(decoded.partialScanNotice === undefined);
       pagesWithMore++;
     }
     pages++;
@@ -184,6 +185,9 @@ it('keeps partialScanNotice on the final page of a truncated scan within maxChar
     if (page.nextCursor === null) break;
     cursor = page.nextCursor;
   }
+  expect(typeof finalNotice).toBe('string');
+  expect(finalNotice).toBeTruthy();
+  expect(nonFinalNoticesUndefined.every(Boolean)).toBe(true);
   expect(pagesWithMore).toBeGreaterThan(0);
   expect(texts).toHaveLength(50);
   expect(texts).toEqual(blocks.map(block => block.text));
