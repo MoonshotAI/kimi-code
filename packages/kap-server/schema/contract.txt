@@ -1646,6 +1646,11 @@ GET /api/v1/sessions/{session_id}/warnings response 200: oneOf
 GET /api/v1/sessions/{session_id}/warnings response 200<code=0>.code: enum 0
 GET /api/v1/sessions/{session_id}/warnings response 200<code=0>.data.warnings: array
 GET /api/v1/sessions/{session_id}/warnings response 200<code=0>.data.warnings[].code: string
+GET /api/v1/sessions/{session_id}/warnings response 200<code=0>.data.warnings[].details.project_paths: array
+GET /api/v1/sessions/{session_id}/warnings response 200<code=0>.data.warnings[].details.project_paths[]: string
+GET /api/v1/sessions/{session_id}/warnings response 200<code=0>.data.warnings[].details.session_paths: array
+GET /api/v1/sessions/{session_id}/warnings response 200<code=0>.data.warnings[].details.session_paths[]: string
+GET /api/v1/sessions/{session_id}/warnings response 200<code=0>.data.warnings[].details: object closed optional
 GET /api/v1/sessions/{session_id}/warnings response 200<code=0>.data.warnings[].message: string
 GET /api/v1/sessions/{session_id}/warnings response 200<code=0>.data.warnings[].severity: enum "error"|"info"|"warning"
 GET /api/v1/sessions/{session_id}/warnings response 200<code=0>.data.warnings[]: object closed

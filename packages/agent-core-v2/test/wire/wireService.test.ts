@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { TestInstantiationService } from '#/_base/di/test';
 import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '#/_base/errors/unexpectedError';
-import { ILogService } from '#/_base/log/log';
+import { ILogService, type LogPayload } from '#/_base/log/log';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
@@ -1785,6 +1785,105 @@ describe('normalizeLegacyTurnSteerRecords turn clock', () => {
     expect(promptIds(normalized)).toEqual([
       ['orphan', 5],
       ['next', 6],
+    ]);
+  });
+});
+
+describe('WireService load report', () => {
+  const enc = new TextEncoder();
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function recordingLogger(): { readonly infos: Array<{ message: string; payload: LogPayload }>; readonly logger: ILogService } {
+    const infos: Array<{ message: string; payload: LogPayload }> = [];
+    const logger: ILogService = {
+      ...noopLogger,
+      info: (message, payload) => {
+        infos.push({ message, payload });
+      },
+    };
+    return { infos, logger };
+  }
+
+  function journalOf(textBytes: number, count: number): Uint8Array {
+    const lines = [
+      JSON.stringify({
+        type: 'metadata',
+        protocol_version: WIRE_PROTOCOL_VERSION,
+        min_protocol_version: WIRE_MIN_READER_VERSION,
+        created_at: 1,
+      }),
+    ];
+    for (let index = 0; index < count; index++) {
+      lines.push(JSON.stringify({ type: 'wire.test.load', text: 'x'.repeat(textBytes), time: index + 2 }));
+    }
+    return enc.encode(`${lines.join('\n')}\n`);
+  }
+
+  function wireWithLogger(key: string, logger: ILogService, stubLog: IAppendLogStore = log): IWireService {
+    const stubIx = disposables.add(new TestInstantiationService());
+    return registerTestAgentWire(stubIx, testWireScope(SCOPE, key), {
+      log: stubLog,
+      storage,
+      logger,
+      telemetry: noopTelemetryService,
+      agentId: 'agent-7',
+    });
+  }
+
+  it('logs the size, record count and heap use when a large journal is loaded into memory', async () => {
+    const journal = journalOf(1024 * 1024, 9);
+    await storage.write(testWireScope(SCOPE, 'large'), AGENT_WIRE_RECORD_KEY, journal);
+    const { infos, logger } = recordingLogger();
+    const large = wireWithLogger('large', logger);
+
+    await large.open();
+
+    expect(large.journalBytes?.()).toBe(journal.byteLength);
+    expect(infos).toEqual([
+      {
+        message: 'wire journal loaded into memory',
+        payload: {
+          agentId: 'agent-7',
+          bytes: journal.byteLength,
+          records: 10,
+          durationMs: expect.any(Number),
+          heapUsedBeforeBytes: expect.any(Number),
+          heapUsedAfterBytes: expect.any(Number),
+        },
+      },
+    ]);
+  });
+
+  it('stays quiet for a small journal that loads quickly', async () => {
+    await storage.write(testWireScope(SCOPE, 'small'), AGENT_WIRE_RECORD_KEY, journalOf(64, 9));
+    const { infos, logger } = recordingLogger();
+
+    await wireWithLogger('small', logger).open();
+
+    expect(infos).toEqual([]);
+  });
+
+  it('logs a small journal that takes a second or more to load', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await storage.write(testWireScope(SCOPE, 'slow'), AGENT_WIRE_RECORD_KEY, journalOf(64, 9));
+    const slowLog = ix.createInstance(AppendLogStore);
+    const baseRead = slowLog.read.bind(slowLog);
+    slowLog.read = function <R>(scope: string, key: string, options?: Parameters<IAppendLogStore['read']>[2]): AsyncIterable<R> {
+      const records = baseRead<R>(scope, key, options);
+      return (async function* () {
+        yield* records;
+        vi.setSystemTime(Date.now() + 1_000);
+      })();
+    };
+    const { infos, logger } = recordingLogger();
+
+    await wireWithLogger('slow', logger, slowLog).open();
+
+    expect(infos).toMatchObject([
+      { message: 'wire journal loaded into memory', payload: { agentId: 'agent-7', records: 10, durationMs: 1_000 } },
     ]);
   });
 });

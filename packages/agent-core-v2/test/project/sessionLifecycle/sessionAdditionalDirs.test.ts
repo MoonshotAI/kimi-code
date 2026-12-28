@@ -207,7 +207,7 @@ describe('additional directories of a session', () => {
     const session = (await sessions().resume(OPEN))!;
     expect(dirsOf(session)).toEqual([notes]);
     expect(own(session).missing).toEqual([docs]);
-    expect(own(session).missingWarning).toContain(docs);
+    expect(own(session).missingWarning?.message).toContain(docs);
     expect(await listed(OPEN)).toEqual([docs, notes]);
 
     await restartApp();
