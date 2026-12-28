@@ -67,23 +67,25 @@ function onChange(event: Event): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 12px;
+  height: 12px;
+  margin: 2px;
   flex: none;
-  border: 0.8px solid var(--color-fill-4);
-  border-radius: 2px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-fill-4);
+  border-radius: 3px;
   background: var(--ui-check-background, transparent);
   color: var(--color-text-on-accent);
   transition: background var(--duration-base) var(--ease-out),
     border-color var(--duration-base) var(--ease-out);
 }
-.ui-check--md .ui-check__box { width: 20px; height: 20px; }
+.ui-check--md .ui-check__box { width: 16px; height: 16px; border-radius: 4px; }
 .ui-check.is-on .ui-check__box { background: var(--ui-check-background, var(--color-accent)); border-color: var(--color-accent); }
 .ui-check__input:focus,
 .ui-check__input:focus-visible { outline: none; }
 .ui-check__input:focus-visible + .ui-check__box { box-shadow: var(--p-focus-ring); }
-.ui-check__box svg { width: 12px; height: 12px; visibility: hidden; }
-.ui-check--md .ui-check__box svg { width: 14px; height: 14px; }
+.ui-check__box svg { width: 10px; height: 10px; visibility: hidden; }
+.ui-check--md .ui-check__box svg { width: 12px; height: 12px; }
 .ui-check.is-on .ui-check__box svg { visibility: visible; }
 .ui-check__label { font-family: var(--font-ui); font-size: var(--text-base); color: var(--color-text); }
 </style>

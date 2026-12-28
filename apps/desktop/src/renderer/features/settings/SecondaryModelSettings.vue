@@ -664,7 +664,6 @@ onBeforeUnmount(() => {
                     class="sm-effort"
                   >
                     <Select
-                      variant="outlined"
                       size="sm"
                       menu-align="end"
                       :menu-min-width="160"

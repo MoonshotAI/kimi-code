@@ -74,9 +74,9 @@ describe('Checkbox', () => {
     expect(visual.classList.contains('is-on')).toBe(true);
   });
 
-  it('matches the 07c box geometry: 16px sm / 20px md, 0.8px F4 stroke, 2px radius, transparent rest fill', () => {
-    expect(style).toMatch(/\.ui-check__box\s*\{[^}]*width:\s*16px;[^}]*height:\s*16px;[^}]*border:\s*0\.8px solid var\(--color-fill-4\);[^}]*border-radius:\s*2px;[^}]*background:\s*var\(--ui-check-background, transparent\);/);
-    expect(style).toMatch(/\.ui-check--md \.ui-check__box\s*\{\s*width:\s*20px;\s*height:\s*20px;\s*\}/);
+  it('matches the 07c box geometry: 12px sm / 16px md inside a 16/20px slot, 1px F4 stroke, 3px/4px radius, transparent rest fill', () => {
+    expect(style).toMatch(/\.ui-check__box\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;[^}]*margin:\s*2px;[^}]*border:\s*1px solid var\(--color-fill-4\);[^}]*border-radius:\s*3px;[^}]*background:\s*var\(--ui-check-background, transparent\);/);
+    expect(style).toMatch(/\.ui-check--md \.ui-check__box\s*\{\s*width:\s*16px;\s*height:\s*16px;\s*border-radius:\s*4px;\s*\}/);
     expect(style).toMatch(/\.ui-check\.is-on \.ui-check__box\s*\{\s*background:\s*var\(--ui-check-background, var\(--color-accent\)\);\s*border-color:\s*var\(--color-accent\);\s*\}/);
     expect(style).not.toContain('var(--color-line-strong)');
     expect(style).not.toContain('var(--radius-sm)');
