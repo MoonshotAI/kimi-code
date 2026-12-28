@@ -8,7 +8,7 @@ import {
   type AppProvider,
   type KimiWebApi,
 } from '../../../src/renderer/core/api';
-import { initClientApi, resetClientApi, startKimiClient } from '../../../src/renderer/client/client';
+import { initClientApi, onToast, resetClientApi, startKimiClient } from '../../../src/renderer/client/client';
 import { authStore, configStore, modelsStore, warningsStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import ProvidersPanel from '../../../src/renderer/features/settings/ProvidersPanel.vue';
@@ -123,11 +123,15 @@ async function fill(input: HTMLInputElement, value: string): Promise<void> {
 }
 const modelIds = () => inputs(msg('providers.modelIdPlaceholder')).map((input) => input.value);
 const contexts = () => inputs(msg('providers.modelContextPlaceholder')).map((input) => input.value);
-const notices = () => warningsStore().warnings.map(({ severity, title, message }) => [severity, title, message]);
+let barToasts: [string, string | undefined, string | undefined][] = [];
+let stopToasts: (() => void) | undefined;
+const notices = () => [
+  ...warningsStore().warnings.map(({ severity, title, message }) => [severity, title, message]),
+  ...barToasts,
+];
 const listed = () => [...host.querySelectorAll('.pp-row')].slice(1).map(textOf);
 const listRow = (name: string, type: string, count: number) =>
   `${name} ${type} ${msg('providers.modelCount', { count })}`;
-const scrolledTo = () => textOf(vi.mocked(Element.prototype.scrollIntoView).mock.contexts.at(-1) as Element);
 const visibleForm = (): HTMLElement =>
   [...host.querySelectorAll<HTMLElement>('.pf')].find((el) => !isHidden(el))!;
 const sourceSelect = () => getByRole(host, 'combobox', { name: msg('providers.fieldSource') });
@@ -164,6 +168,12 @@ beforeEach(() => {
   models = {};
   listCatalogProviders.mockResolvedValue([]);
   warningsStore().resetWarnings();
+  barToasts = [];
+  stopToasts = onToast((event) => {
+    if (event.type !== 'show' || event.options === undefined) return;
+    const { tone = 'info', title, message } = event.options;
+    barToasts.push([tone === 'danger' ? 'error' : tone, title, message]);
+  });
   authStore().resetAuth();
   modelsStore().catalogProviders = [];
   modelsStore().catalogState = 'idle';
@@ -172,6 +182,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopToasts?.();
   cleanup();
   stopClient?.();
   resetClientApi();
@@ -190,7 +201,7 @@ describe('adding a model service by hand', () => {
   it('asks for each missing piece, keeps the form when the server refuses and lists the service once added', async () => {
     const save = async (error: string) => {
       await click(msg('providers.save'));
-      expect(queryAllByText(host, msg(`providers.error.${error}`))).toHaveLength(2);
+      expect(queryAllByText(host, msg(`providers.error.${error}`))).toHaveLength(1);
     };
     await save('nameRequired');
     await fill(field('providers.fieldId'), 'My gateway!');
@@ -209,10 +220,9 @@ describe('adding a model service by hand', () => {
 
     addProvider.mockRejectedValueOnce(new Error('The key was rejected'));
     await click(msg('providers.save'));
-    getByText(host, 'The key was rejected');
-    expect(scrolledTo()).toBe('The key was rejected');
+    expect(notices()).toEqual([['error', 'The key was rejected', undefined]]);
+    barToasts = [];
     expect(field('providers.fieldApiKey').value).toBe(' sk-1 ');
-    expect(notices()).toEqual([]);
 
     await click(msg('providers.save'));
     expect(addProvider.mock.calls.at(-1)).toEqual([
@@ -237,7 +247,7 @@ describe('adding a model service by hand', () => {
     await fill(field('providers.fieldId'), 'Team two');
     expect(id.value).toBe('team/one');
     await click(msg('providers.save'));
-    expect(queryAllByText(host, msg('providers.error.idInvalid'))).toHaveLength(2);
+    expect(queryAllByText(host, msg('providers.error.idInvalid'))).toHaveLength(1);
     await fill(id, 'team-one');
     await fill(field('providers.fieldApiKey'), 'sk-1');
     await fill(field('providers.fieldBaseUrl'), 'https://gate.example.test');
@@ -392,7 +402,8 @@ describe('adding a well-known model service', () => {
     importCatalogProvider.mockRejectedValueOnce(new Error('No access to this plan'));
     await fill(field('providers.fieldApiKey'), 'sk-mm');
     await click(msg('providers.save'));
-    getByText(host, 'No access to this plan');
+    expect(notices()).toEqual([['error', 'No access to this plan', undefined]]);
+    barToasts = [];
     await click(msg('providers.save'));
     expect(importCatalogProvider.mock.calls.at(-1)).toEqual([
       {
@@ -531,7 +542,8 @@ describe('adding a well-known model service', () => {
     await fill(field('providers.fieldBaseUrl'), 'https://proxy.example.test/v1');
     addProvider.mockRejectedValueOnce(new Error('Already exists'));
     await click(msg('providers.save'));
-    getByText(host, 'Already exists');
+    expect(notices()).toEqual([['error', 'Already exists', undefined]]);
+    barToasts = [];
     await click(msg('providers.save'));
     expect(importCatalogProvider).not.toHaveBeenCalled();
     expect(addProvider.mock.calls.at(-1)![0]).toMatchObject({
@@ -757,7 +769,8 @@ describe('changing a saved model service', () => {
     await fill(key, 'sk-new');
     updateProvider.mockRejectedValueOnce(new Error('Config is read-only'));
     await click(msg('providers.save'));
-    getByText(host, 'Config is read-only');
+    expect(notices()).toEqual([['error', 'Config is read-only', undefined]]);
+    barToasts = [];
     await click(msg('providers.save'));
     expect(updateProvider.mock.calls.at(-1)).toEqual([
       'alpha',
