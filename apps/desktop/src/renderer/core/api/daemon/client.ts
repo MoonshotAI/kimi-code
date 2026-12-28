@@ -699,6 +699,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async createSession(input: {
+    waitForPromptOnRecovery?: boolean;
     title?: string;
     cwd?: string;
     model?: string;
@@ -731,6 +732,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
       if (!isDaemonTimeoutError(error) || sigOpt(input).signal?.aborted) throw error;
       const made = await this.findCreatedSession(createId, input.worktree === undefined ? input.workspaceId : undefined);
       if (made === undefined) throw error;
+      if (input.waitForPromptOnRecovery) {
+        await this.http.get(`/sessions/${encodeURIComponent(made.id)}/prompts`, undefined, sigOpt(input));
+      }
       return toAppSession(made);
     }
   }
