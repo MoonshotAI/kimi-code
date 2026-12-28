@@ -632,3 +632,244 @@ describe("ProcessTerminal dimensions", () => {
 		}
 	});
 });
+
+describe("ProcessTerminal drainInput", () => {
+	const DISABLE_MOUSE_AND_FOCUS = "\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
+
+	type DrainHarness = {
+		terminal: ProcessTerminal;
+		writes: string[];
+		emitStdin(data: string | Buffer): void;
+		hasStdinListener(): boolean;
+		cleanup(): void;
+	};
+
+	function setupDrain(options: { stdinTTY: boolean; stdoutTTY: boolean; onWrite?: (data: string) => void }): DrainHarness {
+		const terminal = new ProcessTerminal();
+		const writes: string[] = [];
+		const listeners = new Set<(...args: unknown[]) => void>();
+		const previousWrite = process.stdout.write;
+		const previousOn = process.stdin.on;
+		const previousRemoveListener = process.stdin.removeListener;
+		const previousStdinTTY = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+		const previousStdoutTTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+
+		Object.defineProperty(process.stdin, "isTTY", { value: options.stdinTTY, configurable: true });
+		Object.defineProperty(process.stdout, "isTTY", { value: options.stdoutTTY, configurable: true });
+
+		process.stdout.write = ((chunk: string | Uint8Array) => {
+			const text = String(chunk);
+			writes.push(text);
+			options.onWrite?.(text);
+			return true;
+		}) as typeof process.stdout.write;
+		process.stdin.on = ((event: string | symbol, listener: (...args: unknown[]) => void) => {
+			if (event === "data") listeners.add(listener);
+			return process.stdin;
+		}) as typeof process.stdin.on;
+		process.stdin.removeListener = ((event: string | symbol, listener: (...args: unknown[]) => void) => {
+			if (event === "data") listeners.delete(listener);
+			return process.stdin;
+		}) as typeof process.stdin.removeListener;
+
+		return {
+			terminal,
+			writes,
+			emitStdin(data: string | Buffer): void {
+				for (const listener of [...listeners]) {
+					listener(data);
+				}
+			},
+			hasStdinListener(): boolean {
+				return listeners.size > 0;
+			},
+			cleanup(): void {
+				process.stdout.write = previousWrite;
+				process.stdin.on = previousOn;
+				process.stdin.removeListener = previousRemoveListener;
+				if (previousStdinTTY) Object.defineProperty(process.stdin, "isTTY", previousStdinTTY);
+				else Reflect.deleteProperty(process.stdin, "isTTY");
+				if (previousStdoutTTY) Object.defineProperty(process.stdout, "isTTY", previousStdoutTTY);
+				else Reflect.deleteProperty(process.stdout, "isTTY");
+				setKittyProtocolActive(false);
+			},
+		};
+	}
+
+	it("disables mouse/focus tracking, sends DSR barrier on TTY, and wakes immediately on \\x1b[0n", async () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		const harness = setupDrain({ stdinTTY: true, stdoutTTY: true });
+		const forwarded: string[] = [];
+		const handler = (data: string) => forwarded.push(data);
+		(harness.terminal as unknown as { inputHandler?: (data: string) => void }).inputHandler = handler;
+
+		try {
+			let resolved = false;
+			const drainPromise = harness.terminal.drainInput(1000, 50).then(() => {
+				resolved = true;
+			});
+
+			assert.deepEqual(harness.writes, [DISABLE_MOUSE_AND_FOCUS, "\x1b[5n"]);
+			assert.equal(harness.hasStdinListener(), true);
+
+			// Simulate high-RTT mouse motion traffic arriving for 200ms before DSR OK reply.
+			for (let elapsed = 0; elapsed < 200; elapsed += 25) {
+				mock.timers.tick(25);
+				harness.emitStdin(`\x1b[<35;${elapsed};10M`);
+				await Promise.resolve();
+				assert.equal(resolved, false);
+			}
+
+			// DSR OK reply wakes drainInput immediately without waiting for idleMs or maxMs.
+			harness.emitStdin("\x1b[0n");
+			await drainPromise;
+			assert.equal(resolved, true);
+			assert.equal(harness.hasStdinListener(), false);
+			assert.deepEqual(forwarded, []);
+			assert.equal((harness.terminal as unknown as { inputHandler?: (data: string) => void }).inputHandler, handler);
+		} finally {
+			harness.cleanup();
+			mock.timers.reset();
+		}
+	});
+
+	it("detects \\x1b[0n split across multiple chunks and Buffer payloads", async () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		const harness = setupDrain({ stdinTTY: true, stdoutTTY: true });
+
+		try {
+			let resolved = false;
+			const drainPromise = harness.terminal.drainInput(1000, 50).then(() => {
+				resolved = true;
+			});
+
+			harness.emitStdin("\x1b[<35;12;34M\x1b");
+			mock.timers.tick(10);
+			await Promise.resolve();
+			assert.equal(resolved, false);
+
+			harness.emitStdin(Buffer.from("[0"));
+			mock.timers.tick(10);
+			await Promise.resolve();
+			assert.equal(resolved, false);
+
+			harness.emitStdin(Buffer.from("n"));
+			await drainPromise;
+			assert.equal(resolved, true);
+			assert.equal(harness.hasStdinListener(), false);
+		} finally {
+			harness.cleanup();
+			mock.timers.reset();
+		}
+	});
+
+	it("resolves immediately when \\x1b[0n arrives synchronously during the DSR write", async () => {
+		const harness = setupDrain({
+			stdinTTY: true,
+			stdoutTTY: true,
+			onWrite(data) {
+				if (data === "\x1b[5n") {
+					harness.emitStdin("\x1b[0n");
+				}
+			},
+		});
+
+		try {
+			await harness.terminal.drainInput(1000, 50);
+			assert.deepEqual(harness.writes, [DISABLE_MOUSE_AND_FOCUS, "\x1b[5n"]);
+			assert.equal(harness.hasStdinListener(), false);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("writes Kitty pop and mouse/focus disable before sending the DSR barrier", async () => {
+		const harness = setupDrain({
+			stdinTTY: true,
+			stdoutTTY: true,
+			onWrite(data) {
+				if (data === "\x1b[5n") {
+					harness.emitStdin("\x1b[0n");
+				}
+			},
+		});
+		(harness.terminal as unknown as { keyboardProtocolPushed: boolean }).keyboardProtocolPushed = true;
+
+		try {
+			await harness.terminal.drainInput(1000, 50);
+			assert.deepEqual(harness.writes, ["\x1b[<u", DISABLE_MOUSE_AND_FOCUS, "\x1b[5n"]);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("falls back to idleMs and maxMs when a TTY terminal does not answer \\x1b[5n", async () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		const idleHarness = setupDrain({ stdinTTY: true, stdoutTTY: true });
+		try {
+			let resolved = false;
+			const drainPromise = idleHarness.terminal.drainInput(1000, 50).then(() => {
+				resolved = true;
+			});
+			mock.timers.tick(49);
+			await Promise.resolve();
+			assert.equal(resolved, false);
+			mock.timers.tick(1);
+			await drainPromise;
+			assert.equal(resolved, true);
+		} finally {
+			idleHarness.cleanup();
+		}
+
+		const maxHarness = setupDrain({ stdinTTY: true, stdoutTTY: true });
+		try {
+			let resolved = false;
+			const drainPromise = maxHarness.terminal.drainInput(120, 50).then(() => {
+				resolved = true;
+			});
+			for (let elapsed = 0; elapsed < 90; elapsed += 30) {
+				mock.timers.tick(30);
+				maxHarness.emitStdin("\x1b[<35;1;1M");
+				await Promise.resolve();
+				assert.equal(resolved, false);
+			}
+			mock.timers.tick(30);
+			await drainPromise;
+			assert.equal(resolved, true);
+		} finally {
+			maxHarness.cleanup();
+			mock.timers.reset();
+		}
+	});
+
+	it("skips DSR query when stdin or stdout is not a TTY and uses idleMs fallback", async () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		for (const flags of [
+			{ stdinTTY: false, stdoutTTY: true },
+			{ stdinTTY: true, stdoutTTY: false },
+			{ stdinTTY: false, stdoutTTY: false },
+		]) {
+			const harness = setupDrain(flags);
+			try {
+				let resolved = false;
+				const drainPromise = harness.terminal.drainInput(1000, 50).then(() => {
+					resolved = true;
+				});
+
+				assert.deepEqual(harness.writes, [DISABLE_MOUSE_AND_FOCUS]);
+				// Stray \x1b[0n should not short-circuit when no DSR query was sent.
+				harness.emitStdin("\x1b[0n");
+				await Promise.resolve();
+				assert.equal(resolved, false);
+
+				mock.timers.tick(50);
+				await drainPromise;
+				assert.equal(resolved, true);
+				assert.equal(harness.hasStdinListener(), false);
+			} finally {
+				harness.cleanup();
+			}
+		}
+		mock.timers.reset();
+	});
+});

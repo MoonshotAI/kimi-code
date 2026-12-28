@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { visibleWidth, wrapTextWithAnsi } from "../src/utils.ts";
+import { isLineEndProhibited, isLineStartProhibited, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../src/utils.ts";
 
 describe("wrapTextWithAnsi", () => {
 	describe("underline styling", () => {
@@ -313,5 +313,93 @@ describe("wrapTextWithAnsi with OSC 8 hyperlinks", () => {
 		const closeCount = (lines[0].match(/\x1b\]8;;\x1b\\/g) ?? []).length;
 		assert.strictEqual(openCount, 1);
 		assert.strictEqual(closeCount, 1);
+	});
+});
+
+describe("wrapTextWithAnsi with CJK kinsoku rules", () => {
+	const SAMPLES = [
+		"设计系统需要统一的语言，否则每个人各写各的。",
+		"他说「先看一眼」再动手，不要急着改。",
+		"把结果写进文件（包括标题）。",
+	];
+	const FORBIDDEN_START = /^[，。、；：？！）」』】》]/;
+	const FORBIDDEN_END = /[（「『【《]$/;
+
+	it("classifies UAX #14 line-start and line-end prohibited characters disjointly", () => {
+		const startProhibited =
+			"、。，．·：；？！‼⁇⁈⁉…‥—–―～〜）」』】》〉〕〗〙〛｝］｠”’〟％‰‱°℃℉ーァィゥェォッャュョヮヵヶぁぃぅぇぉっゃゅょゎ";
+		const endProhibited = "（「『【《〈〔〖〘〚｛［｟“‘〝";
+		for (const char of startProhibited) {
+			assert.strictEqual(isLineStartProhibited(char), true, `expected start-prohibited: ${char}`);
+			assert.strictEqual(isLineEndProhibited(char), false, `unexpected end-prohibited: ${char}`);
+		}
+		for (const char of endProhibited) {
+			assert.strictEqual(isLineEndProhibited(char), true, `expected end-prohibited: ${char}`);
+			assert.strictEqual(isLineStartProhibited(char), false, `unexpected start-prohibited: ${char}`);
+		}
+	});
+
+	it("avoids forbidden closing punctuation at line start and opening punctuation at line end at widths 14..22", () => {
+		for (const text of SAMPLES) {
+			for (let width = 14; width <= 22; width++) {
+				const lines = wrapTextWithAnsi(text, width);
+				assert.strictEqual(lines.join(""), text);
+				for (const line of lines) {
+					assert.ok(visibleWidth(line) <= width, `width ${width}: ${JSON.stringify(line)}`);
+					assert.strictEqual(FORBIDDEN_START.test(line), false, `bad line start at width ${width}: ${JSON.stringify(lines)}`);
+					assert.strictEqual(FORBIDDEN_END.test(line), false, `bad line end at width ${width}: ${JSON.stringify(lines)}`);
+				}
+			}
+		}
+	});
+
+	it("binds consecutive closing punctuation and Japanese small kana / prolonged sound marks", () => {
+		assert.deepStrictEqual(wrapTextWithAnsi("汉字。", 4), ["汉", "字。"]);
+		assert.deepStrictEqual(wrapTextWithAnsi("你好，世界", 4), ["你", "好，", "世界"]);
+		assert.deepStrictEqual(wrapTextWithAnsi("把结果写进文件（包括标题）。", 22), [
+			"把结果写进文件（包括标",
+			"题）。",
+		]);
+		assert.deepStrictEqual(wrapTextWithAnsi("コンピュータ", 6), ["コン", "ピュー", "タ"]);
+	});
+
+	it("hard-breaks over-wide indivisible units cleanly at narrow widths 1..3", () => {
+		for (const text of SAMPLES) {
+			for (const width of [2, 3]) {
+				const lines = wrapTextWithAnsi(text, width);
+				assert.strictEqual(lines.join(""), text);
+				for (const line of lines) {
+					assert.ok(line.length > 0, `empty line at width ${width}: ${JSON.stringify(lines)}`);
+					assert.ok(visibleWidth(line) <= width, `overflow at width ${width}: ${JSON.stringify(line)}`);
+				}
+			}
+			const atWidth1 = wrapTextWithAnsi(text, 1);
+			assert.strictEqual(atWidth1.join(""), text);
+		}
+	});
+
+	it("preserves ANSI SGR and OSC 8 sequences around kinsoku-bound punctuation", () => {
+		assert.deepStrictEqual(wrapTextWithAnsi("\x1b[31m重要\x1b[39m，继续", 4), [
+			"\x1b[31m重",
+			"\x1b[31m要\x1b[39m，",
+			"继续",
+		]);
+		assert.deepStrictEqual(wrapTextWithAnsi("\x1b[4m重要\x1b[24m，继续", 4), [
+			"\x1b[4m重\x1b[24m",
+			"\x1b[4m要\x1b[24m，",
+			"继续",
+		]);
+		assert.deepStrictEqual(wrapTextWithAnsi("他说「\x1b[31m先看\x1b[39m」再说", 6), [
+			"他说",
+			"「\x1b[31m先",
+			"\x1b[31m看\x1b[39m」再",
+			"说",
+		]);
+		const linked = wrapTextWithAnsi("点击\x1b]8;;https://example.com\x07链接\x1b]8;;\x07。后文", 8);
+		assert.deepStrictEqual(linked, [
+			"点击\x1b]8;;https://example.com\x07链\x1b]8;;\x07",
+			"\x1b]8;;https://example.com\x07接\x1b]8;;\x07。后文",
+		]);
+		assert.deepStrictEqual(linked.map(stripTerminalSequences), ["点击链", "接。后文"]);
 	});
 });

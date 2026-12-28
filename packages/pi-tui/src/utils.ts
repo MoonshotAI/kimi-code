@@ -69,6 +69,43 @@ const widthCache = new Map<string, number>();
 export const cjkBreakRegex =
 	/[\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script_Extensions=Hangul}\p{Script_Extensions=Bopomofo}]/u;
 
+export const WRAP_KIND_WORD = 0;
+export const WRAP_KIND_SPACE = 1;
+export const WRAP_KIND_CJK = 2;
+export const WRAP_KIND_OPEN = 3;
+export const WRAP_KIND_CLOSE = 4;
+
+/** UAX #14 line-start prohibited (CL/CP/EX/IS/NS/CJ) CJK/fullwidth punctuation and small kana. */
+export const cjkLineStartProhibitedRegex =
+	/[°·–—―’”‥…‰‱‼⁇⁈⁉℃℉、。々〉》」』】〕〗〙〛〜〞〟〻ぁぃぅぇぉっゃゅょゎゕゖゝゞァィゥェォッャュョヮヵヶ・ーヽヾ！％），．：；？］｝～｠｡｣､･ｰ]/u;
+
+/** UAX #14 line-end prohibited (OP) CJK/fullwidth opening punctuation. */
+export const cjkLineEndProhibitedRegex = /[‘“〈《「『【〔〖〘〚〝（［｛｟｢]/u;
+
+export function isLineStartProhibited(segment: string): boolean {
+	return cjkLineStartProhibitedRegex.test(segment);
+}
+
+export function isLineEndProhibited(segment: string): boolean {
+	return cjkLineEndProhibitedRegex.test(segment);
+}
+
+export function classifyWrapGrapheme(segment: string): number {
+	if (segment === " ") return WRAP_KIND_SPACE;
+	if (cjkLineEndProhibitedRegex.test(segment)) return WRAP_KIND_OPEN;
+	if (cjkLineStartProhibitedRegex.test(segment)) return WRAP_KIND_CLOSE;
+	if (cjkBreakRegex.test(segment)) return WRAP_KIND_CJK;
+	return WRAP_KIND_WORD;
+}
+
+export function shouldJoinWrapToken(prevKind: number, nextKind: number): boolean {
+	if (prevKind === WRAP_KIND_SPACE) return nextKind === WRAP_KIND_SPACE;
+	if (nextKind === WRAP_KIND_SPACE) return false;
+	if (prevKind === WRAP_KIND_OPEN) return true;
+	if (nextKind === WRAP_KIND_CLOSE) return true;
+	return prevKind === WRAP_KIND_WORD && nextKind === WRAP_KIND_WORD;
+}
+
 // CJK letters remain part of words and paths; only punctuation can separate prose from completions.
 export const cjkPunctuationRegex = new RegExp(
 	`(?:(?=\\p{Punctuation})${cjkBreakRegex.source}|[，．：；！？（）［］｛｝“”‘’…—])`,
@@ -978,7 +1015,7 @@ function splitIntoTokensWithAnsi(text: string): string[] {
 	const tokens: string[] = [];
 	let current = "";
 	let pendingAnsi = ""; // ANSI codes waiting to be attached to next visible content
-	let currentKind: "space" | "word" | null = null;
+	let currentKind = -1;
 	let i = 0;
 
 	const flushCurrent = (): void => {
@@ -987,7 +1024,7 @@ function splitIntoTokensWithAnsi(text: string): string[] {
 		}
 		tokens.push(current);
 		current = "";
-		currentKind = null;
+		currentKind = -1;
 	};
 
 	while (i < text.length) {
@@ -1010,17 +1047,13 @@ function splitIntoTokensWithAnsi(text: string): string[] {
 		// Printable ASCII characters are single graphemes, so skip the segmenter for them.
 		const ascii = isPrintableAscii(chunk);
 		for (const segment of ascii ? chunk : graphemeSegments(chunk)) {
-			const segmentIsSpace = segment === " ";
-			if (!ascii && !segmentIsSpace && cjkBreakRegex.test(segment)) {
-				flushCurrent();
-				const token = pendingAnsi + segment;
-				pendingAnsi = "";
-				tokens.push(token);
-				continue;
-			}
+			const segmentKind = ascii
+				? segment === " "
+					? WRAP_KIND_SPACE
+					: WRAP_KIND_WORD
+				: classifyWrapGrapheme(segment);
 
-			const segmentKind = segmentIsSpace ? "space" : "word";
-			if (current && currentKind !== segmentKind) {
+			if (current && !shouldJoinWrapToken(currentKind, segmentKind)) {
 				flushCurrent();
 			}
 
