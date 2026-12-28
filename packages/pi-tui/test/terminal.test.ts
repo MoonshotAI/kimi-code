@@ -763,6 +763,42 @@ describe("ProcessTerminal drainInput", () => {
 		}
 	});
 
+	it("counts each DA2 reply once when start() stdinBuffer is active across a timed-out drainInput", async () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		const harness = setupDrain({ stdinTTY: true, stdoutTTY: true });
+		const forwarded: string[] = [];
+
+		try {
+			harness.terminal.start(
+				(input) => forwarded.push(input),
+				() => {},
+			);
+
+			const firstDrain = harness.terminal.drainInput(100, 50);
+			mock.timers.tick(100);
+			await firstDrain;
+
+			let secondResolved = false;
+			const secondDrain = harness.terminal.drainInput(1000, 50).then(() => {
+				secondResolved = true;
+			});
+
+			harness.emitStdin("\x1b[>0;276;0c");
+			await Promise.resolve();
+			assert.equal(secondResolved, false);
+			assert.deepEqual(forwarded, []);
+
+			harness.emitStdin("\x1b[>0;276;0c");
+			await secondDrain;
+			assert.equal(secondResolved, true);
+			assert.deepEqual(forwarded, []);
+		} finally {
+			harness.terminal.stop();
+			harness.cleanup();
+			mock.timers.reset();
+		}
+	});
+
 	it("detects DA2 reply split across multiple chunks and Buffer payloads", async () => {
 		mock.timers.enable({ apis: ["setTimeout"] });
 		const harness = setupDrain({ stdinTTY: true, stdoutTTY: true });

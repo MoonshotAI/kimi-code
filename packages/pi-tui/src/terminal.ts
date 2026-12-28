@@ -181,6 +181,7 @@ export class ProcessTerminal implements Terminal {
 	/** DA1 replies owed to keyboard protocol queries. Later DA1 replies answer other queries and are forwarded. */
 	private pendingKeyboardProtocolDeviceAttributes = 0;
 	private pendingExitDeviceAttributes = 0;
+	private activeExitDrains = 0;
 	private keyboardProtocolNegotiationBuffer = "";
 	private keyboardProtocolBufferFlushTimer?: ReturnType<typeof setTimeout>;
 	private stdinBuffer?: StdinBuffer;
@@ -261,8 +262,13 @@ export class ProcessTerminal implements Terminal {
 
 		// Forward individual sequences to the input handler
 		this.stdinBuffer.on("data", (sequence) => {
-			if (this.pendingExitDeviceAttributes > 0 && SECONDARY_DA_RESPONSE_EXACT_REGEX.test(sequence)) {
-				this.pendingExitDeviceAttributes -= 1;
+			if (
+				(this.pendingExitDeviceAttributes > 0 || this.activeExitDrains > 0) &&
+				SECONDARY_DA_RESPONSE_EXACT_REGEX.test(sequence)
+			) {
+				if (this.activeExitDrains === 0) {
+					this.pendingExitDeviceAttributes = Math.max(0, this.pendingExitDeviceAttributes - 1);
+				}
 				return;
 			}
 			if (isProgramStatusReply(sequence)) {
@@ -538,6 +544,7 @@ export class ProcessTerminal implements Terminal {
 			}
 		};
 
+		if (useDaBarrier) this.activeExitDrains += 1;
 		process.stdin.on("data", onData);
 
 		try {
@@ -555,6 +562,7 @@ export class ProcessTerminal implements Terminal {
 		} finally {
 			finish();
 			process.stdin.removeListener("data", onData);
+			if (useDaBarrier) this.activeExitDrains = Math.max(0, this.activeExitDrains - 1);
 			this.inputHandler = previousHandler;
 		}
 	}

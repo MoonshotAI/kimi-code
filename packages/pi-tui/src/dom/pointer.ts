@@ -278,10 +278,13 @@ export class DocumentPointer {
 		if (input.type === "wheel") {
 			// As in Chrome, the wheel scrolls what is under the pointer while a button is held, and ends a scroll bar drag.
 			if (this.dragged) this.endGesture();
-		} else if (this.dragged || this.pressed) {
-			const route = this.continueGesture(input, this.hitAt(input.x, input.y));
-			this.updateHover();
-			return route;
+		} else {
+			this.wheelGesture = undefined;
+			if (this.dragged || this.pressed) {
+				const route = this.continueGesture(input, this.hitAt(input.x, input.y));
+				this.updateHover();
+				return route;
+			}
 		}
 		// While a press the document took selects text, the host is busy with that selection, and the wheel stays here.
 		if (hostBusy && !this.pressed) {
@@ -475,6 +478,7 @@ export class DocumentPointer {
 	/** Forgets the pointer when it leaves the terminal, and ends whatever it was doing. */
 	leave(): void {
 		this.position = undefined;
+		this.wheelGesture = undefined;
 		this.endGesture();
 		this.updateHover();
 	}
