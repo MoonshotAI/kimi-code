@@ -23,6 +23,7 @@ import {
 import chalk from 'chalk';
 
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
+import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { mixColors } from '#/tui/theme/color-mix';
@@ -174,6 +175,13 @@ interface MemberElementSlot {
   form: RowForm;
   branch: Branch;
   look: PointerLook | undefined;
+  showsMemberDetail: boolean;
+}
+
+interface ExpandedElements {
+  readonly gapBox: Box;
+  readonly showLessBox: Box;
+  readonly showLessBlock: TextBlock;
 }
 
 const MARKER = '●';
@@ -241,13 +249,11 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
   private titleHover: PointerLook | undefined;
   private tailHover: PointerLook | undefined;
   private tailLitWithTitle = false;
-  private gapBox: Box | undefined;
-  private showLessBox: Box | undefined;
-  private showLessBlock: TextBlock | undefined;
+  private expandedElements: ExpandedElements | undefined;
   private tailBox: Box | undefined;
   private tailBlock: TextBlock | undefined;
   private tailBlankBox: Box | undefined;
-  private memberSlots: MemberElementSlot[] = [];
+  private memberSlots = new Map<Component, MemberElementSlot>();
   private guideStyleCache: { readonly hex: string; readonly color: Color } | undefined;
 
   constructor(
@@ -324,9 +330,10 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     this.syncTailElement(key.tail);
 
     if (!this.model.expanded) {
+      this.expandedElements = undefined;
       this.style.paddingTop = 1;
       this.style.userSelect = 'none';
-      setBoxChildren(this, [this.titleBox, this.tailBox!]);
+      setBoxChildren(this, [this.titleBox, ...this.hideSlotsShowingMemberDetails(), this.tailBox!]);
       this.applyTitleLook();
       return true;
     }
@@ -336,20 +343,30 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
 
     const specs = planGroupMembers(this.model.members, body, this.lastWidth);
     const showLess = this.exceedsViewport(view, specs, this.interaction.viewportRows(), now);
-    this.syncMemberSlots(body, specs, showLess, now);
-    this.syncShowLessElement();
-    this.showLessBox!.hidden = !showLess;
+    const slots = this.syncMemberSlots(body, specs, showLess, now);
+    const expanded = (this.expandedElements ??= this.createExpandedElements());
+    this.syncShowLessElement(expanded.showLessBlock);
+    expanded.showLessBox.hidden = !showLess;
     this.style.paddingTop = 1;
     this.style.userSelect = undefined;
     setBoxChildren(this, [
       this.titleBox,
-      this.gapBox!,
-      ...this.memberSlots.map((slot) => slot.box),
-      this.showLessBox!,
+      expanded.gapBox,
+      ...slots.map((slot) => slot.box),
+      expanded.showLessBox,
       this.tailBox!,
     ]);
     this.applyTitleLook();
     return true;
+  }
+
+  private hideSlotsShowingMemberDetails(): Box[] {
+    const members = new Set(this.model.members.map((member) => member.display));
+    for (const [display, slot] of this.memberSlots) {
+      if (slot.showsMemberDetail && members.has(display)) slot.box.hidden = true;
+      else this.memberSlots.delete(display);
+    }
+    return [...this.memberSlots.values()].map((slot) => slot.box);
   }
 
   private exceedsViewport(
@@ -465,10 +482,10 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     setBoxChildren(tailBox, [tailBlock]);
   }
 
-  private syncShowLessElement(): void {
-    this.showLessBlock!.replaceChildren(
+  private syncShowLessElement(block: TextBlock): void {
+    block.replaceChildren(
       styledSpan('└ ', { color: this.guideStyleColor() }),
-      styledSpan('Show less', { color: themeColor('textDim') }),
+      styledSpan(t({ en: 'Show less', zh: '收起' }), { color: themeColor('textDim') }),
     );
   }
 
@@ -477,25 +494,18 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     specs: readonly MemberSpec[],
     showLess: boolean,
     now: Instant,
-  ): void {
-    while (this.memberSlots.length < specs.length) {
-      this.memberSlots.push(this.createMemberSlot(specs[this.memberSlots.length]!.item));
-    }
-    if (this.memberSlots.length > specs.length) {
-      for (let index = specs.length; index < this.memberSlots.length; index++) {
-        this.memberSlots[index]!.look = undefined;
-      }
-      this.memberSlots.length = specs.length;
-    }
-
+  ): MemberElementSlot[] {
+    const previous = this.memberSlots;
+    this.memberSlots = new Map();
     const borderColor = this.guideStyleColor();
-    for (let index = 0; index < specs.length; index++) {
-      const spec = specs[index]!;
+    return specs.map((spec, index) => {
       const branch = memberBranch(body, index, specs.length, showLess);
-      const slot = this.memberSlots[index]!;
+      const slot = previous.get(spec.item.display) ?? this.createMemberSlot(spec.item);
+      this.memberSlots.set(spec.item.display, slot);
       slot.item = spec.item;
       slot.form = spec.form;
       slot.branch = branch;
+      slot.box.hidden = false;
 
       const slotChildren: Element[] = [];
       if (spec.form !== 'none') {
@@ -518,9 +528,11 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
           slotChildren.push(slot.detailWrapper);
         }
       }
+      slot.showsMemberDetail = slotChildren.includes(slot.detailWrapper);
       setBoxChildren(slot.box, slotChildren);
       this.applySlotLook(slot);
-    }
+      return slot;
+    });
   }
 
   private syncSlotRowElement(slot: MemberElementSlot, borderColor: Color, now: Instant): void {
@@ -683,7 +695,7 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
       }
       if (showLess) {
         const start = lines.length;
-        lines.push(`${chalk.hex(this.guideColor())('└ ')}${currentTheme.fg('textDim', 'Show less')}`);
+        lines.push(`${chalk.hex(this.guideColor())('└ ')}${currentTheme.fg('textDim', t({ en: 'Show less', zh: '收起' }))}`);
         regions.push({ start, end: lines.length, action: { kind: 'showLess', removedLines: lines.length - 2 } });
       }
     }
@@ -776,26 +788,6 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     this.titleFlexBlock = titleFlexBlock;
     this.titleTailBlock = titleTailBlock;
 
-    const gapBox = new Box();
-    gapBox.style.height = 1;
-    gapBox.style.userSelect = 'none';
-    this.gapBox = gapBox;
-
-    const showLessBox = new Box();
-    showLessBox.style.userSelect = 'none';
-    const showLessBlock = singleLineBlock();
-    showLessBox.append(showLessBlock);
-    this.onClick(showLessBox, () => {
-      const top = this.getBoundingClientRect().y;
-      const rect = showLessBox.getBoundingClientRect();
-      return { kind: 'showLess', removedLines: Math.max(0, rect.y - top + rect.height - 2) };
-    });
-    bindPointerLook(showLessBox, (look) => {
-      showLessBox.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
-    });
-    this.showLessBox = showLessBox;
-    this.showLessBlock = showLessBlock;
-
     const tailBox = new Box();
     tailBox.style.userSelect = 'none';
     const tailBlock = singleLineBlock();
@@ -810,6 +802,26 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
     this.tailBox = tailBox;
     this.tailBlock = tailBlock;
     this.tailBlankBox = tailBlankBox;
+  }
+
+  private createExpandedElements(): ExpandedElements {
+    const gapBox = new Box();
+    gapBox.style.height = 1;
+    gapBox.style.userSelect = 'none';
+
+    const showLessBox = new Box();
+    showLessBox.style.userSelect = 'none';
+    const showLessBlock = singleLineBlock();
+    showLessBox.append(showLessBlock);
+    this.onClick(showLessBox, () => {
+      const top = this.getBoundingClientRect().y;
+      const rect = showLessBox.getBoundingClientRect();
+      return { kind: 'showLess', removedLines: Math.max(0, rect.y - top + rect.height - 2) };
+    });
+    bindPointerLook(showLessBox, (look) => {
+      showLessBox.style.backgroundColor = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
+    });
+    return { gapBox, showLessBox, showLessBlock };
   }
 
   private createMemberSlot(item: LogicalTranscriptItem): MemberElementSlot {
@@ -849,6 +861,7 @@ export class TranscriptGroupComponent extends Box implements DomComponent {
       form: 'line',
       branch: 'middle',
       look: undefined,
+      showsMemberDetail: false,
     };
     this.onClick(slotBox, () =>
       bodyOf(this.model, deriveGroupView(this.model, monotonicNow())).kind === 'rows'
@@ -1346,12 +1359,20 @@ function memberBranch(
   return body.withRow ? 'indent' : 'bare';
 }
 
+function failedCount(n: number): string {
+  return t({ en: ` · ${String(n)} failed`, zh: ` · ${String(n)} 个失败` });
+}
+
+function interruptedCount(n: number): string {
+  return t({ en: ` · ${String(n)} interrupted`, zh: ` · ${String(n)} 个已中断` });
+}
+
 function titleSuffix(view: GroupView, now: Instant): string {
   const { title } = view;
   if (title.kind === 'item') return statusSuffix(title.status, now);
-  const failed = title.failed > 0 ? currentTheme.fg('error', ` · ${String(title.failed)} failed`) : '';
+  const failed = title.failed > 0 ? currentTheme.fg('error', failedCount(title.failed)) : '';
   const interrupted = title.interrupted > 0
-    ? currentTheme.fg('textDim', ` · ${String(title.interrupted)} interrupted`)
+    ? currentTheme.fg('textDim', interruptedCount(title.interrupted))
     : '';
   return `${diffText(title.added, title.removed)}${failed}${interrupted}`;
 }
@@ -1361,10 +1382,10 @@ function titleSuffixNodes(view: GroupView, now: Instant): (Span | string)[] {
   if (title.kind === 'item') return statusSuffixNodes(title.status, now);
   const nodes: (Span | string)[] = [...diffNodes(title.added, title.removed)];
   if (title.failed > 0) {
-    nodes.push(styledSpan(` · ${String(title.failed)} failed`, { color: themeColor('error') }));
+    nodes.push(styledSpan(failedCount(title.failed), { color: themeColor('error') }));
   }
   if (title.interrupted > 0) {
-    nodes.push(styledSpan(` · ${String(title.interrupted)} interrupted`, { color: themeColor('textDim') }));
+    nodes.push(styledSpan(interruptedCount(title.interrupted), { color: themeColor('textDim') }));
   }
   return nodes;
 }
@@ -1407,8 +1428,10 @@ function statusSuffix(status: RowStatus, now: Instant): string {
       const elapsed = status.since === undefined ? '' : elapsedText(status.since, now);
       return elapsed.length === 0 ? '' : currentTheme.dim(elapsed);
     }
-    case 'failed': return currentTheme.dim(' · failed');
-    case 'interrupted': return currentTheme.dim(' · interrupted');
+    case 'failed':
+      return currentTheme.dim(t({ en: ' · failed', zh: ' · 失败' }));
+    case 'interrupted':
+      return currentTheme.dim(t({ en: ' · interrupted', zh: ' · 已中断' }));
     case 'done': {
       const stat = status.stat;
       if (stat === undefined) return '';
@@ -1425,9 +1448,9 @@ function statusSuffixNodes(status: RowStatus, now: Instant): (Span | string)[] {
       return elapsed.length === 0 ? [] : [styledSpan(elapsed, { dim: true })];
     }
     case 'failed':
-      return [styledSpan(' · failed', { dim: true })];
+      return [styledSpan(t({ en: ' · failed', zh: ' · 失败' }), { dim: true })];
     case 'interrupted':
-      return [styledSpan(' · interrupted', { dim: true })];
+      return [styledSpan(t({ en: ' · interrupted', zh: ' · 已中断' }), { dim: true })];
     case 'done': {
       const stat = status.stat;
       if (stat === undefined) return [];

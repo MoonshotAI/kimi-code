@@ -552,6 +552,30 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(installed.body.data.plugins).toEqual([]);
   });
 
+  it('returns declared hooks in installed details and source preview', async () => {
+    type HookDetails = {
+      hooks?: Array<{ event: string; matcher?: string; command: string; timeout?: number }>;
+    };
+    const source = await makePluginDir('hooks-plugin', '1.0.0');
+    const manifestPath = join(source, 'kimi.plugin.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>;
+    const hooks = [
+      { event: 'PreToolUse', matcher: 'Bash', command: 'node ./hooks/check.mjs', timeout: 5 },
+      { event: 'SessionStart', command: './hooks/context.sh' },
+    ];
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, hooks }), 'utf8');
+
+    const preview = await call<HookDetails>('POST', '/api/v1/plugins/preview', { source });
+    expect(preview.body.code).toBe(0);
+    expect(preview.body.data.hooks).toEqual(hooks);
+
+    await call('POST', '/api/v1/plugins', { source });
+    const info = await call<HookDetails>('GET', '/api/v1/plugins/hooks-plugin');
+    expect(info.body.code).toBe(0);
+    expect(info.body.data.hooks).toEqual(hooks);
+    await call('POST', '/api/v1/plugins/hooks-plugin:remove');
+  });
+
   it('omits raw plugin manifests and MCP secrets from detail responses', async () => {
     const source = await makePluginDir('demo-plugin', '1.0.0', true);
     const manifestPath = join(source, 'kimi.plugin.json');
@@ -2243,6 +2267,8 @@ describe('server-v2 /api/v1 plugins', () => {
     const pluginSource = await mkdtemp(join(tmpdir(), 'kimi-kap-plugin-backend-src-'));
     createdDirs.push(workDir, pluginSource);
     const realWorkDir = await realpath(workDir);
+    const sessionDir = realWorkDir.replaceAll('\\', '/');
+    await writeFile(join(workDir, 'main.tex'), '', 'utf8');
     const httpMcp = await startFakeMcpHttpServer({
       name: 'shared-http',
       tools: [{ name: 'shared_info', reply: 'ok' }],
@@ -2254,9 +2280,11 @@ describe('server-v2 /api/v1 plugins', () => {
     await writeFile(
       join(pluginSource, 'backend', 'index.mjs'),
       [
+        'import { readdirSync } from "node:fs";',
         'export default {',
         '  async compilePdf(args, ctx) {',
-        '    return { pid: process.pid, texFile: args.texFile, note: args.note, ctx };',
+        '    const found = ctx.cwd === undefined ? [] : readdirSync(ctx.cwd);',
+        '    return { pid: process.pid, texFile: args.texFile, note: args.note, found, ctx };',
         '  },',
         '  async throwReadable() {',
         '    throw new Error("LaTeX fatal error on page 2");',
@@ -2348,6 +2376,7 @@ describe('server-v2 /api/v1 plugins', () => {
           pid: number;
           texFile: string;
           note: string;
+          found: string[];
           ctx: Record<string, unknown>;
         };
       }>('POST', '/api/v1/plugins/latex-preview/backend:call', {
@@ -2358,13 +2387,14 @@ describe('server-v2 /api/v1 plugins', () => {
       expect(backendCall1.body.code).toBe(0);
       expect(backendCall1.body.data.result.texFile).toBe('main.tex');
       expect(backendCall1.body.data.result.note).toBe(tricky);
+      expect(backendCall1.body.data.result.found).toEqual(['main.tex']);
       expect(backendCall1.body.data.result.ctx).toEqual({
         caller: 'ui',
         pluginId: 'latex-preview',
         pluginRoot: detail.body.data.root,
         sessionId,
-        cwd: realWorkDir,
-        workspaceRoot: realWorkDir,
+        cwd: sessionDir,
+        workspaceRoot: sessionDir,
       });
 
       const backendCall2 = await call<{

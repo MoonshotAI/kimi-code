@@ -103,7 +103,7 @@ update_channel = "stable"
 - **不自动降级**：进入 `"stable"` 渠道后，如果本机当前版本高于或等于稳定渠道指针版本，客户端会原地等待，等稳定渠道推出更高版本后再升级，不会自动降级。
 - **指针尚未发布**：如果 `"stable"` 渠道指针尚未发布（HTTP 404），客户端按暂无可用更新处理，不报错，也不回退到 `"latest"`。
 - **生效范围**：CLI（启动更新检查、后台安装、`kimi upgrade`）和 Desktop（打包最新版更新检查与强制升级弹窗）都通过标准配置接口读取合并后的最终值；Desktop 的 Canary 和 Preview 构建仍按各自构建版本行为处理。
-- **强制升级**：云端 `client_upgrade_policy` 可通过 `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` 单独配置稳定渠道的最低版本；未配置时不回退到全局最低版本，即不触发强制升级。CLI 启动时先按上次取到的策略判断并在后台更新，新下发的最低版本从下一次启动开始生效；本机还没有取到过策略时，会等待本次请求的结果。
+- **强制升级**：云端 `client_upgrade_policy` 可通过 `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` 单独配置稳定渠道的最低版本；未配置时不回退到全局最低版本，即不触发强制升级。CLI 启动时先按上次取到的策略判断并在后台更新，新下发的最低版本从下一次启动开始生效；本机最近 7 天内没有从同一服务取到过策略时，会等待本次请求的结果。
 
 ### 受管 hooks（`[[hooks]]`）
 
@@ -232,7 +232,7 @@ hook 的完整输入输出协议、退出码 `2` 阻断语义见 [Hooks](../cust
 
 ## 受管 MCP 来源：`mcp.json`
 
-受管根目录下的 `mcp.json` 作为独立的 `managed` MCP 来源注册到会话中，进入会话启动基线（baseline），即使当前项目未被信任也会生效。
+受管根目录下的 `mcp.json` 作为独立的 `managed` MCP 来源注册到会话中，进入会话启动基线（baseline），即使当前工作区未被信任也会生效。
 
 ### 来源优先级与只读保护
 
@@ -249,7 +249,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 | **`managed-plugin`** | **`150`** | **受管插件 `plugins/<dir>/` 声明的 MCP server，不可被禁用或覆盖** |
 | **`managed`** | **`200`** | **受管根目录 `mcp.json`，不可被禁用、覆盖或删除** |
 
-在 MCP 管理界面与 API 中，受管 server 标记为只读（`mutable: false`）：用户无法通过 `/mcp-config`、SDK 或配置文件禁用 `managed` 来源，也无法修改、删除或测试被策略禁止的同名 server。项目信任确认页也不会把已被受管覆盖或屏蔽的项目 server 列为待激活项。
+在 MCP 管理界面与 API 中，受管 server 标记为只读（`mutable: false`）：用户无法通过 `/mcp-config`、SDK 或配置文件禁用 `managed` 来源，也无法修改、删除或测试被策略禁止的同名 server。工作区信任确认页也不会把已被受管覆盖或屏蔽的项目 server 列为待激活项。
 
 ### 完整 server 定义
 
@@ -317,7 +317,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 | --- | --- |
 | `systemPrompt` / `systemPromptPath` | 作为组织管控指令，按插件 ID 排序追加在 `AGENTS.md` 和 `rules/*.md` 之后（标题为 `## plugins/<id>`），与组织指令共用 64 KB 总上限；单个插件上限 32 KB，超限拒绝启动。不进入普通插件的「非特权参考数据」段落，请求期动态拼接，resume 时实时生效 |
 | `hooks` | 紧随 `config.toml` 的 `[[hooks]]` 之后、用户 `[[hooks]]` 与用户插件 hooks 之前执行；`cwd` 和 `KIMI_PLUGIN_ROOT` 指向受管插件目录 |
-| `mcpServers` | 命名为 `plugin-<id>:<server>`，通过独立的 `managed-plugin` MCP 来源（优先级 `150`，高于 `caller(100)`、低于 `managed(200)`）进入会话启动基线；用户无法在其他来源覆盖或禁用，项目未受信任时仍生效 |
+| `mcpServers` | 命名为 `plugin-<id>:<server>`，通过独立的 `managed-plugin` MCP 来源（优先级 `150`，高于 `caller(100)`、低于 `managed(200)`）进入会话启动基线；用户无法在其他来源覆盖或禁用，工作区未受信任时仍生效 |
 | `skills` | 沿用 `<pluginId>:<skill>` 命名空间，通过高优先级 `managed-plugin` 来源注册；若用户或项目 Skill 在 frontmatter 中声明相同的限定名，以受管插件为准 |
 | `agents` | 通过最高优先级 `managed-plugin` 来源注册，覆盖用户、项目和显式指定的同名 subagent |
 | `commands` | 通过 `/<pluginId>:<command>` 调用，与普通插件一致 |

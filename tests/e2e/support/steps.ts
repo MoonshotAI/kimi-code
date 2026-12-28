@@ -11,7 +11,7 @@ export const TOOL_STATUS_WORDS: Readonly<Record<ToolStatus, string>> = {
 
 const WAIT_OUTCOME_WORDS: { readonly [O in WaitOutcome]: string } = { finished: '等到了一个任务结束', interrupted: '被新输入打断', 'timed out': '超时' };
 
-const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
+const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { working: '显示正在工作', unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
 
 const COMPOSER_KEY_WORDS: { readonly [K in ComposerKey]: string } = { left: '左键', right: '右键', up: '上键', down: '下键', backspace: '退格键' };
 
@@ -70,6 +70,12 @@ function toolCheck(expectation: ToolExpectation): string {
 }
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
+  typeCommand: (line) => `用户在命令行敲${quote(line)}`,
+  pressCtrlC: () => '用户在命令行按 Ctrl+C',
+  expectOnTerminal: (text) => `检查终端上有${quote(text)}`,
+  expectNotOnTerminal: (text) => `检查终端上没有${quote(text)}`,
+  expectStartedProcess: (text) => `检查命令启动的进程里有${quote(text)}，记下这些进程，命令结束后不能留下`,
+  expectExitCode: (code) => `等命令结束，检查退出码是 ${code}`,
   commentOnReply: (word, comment) => `用户在回答里选中${quote(word)}，写下评论${quote(comment)}并发送`,
   quoteReply: (word, text) => `用户在回答里选中${quote(word)}，引用并追问${quote(text)}`,
   cancelBusySend: () => `用户取消发送，检查被占用会话的输入框恢复原草稿`,
@@ -103,6 +109,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   queueRefused: (command, notice) => `用户趁回合还在进行，打${quote(command)}按排队键；检查它没有进队列、还留在输入框里，并提示${quote(notice)}`,
   sendSkillWithGoalArmed: (name, args) => `用户趁回合还在进行，在加号菜单里选了目标模式，再手打命令用技能${quote(name)}${args === undefined ? '' : `和参数${quote(args)}`}并按回车`,
   steer: (text) => `用户趁回合还在进行，插话${quote(text)}`,
+  steerImage: (path, text) => `用户趁回合还在进行，粘贴图片${quote(path)}，插话${quote(text)}`,
+  queueImage: (path, text) => `用户趁回合还在进行，粘贴图片${quote(path)}，让${quote(text)}排队`,
   steerQueued: () => '用户把排队的那条消息改成插进当前回合（Ctrl+S）',
   expectQueued: (text) => `检查${quote(text)}在排队区里，并且只有这一条，对话里没有它`,
   background: () => '用户把正在跑的命令转到后台',
@@ -116,6 +124,11 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   setSwarmMode: (state) => `用户${state === 'on' ? '打开' : '关掉'} Swarm 模式`,
   expectSwarm: (description, members) =>
     `检查 Swarm 卡片${quote(description)}：成员依次${members.map((status) => SWARM_MEMBER_WORDS[status]).join('、')}，完成计数 ${members.filter((status) => status === 'finished').length} / ${members.length}`,
+  expectPluginPages: (titles) => (titles.length === 0 ? '检查侧栏里没有插件的页面' : `检查侧栏里的插件页面是${titles.map(quote).join('、')}`),
+  expectInPluginPage: (text) => `检查打开的插件页面里显示${quote(text)}`,
+  openPluginPage: (title) => `用户在侧栏打开插件页面${quote(title)}`,
+  pressInPluginPage: (button) => `用户在插件页面里点${quote(button)}`,
+  expectUiExtensions: (state) => `检查 UI 扩展${state === 'on' ? '开着' : '关着，界面上也没有它的开关'}`,
   expectSubagentConversation: (description, { from, replies }) =>
     `用户从${from === 'dock' ? '后台子 agent 列表' : '对话里的子 agent 卡片'}打开${quote(description)}的对话，检查它的回复依次是${replies.map(quote).join('、')}`,
   expectComposerLayout: () => '检查后台任务条下方的插话提示和输入框的间距',
@@ -170,6 +183,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   stop: () => '用户停止回合',
   expectStopped: () => '检查最近一回合带着「已停止」的标记',
   waitIdle: () => '等回合结束',
+  expectRetrying: (attempt) => `检查界面说正在第 ${attempt} 次请求模型`,
+  expectContextUsage: (tokens) => `检查界面上的上下文用量就是模型报的 ${tokens} 个 token，占比也对得上`,
   waitForUsageUpdates: (count) => `等 ACP 编辑器收到 ${count} 次用量更新`,
   listEditorTasks: (tasks) => `在编辑器输入 /tasks，检查当前后台任务${tasks.length === 0 ? '为空' : tasks.map((task) => quote(task.description)).join('、')}`,
   expectTool: toolCheck,
@@ -214,6 +229,9 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   forkAfter: (reply) => `用户从回复${quote(reply)}处分叉，进入分叉出来的会话`,
   deleteSession: (title) => `用户删除会话${quote(title)}`,
   archiveSession: (title) => `用户归档会话${quote(title)}`,
+  undoArchive: () => '用户在归档提示上点撤销',
+  holdServerMessages: () => '网络变慢：服务端发给页面的消息先扣住',
+  releaseServerMessages: () => '网络恢复：扣住的消息按原顺序送到页面',
   restoreSession: (title) => `用户从归档里恢复会话${quote(title)}`,
   expectSessionTarget: (reply, sessionId, replyId) => `核对回答${quote(reply)}所属会话 ${sessionId}${replyId === undefined ? '' : ` 和回复标识 ${replyId}`}`,
   expectSessionBadge: (title, badge) => `检查侧栏里会话${quote(title)}${SESSION_BADGE_WORDS[badge]}`,
@@ -258,6 +276,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   addWorkspace: () => '用户把同一个文件夹重新加成项目',
   expectSessions: (titles) => `检查会话列表：${titles.map((title) => quote(title)).join('、')}`,
   startCompaction: () => '用户手动压缩上下文（/compact），压缩还在进行',
+  compactDuringTurn: (instruction) => `用户在回合进行中输入 /compact${instruction === undefined ? '' : `，附加要求${quote(instruction)}`}，产品显示本轮结束后压缩`,
   compact: (instruction) => (instruction === undefined ? '用户手动压缩上下文（/compact）' : `用户手动压缩上下文，附加要求${quote(instruction)}`),
   resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : size === 'tall' ? '用户把窗口拉高' : size === 'small' ? '用户把窗口缩到小屏幕那么大' : '用户把窗口拉回原来的大小'),
   reloadPage: () => '用户刷新页面',
@@ -273,10 +292,11 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   useSkill: (name, args) => (args === undefined ? `用户使用技能${quote(name)}` : `用户使用技能${quote(name)}，参数${quote(args)}`),
   switchModelForSession: (name) => `用户只在本会话里把模型换成${quote(name)}`,
   switchModel: (name) => `用户把模型换成${quote(name)}`,
+  switchModelDuringTurn: (name) => `用户在回合进行中把模型换成${quote(name)}`,
   editGlobalInstructions: (_, draft, action) => `用户在全局 AGENTS.md 中${action === 'save' ? '保存' : '放弃'}修改${quote(draft)}`,
   setSubagentModel: (name) => `用户在设置里把子 agent 的模型换成${quote(name)}`,
   setThinkingEffort: (effort) => `用户把思考强度调成${quote(effort)}`,
-  installPlugin: (name, options) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任${options?.asksToAuthorize === undefined ? '' : `，浏览器随后打开${quote(options.asksToAuthorize)}的授权页`}`,
+  installPlugin: (name, options) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任${options?.grants === undefined ? '' : `，核对它要的 ${options.grants.length} 项权限后同意`}${options?.asksToAuthorize === undefined ? '' : `，浏览器随后打开${quote(options.asksToAuthorize)}的授权页`}`,
   setPluginEnabled: (name, enabled) => (enabled ? `用户在已安装的插件里重新打开${quote(name)}` : `用户在已安装的插件里关掉${quote(name)}`),
   uninstallPlugin: (name) => `用户卸载插件${quote(name)}，并在确认框里确认`,
   authorizeMcp: (server) => `产品请用户授权 MCP 服务${quote(server)}，用户在浏览器打开的授权页里点 Approve，产品连上了它`,
@@ -284,6 +304,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   connectPluginApp: (plugin, app) => `用户在插件${quote(plugin)}的详情里给应用${quote(app)}点 Connect，在浏览器里授权，产品显示已连接`,
   addDir: (path) => `用户用 /add-dir 把${quote(path)}加进本会话的工作区`,
   setBrowserControl: (state) => (state === 'off' ? '用户在设置里关掉「让 agent 控制内置浏览器」' : '用户在设置里打开「让 agent 控制内置浏览器」'),
+  setAgentDownloadLimit: (limit) => `用户在浏览器设置里把 agent 下载上限改为「${limit}」`,
   takeOverBrowser: () => '用户接管内置浏览器，等控制工具栏消失',
   answerUpload: (choice, file) => `用户核对上传文件${quote(file)}，${choice === 'allow' ? '允许上传一次' : '拒绝上传'}`,
   expectPageDialog: (message, answerer) => `检查内置浏览器弹出了写着${quote(message)}的网页对话框，${answerer === 'agent' ? '标着由 agent 回答' : '没有 agent 的标记，由用户回答'}`,
@@ -295,6 +316,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   expectModes: (modes) => (modes.length === 0 ? '检查底栏没有显示任何模式' : `检查底栏显示的模式依次是${modes.map((mode) => MODE_WORDS[mode]).join('、')}`),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
+  btwDuringTurn: (question, reply) => `用户在回合进行中用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
   startGoal: (objective, by) => `用户${by === 'command' ? '在输入框里用 /goal ' : ''}开始一个目标${quote(objective)}`,
   controlGoal: (action, by) => `${GOAL_ACTION_STEPS[action]}${by === 'command' ? `，用输入框里的 /goal ${action}` : ''}`,
   expectGoal: (state) => GOAL_STATE_STEPS[state],
@@ -337,10 +359,10 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
     if (rating === 'up') return `用户给回复${quote(reply)}点赞`;
     if (feedback === undefined) return `用户给回复${quote(reply)}点踩，不填原因就关掉弹窗`;
     const text = feedback.text === undefined ? '' : `，写下${quote(feedback.text)}`;
-    return `用户给回复${quote(reply)}点踩，选原因 ${feedback.reasons.join('、')}${text}，${feedback.conversation === true ? '勾选附上这段对话' : '不附对话'}并提交`;
+    return `用户给回复${quote(reply)}点踩，选原因 ${feedback.reasons.join('、')}${text}，${feedback.conversation === true ? '勾选附上这段对话' : '不附对话'}${feedback.closeEarlierReceipts === true ? '，关掉先前反馈的回执' : ''}并提交`;
   },
   sendFeedback: (text, options) =>
-    `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}${options?.media === undefined || options.media.length === 0 ? '' : `，选上${options.media.map(quote).join('、')}`}${options?.diagnostics === true ? '，勾选附上诊断日志' : ''}`,
+    `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}${options?.media === undefined || options.media.length === 0 ? '' : `，选上${options.media.map(quote).join('、')}`}${options?.diagnostics === true ? '，勾选附上诊断日志' : ''}${options?.closeEarlierReceipts === true ? '，提交前关掉先前反馈的回执' : ''}`,
 };
 
 export const DISK_TITLES = {

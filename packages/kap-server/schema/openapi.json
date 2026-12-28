@@ -3352,6 +3352,9 @@
             "minLength": 1,
             "type": "string"
           },
+          "fold": {
+            "type": "boolean"
+          },
           "max_context_size": {
             "maximum": 9007199254740991,
             "minimum": 1,
@@ -3395,7 +3398,8 @@
         "required": [
           "provider",
           "model",
-          "max_context_size"
+          "max_context_size",
+          "fold"
         ],
         "type": "object"
       },
@@ -3673,6 +3677,33 @@
           "ref"
         ],
         "type": "object"
+      },
+      "GetPluginsResponseOkHooks": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "event": {
+              "type": "string"
+            },
+            "matcher": {
+              "type": "string"
+            },
+            "timeout": {
+              "maximum": 600,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "command"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "GetPluginsResponseOkMcpServers": {
         "items": {
@@ -4531,6 +4562,7 @@
             "sequence": {
               "exclusiveMinimum": true,
               "maximum": 9007199254740991,
+              "minimum": 0,
               "type": "integer"
             },
             "tokens": {
@@ -5639,6 +5671,7 @@
               "upload_id": {
                 "exclusiveMinimum": true,
                 "maximum": 9007199254740991,
+                "minimum": 0,
                 "type": "integer"
               }
             },
@@ -5678,6 +5711,7 @@
               "feedback_id": {
                 "exclusiveMinimum": true,
                 "maximum": 9007199254740991,
+                "minimum": 0,
                 "type": "integer"
               }
             },
@@ -8278,6 +8312,7 @@
               "timeout_seconds": {
                 "exclusiveMinimum": true,
                 "maximum": 9007199254740991,
+                "minimum": 0,
                 "type": "integer"
               }
             },
@@ -9150,6 +9185,7 @@
                             "size": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             }
                           },
@@ -13398,6 +13434,7 @@
                             "expires_in": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             },
                             "flow_id": {
@@ -13407,6 +13444,7 @@
                             "interval": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             },
                             "provider": {
@@ -13524,6 +13562,7 @@
                             "expires_in": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             },
                             "flow_id": {
@@ -13533,6 +13572,7 @@
                             "interval": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             },
                             "provider": {
@@ -15820,6 +15860,9 @@
                           "properties": {
                             "backend": {
                               "$ref": "#/components/schemas/GetPluginsResponseOkBackend"
+                            },
+                            "hooks": {
+                              "$ref": "#/components/schemas/GetPluginsResponseOkHooks"
                             },
                             "mcp_servers": {
                               "$ref": "#/components/schemas/GetPluginsResponseOkMcpServers"
@@ -18479,6 +18522,9 @@
                             "hook_count": {
                               "type": "number"
                             },
+                            "hooks": {
+                              "$ref": "#/components/schemas/GetPluginsResponseOkHooks"
+                            },
                             "host_version": {
                               "type": "string"
                             },
@@ -20015,7 +20061,7 @@
           {
             "in": "query",
             "name": "has_prompt",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -20023,7 +20069,7 @@
           {
             "in": "query",
             "name": "busy",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -20182,7 +20228,7 @@
           {
             "in": "query",
             "name": "include_archive",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -20190,7 +20236,7 @@
           {
             "in": "query",
             "name": "exclude_empty",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -20198,7 +20244,7 @@
           {
             "in": "query",
             "name": "archived_only",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -20833,6 +20879,7 @@
                                                   "ordinal": {
                                                     "exclusiveMinimum": true,
                                                     "maximum": 9007199254740991,
+                                                    "minimum": 0,
                                                     "type": "integer"
                                                   },
                                                   "size": {
@@ -21088,6 +21135,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "text": {
@@ -21143,6 +21191,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "text": {
@@ -21199,6 +21248,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "text": {
@@ -21345,6 +21395,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "task_id": {
@@ -21480,6 +21531,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "task_id": {
@@ -21555,6 +21607,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "summary": {
@@ -21637,6 +21690,7 @@
                                             "step_index": {
                                               "exclusiveMinimum": true,
                                               "maximum": 9007199254740991,
+                                              "minimum": 0,
                                               "type": "integer"
                                             },
                                             "type": {
@@ -21694,6 +21748,7 @@
                                       "attempt": {
                                         "exclusiveMinimum": true,
                                         "maximum": 9007199254740991,
+                                        "minimum": 0,
                                         "type": "integer"
                                       },
                                       "delay_ms": {
@@ -21724,11 +21779,13 @@
                                       "max_attempts": {
                                         "exclusiveMinimum": true,
                                         "maximum": 9007199254740991,
+                                        "minimum": 0,
                                         "type": "integer"
                                       },
                                       "next_attempt": {
                                         "exclusiveMinimum": true,
                                         "maximum": 9007199254740991,
+                                        "minimum": 0,
                                         "type": "integer"
                                       }
                                     },
@@ -21760,6 +21817,7 @@
                                         "index": {
                                           "exclusiveMinimum": true,
                                           "maximum": 9007199254740991,
+                                          "minimum": 0,
                                           "type": "integer"
                                         },
                                         "outcome": {
@@ -22221,6 +22279,7 @@
                             "sequence": {
                               "exclusiveMinimum": true,
                               "maximum": 9007199254740991,
+                              "minimum": 0,
                               "type": "integer"
                             },
                             "tokens": {
@@ -24869,6 +24928,28 @@
                                   "code": {
                                     "type": "string"
                                   },
+                                  "details": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "project_paths": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "session_paths": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      }
+                                    },
+                                    "required": [
+                                      "project_paths",
+                                      "session_paths"
+                                    ],
+                                    "type": "object"
+                                  },
                                   "message": {
                                     "type": "string"
                                   },
@@ -25514,6 +25595,7 @@
                       "line": {
                         "exclusiveMinimum": true,
                         "maximum": 9007199254740991,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       "path": {
@@ -25534,6 +25616,7 @@
                       "line": {
                         "exclusiveMinimum": true,
                         "maximum": 9007199254740991,
+                        "minimum": 0,
                         "type": "integer"
                       },
                       "path": {
@@ -25858,11 +25941,13 @@
                                         "col": {
                                           "exclusiveMinimum": true,
                                           "maximum": 9007199254740991,
+                                          "minimum": 0,
                                           "type": "integer"
                                         },
                                         "line": {
                                           "exclusiveMinimum": true,
                                           "maximum": 9007199254740991,
+                                          "minimum": 0,
                                           "type": "integer"
                                         },
                                         "text": {
@@ -26004,11 +26089,13 @@
                                 "step": {
                                   "exclusiveMinimum": true,
                                   "maximum": 9007199254740991,
+                                  "minimum": 0,
                                   "type": "integer"
                                 },
                                 "total": {
                                   "exclusiveMinimum": true,
                                   "maximum": 9007199254740991,
+                                  "minimum": 0,
                                   "type": "integer"
                                 }
                               },
@@ -26024,6 +26111,7 @@
                                 "number": {
                                   "exclusiveMinimum": true,
                                   "maximum": 9007199254740991,
+                                  "minimum": 0,
                                   "type": "integer"
                                 },
                                 "state": {

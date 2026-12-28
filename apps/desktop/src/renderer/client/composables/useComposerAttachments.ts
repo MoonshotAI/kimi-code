@@ -315,7 +315,7 @@ export function useComposerAttachments(deps: ComposerAttachmentsDeps) {
       entry,
     );
     if (entry === undefined) URL.revokeObjectURL(previewUrl);
-    if (plan.startUpload) driveUpload(file, file.name, sessionId(), plan.attId);
+    if (plan.startUpload) driveUpload(file, file.name, scopeId(), plan.attId);
     return true;
   }
 

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { runForcedUpgradePreflight } from '#/cli/update/forced';
 import { readCachedUpgradePolicy, refreshUpgradePolicy } from '#/cli/update/upgrade-policy';
@@ -118,7 +118,37 @@ it('keeps the last policy when the refresh fails', async () => {
   expect(await readCachedUpgradePolicy()).toMatchObject({ cliMinVersion: '2.0.0' });
 });
 
+it('waits for the answer when the remembered policy could not be updated for a week', async () => {
+  await remember(minimum('1.0.0'));
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 7 * 24 * 60 * 60 * 1_000 });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  respond = minimum('2.0.0');
+
+  await expect(start('1.0.0')).resolves.toBe('skip-passive');
+});
+
+it('ignores a policy dated in the future', async () => {
+  await remember(minimum('1.0.0'));
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 60_000 });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+
+  expect(await readCachedUpgradePolicy()).toBeUndefined();
+});
+
+it('does not use the policy of another service', async () => {
+  await remember(notConfigured);
+  vi.stubEnv('KIMI_CODE_BASE_URL', 'http://other-services.example.test');
+  respond = minimum('2.0.0');
+
+  await expect(start('1.0.0')).resolves.toBe('skip-passive');
+});
+
 it('ignores an unreadable policy file and one from another region', async () => {
+  vi.stubEnv('KIMI_CODE_BASE_URL', undefined);
   await remember(minimum('1.0.0'));
   vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.kimi.ai');
   resetKimiRegionCache();

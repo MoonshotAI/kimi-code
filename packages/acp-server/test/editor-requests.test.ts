@@ -18,22 +18,27 @@ const test = base.extend<HomeFixtures & ModelFixtures & EditorFixtures>({
 });
 
 const INVALID_PARAMS = '"code":-32602';
+const UNKNOWN_SESSION = ['"code":-32002', 'Unknown sessionId: gone', '"data":{"sessionId":"gone"}'];
 const AUTH_REQUIRED = '"code":-32000';
 
-test('refuses a session, mode or option it does not know and keeps the open session usable', { timeout: 30_000 }, async ({ openEditor, model }) => {
+test('refuses a session, mode or option it does not know and keeps the open session usable', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
   const { client, openSession } = await openEditor();
   const session = await openSession();
   const sessionId = session.id;
-  for (const [method, params, named] of [
-    ['session/set_mode', { sessionId: 'gone', modeId: 'plan' }, 'Unknown sessionId: gone'],
-    ['session/set_config_option', { sessionId: 'gone', configId: 'mode', value: 'plan' }, 'Unknown sessionId: gone'],
-    ['session/prompt', { sessionId: 'gone', prompt: [] }, 'Unknown sessionId: gone'],
-    ['session/set_mode', { sessionId, modeId: 'turbo' }, 'Unknown modeId: turbo'],
-    ['session/set_config_option', { sessionId, configId: 'mode', value: 'turbo' }, 'Unknown modeId: turbo'],
+  const cwd = testHome.workspace;
+  for (const [method, params, answer] of [
+    ['session/set_mode', { sessionId: 'gone', modeId: 'plan' }, UNKNOWN_SESSION],
+    ['session/set_config_option', { sessionId: 'gone', configId: 'mode', value: 'plan' }, UNKNOWN_SESSION],
+    ['session/set_model', { sessionId: 'gone', modelId: 'any' }, UNKNOWN_SESSION],
+    ['session/prompt', { sessionId: 'gone', prompt: [] }, UNKNOWN_SESSION],
+    ['session/load', { sessionId: 'gone', cwd, mcpServers: [] }, UNKNOWN_SESSION],
+    ['session/resume', { sessionId: 'gone', cwd, mcpServers: [] }, UNKNOWN_SESSION],
+    ['session/fork', { sessionId: 'gone', cwd, mcpServers: [] }, UNKNOWN_SESSION],
+    ['session/set_mode', { sessionId, modeId: 'turbo' }, [INVALID_PARAMS, 'Unknown modeId: turbo']],
+    ['session/set_config_option', { sessionId, configId: 'mode', value: 'turbo' }, [INVALID_PARAMS, 'Unknown modeId: turbo']],
   ] as const) {
     const refused = client.send(method, params);
-    await expect(refused, method).rejects.toThrow(INVALID_PARAMS);
-    await expect(refused, method).rejects.toThrow(named);
+    for (const part of answer) await expect(refused, method).rejects.toThrow(part);
   }
   client.notify('session/cancel', { sessionId: 'gone' });
   model.script(say('Still here.'));

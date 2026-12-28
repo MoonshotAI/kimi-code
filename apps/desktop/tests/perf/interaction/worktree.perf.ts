@@ -7,7 +7,7 @@ import { read, say } from '@moonshot-ai/testkit/model';
 import type { Page } from '@playwright/test';
 import { expect, it } from 'vitest';
 
-import { input, switchTo, withRenderer } from './browser';
+import { input, switchTo, waitForFeedback, withRenderer } from './browser';
 import { continueInSession } from './continue';
 import { appendTurn, seed, withSession, type Session } from './fixture';
 import { budgeted } from './paired';
@@ -90,8 +90,8 @@ async function recreate(page: Page, session: Session, id: string) {
       card.getByRole('button', { name: 'Recreate Worktree', exact: true }).click(),
     ]);
     await page.waitForFunction(g => g.held(), gate);
-    await page.locator('[data-worktree-invalid]').waitFor({ state: 'hidden' });
-    await input(page).waitFor();
+    await waitForFeedback(page.locator('[data-worktree-invalid]'), 'hidden');
+    await waitForFeedback(input(page));
     return { ready: signal.at, released: performance.now(), response, started: signal.worktree.setup.started_at };
   } finally {
     await gate.evaluate(g => g.release());

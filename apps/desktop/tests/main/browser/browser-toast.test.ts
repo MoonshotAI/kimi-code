@@ -4,16 +4,14 @@ const mocks = vi.hoisted(() => {
   class FakeWebContents {
     handlers = new Map<string, Array<(...args: unknown[]) => void>>();
     destroyed = false;
-    focused = false;
     zoomFactor = 1;
     url = 'app://renderer/index.html';
     send = vi.fn();
     focus = vi.fn(() => {
-      this.focused = true;
       mocks.focusedWebContents = this;
     });
     isFocused(): boolean {
-      return this.focused;
+      return mocks.focusedWebContents === this;
     }
     isDestroyed(): boolean {
       return this.destroyed;
@@ -62,6 +60,7 @@ const mocks = vi.hoisted(() => {
     }
     setVisible(visible: boolean): void {
       this.visible = visible;
+      if (!visible && this.webContents.isFocused()) mocks.focusedWebContents = null;
     }
     getVisible(): boolean {
       return this.visible;
@@ -332,23 +331,6 @@ describe('browser-toast surface manager', () => {
     expect(toastView.getVisible()).toBe(false);
   });
 
-  it('creates the view for the first toast when the warm-up has not run yet', () => {
-    const host = createHostWindow();
-    let warmUp = (): void => {};
-    const before = mocks.FakeWebContentsView.instances.length;
-    attachBrowserToastWindow(host as never, (create) => { warmUp = create; });
-    expect(mocks.FakeWebContentsView.instances).toHaveLength(before);
-
-    syncBrowserToast({ groups: [{ position: 'top-right', items: [{ key: 'n1', variant: 'warning', title: 'Early warning', duration: 0 }] }] });
-    const view = mocks.FakeWebContentsView.instances.at(-1)!;
-    expect(view.webContents.send).not.toHaveBeenCalled();
-    markBrowserToastReady(view.webContents as never);
-    expect(view.webContents.send).toHaveBeenCalledWith(IPC.browserToastConfig, expect.objectContaining({ position: 'top-right' }));
-
-    warmUp();
-    expect(mocks.FakeWebContentsView.instances).toHaveLength(before + 1);
-  });
-
   it('allocates separate tight WebContentsViews when multiple toast positions are active simultaneously and scales bounds with host zoom', () => {
     const host = createHostWindow();
     host.webContents.setZoomFactor(1.25);
@@ -510,5 +492,80 @@ describe('browser-toast surface manager', () => {
       type: 'close',
       key: 'n1',
     });
+  });
+});
+
+describe('the keyboard after a mouse press on a notice', () => {
+  const notice = (key: string) => ({ key, variant: 'warning' as const, title: key, duration: 0 });
+  const show = (...keys: readonly string[]) => syncBrowserToast({ groups: keys.length === 0 ? [] : [{ position: 'top-right', items: keys.map(notice) }] });
+  type View = InstanceType<typeof mocks.FakeWebContentsView>;
+
+  function measured(toast: View, size: { width: number; height: number }): void {
+    const { revision } = toast.webContents.send.mock.calls.at(-1)![1] as { revision: number };
+    showBrowserToastMeasured(toast.webContents as never, { revision, ...size });
+  }
+
+  function open(...keys: readonly string[]): { host: ReturnType<typeof createHostWindow>; page: View; toast: View } {
+    const host = createHostWindow();
+    const page = new mocks.FakeWebContentsView();
+    page.setVisible(true);
+    windowViewStack(host as never).attachPage(page as never);
+    attachBrowserToastWindow(host as never);
+    const toast = mocks.FakeWebContentsView.instances.at(-1)!;
+    markBrowserToastReady(toast.webContents as never);
+    host.webContents.focus();
+    show(...keys);
+    measured(toast, { width: 376, height: 64 });
+    return { host, page, toast };
+  }
+
+  function press(toast: View): void {
+    toast.webContents.emit('before-mouse-event', {}, { type: 'mouseMove' });
+    toast.webContents.focus();
+  }
+
+  it('goes back when a notice the user pressed disappears', () => {
+    const { host, toast } = open('first');
+    press(toast);
+    show();
+    measured(toast, { width: 0, height: 0 });
+    expect(toast.getVisible()).toBe(false);
+    expect(mocks.focusedWebContents).toBe(host.webContents);
+  });
+
+  it('goes back when one of two notices is closed', () => {
+    const { host, toast } = open('first', 'second');
+    press(toast);
+    forwardBrowserToastEvent(toast.webContents as never, { type: 'close', key: 'first' });
+    expect(toast.getVisible()).toBe(true);
+    expect(mocks.focusedWebContents).toBe(host.webContents);
+  });
+
+  it('goes back to the browser page the user was typing in', () => {
+    const { page, toast } = open('first');
+    page.webContents.focus();
+    press(toast);
+    forwardBrowserToastEvent(toast.webContents as never, { type: 'close', key: 'first' });
+    expect(mocks.focusedWebContents).toBe(page.webContents);
+  });
+
+  it('stays where the user moved it before the notice disappears', () => {
+    const { page, toast } = open('first');
+    press(toast);
+    show();
+    page.webContents.focus();
+    measured(toast, { width: 0, height: 0 });
+    expect(mocks.focusedWebContents).toBe(page.webContents);
+  });
+
+  it('stays away from Desktop when the user went to another window', () => {
+    const { host, toast } = open('first');
+    press(toast);
+    host.focused = false;
+    host.webContents.focus.mockClear();
+    forwardBrowserToastEvent(toast.webContents as never, { type: 'close', key: 'first' });
+    show();
+    measured(toast, { width: 0, height: 0 });
+    expect(host.webContents.focus).not.toHaveBeenCalled();
   });
 });

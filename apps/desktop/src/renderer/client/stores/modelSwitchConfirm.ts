@@ -21,15 +21,11 @@ export interface ModelSwitchConfirmRequest {
 export type ModelSwitchCompactionOutcome = 'completed' | 'cancelled' | 'timeout' | 'request-failed';
 
 export const useModelSwitchConfirmStore = defineStore('kimi.modelSwitchConfirm', () => {
-  const {
-    value: config,
-    refresh,
-    needsLoad,
-    reset: resetConfig,
-  } = createClientConfigLoader<ModelSwitchConfirmConfig>(
+  const loader = createClientConfigLoader<ModelSwitchConfirmConfig>(
     MODEL_SWITCH_CONFIRM_CONFIG_NAME,
     parseModelSwitchConfirmConfig,
   );
+  const { value: config, refresh, needsLoad, reset: resetConfig } = loader;
   const pending = ref<ModelSwitchConfirmRequest | null>(null);
 
   const compactionWaits = new Map<

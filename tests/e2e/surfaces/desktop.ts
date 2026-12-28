@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
@@ -9,12 +10,14 @@ import { _electron, errors, type ElectronApplication, type Frame, type Page } fr
 import { ShutdownObserver } from '../support/desktop-shutdown';
 import { recordMode } from '../support/replay';
 import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
+import { selectedWindowsBash, sinceLastLaunch } from '../support/windows-desktop';
 import type { DesktopServer } from './web';
 import { DesktopNotices } from './desktop-notices';
 import { productEnv } from './environment';
 import type { NoticeWindow } from './notices';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
+import { desktopRelease, RELEASE_ENV } from './release-build';
 import { approveAuthorizationPage, authorizationPageTitle, browserLogOf, loadSignInPage, openedIn } from './system-browser';
 
 const MAIN_PAGE = 'app://renderer/';
@@ -170,7 +173,7 @@ class DesktopDriver extends PageDriver {
   private async serverStarted(): Promise<boolean> {
     if (this.external) return true;
     const log = await readFile(this.desktopLog, 'utf8').catch(() => '');
-    return log.slice(log.lastIndexOf('[launch] version=')).includes('[startup] server-ready');
+    return sinceLastLaunch(log).includes('[startup] server-ready');
   }
 
   private showsServerFailure(page: Page): Promise<boolean> {
@@ -180,8 +183,7 @@ class DesktopDriver extends PageDriver {
   private async enter(page: Page): Promise<void> {
     const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];
     if (expectedBash && !this.external) {
-      const selection = await until('Desktop to log the selected Windows Bash', async () =>
-        (await readFile(this.desktopLog, 'utf8')).split(/\r?\n/).findLast(line => line.includes('Windows Bash selected ')), { timeoutMs: TIMEOUTS.server });
+      const selection = await until('Desktop to log the Windows Bash this launch selected', async () => selectedWindowsBash(await readFile(this.desktopLog, 'utf8')), { timeoutMs: TIMEOUTS.server });
       const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
       if (!selection.includes(expected)) throw new Error(`Expected Windows Bash ${expected.trim()}, got ${selection}`);
     }
@@ -264,6 +266,10 @@ class DesktopDriver extends PageDriver {
 
   setBrowserControl(state: BrowserControl): Promise<void> {
     return this.switchBrowserControl(state === 'on');
+  }
+
+  setAgentDownloadLimit(limit: string): Promise<void> {
+    return this.window().setAgentDownloadLimit(limit);
   }
 
   takeOverBrowser(): Promise<void> {
@@ -450,21 +456,27 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken, localPages }: SurfaceLaunch, external?: DesktopServer): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken, localPages, releaseChannel }: SurfaceLaunch, external?: DesktopServer): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
   }
+  const appFolder = releaseChannel === undefined ? desktop : await desktopRelease(home, releaseChannel);
   const launch = reopen?.launch ?? 1;
-  await mkdir(join(home.home, 'Downloads'), { recursive: true });
+  const downloads = {
+    directory: join(home.home, 'Downloads'),
+    receipt: join(home.root, `desktop-downloads-${randomUUID()}.txt`),
+  };
+  await mkdir(downloads.directory, { recursive: true });
   const networkLog = join(home.root, `desktop-network-${launch}.log`);
   const workspace = reopen === undefined ? [`--workspace=${home.workspace}`] : [];
   const softwareRendering = process.platform === 'linux' && process.env['E2E_DESKTOP_SOFTWARE_RENDERING'] === '1' ? ['--disable-gpu'] : [];
   const app = await _electron.launch({
-    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), '-r', fileURLToPath(STALL_PRELOAD), ...softwareRendering, desktop, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
+    args: ['-r', fileURLToPath(NETWORK_GUARD_PRELOAD), '-r', fileURLToPath(ELECTRON_BROWSER_PRELOAD), '-r', fileURLToPath(STALL_PRELOAD), ...softwareRendering, appFolder, `--user-data-dir=${join(home.root, 'user-data')}`, '--lang=en-US', ...workspace, OFFLINE_NAMES],
     cwd: home.workspace,
     env: {
       ...productEnv(home, kimiAccount, {
+        ...(releaseChannel === undefined ? {} : RELEASE_ENV),
         ...(external ? { KIMI_SERVER_URL: external.origin, KIMI_CODE_HOME: join(home.root, 'desktop-home') } : {}),
         ELECTRON_RUN_AS_NODE: undefined,
         LANG: 'en_US.UTF-8',
@@ -476,7 +488,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
       }),
       ...networkGuardEnv(networkLog, offlineStubs()),
       ...stallWatchEnv(home.root, 'desktop'),
-      ...systemBrowserEnv(browserLogOf(home.root)),
+      ...systemBrowserEnv(browserLogOf(home.root), downloads),
     },
     timeout: TIMEOUTS.server,
     ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `desktop-${launch}-video`) } } : {}),
@@ -485,6 +497,8 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
   const driver = new DesktopDriver(app, home, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount, serverFolderTaken: serverFolderTaken === true, external });
   try {
     await driver.ready();
+    const effective = await readFile(downloads.receipt, 'utf8');
+    if (effective !== downloads.directory) throw new Error('Electron did not use the isolated Downloads directory.');
   } catch (error) {
     throw await driver.startupFailure(error);
   }

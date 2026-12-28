@@ -10,7 +10,12 @@ import {
 } from '#/agent/toolExecutor/toolPrepared';
 import { MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE } from '#/tool/toolContract';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { AlreadyAuthorizedError, McpOAuthCallbackTimeout, type McpOAuthService } from '#/mcpCore/oauth/service';
+import {
+  AlreadyAuthorizedError,
+  McpOAuthCallbackTimeout,
+  McpOAuthCancelledError,
+  type McpOAuthService,
+} from '#/mcpCore/oauth/service';
 import { qualifyMcpToolName, rememberMcpToolServer } from '#/mcpCore/tool-naming';
 
 export { MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE } from '#/tool/toolContract';
@@ -118,7 +123,8 @@ export function createMcpAuthTool(options: CreateMcpAuthToolOptions): AgentCoreT
         await flow.complete({ signal, timeoutMs: waitTimeoutMs });
       } catch (error) {
         const expired = error instanceof McpOAuthCallbackTimeout || (error instanceof Error && error.cause instanceof McpOAuthCallbackTimeout);
-        return errorReturn(ctx, serverName, error, signal.aborted ? 'mcp.oauth.cancelled' : expired ? 'mcp.oauth.expired' : undefined);
+        const cancelled = signal.aborted || error instanceof McpOAuthCancelledError;
+        return errorReturn(ctx, serverName, error, cancelled ? 'mcp.oauth.cancelled' : expired ? 'mcp.oauth.expired' : undefined);
       }
 
       applyToolUpdate(ctx, { kind: 'status', text: `Authorized — reconnecting ${serverName}…`, fields: { 'mcp.oauth.reconnecting': true } });

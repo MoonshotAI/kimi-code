@@ -347,6 +347,27 @@ function shownLines(hunk: ChangeHunk, hideWhitespace: boolean): DiffViewLine[] {
   return [...(hunk.lead ?? []), ...filterHunkLines(hunk.lines, hideWhitespace)];
 }
 
+export function forEachUnifiedChangePair<T extends DiffCell>(
+  rows: readonly T[],
+  visit: (del: T, add: T) => void,
+): void {
+  let i = 0;
+  while (i < rows.length) {
+    if (rows[i]!.kind !== 'del') {
+      i++;
+      continue;
+    }
+    const dels: T[] = [];
+    while (i < rows.length && rows[i]!.kind === 'del') dels.push(rows[i++]!);
+    const adds: T[] = [];
+    while (i < rows.length && rows[i]!.kind === 'add') adds.push(rows[i++]!);
+    const count = Math.min(dels.length, adds.length);
+    for (let k = 0; k < count; k++) {
+      visit(dels[k]!, adds[k]!);
+    }
+  }
+}
+
 export function buildUnifiedRows(hunk: ChangeHunk, opts: Pick<DiffRenderOptions, 'wordHighlight' | 'hideWhitespace'>): UnifiedDiffRow[] {
   const lines = shownLines(hunk, opts.hideWhitespace);
   const rows: UnifiedDiffRow[] = lines.map((line, index) => ({
@@ -358,23 +379,11 @@ export function buildUnifiedRows(hunk: ChangeHunk, opts: Pick<DiffRenderOptions,
   }));
   if (!opts.wordHighlight) return rows;
 
-  let i = 0;
-  while (i < rows.length) {
-    if (rows[i]!.kind !== 'del') {
-      i++;
-      continue;
-    }
-    const dels: UnifiedDiffRow[] = [];
-    while (i < rows.length && rows[i]!.kind === 'del') dels.push(rows[i++]!);
-    const adds: UnifiedDiffRow[] = [];
-    while (i < rows.length && rows[i]!.kind === 'add') adds.push(rows[i++]!);
-    const count = Math.min(dels.length, adds.length);
-    for (let k = 0; k < count; k++) {
-      const marks = computeLineWordMarks(dels[k]!.text, adds[k]!.text);
-      if (marks?.oldMarks) dels[k]!.marks = marks.oldMarks;
-      if (marks?.newMarks) adds[k]!.marks = marks.newMarks;
-    }
-  }
+  forEachUnifiedChangePair(rows, (del, add) => {
+    const marks = computeLineWordMarks(del.text, add.text);
+    if (marks?.oldMarks) del.marks = marks.oldMarks;
+    if (marks?.newMarks) add.marks = marks.newMarks;
+  });
   return rows;
 }
 
@@ -421,4 +430,42 @@ export function hunkStats(lines: readonly DiffViewLine[]): { additions: number; 
 
 export function fileStatsFromDiff(lines: readonly DiffViewLine[]): { additions: number; deletions: number } {
   return hunkStats(lines);
+}
+
+export function countDiffLinesForLayout(lines: readonly DiffViewLine[], layout: DiffLayout): number {
+  if (layout === 'unified') {
+    let count = 0;
+    for (const line of lines) if (line.type !== 'hunk') count++;
+    return count;
+  }
+  let count = 0;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (line.type === 'hunk') {
+      i++;
+      continue;
+    }
+    if (line.type === 'context') {
+      count++;
+      i++;
+      continue;
+    }
+    let dels = 0;
+    while (i < lines.length && lines[i]!.type === 'del') {
+      dels++;
+      i++;
+    }
+    let adds = 0;
+    while (i < lines.length && lines[i]!.type === 'add') {
+      adds++;
+      i++;
+    }
+    count += Math.max(dels, adds);
+  }
+  return count;
+}
+
+export function countHunkRows(hunk: ChangeHunk, layout: DiffLayout, hideWhitespace: boolean): number {
+  return countDiffLinesForLayout(shownLines(hunk, hideWhitespace), layout);
 }

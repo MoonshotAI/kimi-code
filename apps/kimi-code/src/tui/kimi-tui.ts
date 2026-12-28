@@ -44,21 +44,27 @@ import {
   isViewportTUI,
   Key,
   matchesKey,
+  setKittyProtocolActive,
   Spacer,
 } from '@moonshot-ai/pi-tui';
 
 import { resolveAdditionalDirs } from '#/cli/launch-paths';
 import type { CLIOptions } from '#/cli/options';
 import { raceWithTimeout, signalExitCode } from '#/cli/run-prompt';
+import { getEarlyInput } from '#/early-input/slot';
 import { MigrationScreenComponent, type MigrationScreenResult } from '#/migration/index';
 import { TuiModePromptController } from '#/tui/controllers/tui-mode-prompt';
+import { DEFAULT_LOCALE, setLocale, t, type Locale, type LocalizedText } from '#/tui/i18n';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { appendInputHistory, inputHistoryEntryEquals, loadInputHistory, type InputHistoryEntry } from '#/utils/history/input-history';
 import { openUrl } from '#/utils/open-url';
 import { getInputHistoryFile } from '#/utils/paths';
-import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
 import { applyRecommendedEffort } from '#/utils/recommended-effort';
 import { getRecommendedEffortConfig } from '#/utils/recommended-effort-config';
+import {
+  refreshClientConfigs,
+  SWITCH_CONFIRM_CONFIG_NAMES,
+} from '#/utils/switch-confirm-configs';
 import { migrateLegacySurveySetting } from '#/utils/survey-setting';
 import { detectFdPath, ensureFdPath } from '#/utils/process/fd-detect';
 import { resumeInDirectoryCommand } from '#/utils/resume-command';
@@ -130,9 +136,11 @@ import { UserMessageComponent } from './components/messages/user-message';
 import {
   ActivityPaneComponent,
   type ActivityPaneMode,
+  type ActivityPaneOptions,
   LastTurnSummary,
 } from './components/panes/activity-pane';
 import {
+  DEFAULT_TUI_CONFIG,
   removeLegacySurveySetting,
   resolveFollowUpBehavior,
   resolveWheelScrollLines,
@@ -146,6 +154,7 @@ import {
   ERROR_STATUS_PREFIX,
   LLM_NOT_SET_MESSAGE,
   MAIN_AGENT_ID,
+  EARLY_COMMANDS_TIMEOUT_MS,
   MAX_AUTO_TITLE_ATTEMPTS,
   NO_ACTIVE_SESSION_MESSAGE,
   PRODUCT_NAME,
@@ -195,7 +204,7 @@ import type { ApprovalPanelData, QuestionPanelData } from './reverse-rpc/types';
 import { currentTheme, getColorPalette, getBuiltInPalette } from './theme';
 import type { ColorToken, ResolvedTheme, ThemeName } from './theme';
 import type { TuiModeSwitchResult } from './tui-renderer';
-import { createTUIState, invalidateThemedContent, mountFooter, setEditorSlot, type TUIState } from './tui-state';
+import { createTUIState, editorSlotComponent, invalidateThemedContent, mountFooter, setEditorSlot, type TUIState } from './tui-state';
 import {
   INITIAL_LIVE_PANE,
   isPromptQueuedMessage,
@@ -218,6 +227,7 @@ import {
   type WorkLocation,
 } from './types';
 import { workingLabel } from './utils/activity-label';
+import { approvalResultText } from './utils/approval-result-text';
 import { hasDispose } from './utils/component-capabilities';
 import { copyWithToast } from './utils/copy-selection';
 import { isDeadTerminalError } from './utils/dead-terminal';
@@ -262,6 +272,7 @@ import {
   type ResumePlan,
 } from './utils/session-location';
 import { isSessionOccupiedError } from './utils/session-lock-errors';
+import { formatSessionWarning } from './utils/session-warning';
 import { formatStepRetryDetail, formatStepRetryError, formatStepRetryLabel } from './utils/step-retry';
 import { formatBashOutputForDisplay } from './utils/shell-output';
 import { hasUnavailableSessionModel, lazyModelSelection } from './utils/model-switch';
@@ -381,6 +392,7 @@ function createInitialAppState(input: KimiTUIStartupInput): AppState {
     streamingStartTime: 0,
     stepRetry: null,
     theme: input.tuiConfig.theme,
+    language: input.tuiConfig.language,
     tuiMode: input.tuiConfig.tuiMode,
     version: input.version,
     editorCommand: input.tuiConfig.editorCommand,
@@ -477,6 +489,8 @@ export class KimiTUI {
   private signalCleanupHandlers: Array<() => void> = [];
   private isShuttingDown = false;
   private backgroundRefreshPromise: Promise<void> | undefined;
+  private startupCommands: Promise<unknown> | undefined;
+  private startupInputHistory: Promise<void> | undefined;
   private readonly migrationPlan: MigrationPlan | null;
   private readonly migrateOnly: boolean;
   private readonly telemetryDisabled: boolean;
@@ -485,9 +499,9 @@ export class KimiTUI {
   private resolvedStartupAdditionalDirs?: readonly string[];
   private lastSessionAdditionalDirs: readonly string[] = [];
   private lastActivityMode: string | undefined;
-  private readonly activityPane = new ActivityPaneComponent({ mode: 'hidden' });
+  private activityPane: ActivityPaneComponent | undefined;
   private lastTurnRows: readonly Component[] | undefined;
-  private currentLoadingTip: { kind: LoadingTipKind; tip: string | undefined } | undefined =
+  private currentLoadingTip: { kind: LoadingTipKind; tip: LocalizedText | undefined } | undefined =
     undefined;
   private activityHintTimer: ReturnType<typeof setTimeout> | undefined;
   private lastHistoryEntry: InputHistoryEntry | undefined;
@@ -888,6 +902,9 @@ export class KimiTUI {
   async start(): Promise<void> {
     startupTrace('tui:start');
     this.registerSignalHandlers();
+    getEarlyInput()?.stopWith(() => {
+      void this.stop();
+    });
     const releaseResume = this.programResume.hold();
     let trustPromptStartedLoop = false;
     try {
@@ -916,12 +933,16 @@ export class KimiTUI {
               return result;
             },
             (error: unknown) => {
-              startupSpinner.stop({ ok: false, label: 'Startup failed.' });
+              startupSpinner.stop({
+                ok: false,
+                label: t({ en: 'Startup failed.', zh: '启动失败。' }),
+              });
               throw error;
             },
           );
           this.startBackgroundFdAutocomplete();
           await this.finishStartup(shouldReplayHistory);
+          void this.replayEarlyKeys();
         } catch (error) {
           if (!trustPromptStartedLoop) {
             this.disposeTerminalTracking();
@@ -933,20 +954,24 @@ export class KimiTUI {
       }
 
       startupTrace('initMainTui:begin');
-      if (!trustPromptStartedLoop) this.startEventLoop();
+      const early = getEarlyInput();
+      const earlyInputShown = early?.isShown === true;
+      if (!trustPromptStartedLoop && !earlyInputShown) this.startEventLoop();
       const startupSpinner = this.showProgressSpinner(this.startupProgressLabel());
       let shouldReplayHistory: boolean;
       try {
         shouldReplayHistory = await this.initMainTui();
       } catch (error) {
-        startupSpinner.stop({ ok: false, label: 'Startup failed.' });
-        if (!trustPromptStartedLoop) {
+        startupSpinner.stop({ ok: false, label: t({ en: 'Startup failed.', zh: '启动失败。' }) });
+        if (earlyInputShown && !this.isShuttingDown) early.withdraw();
+        else if (!trustPromptStartedLoop) {
           this.disposeTerminalTracking();
           this.state.ui.stop();
         }
         throw error;
       }
       startupSpinner.dismiss();
+      if (earlyInputShown && !this.isShuttingDown) this.startEventLoop();
       startupTrace('initMainTui:end');
       if (process.env['KIMI_TUI_INPUT_LATENCY']) this.inputLatencyProbe = installInputLatencyProbe(this.state.ui);
       startupTrace('eventLoop:started');
@@ -955,6 +980,7 @@ export class KimiTUI {
         startupTrace('finishStartup:begin');
         await this.finishStartup(shouldReplayHistory);
         startupTrace('finishStartup:end');
+        void this.replayEarlyKeys();
       } catch (error) {
         if (!trustPromptStartedLoop) {
           this.disposeTerminalTracking();
@@ -1020,7 +1046,10 @@ export class KimiTUI {
         .catch((error: unknown) => {
           if (!isGitBashMissingError(error)) throw error;
           this.appendStartupNotice(
-            `Additional workspace directories could not be loaded: ${formatErrorMessage(error)}`,
+            t({
+              en: `Additional workspace directories could not be loaded: ${formatErrorMessage(error)}`,
+              zh: `无法加载工作区的额外目录：${formatErrorMessage(error)}`,
+            }),
           );
           return [];
         });
@@ -1040,16 +1069,17 @@ export class KimiTUI {
     void this.loadBanner();
     void this.authFlow.refreshManagedWorkspaceInBackground();
     this.setupAutocomplete();
-    void this.loadPersistedInputHistory();
+    this.startupInputHistory = this.loadPersistedInputHistory();
     setEditorSlot(this.state, this.state.editor);
     this.state.ui.setFocus(this.state.editor);
     this.applyRecommendedEffortInBackground();
-    this.refreshModelSwitchConfirmConfigInBackground();
+    this.prefetchClientConfigsInBackground();
     return shouldReplayHistory;
   }
 
   private startEventLoop(): void {
     this.disposeTerminalTracking();
+    getEarlyInput()?.handOver(setKittyProtocolActive);
     this.state.ui.start();
     this.programStatus.refresh();
     this.startClipboardImageHintController();
@@ -1057,17 +1087,44 @@ export class KimiTUI {
       this.programStatus.acknowledgeResults();
       this.clipboardImageHintController?.recoverTerminalFocus();
     });
+    getEarlyInput()?.terminal.repeatFocusLoss();
     this.refreshTerminalThemeTracking();
+  }
+
+  private letStartupPromptAnswer(): void {
+    const early = getEarlyInput();
+    if (early === undefined) return;
+    this.state.ui.renderNow();
+    early.letPromptAnswer();
+  }
+
+  private async replayEarlyKeys(): Promise<void> {
+    const early = getEarlyInput();
+    if (early === undefined) return;
+    if (early.mayNeedCommandsOrHistory) {
+      const loaded = Promise.all([this.startupCommands, this.startupInputHistory]).then(() => {});
+      await raceWithTimeout(loaded, EARLY_COMMANDS_TIMEOUT_MS);
+    }
+    if (this.isShuttingDown) return;
+    const { editor } = this.state;
+    early.replay(editor, {
+      canSubmit: () =>
+        editorSlotComponent(this.state) === editor && this.state.ui.getFocusedComponent() === editor,
+      disablePasteBurst: this.state.appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
+    });
+    this.state.ui.requestRender();
   }
 
   private startupProgressLabel(): string {
     const { startup } = this.options;
-    if (startup.sessionFlag !== undefined || startup.continueLast) return 'Restoring session…';
+    if (startup.sessionFlag !== undefined || startup.continueLast) {
+      return t({ en: 'Restoring session…', zh: '正在恢复会话…' });
+    }
     const environmentId = this.creationEnvironment?.environmentId ?? startup.environment;
     if (environmentId !== undefined && environmentId !== 'local') {
-      return `Connecting to ${environmentId}…`;
+      return t({ en: `Connecting to ${environmentId}…`, zh: `正在连接 ${environmentId}…` });
     }
-    return 'Preparing Kimi Code…';
+    return t({ en: 'Preparing Kimi Code…', zh: '正在启动 Kimi Code…' });
   }
 
   private startClipboardImageHintController(): void {
@@ -1117,10 +1174,10 @@ export class KimiTUI {
     });
   }
 
-  private refreshModelSwitchConfirmConfigInBackground(): void {
+  private prefetchClientConfigsInBackground(): void {
     void (async () => {
       try {
-        await refreshModelSwitchConfirmConfig({
+        await refreshClientConfigs(SWITCH_CONFIRM_CONFIG_NAMES, {
           accessToken: await this.harness.auth.getCachedAccessToken(),
         });
       } catch {}
@@ -1132,7 +1189,12 @@ export class KimiTUI {
       const result = await this.authFlow.refreshProviderModels();
       for (const c of result.changed) {
         if (c.added <= 0) continue;
-        this.showStatus(`${c.provider_name} · +${String(c.added)} model${c.added > 1 ? 's' : ''}.`);
+        this.showStatus(
+          t({
+            en: `${c.provider_name} · +${String(c.added)} model${c.added > 1 ? 's' : ''}.`,
+            zh: `${c.provider_name} · 新增 ${String(c.added)} 个模型。`,
+          }),
+        );
       }
       let membershipRevoked = false;
       for (const f of result.failed) {
@@ -1145,7 +1207,13 @@ export class KimiTUI {
           membershipRevoked = true;
           continue;
         }
-        this.showStatus(`Skipped refreshing ${f.provider}: ${f.reason}`, 'warning');
+        this.showStatus(
+          t({
+            en: `Skipped refreshing ${f.provider}: ${f.reason}`,
+            zh: `已跳过刷新 ${f.provider}：${f.reason}`,
+          }),
+          'warning',
+        );
       }
       if (membershipRevoked) {
         await this.authFlow.waitForRevocationLogout();
@@ -1220,8 +1288,10 @@ export class KimiTUI {
     if (this.session !== undefined) {
       this.updateTerminalTitle();
     }
-    void this.refreshSkillCommands(this.session);
-    void this.refreshPluginCommands(this.session);
+    this.startupCommands = Promise.all([
+      this.refreshSkillCommands(this.session),
+      this.refreshPluginCommands(this.session),
+    ]);
     void this.backgroundRefreshPromise?.then(() => {
       this.modelMigration.request();
     });
@@ -1245,7 +1315,7 @@ export class KimiTUI {
       if (this.session !== session) return;
       for (const warning of warnings) {
         const severity = warning.severity === 'error' ? 'error' : 'warning';
-        this.showStatus(`Warning: ${warning.message}`, severity);
+        this.showStatus(formatSessionWarning(warning), severity);
       }
     } catch {}
   }
@@ -1353,7 +1423,12 @@ export class KimiTUI {
               : [this.startupResume.target];
           const target = sessions[0];
           if (target === undefined) {
-            throw new Error(`Session "${startup.sessionFlag}" not found.`);
+            throw new Error(
+              t({
+                en: `Session "${startup.sessionFlag}" not found.`,
+                zh: `没有找到会话「${startup.sessionFlag}」。`,
+              }),
+            );
           }
           if (
             this.startupResume?.plan.kind === 'other-project' ||
@@ -1385,7 +1460,10 @@ export class KimiTUI {
             session = await this.harness.createSession(createSessionOptions);
             this.startupNotice = combineStartupNotice(
               this.startupNotice,
-              `No sessions to continue under "${workDir}"; starting a fresh session.`,
+              t({
+                en: `No sessions to continue under "${workDir}"; starting a fresh session.`,
+                zh: `「${workDir}」下没有可以继续的会话，已开始新会话。`,
+              }),
             );
           }
         }
@@ -1394,7 +1472,7 @@ export class KimiTUI {
         if (this.creationEnvironment?.environmentId !== undefined && this.creationEnvironment.environmentId !== 'local') {
           void this.ensureSession();
         } else {
-          this.appendStartupNotice(SESSIONLESS_STARTUP_NOTICE);
+          this.appendStartupNotice(t(SESSIONLESS_STARTUP_NOTICE));
         }
       }
       if (session !== undefined && shouldReplayHistory) {
@@ -1427,6 +1505,7 @@ export class KimiTUI {
     this.isShuttingDown = true;
     this.programResume.clearForExit();
     this.aborted = true;
+    if (getEarlyInput()?.isShown === true) this.startEventLoop();
     const removeForceExitListener = this.state.ui.addInputListener((data) => {
       if (isKeyRelease(data) || !matchesKey(data, Key.ctrl('c'))) return undefined;
       this.forceExitDuringShutdown();
@@ -1457,7 +1536,7 @@ export class KimiTUI {
     }
     this.reverseRpcDisposers.length = 0;
     this.disposeTerminalTracking();
-    this.setShutdownHint(SHUTTING_DOWN_HINT);
+    this.setShutdownHint(t(SHUTTING_DOWN_HINT));
     try {
       await this.closeSession('shutting down');
       this.clearQueuedMessages();
@@ -1466,16 +1545,26 @@ export class KimiTUI {
       await this.staging.drain();
       const panelDeleteLabel = this.worktreePanel.pendingDeleteLabel;
       if (panelDeleteLabel !== undefined) {
-        this.setShutdownHint(`${panelDeleteLabel} (Ctrl+C to force quit)`);
+        this.setShutdownHint(
+          t({
+            en: `${panelDeleteLabel} (Ctrl+C to force quit)`,
+            zh: `${panelDeleteLabel}（Ctrl+C 强制退出）`,
+          }),
+        );
       }
       await this.worktreePanel.waitForPendingDeletes();
       const exitDeleteName = this.worktreeExit.pendingDeleteName;
       if (exitDeleteName !== undefined) {
-        this.setShutdownHint(`Deleting worktree ${exitDeleteName}… (Ctrl+C to force quit)`);
+        this.setShutdownHint(
+          t({
+            en: `Deleting worktree ${exitDeleteName}… (Ctrl+C to force quit)`,
+            zh: `正在删除工作树 ${exitDeleteName}…（Ctrl+C 强制退出）`,
+          }),
+        );
       }
       await this.worktreeExit.finishShutdown();
       if (panelDeleteLabel !== undefined || exitDeleteName !== undefined) {
-        this.setShutdownHint('Shutting down…');
+        this.setShutdownHint(t({ en: 'Shutting down…', zh: '正在退出…' }));
       }
       await this.harness.close();
     } finally {
@@ -1666,7 +1755,9 @@ export class KimiTUI {
   handleUserInput(text: string, delivery: FollowUpDelivery = 'default'): void {
     if (this.worktreeCreation.busy && text.trim().length > 0) {
       this.state.editor.setText(text);
-      this.showStatus('Wait for the worktree to finish setting up.');
+      this.showStatus(
+        t({ en: 'Wait for the worktree to finish setting up.', zh: '工作树还在创建，稍后再试。' }),
+      );
       return;
     }
     const wasBashMode = this.state.appState.inputMode === 'bash';
@@ -1676,7 +1767,12 @@ export class KimiTUI {
     }
     if (text.trim().length === 0) return;
     if (this.state.appState.isReplaying) {
-      this.showError('Cannot send input while session history is replaying.');
+      this.showError(
+        t({
+          en: 'Cannot send input while session history is replaying.',
+          zh: '回放会话历史时无法发送消息。',
+        }),
+      );
       return;
     }
     const historyText = wasBashMode ? `!${text}` : text;
@@ -1714,6 +1810,7 @@ export class KimiTUI {
       content: currentTheme.fg('shellMode', `$ ${command}`),
       color: 'shellMode',
       bullet: '',
+      shellCommand: true,
     });
     const commandId = nextTranscriptId();
     const outputEntry: TranscriptEntry = {
@@ -1722,6 +1819,7 @@ export class KimiTUI {
       turnId: undefined,
       renderMode: 'plain',
       content: '',
+      shellCommand: true,
     };
     const outputComponent = new ShellRunComponent(() => {
       this.state.ui.requestRender();
@@ -1744,7 +1842,9 @@ export class KimiTUI {
         const message = formatErrorMessage(error);
         this.finishShellOutput(commandId, '', message, true);
         this.programStatus.failRequest(message);
-        this.showError(`Shell command failed: ${message}`);
+        this.showError(
+          t({ en: `Shell command failed: ${message}`, zh: `Shell 命令执行失败：${message}` }),
+        );
       },
     );
   }
@@ -1768,7 +1868,12 @@ export class KimiTUI {
     if (session === undefined) return;
     for (const commandId of this.shellOutputStreams.keys()) {
       void session.cancelShellCommand(commandId).catch((error: unknown) => {
-        this.showError(`Failed to cancel shell command: ${formatErrorMessage(error)}`);
+        this.showError(
+          t({
+            en: `Failed to cancel shell command: ${formatErrorMessage(error)}`,
+            zh: `取消 Shell 命令失败：${formatErrorMessage(error)}`,
+          }),
+        );
       });
     }
   }
@@ -1817,7 +1922,7 @@ export class KimiTUI {
     if (hasUnavailableSessionModel(this)) return;
     if (this.btwPanelController.sendUserInput(text)) return;
     if (this.state.appState.model.trim().length === 0) {
-      this.showError(LLM_NOT_SET_MESSAGE);
+      this.showError(t(LLM_NOT_SET_MESSAGE));
       return;
     }
     let extraction: ReturnType<typeof extractMediaAttachments>;
@@ -1840,16 +1945,19 @@ export class KimiTUI {
         if (parts !== extraction.parts) extraction = { ...extraction, parts };
       }
     } catch (error) {
-      this.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
+      this.showError(
+        t({
+          en: `Failed to prepare media attachment: ${formatErrorMessage(error)}`,
+          zh: `处理媒体附件失败：${formatErrorMessage(error)}`,
+        }),
+      );
       return;
     }
     const stagingLease = this.staging.create(
       [...new Set([...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds])],
       [],
       'user',
-      extraction.hasMedia && this.state.appState.goal?.status !== 'active'
-        ? randomUUID()
-        : undefined,
+      extraction.hasMedia ? randomUUID() : undefined,
     );
     if (!this.validateMediaCapabilities(extraction)) {
       this.staging.recall(stagingLease);
@@ -1891,7 +1999,7 @@ export class KimiTUI {
     if (hasUnavailableSessionModel(this)) return;
     if (this.btwPanelController.sendUserInput(text, activations)) return;
     if (this.state.appState.model.trim().length === 0) {
-      this.showError(LLM_NOT_SET_MESSAGE);
+      this.showError(t(LLM_NOT_SET_MESSAGE));
       return;
     }
     const originatingSession = this.session;
@@ -1908,7 +2016,12 @@ export class KimiTUI {
         (originatingSession !== undefined && this.session !== originatingSession) ||
         this.imageStore.generation !== mediaGeneration
       ) {
-        this.showError('Session changed while preparing media attachment; skill prompt not sent.');
+        this.showError(
+          t({
+            en: 'Session changed while preparing media attachment; skill prompt not sent.',
+            zh: '处理媒体附件时会话已切换，技能提示词没有发送。',
+          }),
+        );
         return;
       }
     }
@@ -1921,7 +2034,12 @@ export class KimiTUI {
         extraction = { ...preExtracted, imageAttachmentIds: [], videoAttachmentIds: [] };
       }
     } catch (error) {
-      this.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
+      this.showError(
+        t({
+          en: `Failed to prepare media attachment: ${formatErrorMessage(error)}`,
+          zh: `处理媒体附件失败：${formatErrorMessage(error)}`,
+        }),
+      );
       return;
     }
     if (!this.validateMediaCapabilities(extraction)) {
@@ -2025,7 +2143,10 @@ export class KimiTUI {
       this.staging.releaseMedia([
         ...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds,
       ], []);
-      this.failSessionRequest(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
+      this.failSessionRequest(t({
+        en: `Failed to prepare media attachment: ${formatErrorMessage(error)}`,
+        zh: `处理媒体附件失败：${formatErrorMessage(error)}`,
+      }));
       return;
     }
     const stagingLease = this.staging.create(
@@ -2088,7 +2209,10 @@ export class KimiTUI {
 
   private handleSkillActivationError(session: Session, error: unknown): void {
     if (this.session !== session) return;
-    const message = `Skill activation failed: ${formatErrorMessage(error)}`;
+    const message = t({
+      en: `Skill activation failed: ${formatErrorMessage(error)}`,
+      zh: `激活技能失败：${formatErrorMessage(error)}`,
+    });
     if (this.streamingUI.getTurnContext().turnId === undefined) this.failSessionRequest(message);
     else this.showError(message);
   }
@@ -2105,7 +2229,9 @@ export class KimiTUI {
       (extraction.imageAttachmentIds.length > 0 || (extraction.imageSnapshots?.length ?? 0) > 0) &&
       !this.supportsCurrentModelCapability('image_in')
     ) {
-      this.showError('Current model does not support image input.');
+      this.showError(
+        t({ en: 'Current model does not support image input.', zh: '当前模型不支持图片输入。' }),
+      );
       return false;
     }
     if (
@@ -2113,7 +2239,9 @@ export class KimiTUI {
         extraction.mediaSnapshots?.some((snapshot) => snapshot.kind === 'video')) &&
       !this.supportsCurrentModelCapability('video_in')
     ) {
-      this.showError('Current model does not support video input.');
+      this.showError(
+        t({ en: 'Current model does not support video input.', zh: '当前模型不支持视频输入。' }),
+      );
       return false;
     }
     return true;
@@ -2408,7 +2536,20 @@ export class KimiTUI {
     this.surveyController.notifyTurnEnded(event.requestId);
     this.programStatus.finishTurn(event);
     this.state.footer.refreshGitStatus();
+    void this.refreshContextUsage();
     if (event.reason === 'completed') void this.maybeAutoGenerateSessionTitle();
+  }
+
+  private async refreshContextUsage(): Promise<void> {
+    const session = this.session;
+    if (session === undefined) return;
+    const status = await session.getStatus().catch(() => undefined);
+    if (status === undefined || this.session !== session) return;
+    this.setAppState({
+      contextTokens: status.contextTokens,
+      maxContextTokens: status.maxContextTokens,
+      contextUsage: status.contextUsage,
+    });
   }
 
   handlePromptPredictionTurnEnded(event: TurnEndedEvent): void {
@@ -2472,10 +2613,6 @@ export class KimiTUI {
       steerPending: goalSteerIntoRunningTurn ? true : undefined,
     };
     this.appendTranscriptEntry(entry);
-    const runningTurnId =
-      this.state.appState.streamingPhase === 'idle' || this.state.appState.streamingPhase === 'shell'
-        ? undefined
-        : this.streamingUI.getTurnContext().turnId;
     this.beginSessionRequest();
 
     const sdkInput = options?.parts ?? input;
@@ -2489,7 +2626,7 @@ export class KimiTUI {
         [...new Set(stagingIds)],
         [],
         'user',
-        !goalActive && stagingIds.length > 0 ? randomUUID() : undefined,
+        stagingIds.length > 0 ? randomUUID() : undefined,
       );
     const submissionId = stagingLease?.submissionId;
     const resend = (): void => {
@@ -2504,14 +2641,28 @@ export class KimiTUI {
       this.staging.releaseRecalled(stagingIds);
       this.restoreInputText(input);
     };
+    const recoverFromConflict = (error: unknown): boolean => {
+      const recovered = this.handlePromptConflict({
+        session,
+        error,
+        entries: [entry],
+        retried: options?.occupiedRetry === true,
+        retry: resend,
+        restore: restoreInput,
+      });
+      if (recovered) this.staging.defer(stagingLease);
+      return recovered;
+    };
     if (goalActive) {
-      if (runningTurnId !== undefined) this.staging.bindToTurn(stagingLease, runningTurnId);
       const request = this.trackPendingEntries(
         [entry],
         (() => {
-          this.notePendingSteer([entry], sdkInput);
+          this.notePendingSteer([entry], sdkInput, submissionId);
           if (!this.turnCanAcceptSteer()) this.setSteerEntriesPending([entry], false);
-          return session.steer(sdkInput).then((result) => {
+          const steered = submissionId === undefined
+            ? session.steer(sdkInput)
+            : session.steer(sdkInput, { promptId: submissionId });
+          return steered.then((result) => {
             this.applySteerSubmission([entry], result);
           });
         })(),
@@ -2524,19 +2675,15 @@ export class KimiTUI {
       );
       this.staging.trackDispatch(stagingLease, request, (error) => {
         this.releaseSteerEntries([entry]);
-        const recovered = this.handlePromptConflict({
-          session,
-          error,
-          entries: [entry],
-          retried: options?.occupiedRetry === true,
-          retry: resend,
-          restore: restoreInput,
-        });
-        if (recovered) {
-          this.staging.defer(stagingLease);
-          return;
+        if (recoverFromConflict(error)) return;
+        if (this.session === session) {
+          this.failSessionRequest(
+            t({
+              en: `Failed to steer: ${formatErrorMessage(error)}`,
+              zh: `插入当前回合失败：${formatErrorMessage(error)}`,
+            }),
+          );
         }
-        if (this.session === session) this.failSessionRequest(`Failed to steer: ${formatErrorMessage(error)}`);
       });
       return;
     }
@@ -2548,19 +2695,15 @@ export class KimiTUI {
       session.prompt(sdkInput, { promptId }),
     );
     this.staging.trackDispatch(stagingLease, request, (error) => {
-      const recovered = this.handlePromptConflict({
-        session,
-        error,
-        entries: [entry],
-        retried: options?.occupiedRetry === true,
-        retry: resend,
-        restore: restoreInput,
-      });
-      if (recovered) {
-        this.staging.defer(stagingLease);
-        return;
+      if (recoverFromConflict(error)) return;
+      if (this.session === session) {
+        this.failSessionRequest(
+          t({
+            en: `Failed to send: ${formatErrorMessage(error)}`,
+            zh: `发送失败：${formatErrorMessage(error)}`,
+          }),
+        );
       }
-      if (this.session === session) this.failSessionRequest(`Failed to send: ${formatErrorMessage(error)}`);
     });
   }
 
@@ -2621,9 +2764,11 @@ export class KimiTUI {
         });
       }
     }
-    await this.reloadCurrentSessionView(session, 'Loaded updates from another client.', {
-      replayHistory: true,
-    });
+    await this.reloadCurrentSessionView(
+      session,
+      t({ en: 'Loaded updates from another client.', zh: '已加载其他客户端的更新。' }),
+      { replayHistory: true },
+    );
     this.syncAdditionalDirs(session);
     for (const entry of pending) this.appendTranscriptEntry(entry);
     this.track('session_stale_reload');
@@ -2640,7 +2785,12 @@ export class KimiTUI {
     try {
       rewrite = rewriteMediaPlaceholders(args, this.imageStore, 'tag');
     } catch (error) {
-      this.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
+      this.showError(
+        t({
+          en: `Failed to prepare media attachment: ${formatErrorMessage(error)}`,
+          zh: `处理媒体附件失败：${formatErrorMessage(error)}`,
+        }),
+      );
       return;
     }
     const stagingLease = this.staging.create(
@@ -2674,7 +2824,10 @@ export class KimiTUI {
           return;
         }
         this.failSessionRequest(
-          `Command "${pluginId}:${commandName}" failed: ${formatErrorMessage(error)}`,
+          t({
+            en: `Command "${pluginId}:${commandName}" failed: ${formatErrorMessage(error)}`,
+            zh: `命令「${pluginId}:${commandName}」执行失败：${formatErrorMessage(error)}`,
+          }),
         );
       },
     );
@@ -3076,7 +3229,12 @@ export class KimiTUI {
       });
     } catch (error) {
       if (prepared !== undefined) this.releaseSkillArgumentMedia(prepared);
-      this.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
+      this.showError(
+        t({
+          en: `Failed to prepare media attachment: ${formatErrorMessage(error)}`,
+          zh: `处理媒体附件失败：${formatErrorMessage(error)}`,
+        }),
+      );
       onSettled?.('failed');
       return;
     }
@@ -3087,7 +3245,7 @@ export class KimiTUI {
     if (startsNewTurn && skillPromptId !== undefined) {
       this.promptBeforeTurn = { promptId: skillPromptId, cancelRequested: false };
     }
-    const steeredEntries: TranscriptEntry[] = input.map((item) => ({
+    const steeredEntries: TranscriptEntry[] = input.map((item, index) => ({
       id: nextTranscriptId(),
       kind: 'user',
       turnId: this.streamingUI.getTurnContext().turnId,
@@ -3100,6 +3258,7 @@ export class KimiTUI {
           ? item.imageAttachmentIds
           : undefined,
       steerPending: startsNewTurn ? undefined : true,
+      sentWithPrevious: index === 0 ? undefined : true,
     }));
     for (const entry of steeredEntries) this.appendTranscriptEntry(entry);
     if (startsNewTurn && skillPromptId !== undefined) {
@@ -3108,28 +3267,24 @@ export class KimiTUI {
     const mediaAttachmentIds = input.flatMap((item) => [
       ...new Set([...(item.imageAttachmentIds ?? []), ...(item.videoAttachmentIds ?? [])]),
     ]);
+    const steerPromptId = skillPromptId ?? (mediaAttachmentIds.length > 0 ? randomUUID() : undefined);
     const stagingLease = this.staging.create(
       [...mediaAttachmentIds, ...(prepared?.mediaAttachmentIds ?? [])],
       prepared?.stagingPaths ?? [],
       'user',
+      steerPromptId,
     );
-    const currentTurnId = this.streamingUI.getTurnContext().turnId;
-    // Skill steers always hand off to the turn that consumes the bundled
-    // entry. Leave skill leases unclaimed by the previous turn so that turn's
-    // completion cannot release the media; the consuming turn.started claims
-    // them instead. Ordinary steers keep the existing binding behavior.
-    if (currentTurnId !== undefined && prepared === undefined) this.staging.bindToTurn(stagingLease, currentTurnId);
     const dispatch = (items: readonly SteerInputItem[]) => {
       const payload = combineSteerInput(items);
-      this.notePendingSteer(steeredEntries, payload, skillPromptId);
+      this.notePendingSteer(steeredEntries, payload, steerPromptId);
       if (!this.turnCanAcceptSteer()) this.setSteerEntriesPending(steeredEntries, false);
       const request = prepared === undefined
-        ? queuedRequest === undefined
+        ? steerPromptId === undefined
           ? session.steer(payload)
-          : session.steer(payload, { promptId: queuedRequest.promptId })
+          : session.steer(payload, { promptId: steerPromptId })
         : session.promptWithSkills(payload, prepared.skills, {
             steerIfActive: true,
-            ...(skillPromptId === undefined ? {} : { promptId: skillPromptId }),
+            ...(steerPromptId === undefined ? {} : { promptId: steerPromptId }),
           });
       return request.then((result) => {
         this.applySteerSubmission(steeredEntries, result);
@@ -3180,7 +3335,10 @@ export class KimiTUI {
         this.staging.defer(stagingLease);
         return;
       }
-      const message = `Failed to steer: ${formatErrorMessage(error)}`;
+      const message = t({
+        en: `Failed to steer: ${formatErrorMessage(error)}`,
+        zh: `插入当前回合失败：${formatErrorMessage(error)}`,
+      });
       if (startsNewTurn && this.streamingUI.getTurnContext().turnId === undefined) {
         this.failSessionRequest(message);
       } else {
@@ -3402,25 +3560,46 @@ export class KimiTUI {
   async precheckMoveSession(): Promise<void> {
     const { isReplaying, streamingPhase, isCompacting } = this.state.appState;
     if (isReplaying) {
-      throw new Error('Cannot move the session while history is replaying.');
+      throw new Error(
+        t({
+          en: 'Cannot move the session while history is replaying.',
+          zh: '回放会话历史时无法移动会话。',
+        }),
+      );
     }
     if (streamingPhase !== 'idle' || isCompacting || this.sessionReplacementInFlight) {
-      throw new Error('Cannot move the session while a turn or compaction is running.');
+      throw new Error(
+        t({
+          en: 'Cannot move the session while a turn or compaction is running.',
+          zh: '生成回复或压缩上下文时无法移动会话。',
+        }),
+      );
     }
     if (this.state.queuedMessages.length > 0) {
-      throw new Error('Cannot move the session while queued messages are waiting.');
+      throw new Error(
+        t({
+          en: 'Cannot move the session while queued messages are waiting.',
+          zh: '还有排队的消息时无法移动会话。',
+        }),
+      );
     }
     for (const info of this.backgroundTasks.values()) {
       if (info.status === 'running') {
         throw new Error(
-          'Cannot move the session while background tasks are running. Wait for them to finish or choose Start new.',
+          t({
+            en: 'Cannot move the session while background tasks are running. Wait for them to finish or choose Start new.',
+            zh: '后台任务运行时无法移动会话。等任务结束，或选择「新建会话」。',
+          }),
         );
       }
     }
     const active = this.session;
     if (active !== undefined && !active.isClosed && (await active.getCronTasks()).tasks.length > 0) {
       throw new Error(
-        'Cannot move the session while scheduled tasks are active. Cancel them first or choose Start new.',
+        t({
+          en: 'Cannot move the session while scheduled tasks are active. Cancel them first or choose Start new.',
+          zh: '还有定时任务时无法移动会话。先取消定时任务，或选择「新建会话」。',
+        }),
       );
     }
   }
@@ -3447,7 +3626,12 @@ export class KimiTUI {
         if (this.sessionEventUnsubscribe === undefined) {
           this.sessionEventHandler.startSubscription();
         }
-        this.showError(`Moved session, but failed to refresh view: ${formatErrorMessage(error)}`);
+        this.showError(
+          t({
+            en: `Moved session, but failed to refresh view: ${formatErrorMessage(error)}`,
+            zh: `会话已移动，但刷新界面失败：${formatErrorMessage(error)}`,
+          }),
+        );
       }
       return true;
     });
@@ -3474,7 +3658,7 @@ export class KimiTUI {
 
   requireSession(): Session {
     if (this.session === undefined) {
-      throw new Error(NO_ACTIVE_SESSION_MESSAGE);
+      throw new Error(t(NO_ACTIVE_SESSION_MESSAGE));
     }
     return this.session;
   }
@@ -3522,7 +3706,10 @@ export class KimiTUI {
       }
       if (binding.cwd === undefined) {
         throw new Error(
-          `Cannot start a new session on ${binding.environmentId}: the current binding has no working directory`,
+          t({
+            en: `Cannot start a new session on ${binding.environmentId}: the current binding has no working directory`,
+            zh: `无法在 ${binding.environmentId} 上开始新会话：当前环境没有绑定工作目录`,
+          }),
         );
       }
       return {
@@ -3545,7 +3732,7 @@ export class KimiTUI {
     this.cacheHint.refreshConfigInBackground();
     const model = this.state.appState.model.trim();
     if (model.length === 0) {
-      throw new Error(LLM_NOT_SET_MESSAGE);
+      throw new Error(t(LLM_NOT_SET_MESSAGE));
     }
     const explicitPlanMode =
       this.session !== undefined
@@ -3590,7 +3777,9 @@ export class KimiTUI {
 
   async ensureSession(): Promise<Session | undefined> {
     if (this.session === undefined && this.worktreeCreation.busy) {
-      this.showStatus('Wait for the worktree to finish setting up.');
+      this.showStatus(
+        t({ en: 'Wait for the worktree to finish setting up.', zh: '工作树还在创建，稍后再试。' }),
+      );
       return undefined;
     }
     if (this.ensureSessionPromise !== null) return this.ensureSessionPromise;
@@ -3610,11 +3799,29 @@ export class KimiTUI {
     return this.newSessionPromise !== null;
   }
 
+  private async startSessionRuntime(session: Session): Promise<boolean> {
+    try {
+      await this.activateRuntime();
+      await this.syncRuntimeState(session);
+      return true;
+    } catch (error) {
+      this.sessionEventHandler.startSubscription();
+      const msg = formatErrorMessage(error);
+      this.showError(
+        t({ en: `Post-create setup failed: ${msg}`, zh: `会话已创建，但初始化失败：${msg}` }),
+      );
+      return false;
+    }
+  }
+
   private async lazyCreateSession(): Promise<Session | undefined> {
     const releaseResume = this.programResume.hold();
     const environmentId = this.creationEnvironment?.environmentId ?? this.options.startup.environment;
     const progress = environmentId !== undefined && environmentId !== 'local'
-      ? this.showProgressSpinner(`Connecting to ${environmentId}…`)
+      ? this.showProgressSpinner(t({
+        en: `Connecting to ${environmentId}…`,
+        zh: `正在连接 ${environmentId}…`,
+      }))
       : undefined;
     let ready = false;
     try {
@@ -3623,21 +3830,13 @@ export class KimiTUI {
         session = await this.createSessionFromCurrentState(true);
       } catch (error) {
         const msg = formatErrorMessage(error);
-        this.showError(`Failed to start a session: ${msg}`);
+        this.showError(t({ en: `Failed to start a session: ${msg}`, zh: `开始会话失败：${msg}` }));
         return undefined;
       }
       this.resetSessionRuntime({ keepQueuedMessages: true });
       await this.setSession(session, 0);
       this.setAppState({ sessionId: session.id });
-      try {
-        await this.activateRuntime();
-        await this.syncRuntimeState(session);
-      } catch (error) {
-        this.sessionEventHandler.startSubscription();
-        const msg = formatErrorMessage(error);
-        this.showError(`Post-create setup failed: ${msg}`);
-        return undefined;
-      }
+      if (!(await this.startSessionRuntime(session))) return undefined;
       try {
         await this.refreshSkillCommands(session);
         await this.refreshPluginCommands(session);
@@ -3650,7 +3849,12 @@ export class KimiTUI {
       ready = true;
       return session;
     } finally {
-      progress?.stop({ ok: ready, label: ready ? 'Session ready.' : 'Session setup failed.' });
+      progress?.stop({
+        ok: ready,
+        label: ready
+          ? t({ en: 'Session ready.', zh: '会话已就绪。' })
+          : t({ en: 'Session setup failed.', zh: '会话初始化失败。' }),
+      });
       releaseResume();
     }
   }
@@ -4002,16 +4206,32 @@ export class KimiTUI {
   private async showResumeOtherWorkDirHint(session: SessionRow): Promise<void> {
     this.hideSessionPicker();
     if (!(await isDirectoryAsync(session.work_dir))) {
-      this.showStatus(`Selected session's working directory no longer exists:\n  ${session.work_dir}`, 'warning');
+      this.showStatus(
+        t({
+          en: `Selected session's working directory no longer exists:\n  ${session.work_dir}`,
+          zh: `所选会话的工作目录已不存在：\n  ${session.work_dir}`,
+        }),
+        'warning',
+      );
       return;
     }
     const command = resumeInDirectoryCommand(session.work_dir, session.id);
-    const message = `Current session is in a different working directory.\n  To resume, run:${command.shown}`;
+    const message =
+      t({
+        en: 'Current session is in a different working directory.\n  To resume, run:',
+        zh: '所选会话在另一个工作目录中。\n  要恢复它，运行',
+      }) + command.shown;
     try {
       await copyTextToClipboard(command.clipboard);
-      this.showStatus(`${message}\n  Command copied to clipboard`, 'warning');
+      this.showStatus(
+        `${message}\n  ${t({ en: 'Command copied to clipboard', zh: '命令已复制到剪贴板' })}`,
+        'warning',
+      );
     } catch {
-      this.showStatus(`${message}\n  Failed to copy command to clipboard`, 'warning');
+      this.showStatus(
+        `${message}\n  ${t({ en: 'Failed to copy command to clipboard', zh: '复制命令到剪贴板失败' })}`,
+        'warning',
+      );
     }
   }
 
@@ -4024,21 +4244,33 @@ export class KimiTUI {
     return this.programResume.runHeld(async () => {
       await this.waitForSessionAssembly();
       if (targetSessionId === this.state.appState.sessionId) {
-        this.showStatus('Already on this session.');
+        this.showStatus(t({ en: 'Already on this session.', zh: '已经在这个会话中。' }));
         return true;
       }
       if (this.state.appState.streamingPhase !== 'idle') {
-        this.showError('Cannot switch sessions while streaming — press Esc or Ctrl-C first.');
+        this.showError(
+          t({
+            en: 'Cannot switch sessions while streaming — press Esc or Ctrl-C first.',
+            zh: '正在生成回复，无法切换会话。先按 Esc 或 Ctrl-C 中断。',
+          }),
+        );
         return false;
       }
       if (this.state.appState.isReplaying) {
-        this.showError('Cannot switch sessions while history is replaying.');
+        this.showError(
+          t({
+            en: 'Cannot switch sessions while history is replaying.',
+            zh: '回放会话历史时无法切换会话。',
+          }),
+        );
         return false;
       }
 
       let session: Session;
       try {
-        this.showStatus(`Resuming session ${targetSessionId}…`);
+        this.showStatus(
+          t({ en: `Resuming session ${targetSessionId}…`, zh: `正在恢复会话 ${targetSessionId}…` }),
+        );
         session = await this.harness.resumeSession({
           id: targetSessionId,
           additionalDirs,
@@ -4061,7 +4293,10 @@ export class KimiTUI {
           return true;
         }
         await beforeSwitch?.(session);
-        await this.switchToSession(session, `Resumed session (${session.id}).`);
+        await this.switchToSession(
+          session,
+          t({ en: `Resumed session (${session.id}).`, zh: `已恢复会话（${session.id}）。` }),
+        );
         if (plan?.kind === 'here' && plan.missing) {
           this.showStatus(missingWorkdirNotice(this.state.appState.workDir), 'warning');
         }
@@ -4075,7 +4310,12 @@ export class KimiTUI {
               : undefined,
         });
         const msg = formatErrorMessage(error);
-        this.showError(`Failed to resume session ${targetSessionId}: ${msg}`);
+        this.showError(
+          t({
+            en: `Failed to resume session ${targetSessionId}: ${msg}`,
+            zh: `恢复会话 ${targetSessionId} 失败：${msg}`,
+          }),
+        );
         return false;
       }
       return true;
@@ -4097,7 +4337,9 @@ export class KimiTUI {
         await this.sessionReplay.hydrateFromReplay(session);
       } catch (error) {
         const msg = formatErrorMessage(error);
-        this.showError(`Failed to replay session history: ${msg}`);
+        this.showError(
+          t({ en: `Failed to replay session history: ${msg}`, zh: `回放会话历史失败：${msg}` }),
+        );
       } finally {
         this.sessionEventHandler.startSubscription();
         void this.refreshEnvironmentSlot(session);
@@ -4142,7 +4384,12 @@ export class KimiTUI {
           try {
             await this.sessionReplay.hydrateFromReplay(session);
           } catch (error) {
-            this.showError(`Failed to replay session history: ${formatErrorMessage(error)}`);
+            this.showError(
+              t({
+                en: `Failed to replay session history: ${formatErrorMessage(error)}`,
+                zh: `回放会话历史失败：${formatErrorMessage(error)}`,
+              }),
+            );
           }
         }
       } finally {
@@ -4160,7 +4407,10 @@ export class KimiTUI {
     const resumeState = session?.getResumeState();
     this.surveyController.seedFromResumedAgents(resumeState?.sessionMetadata.agents ?? {});
     if (resumeState?.warning !== undefined) {
-      this.showStatus(`Warning: ${resumeState.warning}`, 'warning');
+      this.showStatus(
+        t({ en: `Warning: ${resumeState.warning}`, zh: `警告：${resumeState.warning}` }),
+        'warning',
+      );
     }
   }
 
@@ -4169,7 +4419,12 @@ export class KimiTUI {
     readonly environmentCwd?: string;
   }): Promise<void> {
     if (this.state.appState.isReplaying) {
-      this.showError('Cannot start a new session while history is replaying.');
+      this.showError(
+        t({
+          en: 'Cannot start a new session while history is replaying.',
+          zh: '回放会话历史时无法开始新会话。',
+        }),
+      );
       return;
     }
     if (this.newSessionPromise !== null) return this.newSessionPromise;
@@ -4209,7 +4464,9 @@ export class KimiTUI {
     readonly environmentCwd?: string;
   }): Promise<void> {
     const releaseResume = this.programResume.hold();
-    const progress = this.showProgressSpinner('Starting a new session…');
+    const progress = this.showProgressSpinner(
+      t({ en: 'Starting a new session…', zh: '正在开始新会话…' }),
+    );
     let ready = false;
     try {
       let session: Session;
@@ -4224,34 +4481,35 @@ export class KimiTUI {
         );
       } catch (error) {
         const msg = formatErrorMessage(error);
-        this.showError(`Failed to start a new session: ${msg}`);
+        this.showError(
+          t({ en: `Failed to start a new session: ${msg}`, zh: `开始新会话失败：${msg}` }),
+        );
         return;
       }
 
       this.resetSessionRuntime();
       await this.setSession(session, 0);
       this.setAppState({ sessionId: session.id });
-      try {
-        await this.activateRuntime();
-        await this.syncRuntimeState(session);
-      } catch (error) {
-        this.sessionEventHandler.startSubscription();
-        const msg = formatErrorMessage(error);
-        this.showError(`Post-create setup failed: ${msg}`);
-        return;
-      }
+      if (!(await this.startSessionRuntime(session))) return;
       try {
         await this.refreshSkillCommands(this.session);
         await this.refreshPluginCommands(this.session);
       } catch {}
       this.sessionEventHandler.startSubscription();
       this.clearTranscriptAndRedraw();
-      this.showStatus(`Started a new session (${session.id}).`);
+      this.showStatus(
+        t({ en: `Started a new session (${session.id}).`, zh: `已开始新会话（${session.id}）。` }),
+      );
       void this.showSessionWarnings(session);
       void this.showConfigWarningsIfAny();
       ready = true;
     } finally {
-      progress.stop({ ok: ready, label: ready ? 'New session ready.' : 'New session setup failed.' });
+      progress.stop({
+        ok: ready,
+        label: ready
+          ? t({ en: 'New session ready.', zh: '新会话已就绪。' })
+          : t({ en: 'New session setup failed.', zh: '新会话初始化失败。' }),
+      });
       releaseResume();
     }
   }
@@ -4328,7 +4586,7 @@ export class KimiTUI {
         }
         return null;
       case 'assistant': {
-        if (entry.content.trimStart().startsWith('✓ Goal complete')) {
+        if (entry.goalData?.kind === 'completion') {
           return new GoalCompletionMessageComponent(entry.content);
         }
         const component = new AssistantMessageComponent();
@@ -4417,28 +4675,12 @@ export class KimiTUI {
       request.display.kind === 'goal_start'
     )
       return;
-    const parts: string[] = [];
-    switch (response.decision) {
-      case 'approved':
-        parts.push(response.scope === 'session' ? 'Approved for session' : 'Approved');
-        break;
-      case 'rejected':
-        parts.push('Rejected');
-        break;
-      case 'cancelled':
-        parts.push('Cancelled');
-        break;
-    }
-    parts.push(`: ${request.action}`);
-    if (response.feedback !== undefined && response.feedback.length > 0) {
-      parts.push(` — "${response.feedback}"`);
-    }
     this.appendTranscriptEntry({
       id: nextTranscriptId(),
       kind: 'status',
       turnId: request.turnId === undefined ? undefined : String(request.turnId),
       renderMode: 'notice',
-      content: parts.join(''),
+      content: approvalResultText(request.action, response),
     });
   }
 
@@ -4672,9 +4914,9 @@ export class KimiTUI {
     const toDispose: Component[] = [];
     for (let i = 0; i < boundaries[0]!; i++) newChildren.push(children[i]!);
 
-    for (let t = 0; t < boundaries.length; t++) {
-      const turnStart = boundaries[t]!;
-      const turnEnd = t + 1 < boundaries.length ? boundaries[t + 1]! : children.length;
+    for (let turn = 0; turn < boundaries.length; turn++) {
+      const turnStart = boundaries[turn]!;
+      const turnEnd = turn + 1 < boundaries.length ? boundaries[turn + 1]! : children.length;
       newChildren.push(children[turnStart]!);
 
       let summaryIndex = -1;
@@ -4751,7 +4993,7 @@ export class KimiTUI {
   }
 
   showError(message: string): void {
-    this.showStatus(`${ERROR_STATUS_PREFIX}${message}`, 'error');
+    this.showStatus(`${t(ERROR_STATUS_PREFIX)}${message}`, 'error');
   }
 
   showLoginProgressSpinner(label: string): LoginProgressSpinnerHandle {
@@ -4798,14 +5040,16 @@ export class KimiTUI {
     openUrl(auth.verificationUriComplete);
     this.state.transcriptContainer.addChild(
       new DeviceCodeBoxComponent({
-        title: 'Sign in to Kimi Code',
+        title: t({ en: 'Sign in to Kimi Code', zh: '登录 Kimi Code' }),
         url: auth.verificationUriComplete,
         code: auth.userCode,
-        hint: 'Press Ctrl-C to cancel',
+        hint: t({ en: 'Press Ctrl-C to cancel', zh: '按 Ctrl-C 取消' }),
       }),
     );
     this.state.ui.requestRender();
-    const spinner = this.showLoginProgressSpinner('Waiting for authorization…');
+    const spinner = this.showLoginProgressSpinner(
+      t({ en: 'Waiting for authorization…', zh: '正在等待授权…' }),
+    );
     return {
       stop: (result) => {
         spinner.stop(result);
@@ -4860,26 +5104,29 @@ export class KimiTUI {
 
     this.lastActivityMode = activityModeKey;
     this.state.activityContainer.clear();
-    this.state.activityContainer.addChild(this.activityPane);
     const { timeline } = this.streamingUI;
     const working: SpinnerLabel = (now) => workingLabel(timeline.turn(), instant(now));
+    const tip = this.currentLoadingTip?.tip;
+    const loadingTip = tip === undefined ? undefined : t(tip);
 
     switch (effectiveMode) {
       case 'hidden':
-        this.activityPane.update({ mode: 'hidden' });
+        this.activityPane = undefined;
         this.stopActivitySpinner();
         this.syncAgentSwarmActivitySpinner(undefined);
         this.state.ui.requestRender();
         return;
       case 'compacting': {
-        const spinner = this.ensureActivitySpinner('braille', 'Compacting…', (s) =>
-          currentTheme.fg('primary', s),
+        const spinner = this.ensureActivitySpinner(
+          'braille',
+          t({ en: 'Compacting…', zh: '正在压缩上下文…' }),
+          (s) => currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.activityPane.update({
+        this.showActivityPane({
           mode: 'compacting',
           spinner,
-          tip: this.currentLoadingTip?.tip,
+          tip: loadingTip,
         });
         break;
       }
@@ -4888,13 +5135,13 @@ export class KimiTUI {
         const spinner = this.ensureActivitySpinner('moon', waitingSpinnerLabel(stepRetry));
         this.syncAgentSwarmActivitySpinner(placeSpinnerInAgentSwarm ? spinner : undefined);
         if (placeSpinnerInAgentSwarm) {
-          this.activityPane.update({ mode: 'hidden' });
+          this.activityPane = undefined;
           break;
         }
-        this.activityPane.update({
+        this.showActivityPane({
           mode: 'waiting',
           spinner,
-          tip: stepRetry === null ? this.currentLoadingTip?.tip : undefined,
+          tip: stepRetry === null ? loadingTip : undefined,
           detail: stepRetry === null ? undefined : formatStepRetryDetail(stepRetry),
           copyDetail:
             stepRetry === null
@@ -4912,10 +5159,10 @@ export class KimiTUI {
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.activityPane.update({
+        this.showActivityPane({
           mode: 'thinking',
           spinner,
-          tip: this.currentLoadingTip?.tip,
+          tip: loadingTip,
         });
         break;
       }
@@ -4924,10 +5171,10 @@ export class KimiTUI {
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
-        this.activityPane.update({
+        this.showActivityPane({
           mode: 'composing',
           spinner,
-          tip: this.currentLoadingTip?.tip,
+          tip: loadingTip,
         });
         break;
       }
@@ -4935,19 +5182,19 @@ export class KimiTUI {
         const spinner = this.ensureActivitySpinner('moon');
         this.syncAgentSwarmActivitySpinner(placeSpinnerInAgentSwarm ? spinner : undefined);
         if (placeSpinnerInAgentSwarm) {
-          this.activityPane.update({ mode: 'hidden' });
+          this.activityPane = undefined;
           break;
         }
-        this.activityPane.update({
+        this.showActivityPane({
           mode: 'tool',
           spinner,
-          tip: this.currentLoadingTip?.tip,
+          tip: loadingTip,
         });
         break;
       }
       case 'idle':
       case 'session': {
-        this.activityPane.update({ mode: 'hidden' });
+        this.activityPane = undefined;
         this.stopActivitySpinner();
         this.syncAgentSwarmActivitySpinner(undefined);
         this.lastTurnRows ??= [new Spacer(1), new LastTurnSummary(timeline)];
@@ -4957,11 +5204,17 @@ export class KimiTUI {
     }
     if (showBackgroundHint && !placeSpinnerInAgentSwarm) {
       const spinner = this.state.activitySpinner?.instance;
-      if (spinner?.currentLabel === '') spinner.setLabel('Working…');
-      spinner?.setTip(` · ${DETACH_HINT_TEXT}`);
+      if (spinner?.currentLabel === '') spinner.setLabel(t({ en: 'Working…', zh: '工作中…' }));
+      spinner?.setTip(` · ${t(DETACH_HINT_TEXT)}`);
     }
     this.syncActivityBackgroundHintTimer(hintAt);
     this.state.ui.requestRender();
+  }
+
+  private showActivityPane(options: ActivityPaneOptions): void {
+    if (this.activityPane === undefined) this.activityPane = new ActivityPaneComponent(options);
+    else this.activityPane.update(options);
+    this.state.activityContainer.addChild(this.activityPane);
   }
 
   private resolveActivityPaneMode(): EffectiveActivityPaneMode {
@@ -5018,12 +5271,14 @@ export class KimiTUI {
   private async detachRunningShellCommand(): Promise<void> {
     const next = this.shellOutputStreams.entries().next();
     if (next.done) {
-      this.showDetachHint('No shell command running.');
+      this.showDetachHint(t({ en: 'No shell command running.', zh: '没有运行中的 Shell 命令。' }));
       return;
     }
     const [commandId, stream] = next.value;
     if (stream.taskId === undefined) {
-      this.showDetachHint('Command is still starting — try again.');
+      this.showDetachHint(
+        t({ en: 'Command is still starting — try again.', zh: '命令还在启动，稍后再试。' }),
+      );
       return;
     }
     const session = this.session;
@@ -5031,17 +5286,24 @@ export class KimiTUI {
     try {
       const info = await session.detachBackgroundTask(stream.taskId);
       if (info === undefined) {
-        this.showDetachHint('Command already finished.');
+        this.showDetachHint(t({ en: 'Command already finished.', zh: '命令已经结束。' }));
         return;
       }
     } catch (error) {
-      this.showError(`Failed to move to background: ${formatErrorMessage(error)}`);
+      this.showError(
+        t({
+          en: `Failed to move to background: ${formatErrorMessage(error)}`,
+          zh: `转到后台失败：${formatErrorMessage(error)}`,
+        }),
+      );
       return;
     }
     stream.component.finishBackgrounded();
-    stream.entry.content = 'Moved to background.';
+    stream.entry.content = t({ en: 'Moved to background.', zh: '已转到后台。' });
     this.shellOutputStreams.delete(commandId);
-    this.showDetachHint('Moved to background. /tasks to view.');
+    this.showDetachHint(
+      t({ en: 'Moved to background. /tasks to view.', zh: '已转到后台。运行 /tasks 查看。' }),
+    );
   }
 
   async detachCurrentForegroundTask(): Promise<void> {
@@ -5052,7 +5314,7 @@ export class KimiTUI {
 
     const session = this.session;
     if (session === undefined) {
-      this.showError(NO_ACTIVE_SESSION_MESSAGE);
+      this.showError(t(NO_ACTIVE_SESSION_MESSAGE));
       return;
     }
 
@@ -5060,7 +5322,12 @@ export class KimiTUI {
     try {
       tasks = await session.listBackgroundTasks();
     } catch (error) {
-      this.showError(`Failed to list tasks: ${formatErrorMessage(error)}`);
+      this.showError(
+        t({
+          en: `Failed to list tasks: ${formatErrorMessage(error)}`,
+          zh: `获取任务列表失败：${formatErrorMessage(error)}`,
+        }),
+      );
       return;
     }
 
@@ -5070,12 +5337,12 @@ export class KimiTUI {
       if (starting !== undefined) {
         this.showDetachHint(
           starting === 'Agent'
-            ? 'Task is still starting — try again.'
-            : 'Command is still starting — try again.',
+            ? t({ en: 'Task is still starting — try again.', zh: '任务还在启动，稍后再试。' })
+            : t({ en: 'Command is still starting — try again.', zh: '命令还在启动，稍后再试。' }),
         );
         return;
       }
-      this.showDetachHint('No foreground task running.');
+      this.showDetachHint(t({ en: 'No foreground task running.', zh: '没有运行中的前台任务。' }));
       return;
     }
 
@@ -5096,7 +5363,12 @@ export class KimiTUI {
           notDetached++;
         }
       } catch (error) {
-        this.showError(`Failed to detach ${target.taskId}: ${formatErrorMessage(error)}`);
+        this.showError(
+          t({
+            en: `Failed to detach ${target.taskId}: ${formatErrorMessage(error)}`,
+            zh: `将 ${target.taskId} 转到后台失败：${formatErrorMessage(error)}`,
+          }),
+        );
       }
     }
     if (missing.length > 0) {
@@ -5112,7 +5384,12 @@ export class KimiTUI {
           }
         }
       } catch (error) {
-        this.showError(`Failed to list tasks: ${formatErrorMessage(error)}`);
+        this.showError(
+          t({
+            en: `Failed to list tasks: ${formatErrorMessage(error)}`,
+            zh: `获取任务列表失败：${formatErrorMessage(error)}`,
+          }),
+        );
         return;
       }
     }
@@ -5120,20 +5397,31 @@ export class KimiTUI {
     let hint: string;
     if (detached === targets.length) {
       hint =
-        detached === 1 ? 'Moved 1 task to background.' : `Moved ${detached} tasks to background.`;
+        detached === 1
+          ? t({ en: 'Moved 1 task to background.', zh: '已将 1 个任务转到后台。' })
+          : t({
+              en: `Moved ${detached} tasks to background.`,
+              zh: `已将 ${detached} 个任务转到后台。`,
+            });
     } else if (detached > 0) {
-      hint = `Moved ${detached} of ${targets.length} tasks to background.`;
+      hint = t({
+        en: `Moved ${detached} of ${targets.length} tasks to background.`,
+        zh: `${targets.length} 个任务中有 ${detached} 个已转到后台。`,
+      });
     } else if (notDetached > 0) {
       hint =
         notDetached === 1
-          ? 'Task cannot be moved to background.'
-          : 'Tasks cannot be moved to background.';
+          ? t({ en: 'Task cannot be moved to background.', zh: '任务无法转到后台。' })
+          : t({ en: 'Tasks cannot be moved to background.', zh: '任务无法转到后台。' });
     } else if (alreadyFinished > 0) {
-      hint = alreadyFinished === 1 ? 'Task already finished.' : 'Tasks already finished.';
+      hint =
+        alreadyFinished === 1
+          ? t({ en: 'Task already finished.', zh: '任务已经结束。' })
+          : t({ en: 'Tasks already finished.', zh: '任务已经结束。' });
     } else {
       return;
     }
-    if (detached > 0) hint = `${hint} /tasks to view.`;
+    if (detached > 0) hint += t({ en: ' /tasks to view.', zh: '运行 /tasks 查看。' });
     this.showDetachHint(hint);
   }
 
@@ -5172,6 +5460,17 @@ export class KimiTUI {
     this.setAppState({ theme: themeName });
     this.updateEditorBorderHighlight();
     invalidateThemedContent(this.state);
+    this.state.ui.requestRender(true);
+  }
+
+  applyLanguage(language: Locale | undefined): void {
+    setLocale(language ?? DEFAULT_LOCALE);
+    this.lastActivityMode = undefined;
+    this.setAppState({ language });
+    this.sessionEventHandler.refreshMcpServersSummary();
+    this.setupAutocomplete();
+    this.updateQueueDisplay();
+    this.state.ui.invalidate();
     this.state.ui.requestRender(true);
   }
 
@@ -5350,6 +5649,7 @@ export class KimiTUI {
   }
 
   private async runMigrationScreen(plan: MigrationPlan): Promise<MigrationScreenResult> {
+    await getEarlyInput()?.takeWaitingKeys();
     const result = await new Promise<MigrationScreenResult>((resolve) => {
       const screen = new MigrationScreenComponent({
         plan,
@@ -5364,7 +5664,9 @@ export class KimiTUI {
         },
       });
       this.mountEditorReplacement(screen);
+      this.letStartupPromptAnswer();
     });
+    getEarlyInput()?.holdAgain();
     this.restoreEditor();
     if (result.decision === 'never') {
       try {
@@ -5398,18 +5700,23 @@ export class KimiTUI {
       if (isKimiError(error) && error.code === ErrorCodes.SESSION_NOT_FOUND) return false;
       if (isGitBashMissingError(error)) return false;
       throw new Error(
-        `Could not check whether this project is trusted: ${formatErrorMessage(error)}\n` +
-          `The project was not opened. Fix the problem and run kimi again; trust settings are kept in ${this.harness.homeDir}.`,
+        t({
+          en:
+            `Could not check whether this project is trusted: ${formatErrorMessage(error)}\n` +
+            `The project was not opened. Fix the problem and run kimi again; trust settings are kept in ${this.harness.homeDir}.`,
+          zh: `无法确认这个工作区是否受信任：${formatErrorMessage(error)}\n工作区没有打开。解决问题后重新运行 kimi；信任设置保存在 ${this.harness.homeDir}。`,
+        }),
         { cause: error },
       );
     }
-    if (info.trusted) {
+    if (info.trusted || this.isShuttingDown) {
       return false;
     }
     this.startEventLoop();
+    await getEarlyInput()?.takeWaitingKeys();
     const interaction = this.programStatus.startInteraction({
       kind: 'permission',
-      message: 'Workspace trust required',
+      message: t({ en: 'Workspace trust required', zh: '需要确认是否信任这个工作区' }),
     });
     let choice: TrustPromptChoice;
     try {
@@ -5425,9 +5732,11 @@ export class KimiTUI {
             },
           }),
         );
+        this.letStartupPromptAnswer();
       });
     } finally {
       this.programStatus.endInteraction(interaction);
+      getEarlyInput()?.holdAgain();
     }
     this.state.activeDialog = null;
     if (choice !== 'trust') {
@@ -5481,7 +5790,13 @@ export class KimiTUI {
   async showWorktreePanel(): Promise<void> {
     if (this.environmentIdOf(this.state.appState.environment) !== 'local') {
       this.track('worktree_entry_selected', { source: 'slash_command', available: false });
-      this.showStatus("Worktrees aren't available for remote environments.", 'warning');
+      this.showStatus(
+        t({
+          en: "Worktrees aren't available for remote environments.",
+          zh: '远程环境不支持工作树。',
+        }),
+        'warning',
+      );
       return;
     }
     this.track('worktree_entry_selected', {
@@ -5520,7 +5835,7 @@ export class KimiTUI {
       this.state.sessionsScope = 'cwd';
       this.state.sessionsNextCursor = undefined;
       this.state.sessions = [];
-      this.showError('Failed to load sessions.');
+      this.showError(t({ en: 'Failed to load sessions.', zh: '加载会话失败。' }));
     }
     this.remountSessionPicker();
   }
@@ -5536,7 +5851,15 @@ export class KimiTUI {
         this.state.activeDialog === 'session-picker'
       ) {
         this.sessionPickerComponent?.clearPendingScope();
-        this.showError(`Failed to load ${nextScope} sessions.`);
+        this.showError(
+          t(
+            {
+              cwd: { en: 'Failed to load cwd sessions.', zh: '加载当前工作目录的会话失败。' },
+              project: { en: 'Failed to load project sessions.', zh: '加载当前工作区的会话失败。' },
+              all: { en: 'Failed to load all sessions.', zh: '加载全部会话失败。' },
+            }[nextScope],
+          ),
+        );
       }
       return;
     }
@@ -5589,9 +5912,14 @@ export class KimiTUI {
       if (requestToken !== this.sessionPickerScopeRequestToken) return;
       if (this.state.activeDialog !== 'session-picker') return;
       this.remountSessionPicker();
-      this.showStatus('Session deleted.');
+      this.showStatus(t({ en: 'Session deleted.', zh: '会话已删除。' }));
     } catch (error) {
-      this.showError(`Failed to delete session ${session.id}: ${formatErrorMessage(error)}`);
+      this.showError(
+        t({
+          en: `Failed to delete session ${session.id}: ${formatErrorMessage(error)}`,
+          zh: `删除会话 ${session.id} 失败：${formatErrorMessage(error)}`,
+        }),
+      );
     }
   }
 
@@ -5608,7 +5936,12 @@ export class KimiTUI {
         this.setAppState({ sessionId: '' });
         this.clearTranscriptAndRedraw();
         if (inheritError !== undefined) {
-          this.showError(`Failed to start a new session: ${formatErrorMessage(inheritError)}`);
+          this.showError(
+            t({
+              en: `Failed to start a new session: ${formatErrorMessage(inheritError)}`,
+              zh: `开始新会话失败：${formatErrorMessage(inheritError)}`,
+            }),
+          );
           return;
         }
         await this.createNewSession(inherited);
@@ -5617,13 +5950,19 @@ export class KimiTUI {
         await this.closeSession('deleting session');
         await this.harness.deleteSession(session.id);
       } catch (error) {
-        const message = `Failed to delete session ${session.id}: ${formatErrorMessage(error)}`;
+        const message = t({
+          en: `Failed to delete session ${session.id}: ${formatErrorMessage(error)}`,
+          zh: `删除会话 ${session.id} 失败：${formatErrorMessage(error)}`,
+        });
         try {
           const resumed = await this.harness.resumeSession({
             id: session.id,
             replayTurnLimit: REPLAY_FETCH_TURN_LIMIT,
           });
-          await this.switchToSession(resumed, `Resumed session (${resumed.id}).`);
+          await this.switchToSession(
+            resumed,
+            t({ en: `Resumed session (${resumed.id}).`, zh: `已恢复会话（${resumed.id}）。` }),
+          );
         } catch {
           await startReplacement();
         }
@@ -5673,7 +6012,12 @@ export class KimiTUI {
       onSelect: (session: SessionRow) =>
         this.handleSessionPickerSelect(session, options.applyStartupModes === true).catch(
           (error) => {
-            this.showError(`Failed to apply startup flags: ${formatErrorMessage(error)}`);
+            this.showError(
+              t({
+                en: `Failed to apply startup flags: ${formatErrorMessage(error)}`,
+                zh: `应用启动参数失败：${formatErrorMessage(error)}`,
+              }),
+            );
           },
         ),
       onCancel: options.onCancel,
@@ -5734,7 +6078,7 @@ export class KimiTUI {
     this.patchLivePane({ pendingApproval: { data: payload } });
     this.sessionEventHandler.notifications.setPrompt(true);
     notifyTerminalOnce(this.state, `approval:${payload.id}`, {
-      title: 'Kimi Code approval required',
+      title: t({ en: 'Kimi Code approval required', zh: 'Kimi Code 需要你审批' }),
       body: payload.tool_name,
     });
     const panel = new ApprovalPanelComponent(
@@ -5810,7 +6154,7 @@ export class KimiTUI {
     this.patchLivePane({ pendingQuestion: { data: payload } });
     this.sessionEventHandler.notifications.setPrompt(true);
     notifyTerminalOnce(this.state, `question:${payload.id}`, {
-      title: 'Kimi Code needs your answer',
+      title: t({ en: 'Kimi Code needs your answer', zh: 'Kimi Code 需要你回答' }),
       body: payload.questions[0]?.question,
     });
     const dialog = new QuestionDialogComponent(

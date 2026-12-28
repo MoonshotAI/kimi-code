@@ -4,6 +4,7 @@ import {
   decodeKittyPrintable,
   type TuiMode,
   truncateToWidth,
+  visibleWidth,
 } from '@moonshot-ai/pi-tui';
 import { Box, ScrollView, themeColor } from '@moonshot-ai/pi-tui/dom';
 import {
@@ -12,7 +13,9 @@ import {
   type FollowUpBehavior,
   type FollowUpDelivery,
 } from '#/tui/config';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
+import { padEndToWidth } from '#/tui/utils/text-width';
 
 import {
   blankRow,
@@ -39,10 +42,13 @@ export interface HelpPanelCommand {
   readonly description: string;
 }
 
-const SUBMIT_DESCRIPTIONS: Readonly<Record<FollowUpDelivery, string>> = {
-  default: 'Submit; queues while Kimi is working',
-  'steer-draft': 'Submit; steers into the running turn',
-  queue: 'Submit; queues while Kimi is working',
+const SUBMIT_DESCRIPTIONS: Readonly<Record<FollowUpDelivery, LocalizedText>> = {
+  default: { en: 'Submit; queues while Kimi is working', zh: '提交；Kimi 工作时加入队列' },
+  'steer-draft': {
+    en: 'Submit; steers into the running turn',
+    zh: '提交；Kimi 工作时立即插入当前回合',
+  },
+  queue: { en: 'Submit; queues while Kimi is working', zh: '提交；Kimi 工作时加入队列' },
 };
 
 export function keyboardShortcuts(
@@ -52,23 +58,49 @@ export function keyboardShortcuts(
 ): readonly KeyboardShortcut[] {
   const submit = FOLLOW_UP_KEYMAP[followUpBehavior];
   return [
-    { keys: 'Shift-Tab', description: 'Toggle plan mode' },
-    ...(tuiMode === 'fullscreen' ? [{ keys: 'Ctrl-F', description: 'Search conversation' }] : []),
-    { keys: 'Ctrl-G', description: 'Edit in external editor ($VISUAL / $EDITOR)' },
-    { keys: 'Ctrl-O', description: 'Toggle tool output / compaction summary expansion' },
-    { keys: 'Ctrl-S', description: 'Steer — inject a follow-up during streaming' },
-    { keys: 'Shift-Enter / Ctrl-J', description: 'Insert newline' },
-    { keys: 'Ctrl-C', description: 'Interrupt stream / clear input' },
-    { keys: 'Ctrl-D', description: 'Exit (on empty input)' },
-    { keys: 'Esc', description: 'Close dialogs / interrupt streaming' },
-    { keys: '↑ / ↓', description: 'Browse input history' },
-    { keys: 'Enter', description: SUBMIT_DESCRIPTIONS[submit.enter] },
-    ...(ctrlEnterRecognized ? [{ keys: 'Ctrl-Enter', description: SUBMIT_DESCRIPTIONS[submit['mod-enter']] }] : []),
-    { keys: 'Ctrl-Q', description: SUBMIT_DESCRIPTIONS[submit['ctrl-q']] },
+    { keys: 'Shift-Tab', description: t({ en: 'Toggle plan mode', zh: '切换计划模式' }) },
+    ...(tuiMode === 'fullscreen'
+      ? [{ keys: 'Ctrl-F', description: t({ en: 'Search conversation', zh: '搜索对话内容' }) }]
+      : []),
+    {
+      keys: 'Ctrl-G',
+      description: t({
+        en: 'Edit in external editor ($VISUAL / $EDITOR)',
+        zh: '在外部编辑器中编辑（$VISUAL / $EDITOR）',
+      }),
+    },
+    {
+      keys: 'Ctrl-O',
+      description: t({
+        en: 'Toggle tool output / compaction summary expansion',
+        zh: '展开或收起工具输出和压缩摘要',
+      }),
+    },
+    {
+      keys: 'Ctrl-S',
+      description: t({
+        en: 'Steer — inject a follow-up during streaming',
+        zh: '把消息立即插入当前回合',
+      }),
+    },
+    { keys: 'Shift-Enter / Ctrl-J', description: t({ en: 'Insert newline', zh: '换行' }) },
+    {
+      keys: 'Ctrl-C',
+      description: t({ en: 'Interrupt stream / clear input', zh: '中断回复 / 清空输入' }),
+    },
+    { keys: 'Ctrl-D', description: t({ en: 'Exit (on empty input)', zh: '退出（输入框为空时）' }) },
+    {
+      keys: 'Esc',
+      description: t({ en: 'Close dialogs / interrupt streaming', zh: '关闭对话框 / 中断回复' }),
+    },
+    { keys: '↑ / ↓', description: t({ en: 'Browse input history', zh: '浏览输入历史' }) },
+    { keys: 'Enter', description: t(SUBMIT_DESCRIPTIONS[submit.enter]) },
+    ...(ctrlEnterRecognized
+      ? [{ keys: 'Ctrl-Enter', description: t(SUBMIT_DESCRIPTIONS[submit['mod-enter']]) }]
+      : []),
+    { keys: 'Ctrl-Q', description: t(SUBMIT_DESCRIPTIONS[submit['ctrl-q']]) },
   ];
 }
-
-export const DEFAULT_KEYBOARD_SHORTCUTS = keyboardShortcuts(DEFAULT_FOLLOW_UP_BEHAVIOR, false);
 
 export interface HelpPanelOptions {
   readonly commands: readonly HelpPanelCommand[];
@@ -77,8 +109,14 @@ export interface HelpPanelOptions {
   readonly maxVisible?: number;
 }
 
-const GREETING = 'Sure, Kimi is ready to help! Just send a message to get started.';
-const CLOSE_HINT = 'Esc / Enter / q to cancel · ↑↓ scroll';
+const GREETING: LocalizedText = {
+  en: 'Sure, Kimi is ready to help! Just send a message to get started.',
+  zh: 'Kimi 随时可以帮忙，发送一条消息即可开始。',
+};
+const CLOSE_HINT: LocalizedText = {
+  en: 'Esc / Enter / q to cancel · ↑↓ scroll',
+  zh: 'Esc / Enter / q 关闭 · ↑↓ 滚动',
+};
 
 interface HelpElements {
   readonly root: Box;
@@ -132,23 +170,26 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     const slashColor = (text: string) => currentTheme.fg('primary', text);
 
     const shortcuts = this.shortcuts();
-    const kbdWidth = Math.max(8, ...shortcuts.map((s) => s.keys.length));
+    const kbdWidth = Math.max(8, ...shortcuts.map((s) => visibleWidth(s.keys)));
     const sortedCmds = this.sortedCommands();
     const cmdLabels = sortedCmds.map(commandLabel);
-    const cmdWidth = Math.max(12, ...cmdLabels.map((l) => l.length));
+    const cmdWidth = Math.max(12, ...cmdLabels.map((l) => visibleWidth(l)));
     const lines: string[] = [
       accent('─'.repeat(width)),
-      currentTheme.boldFg('primary', ' help ') + muted(`· ${CLOSE_HINT}`),
+      currentTheme.boldFg('primary', t({ en: ' help ', zh: ' 帮助 ' })) +
+        muted(`· ${t(CLOSE_HINT)}`),
       '',
-      `  ${dim(GREETING)}`,
+      `  ${dim(t(GREETING))}`,
       '',
-      `  ${currentTheme.bold('Keyboard shortcuts')}`,
-      ...shortcuts.map((s) => `    ${kbdColor(s.keys.padEnd(kbdWidth))}  ${dim(s.description)}`),
+      `  ${currentTheme.bold(t({ en: 'Keyboard shortcuts', zh: '快捷键' }))}`,
+      ...shortcuts.map(
+        (s) => `    ${kbdColor(padEndToWidth(s.keys, kbdWidth))}  ${dim(s.description)}`,
+      ),
       '',
-      `  ${currentTheme.bold('Slash commands')}`,
+      `  ${currentTheme.bold(t({ en: 'Slash commands', zh: '斜杠命令' }))}`,
       ...sortedCmds.map((cmd, i) => {
         const label = cmdLabels[i] ?? `/${cmd.name}`;
-        return `    ${slashColor(label.padEnd(cmdWidth))}  ${dim(cmd.description)}`;
+        return `    ${slashColor(padEndToWidth(label, cmdWidth))}  ${dim(cmd.description)}`;
       }),
       '',
       accent('─'.repeat(width)),
@@ -160,7 +201,10 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
       this.scrollTop = Math.max(0, Math.min(this.scrollTop, content.length - maxVisible));
       const slice = content.slice(this.scrollTop, this.scrollTop + maxVisible);
       const scrollInfo = muted(
-        ` showing ${String(this.scrollTop + 1)}-${String(this.scrollTop + slice.length)} of ${String(content.length)}`,
+        t({
+          en: ` showing ${String(this.scrollTop + 1)}-${String(this.scrollTop + slice.length)} of ${String(content.length)}`,
+          zh: ` 第 ${String(this.scrollTop + 1)}-${String(this.scrollTop + slice.length)} 行，共 ${String(content.length)} 行`,
+        }),
       );
       return [lines[0] ?? '', ...slice, scrollInfo, lines.at(-1) ?? ''].map((line) =>
         truncateToWidth(line, width),
@@ -171,7 +215,7 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
   }
 
   private shortcuts(): readonly KeyboardShortcut[] {
-    return this.opts.shortcuts ?? DEFAULT_KEYBOARD_SHORTCUTS;
+    return this.opts.shortcuts ?? keyboardShortcuts(DEFAULT_FOLLOW_UP_BEHAVIOR, false);
   }
 
   private sortedCommands(): HelpPanelCommand[] {
@@ -208,23 +252,26 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     const shortcuts = this.shortcuts();
     const commands = this.sortedCommands();
     const labels = commands.map(commandLabel);
-    const kbdWidth = Math.max(8, ...shortcuts.map((s) => s.keys.length));
-    const cmdWidth = Math.max(12, ...labels.map((l) => l.length));
-    const title = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 }, CLOSE_HINT);
+    const kbdWidth = Math.max(8, ...shortcuts.map((s) => visibleWidth(s.keys)));
+    const cmdWidth = Math.max(12, ...labels.map((l) => visibleWidth(l)));
+    const title = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 }, t(CLOSE_HINT));
     const name = singleLine('', { color: themeColor('textMuted') });
-    name.append(span('help', { color: themeColor('primary'), bold: true }), ' · ');
+    name.append(
+      span(t({ en: 'help', zh: '帮助' }), { color: themeColor('primary'), bold: true }),
+      ' · ',
+    );
     title.element.insertBefore(name, title.element.children[0] ?? null);
     const content = listView();
     content.style.scrollbarWidth = 'none';
     content.append(
       title.element,
       blankRow(),
-      indented(2, multiLine(GREETING, { color: themeColor('textDim') })),
+      indented(2, multiLine(t(GREETING), { color: themeColor('textDim') })),
       blankRow(),
-      indented(2, singleLine('Keyboard shortcuts', { bold: true })),
+      indented(2, singleLine(t({ en: 'Keyboard shortcuts', zh: '快捷键' }), { bold: true })),
       ...shortcuts.map((s) => entryRow(s.keys, kbdWidth, 'warning', s.description)),
       blankRow(),
-      indented(2, singleLine('Slash commands', { bold: true })),
+      indented(2, singleLine(t({ en: 'Slash commands', zh: '斜杠命令' }), { bold: true })),
       ...commands.map((command, index) => entryRow(labels[index]!, cmdWidth, 'primary', command.description)),
       blankRow(),
     );
@@ -250,7 +297,10 @@ export class HelpPanelComponent extends ElementDialog<HelpElements> {
     elements.content.scrollTop = this.scrollTop;
     elements.scrollNote.element.hidden = !scrolls;
     elements.scrollNote.text = scrolls
-      ? `showing ${String(this.scrollTop + 1)}-${String(this.scrollTop + viewRows)} of ${String(rows)}`
+      ? t({
+          en: `showing ${String(this.scrollTop + 1)}-${String(this.scrollTop + viewRows)} of ${String(rows)}`,
+          zh: `第 ${String(this.scrollTop + 1)}-${String(this.scrollTop + viewRows)} 行，共 ${String(rows)} 行`,
+        })
       : '';
   }
 }

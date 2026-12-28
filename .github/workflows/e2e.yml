@@ -55,11 +55,14 @@ name: E2E
 # The macOS Desktop suite took more than an hour in two shards, so it runs in
 # three. In two shards the Web suite ran into its 105-minute limit on a slow
 # machine, and its first shard is the heaviest, so it runs in four.
-# The Windows shards need room below their 65 minutes for two reasons. Shards
+# The Windows shards need room below their 80 minutes for two reasons. Shards
 # hold equal numbers of cases, not equal minutes, and a Windows machine takes
 # one to three times as long as a Linux one for the same cases, on a different
 # shard every night. The terminal suite took 61 minutes in one shard, a Desktop
 # shard 58 in four and a Web shard 61 in five, so they run in two, five and six.
+# In 101 Windows jobs the setup took up to 17 minutes and the uploads up to 2.
+# With the suite's 80 and the 15 a night may spend on rerunning failed cases,
+# that makes 115 minutes for a job.
 # Windows also runs the scenarios, not the self-tests, of the new terminal
 # renderer, on one more machine.
 # Every night at 04:07 Beijing time the whole suite runs on main. The few
@@ -99,6 +102,9 @@ name: E2E
 # when one of those ratios crosses its limit, never on a number alone. The
 # run summary lists it in a part of its own, with the commits since it last passed;
 # like the repeat job, it does not count against the green nights.
+# The webkit job runs a small set of Web scenarios in WebKit, the engine of Safari, on
+# Linux. It runs every night, on full manual runs and on manual runs with the
+# webkit input, never on pull requests or daytime schedules.
 # The unit jobs run every night and on manual runs with the notify input. They
 # call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
 # runners, on two macOS runners and on four Linux runners with the latest LTS
@@ -135,7 +141,9 @@ name: E2E
 # the suite. Each variant visits all 20 native partitions in ten UTC days.
 # A product process writes about 30 MB of raw coverage, so each job runs its
 # scenarios a sixteenth at a time and reduces each batch to the lines and
-# functions it ran in product files before the next batch starts. The
+# functions it ran in product files before the next batch starts. Each
+# batch saves a cumulative checkpoint. If the job runs out of time, the
+# report can recover the latest one and mark the job incomplete. The
 # instrumentation slows the product down, so these jobs count their failed
 # cases instead of reporting them and upload no e2e-results file: the cases
 # of the night and their timings come from the regular jobs. A job fails only
@@ -200,6 +208,10 @@ on:
         description: Skip the suite and post a test card to Feishu about this earlier run (its run ID)
         type: string
         default: ''
+      webkit:
+        description: Also run the Web smoke set in WebKit, the engine of Safari
+        type: boolean
+        default: false
       macos:
         description: Also run the suite on macOS
         type: boolean
@@ -384,7 +396,7 @@ jobs:
               { "surface": "tui", "shard": 1, "shards": 2 },
               { "surface": "tui", "shard": 2, "shards": 2 },
               { "surface": "tui", "variant": "dom", "shard": 1, "shards": 1, "scenariosOnly": true },
-              { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare" },
+              { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare --project=print" },
               { "surface": "desktop", "shard": 1, "shards": 5 },
               { "surface": "desktop", "shard": 2, "shards": 5 },
               { "surface": "desktop", "shard": 3, "shards": 5 },
@@ -407,7 +419,7 @@ jobs:
               { "surface": "web", "shard": 3, "shards": 4, "extraProjects": "--project=web-insecure" },
               { "surface": "web", "shard": 4, "shards": 4, "extraProjects": "--project=web-insecure" },
               { "surface": "tui", "shard": 1, "shards": 1 },
-              { "surface": "acp", "shard": 1, "shards": 1 }
+              { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=print" }
             ]
         run: |
           set -euo pipefail
@@ -648,7 +660,7 @@ jobs:
           path: apps/kimi-code
       - name: Run the scenarios and driver self-tests over ACP
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=acp --project=acp-bare
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=acp --project=acp-bare --project=print
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
@@ -889,7 +901,7 @@ jobs:
       needs.build.result == 'success' && needs.gate.outputs.windows != '[]' &&
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 115
     env: &windows-env
       E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
       # The drivers wait twice as long on Windows as elsewhere. The terminal
@@ -960,11 +972,11 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }} ${{ matrix.surface == 'web' && '--workers=1' || '' }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ (needs.gate.outputs.self_tests == 'false' || matrix.scenariosOnly) && '1' || '' }}
-          E2E_SUITE_MINUTES: '65'
+          E2E_SUITE_MINUTES: '80'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
@@ -1021,7 +1033,7 @@ jobs:
     needs: [gate, build]
     if: ${{ needs.gate.outputs.nightly == 'true' }}
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 115
     env: *windows-env
     strategy: *windows-strategy
     steps: *windows-steps
@@ -1251,6 +1263,64 @@ jobs:
           path: ${{ runner.temp }}/e2e-results/
           retention-days: 7
 
+  webkit:
+    name: WebKit smoke (optional)
+    needs: [gate, build]
+    if: ${{ needs.gate.outputs.extras == 'true' || inputs.webkit }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-cli
+          path: apps/kimi-code
+      - name: Install WebKit and the system libraries it needs
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install --with-deps webkit
+      - name: Run the Web smoke set in WebKit
+        id: suite
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web-webkit
+        env:
+          TESTKIT_CLI_BUILD: dist
+          E2E_SUITE_MINUTES: '15'
+          E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_PROGRESS_SOURCE: e2e-results-webkit
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-webkit-failure
+          path: |
+            tests/e2e/playwright-report/
+            tests/e2e/test-results/
+          retention-days: 7
+      - name: Rerun each failed case five times on this commit to see whether it fails every time
+        if: ${{ failure() && steps.suite.outcome == 'failure' && needs.gate.outputs.nightly == 'true' }}
+        timeout-minutes: 15
+        run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
+        env:
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
+          TESTKIT_CLI_BUILD: dist
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records-webkit
+          path: ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results-webkit
+          path: ${{ runner.temp }}/e2e-results.json
+          retention-days: 7
+
   interaction:
     name: Performance (interaction)
     needs: [gate, build]
@@ -1329,7 +1399,7 @@ jobs:
       - name: Install the browser the Web scenarios run in
         if: ${{ matrix.browser }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
-      - name: Run the scenarios from source with V8 coverage a batch at a time, reducing each batch to the product lines it ran
+      - name: Plan the coverage batches
         run: |
           batches=()
           for part in $(seq "$FIRST" "$LAST"); do batches+=("$PROJECTS --shard=$part/$OF"); done
@@ -1338,25 +1408,47 @@ jobs:
             echo "Sampling $variant partitions $sample of 20 (UTC day $UTC_DAY)"
             for part in $sample; do batches+=("--project=$variant --shard=$part/20"); done
           done
-          lines="$RUNNER_TEMP/e2e-code-coverage-lines/lines.json"
-          for index in "${!batches[@]}"; do
-            read -ra args <<<"${batches[$index]}"
-            results="$RUNNER_TEMP/e2e-code-coverage-results-$index.json"
-            if ! E2E_RESULTS_FILE="$results" GITHUB_STEP_SUMMARY=/dev/null pnpm --filter @moonshot-ai/e2e exec playwright test "${args[@]}"; then
-              echo "Batch ${batches[$index]} did not pass; the report counts its failed cases"
-            fi
-            node scripts/e2e-code-coverage.mjs reduce --raw "$E2E_CODE_COVERAGE_DIR" --into "$lines" --results "$results"
-          done
-          node scripts/e2e-code-coverage.mjs verify --lines "$lines"
+          printf '%s\n' "${batches[@]}" > "$RUNNER_TEMP/e2e-coverage-plan"
+          echo 'COVERAGE_BATCH=1' >> "$GITHUB_ENV"
         env:
-          E2E_CODE_COVERAGE_DIR: ${{ runner.temp }}/e2e-code-coverage
           PROJECTS: ${{ matrix.projects }}
           FIRST: ${{ matrix.first }}
           LAST: ${{ matrix.last }}
           OF: ${{ matrix.of }}
           VARIANTS: ${{ matrix.variants }}
           UTC_DAY: ${{ needs.gate.outputs.day }}
+
+      # One runner per matrix row. Publish each cumulative prefix before starting
+      # the next batch. ACP has the longest plan (16 native and two variants).
+      - &coverage-batch
+        name: Run coverage batch ${{ env.COVERAGE_BATCH }}
+        if: env.COVERAGE_BATCH != 'done'
+        uses: ./.github/actions/e2e-coverage-batch
+        with:
+          job: ${{ matrix.id }}
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - *coverage-batch
+      - name: Verify the complete coverage job
+        run: |
+          test "$COVERAGE_BATCH" = 'done'
+          node scripts/e2e-code-coverage.mjs verify --lines "$RUNNER_TEMP/e2e-code-coverage-lines/lines.json"
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && env.COVERAGE_BATCH == 'done' }}
         with:
           name: e2e-code-coverage-lines-${{ matrix.id }}
           path: ${{ runner.temp }}/e2e-code-coverage-lines/lines.json
@@ -1365,6 +1457,9 @@ jobs:
 
   code-coverage-report:
     name: E2E code coverage report
+    permissions:
+      contents: read
+      actions: read
     needs: [gate, code-coverage, unit-coverage]
     if: ${{ !cancelled() && needs.gate.outputs.nightly == 'true' }}
     runs-on: ubuntu-latest
@@ -1376,6 +1471,18 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
+      - name: Identify the latest attempt of each coverage job on a rerun
+        if: github.run_attempt != '1'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if producers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("E2E code coverage (")) | {name, run_attempt, started_at, completed_at}' | jq -sc .); then
+            echo "COVERAGE_PRODUCERS=$producers" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Could not verify earlier coverage jobs. Only using this attempt."
+          fi
       - name: Download the lines each coverage job ran
         continue-on-error: true
         uses: actions/download-artifact@v8
@@ -1424,7 +1531,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: tui and acp, artifact: repeat-tui-acp, projects: '--project=tui --project=acp', build: e2e-cli, into: apps/kimi-code }
+          - { name: tui and acp, artifact: repeat-tui-acp, projects: '--project=tui --project=acp --project=print', build: e2e-cli, into: apps/kimi-code }
           - { name: desktop, artifact: repeat-desktop, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop }
           - { name: desktop inline engine, artifact: repeat-desktop-inline-engine, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop, engine: inline }
           - { name: web, artifact: repeat-web, projects: '--project=web', build: e2e-cli, into: apps/kimi-code }
@@ -1554,7 +1661,7 @@ jobs:
 
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, windows-desktop-bash, macos-artifacts]
+    needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, webkit, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, windows-desktop-bash, macos-artifacts]
     if: ${{ always() && (needs.gate.outputs.nightly == 'true' || (needs.gate.outputs.daytime == 'true' && needs.gate.outputs.run == 'true') || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

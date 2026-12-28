@@ -15,6 +15,23 @@ export function matchesItemQuery(query: string, fields: readonly (string | undef
   return fields.some((value) => (value ?? '').toLocaleLowerCase().includes(query));
 }
 
+export function customScopeNames(
+  entries: readonly { name: string; source: string; scope: string; enabled: boolean }[],
+  scope: 'global' | 'project',
+  options: { enabledOnly?: boolean } = {},
+): ReadonlySet<string> {
+  const enabledOnly = options.enabledOnly ?? true;
+  return new Set(
+    entries
+      .filter((entry) =>
+        entry.source === 'custom' &&
+        entry.scope === scope &&
+        (!enabledOnly || entry.enabled),
+      )
+      .map((entry) => entry.name),
+  );
+}
+
 export function skillEntryKey(entry: {
   source: string;
   scope: string;

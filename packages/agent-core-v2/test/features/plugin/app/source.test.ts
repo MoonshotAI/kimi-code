@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -25,13 +24,14 @@ describe('resolveInstallSource', () => {
       kind: 'zip-url',
       path: 'https://example.com/plugin.zip',
     });
-    vi.stubEnv('HOME', '/Users/devbox');
-    vi.stubEnv('USERPROFILE', '/Users/devbox');
+    const home = process.platform === 'win32' ? 'C:\\Users\\devbox' : '/Users/devbox';
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     expect(resolveInstallSource('~/my-plugin')).toEqual({
       kind: 'local-path',
-      path: join('/Users/devbox', 'my-plugin'),
+      path: process.platform === 'win32' ? 'C:\\Users\\devbox\\my-plugin' : '/Users/devbox/my-plugin',
     });
-    expect(resolveInstallSource('~')).toEqual({ kind: 'local-path', path: '/Users/devbox' });
+    expect(resolveInstallSource('~')).toEqual({ kind: 'local-path', path: home });
   });
 
   it('resolves whole-repository github urls to the codeload path', () => {

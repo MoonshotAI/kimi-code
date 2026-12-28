@@ -86,6 +86,7 @@ export interface TuiDomScreenOptions
 		| "copyOnSelect"
 		| "wheelScrollLines"
 		| "onRightClickPaste"
+		| "labels"
 	> {
 	/** The colors the terminal shows, which colors are written down to. Defaults to what the environment reports. */
 	colorMode?: TerminalColorMode;
@@ -241,7 +242,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			copyOnSelect: () => this.getCopyOnSelect(),
 		});
 		this.onTerminalColorSchemeChange(() => this.queryDocumentColors());
-		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
+		this.selectionModel = new ElementSelectionModel(
+			this.document,
+			() => this.buffer,
+			(x, y) => scrollbarAt(this.scrollbars, y, x) !== undefined,
+		);
 		this.textSelection = new PageSelection(this.document, this.selectionModel);
 		this.pointer = new DocumentPointer(this.document, (x, y) => this.coverAt(x, y));
 	}
@@ -306,7 +311,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	/**
 	 * Focuses what has autoFocus in the element of the focused component, once for each element that the component shows,
-	 * as soon as that is in the document and no modal dialog is open. Returns whether it moved the focus.
+	 * as soon as that is in the document, no modal dialog is open and it can take the focus. Returns whether it moved the
+	 * focus. As in a browser, a refused focus is not remembered: it may come from what the last frame hid, so the next
+	 * layout tries again.
 	 */
 	private giveInitialFocus(): boolean {
 		const focused = super.getFocusedComponent();
@@ -316,10 +323,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			return false;
 		}
 		if (box === this.focusedBox || topModalOf(this.document.root) !== undefined) return false;
+		const initial = this.document.activeElement === null ? findInitialFocus(box, true) : undefined;
+		if (initial && !canFocusElement(initial)) return false;
 		this.focusedBox = box;
-		if (this.document.activeElement !== null) return false;
-		const initial = findInitialFocus(box, true);
-		if (!initial || !canFocusElement(initial)) return false;
+		if (!initial) return false;
 		initial.focus();
 		return true;
 	}
@@ -451,12 +458,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const remaining = this.domPasteBuffer.slice(endIndex + BRACKETED_PASTE_END.length);
 		this.inDomPaste = false;
 		this.domPasteBuffer = "";
-		const pastedText = decodePastedControlKeys(rawPasted)
-			.replace(TMUX_PASTED_NEWLINE_RE, "\n")
-			.replace(/\r\n?/g, "\n");
 		const target = this.domKeyboardTarget();
 		if (target !== undefined) {
-			const event = new TuiPasteEvent(pastedText);
+			const event = new TuiPasteEvent(cleanPastedText(rawPasted));
 			if (dispatchEvent(target, event, true)) this.focusedTextControl()?.[handlePasteSymbol](event.text);
 			this.requestImmediateRender();
 		}
@@ -464,6 +468,22 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			this.dispatchKeyboardInput(remaining);
 		}
 		return true;
+	}
+
+	/** Gives keys, or one whole bracketed paste, to a field as if it had the focus, also while it is not on screen. */
+	typeInto(control: TextControl, data: string): void {
+		if (data.startsWith(BRACKETED_PASTE_START) && data.endsWith(BRACKETED_PASTE_END)) {
+			const pasted = data.slice(BRACKETED_PASTE_START.length, -BRACKETED_PASTE_END.length);
+			const event = new TuiPasteEvent(cleanPastedText(pasted));
+			if (dispatchEvent(control, event, true)) control[handlePasteSymbol](event.text);
+		} else {
+			for (const token of splitInputSequences(data)) {
+				if (isKeyRelease(token)) continue;
+				const event = keydownEvent(token);
+				if (dispatchEvent(control, event, true)) control[handleKeySymbol](event);
+			}
+		}
+		this.requestRender();
 	}
 
 	private dispatchKeyboardTokens(chunk: string): void {
@@ -965,6 +985,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 function loneKeyPress(raw: string): string | undefined {
 	const [key, ...rest] = splitInputSequences(raw);
 	return key === undefined || rest.length > 0 || isKeyRelease(key) ? undefined : key;
+}
+
+function cleanPastedText(rawPasted: string): string {
+	return decodePastedControlKeys(rawPasted).replace(TMUX_PASTED_NEWLINE_RE, "\n").replace(/\r\n?/g, "\n");
 }
 
 function keydownEvent(key: string): TuiKeyboardEvent {

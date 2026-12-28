@@ -138,7 +138,7 @@ import { join } from 'node:path';
 import { workDirToPin } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
 import { ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import { IEventDispatcher } from '@moonshot-ai/agent-core-v2/state/eventDispatcher';
-import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
+import { createUserMessage, type UserMessageAttributes } from '@moonshot-ai/core/llm/message';
 import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/handler';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
 import { AgentStatusUpdated } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageEvents';
@@ -2038,7 +2038,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     let wasLive = false;
     try {
       return await this.runSessionAccess(input.id, async () => {
-        wasLive = this.liveSession(input.id) !== undefined;
+        const live = this.liveSession(input.id);
+        wasLive = live !== undefined;
+        if (live !== undefined) await this.flushLiveAgents(live);
         const mainWireFold = this.startMainWireFold(input.id, input.replayTurnLimit);
         const handle = await resumeSessionById(this.engineAccessor, input.id, {
           additionalDirs: input.additionalDirs,
@@ -2055,6 +2057,13 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       if (!wasLive) await closeSessionById(this.engineAccessor, input.id).catch(() => {});
       throw restateEngineError(error);
     }
+  }
+
+  private async flushLiveAgents(session: ISessionScopeHandle): Promise<void> {
+    const agents = session.accessor.get(IAgentLifecycleService);
+    await Promise.all(agents.list().map(async ({ agentId }) => {
+      await agents.handleOf(agentId)?.accessor.get(IWireService).flush();
+    }));
   }
 
   /**
@@ -2736,7 +2745,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     );
     const loop = agent.accessor.get(IAgentLoopService);
     await loop.ready();
-    loop.remind(historyEntryFromContext(message));
+    const attributes: UserMessageAttributes = {
+      ...(message.origin === undefined ? {} : { origin: message.origin }),
+      ...(message.id === undefined ? {} : { promptId: message.id }),
+    };
+    loop.remind(createUserMessage(
+      message.content,
+      Object.keys(attributes).length === 0 ? undefined : attributes,
+    ));
     loop.flushReminders();
     await agent.accessor.get(IEventDispatcher).dispatch(
       new AgentStatusUpdated({ agentId: agentContextOf(agent).agentId }),

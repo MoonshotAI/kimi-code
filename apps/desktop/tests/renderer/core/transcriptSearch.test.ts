@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { collapseWhitespaceWithMap, foldCaseWithMap, isFindKeyEvent, matchSegmentsLazy, whitespaceModeOf } from '../../../src/renderer/core/lib/transcriptSearch';
+import {
+  collapseWhitespaceWithMap,
+  compileSearchQuery,
+  compileSearchSegments,
+  countCompiledMatches,
+  foldCaseWithMap,
+  isFindKeyEvent,
+  matchSegmentsLazy,
+  whitespaceModeOf,
+} from '../../../src/renderer/core/lib/transcriptSearch';
 
 function singleSegmentMatches(text: string, query: string): { start: number; end: number }[] {
   return [...matchSegmentsLazy([{ text, gapBefore: true }], query)].map((m) => ({ start: m.startOffset, end: m.endOffset }));
@@ -246,6 +255,32 @@ describe('foldCaseWithMap', () => {
       { start: 0, end: 2 },
       { start: 2, end: 4 },
     ]);
+  });
+});
+
+describe('compileSearchSegments and countCompiledMatches', () => {
+  it.each([
+    { name: 'plain repeated matches', segments: [{ text: 'foo bar foo baz foo', gapBefore: true }], query: 'foo' },
+    { name: 'cross-inline-segment matches', segments: [{ text: 'the ser', gapBefore: true }, { text: 'ver po', gapBefore: false }, { text: 'rt', gapBefore: false }], query: 'server port' },
+    { name: 'never crosses block boundaries', segments: [{ text: 'server', gapBefore: true }, { text: 'port', gapBefore: true }], query: 'server port' },
+    { name: 'expanded case fold dedupes same original span (ß vs s)', segments: [{ text: 'ß ßs groẞe', gapBefore: true }], query: 's' },
+    { name: 'expanded case fold matches ligatures and Turkish I', segments: [{ text: 'ﬁle İİ STRASSE Straße', gapBefore: true }], query: 'strasse' },
+    { name: 'supplementary plane case fold', segments: [{ text: '𐐀𐐨 𐐀', gapBefore: true }], query: '𐐨' },
+    { name: 'whitespace collapse in query', segments: [{ text: 'a   b\tc', gapBefore: true }], query: 'a b c' },
+    { name: 'regex special chars', segments: [{ text: 'a.b (c) [d] a*b', gapBefore: true }], query: 'a.b (' },
+  ])('matches matchSegmentsLazy count exactly: $name', ({ segments, query }) => {
+    const expected = [...matchSegmentsLazy(segments, query)].length;
+    const compiled = compileSearchSegments(segments);
+    const compiledQuery = compileSearchQuery(query);
+    expect(countCompiledMatches(compiled, compiledQuery)).toEqual({ count: expected, truncated: false });
+  });
+
+  it('respects the match limit and reports truncation', () => {
+    const compiled = compileSearchSegments([{ text: 'zz '.repeat(10), gapBefore: true }]);
+    const compiledQuery = compileSearchQuery('zz');
+    expect(countCompiledMatches(compiled, compiledQuery, 10)).toEqual({ count: 10, truncated: false });
+    expect(countCompiledMatches(compiled, compiledQuery, 9)).toEqual({ count: 9, truncated: true });
+    expect(countCompiledMatches(compiled, compileSearchQuery(''), 10)).toEqual({ count: 0, truncated: false });
   });
 });
 

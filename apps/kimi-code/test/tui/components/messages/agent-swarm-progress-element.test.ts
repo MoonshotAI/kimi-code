@@ -11,6 +11,7 @@ import {
   type AgentSwarmProgressOptions,
 } from '#/tui/components/messages/agent-swarm-progress';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
+import { setLocale } from '#/tui/i18n';
 import { createTUIState } from '#/tui/kimi-tui';
 
 import { copyRows, parityAppState, screenCells, settle, type Screen } from '../../../helpers/element-parity';
@@ -232,6 +233,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   copies.length = 0;
+  setLocale('en');
 });
 
 describe('AgentSwarmProgressComponent on TuiDomScreen', () => {
@@ -370,6 +372,17 @@ describe('AgentSwarmProgressComponent on TuiDomScreen', () => {
     }, { width: 120 });
   });
 
+  it('copies no status text in Chinese', async () => {
+    setLocale('zh');
+    const panel = launched();
+    start([panel]);
+    finish([panel]);
+    await withMessages([panel], async (screen) => {
+      const copied = await copyRows(screen, copies, 'Review', '工作中…');
+      expect(copied).toBe(['Review', '', [RESULT, CRASH, 'src/c.ts', 'src/d.ts'].join('\t')].join('\n'));
+    }, { width: 120 });
+  });
+
   it('does not start a selection on the progress bars and the status line', async () => {
     const panel = launched();
     start([panel]);
@@ -381,6 +394,24 @@ describe('AgentSwarmProgressComponent on TuiDomScreen', () => {
       await settle(screen);
       expect(highlighted(screen)).toEqual([]);
       expect(await release(screen, end)).toBeUndefined();
+    }, { width: 120 });
+  });
+
+  it.each([
+    { what: 'the number of a subagent', from: '001', text: RESULT },
+    { what: 'the mark in front of what a subagent reports', from: `✓ ${RESULT}`, text: RESULT },
+    { what: 'the rule in front of the description', from: '─ Review', text: 'Review' },
+  ])('selects the text after $what, without it', async ({ from, text }) => {
+    const panel = launched();
+    start([panel]);
+    finish([panel]);
+    await withMessages([panel], async (screen) => {
+      const end = at(screen, text, text.length - 1);
+      press(screen, at(screen, from));
+      dragTo(screen, end);
+      await settle(screen);
+      expect(highlighted(screen)).toEqual([text]);
+      expect(await release(screen, end)).toBe(text);
     }, { width: 120 });
   });
 

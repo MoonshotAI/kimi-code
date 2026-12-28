@@ -1,12 +1,19 @@
 import { onBeforeUnmount, ref, watch, type Ref } from 'vue';
 
-export function useAnimatedFoldBody(effectiveOpen: Ref<boolean>) {
+export function useAnimatedFoldBody(effectiveOpen: Ref<boolean>, open: Ref<boolean>) {
   const bodyMounted = ref(effectiveOpen.value);
   const bodyOpen = ref(effectiveOpen.value);
+  const bodyStyle = ref<{ transition: 'none' }>();
   let unmountTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function foldOnCompletion() {
+    open.value = false;
+    if (!effectiveOpen.value) bodyStyle.value = { transition: 'none' };
+  }
 
   watch(effectiveOpen, (now) => {
     if (now) {
+      bodyStyle.value = undefined;
       if (unmountTimer !== null) {
         clearTimeout(unmountTimer);
         unmountTimer = null;
@@ -37,5 +44,5 @@ export function useAnimatedFoldBody(effectiveOpen: Ref<boolean>) {
     }
   });
 
-  return { bodyMounted, bodyOpen };
+  return { bodyMounted, bodyOpen, bodyStyle, foldOnCompletion };
 }

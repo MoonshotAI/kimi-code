@@ -10,6 +10,7 @@ import {
   type SpanStyle,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { RESULT_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
@@ -274,7 +275,7 @@ export class ToolTextComponent extends CloneableDomBox {
     Object.assign(prefixBlock.style, {
       width: prefix.width,
       flexShrink: 0,
-      userSelect: 'none',
+      ...DECORATION,
     });
     prefixBlock.append(...prefix.build());
     const bodyBlock = new TextBlock();
@@ -313,6 +314,19 @@ export function indentedDimText(
     userSelect,
     build: () => (text.length === 0 ? [] : [styledToolSpan(text, { dim: true })]),
   });
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${String(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function formatElapsed(seconds: number): string {
+  if (seconds < 60) return `${String(seconds)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return `${String(minutes)}m ${String(remainder)}s`;
 }
 
 export function isSpilledToolOutput(output: string): boolean {

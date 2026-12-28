@@ -1,4 +1,13 @@
 export default {
+  draftWhileWaiting: '可以继续写下一条消息…',
+  firstUnknown: '未确认是否已发送，请先查看对话再决定是否重发。',
+  firstFailed: '消息未发送',
+  nextDraft: '未发送的草稿',
+  firstRestore: '恢复到输入框',
+  firstDismiss: '移除',
+  firstOccupied: '请先清空输入框再恢复草稿。',
+  firstStorageError: '当前窗口无法保存草稿，刷新前请先复制内容。',
+  firstAttachments: '含附件的消息',
   inputLabel: '消息输入框',
   placeholder: '输入消息…',
   placeholderHints: "输入 <kbd>{'@'}</kbd> 引用文件，以 <kbd>/</kbd> 开头使用命令或技能",

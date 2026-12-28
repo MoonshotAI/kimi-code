@@ -6,6 +6,10 @@ export const sessionWarningSchema = z.object({
   code: z.string(),
   message: z.string(),
   severity: z.enum(['info', 'warning', 'error']),
+  details: z.object({
+    project_paths: z.array(z.string()),
+    session_paths: z.array(z.string()),
+  }).optional(),
 });
 export type SessionWarning = z.infer<typeof sessionWarningSchema>;
 

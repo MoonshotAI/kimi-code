@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { allowMissing } from './primitives';
+
 const PLUGIN_SANDBOX_PERMISSIONS_WIRE = [
   'clipboardRead',
   'clipboardWrite',
@@ -220,6 +222,14 @@ export const pluginSkillInfoSchema = z.object({
 });
 export type PluginSkillInfoWire = z.infer<typeof pluginSkillInfoSchema>;
 
+export const pluginHookInfoSchema = z.object({
+  event: z.string(),
+  matcher: z.string().optional(),
+  command: z.string(),
+  timeout: z.number().int().min(1).max(600).optional(),
+});
+export type PluginHookInfoWire = z.infer<typeof pluginHookInfoSchema>;
+
 export const pluginPreviewTargetWireSchema = z.object({
   id: z.string(),
   display_name: z.string(),
@@ -235,6 +245,7 @@ export const pluginCapabilitiesSchema = z.object({
   target: pluginPreviewTargetWireSchema.optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcp_servers: z.array(pluginMcpServerInfoSchema),
+  hooks: z.array(pluginHookInfoSchema).optional(),
   backend: pluginBackendInfoSchema.optional(),
   static_agents: z.array(pluginStaticAgentInfoSchema).optional(),
   trust_level: pluginTrustLevelWireSchema.optional(),
@@ -249,6 +260,7 @@ export const pluginInfoSchema = pluginSummarySchema.extend({
   manifest_path: z.string().optional(),
   skills: z.array(pluginSkillInfoSchema),
   mcp_servers: z.array(pluginMcpServerInfoSchema),
+  hooks: z.array(pluginHookInfoSchema).optional(),
   backend: pluginBackendInfoSchema.optional(),
   shadowed_manifest_path: z.string().optional(),
   diagnostics: z.array(
@@ -474,12 +486,12 @@ export const pluginKvListResponseSchema = z.object({
 
 export const pluginKvGetResponseSchema = z.object({
   key: z.string(),
-  value: z.unknown(),
+  value: allowMissing(z.unknown()),
 });
 
 export const pluginKvPutRequestSchema = z
   .object({
-    value: z.unknown(),
+    value: allowMissing(z.unknown()),
   })
   .strict();
 
@@ -602,7 +614,7 @@ export const pluginBackendCallRequestSchema = z
 export type PluginBackendCallRequest = z.infer<typeof pluginBackendCallRequestSchema>;
 
 export const pluginBackendCallResponseSchema = z.object({
-  result: z.unknown(),
+  result: allowMissing(z.unknown()),
 });
 export type PluginBackendCallResponse = z.infer<typeof pluginBackendCallResponseSchema>;
 

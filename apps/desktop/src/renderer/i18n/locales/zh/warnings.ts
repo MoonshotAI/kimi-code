@@ -4,6 +4,17 @@ export default {
   noteLabel: '提示',
   agentWarningFallback: 'agent 警告',
   configWarningTitle: '配置告警',
+  missingDirs: {
+    title: '已跳过无法访问的附加目录',
+    singleTitle: '已跳过无法访问的附加目录：{path}',
+    projectMessage: '路径仍保留在 local.toml 中。恢复目录后，请重新加载项目',
+    sessionMessage: '路径仍保留在当前会话中。下次恢复会话时会重试',
+    mixedMessage: '路径仍保留在 local.toml 和当前会话中。恢复目录后，请重新加载项目并恢复会话',
+    project: '项目配置（local.toml）',
+    session: '当前会话',
+    both: '项目配置和当前会话',
+    copyPath: '复制路径',
+  },
   unhandledEvent: '未处理的事件:{type}',
   agentError: {
     title: '模型请求失败',

@@ -70,5 +70,7 @@ it('continues to load URLs that do not require an authorized blob request', asyn
   await settle();
 
   expect(api.getFileBlob).not.toHaveBeenCalled();
-  expect(host.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AAAA');
+  const img = host.querySelector('img');
+  expect(img?.getAttribute('src')).toBe('data:image/png;base64,AAAA');
+  expect(img?.getAttribute('decoding')).toBe('async');
 });

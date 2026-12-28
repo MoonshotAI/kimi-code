@@ -2,7 +2,6 @@ import { app } from 'electron';
 
 import { startCrashReporter } from '../diagnostics/crash-reporter';
 import { initMainLogging, log, logLaunchBanner, onStartupStep } from '../diagnostics/log';
-import { startWarmUpsAfter } from '../browser/browser-surface-warmup';
 import { enableMainCompileCache } from './compile-cache';
 import { e2eWindowMode } from './e2e-mode';
 import { registerAppSchemes } from './protocol';
@@ -56,7 +55,6 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
       packaged: app.isPackaged,
       log,
     })?.flushSoonAfter(onStartupStep);
-    startWarmUpsAfter(onStartupStep);
     logRuntimeEnvironmentBootIssue(log);
     logLaunchBanner();
     logPrPreviewBootOutcome(log);

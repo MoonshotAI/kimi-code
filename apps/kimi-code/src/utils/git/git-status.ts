@@ -100,7 +100,7 @@ export function createGitStatusCache(
       const watcher = headWatcher;
       headWatcher = null;
       if (watcher !== null) {
-        void watcher.close().catch(() => undefined);
+        closeHeadWatcher(watcher);
       }
     },
   };
@@ -160,14 +160,16 @@ export function createGitStatusCache(
   async function watchLocalHead(workDir: string): Promise<void> {
     const gitDir = await probeGitDir(workDir);
     if (disposed || gitDir === null) return;
+    let watcher: FSWatcher | undefined;
     try {
-      const watcher = new FSWatcher({
+      watcher = new FSWatcher({
         ignoreInitial: true,
         persistent: false,
         usePolling: true,
         interval: HEAD_POLL_INTERVAL_MS,
         ignorePermissionErrors: true,
       });
+      patchHeadWatcherThrottle(watcher);
       const onHead = (): void => {
         requestRefresh(true);
       };
@@ -177,7 +179,9 @@ export function createGitStatusCache(
       watcher.on('error', () => undefined);
       watcher.add(join(gitDir, 'HEAD'));
       headWatcher = watcher;
-    } catch {}
+    } catch {
+      if (watcher !== undefined) closeHeadWatcher(watcher);
+    }
   }
 
   function currentBranch(): string | null {
@@ -329,4 +333,51 @@ function formatDiffStats(status: GitStatus): string | null {
 function toTerminalHyperlink(text: string, url: string): string {
   if (!isSafeHttpUrl(url)) return text;
   return `\u001B]8;;${url}\u0007${text}\u001B]8;;\u0007`;
+}
+
+interface HeadThrottleState {
+  readonly timeoutObject?: ReturnType<typeof setTimeout>;
+  clear?(): unknown;
+}
+
+interface HeadWatcherPrivate {
+  closed?: boolean;
+  _throttled?: Map<unknown, Map<unknown, HeadThrottleState | null | undefined>>;
+  _throttle?: (...args: unknown[]) => HeadThrottleState | false | null | undefined;
+}
+
+function patchHeadWatcherThrottle(watcher: FSWatcher): void {
+  const internal = watcher as unknown as HeadWatcherPrivate;
+  const base = internal._throttle;
+  if (typeof base !== 'function') return;
+  internal._throttle = function (this: HeadWatcherPrivate, ...args: unknown[]) {
+    if (this.closed) return false;
+    const state = base.apply(this, args);
+    if (state) state.timeoutObject?.unref?.();
+    return state;
+  };
+}
+
+function closeHeadWatcher(watcher: FSWatcher): void {
+  try {
+    const throttled = (watcher as unknown as HeadWatcherPrivate)._throttled;
+    if (throttled instanceof Map) {
+      for (const bucket of throttled.values()) {
+        if (!(bucket instanceof Map)) continue;
+        for (const state of bucket.values()) {
+          if (!state) continue;
+          try {
+            if (typeof state.clear === 'function') state.clear();
+            else if (state.timeoutObject !== undefined) clearTimeout(state.timeoutObject);
+          } catch {
+            try {
+              if (state.timeoutObject !== undefined) clearTimeout(state.timeoutObject);
+            } catch {}
+          }
+        }
+      }
+    }
+  } finally {
+    void watcher.close().catch(() => undefined);
+  }
 }

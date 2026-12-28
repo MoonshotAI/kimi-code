@@ -3,12 +3,9 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 
 import { KIMI_BUILD_INFO } from '#/cli/build-info';
+import { getNativeCacheBase } from './cache-base';
 import { holdCacheLease, holdsCacheLease, markCacheUsed } from './cache-prune';
-import {
-  getNativeCacheBase,
-  getSeaAssetSource,
-  type NativeAssetSource,
-} from './native-assets';
+import { getSeaAssetSource, type NativeAssetSource } from './native-assets';
 import {
   WEB_ASSET_MANIFEST_VERSION as MANIFEST_VERSION,
   buildWebManifestKey,
@@ -179,7 +176,7 @@ export function getNativeWebAssetsDir(options: WebAssetOptions = {}): string | n
     }
     if (attempt === UNPACK_ATTEMPTS || manifest.files.length === 0 || holdsCacheLease(hashDir)) break;
   }
-  markCacheUsed(dirname(dirname(hashDir)));
+  markCacheUsed(dirname(hashDir));
   return cacheRoot;
 }
 
