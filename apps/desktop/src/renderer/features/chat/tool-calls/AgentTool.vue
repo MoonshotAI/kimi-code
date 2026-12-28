@@ -7,6 +7,7 @@ import { panelApiKey } from '../../../client/panel';
 import type { ToolCall } from '../../../core/client/types';
 import { ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey } from '../../../client/contracts';
 import { toolLabel } from '../../lib/toolMeta';
+import { parseArgRecord, str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 
@@ -25,17 +26,13 @@ interface AgentInput {
 }
 
 function parseAgentInput(arg: string): AgentInput {
-  if (!arg) return {};
-  try {
-    const obj = JSON.parse(arg) as Record<string, unknown>;
-    return {
-      description: typeof obj['description'] === 'string' ? obj['description'] : undefined,
-      subagentType: typeof obj['subagent_type'] === 'string' ? obj['subagent_type'] : undefined,
-      runInBackground: obj['run_in_background'] === true,
-    };
-  } catch {
-    return {};
-  }
+  const obj = parseArgRecord(arg);
+  if (!obj) return {};
+  return {
+    description: str(obj['description']),
+    subagentType: str(obj['subagent_type']),
+    runInBackground: obj['run_in_background'] === true,
+  };
 }
 
 const input = computed(() => parseAgentInput(props.tool.arg));
