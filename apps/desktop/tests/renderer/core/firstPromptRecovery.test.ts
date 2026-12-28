@@ -20,7 +20,8 @@ describe('starting a conversation after the create request times out', () => {
       const path = new URL(url).pathname;
       calls.push(path);
       if (options.method === 'POST') {
-        mark = JSON.parse(String(options.body)).metadata.client_create_id;
+        if (typeof options.body !== 'string') throw new Error('Expected a JSON request');
+        mark = JSON.parse(options.body).metadata.client_create_id;
         throw new DOMException('slow write', 'TimeoutError');
       }
       if (path.endsWith('/prompts')) return ready;
@@ -39,8 +40,10 @@ describe('starting a conversation after the create request times out', () => {
       await vi.waitFor(() => expect(calls.at(-1)).toBe('/api/v1/sessions/new/prompts'));
       expect(settled).toBe(false);
       release(saved ? response({ active: null, queued: [] }) : response(undefined, 40401));
-      if (saved) await expect(creation).resolves.toMatchObject({ id: 'new' });
-      else await expect(creation).rejects.toMatchObject({ code: 40401 });
+      const [result] = await Promise.allSettled([creation]);
+      expect(result).toMatchObject(saved
+        ? { status: 'fulfilled', value: { id: 'new' } }
+        : { status: 'rejected', reason: { code: 40401 } });
       expect(calls).toHaveLength(3);
     } finally {
       api.dispose();

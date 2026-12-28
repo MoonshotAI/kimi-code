@@ -161,9 +161,8 @@ describe('SessionManager', () => {
       program: { sessionControllerGeneration: 'generation-1', createSessionController: () => fake.service },
     } as unknown as ProjectInstance;
     const order: string[] = [];
-    let visible = true;
     const manager = makeSessionManager(workspaceManager(workspace), {
-      get: async (id: string) => id === 'other' || visible ? { projectId: workspace.id, cwd: workspace.root } : undefined,
+      get: async () => ({ projectId: workspace.id, cwd: workspace.root }),
     } as unknown as ISessionIndex);
     let publish!: (id: string) => void;
     let finish!: () => void;
@@ -174,7 +173,6 @@ describe('SessionManager', () => {
       await saving;
       order.push(result);
       if (result === 'rolled back') {
-        visible = false;
         throw new Error('index sync failed');
       }
       return fake.handle;
@@ -191,14 +189,12 @@ describe('SessionManager', () => {
       await manager.resume('other');
       const before = order.slice();
       finish();
-      if (result === 'rolled back') {
-        await expect(creation).rejects.toThrow('index sync failed');
-        expect(await Promise.all([resumed, second])).toEqual([undefined, undefined]);
-      } else {
-        await creation;
-        expect(await resumed).toBe(fake.handle);
-        expect(await second).toBe(fake.handle);
-      }
+      const [created] = await Promise.allSettled([creation]);
+      expect(created).toMatchObject(result === 'saved'
+        ? { status: 'fulfilled', value: fake.handle }
+        : { status: 'rejected', reason: { message: 'index sync failed' } });
+      const expected = result === 'saved' ? fake.handle : undefined;
+      expect(await Promise.all([resumed, second])).toEqual([expected, expected]);
       expect(before).toEqual(['other']);
       expect(order).toEqual(result === 'saved' ? ['other', result, id] : ['other', result]);
     } finally {

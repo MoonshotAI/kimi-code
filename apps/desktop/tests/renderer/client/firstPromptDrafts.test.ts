@@ -44,10 +44,8 @@ it('does not finish transferring the input until composition ends', async () => 
   const tab = await openTab();
   const first = tab.beginFirstPrompt('project', 1, { text: 'first' })!;
   tab.setFirstPromptComposition(first.id, true);
-  const done = vi.fn();
-  const handingOff = tab.whenFirstDraftSettles(first).then(done);
-  await Promise.resolve();
-  expect(done).not.toHaveBeenCalled();
+  const handingOff = tab.whenFirstDraftSettles(first);
+  expect(await Promise.race([handingOff, Promise.resolve('composing')])).toBe('composing');
   tab.writeFollowUp(first, { text: '继续' });
   tab.setFirstPromptComposition(first.id, false);
   await handingOff;

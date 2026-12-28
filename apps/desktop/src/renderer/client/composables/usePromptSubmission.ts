@@ -1,7 +1,4 @@
-import { nextTick } from 'vue';
-import { composerAttachmentStore } from '../lib/composerAttachmentStore';
-import { discardStashedEditorState } from '../../editor/runtime';
-import { beginFirstPrompt, settleFirstPrompt, whenFirstDraftSettles, type FirstPrompt } from '../lib/firstPromptDrafts';
+import { deliverFirstPrompt } from '../lib/firstPromptDrafts';
 import { promptStore } from '../stores/prompt';
 import { sendFlowHost, type SendFlowHost } from './sendFlowHost';
 import { useActiveSession } from './useActiveSession';
@@ -77,26 +74,6 @@ export function createPromptSubmission({ host, drafts, gates, pipeline }: Prompt
     if (outcome === 'rejected' || outcome === 'stopped') drafts.restoreUnsent(generation, gateSid, payload);
   }
 
-  async function submitFirst(workspace: string, payload: SubmitPayload, prompt: ReturnType<typeof pipeline.createPromptEnvelope>) {
-    const first = beginFirstPrompt(workspace, promptStore().draftEntryNonce, {
-      text: payload.restoreText ?? payload.text, snapshot: prompt.snapshot,
-    });
-    if (!first) return;
-    let outcome: Exclude<FirstPrompt['status'], 'pending'> = 'unknown';
-    try {
-      drafts.clearAfterDispatch(payload.snapshot);
-      const result = await pipeline.startSessionAndSendPrompt(workspace, prompt, first);
-      if (result.unconfirmed) return;
-      outcome = result.promptRejected || result.promptStopped || !result.sessionId ? 'failed' : 'accepted';
-    } finally {
-      await whenFirstDraftSettles(first);
-      settleFirstPrompt(first, outcome);
-      await nextTick();
-      discardStashedEditorState(first.id);
-      composerAttachmentStore.clear(first.id);
-    }
-  }
-
   async function dispatchSubmit(payload: SubmitPayload, release: () => void): Promise<void> {
     const gateSid = activeSessionId.value;
     const gateWsId = activeWorkspaceId.value;
@@ -117,7 +94,13 @@ export function createPromptSubmission({ host, drafts, gates, pipeline }: Prompt
         : drafts.nextGeneration();
     if (!gateSid && gateWsId) {
       release();
-      await submitFirst(gateWsId, payload, prompt);
+      await deliverFirstPrompt(
+        gateWsId,
+        promptStore().draftEntryNonce,
+        { text: payload.restoreText ?? payload.text, snapshot: prompt.snapshot },
+        () => drafts.clearAfterDispatch(payload.snapshot),
+        first => pipeline.startSessionAndSendPrompt(gateWsId, prompt, first),
+      );
       return;
     }
     if (!gateSid) {

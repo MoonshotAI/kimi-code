@@ -59,7 +59,7 @@ export class SessionManager implements ISessionManager {
   private readonly pendingResumes = new Map<string, Promise<ISessionScopeHandle | undefined>>();
   private readonly resumeFailures = new Map<string, Error>();
   private readonly reclaimed = new Set<string>();
-  private readonly pendingPublications = new Map<string, () => void>();
+  private readonly pendingPublications = new Map<string, { saved: boolean; publish: () => void }>();
   private readonly lifecycleChains = new Map<string, Promise<void>>();
   private readonly controllers = new Map<string, SessionControllerEntry>();
   private readonly controllerEntries = new Set<SessionControllerEntry>();
@@ -117,9 +117,22 @@ export class SessionManager implements ISessionManager {
       };
       if (options.sessionId !== undefined) return await this.serializeLifecycle(sessionId, create);
 
-      const published = new Promise<void>(resolve => this.pendingPublications.set(sessionId, resolve));
+      let release!: () => void;
+      const published = new Promise<void>(resolve => { release = resolve; });
+      const publication = {
+        saved: false,
+        publish() {
+          this.saved = true;
+          release();
+        },
+      };
+      this.pendingPublications.set(sessionId, publication);
       try {
-        return await this.serializeLifecycle(sessionId, create, published);
+        return await this.serializeLifecycle(sessionId, async () => {
+          const session = await create();
+          publication.publish();
+          return session;
+        }, published);
       } finally {
         this.pendingPublications.delete(sessionId);
       }
@@ -275,7 +288,9 @@ export class SessionManager implements ISessionManager {
       return changesOpenSession(options) ? inflight.then(() => this.resume(sessionId, options)) : inflight;
     }
     this.resumeFailures.delete(sessionId);
+    const publication = this.pendingPublications.get(sessionId);
     const promise = this.serializeLifecycle(sessionId, async () => {
+      if (publication && !publication.saved) return undefined;
       const entry = await this.controllerForSession(sessionId);
       if (entry === undefined) return undefined;
       return this.runControllerOperation(entry, (controller) => controller.resume(
@@ -534,7 +549,7 @@ export class SessionManager implements ISessionManager {
         this.reclaimed.delete(event.sessionId);
         this.sessions.set(event.sessionId, event.handle);
         this.owners.set(event.sessionId, entry);
-        this.pendingPublications.get(event.sessionId)?.();
+        this.pendingPublications.get(event.sessionId)?.publish();
         this.didCreateEmitter.fire(event);
       }));
       subscriptions.add(controller.onWillCloseSession((event) => this.willCloseEmitter.fire(event)));

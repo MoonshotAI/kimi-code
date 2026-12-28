@@ -1,7 +1,8 @@
-import { shallowReactive } from 'vue';
+import { shallowReactive, nextTick } from 'vue';
 import { v4 as randomUUID } from 'uuid';
 
 import { parseComposerSnapshot, type ComposerDocumentSnapshot } from '../../editor/model';
+import { discardStashedEditorState } from '../../editor/runtime';
 import { composerAttachmentStore } from './composerAttachmentStore';
 
 export interface SavedInput {
@@ -98,15 +99,45 @@ export function pendingFirstPrompt(key: string | undefined) {
   return item?.status === 'pending' ? item : undefined;
 }
 
-export function beginFirstPrompt(workspace: string, entry: number, original: SavedInput) {
+export function beginFirstPrompt(workspace: string, entry: number, original: SavedInput, clear?: () => void) {
   readTab();
   if (Array.from(records.values()).some(item => item.workspace === workspace && item.status === 'pending')) return;
   const item = shallowReactive<FirstPrompt>({
     id: 'first:' + randomUUID(), workspace, original, entry, status: 'pending',
   });
-  records.set(item.id, item);
   save(item);
+  if (!item.storageError) clear?.();
+  records.set(item.id, item);
   return item;
+}
+
+export async function deliverFirstPrompt(
+  workspace: string,
+  entry: number,
+  original: SavedInput,
+  clear: () => void,
+  send: (first: FirstPrompt) => Promise<{
+    sessionId: string | null;
+    promptRejected: boolean;
+    promptStopped?: boolean;
+    unconfirmed?: boolean;
+  }>,
+) {
+  const first = beginFirstPrompt(workspace, entry, original, clear);
+  if (!first) return;
+  let outcome: Exclude<FirstPrompt['status'], 'pending'> = 'unknown';
+  try {
+    const result = await send(first);
+    if (!result.unconfirmed) {
+      outcome = result.promptRejected || result.promptStopped || !result.sessionId ? 'failed' : 'accepted';
+    }
+  } finally {
+    await whenFirstDraftSettles(first);
+    settleFirstPrompt(first, outcome);
+    await nextTick();
+    discardStashedEditorState(first.id);
+    composerAttachmentStore.clear(first.id);
+  }
 }
 
 export function bindFirstPrompt(item: FirstPrompt, session: string) {

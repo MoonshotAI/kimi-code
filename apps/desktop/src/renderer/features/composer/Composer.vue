@@ -52,7 +52,7 @@ import {
   commandNeedsProjectTrust,
   planFolderAttachment,
 } from '../../client/lib';
-import { composerSessionScope } from '../../core/lib';
+import { composerSessionScope, draftStorageKey, safeGetString } from '../../core/lib';
 import {
   Icon,
   IconButton,
@@ -1389,7 +1389,12 @@ function restoreFirstInput(first: FirstPrompt, field: 'original' | 'followUp'): 
   if (!saved || !editor || firstPrompt.value || !isEmpty() || editor.getText() || !firstPrompts.value.includes(first)) return;
   loadForEdit(saved.text, saved.snapshot);
   if (saved.snapshot) saveDraftSnapshot(scopeId.value, saved.snapshot);
-  takeFirstDraft(first, field);
+  else saveDraft(scopeId.value, saved.text);
+  const copied = saved.snapshot
+    ? JSON.stringify(loadRestorableDraftSnapshot(scopeId.value)) === JSON.stringify(saved.snapshot)
+    : safeGetString(draftStorageKey(scopeId.value)) === saved.text;
+  if (copied) takeFirstDraft(first, field);
+  else first.storageError = true;
 }
 
 function restoreAfterFirst(): void {
