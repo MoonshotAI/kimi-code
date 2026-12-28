@@ -112,14 +112,20 @@ function distribute(
 			});
 		if (candidates.length === 0) return;
 
-		const totalWeight = candidates.reduce((sum, { entry, index }) => {
-			return sum + (mode === "grow" ? (entry.grow ?? 0) : (entry.shrink ?? 1) * Math.max(1, sizes[index]!));
-		}, 0);
+		const weights = candidates.map(({ entry, index }) =>
+			mode === "grow" ? (entry.grow ?? 0) : (entry.shrink ?? 1) * Math.max(1, sizes[index]!),
+		);
+		let remainingWeight = weights.reduce((sum, weight) => sum + weight, 0);
 		let distributed = 0;
-		for (const { entry, index } of candidates) {
+		for (let i = 0; i < candidates.length; i++) {
 			if (remaining <= 0) break;
-			const weight = mode === "grow" ? (entry.grow ?? 0) : (entry.shrink ?? 1) * Math.max(1, sizes[index]!);
-			const proposed = Math.max(1, Math.floor((remaining * weight) / totalWeight));
+			const { entry, index } = candidates[i]!;
+			const weight = weights[i]!;
+			const proposed =
+				i === candidates.length - 1 || remainingWeight <= weight
+					? remaining
+					: Math.round((remaining * weight) / remainingWeight);
+			remainingWeight -= weight;
 			const capacity =
 				mode === "grow"
 					? (entry.maxSize ?? Number.MAX_SAFE_INTEGER) - sizes[index]!
