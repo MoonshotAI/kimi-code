@@ -2,6 +2,7 @@
 import { computed, createApp, defineComponent, h, nextTick, ref } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clientPinia, sessionShellStore } from '../../src/renderer/client/stores';
+import { setServerHostProfile } from '../../src/renderer/core/composables';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
@@ -38,7 +39,11 @@ vi.mock('../../src/renderer/features', async (importOriginal) => {
 import Sidebar from '../../src/renderer/components/Sidebar.vue';
 
 let unmount: () => void = () => undefined;
-beforeEach(() => { sessionShellStore().mainView = 'chat'; });
+beforeEach(() => {
+  sessionShellStore().mainView = 'chat';
+  setServerHostProfile('desktop');
+});
+afterEach(() => setServerHostProfile(null));
 afterEach(() => { unmount(); document.body.replaceChildren(); sessionShellStore().mainView = 'chat'; });
 
 it('has Tower Projects directly below Extensions; only the open page is marked, and a second click closes it', async () => {

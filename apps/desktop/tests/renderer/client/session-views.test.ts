@@ -437,6 +437,33 @@ describe('Tower Projects in the session list', () => {
     load.mockRestore();
   });
 
+  it('shows more for a folder with Tower chats only while ordinary sessions follow, and leaves other folders alone', async () => {
+    seedTowerFolders();
+    const ordinaryLeft = new Map([['chat-both', false], ['own', true]]);
+    const listSessions = vi.fn(async ({ beforeId }: { beforeId?: string }) => ({
+      items: ordinaryLeft.get(beforeId ?? '') === true ? [sessionRow('older', { workspaceId: 'wd_both' })] : [],
+      hasMore: false,
+    }));
+    initClientApi(createFakeKimiWebApi({ listSessions } as never));
+    workspacesStore().workspaces = [...workspacesStore().workspaces, { additionalDirs: [], sessionCount: 1, id: 'wm_plain', root: '/repo/plain', name: 'plain', kind: 'managed' }];
+    sessionsStore().appendSession(sessionRow('plain-1', { workspaceId: 'wm_plain', cwd: '/repo/plain' }));
+    workspacesStore().sessionsHasMoreByWorkspace = { wd_both: true, wm_plain: true };
+    workspacesStore().sessionsCursorByWorkspace = { wd_both: 'chat-both', wm_plain: 'plain-1' };
+    const hasMore = (id: string) => workspaceGroups.value.find((group) => group.workspace.id === id)?.hasMore;
+    const stop = useTowerOnlyFolders().observeFolderShowMore();
+
+    expect(hasMore('wm_plain')).toBe(true);
+    await vi.waitFor(() => expect(listSessions).toHaveBeenCalledTimes(1));
+    expect(listSessions.mock.calls[0]![0]).toMatchObject({ workspaceId: 'wd_both', beforeId: 'chat-both', excludeProjectChats: true });
+    expect(hasMore('wd_both')).toBe(false);
+
+    workspacesStore().sessionsCursorByWorkspace = { wd_both: 'own', wm_plain: 'plain-1' };
+    await vi.waitFor(() => expect(hasMore('wd_both')).toBe(true));
+    expect(listSessions.mock.calls.map(([query]) => query.workspaceId)).toEqual(['wd_both', 'wd_both']);
+    stop();
+    resetClientApi();
+  });
+
   it('never shows the main chat of a project as pinned, and names the project on its other chats', () => {
     seedTowerFolders();
     sessionsStore().appendSession(sessionRow('other', { workspaceId: 'wd_tower', cwd: '/repo/tower', projectId: 'p1' }));
