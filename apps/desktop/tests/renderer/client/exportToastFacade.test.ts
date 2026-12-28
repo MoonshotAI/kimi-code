@@ -9,6 +9,7 @@ import { useSessionToasts } from '../../../src/renderer/client/composables/useSe
 const clientApiMock: Record<string, unknown> = {};
 let events: ToastEvent[] = [];
 const cleanups: Array<() => void> = [];
+const exportResolvers: Array<() => void> = [];
 
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi(clientApiMock as never));
@@ -34,13 +35,30 @@ beforeEach(() => {
   cleanups.push(useSessionToasts().observeActionToastDismiss());
 });
 
-afterEach(() => {
+afterEach(async () => {
+  for (const settle of exportResolvers.splice(0)) settle();
+  await vi.advanceTimersByTimeAsync(0);
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
   resetClientApi();
   resetKimiClientDeps();
+
 });
+
+function deferredExport() {
+  let resolveFn!: (value: { blob: Blob; fileName: string }) => void;
+  let rejectFn!: (error: Error) => void;
+  clientApiMock.exportSession = vi.fn(() => new Promise((resolve, reject) => {
+    resolveFn = resolve;
+    rejectFn = reject;
+    exportResolvers.push(() => resolve({ blob: new Blob(['zip']), fileName: 's1.zip' }));
+  }));
+  return {
+    resolve: (value: { blob: Blob; fileName: string }) => resolveFn(value),
+    reject: (error: Error) => rejectFn(error),
+  };
+}
 
 describe('exportSessionWithToast', () => {
   it('shows completion when export finishes before the running delay', async () => {
@@ -54,8 +72,7 @@ describe('exportSessionWithToast', () => {
   });
 
   it('replaces a visible running toast when a slow export completes', async () => {
-    let resolveExport!: (value: { blob: Blob; fileName: string }) => void;
-    clientApiMock.exportSession = vi.fn(() => new Promise((resolve) => { resolveExport = resolve; }));
+    const { resolve: resolveExport } = deferredExport();
 
     const pending = useSessionToasts().exportSessionWithToast('s1');
     await vi.advanceTimersByTimeAsync(400);
@@ -99,8 +116,7 @@ describe('exportSessionWithToast', () => {
   });
 
   it('dismisses the matching running toast when a slow export fails', async () => {
-    let rejectExport!: (error: Error) => void;
-    clientApiMock.exportSession = vi.fn(() => new Promise((_, reject) => { rejectExport = reject; }));
+    const { reject: rejectExport } = deferredExport();
 
     const pending = useSessionToasts().exportSessionWithToast('s1');
     await vi.advanceTimersByTimeAsync(400);
