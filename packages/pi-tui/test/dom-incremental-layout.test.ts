@@ -443,7 +443,7 @@ describe("incremental layout", () => {
 		document.root.append(squeezed, new TextCanvas("s"));
 		assert.deepStrictEqual(render(), ["  s"]);
 
-		live.lines = ["aa"];
+		live.lines = ["aaaa"];
 		assert.deepStrictEqual(render(), ["  a"]);
 	});
 
