@@ -17,7 +17,7 @@ import {
   type StatusReportView,
   type UsageReportView,
 } from '../components/dialogs/report-content';
-import { ReportDialog, type ReportAction } from '../components/dialogs/report-dialog';
+import { openReportDialog } from '../components/dialogs/report-dialog';
 import { mcpStatusReportParts, sortedServers } from '../components/messages/mcp-status-panel';
 import { statusReportParts } from '../components/messages/status-panel';
 import {
@@ -28,7 +28,7 @@ import {
 } from '../components/messages/usage-panel';
 import type { AppState, ManagedWorkspaceSummary } from '../types';
 import { isExperimentalFlagEnabled } from './experimental-flags';
-import { LiveReport, type Resource } from './live-report';
+import { LiveReport, type ReportAction, type Resource } from './live-report';
 import { t, type LocalizedText } from '#/tui/i18n';
 import { quotaUsageRows } from '#/utils/usage/usage-format';
 import {
@@ -324,8 +324,10 @@ interface McpReportView {
 const lastProbes = new WeakMap<SlashCommandHost['harness'], Map<string, readonly McpServerRow[]>>();
 
 function openStatusDialog(host: SlashCommandHost, ui: TuiDomScreen, tab: StatusTab): void {
-  const labels = STATUS_TABS.map((name) => t(STATUS_TAB_LABELS[name]));
-  const dialog = new ReportDialog(ui, host.state, labels, STATUS_TABS.indexOf(tab));
+  const dialog = openReportDialog(ui, host.state, {
+    tabs: STATUS_TABS.map((name) => t(STATUS_TAB_LABELS[name])),
+    selectedTab: STATUS_TABS.indexOf(tab),
+  });
   const report = new LiveReport(dialog);
   const { session } = host;
   const managed = managedProviderKey(host) !== undefined;
@@ -337,7 +339,7 @@ function openStatusDialog(host: SlashCommandHost, ui: TuiDomScreen, tab: StatusT
   const usage = session === undefined ? undefined : report.load(() => session.getUsage());
   const plan = managed ? report.load(() => planUsage(host)) : undefined;
   const shown = (): StatusTab => STATUS_TABS[dialog.selectedTab] ?? 'Status';
-  report.open({
+  report.show({
     view: (): StatusDialogView => {
       const { appState } = host.state;
       const runtime = status?.current;
@@ -365,11 +367,11 @@ function openStatusDialog(host: SlashCommandHost, ui: TuiDomScreen, tab: StatusT
 }
 
 function openMcpDialog(host: SlashCommandHost, ui: TuiDomScreen): void {
-  const report = new LiveReport(new ReportDialog(ui, host.state, 'MCP'));
+  const report = new LiveReport(openReportDialog(ui, host.state, { title: 'MCP' }));
   const { session } = host;
   const servers = session === undefined ? probeServers(host, report) : sessionServers(session, report);
   const order = rowOrder();
-  report.open({
+  report.show({
     view: (): McpReportView => {
       const { current } = servers;
       return {

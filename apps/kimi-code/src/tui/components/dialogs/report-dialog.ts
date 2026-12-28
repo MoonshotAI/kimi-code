@@ -1,391 +1,444 @@
-import {
-  Key,
-  matchesKey,
-  visibleWidth,
-  type TuiDomScreen,
-} from '@moonshot-ai/pi-tui';
+import { Key, matchesKey, type TuiDomScreen } from '@moonshot-ai/pi-tui';
 import {
   Box,
   Dialog,
+  eventMap,
+  ResizeObserver,
   ScrollView,
   Span,
   TextBlock,
   themeColor,
-  withAlpha,
+  TuiCustomEvent,
+  type DialogEventMap,
   type Element,
-  type TextBlockStyle,
+  type TuiDocument,
   type TuiKeyboardEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
-import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
+import { Toast } from '#/tui/components/chrome/toast';
+import { CONTROL_ACTIVE_BG, CONTROL_HOVER_BG } from '#/tui/components/ui/styles';
 import { BRAILLE_SPINNER_FRAMES } from '#/tui/constant/rendering';
 import { t } from '#/tui/i18n';
 import type { ColorToken } from '#/tui/theme';
-import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { TUIState } from '#/tui/tui-state';
-import { copySelectionWithToast } from '#/tui/utils/copy-selection';
+import { copySelection } from '#/tui/utils/copy-selection';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 
-const TITLE_LEFT = 2;
-const TAB_GAP = 1;
+import { PointerPressTracker } from './dialog-elements';
+import { openHostDialog } from './form-elements';
+
+const FRAME_INSET = 2;
 const MIN_WIDTH = 64;
 const MAX_WIDTH = 96;
-const TABBED_SIZE = { width: MIN_WIDTH, height: 19 };
+const TABBED_WIDTH = 64;
+const TABBED_HEIGHT = 19;
 const PADDING_X = 2;
 const PADDING_Y = 1;
-const HOVER_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered);
-const PRESSED_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pressed);
+const COPY_FAILED_TOAST_MS = 5000;
 
-const CONTROL: Partial<TextBlockStyle> = { color: themeColor('textMuted'), bold: false };
-const CONTROL_HOVERED: Partial<TextBlockStyle> = { color: themeColor('text') };
-const CONTROL_PRESSED: Partial<TextBlockStyle> = { color: themeColor('primary') };
-const TAB_SELECTED: Partial<TextBlockStyle> = { color: themeColor('primary'), bold: true };
-
-export interface ReportAction {
-  readonly label: string;
-  readonly run: () => void;
+export interface SpinnerGlyphOptions {
+  tone?: ColorToken;
 }
 
 export class SpinnerGlyph extends Span {
-  constructor(tone: ColorToken) {
+  #tone: ColorToken = 'primary';
+
+  constructor(options: SpinnerGlyphOptions = {}) {
     super(BRAILLE_SPINNER_FRAMES[0]);
-    Object.assign(this.style, { color: themeColor(tone), ...DECORATION });
+    this.style.userSelect = 'none';
+    this.style.pointerEvents = 'none';
+    this.tone = options.tone ?? 'primary';
   }
+
+  get tone(): ColorToken {
+    return this.#tone;
+  }
+
+  set tone(value: ColorToken) {
+    this.#tone = value;
+    this.style.color = themeColor(value);
+  }
+}
+
+export interface CopyTextOptions {
+  text?: string;
+  tone?: ColorToken;
+  copy?: string;
 }
 
 export class CopyText extends TextBlock {
-  readonly copy: string;
-  private readonly tone: ColorToken;
+  #tone: ColorToken = 'text';
+  #copy: string | undefined;
 
-  constructor(text: string, tone: ColorToken, copy = text) {
-    super(text);
-    this.copy = copy;
-    this.tone = tone;
-    this.style.color = themeColor(tone);
-    this.addEventListener('pointerenter', () => this.hover(true));
-    this.addEventListener('pointerleave', () => this.hover(false));
+  constructor(options: CopyTextOptions = {}) {
+    super();
+    this.style['&:hover'] = { underline: true };
+    this.text = options.text ?? '';
+    this.tone = options.tone ?? 'text';
+    this.#copy = options.copy;
   }
 
-  hover(hovered: boolean): void {
-    this.style.underline = hovered || undefined;
+  get text(): string {
+    return this.textContent;
   }
 
-  sameAs(other: Element): boolean {
-    return (
-      other instanceof CopyText &&
-      other.textContent === this.textContent &&
-      other.copy === this.copy &&
-      other.tone === this.tone
-    );
+  set text(value: string) {
+    this.textContent = value;
+  }
+
+  get tone(): ColorToken {
+    return this.#tone;
+  }
+
+  set tone(value: ColorToken) {
+    this.#tone = value;
+    this.style.color = themeColor(value);
+  }
+
+  get copy(): string {
+    return this.#copy ?? this.text;
+  }
+
+  set copy(value: string) {
+    this.#copy = value;
   }
 }
 
-const shownReports = new WeakMap<TuiDomScreen, ReportDialog>();
+export interface ReportDialogOptions {
+  title?: string;
+  tabs?: readonly string[];
+  selectedTab?: number;
+  pages?: readonly (readonly Element[])[];
+  actionLabel?: string;
+}
 
-export class ReportDialog {
-  private readonly host: TuiDomScreen;
-  private readonly state: Pick<TUIState, 'activeDialog'>;
-  private readonly dialog = new Dialog();
-  private readonly view = new ScrollView();
-  private readonly heading = new TextBlock('');
-  private readonly tabs: readonly TextBlock[];
-  private readonly tabListeners: (() => void)[] = [];
-  private selected: number;
-  private pages: readonly (readonly Element[])[] = [];
-  private readonly footer = new TextBlock('');
-  private readonly closeButton = new TextBlock(' Esc ');
-  private readonly actionButton = new TextBlock();
-  private readonly actionLabel = new Span('');
-  private readonly ticker = new SpinnerTicker(() => this.tick());
-  private glyphs: readonly SpinnerGlyph[] = [];
-  private action: ReportAction | undefined;
-  private disposeEffect: (() => void) | undefined;
-  private closed = false;
+export interface ReportDialogEventMap extends DialogEventMap {
+  tabchange: TuiCustomEvent<{ readonly index: number }>;
+  actioninvoke: TuiCustomEvent<undefined>;
+}
 
-  constructor(
-    host: TuiDomScreen,
-    state: Pick<TUIState, 'activeDialog'>,
-    title: string | readonly string[],
-    selected = 0,
-  ) {
-    this.host = host;
-    this.state = state;
-    this.tabs = typeof title === 'string' ? [] : title.map((label) => new TextBlock(` ${label} `));
-    this.selected = selected;
-    Object.assign(this.dialog.style, { minWidth: MIN_WIDTH, maxWidth: MAX_WIDTH });
-    if (this.tabs.length > 0) Object.assign(this.dialog.style, TABBED_SIZE);
-    this.dialog.closeOnOutsideClick = true;
-    Object.assign(this.view.style, {
-      flexGrow: 1,
-      gap: 1,
-      borderStyle: 'rounded',
-      borderColor: themeColor('primary'),
-      paddingTop: PADDING_Y,
-      paddingRight: PADDING_X,
-      paddingBottom: PADDING_Y,
-      paddingLeft: PADDING_X,
-      overscrollBehavior: 'contain',
+const connectedReports = new WeakMap<TuiDocument, ReportDialog>();
+
+export class ReportDialog extends Dialog {
+  declare readonly [eventMap]: ReportDialogEventMap;
+
+  readonly #view = new ScrollView();
+  readonly #page = new Box();
+  readonly #heading = new TextBlock();
+  readonly #tabBar = new Box();
+  readonly #closeButton = new TextBlock(' Esc ');
+  readonly #scrollHint = new TextBlock();
+  readonly #actionButton = new TextBlock();
+  readonly #actionText = new Span('');
+  readonly #press = new PointerPressTracker();
+  readonly #ticker = new SpinnerTicker(() => {
+    for (const glyph of this.#glyphs) glyph.textContent = this.#ticker.current;
+  });
+  #glyphs: readonly SpinnerGlyph[] = [];
+  #sizeObserver: ResizeObserver | null = null;
+  #document: TuiDocument | null = null;
+  #title = '';
+  #tabs: readonly string[] = [];
+  #selectedTab = 0;
+  #pages: readonly (readonly Element[])[] = [];
+  #actionLabel = '';
+
+  constructor(options: ReportDialogOptions = {}) {
+    super();
+
+    this.closeOnOutsideClick = true;
+    this.style.minWidth = MIN_WIDTH;
+    this.style.maxWidth = MAX_WIDTH;
+
+    this.#view.style.flexGrow = 1;
+    this.#view.style.borderStyle = 'rounded';
+    this.#view.style.borderColor = themeColor('primary');
+    this.#view.style.paddingTop = PADDING_Y;
+    this.#view.style.paddingRight = PADDING_X;
+    this.#view.style.paddingBottom = PADDING_Y;
+    this.#view.style.paddingLeft = PADDING_X;
+    this.#view.style.overscrollBehavior = 'contain';
+    this.#page.style.gap = 1;
+    this.#view.append(this.#page);
+
+    this.#heading.style.position = 'absolute';
+    this.#heading.style.top = 0;
+    this.#heading.style.left = FRAME_INSET;
+    this.#heading.style.color = themeColor('primary');
+    this.#heading.style.bold = true;
+    this.#heading.style.userSelect = 'none';
+
+    this.#tabBar.style.position = 'absolute';
+    this.#tabBar.style.top = 0;
+    this.#tabBar.style.left = FRAME_INSET;
+    this.#tabBar.style.flexDirection = 'row';
+    this.#tabBar.style.gap = 1;
+    this.#tabBar.style.userSelect = 'none';
+
+    this.#closeButton.style.position = 'absolute';
+    this.#closeButton.style.top = 0;
+    this.#closeButton.style.right = FRAME_INSET;
+    this.#closeButton.style.userSelect = 'none';
+    styleFrameControl(this.#closeButton);
+
+    this.#scrollHint.style.position = 'absolute';
+    this.#scrollHint.style.bottom = 0;
+    this.#scrollHint.style.left = FRAME_INSET;
+    this.#scrollHint.style.color = themeColor('textMuted');
+    this.#scrollHint.style.userSelect = 'none';
+
+    const actionKey = new Span('R');
+    actionKey.style.color = themeColor('primary');
+    actionKey.style.bold = true;
+    this.#actionText.style.color = themeColor('text');
+    this.#actionButton.append(' ', actionKey, this.#actionText);
+    this.#actionButton.style.position = 'absolute';
+    this.#actionButton.style.bottom = 0;
+    this.#actionButton.style.right = FRAME_INSET;
+    this.#actionButton.style.userSelect = 'none';
+    this.#actionButton.style['&:hover'] = { backgroundColor: CONTROL_HOVER_BG };
+    this.#actionButton.style['&:active'] = { backgroundColor: CONTROL_ACTIVE_BG };
+
+    this.append(
+      this.#view,
+      this.#heading,
+      this.#tabBar,
+      this.#closeButton,
+      this.#scrollHint,
+      this.#actionButton,
+    );
+
+    this.#press.watch(this.#view);
+    this.#view.addEventListener('click', (event) => {
+      if (
+        event.target instanceof CopyText &&
+        event.detail === 1 &&
+        this.#press.isPlainClick(event)
+      ) {
+        void this.#copy(event.target.copy);
+      }
     });
-    Object.assign(this.heading.style, {
-      position: 'absolute',
-      top: 0,
-      left: TITLE_LEFT,
-      color: themeColor('primary'),
-      bold: true,
-      userSelect: 'none',
+    this.#view.addEventListener('scroll', () => {
+      this.#syncScrollHint();
     });
-    if (typeof title === 'string') this.setTitle(title);
-    let left = TITLE_LEFT;
-    for (const tab of this.tabs) {
-      Object.assign(tab.style, { position: 'absolute', top: 0, left, userSelect: 'none' });
-      left += visibleWidth(tab.textContent) + TAB_GAP;
-    }
-    this.styleTabs();
-    Object.assign(this.closeButton.style, {
-      position: 'absolute',
-      top: 0,
-      right: 2,
-      userSelect: 'none',
-      ...CONTROL,
+    this.#closeButton.addEventListener('click', () => {
+      this.close();
     });
-    Object.assign(this.footer.style, {
-      position: 'absolute',
-      bottom: 0,
-      left: 2,
-      color: themeColor('textMuted'),
-      userSelect: 'none',
+    this.#actionButton.addEventListener('click', () => {
+      this.#invokeAction();
     });
-    const key = new Span('R');
-    Object.assign(key.style, { color: themeColor('primary'), bold: true });
-    this.actionLabel.style.color = themeColor('text');
-    this.actionButton.append(' ', key, this.actionLabel);
-    Object.assign(this.actionButton.style, {
-      position: 'absolute',
-      bottom: 0,
-      right: 2,
-      userSelect: 'none',
+    this.addEventListener('keydown', (event) => {
+      if (!event.defaultPrevented && this.#handleKey(event)) event.preventDefault();
     });
-    this.actionButton.hidden = true;
-    const titles = this.tabs.length > 0 ? this.tabs : [this.heading];
-    this.dialog.append(this.view, ...titles, this.closeButton, this.footer, this.actionButton);
-    this.listen();
+
+    this.title = options.title ?? '';
+    this.tabs = options.tabs ?? [];
+    this.selectedTab = options.selectedTab ?? 0;
+    this.pages = options.pages ?? [];
+    this.actionLabel = options.actionLabel ?? '';
   }
 
-  get isOpen(): boolean {
-    return !this.closed;
+  get title(): string {
+    return this.#title;
+  }
+
+  set title(value: string) {
+    this.#title = value;
+    this.#heading.textContent = value === '' ? '' : ` ${value} `;
+  }
+
+  get tabs(): readonly string[] {
+    return this.#tabs;
+  }
+
+  set tabs(value: readonly string[]) {
+    this.#tabs = [...value];
+    const tabbed = value.length > 0;
+    this.style.width = tabbed ? TABBED_WIDTH : undefined;
+    this.style.height = tabbed ? TABBED_HEIGHT : undefined;
+    this.#heading.hidden = tabbed;
+    this.#tabBar.hidden = !tabbed;
+    this.#tabBar.replaceChildren(
+      ...value.map((label, index) => {
+        const tab = new TextBlock(` ${label} `);
+        tab.addEventListener('click', () => {
+          this.#requestTab(index);
+        });
+        return tab;
+      }),
+    );
+    this.#styleTabs();
   }
 
   get selectedTab(): number {
-    return this.selected;
+    return this.#selectedTab;
   }
 
-  setTitle(title: string): void {
-    const text = ` ${title} `;
-    if (this.heading.textContent === text) return;
-    this.heading.textContent = text;
-    this.host.requestRender();
+  set selectedTab(value: number) {
+    if (value === this.#selectedTab) return;
+    this.#selectedTab = value;
+    this.#styleTabs();
+    this.#page.replaceChildren(...(this.#pages[value] ?? []));
+    this.#view.scrollTop = 0;
   }
 
-  show(pages: readonly (readonly Element[])[]): void {
-    const { width } = this.dialog.getBoundingClientRect();
-    this.dialog.style.minWidth = Math.max(this.dialog.style.minWidth ?? MIN_WIDTH, width);
-    const shown = reuse([...this.view.children], pages[this.selected] ?? []);
-    this.pages = pages.map((page, index) => (index === this.selected ? shown : page));
-    reconcileBoxChildren(this.view, shown);
-    this.glyphs = this.pages.flat().flatMap((element) => instancesOf(SpinnerGlyph, element));
-    if (this.glyphs.length > 0 && !this.closed) this.ticker.start();
-    else this.ticker.stop();
-    this.host.requestRender();
+  get pages(): readonly (readonly Element[])[] {
+    return this.#pages;
   }
 
-  setAction(action: ReportAction | undefined): void {
-    this.action = action;
-    const label = action === undefined ? '' : ` ${action.label} `;
-    if (this.actionButton.hidden === (action === undefined) && this.actionLabel.textContent === label) return;
-    this.actionButton.hidden = action === undefined;
-    this.actionButton.style.backgroundColor = undefined;
-    this.actionLabel.textContent = label;
-    this.host.requestRender();
+  set pages(value: readonly (readonly Element[])[]) {
+    const { width } = this.getBoundingClientRect();
+    this.style.minWidth = Math.max(this.style.minWidth ?? MIN_WIDTH, width);
+    const shown = reuse([...this.#page.children], value[this.#selectedTab] ?? []);
+    this.#pages = value.map((page, index) => (index === this.#selectedTab ? shown : page));
+    reconcileChildren(this.#page, shown);
+    this.#glyphs = this.#pages.flat().flatMap((element) => spinnerGlyphs(element));
+    this.#syncTicker();
   }
 
-  addEventListener(type: 'close' | 'tabchange', listener: () => void): void {
-    if (type === 'tabchange') this.tabListeners.push(listener);
-    else this.dialog.addEventListener(type, listener);
+  get actionLabel(): string {
+    return this.#actionLabel;
   }
 
-  open(): void {
-    const { host, state } = this;
-    shownReports.get(host)?.dialog.close();
-    shownReports.set(host, this);
-    host.resetTextSelection();
-    if (state.activeDialog === null) state.activeDialog = 'report';
-    host.document.root.append(this.dialog);
-    this.dialog.showModal();
-    this.disposeEffect = host.addLayoutEffect(() => this.afterLayout());
+  set actionLabel(value: string) {
+    this.#actionLabel = value;
+    this.#actionButton.hidden = value === '';
+    this.#actionText.textContent = ` ${value} `;
   }
 
-  close(): void {
-    this.dialog.close();
-  }
-
-  private listen(): void {
-    const close = this.closeButton;
-    close.addEventListener('pointerenter', () => Object.assign(close.style, CONTROL_HOVERED));
-    close.addEventListener('pointerleave', () => Object.assign(close.style, CONTROL));
-    close.addEventListener('pointerdown', (event) => {
-      event.preventDefault();
-      Object.assign(close.style, CONTROL_PRESSED);
+  override connectedCallback(): void {
+    super.connectedCallback();
+    const document = this.ownerDocument;
+    if (document === null) return;
+    connectedReports.get(document)?.close();
+    connectedReports.set(document, this);
+    this.#document = document;
+    this.#sizeObserver = new ResizeObserver(() => {
+      this.#syncScrollHint();
     });
-    close.addEventListener('pointerup', () => Object.assign(close.style, CONTROL_HOVERED));
-    close.addEventListener('click', () => this.dialog.close());
-    const action = this.actionButton;
-    action.addEventListener('pointerenter', () => {
-      action.style.backgroundColor = HOVER_BACKGROUND;
-    });
-    action.addEventListener('pointerleave', () => {
-      action.style.backgroundColor = undefined;
-    });
-    action.addEventListener('pointerdown', (event) => {
-      event.preventDefault();
-      action.style.backgroundColor = PRESSED_BACKGROUND;
-    });
-    action.addEventListener('pointerup', () => {
-      action.style.backgroundColor = HOVER_BACKGROUND;
-    });
-    action.addEventListener('click', () => this.action?.run());
-    this.tabs.forEach((tab, index) => {
-      const idle = (): boolean => index !== this.selected;
-      tab.addEventListener('pointerenter', () => {
-        if (idle()) Object.assign(tab.style, CONTROL_HOVERED);
-      });
-      tab.addEventListener('pointerleave', () => {
-        if (idle()) Object.assign(tab.style, CONTROL);
-      });
-      tab.addEventListener('pointerdown', (event) => {
-        event.preventDefault();
-        if (idle()) Object.assign(tab.style, CONTROL_PRESSED);
-      });
-      tab.addEventListener('click', () => this.selectTab(index));
-    });
-    this.view.addEventListener('click', ({ target }) => {
-      if (target instanceof CopyText && !this.host.hasActiveSelection()) {
-        void copySelectionWithToast(this.host, target.copy);
-      }
-    });
-    this.dialog.addEventListener('keydown', (event) => this.handleKeyDown(event));
-    this.dialog.addEventListener('close', () => this.dispose());
+    this.#sizeObserver.observe(this.#view);
+    this.#sizeObserver.observe(this.#page);
+    this.#syncTicker();
   }
 
-  private handleKeyDown(event: TuiKeyboardEvent): void {
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#ticker.stop();
+    this.#sizeObserver?.disconnect();
+    this.#sizeObserver = null;
+    if (this.#document !== null && connectedReports.get(this.#document) === this) {
+      connectedReports.delete(this.#document);
+    }
+    this.#document = null;
+  }
+
+  #handleKey(event: TuiKeyboardEvent): boolean {
     const { sequence } = event;
     if (matchesKey(sequence, Key.ctrl('c'))) {
-      event.preventDefault();
-      if (this.host.hasActiveSelection()) {
-        void this.host.copyActiveSelectionToClipboard();
-        this.host.resetTextSelection();
-        this.host.requestRender();
-        return;
-      }
-      this.dialog.close();
-      return;
+      this.close();
+      return true;
     }
-    if (
-      this.action !== undefined &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.metaKey &&
-      event.key.toLowerCase() === 'r'
-    ) {
-      event.preventDefault();
-      this.action.run();
-      return;
+    const modified = event.ctrlKey || event.altKey || event.metaKey;
+    if (this.#actionLabel !== '' && !modified && event.key.toLowerCase() === 'r') {
+      this.#invokeAction();
+      return true;
     }
     const step = tabStep(sequence);
-    if (step !== 0 && this.tabs.length > 1) {
-      event.preventDefault();
-      this.selectTab((this.selected + step + this.tabs.length) % this.tabs.length);
-      return;
+    if (step !== 0 && this.#tabs.length > 1) {
+      this.#requestTab((this.#selectedTab + step + this.#tabs.length) % this.#tabs.length);
+      return true;
     }
-    const { view } = this;
+    const top = this.#scrollTarget(sequence);
+    if (top === undefined) return false;
+    this.#view.scrollTop = top;
+    return true;
+  }
+
+  #scrollTarget(sequence: string): number | undefined {
+    const view = this.#view;
     const page = Math.max(1, view.clientHeight - 2 * PADDING_Y - 1);
-    if (matchesKey(sequence, Key.up)) {
-      event.preventDefault();
-      view.scrollTop -= 1;
-    } else if (matchesKey(sequence, Key.down)) {
-      event.preventDefault();
-      view.scrollTop += 1;
-    } else if (matchesKey(sequence, Key.pageUp)) {
-      event.preventDefault();
-      view.scrollTop -= page;
-    } else if (matchesKey(sequence, Key.pageDown)) {
-      event.preventDefault();
-      view.scrollTop += page;
-    } else if (matchesKey(sequence, Key.home)) {
-      event.preventDefault();
-      view.scrollTop = 0;
-    } else if (matchesKey(sequence, Key.end)) {
-      event.preventDefault();
-      view.scrollTop = view.scrollHeight;
+    if (matchesKey(sequence, Key.up)) return view.scrollTop - 1;
+    if (matchesKey(sequence, Key.down)) return view.scrollTop + 1;
+    if (matchesKey(sequence, Key.pageUp)) return view.scrollTop - page;
+    if (matchesKey(sequence, Key.pageDown)) return view.scrollTop + page;
+    if (matchesKey(sequence, Key.home)) return 0;
+    if (matchesKey(sequence, Key.end)) return view.scrollHeight;
+    return undefined;
+  }
+
+  #requestTab(index: number): void {
+    if (index === this.#selectedTab) return;
+    this.selectedTab = index;
+    this.dispatchEvent(new TuiCustomEvent('tabchange', { detail: { index } }));
+  }
+
+  #invokeAction(): void {
+    this.dispatchEvent(new TuiCustomEvent('actioninvoke', { detail: undefined }));
+  }
+
+  #styleTabs(): void {
+    for (const [index, tab] of this.#tabBar.children.entries()) {
+      if (tab instanceof TextBlock) styleFrameControl(tab, index === this.#selectedTab);
     }
   }
 
-  private selectTab(index: number): void {
-    if (index === this.selected) return;
-    const hidden = this.pages[this.selected] ?? [];
-    for (const text of hidden.flatMap((element) => instancesOf(CopyText, element))) text.hover(false);
-    this.selected = index;
-    this.styleTabs();
-    this.host.resetTextSelection();
-    this.view.replaceChildren(...(this.pages[index] ?? []));
-    this.view.scrollTop = 0;
-    for (const listener of this.tabListeners) listener();
-    this.host.requestRender();
+  #syncTicker(): void {
+    if (this.isConnected && this.#glyphs.length > 0) this.#ticker.start();
+    else this.#ticker.stop();
   }
 
-  private styleTabs(): void {
-    this.tabs.forEach((tab, index) => Object.assign(tab.style, index === this.selected ? TAB_SELECTED : CONTROL));
-  }
-
-  private tick(): void {
-    const frame = this.ticker.current;
-    for (const glyph of this.glyphs) glyph.textContent = frame;
-    this.host.requestRender();
-  }
-
-  private afterLayout(): void {
-    const { view } = this;
-    const hidden = Math.max(0, view.scrollHeight - view.clientHeight - view.scrollTop);
-    let footer = '';
-    if (hidden > 0) {
-      footer = t({ en: ` ▼ ${hidden} more · ↑↓ scroll `, zh: ` ▼ 还有 ${hidden} 行 · ↑↓ 滚动 ` });
-    } else if (view.scrollHeight > view.clientHeight) {
-      footer = t({ en: ' ↑↓ scroll ', zh: ' ↑↓ 滚动 ' });
-    }
-    if (this.footer.textContent !== footer) {
-      this.footer.textContent = footer;
-      this.host.requestRender();
+  #syncScrollHint(): void {
+    const { scrollHeight, clientHeight, scrollTop } = this.#view;
+    const below = Math.max(0, scrollHeight - clientHeight - scrollTop);
+    if (below > 0) {
+      this.#scrollHint.textContent = t({
+        en: ` ▼ ${below} more · ↑↓ scroll `,
+        zh: ` ▼ 还有 ${below} 行 · ↑↓ 滚动 `,
+      });
+    } else if (scrollHeight > clientHeight) {
+      this.#scrollHint.textContent = t({ en: ' ↑↓ scroll ', zh: ' ↑↓ 滚动 ' });
+    } else {
+      this.#scrollHint.textContent = '';
     }
   }
 
-  private dispose(): void {
-    this.closed = true;
-    this.ticker.dispose();
-    this.disposeEffect?.();
-    this.disposeEffect = undefined;
-    if (shownReports.get(this.host) === this) shownReports.delete(this.host);
-    if (this.state.activeDialog === 'report') this.state.activeDialog = null;
-    this.dialog.remove();
-    this.host.requestRender();
+  async #copy(text: string): Promise<void> {
+    const document = this.ownerDocument;
+    const result = await copySelection(text);
+    if (document === null) return;
+    const toast =
+      result === true
+        ? new Toast({ message: t({ en: 'Copied!', zh: '已复制' }) })
+        : new Toast({ message: result, duration: COPY_FAILED_TOAST_MS });
+    document.root.append(toast);
+    toast.show();
   }
 }
 
-function reconcileBoxChildren(box: Box, desired: readonly Element[]): void {
-  const desiredSet = new Set(desired);
-  for (const child of box.children.slice()) {
-    if (!desiredSet.has(child)) child.remove();
-  }
-  for (let index = 0; index < desired.length; index++) {
-    const child = desired[index]!;
+export function openReportDialog(
+  host: TuiDomScreen,
+  state: Pick<TUIState, 'activeDialog'>,
+  options: ReportDialogOptions = {},
+): ReportDialog {
+  const dialog = new ReportDialog(options);
+  dialog.addEventListener('tabchange', () => {
+    host.resetTextSelection();
+  });
+  openHostDialog(host, state, 'report', dialog);
+  return dialog;
+}
+
+function styleFrameControl(control: TextBlock, selected = false): void {
+  control.style.color = themeColor(selected ? 'primary' : 'textMuted');
+  control.style.bold = selected;
+  control.style['&:hover'] = selected ? undefined : { color: themeColor('text') };
+  control.style['&:active'] = selected ? undefined : { color: themeColor('primary') };
+}
+
+function reconcileChildren(box: Box, desired: readonly Element[]): void {
+  const kept = new Set(desired);
+  for (const child of box.children.filter((child) => !kept.has(child))) child.remove();
+  for (const [index, child] of desired.entries()) {
     const current = box.children[index];
     if (current !== child) box.insertBefore(child, current ?? null);
   }
@@ -406,16 +459,16 @@ function reuse(current: readonly Element[], next: readonly Element[]): Element[]
     const old = current[index];
     if (old === undefined || kept.has(old) || !(old instanceof Box) || !sameNode(old, element)) return element;
     kept.add(old);
-    reconcileBoxChildren(old, reuse([...old.children], [...element.children]));
+    reconcileChildren(old, reuse([...old.children], [...element.children]));
     return old;
   });
 }
 
 function sameTree(a: Element, b: Element): boolean {
-  if (a instanceof CopyText) return a.sameAs(b);
   if (!sameNode(a, b) || a.children.length !== b.children.length) return false;
   if ((a instanceof TextBlock || a instanceof Span) && a.textContent !== (b as TextBlock | Span).textContent) return false;
   if (a instanceof Span && a.href !== (b as Span).href) return false;
+  if (a instanceof CopyText && a.copy !== (b as CopyText).copy) return false;
   return a.children.every((child, index) => sameTree(child, b.children[index]!));
 }
 
@@ -423,12 +476,13 @@ function sameNode(a: Element, b: Element): boolean {
   return a.constructor === b.constructor && a.hidden === b.hidden && JSON.stringify(a.style) === JSON.stringify(b.style);
 }
 
-function instancesOf<T extends Element>(type: abstract new (...args: never[]) => T, element: Element): T[] {
-  return element instanceof type ? [element] : element.children.flatMap((child) => instancesOf(type, child));
+function spinnerGlyphs(element: Element): SpinnerGlyph[] {
+  if (element instanceof SpinnerGlyph) return [element];
+  return element.children.flatMap((child) => spinnerGlyphs(child));
 }
 
-function tabStep(data: string): number {
-  if (matchesKey(data, Key.tab) || matchesKey(data, Key.right)) return 1;
-  if (matchesKey(data, Key.shift('tab')) || matchesKey(data, Key.left)) return -1;
+function tabStep(sequence: string): number {
+  if (matchesKey(sequence, Key.tab) || matchesKey(sequence, Key.right)) return 1;
+  if (matchesKey(sequence, Key.shift('tab')) || matchesKey(sequence, Key.left)) return -1;
   return 0;
 }

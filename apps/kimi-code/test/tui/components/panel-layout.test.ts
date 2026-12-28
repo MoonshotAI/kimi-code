@@ -14,11 +14,11 @@ import { TextBlock } from '@moonshot-ai/pi-tui/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MoonLoader } from '#/tui/components/chrome/moon-loader';
-import { ModelPickerDialog } from '#/tui/components/dialogs/model-picker-dialog';
+import { openModelPickerDialog } from '#/tui/components/dialogs/model-picker-dialog';
 import { ModelSelectorComponent } from '#/tui/components/dialogs/model-selector';
 import { ModelSwitchConfirmDialogComponent } from '#/tui/components/dialogs/model-switch-confirm-dialog';
 import { PluginsPanelComponent, type PluginsPanelTabId } from '#/tui/components/dialogs/plugins-selector';
-import { ReportDialog } from '#/tui/components/dialogs/report-dialog';
+import { openReportDialog } from '#/tui/components/dialogs/report-dialog';
 import { SwarmStartPermissionPromptComponent } from '#/tui/components/dialogs/swarm-start-permission-prompt';
 import { TabbedModelSelectorComponent } from '#/tui/components/dialogs/tabbed-model-selector';
 import { ActivityPaneComponent, LastTurnSummary } from '#/tui/components/panes/activity-pane';
@@ -149,14 +149,14 @@ const MODELS = Object.fromEntries(
   ]),
 );
 
-const modelOptions = {
+const modelData = {
   models: MODELS,
   providers: { one: { displayName: 'Provider One' }, two: { displayName: 'Provider Two' } },
   currentValue: 'model-0',
   currentThinkingEffort: 'high',
-  onSelect: vi.fn(),
-  onCancel: vi.fn(),
 };
+
+const modelOptions = { ...modelData, onSelect: vi.fn(), onCancel: vi.fn() };
 
 const domScreen = ({ ui }: TUIState): TuiDomScreen => {
   if (!(ui instanceof TuiDomScreen)) throw new Error('not the new fullscreen');
@@ -233,14 +233,15 @@ const tabbedModelSelector = (): Component =>
   new TabbedModelSelectorComponent({ ...modelOptions, layout: { maxBodyRows: 8 } });
 
 const modelPicker: Mount = (state) => {
-  new ModelPickerDialog(domScreen(state), state, { ...modelOptions, warning: TEXT }).open();
+  openModelPickerDialog(domScreen(state), state, { ...modelData, warning: TEXT });
   return [];
 };
 
 const report: Mount = (state) => {
-  const dialog = new ReportDialog(domScreen(state), state, ['Status', 'Usage']);
-  dialog.show([[new TextBlock(texts.join('\n'))], [new TextBlock(TEXT)]]);
-  dialog.open();
+  openReportDialog(domScreen(state), state, {
+    tabs: ['Status', 'Usage'],
+    pages: [[new TextBlock(texts.join('\n'))], [new TextBlock(TEXT)]],
+  });
   return [];
 };
 

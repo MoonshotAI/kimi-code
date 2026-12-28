@@ -19,7 +19,7 @@ import {
   type ExperimentalFeatureDraftChange,
 } from '../components/dialogs/experiments-selector';
 import { MermaidPreferenceSelectorComponent } from '../components/dialogs/mermaid-preference-selector';
-import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
+import { openModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import { modelDisplayName, segmentsFor } from '../components/dialogs/model-selector';
 import { FollowUpBehaviorSelectorComponent } from '../components/dialogs/follow-up-behavior-selector';
 import { LanguageSelectorComponent } from '../components/dialogs/language-selector';
@@ -630,7 +630,7 @@ export async function showModelPicker(host: SlashCommandHost, selectedValue: str
     return;
   }
   if (host.state.ui instanceof TuiDomScreen) {
-    new ModelPickerDialog(host.state.ui, host.state, {
+    const dialog = openModelPickerDialog(host.state.ui, host.state, {
       models,
       providers: host.state.appState.availableProviders,
       currentValue: host.state.appState.model,
@@ -638,14 +638,11 @@ export async function showModelPicker(host: SlashCommandHost, selectedValue: str
       currentThinkingEffort: host.state.appState.thinkingEffort,
       warning: hasConversationHistory(host) ? t(MODEL_SWITCH_CACHE_WARNING) : undefined,
       effortDescriptions: effortDescriptions(),
-      onSelect: ({ alias, thinking }) => {
-        confirmThenPerformModelSwitch(host, alias, thinking, 'model');
-      },
-      onSessionOnlySelect: ({ alias, thinking }) => {
-        confirmThenPerformModelSwitch(host, alias, thinking, 'session');
-      },
-      onCancel: () => {},
-    }).open();
+      allowSessionOnly: true,
+    });
+    dialog.addEventListener('modelselect', ({ detail }) => {
+      confirmThenPerformModelSwitch(host, detail.alias, detail.thinking, detail.scope);
+    });
     return;
   }
   host.mountEditorReplacement(
@@ -912,7 +909,7 @@ function showSecondaryModelPicker(
   title = t({ en: ' Select a secondary model (subagents)', zh: ' 选择子智能体模型' }),
 ): void {
   if (host.state.ui instanceof TuiDomScreen) {
-    new ModelPickerDialog(host.state.ui, host.state, {
+    const dialog = openModelPickerDialog(host.state.ui, host.state, {
       models,
       providers: host.state.appState.availableProviders,
       currentValue,
@@ -920,11 +917,10 @@ function showSecondaryModelPicker(
       currentThinkingEffort: 'off',
       thinkingControl: false,
       title,
-      onSelect: ({ alias }) => {
-        void performSecondaryModelSave(host, alias);
-      },
-      onCancel: () => {},
-    }).open();
+    });
+    dialog.addEventListener('modelselect', ({ detail }) => {
+      void performSecondaryModelSave(host, detail.alias);
+    });
     return;
   }
   host.mountEditorReplacement(

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { TuiDomScreen } from '@moonshot-ai/pi-tui';
-import { Span } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, TextBlock } from '@moonshot-ai/pi-tui/dom';
 import {
   capabilitiesForModel,
   type OpenPlatformDefinition,
@@ -21,10 +21,10 @@ import {
   PreviewChoicePickerComponent,
   type ChoiceOption,
 } from '../components/dialogs/choice-picker';
-import { blankRow, indented, ONE_ROW, singleLine } from '../components/dialogs/dialog-elements';
+import { ONE_ROW } from '../components/dialogs/dialog-elements';
 import { FeedbackInputDialogComponent, type FeedbackInputDialogResult } from '../components/dialogs/feedback-input-dialog';
 import { HintRow } from '../components/dialogs/key-hints';
-import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
+import { openModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
 import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
@@ -123,6 +123,28 @@ export interface FeedbackSessionPreview {
   readonly files: readonly string[];
 }
 
+function previewRow(content: Span | string): Box {
+  const line = new TextBlock();
+  line.style.textWrap = 'nowrap';
+  line.style.textOverflow = 'ellipsis';
+  line.append(content);
+  const row = new Box();
+  row.style.paddingLeft = 2;
+  row.append(line);
+  return row;
+}
+
+function zipNote(): Box {
+  const row = previewRow(
+    t({
+      en: 'session.zip also includes the application log, which may mention other sessions.',
+      zh: 'session.zip 还包含应用日志，其中可能提到其他会话。',
+    }),
+  );
+  row.style.paddingTop = 1;
+  return row;
+}
+
 export function promptFeedbackAttachment(
   host: SlashCommandHost,
   excludeCodebase = false,
@@ -206,30 +228,18 @@ export function promptFeedbackAttachment(
         elements: () => {
           if (session === undefined) {
             return [
-              indented(
-                2,
-                singleLine(
-                  t({
-                    en: 'Session file list unavailable. session.zip is still uploaded on submit.',
-                    zh: '无法列出会话文件，提交时仍会上传 session.zip。',
-                  }),
-                ),
+              previewRow(
+                t({
+                  en: 'Session file list unavailable. session.zip is still uploaded on submit.',
+                  zh: '无法列出会话文件，提交时仍会上传 session.zip。',
+                }),
               ),
             ];
           }
           if (session.files.length === 0) {
             return [
-              indented(2, singleLine(t({ en: 'No session files yet.', zh: '还没有会话文件。' }))),
-              blankRow(),
-              indented(
-                2,
-                singleLine(
-                  t({
-                    en: 'session.zip also includes the application log, which may mention other sessions.',
-                    zh: 'session.zip 还包含应用日志，其中可能提到其他会话。',
-                  }),
-                ),
-              ),
+              previewRow(t({ en: 'No session files yet.', zh: '还没有会话文件。' })),
+              zipNote(),
             ];
           }
           const shown = session.files.slice(scroll, scroll + 5);
@@ -246,9 +256,7 @@ export function promptFeedbackAttachment(
               const absolute = join(session.sessionDir, entry);
               const link = new Span(absolute);
               link.href = pathToFileURL(absolute).href;
-              const row = singleLine('');
-              row.append(link);
-              return indented(2, row);
+              return previewRow(link);
             }),
             ...(last < session.files.length
               ? [
@@ -261,16 +269,7 @@ export function promptFeedbackAttachment(
                 ]
               : []),
             ...(scroll > 0 ? [hint(t({ en: '← previous page', zh: '← 上一页' }))] : []),
-            blankRow(),
-            indented(
-              2,
-              singleLine(
-                t({
-                  en: 'session.zip also includes the application log, which may mention other sessions.',
-                  zh: 'session.zip 还包含应用日志，其中可能提到其他会话。',
-                }),
-              ),
-            ),
+            zipNote(),
           ];
         },
         invalidate: () => {},
@@ -443,18 +442,20 @@ export function runModelSelector(
   const ui = host.state.ui;
   if (ui instanceof TuiDomScreen) {
     return new Promise((resolve) => {
-      new ModelPickerDialog(ui, host.state, {
+      const dialog = openModelPickerDialog(ui, host.state, {
         models: modelDict,
         providers: host.state.appState.availableProviders,
         currentValue: firstAlias,
         currentThinkingEffort: initialThinking ? 'on' : 'off',
-        onSelect: ({ alias, thinking }) => {
-          resolve({ alias, thinking });
-        },
-        onCancel: () => {
+      });
+      dialog.addEventListener('modelselect', ({ detail }) => {
+        resolve({ alias: detail.alias, thinking: detail.thinking });
+      });
+      dialog.addEventListener('close', () => {
+        queueMicrotask(() => {
           resolve(undefined);
-        },
-      }).open();
+        });
+      });
     });
   }
   return new Promise((resolve) => {

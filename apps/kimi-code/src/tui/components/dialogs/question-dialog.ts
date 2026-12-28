@@ -33,27 +33,19 @@ import {
 import { layoutStyledTabStrip } from '#/tui/utils/tab-strip';
 import { padEndToWidth } from '#/tui/utils/text-width';
 
-import {
-  blankRow,
-  DECORATION,
-  fadeUnlessFocused,
-  indented,
-  multiLine,
-  ONE_ROW,
-  PointerPressTracker,
-  showText,
-  singleLine,
-  textRows,
-} from './dialog-elements';
+import { fadeUnlessFocused, ONE_ROW, PointerPressTracker, showText, textRows } from './dialog-elements';
 import { HintRow, KeyHints } from './key-hints';
 import {
-  bindHoverBackground,
   bindPanelKeys,
   DockInputSection,
   DomTabStrip,
   focusOnPress,
   handleDockKey,
+  HOVER_BG,
   laidOutWidth,
+  PanelGap,
+  PanelInset,
+  PanelLine,
   syncControlFocus,
   type TabStripItem,
 } from './form-elements';
@@ -116,45 +108,61 @@ function appendWrapped(
   }
 }
 
-function prefixedWrappedRow(
-  prefixText: string,
-  prefixStyle: { readonly color: ColorToken; readonly bold?: boolean },
-  bodyText: string,
-  bodyStyle: { readonly color: ColorToken; readonly bold?: boolean },
-): Box {
-  const row = new Box();
-  row.style.flexDirection = 'row';
-  const prefix = singleLine(prefixText, {
-    color: themeColor(prefixStyle.color),
-    bold: prefixStyle.bold,
-    flexShrink: 0,
-    ...DECORATION,
-  });
-  const text = new TextBlock(bodyText);
-  Object.assign(text.style, {
-    flexGrow: 1,
-    flexBasis: 0,
-    color: themeColor(bodyStyle.color),
-    bold: bodyStyle.bold,
-  });
-  row.append(prefix, text);
+class PrefixedRow extends Box {
+  readonly #prefix = new PanelLine();
+  readonly #text = new TextBlock();
+
+  constructor(prefix = '', text = '') {
+    super();
+
+    this.style.flexDirection = 'row';
+    this.#prefix.style.flexShrink = 0;
+    this.#prefix.style.userSelect = 'none';
+    this.#prefix.style.pointerEvents = 'none';
+    this.#text.style.flexGrow = 1;
+    this.#text.style.flexBasis = 0;
+    this.append(this.#prefix, this.#text);
+    this.show(prefix, text);
+  }
+
+  show(prefix: string, text: string): void {
+    showText(this.#prefix, prefix);
+    showText(this.#text, text);
+  }
+
+  paint(prefix: ColorToken, text: ColorToken, bold = false): void {
+    this.#prefix.style.color = themeColor(prefix);
+    this.#prefix.style.bold = bold;
+    this.#text.style.color = themeColor(text);
+    this.#text.style.bold = bold;
+  }
+}
+
+function insetText(left: number, text: string, tone: ColorToken): Box {
+  const block = new TextBlock(text);
+  block.style.color = themeColor(tone);
+  const row = new PanelInset({ left });
+  row.append(block);
   return row;
 }
 
-function dimText(indent: number, text: string): Box {
-  const block = new TextBlock(text);
-  block.style.color = themeColor('textDim');
-  return indented(indent, block);
+function insetTitle(text: string, tone: ColorToken): Box {
+  const title = new PanelLine(text);
+  title.style.color = themeColor(tone);
+  title.style.bold = true;
+  const row = new PanelInset({ left: 1 });
+  row.append(title);
+  return row;
 }
 
-function buildAnswerRow(): SubmitAnswerDom {
-  const prefix = singleLine('  →  ', { flexShrink: 0, ...DECORATION });
-  const text = new TextBlock('');
-  Object.assign(text.style, { flexGrow: 1, flexBasis: 0 });
-  const row = new Box();
-  row.style.flexDirection = 'row';
-  row.append(prefix, text);
-  return { row, prefix, text };
+function questionRow(prefix: string, prefixTone: ColorToken, text: string, tone: ColorToken): Box {
+  const row = new PrefixedRow(prefix, text);
+  row.paint(prefixTone, tone);
+  return row;
+}
+
+function dimHint(text = ''): HintRow {
+  return new HintRow({ ...ONE_ROW, color: themeColor('textDim') }, { paddingLeft: 3 }, text);
 }
 
 function submitActionText(index: number, isCursor: boolean): string {
@@ -181,42 +189,148 @@ function paintOption({ tone, bold }: OptionLook, text: string): string {
   return bold ? currentTheme.boldFg(tone, text) : currentTheme.fg(tone, text);
 }
 
-interface QuestionOptionDom {
-  readonly container: Box;
-  readonly normalBox: Box;
-  readonly prefix: TextBlock;
-  readonly label: TextBlock;
-  readonly edit: { readonly row: Box; readonly prefix: TextBlock } | undefined;
-  readonly paintHover: () => void;
+class OtherAnswerRow extends Box {
+  readonly #prefix = new PanelLine();
+
+  constructor(answer: DomInput) {
+    super();
+    this.style.flexDirection = 'row';
+    this.#prefix.style.flexShrink = 0;
+    this.#prefix.style.userSelect = 'none';
+    this.append(this.#prefix, answer);
+    focusOnPress(this, answer);
+  }
+
+  show(prefix: string, { tone, bold }: OptionLook): void {
+    showText(this.#prefix, prefix);
+    this.#prefix.style.color = themeColor(tone);
+    this.#prefix.style.bold = bold;
+  }
 }
 
-interface QuestionViewDom {
-  readonly kind: 'question';
-  readonly questionIdx: number;
-  readonly children: readonly Box[];
-  readonly guideRow: Box;
-  readonly options: readonly QuestionOptionDom[];
-  readonly range: HintRow;
+class QuestionOptionRow extends Box {
+  readonly normalBox = new Box();
+  readonly editRow: OtherAnswerRow | undefined;
+  readonly #choice = new PrefixedRow();
+
+  constructor(
+    readonly option: DisplayOption,
+    answer: DomInput,
+  ) {
+    super();
+    this.normalBox.append(this.#choice);
+    if (option.description !== undefined && option.description.length > 0) {
+      this.normalBox.append(insetText(8, option.description, 'textDim'));
+    }
+    this.append(this.normalBox);
+    if (option.kind !== 'other') return;
+    this.editRow = new OtherAnswerRow(answer);
+    this.append(this.editRow);
+  }
+
+  show(look: OptionLook, label: string, editing: boolean, hoverable: boolean): void {
+    this.normalBox.hidden = editing;
+    this.normalBox.style['&:hover'] = hoverable ? { backgroundColor: HOVER_BG } : undefined;
+    this.#choice.show(look.prefix, label);
+    this.#choice.paint(look.tone, look.tone, look.bold);
+    if (this.editRow === undefined) return;
+    this.editRow.hidden = !editing;
+    this.editRow.show(`${look.prefix}${answerPrefix(this.option.label).trimEnd()}`, look);
+  }
 }
 
-interface SubmitActionDom {
-  readonly row: Box;
-  readonly line: TextBlock;
-  readonly paintHover: () => void;
+class QuestionView extends Box {
+  readonly kind = 'question';
+  readonly #guide = insetText(3, t(ANSWER_GUIDE), 'textDim');
+  readonly #range = dimHint();
+
+  constructor(
+    readonly questionIdx: number,
+    question: string,
+    body: readonly Box[],
+    readonly options: readonly QuestionOptionRow[],
+  ) {
+    super();
+    this.append(
+      questionRow(' ? ', 'primary', question, 'primary'),
+      this.#guide,
+      ...body,
+      new PanelGap(),
+      ...options,
+      this.#range.element,
+    );
+  }
+
+  show(start: number, end: number, editing: boolean): void {
+    const { length } = this.options;
+    this.#guide.hidden = !editing;
+    this.#range.element.hidden = end - start === length;
+    this.#range.text = t({
+      en: `showing ${String(start + 1)}-${String(end)} of ${String(length)}`,
+      zh: `第 ${String(start + 1)}-${String(end)} 项，共 ${String(length)} 项`,
+    });
+    for (const [index, option] of this.options.entries()) {
+      option.hidden = index < start || index >= end;
+    }
+  }
 }
 
-interface SubmitAnswerDom {
-  readonly row: Box;
-  readonly prefix: TextBlock;
-  readonly text: TextBlock;
+class SubmitActionRow extends Box {
+  readonly #line = new PanelLine();
+
+  constructor(readonly index: number) {
+    super();
+    this.style.userSelect = 'none';
+    this.append(this.#line);
+  }
+
+  show(isCursor: boolean, hoverable: boolean): void {
+    showText(this.#line, submitActionText(this.index, isCursor));
+    this.#line.style.color = themeColor(isCursor ? 'primary' : 'textDim');
+    this.style['&:hover'] = hoverable ? { backgroundColor: HOVER_BG } : undefined;
+  }
 }
 
-interface SubmitViewDom {
-  readonly kind: 'submit';
-  readonly children: readonly Box[];
-  readonly warningRow: Box;
-  readonly answers: readonly SubmitAnswerDom[];
-  readonly actions: readonly SubmitActionDom[];
+class SubmitView extends Box {
+  readonly kind = 'submit';
+  readonly #warning = insetText(2, t(UNANSWERED_WARNING), 'warning');
+  readonly #answers: readonly PrefixedRow[];
+
+  constructor(
+    questions: readonly string[],
+    readonly actions: readonly SubmitActionRow[],
+  ) {
+    super();
+
+    const title = insetTitle(t(REVIEW_TITLE), 'text');
+    title.style.userSelect = 'none';
+    const prefix = padEndToWidth(t({ en: '  Q', zh: '  问' }), QUESTION_PREFIX_WIDTH);
+    this.#answers = questions.map(() => new PrefixedRow());
+    this.append(
+      title,
+      this.#warning,
+      new PanelGap(),
+      ...this.#answers.flatMap((answer, index) => [
+        questionRow(prefix, 'textDim', questions[index] ?? '', 'text'),
+        answer,
+      ]),
+      new PanelGap(),
+      insetText(1, t(SUBMIT_PROMPT), 'text'),
+      new PanelGap(),
+      ...actions,
+    );
+  }
+
+  show(answers: readonly (string | undefined)[]): void {
+    this.#warning.hidden = answers.every((answer) => answer !== undefined);
+    for (const [index, row] of this.#answers.entries()) {
+      const answer = answers[index];
+      row.style.userSelect = answer === undefined ? 'none' : undefined;
+      row.show('  →  ', answer ?? t(NOT_ANSWERED_LABEL));
+      if (answer === undefined) row.paint('textDim', 'textDim');
+      else row.paint('primary', 'text');
+    }
+  }
 }
 
 interface QuestionDomElements {
@@ -225,7 +339,7 @@ interface QuestionDomElements {
   readonly body: Box;
   readonly foot: Box;
   readonly hint: KeyHints;
-  view: QuestionViewDom | SubmitViewDom | undefined;
+  view: QuestionView | SubmitView | undefined;
   laidOutHeadWidth: number;
   laidOutBodyWidth: number;
   lastTerminalFocused: boolean;
@@ -238,13 +352,11 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
   private readonly otherAnswer = new TextField({
     element: () => {
       const input = new DomInput();
-      Object.assign(input.style, {
-        flexGrow: 1,
-        flexBasis: 0,
-        minWidth: 3,
-        paddingLeft: answerGap(),
-        color: themeColor('text'),
-      });
+      input.style.flexGrow = 1;
+      input.style.flexBasis = 0;
+      input.style.minWidth = 3;
+      input.style.paddingLeft = answerGap();
+      input.style.color = themeColor('text');
       return input;
     },
     legacy: () => legacyInput(() => this.commitOtherAnswer(), { prompt: '' }),
@@ -331,7 +443,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
 
   protected override createDom(): QuestionDomElements {
     const head = new Box();
-    Object.assign(head.style, { borderTopStyle: 'solid' });
+    head.style.borderTopStyle = 'solid';
     const tabs = new DomTabStrip({
       tone: 'textDim',
       separator: '  ',
@@ -347,13 +459,10 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
       },
     });
     head.append(
-      indented(
-        1,
-        singleLine(t({ en: 'question', zh: '提问' }), { color: themeColor('primary'), bold: true }),
-      ),
-      blankRow(),
-      tabs.box,
-      blankRow(),
+      insetTitle(t({ en: 'question', zh: '提问' }), 'primary'),
+      new PanelGap(),
+      tabs,
+      new PanelGap(),
     );
 
     const body = new Box();
@@ -369,9 +478,9 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     });
 
     const foot = new Box();
-    Object.assign(foot.style, { borderBottomStyle: 'solid' });
+    foot.style.borderBottomStyle = 'solid';
     const hint = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0 });
-    foot.append(blankRow(), hint.element);
+    foot.append(new PanelGap(), hint.element);
 
     return {
       head,
@@ -484,78 +593,48 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
   private scrollToPendingRow(dom: QuestionDomElements): void {
     if (dom.view?.kind === 'submit') {
       const action = dom.view.actions[this.submitActionIdx];
-      if (this.pendingEnsureSubmit && action !== undefined) this.ensureBodyElementVisible(action.row);
+      if (this.pendingEnsureSubmit && action !== undefined) this.ensureBodyElementVisible(action);
       return;
     }
     const option = dom.view?.options[this.currentCursor()];
     if (!this.pendingEnsureCursor || option === undefined) return;
-    const editRow = this.isEditingOther() ? option.edit?.row : undefined;
-    this.ensureBodyElementVisible(editRow ?? option.container);
+    const editRow = this.isEditingOther() ? option.editRow : undefined;
+    this.ensureBodyElementVisible(editRow ?? option);
   }
 
-  private questionView(dom: QuestionDomElements, questionIdx: number): QuestionViewDom {
+  private questionView(dom: QuestionDomElements, questionIdx: number): QuestionView {
     if (dom.view?.kind === 'question' && dom.view.questionIdx === questionIdx) return dom.view;
-    const view = this.buildQuestionView(questionIdx);
-    dom.view = view;
-    dom.body.replaceChildren(...view.children);
-    return view;
-  }
-
-  private buildQuestionView(questionIdx: number): QuestionViewDom {
-    const guideRow = indented(
-      3,
-      multiLine(t(ANSWER_GUIDE), { color: themeColor('textDim') }),
-    );
-    const options = this.displayOptions(questionIdx).map((option, index) =>
-      this.buildOptionDom(option, index),
-    );
-    const range = new HintRow({ ...ONE_ROW, color: themeColor('textDim') }, { paddingLeft: 3 });
-    const question = this.request.data.questions[questionIdx]?.question ?? '';
-    return {
-      kind: 'question',
+    const view = new QuestionView(
       questionIdx,
-      children: [
-        prefixedWrappedRow(' ? ', { color: 'primary' }, question, { color: 'primary' }),
-        guideRow,
-        ...this.buildQuestionTextRows(questionIdx),
-        blankRow(),
-        ...options.map((option) => option.container),
-        range.element,
-      ],
-      guideRow,
-      options,
-      range,
-    };
+      this.request.data.questions[questionIdx]?.question ?? '',
+      this.buildQuestionTextRows(questionIdx),
+      this.displayOptions(questionIdx).map((option, index) => this.createOptionRow(option, index)),
+    );
+    dom.view = view;
+    dom.body.replaceChildren(view);
+    return view;
   }
 
   private buildQuestionTextRows(questionIdx: number): Box[] {
     const { visible, hiddenCount } = this.visibleQuestionBodySlice(questionIdx);
     if (visible.length === 0) return [];
-    const rows = [blankRow(), ...visible.map((line) => (line === '' ? blankRow() : dimText(3, line)))];
+    const rows = [
+      new PanelGap(),
+      ...visible.map((line) => (line === '' ? new PanelGap() : insetText(3, line, 'textDim'))),
+    ];
     if (hiddenCount > 0) {
       const more = t({
         en: `… ${String(hiddenCount)} more lines`,
         zh: `… 还有 ${String(hiddenCount)} 行`,
       });
-      rows.push(new HintRow({ ...ONE_ROW, color: themeColor('textDim') }, { paddingLeft: 3 }, more).element);
+      rows.push(dimHint(more).element);
     }
     return rows;
   }
 
-  private buildOptionDom(option: DisplayOption, index: number): QuestionOptionDom {
-    const prefix = singleLine('', { flexShrink: 0, ...DECORATION });
-    const label = new TextBlock('');
-    Object.assign(label.style, { flexGrow: 1, flexBasis: 0 });
-    const labelRow = new Box();
-    labelRow.style.flexDirection = 'row';
-    labelRow.append(prefix, label);
-
-    const normalBox = new Box();
-    normalBox.append(labelRow);
-    if (option.description !== undefined && option.description.length > 0) {
-      normalBox.append(dimText(8, option.description));
-    }
-    this.press.bind(normalBox, {
+  private createOptionRow(option: DisplayOption, index: number): QuestionOptionRow {
+    const row = new QuestionOptionRow(option, this.otherAnswer.element());
+    this.press.bind(row.normalBox, {
       active: () => this.isFocused,
       selectOnHover: () => !this.isEditingOther(),
       shownAt: this.shownAt,
@@ -570,67 +649,23 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
       },
     });
 
-    const edit = option.kind === 'other' ? this.buildOtherEditRow() : undefined;
-    const container = new Box();
-    container.append(normalBox, ...(edit === undefined ? [] : [edit.row]));
-    return {
-      container,
-      normalBox,
-      prefix,
-      label,
-      edit,
-      paintHover: bindHoverBackground(normalBox, () => this.isFocused && !this.isEditingOther()),
-    };
+    return row;
   }
 
-  private buildOtherEditRow(): NonNullable<QuestionOptionDom['edit']> {
-    const input = this.otherAnswer.element();
-    const prefix = singleLine('', { flexShrink: 0, userSelect: 'none' });
-    const row = new Box();
-    row.style.flexDirection = 'row';
-    row.append(prefix, input);
-    focusOnPress(row, input);
-    return { row, prefix };
-  }
-
-  private syncQuestionView(view: QuestionViewDom): void {
-    const options = this.displayOptions(view.questionIdx);
-    const { start, end } = this.visibleOptionRange(options.length, this.currentCursor());
-    view.guideRow.hidden = !this.isEditingOther();
-    view.range.element.hidden = end - start === options.length;
-    view.range.text = t({
-      en: `showing ${String(start + 1)}-${String(end)} of ${String(options.length)}`,
-      zh: `第 ${String(start + 1)}-${String(end)} 项，共 ${String(options.length)} 项`,
-    });
-    options.forEach((option, index) => {
-      const optionDom = view.options[index];
-      if (optionDom === undefined) return;
-      optionDom.container.hidden = index < start || index >= end;
-      this.syncOptionDom(optionDom, view.questionIdx, option, index);
-    });
-  }
-
-  private syncOptionDom(
-    dom: QuestionOptionDom,
-    questionIdx: number,
-    option: DisplayOption,
-    index: number,
-  ): void {
-    const { prefix, tone, bold } = this.optionLook(questionIdx, index);
-    const style = { color: themeColor(tone), bold };
-    const isCursor = index === this.currentCursor();
-    const editing = dom.edit !== undefined && isCursor && this.isEditingOther();
-    dom.normalBox.hidden = editing;
-    if (dom.edit !== undefined) {
-      dom.edit.row.hidden = !editing;
-      showText(dom.edit.prefix, `${prefix}${answerPrefix(option.label).trimEnd()}`);
-      Object.assign(dom.edit.prefix.style, style);
+  private syncQuestionView(view: QuestionView): void {
+    const { questionIdx, options } = view;
+    const cursor = this.currentCursor();
+    const editing = this.isEditingOther();
+    const { start, end } = this.visibleOptionRange(options.length, cursor);
+    view.show(start, end, editing);
+    for (const [index, row] of options.entries()) {
+      row.show(
+        this.optionLook(questionIdx, index),
+        this.renderOptionLabel(questionIdx, row.option),
+        row.editRow !== undefined && index === cursor && editing,
+        this.isFocused && !editing,
+      );
     }
-    showText(dom.prefix, prefix);
-    Object.assign(dom.prefix.style, style);
-    showText(dom.label, this.renderOptionLabel(questionIdx, option));
-    Object.assign(dom.label.style, style);
-    dom.paintHover();
   }
 
   private optionLook(questionIdx: number, index: number): OptionLook {
@@ -648,56 +683,19 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     };
   }
 
-  private submitView(dom: QuestionDomElements): SubmitViewDom {
+  private submitView(dom: QuestionDomElements): SubmitView {
     if (dom.view?.kind === 'submit') return dom.view;
-    const view = this.buildSubmitView();
+    const view = new SubmitView(
+      this.request.data.questions.map(({ question }) => question),
+      SUBMIT_ACTIONS.map((_label, index) => this.createSubmitAction(index)),
+    );
     dom.view = view;
-    dom.body.replaceChildren(...view.children);
+    dom.body.replaceChildren(view);
     return view;
   }
 
-  private buildSubmitView(): SubmitViewDom {
-    const warningRow = indented(
-      2,
-      multiLine(t(UNANSWERED_WARNING), { color: themeColor('warning') }),
-    );
-    const title = indented(
-      1,
-      singleLine(t(REVIEW_TITLE), { color: themeColor('text'), bold: true }),
-    );
-    title.style.userSelect = 'none';
-    const { questions } = this.request.data;
-    const questionPrefix = padEndToWidth(t({ en: '  Q', zh: '  问' }), QUESTION_PREFIX_WIDTH);
-    const answers = questions.map(() => buildAnswerRow());
-    const actions = SUBMIT_ACTIONS.map((_label, index) => this.buildSubmitActionDom(index));
-    return {
-      kind: 'submit',
-      children: [
-        title,
-        warningRow,
-        blankRow(),
-        ...answers.flatMap(({ row }, index) => [
-          prefixedWrappedRow(questionPrefix, { color: 'textDim' }, questions[index]?.question ?? '', {
-            color: 'text',
-          }),
-          row,
-        ]),
-        blankRow(),
-        indented(1, multiLine(t(SUBMIT_PROMPT), { color: themeColor('text') })),
-        blankRow(),
-        ...actions.map((action) => action.row),
-      ],
-      warningRow,
-      answers,
-      actions,
-    };
-  }
-
-  private buildSubmitActionDom(index: number): SubmitActionDom {
-    const row = new Box();
-    row.style.userSelect = 'none';
-    const line = singleLine('');
-    row.append(line);
+  private createSubmitAction(index: number): SubmitActionRow {
+    const row = new SubmitActionRow(index);
     this.press.bind(row, {
       active: () => this.isFocused,
       shownAt: this.shownAt,
@@ -711,24 +709,14 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
         this.executeSubmitAction(index, undefined);
       },
     });
-    return { row, line, paintHover: bindHoverBackground(row, () => this.isFocused) };
+    return row;
   }
 
-  private syncSubmitView(view: SubmitViewDom): void {
-    view.warningRow.hidden = !this.hasUnansweredQuestions();
-    view.answers.forEach(({ row, prefix, text }, index) => {
-      const answered = this.isAnswered(index);
-      row.style.userSelect = answered ? undefined : 'none';
-      prefix.style.color = themeColor(answered ? 'primary' : 'textDim');
-      showText(text, answered ? (this.answers[index] ?? '') : t(NOT_ANSWERED_LABEL));
-      text.style.color = themeColor(answered ? 'text' : 'textDim');
-    });
-    view.actions.forEach(({ line, paintHover }, index) => {
-      const isCursor = index === this.submitActionIdx;
-      showText(line, submitActionText(index, isCursor));
-      line.style.color = themeColor(isCursor ? 'primary' : 'textDim');
-      paintHover();
-    });
+  private syncSubmitView(view: SubmitView): void {
+    view.show(this.answers.map((answer, index) => (this.isAnswered(index) ? (answer ?? '') : undefined)));
+    for (const action of view.actions) {
+      action.show(action.index === this.submitActionIdx, this.isFocused);
+    }
   }
 
   handleInput(data: string): void {

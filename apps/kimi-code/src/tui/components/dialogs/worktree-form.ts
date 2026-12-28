@@ -12,10 +12,14 @@ import {
 import {
   Box,
   DOM_ELEMENT,
+  eventMap,
   Input as DomInput,
+  ScrollView,
   TextBlock,
   themeColor,
+  TuiCustomEvent,
   type DomComponent,
+  type ElementEventMap,
 } from '@moonshot-ai/pi-tui/dom';
 
 import { t, type LocalizedText } from '#/tui/i18n';
@@ -25,15 +29,16 @@ import { printableChar } from '#/tui/utils/printable-key';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 import { padEndToWidth } from '#/tui/utils/text-width';
 
-import { DECORATION, indented, multiLine, showText, singleLine } from './dialog-elements';
+import { showText } from './dialog-elements';
 import { KeyHints } from './key-hints';
 import {
-  bindHoverBackground,
   bindPanelKeys,
+  FieldLabel,
   HOVER_BG,
   isCancelKey,
+  PanelInset,
+  PanelLine,
   PRESS_BG,
-  scrollingFrame,
   syncControlFocus,
 } from './form-elements';
 import { TextField } from './text-field';
@@ -90,24 +95,130 @@ function activePillText(label: string): string {
   return `[ ${label} ]`;
 }
 
-interface PillDom {
-  readonly element: TextBlock;
-  readonly sync: () => void;
+class SessionPill extends PanelLine {
+  constructor(
+    readonly choice: WorktreeSessionAction,
+    readonly label: string,
+  ) {
+    super();
+    this.style.flexShrink = 0;
+    this.style.userSelect = 'none';
+    this.style['&:hover'] = { backgroundColor: HOVER_BG };
+    this.style['&:active'] = { backgroundColor: PRESS_BG };
+  }
+
+  show(selected: boolean, rowActive: boolean): void {
+    showText(this, selected ? activePillText(this.label) : this.label);
+    this.style.color = themeColor(!selected ? 'textMuted' : rowActive ? 'accent' : 'text');
+    this.style.bold = selected && rowActive;
+  }
 }
 
-interface WorktreeFormDom {
-  readonly root: Box;
-  readonly nameLabel: TextBlock;
-  readonly syncNameHover: () => void;
-  readonly baseLabel: TextBlock;
-  readonly syncBaseHover: () => void;
-  readonly sessionRow: Box | undefined;
-  readonly sessionLabel: TextBlock | undefined;
-  readonly syncSessionHover: (() => void) | undefined;
-  readonly movePill: PillDom | undefined;
-  readonly newPill: PillDom | undefined;
-  readonly hint: KeyHints;
-  readonly status: TextBlock;
+interface WorktreeFormViewState {
+  readonly field: WorktreeFormField;
+  readonly sessionAction: WorktreeSessionAction;
+  readonly focused: boolean;
+  readonly error: string | undefined;
+}
+
+interface WorktreeFormViewEventMap extends ElementEventMap {
+  fieldpress: TuiCustomEvent<{ readonly field: WorktreeFormField }>;
+  choicepress: TuiCustomEvent<{ readonly choice: WorktreeSessionAction }>;
+  choiceclick: TuiCustomEvent<{ readonly choice: WorktreeSessionAction }>;
+}
+
+class WorktreeFormView extends ScrollView {
+  declare readonly [eventMap]: WorktreeFormViewEventMap;
+
+  readonly sessionRow = new Box();
+  readonly #labels = new Map<WorktreeFormField, FieldLabel>();
+  readonly #pills = [
+    new SessionPill('move', t(MOVE_LABEL)),
+    new SessionPill('new', t(NEW_LABEL)),
+  ] as const;
+  readonly #hint = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 });
+  readonly #status = new TextBlock();
+
+  constructor(options: {
+    readonly name: DomInput;
+    readonly base: DomInput;
+    readonly labelWidth: number;
+    readonly canMove: boolean;
+  }) {
+    super();
+
+    const { name, base, labelWidth, canMove } = options;
+    const card = new Box();
+    card.style.borderStyle = 'rounded';
+    card.style.borderColor = themeColor('primary');
+    card.style.paddingLeft = 1;
+    card.style.paddingRight = 1;
+    for (const { id, label } of canMove ? MOVE_FIELDS : BASE_FIELDS) {
+      const row = id === 'session' ? this.sessionRow : new Box();
+      const textWidth = id === 'session' ? labelWidth : labelWidth - LABEL_GAP;
+      row.style.flexDirection = 'row';
+      row.append(this.#createLabel(id, padEndToWidth(t(label), textWidth)));
+      if (id === 'session') this.#appendPills(row);
+      else row.append(id === 'name' ? name : base);
+      card.append(row);
+    }
+
+    const title = new PanelLine(` ${t(TITLE)} `);
+    title.style.position = 'absolute';
+    title.style.top = 0;
+    title.style.left = 2;
+    title.style.color = themeColor('primary');
+    title.style.bold = true;
+    title.style.userSelect = 'none';
+    const titledCard = new Box();
+    titledCard.append(card, title);
+    const statusRow = new PanelInset({ left: 1 });
+    statusRow.append(this.#status);
+    this.append(titledCard, this.#hint.element, statusRow);
+  }
+
+  show({ field, sessionAction, focused, error }: WorktreeFormViewState): void {
+    for (const [id, label] of this.#labels) {
+      label.active = id === field;
+      label.hoverable = focused && id !== field;
+    }
+    for (const pill of this.#pills) {
+      pill.show(pill.choice === sessionAction, field === 'session');
+    }
+    this.#hint.text = t(field === 'session' ? SESSION_HINT : TEXT_HINT);
+    showText(this.#status, error ?? t(HELP));
+    this.#status.style.color = themeColor(error === undefined ? 'textMuted' : 'error');
+  }
+
+  #createLabel(field: WorktreeFormField, text: string): FieldLabel {
+    const label = new FieldLabel({ text });
+    label.style.flexShrink = 0;
+    label.addEventListener('pointerdown', (event) => {
+      if (event.button !== 'left') return;
+      this.dispatchEvent(new TuiCustomEvent('fieldpress', { detail: { field } }));
+    });
+    this.#labels.set(field, label);
+    return label;
+  }
+
+  #appendPills(row: Box): void {
+    row.focusable = true;
+    for (const pill of this.#pills) {
+      const { choice } = pill;
+      pill.addEventListener('pointerdown', (event) => {
+        if (event.button !== 'left') return;
+        this.dispatchEvent(new TuiCustomEvent('choicepress', { detail: { choice } }));
+      });
+      pill.addEventListener('click', () => {
+        this.dispatchEvent(new TuiCustomEvent('choiceclick', { detail: { choice } }));
+      });
+    }
+    const gap = new PanelLine(OPTION_GAP);
+    gap.style.flexShrink = 0;
+    gap.style.userSelect = 'none';
+    gap.style.pointerEvents = 'none';
+    row.append(this.#pills[0], gap, this.#pills[1]);
+  }
 }
 
 export class WorktreeFormComponent implements Component, DomComponent, Focusable {
@@ -118,7 +229,7 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
   private sessionAction: WorktreeSessionAction;
   private armedSubmitChoice: WorktreeSessionAction | undefined;
   private error: string | undefined;
-  private dom: WorktreeFormDom | undefined;
+  private view: WorktreeFormView | undefined;
 
   constructor(private readonly opts: WorktreeFormOptions) {
     this.texts = {
@@ -147,14 +258,12 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
   private createControl(id: TextFieldId, placeholder: string): DomInput {
     const control = new DomInput();
     control.placeholder = placeholder;
-    Object.assign(control.style, {
-      flexGrow: 1,
-      flexBasis: 0,
-      minWidth: 1 + LABEL_GAP,
-      paddingLeft: LABEL_GAP,
-      color: themeColor('text'),
-      placeholderColor: themeColor('textMuted'),
-    });
+    control.style.flexGrow = 1;
+    control.style.flexBasis = 0;
+    control.style.minWidth = 1 + LABEL_GAP;
+    control.style.paddingLeft = LABEL_GAP;
+    control.style.color = themeColor('text');
+    control.style.placeholderColor = themeColor('textMuted');
     control.addEventListener('focus', () => {
       this.armedSubmitChoice = undefined;
       this.field = id;
@@ -237,7 +346,7 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (this.dom?.root.isConnected === true) {
+    if (this.view?.isConnected === true) {
       return this.isFocused ? undefined : focusOnUnfocusedMouse(event);
     }
     if (event.type === 'drag') {
@@ -277,230 +386,68 @@ export class WorktreeFormComponent implements Component, DomComponent, Focusable
   }
 
   [DOM_ELEMENT](): Box {
-    if (this.dom === undefined) {
-      this.dom = this.createDom();
+    if (this.view === undefined) {
+      this.view = this.createView();
       this.syncDom(false);
     }
-    return this.dom.root;
+    return this.view;
   }
 
-  private createDom(): WorktreeFormDom {
-    const card = new Box();
-    Object.assign(card.style, {
-      borderStyle: 'rounded',
-      borderColor: themeColor('primary'),
-      paddingLeft: 1,
-      paddingRight: 1,
+  private createView(): WorktreeFormView {
+    const view = new WorktreeFormView({
+      name: this.texts.name.element(),
+      base: this.texts.base.element(),
+      labelWidth: this.labelWidth,
+      canMove: this.canMove,
     });
-    const nameRow = this.buildTextRowDom('name', t({ en: 'Name', zh: '名称' }));
-    const baseRow = this.buildTextRowDom('base', t({ en: 'Base', zh: '基准' }));
-    const sessionRow = this.canMove ? this.buildSessionRowDom() : undefined;
-    card.append(nameRow.row, baseRow.row, ...(sessionRow === undefined ? [] : [sessionRow.row]));
-
-    const cardWrap = new Box();
-    cardWrap.append(
-      card,
-      singleLine(` ${t(TITLE)} `, {
-        position: 'absolute',
-        top: 0,
-        left: 2,
-        color: themeColor('primary'),
-        bold: true,
-        userSelect: 'none',
-      }),
-    );
-    const hint = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 });
-    const status = multiLine('');
-    const root = scrollingFrame({});
-    root.append(cardWrap, hint.element, indented(1, status));
-    root.addEventListener(
+    view.sessionRow.addEventListener('focus', () => {
+      this.field = 'session';
+      this.syncDom(false);
+    });
+    view.addEventListener('fieldpress', ({ detail }) => {
+      this.armedSubmitChoice = undefined;
+      this.field = detail.field;
+      this.syncDom(true);
+    });
+    view.addEventListener('choicepress', ({ detail: { choice } }) => {
+      const armed = this.isFocused && this.field === 'session' && this.sessionAction === choice;
+      this.armedSubmitChoice = armed ? choice : undefined;
+      this.selectTarget('session', choice);
+      if (view.ownerDocument?.activeElement !== view.sessionRow) view.sessionRow.focus();
+      this.syncDom(false);
+    });
+    view.addEventListener('choiceclick', ({ detail: { choice } }) => {
+      const armed = this.armedSubmitChoice;
+      this.armedSubmitChoice = undefined;
+      if (armed === choice && !isSettlingClick(this.shownAt)) this.submit();
+    });
+    view.addEventListener(
       'pointermove',
       (event) => {
         if (event.buttons !== 0) this.armedSubmitChoice = undefined;
       },
       { capture: true },
     );
-    bindPanelKeys(root, (data) => {
+    bindPanelKeys(view, (data) => {
       if (!this.handleKey(data)) return false;
       this.syncDom(true);
       return true;
     });
-
-    return {
-      root,
-      nameLabel: nameRow.label,
-      syncNameHover: nameRow.syncHover,
-      baseLabel: baseRow.label,
-      syncBaseHover: baseRow.syncHover,
-      sessionRow: sessionRow?.row,
-      sessionLabel: sessionRow?.label,
-      syncSessionHover: sessionRow?.syncLabelHover,
-      movePill: sessionRow?.movePill,
-      newPill: sessionRow?.newPill,
-      hint,
-      status,
-    };
-  }
-
-  private buildTextRowDom(
-    id: TextFieldId,
-    labelText: string,
-  ): {
-    readonly row: Box;
-    readonly label: TextBlock;
-    readonly syncHover: () => void;
-  } {
-    const label = singleLine(padEndToWidth(labelText, this.labelWidth - LABEL_GAP), {
-      flexShrink: 0,
-      userSelect: 'none',
-    });
-    const syncHover = bindHoverBackground(label, () => this.isFocused && this.field !== id);
-    label.addEventListener('pointerdown', (event) => {
-      if (event.button !== 'left') return;
-      this.armedSubmitChoice = undefined;
-      this.field = id;
-      this.syncDom(true);
-    });
-    const row = new Box();
-    row.style.flexDirection = 'row';
-    row.append(label, this.texts[id].element());
-    return { row, label, syncHover };
-  }
-
-  private buildSessionRowDom(): {
-    readonly row: Box;
-    readonly label: TextBlock;
-    readonly syncLabelHover: () => void;
-    readonly movePill: PillDom;
-    readonly newPill: PillDom;
-  } {
-    const row = new Box();
-    row.style.flexDirection = 'row';
-    row.focusable = true;
-    const label = singleLine(padEndToWidth(t({ en: 'Session', zh: '会话' }), this.labelWidth), {
-      flexShrink: 0,
-      userSelect: 'none',
-    });
-    const syncLabelHover = bindHoverBackground(
-      label,
-      () => this.isFocused && this.field !== 'session',
-    );
-    label.addEventListener('pointerdown', (event) => {
-      if (event.button !== 'left') return;
-      this.armedSubmitChoice = undefined;
-      this.field = 'session';
-      this.syncDom(true);
-    });
-    row.addEventListener('focus', () => {
-      this.field = 'session';
-      this.syncDom(false);
-    });
-    const movePill = this.buildSessionPillDom('move', row);
-    const gap = singleLine(OPTION_GAP, { flexShrink: 0, ...DECORATION });
-    const newPill = this.buildSessionPillDom('new', row);
-    row.append(label, movePill.element, gap, newPill.element);
-    return { row, label, syncLabelHover, movePill, newPill };
-  }
-
-  private buildSessionPillDom(choice: WorktreeSessionAction, sessionRow: Box): PillDom {
-    const element = singleLine('', { flexShrink: 0, userSelect: 'none' });
-    let hovered = false;
-    let pressed = false;
-    const sync = (): void => {
-      element.style.backgroundColor = pressed ? PRESS_BG : hovered ? HOVER_BG : undefined;
-    };
-    element.addEventListener('pointerenter', (event) => {
-      if (event.buttons === 0) {
-        hovered = true;
-        sync();
-      }
-    });
-    element.addEventListener('pointerleave', () => {
-      hovered = false;
-      pressed = false;
-      sync();
-    });
-    element.addEventListener('pointerdown', (event) => {
-      if (event.button !== 'left') return;
-      pressed = true;
-      sync();
-      const wasArmed =
-        this.isFocused && this.field === 'session' && this.sessionAction === choice;
-      this.armedSubmitChoice = wasArmed ? choice : undefined;
-      this.selectTarget('session', choice);
-      if (sessionRow.isConnected && sessionRow.ownerDocument?.activeElement !== sessionRow) sessionRow.focus();
-      this.syncDom(false);
-    });
-    element.addEventListener('pointerup', () => {
-      pressed = false;
-      sync();
-    });
-    element.addEventListener('click', (event) => {
-      if (event.button !== 'left') return;
-      const armed = this.armedSubmitChoice;
-      this.armedSubmitChoice = undefined;
-      if (armed === choice && !isSettlingClick(this.shownAt)) {
-        this.submit();
-      }
-    });
-    return { element, sync };
+    return view;
   }
 
   private syncDom(moveFocus: boolean): void {
-    const dom = this.dom;
-    if (dom === undefined) return;
-
-    const styleLabel = (label: TextBlock, active: boolean): void => {
-      Object.assign(label.style, {
-        color: themeColor(active ? 'accent' : 'textDim'),
-        bold: active,
-      });
-    };
-    styleLabel(dom.nameLabel, this.field === 'name');
-    styleLabel(dom.baseLabel, this.field === 'base');
-    dom.syncNameHover();
-    dom.syncBaseHover();
-
-    if (
-      dom.sessionRow !== undefined &&
-      dom.sessionLabel !== undefined &&
-      dom.movePill !== undefined &&
-      dom.newPill !== undefined
-    ) {
-      const rowActive = this.field === 'session';
-      styleLabel(dom.sessionLabel, rowActive);
-      dom.syncSessionHover?.();
-      this.stylePillDom(dom.movePill, 'move', t(MOVE_LABEL), rowActive);
-      this.stylePillDom(dom.newPill, 'new', t(NEW_LABEL), rowActive);
-    }
-
-    dom.hint.text = t(this.field === 'session' ? SESSION_HINT : TEXT_HINT);
-    showText(dom.status, this.error ?? t(HELP));
-    dom.status.style.color = themeColor(this.error === undefined ? 'textMuted' : 'error');
-
-    const focusTargets: { readonly element: Box | DomInput; readonly active: boolean }[] = [
-      { element: this.texts.name.element(), active: this.field === 'name' },
-      { element: this.texts.base.element(), active: this.field === 'base' },
-    ];
-    if (dom.sessionRow !== undefined) {
-      focusTargets.push({ element: dom.sessionRow, active: this.field === 'session' });
-    }
-    syncControlFocus(focusTargets, moveFocus && this.isFocused);
-  }
-
-  private stylePillDom(
-    pill: PillDom,
-    choice: WorktreeSessionAction,
-    text: string,
-    rowActive: boolean,
-  ): void {
-    const selected = this.sessionAction === choice;
-    showText(pill.element, selected ? activePillText(text) : text);
-    Object.assign(pill.element.style, {
-      color: themeColor(!selected ? 'textMuted' : rowActive ? 'accent' : 'text'),
-      bold: selected && rowActive,
-    });
-    pill.sync();
+    const { view, field, sessionAction, error } = this;
+    if (view === undefined) return;
+    view.show({ field, sessionAction, error, focused: this.isFocused });
+    syncControlFocus(
+      [
+        { element: this.texts.name.element(), active: field === 'name' },
+        { element: this.texts.base.element(), active: field === 'base' },
+        ...(this.canMove ? [{ element: view.sessionRow, active: field === 'session' }] : []),
+      ],
+      moveFocus && this.isFocused,
+    );
   }
 
   render(width: number): string[] {

@@ -8,7 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { handleSecondaryModelCommand, showModelPicker } from '#/tui/commands/config';
 import { runModelSelector } from '#/tui/commands/prompts';
-import { ModelPickerDialog } from '#/tui/components/dialogs/model-picker-dialog';
+import {
+  ModelPickerDialog,
+  openModelPickerDialog,
+  type ModelSelectDetail,
+} from '#/tui/components/dialogs/model-picker-dialog';
 import { ModelSelectorComponent } from '#/tui/components/dialogs/model-selector';
 import { ModelSwitchConfirmDialogComponent } from '#/tui/components/dialogs/model-switch-confirm-dialog';
 import { TabbedModelSelectorComponent } from '#/tui/components/dialogs/tabbed-model-selector';
@@ -241,14 +245,12 @@ function locateDialogBox(screen: readonly string[]): {
 
 async function openGatewayPicker(gatewayName: string, models: Record<string, ModelAlias>) {
   const { state, dom, vt } = await startDomHost({ width: 60, height: 30 });
-  new ModelPickerDialog(dom, state, {
+  openModelPickerDialog(dom, state, {
     models,
     providers: { gateway: { displayName: gatewayName } },
     currentValue: 'current',
     currentThinkingEffort: 'high',
-    onSelect: vi.fn(),
-    onCancel: vi.fn(),
-  }).open();
+  });
   await settle(vt, (s) => s.some((r) => r.includes(' esc')));
   const modelRows = (): string[] =>
     rows(vt)
@@ -260,7 +262,6 @@ async function openGatewayPicker(gatewayName: string, models: Record<string, Mod
 async function openEffortPicker(size: { width: number; height: number }, warning?: string) {
   const { state, dom, vt } = await startDomHost(size);
   const five = ['low', 'medium', 'high', 'xhigh', 'max'];
-  const onSelect = vi.fn();
   const models: Record<string, ModelAlias> = {
     current: makeEffortModel('GPT-5.5', 'openai', five, 'high'),
     small: makeEffortModel('GPT-5.5 Mini', 'openai', ['low', 'high'], 'high'),
@@ -268,16 +269,15 @@ async function openEffortPicker(size: { width: number; height: number }, warning
   for (let index = 1; index <= 9; index++) {
     models[`more-${String(index)}`] = makeEffortModel(`Model ${String(index)}`, 'anthropic', index % 2 === 0 ? five : ['low', 'high'], 'high');
   }
-  new ModelPickerDialog(dom, state, {
+  const dialog = openModelPickerDialog(dom, state, {
     models,
     providers: { openai: { displayName: 'OpenAI' }, anthropic: { displayName: 'Anthropic' } },
     currentValue: 'current',
     currentThinkingEffort: 'high',
     warning,
-    onSelect,
-    onSessionOnlySelect: vi.fn(),
-    onCancel: vi.fn(),
-  }).open();
+    allowSessionOnly: true,
+  });
+  const selected = selectionsOf(dialog);
   await settle(vt, (s) => s.some((r) => r.includes('Apply ↵')));
   const dialogRows = (): string[] => {
     const screen = rows(vt);
@@ -292,7 +292,23 @@ async function openEffortPicker(size: { width: number; height: number }, warning
       return vt.getCell(at.x + 1, at.y + thinking).bold;
     });
   };
-  return { state, vt, onSelect, dialogRows, activeEffort };
+  return { state, vt, selected, dialogRows, activeEffort };
+}
+
+function selectionsOf(dialog: ModelPickerDialog): ReturnType<typeof vi.fn<(selection: ModelSelectDetail) => void>> {
+  const selected = vi.fn<(selection: ModelSelectDetail) => void>();
+  dialog.addEventListener('modelselect', ({ detail }) => {
+    selected(detail);
+  });
+  return selected;
+}
+
+function closesOf(dialog: ModelPickerDialog): ReturnType<typeof vi.fn<() => void>> {
+  const closed = vi.fn<() => void>();
+  dialog.addEventListener('close', () => {
+    closed();
+  });
+  return closed;
 }
 
 let savedChalkLevel = chalk.level;
@@ -319,17 +335,14 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const { models, providers } = buildTenProviderCatalog();
     state.editor.setText('keep editor draft');
 
-    const dialog = new ModelPickerDialog(dom, state, {
+    const dialog = openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
       warning: 'Short cache warning',
-      onSelect: vi.fn(),
-      onSessionOnlySelect: vi.fn(),
-      onCancel: vi.fn(),
+      allowSessionOnly: true,
     });
-    dialog.open();
 
     const screen = await settle(
       vt,
@@ -444,17 +457,14 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const { state, dom, vt } = await startDomHost({ width: 100, height: 32 });
     const { models, providers } = buildTenProviderCatalog();
 
-    const dialog = new ModelPickerDialog(dom, state, {
+    const dialog = openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       selectedValue: 'siliconflow/Qwen3-235B-Thinking',
       initialTabId: 'siliconflow',
       currentThinkingEffort: 'high',
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
     });
-    dialog.open();
 
     let screen = await settle(
       vt,
@@ -504,8 +514,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
 
   it('remembers selected model independently per provider tab across Tab cycling and manual row navigation', async () => {
     const { state, dom, vt } = await startDomHost({ width: 100, height: 28 });
-    const onSelect = vi.fn();
-    const dialog = new ModelPickerDialog(dom, state, {
+    const dialog = openModelPickerDialog(dom, state, {
       models: {
         'alpha/a-1': makeModel('Alpha One', 'alpha'),
         'alpha/a-2': makeModel('Alpha Two', 'alpha'),
@@ -518,10 +527,8 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       },
       currentValue: 'beta/b-2',
       currentThinkingEffort: 'on',
-      onSelect,
-      onCancel: vi.fn(),
     });
-    dialog.open();
+    const selected = selectionsOf(dialog);
 
     await settle(vt, (s) => s.some((r) => r.includes('▪ Beta Two')));
 
@@ -586,9 +593,10 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
 
     vt.sendInput('\r');
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith({
+    expect(selected).toHaveBeenCalledExactlyOnceWith({
       alias: 'alpha/a-2',
       thinking: 'on',
+      scope: 'model',
     });
 
     state.ui.stop();
@@ -597,24 +605,19 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
   it('keeps selection locked across hover, supports click-to-lock + effort pill + Session only / Apply, and double-click commit', async () => {
     const { state, dom, vt } = await startDomHost({ width: 120, height: 36 });
     const { models, providers } = buildTenProviderCatalog();
-    const onSelect = vi.fn();
-    const onSessionOnlySelect = vi.fn();
 
-    const openPicker = (): ModelPickerDialog => {
-      const dlg = new ModelPickerDialog(dom, state, {
-        models,
-        providers,
-        currentValue: 'managed:kimi-code/kimi-k2.5',
-        currentThinkingEffort: 'high',
-        onSelect,
-        onSessionOnlySelect,
-        onCancel: vi.fn(),
-      });
-      dlg.open();
-      return dlg;
-    };
+    const openPicker = (): ReturnType<typeof selectionsOf> =>
+      selectionsOf(
+        openModelPickerDialog(dom, state, {
+          models,
+          providers,
+          currentValue: 'managed:kimi-code/kimi-k2.5',
+          currentThinkingEffort: 'high',
+          allowSessionOnly: true,
+        }),
+      );
 
-    openPicker();
+    let selected = openPicker();
     let screen = await settle(vt, (s) => s.some((r) => r.includes('▪ kimi-k2.5')));
 
     const grokPos = findOnScreen(screen, 'grok-4.7');
@@ -626,7 +629,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
 
     clickAt(vt, grokPos.x + 2, grokPos.y);
     screen = await settle(vt, (s) => s.some((r) => r.includes('▪ grok-4.7')));
-    expect(onSelect).not.toHaveBeenCalled();
+    expect(selected).not.toHaveBeenCalled();
 
     const opusPos = findOnScreen(screen, 'claude-opus-4-6');
     const deepseekPos = findOnScreen(screen, 'deepseek-v3.2');
@@ -643,33 +646,34 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const sessionBtnPos = findOnScreen(screen, ' Session only ');
     clickAt(vt, sessionBtnPos.x + 3, sessionBtnPos.y);
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onSessionOnlySelect).toHaveBeenCalledExactlyOnceWith({
+    expect(selected).toHaveBeenCalledExactlyOnceWith({
       alias: 'xai/grok-4.7',
       thinking: 'low',
+      scope: 'session',
     });
-    expect(onSelect).not.toHaveBeenCalled();
 
-    openPicker();
+    selected = openPicker();
     screen = await settle(vt, (s) => s.some((r) => r.includes('▪ kimi-k2.5')));
     const gptPos = findOnScreen(screen, 'gpt-5.2-codex');
     clickAt(vt, gptPos.x + 2, gptPos.y);
     clickAt(vt, gptPos.x + 2, gptPos.y);
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith({
+    expect(selected).toHaveBeenCalledExactlyOnceWith({
       alias: 'openai/gpt-5.2-codex',
       thinking: 'high',
+      scope: 'model',
     });
 
-    openPicker();
+    selected = openPicker();
     screen = await settle(vt, (s) => s.some((r) => r.includes('▪ kimi-k2.5')));
     const opus2 = findOnScreen(screen, 'claude-opus-4-6');
     clickAt(vt, opus2.x + 2, opus2.y, 8);
     clickAt(vt, opus2.x + 2, opus2.y, 8);
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onSessionOnlySelect).toHaveBeenCalledTimes(2);
-    expect(onSessionOnlySelect).toHaveBeenLastCalledWith({
+    expect(selected).toHaveBeenCalledExactlyOnceWith({
       alias: 'anthropic/claude-opus-4-6',
       thinking: 'high',
+      scope: 'session',
     });
 
     state.ui.stop();
@@ -683,15 +687,12 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       models[id] = makeModel(`Model-${String(i).padStart(2, '0')}`, 'managed:kimi-code');
     }
 
-    const dialog = new ModelPickerDialog(dom, state, {
+    const dialog = openModelPickerDialog(dom, state, {
       models,
       currentValue: 'm-04',
       selectedValue: 'm-04',
       currentThinkingEffort: 'on',
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
     });
-    dialog.open();
 
     let screen = await settle(vt, (s) => s.some((r) => r.includes('▪ Model-04')));
     const listPos = findOnScreen(screen, 'Model-04');
@@ -724,17 +725,15 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
   it('supports search filtering, clear button, Esc two-step clear/close, backdrop close, and synchronous focus handoff', async () => {
     const { state, dom, vt } = await startDomHost({ width: 110, height: 32 });
     const { models, providers } = buildTenProviderCatalog();
-    const onCancel = vi.fn();
 
-    const dialog = new ModelPickerDialog(dom, state, {
+    const dialog = openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
-      onSelect: vi.fn(),
-      onCancel,
     });
-    dialog.open();
+    const selected = selectionsOf(dialog);
+    const closed = closesOf(dialog);
     let screen = await settle(vt, (s) => s.some((r) => r.includes('Search models')));
 
     vt.sendInput('codex');
@@ -759,18 +758,19 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     await settle(vt, (s) => s.some((r) => r.includes('▪ claude-opus-4-6')));
     vt.sendInput(ESC);
     screen = await settle(vt, (s) => s.some((r) => r.includes('Search models')));
-    expect(onCancel).not.toHaveBeenCalled();
+    expect(closed).not.toHaveBeenCalled();
 
     const insidePos = findOnScreen(screen, 'Select a model');
     pointer(vt, 0, insidePos.x + 2, insidePos.y, 'M');
     pointer(vt, 32, 0, 0, 'M');
     pointer(vt, 0, 0, 0, 'm');
     await vt.waitForRender();
-    expect(onCancel).not.toHaveBeenCalled();
+    expect(closed).not.toHaveBeenCalled();
 
     clickAt(vt, 0, 0);
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onCancel).toHaveBeenCalledOnce();
+    expect(closed).toHaveBeenCalledOnce();
+    expect(selected).not.toHaveBeenCalled();
     expect(state.ui.getFocusedComponent()).toBe(state.editor);
     expect(state.activeDialog).toBeNull();
 
@@ -782,26 +782,28 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       onSelect: vi.fn(),
       onCancel: vi.fn(),
     });
-    const onCancelAfterSelect = vi.fn();
-    const handoffPicker = new ModelPickerDialog(dom, state, {
+    const handoffPicker = openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       selectedValue: 'xai/grok-4.7',
       currentThinkingEffort: 'high',
-      onSelect: () => {
-        expect(state.activeDialog).toBeNull();
-        expect(state.ui.getFocusedComponent()).toBe(state.editor);
-        state.activeDialog = 'model-switch-confirm';
-        state.ui.setFocus(confirmDialog);
-      },
-      onCancel: onCancelAfterSelect,
     });
-    handoffPicker.open();
+    const steps: string[] = [];
+    handoffPicker.addEventListener('close', () => {
+      steps.push('close');
+    });
+    handoffPicker.addEventListener('modelselect', () => {
+      steps.push('modelselect');
+      expect(state.activeDialog).toBeNull();
+      expect(state.ui.getFocusedComponent()).toBe(state.editor);
+      state.activeDialog = 'model-switch-confirm';
+      state.ui.setFocus(confirmDialog);
+    });
     await settle(vt, (s) => s.some((r) => r.includes('▪ grok-4.7')));
     vt.sendInput('\r');
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onCancelAfterSelect).not.toHaveBeenCalled();
+    expect(steps).toEqual(['close', 'modelselect']);
     expect(state.activeDialog).toBe('model-switch-confirm');
     expect(state.ui.getFocusedComponent()).toBe(confirmDialog);
 
@@ -812,17 +814,14 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const { state, dom, vt } = await startDomHost({ width: 80, height: 24 });
     const { models, providers } = buildTenProviderCatalog();
 
-    const dialog = new ModelPickerDialog(dom, state, {
+    const dialog = openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
       warning: MODEL_SWITCH_CACHE_WARNING.en,
-      onSelect: vi.fn(),
-      onSessionOnlySelect: vi.fn(),
-      onCancel: vi.fn(),
+      allowSessionOnly: true,
     });
-    dialog.open();
 
     const screen = await settle(vt, (s) => s.some((r) => r.includes('Thinking  ') && r.includes(' Max ')));
     const box = locateDialogBox(screen);
@@ -848,17 +847,15 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
   it('uses a native DOM Input for search with paste normalization, undo/redo, and 3-step selection/query/dialog Escape', async () => {
     const { state, dom, vt } = await startDomHost({ width: 110, height: 32 });
     const { models, providers } = buildTenProviderCatalog();
-    const onCancel = vi.fn();
 
-    const dialog = new ModelPickerDialog(dom, state, {
+    const dialog = openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
-      onSelect: vi.fn(),
-      onCancel,
     });
-    dialog.open();
+    const selected = selectionsOf(dialog);
+    const closed = closesOf(dialog);
     await settle(vt, (s) => s.some((r) => r.includes('Search models')));
 
     vt.sendInput(' ');
@@ -880,15 +877,16 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     vt.sendInput(ESC);
     await vt.waitForRender();
     expect(rows(vt).some((r) => r.includes('▪ claude-opus-4-6'))).toBe(true);
-    expect(onCancel).not.toHaveBeenCalled();
+    expect(closed).not.toHaveBeenCalled();
 
     vt.sendInput(ESC);
     await settle(vt, (s) => s.some((r) => r.includes('Search models')));
-    expect(onCancel).not.toHaveBeenCalled();
+    expect(closed).not.toHaveBeenCalled();
 
     vt.sendInput(ESC);
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onCancel).toHaveBeenCalledOnce();
+    expect(closed).toHaveBeenCalledOnce();
+    expect(selected).not.toHaveBeenCalled();
     expect(state.ui.getFocusedComponent()).toBe(state.editor);
 
     state.ui.stop();
@@ -898,16 +896,13 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const { state, dom, vt } = await startDomHost({ width: 110, height: 32 });
     const { models, providers } = buildTenProviderCatalog();
 
-    const dialog = new ModelPickerDialog(dom, state, {
+    const dialog = openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
       warning: 'Short cache warning',
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
     });
-    dialog.open();
     const initial = await settle(vt, (s) => s.some((r) => r.includes('Search models')));
     const box = locateDialogBox(initial);
     const leftRail = 4;
@@ -983,7 +978,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
   });
 
   it('picks an effort on a further row with the pointer, and passes from row to row with ←/→', async () => {
-    const { state, vt, onSelect, activeEffort } = await openEffortPicker({ width: 44, height: 24 });
+    const { state, vt, selected, activeEffort } = await openEffortPicker({ width: 44, height: 24 });
     vt.sendInput(`${ESC}]11;rgb:1e1e/1e1e/1e1e\u0007`);
     vt.sendInput(`${ESC}[?1;2c`);
     for (let frame = 0; frame < 3; frame++) await vt.waitForRender();
@@ -1009,7 +1004,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       expect(activeEffort()).toBe(label);
     }
     vt.sendInput('\r');
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'current', thinking: 'max' });
+    expect(selected).toHaveBeenCalledExactlyOnceWith({ alias: 'current', thinking: 'max', scope: 'model' });
 
     state.ui.stop();
   });
@@ -1139,20 +1134,16 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
   it('keeps header, at least 2 model rows, Thinking pills, Session only, and Apply visible on short 60x20 and 60x16 terminals with warning and 10 providers', async () => {
     const { state, dom, vt } = await startDomHost({ width: 60, height: 20 });
     const { models, providers } = buildTenProviderCatalog();
-    const onSelect = vi.fn();
-    const onSessionOnlySelect = vi.fn();
 
-    const dialog = new ModelPickerDialog(dom, state, {
+    const dialog = openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
       warning: MODEL_SWITCH_CACHE_WARNING.en,
-      onSelect,
-      onSessionOnlySelect,
-      onCancel: vi.fn(),
+      allowSessionOnly: true,
     });
-    dialog.open();
+    const selected = selectionsOf(dialog);
 
     const screen20 = await settle(
       vt,
@@ -1200,9 +1191,10 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const sessionPos = findOnScreen(screen16, ' Session only ');
     clickAt(vt, sessionPos.x + 2, sessionPos.y);
     await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
-    expect(onSessionOnlySelect).toHaveBeenCalledExactlyOnceWith({
+    expect(selected).toHaveBeenCalledExactlyOnceWith({
       alias: 'managed:kimi-code/kimi-k2.5',
       thinking: 'high',
+      scope: 'session',
     });
 
     state.ui.stop();
@@ -1225,15 +1217,12 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     const { state, dom, vt } = await startDomHost({ width: 100, height: 30, light: false });
     const { models, providers } = buildTenProviderCatalog();
 
-    const dialog = new ModelPickerDialog(dom, state, {
+    const dialog = openModelPickerDialog(dom, state, {
       models,
       providers,
       currentValue: 'managed:kimi-code/kimi-k2.5',
       currentThinkingEffort: 'high',
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
     });
-    dialog.open();
     const darkScreen = await settle(vt, (s) => s.some((r) => r.includes('Apply ↵')));
     const applyPos = findOnScreen(darkScreen, 'Apply ↵');
     const darkApplyCell = vt.getCell(applyPos.x, applyPos.y);
@@ -1355,15 +1344,13 @@ describe('ModelPickerDialog folded models', () => {
       main: makeModel('K3 Flash', 'managed:kimi-code'),
       hidden: makeModel('K3 Legacy', 'managed:kimi-code', { fold: true }),
     };
-    const onSelect = vi.fn();
-    new ModelPickerDialog(dom, state, {
+    const dialog = openModelPickerDialog(dom, state, {
       models,
       providers: { 'managed:kimi-code': { displayName: 'Kimi Code' } },
       currentValue: 'main',
       currentThinkingEffort: 'on',
-      onSelect,
-      onCancel: vi.fn(),
-    }).open();
+    });
+    const selected = selectionsOf(dialog);
 
     await settle(vt, (s) => s.some((r) => r.includes('More models (1)')));
     vt.sendInput(`${ESC}[A`);
@@ -1386,8 +1373,77 @@ describe('ModelPickerDialog folded models', () => {
     await settle(vt, (s) => s.some((r) => r.includes('▪ K3 Legacy')));
 
     vt.sendInput('\r');
-    await settle(vt, () => onSelect.mock.calls.length > 0);
-    expect(onSelect).toHaveBeenCalledOnce();
-    expect(onSelect.mock.calls[0]![0].alias).toBe('hidden');
+    await settle(vt, () => selected.mock.calls.length > 0);
+    expect(selected).toHaveBeenCalledOnce();
+    expect(selected.mock.calls[0]![0].alias).toBe('hidden');
+  });
+});
+
+describe('ModelPickerDialog as an element', () => {
+  const catalog = Object.fromEntries(
+    ['alpha', 'beta', 'gamma'].map((name): [string, ModelAlias] => [
+      name,
+      { provider: `team-${name}`, model: name, maxContextSize: 100, displayName: `Model ${name}` },
+    ]),
+  );
+
+  it('shows what its properties are set to while it is open, without sending events', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 100, height: 30 });
+    try {
+      const dialog = openModelPickerDialog(dom, state);
+      const events: string[] = [];
+      for (const type of ['modelselect', 'close', 'cancel'] as const) {
+        dialog.addEventListener(type, () => events.push(type));
+      }
+      const shows = (text: string) => (rows: string[]) => rows.some((row) => row.includes(text));
+      await settle(vt, shows('No matching models'));
+
+      dialog.models = catalog;
+      dialog.providers = { 'team-beta': { displayName: 'Team Beta' } } as never;
+      dialog.currentValue = 'beta';
+      dialog.title = 'Pick a default';
+      dialog.warning = 'Switching costs a cache miss.';
+      dialog.allowSessionOnly = true;
+      let screen = (await settle(vt, shows('Pick a default'))).join('\n');
+      expect(screen).toContain('Switching costs a cache miss.');
+      expect(screen).toContain('Session only');
+      expect(screen).toContain('Team Beta');
+      expect(screen).toMatch(/▪ Model beta.*● current/);
+
+      dialog.selectedValue = 'gamma';
+      dialog.thinkingControl = false;
+      dialog.warning = '';
+      dialog.initialTabId = 'team-gamma';
+      screen = (await settle(vt, shows('▪ Model gamma'))).join('\n');
+      expect(screen).not.toContain('Model alpha');
+      expect(screen).not.toContain('Switching costs');
+      expect(screen).not.toContain('Thinking');
+      expect(events).toEqual([]);
+      expect(dialog.selectedValue).toBe('gamma');
+      expect(dialog.initialTabId).toBe('team-gamma');
+    } finally {
+      dom.stop();
+    }
+  });
+
+  it('leaves Ctrl+C to the selected text of the search, and closes on the next one', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 100, height: 30 });
+    try {
+      const dialog = openModelPickerDialog(dom, state, { models: catalog, currentValue: 'alpha' });
+      vt.sendInput('beta');
+      await settle(vt, (rows) => rows.some((row) => row.includes('1 / 3')));
+      const search = dom.document.activeElement as Input;
+      search.setSelectionRange(0, 4);
+      vt.sendInput('\u0003');
+      await vt.waitForRender();
+      expect(dialog.open).toBe(true);
+      expect(search.value).toBe('beta');
+      search.setSelectionRange(4, 4);
+      vt.sendInput('\u0003');
+      await settle(vt, () => !dialog.open);
+      expect(state.activeDialog).toBeNull();
+    } finally {
+      dom.stop();
+    }
   });
 });

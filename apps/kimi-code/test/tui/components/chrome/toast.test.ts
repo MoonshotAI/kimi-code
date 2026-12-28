@@ -5,7 +5,7 @@ import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Toast } from '#/tui/components/chrome/toast';
-import { CopyText, ReportDialog } from '#/tui/components/dialogs/report-dialog';
+import { CopyText, openReportDialog } from '#/tui/components/dialogs/report-dialog';
 import { currentTheme } from '#/tui/theme';
 import { contrastingTextColor } from '#/tui/theme/color-mix';
 import { documentTheme } from '#/tui/theme/dom-color';
@@ -273,9 +273,11 @@ describe('copy toast', () => {
       await vi.advanceTimersByTimeAsync(1);
       await flushed;
     };
-    const dialog = new ReportDialog(host, { activeDialog: null }, 'Report');
-    dialog.show([[new CopyText('copy me', 'text')]]);
-    dialog.open();
+    const dialog = openReportDialog(
+      host,
+      { activeDialog: null },
+      { title: 'Report', pages: [[new CopyText({ text: 'copy me' })]] },
+    );
     await draw();
     const y = vt.getViewport().findIndex((row) => row.includes('copy me'));
     const x = vt.getViewport()[y]!.indexOf('copy me');

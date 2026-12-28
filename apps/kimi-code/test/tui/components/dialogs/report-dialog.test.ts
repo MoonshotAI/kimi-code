@@ -1,4 +1,4 @@
-import { isViewportTUI, Text, type Terminal, type TUI } from '@moonshot-ai/pi-tui';
+import { isViewportTUI, Text, TuiDomScreen, type Terminal, type TUI } from '@moonshot-ai/pi-tui';
 import { Box, TextBlock, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
 import { showMcpServers } from '#/tui/commands/info';
 import { mcpReportContent, statusReportContent, usageReportContent } from '#/tui/components/dialogs/report-content';
-import { CopyText, ReportDialog } from '#/tui/components/dialogs/report-dialog';
+import { CopyText, openReportDialog, ReportDialog } from '#/tui/components/dialogs/report-dialog';
 import { UsagePanelComponent } from '#/tui/components/messages/usage-panel';
 import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme } from '#/tui/theme';
@@ -132,11 +132,13 @@ function hasSelection(ui: TUI): boolean {
   return isViewportTUI(ui) && ui.hasActiveSelection();
 }
 
+function domScreen({ ui }: TUIState): TuiDomScreen {
+  if (!(ui instanceof TuiDomScreen)) throw new Error('not the DOM screen');
+  return ui;
+}
+
 function open(state: TUIState, lines: number, title = 'Report'): ReportDialog {
-  const dialog = new ReportDialog(state.ui as never, state, title);
-  dialog.show([report(lines)]);
-  dialog.open();
-  return dialog;
+  return openReportDialog(domScreen(state), state, { title, pages: [report(lines)] });
 }
 
 let chalkLevel = chalk.level;
@@ -282,7 +284,7 @@ describe('ReportDialog', () => {
   it('copies and highlights only the report from a drag across the title, Esc, the scroll hint and the action', async () => {
     const { state, vt } = await start(true, { copyOnSelect: true });
     const dialog = open(state, 30);
-    dialog.setAction({ label: 'retry', run: () => {} });
+    dialog.actionLabel = 'retry';
     const screen = await settle(vt, shows(' R retry '));
     const top = find(screen, '╭─ Report ');
     const bottom = find(screen, '╰─ ▼ 16 more');
@@ -428,15 +430,13 @@ describe('ReportDialog updates', () => {
 
   it('keeps a drag over text that stays the same while the report shows new data, and copies that text', async () => {
     const { state, vt } = await start(true, { copyOnSelect: true });
-    const dialog = new ReportDialog(state.ui as never, state, 'Report');
-    dialog.show([page('loading')]);
-    dialog.open();
+    const dialog = openReportDialog(domScreen(state), state, { title: 'Report', pages: [page('loading')] });
     const text = find(await settle(vt, shows('session sess-42')), 'session sess-42');
     const end = text.x + 'session sess-42'.length;
     pointer(vt, 0, text.x, text.y, 'M');
     pointer(vt, 32, end, text.y, 'M');
     await settle(vt, () => hasSelection(state.ui));
-    dialog.show([page('loaded')]);
+    dialog.pages = [page('loaded')];
     await settle(vt, shows('loaded'));
     pointer(vt, 0, end, text.y, 'm');
     await settle(vt, () => copies.length > 0);
@@ -446,16 +446,14 @@ describe('ReportDialog updates', () => {
 
   it('keeps a drag over a value under the pointer while the report shows new data', async () => {
     const { state, vt } = await start(true, { copyOnSelect: true });
-    const dialog = new ReportDialog(state.ui as never, state, 'Report');
-    const valuePage = (status: string): Element[] => [new CopyText('session sess-42', 'text'), new TextBlock(status)];
-    dialog.show([valuePage('loading')]);
-    dialog.open();
+    const valuePage = (status: string): Element[] => [new CopyText({ text: 'session sess-42' }), new TextBlock(status)];
+    const dialog = openReportDialog(domScreen(state), state, { title: 'Report', pages: [valuePage('loading')] });
     const text = find(await settle(vt, shows('session sess-42')), 'session sess-42');
     const end = text.x + 'session sess-'.length;
     pointer(vt, 0, text.x, text.y, 'M');
     pointer(vt, 32, end, text.y, 'M');
     await settle(vt, () => hasSelection(state.ui) && vt.getCell(text.x, text.y).underline);
-    dialog.show([valuePage('loaded')]);
+    dialog.pages = [valuePage('loaded')];
     await settle(vt, shows('loaded'));
     pointer(vt, 0, end, text.y, 'm');
     await settle(vt, () => copies.length > 0);
@@ -465,11 +463,9 @@ describe('ReportDialog updates', () => {
 
   it('shows every row when two rows of the new data are the same', async () => {
     const { state, vt } = await start();
-    const dialog = new ReportDialog(state.ui as never, state, 'Report');
-    dialog.show([[new TextBlock('first row'), new TextBlock('same row')]]);
-    dialog.open();
+    const dialog = openReportDialog(domScreen(state), state, { title: 'Report', pages: [[new TextBlock('first row'), new TextBlock('same row')]] });
     await settle(vt, shows('first row'));
-    dialog.show([[new TextBlock('same row'), new TextBlock('same row')]]);
+    dialog.pages = [[new TextBlock('same row'), new TextBlock('same row')]];
     const screen = await settle(vt, hides('first row'));
     expect(screen.filter((row) => row.includes('same row'))).toHaveLength(2);
     state.ui.stop();
@@ -477,17 +473,15 @@ describe('ReportDialog updates', () => {
 
   it('shows a new color when the text of a part stays the same', async () => {
     const { state, vt } = await start();
-    const dialog = new ReportDialog(state.ui as never, state, 'Report');
     const tinted = (color: string): Element[] => {
       const block = new TextBlock('server one');
       block.style.color = themeColor(color);
       return [block];
     };
-    dialog.show([tinted('textMuted')]);
-    dialog.open();
+    const dialog = openReportDialog(domScreen(state), state, { title: 'Report', pages: [tinted('textMuted')] });
     const text = find(await settle(vt, shows('server one')), 'server one');
     const before = vt.getCell(text.x, text.y).fg;
-    dialog.show([tinted('error')]);
+    dialog.pages = [tinted('error')];
     await settle(vt, () => vt.getCell(text.x, text.y).fg !== before);
     expect(vt.getCell(text.x, text.y).fg).not.toBe(before);
     state.ui.stop();
@@ -496,10 +490,7 @@ describe('ReportDialog updates', () => {
 
 describe('ReportDialog tabs', () => {
   function openTabs(state: TUIState, pages: readonly number[]): ReportDialog {
-    const dialog = new ReportDialog(state.ui as never, state, ['One', 'Two']);
-    dialog.show(pages.map(report));
-    dialog.open();
-    return dialog;
+    return openReportDialog(domScreen(state), state, { tabs: ['One', 'Two'], pages: pages.map(report) });
   }
 
   function dialogOpen(vt: VirtualTerminal): boolean {
@@ -603,9 +594,7 @@ describe('report content', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(NOW);
     const shown = await start(true, { height: 40, ...options });
-    const dialog = new ReportDialog(shown.state.ui as never, shown.state, title);
-    dialog.show([build()]);
-    dialog.open();
+    openReportDialog(domScreen(shown.state), shown.state, { title, pages: [build()] });
     const screen = await settle(shown.vt, shows(`╭─ ${title} `));
     return { ...shown, screen };
   }
@@ -621,9 +610,10 @@ describe('report content', () => {
   it('fits a whole session id on one row of the Status tab', async () => {
     const sessionId = 'session_9a80919a-230f-4389-9427-d39d9b84b031';
     const { state, vt } = await start(true, { width: 100 });
-    const dialog = new ReportDialog(state.ui as never, state, ['Status', 'Usage']);
-    dialog.show([statusReportContent({ ...STATUS, sessionId } as never), []]);
-    dialog.open();
+    openReportDialog(domScreen(state), state, {
+      tabs: ['Status', 'Usage'],
+      pages: [statusReportContent({ ...STATUS, sessionId } as never), []],
+    });
     const screen = await settle(vt, shows('Plan mode'));
     expect(screen.filter((row) => row.includes(sessionId))).toHaveLength(1);
     state.ui.stop();
@@ -799,9 +789,10 @@ describe('report content', () => {
 
   it('drops the underline of a value whose tab is hidden while the pointer is over it', async () => {
     const { state, vt } = await start(true, { width: 100, height: 40 });
-    const dialog = new ReportDialog(state.ui as never, state, ['Status', 'Usage']);
-    dialog.show([statusReportContent(STATUS as never), [new TextBlock('usage page')]]);
-    dialog.open();
+    openReportDialog(domScreen(state), state, {
+      tabs: ['Status', 'Usage'],
+      pages: [statusReportContent(STATUS as never), [new TextBlock('usage page')]],
+    });
     const value = find(await settle(vt, shows('sess-42')), 'sess-42');
     pointer(vt, 35, value.x + 2, value.y, 'M');
     await settle(vt, () => vt.getCell(value.x, value.y).underline);
@@ -914,5 +905,38 @@ describe('/mcp', () => {
     await showMcpServers(host(state));
     expect(state.transcriptContainer.children.at(-1)).toBeInstanceOf(UsagePanelComponent);
     (state.ui as TUI).stop();
+  });
+});
+
+describe('ReportDialog as an element', () => {
+  it('sends tabchange and actioninvoke for what the user does, and nothing for property writes', async () => {
+    const { state, vt } = await start();
+    const dialog = openReportDialog(domScreen(state), state, {
+      tabs: ['One', 'Two', 'Three'],
+      pages: [[new TextBlock('page one')], [new TextBlock('page two')], [new TextBlock('page three')]],
+    });
+    const events: string[] = [];
+    dialog.addEventListener('tabchange', ({ detail }) => events.push(`tab ${String(detail.index)}`));
+    dialog.addEventListener('actioninvoke', () => events.push('action'));
+    dialog.addEventListener('close', () => events.push('close'));
+
+    vt.sendInput('r');
+    dialog.selectedTab = 2;
+    dialog.actionLabel = 'reload';
+    dialog.pages = [[new TextBlock('page one')], [new TextBlock('page two')], [new TextBlock('page 3')]];
+    await vt.waitForRender();
+    expect(vt.getViewport().join('\n')).toContain('page 3');
+    expect(vt.getViewport().join('\n')).toContain('R reload');
+    expect(events).toEqual([]);
+
+    for (const key of ['\t', '\u001B[D', 'R']) vt.sendInput(key);
+    await vt.waitForRender();
+    expect(events).toEqual(['tab 0', 'tab 2', 'action']);
+    expect(dialog.selectedTab).toBe(2);
+    vt.sendInput('\u001B');
+    await vi.waitFor(() => {
+      expect(events.at(-1)).toBe('close');
+    });
+    expect(state.activeDialog).toBeNull();
   });
 });

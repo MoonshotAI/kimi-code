@@ -3,7 +3,7 @@ import type { Element } from '@moonshot-ai/pi-tui/dom';
 import { t } from '#/tui/i18n';
 
 import type { Fetched } from '../components/dialogs/report-content';
-import type { ReportAction, ReportDialog } from '../components/dialogs/report-dialog';
+import type { ReportDialog } from '../components/dialogs/report-dialog';
 import { formatErrorMessage } from '../utils/event-payload';
 
 const POLL_INTERVAL_MS = 500;
@@ -11,6 +11,11 @@ const POLL_INTERVAL_MS = 500;
 export interface ResourceOptions<T> {
   readonly initial?: T | undefined;
   readonly pollWhile?: (value: T) => boolean;
+}
+
+export interface ReportAction {
+  readonly label: string;
+  readonly run: () => void;
 }
 
 export interface ReportPage<V> {
@@ -105,6 +110,7 @@ export class LiveReport {
   readonly #dialog: ReportDialog;
   readonly #resources: Loadable[] = [];
   #render: () => void = () => undefined;
+  #action: ReportAction | undefined;
 
   constructor(dialog: ReportDialog) {
     this.#dialog = dialog;
@@ -113,6 +119,9 @@ export class LiveReport {
     });
     dialog.addEventListener('tabchange', () => {
       this.#render();
+    });
+    dialog.addEventListener('actioninvoke', () => {
+      this.#action?.run();
     });
   }
 
@@ -133,20 +142,20 @@ export class LiveReport {
     };
   }
 
-  open<V>(page: ReportPage<V>): void {
+  show<V>(page: ReportPage<V>): void {
     for (const resource of this.#resources) resource.reload();
     let shown: string | undefined;
     this.#render = () => {
       const view = page.view();
       const key = JSON.stringify(view);
       if (key !== shown) {
-        if (page.title !== undefined) this.#dialog.setTitle(page.title(view));
-        this.#dialog.show(page.content(view));
+        if (page.title !== undefined) this.#dialog.title = page.title(view);
+        this.#dialog.pages = page.content(view);
       }
       shown = key;
-      this.#dialog.setAction(page.action());
+      this.#action = page.action();
+      this.#dialog.actionLabel = this.#action?.label ?? '';
     };
     this.#render();
-    this.#dialog.open();
   }
 }

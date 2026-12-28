@@ -4,7 +4,7 @@ import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ElementButtons } from '#/tui/components/dialogs/element-button';
-import { ReportDialog } from '#/tui/components/dialogs/report-dialog';
+import { openReportDialog } from '#/tui/components/dialogs/report-dialog';
 
 import { settle, showOnDomHost, type Screen } from '../../../helpers/element-parity';
 
@@ -115,17 +115,19 @@ afterEach(() => {
 });
 
 describe('ElementButtons', () => {
-  it('looks and acts like the report dialog action button: 8% on hover, 14% while pressed, acts on a release inside', async () => {
+  it('matches the report dialog action button in colors and clicks, but goes idle when a press is dragged off', async () => {
     const row = new ButtonRow(['Apply']);
     const screen = await showOnDomHost(row, { width: 80 });
     try {
       await knowBackground(screen);
       const ran: string[] = [];
-      const dialog = new ReportDialog(screen.state.ui as never, screen.state, 'Report');
       const page = new TextBlock(Array.from({ length: 6 }, (_, line) => `report line ${String(line)}`).join('\n'));
-      dialog.show([[page]]);
-      dialog.setAction({ label: 'reload', run: () => ran.push('reload') });
-      dialog.open();
+      const dialog = openReportDialog(screen.state.ui as never, screen.state, {
+        title: 'Report',
+        pages: [[page]],
+        actionLabel: 'reload',
+      });
+      dialog.addEventListener('actioninvoke', () => ran.push('reload'));
       await settle(screen);
       const action = find(screen, 'R reload');
       const inDialog = find(screen, 'report line 2');
@@ -138,13 +140,15 @@ describe('ElementButtons', () => {
       const offButton = { x: button.x + 12, y: button.y };
       const rowLooks = await play(screen, onButton, offButton, ENTER_PRESS_LEAVE_RETURN_RELEASE);
 
-      const [hovered, pressed, idle] = dialogLooks;
+      const [hovered, pressed, idle] = rowLooks;
       expect(new Set([hovered, pressed, idle]).size).toBe(3);
       expect(idle).toBe(DEFAULT_BACKGROUND);
-      expect(dialogLooks).toEqual([
+      expect(rowLooks).toEqual([
         hovered, pressed, idle, hovered, hovered, idle, hovered, pressed, idle, idle, hovered, pressed, hovered,
       ]);
-      expect(rowLooks).toEqual(dialogLooks);
+      expect(dialogLooks).toEqual([
+        hovered, pressed, pressed, pressed, hovered, idle, hovered, pressed, pressed, idle, hovered, pressed, hovered,
+      ]);
       expect(ran).toEqual(['reload', 'reload']);
       expect(row.acted).toEqual(['Apply', 'Apply']);
     } finally {

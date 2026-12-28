@@ -18,37 +18,37 @@ import {
 import {
   Box,
   DOM_ELEMENT,
+  eventMap,
   Input as DomInput,
+  ScrollView,
   TextArea,
   TextBlock,
   themeColor,
+  TuiCustomEvent,
   type DomComponent,
+  type ElementEventMap,
 } from '@moonshot-ai/pi-tui/dom';
 
 import { t, type LocalizedText } from '#/tui/i18n';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 import { createEditorTheme } from '#/tui/theme/pi-tui-theme';
 import { isCaretInLastRow } from '#/tui/utils/caret-row';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 
 import { readKey } from '../editor/composer-keys';
 import { foldedPasteLabel, newlineInsteadOfSubmit, textToPaste } from '../editor/prompt-text';
-import {
-  blankRow,
-  indented,
-  multiLine,
-  RULED_FRAME_STYLE,
-  showText,
-  singleLine,
-} from './dialog-elements';
+import { showText } from './dialog-elements';
 import { KeyHints } from './key-hints';
 import {
-  bindHoverBackground,
   bindPanelKeys,
+  FieldLabel,
   focusOnPress,
+  HOVER_BG,
   isCancelKey,
   isMultilineSubmitKey,
-  scrollingFrame,
+  PanelGap,
+  PanelInset,
+  PanelLine,
   syncControlFocus,
 } from './form-elements';
 import { legacyInput, TextField, type LegacyTextInput } from './text-field';
@@ -153,33 +153,116 @@ class FeedbackField extends Editor implements LegacyTextInput {
   }
 }
 
-function fieldBox(control: TextArea | DomInput): Box {
-  Object.assign(control.style, { paddingLeft: 1, paddingRight: 1 });
-  const box = new Box();
-  box.style.borderStyle = 'rounded';
-  box.append(control);
-  focusOnPress(box, control);
-  return box;
+class FieldFrame extends Box {
+  readonly #frame = new Box();
+  #tone: ColorToken = 'textDim';
+
+  constructor(control: TextArea | DomInput) {
+    super();
+
+    this.style.paddingLeft = 1;
+    this.style.paddingRight = 1;
+    control.style.paddingLeft = 1;
+    control.style.paddingRight = 1;
+    this.#frame.style.borderStyle = 'rounded';
+    this.#frame.append(control);
+    focusOnPress(this.#frame, control);
+    this.append(this.#frame);
+  }
+
+  get tone(): ColorToken {
+    return this.#tone;
+  }
+
+  set tone(value: ColorToken) {
+    this.#tone = value;
+    this.#frame.style.borderColor = themeColor(value);
+  }
 }
 
-function sideGutters(child: Box): Box {
-  const wrap = new Box();
-  Object.assign(wrap.style, { paddingLeft: 1, paddingRight: 1 });
-  wrap.append(child);
-  return wrap;
+interface FeedbackViewState {
+  readonly activeField: FeedbackDialogField;
+  readonly hoverable: boolean;
+  readonly emptyHinted: boolean;
+  readonly contactError: string | undefined;
 }
 
-interface FeedbackDomElements {
-  readonly root: Box;
-  readonly hint: KeyHints;
-  readonly subtitle: TextBlock;
-  readonly syncSubtitleHover: () => void;
-  readonly contentBox: Box;
-  readonly contactHeader: TextBlock;
-  readonly syncContactHover: () => void;
-  readonly contactBox: Box;
-  readonly contactErrorRow: Box;
-  readonly contactError: TextBlock;
+interface FeedbackViewEventMap extends ElementEventMap {
+  fieldpress: TuiCustomEvent<{ readonly field: FeedbackDialogField }>;
+}
+
+class FeedbackView extends ScrollView {
+  declare readonly [eventMap]: FeedbackViewEventMap;
+
+  readonly #hint = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 });
+  readonly #subtitle = new TextBlock();
+  readonly #contentFrame: FieldFrame;
+  readonly #contactLabel = new FieldLabel({ text: t(CONTACT_LABEL), activeTone: 'primary' });
+  readonly #contactFrame: FieldFrame;
+  readonly #contactError = new TextBlock();
+  readonly #contactErrorRow: Box;
+
+  constructor(content: TextArea, contact: DomInput) {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+
+    const title = new PanelLine(t(TITLE));
+    title.style.color = themeColor('primary');
+    title.style.bold = true;
+    const titleRow = new PanelInset({ left: 1 });
+    titleRow.append(title);
+
+    this.#subtitle.style.userSelect = 'none';
+    this.#contactError.style.color = themeColor('error');
+    this.#contentFrame = new FieldFrame(content);
+    this.#contentFrame.style.flexShrink = 1;
+    this.#contentFrame.style.minHeight = MIN_FIELD_LINES + 2;
+    this.#contactFrame = new FieldFrame(contact);
+    this.#contactErrorRow = this.#createFieldRow('contact', this.#contactError);
+    this.append(
+      titleRow,
+      this.#hint.element,
+      new PanelGap(),
+      this.#createFieldRow('content', this.#subtitle),
+      this.#contentFrame,
+      new PanelGap(),
+      this.#createFieldRow('contact', this.#contactLabel),
+      this.#contactFrame,
+      this.#contactErrorRow,
+      new PanelGap(),
+    );
+  }
+
+  show({ activeField, hoverable, emptyHinted, contactError }: FeedbackViewState): void {
+    const onContact = activeField === 'contact';
+    this.#hint.text = `${t(onContact ? FOOTER_CONTACT_PRIMARY : FOOTER_CONTENT_PRIMARY)} · ${t(FOOTER_SECONDARY)}`;
+
+    showText(this.#subtitle, t(emptyHinted ? SUBTITLE_EMPTY : SUBTITLE_DEFAULT));
+    this.#subtitle.style.color = themeColor(emptyHinted ? 'error' : 'textDim');
+    this.#subtitle.style['&:hover'] =
+      hoverable && onContact ? { backgroundColor: HOVER_BG } : undefined;
+    this.#contentFrame.tone = onContact ? 'textDim' : 'primary';
+
+    this.#contactLabel.active = onContact;
+    this.#contactLabel.hoverable = hoverable && !onContact;
+    this.#contactFrame.tone =
+      contactError !== undefined ? 'error' : onContact ? 'primary' : 'textDim';
+    this.#contactErrorRow.hidden = contactError === undefined;
+    showText(this.#contactError, contactError ?? '');
+  }
+
+  #createFieldRow(field: FeedbackDialogField, text: TextBlock): Box {
+    const row = new PanelInset({ left: 1 });
+    row.append(text);
+    row.addEventListener('pointerdown', (event) => {
+      if (event.button !== 'left') return;
+      this.dispatchEvent(new TuiCustomEvent('fieldpress', { detail: { field } }));
+    });
+    return row;
+  }
 }
 
 export class FeedbackInputDialogComponent implements Component, DomComponent, Focusable {
@@ -201,7 +284,7 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
   private contactError: string | undefined;
   private mouseLayout: DialogMouseLayout | undefined;
   private handledFieldPress: HandledFieldPress | undefined;
-  private dom: FeedbackDomElements | undefined;
+  private view: FeedbackView | undefined;
   private readonly burst = new PasteBurst();
   private foldCount = 0;
 
@@ -230,11 +313,9 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
 
   private createContentArea(): TextArea {
     const area = new TextArea();
-    Object.assign(area.style, {
-      minHeight: MIN_FIELD_LINES,
-      maxHeight: MAX_FIELD_LINES,
-      color: themeColor('text'),
-    });
+    area.style.minHeight = MIN_FIELD_LINES;
+    area.style.maxHeight = MAX_FIELD_LINES;
+    area.style.color = themeColor('text');
     area.addEventListener('focus', () => {
       this.activeField = 'content';
       this.syncDom(false);
@@ -270,10 +351,8 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
   private createContactInput(): DomInput {
     const input = new DomInput();
     input.placeholder = CONTACT_PLACEHOLDER;
-    Object.assign(input.style, {
-      color: themeColor('text'),
-      placeholderColor: themeColor('textMuted'),
-    });
+    input.style.color = themeColor('text');
+    input.style.placeholderColor = themeColor('textMuted');
     input.addEventListener('focus', () => {
       this.activeField = 'contact';
       this.syncDom(false);
@@ -295,7 +374,7 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
   }
 
   get capturesViewportInput(): boolean {
-    return this.dom?.root.isConnected === true;
+    return this.view?.isConnected === true;
   }
 
   handleInput(data: string): void {
@@ -345,7 +424,7 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (this.done) return undefined;
-    if (this.dom?.root.isConnected === true) {
+    if (this.view?.isConnected === true) {
       return this.isFocused ? undefined : focusOnUnfocusedMouse(event);
     }
     if (event.type === 'wheel' || event.type === 'move') return undefined;
@@ -371,109 +450,40 @@ export class FeedbackInputDialogComponent implements Component, DomComponent, Fo
   }
 
   [DOM_ELEMENT](): Box {
-    if (this.dom === undefined) {
-      this.dom = this.createDom();
+    if (this.view === undefined) {
+      this.view = this.createView();
       this.syncDom(false);
     }
-    return this.dom.root;
+    return this.view;
   }
 
-  private createDom(): FeedbackDomElements {
-    const root = scrollingFrame(RULED_FRAME_STYLE);
-    const hint = new KeyHints('textMuted', { paddingLeft: 1, flexShrink: 0 });
-    const subtitle = multiLine('', { userSelect: 'none' });
-    const contentBox = fieldBox(this.content.element());
-    const contentRow = sideGutters(contentBox);
-    Object.assign(contentRow.style, { flexShrink: 1, minHeight: MIN_FIELD_LINES + 2 });
-    const contactHeader = singleLine(t(CONTACT_LABEL), { userSelect: 'none' });
-    const contactBox = fieldBox(this.contact.element());
-    const contactError = multiLine('', { color: themeColor('error') });
-    const contactErrorRow = this.buildFieldRow('contact', contactError);
-    root.append(
-      indented(1, singleLine(t(TITLE), { color: themeColor('primary'), bold: true })),
-      hint.element,
-      blankRow(),
-      this.buildFieldRow('content', subtitle),
-      contentRow,
-      blankRow(),
-      this.buildFieldRow('contact', contactHeader),
-      sideGutters(contactBox),
-      contactErrorRow,
-      blankRow(),
-    );
-    bindPanelKeys(root, (data) => {
+  private createView(): FeedbackView {
+    const view = new FeedbackView(this.content.element(), this.contact.element());
+    view.addEventListener('fieldpress', ({ detail }) => {
+      this.activeField = detail.field;
+      this.syncDom(true);
+    });
+    bindPanelKeys(view, (data) => {
       if (this.done || !(this.handleKey(data) || this.handleControlKey(data))) return false;
       this.syncDom(true);
       return true;
     });
-    return {
-      root,
-      hint,
-      subtitle,
-      syncSubtitleHover: this.bindFieldHover('content', subtitle),
-      contentBox,
-      contactHeader,
-      syncContactHover: this.bindFieldHover('contact', contactHeader),
-      contactBox,
-      contactErrorRow,
-      contactError,
-    };
-  }
-
-  private buildFieldRow(field: FeedbackDialogField, text: TextBlock): Box {
-    const row = indented(1, text);
-    row.addEventListener('pointerdown', (event) => {
-      if (event.button !== 'left') return;
-      this.activeField = field;
-      this.syncDom(true);
-    });
-    return row;
-  }
-
-  private bindFieldHover(field: FeedbackDialogField, text: TextBlock): () => void {
-    return bindHoverBackground(
-      text,
-      () => this.isFocused && !this.done && this.activeField !== field,
-    );
+    return view;
   }
 
   private syncDom(moveFocus: boolean): void {
-    const dom = this.dom;
-    if (dom === undefined) return;
-
-    const primary =
-      this.activeField === 'contact' ? FOOTER_CONTACT_PRIMARY : FOOTER_CONTENT_PRIMARY;
-    dom.hint.text = `${t(primary)} · ${t(FOOTER_SECONDARY)}`;
-
-    showText(dom.subtitle, t(this.emptyHinted ? SUBTITLE_EMPTY : SUBTITLE_DEFAULT));
-    dom.subtitle.style.color = themeColor(this.emptyHinted ? 'error' : 'textDim');
-    dom.syncSubtitleHover();
-
-    dom.contentBox.style.borderColor = themeColor(
-      this.activeField === 'content' ? 'primary' : 'textDim',
-    );
-
-    Object.assign(dom.contactHeader.style, {
-      color: themeColor(this.activeField === 'contact' ? 'primary' : 'textDim'),
-      bold: this.activeField === 'contact',
+    const { view, activeField } = this;
+    if (view === undefined) return;
+    view.show({
+      activeField,
+      hoverable: this.isFocused && !this.done,
+      emptyHinted: this.emptyHinted,
+      contactError: this.contactError,
     });
-    dom.syncContactHover();
-
-    dom.contactBox.style.borderColor = themeColor(
-      this.contactError !== undefined
-        ? 'error'
-        : this.activeField === 'contact'
-          ? 'primary'
-          : 'textDim',
-    );
-
-    dom.contactErrorRow.hidden = this.contactError === undefined;
-    showText(dom.contactError, this.contactError ?? '');
-
     syncControlFocus(
       [
-        { element: this.content.element(), active: !this.done && this.activeField === 'content' },
-        { element: this.contact.element(), active: !this.done && this.activeField === 'contact' },
+        { element: this.content.element(), active: !this.done && activeField === 'content' },
+        { element: this.contact.element(), active: !this.done && activeField === 'contact' },
       ],
       this.done || (moveFocus && this.isFocused),
     );

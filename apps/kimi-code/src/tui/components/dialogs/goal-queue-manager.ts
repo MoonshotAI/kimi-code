@@ -7,13 +7,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import {
-  Box,
-  Span,
-  TextArea,
-  TextBlock,
-  themeColor,
-} from '@moonshot-ai/pi-tui/dom';
+import { Box, ScrollView, Span, TextArea, themeColor } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -29,21 +23,22 @@ import { printableChar } from '#/tui/utils/printable-key';
 import { moreBelowLabel, SearchableList } from '#/tui/utils/searchable-list';
 
 import {
-  blankRow,
-  DECORATION,
   ElementDialog,
-  indented,
   listView,
   ONE_ROW,
   PointerPressTracker,
   pointerSpan,
   revealRow,
-  RULED_FRAME_STYLE,
   showChoice,
-  singleLine,
-  span,
 } from './dialog-elements';
-import { isMultilineSubmitKey, renderFramedCard, scrollingFrame, SingleFieldCardDialog } from './form-elements';
+import {
+  isMultilineSubmitKey,
+  PanelGap,
+  PanelInset,
+  PanelLine,
+  renderFramedCard,
+  SingleFieldCardDialog,
+} from './form-elements';
 import { HintRow, KeyHints } from './key-hints';
 import { TextField, type LegacyTextInput } from './text-field';
 
@@ -85,26 +80,104 @@ export interface GoalQueueEditDialogOptions {
   readonly onDone: (result: GoalQueueEditResult) => void;
 }
 
-interface GoalRow {
-  readonly goal: UpcomingGoal;
-  readonly element: Box;
-  readonly pointer: Span;
-  readonly text: Span;
-  readonly state: TextBlock;
+const NO_UPCOMING_GOALS: LocalizedText = { en: 'No upcoming goals.', zh: '还没有后续目标。' };
+const MOVING_STATE: LocalizedText = { en: '  selected', zh: '  已选中' };
+
+class GoalRow extends Box {
+  readonly #pointer = pointerSpan();
+  readonly #text = new Span();
+  readonly #state = new PanelLine(t(MOVING_STATE));
+
+  constructor(
+    readonly goal: UpcomingGoal,
+    index: number,
+  ) {
+    super();
+
+    this.style.flexDirection = 'row';
+    this.style.paddingRight = 1;
+    const number = new Span(`${String(index + 1)}. `);
+    number.style.userSelect = 'none';
+    number.style.pointerEvents = 'none';
+    this.#text.append(number, formatListObjective(goal.objective));
+    const label = new PanelLine();
+    label.append(this.#pointer, this.#text);
+    this.#state.style.color = themeColor('success');
+    this.#state.style.flexShrink = 0;
+    this.#state.style.userSelect = 'none';
+    this.append(label, this.#state);
+  }
+
+  show(selected: boolean, moving: boolean): void {
+    showChoice(this.#pointer, this.#text, selected);
+    this.#state.hidden = !moving;
+  }
+}
+
+class GoalQueueView extends ScrollView {
+  readonly #hint = new KeyHints('textMuted', { paddingLeft: 1 });
+  readonly #list = listView();
+  readonly #more = new Box();
+  readonly #moreNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
+  #rows: readonly GoalRow[] | undefined;
+
+  constructor() {
+    super();
+
+    this.style.borderTopStyle = 'solid';
+    this.style.borderBottomStyle = 'solid';
+    this.style.borderColor = themeColor('primary');
+    const title = new PanelLine(t({ en: 'Upcoming goals', zh: '后续目标' }));
+    title.style.color = themeColor('primary');
+    title.style.bold = true;
+    const titleRow = new PanelInset({ left: 1 });
+    titleRow.append(title);
+    this.#more.append(new PanelGap(), this.#moreNote.element);
+    this.append(
+      titleRow,
+      this.#hint.element,
+      new PanelGap(),
+      this.#list,
+      this.#more,
+      new PanelGap(),
+    );
+  }
+
+  get hint(): string {
+    return this.#hint.text;
+  }
+
+  set hint(value: string) {
+    this.#hint.text = value;
+  }
+
+  get rows(): readonly GoalRow[] | undefined {
+    return this.#rows;
+  }
+
+  set rows(value: readonly GoalRow[] | undefined) {
+    this.#rows = value;
+    this.#list.replaceChildren(...(value?.length ? value : [createEmptyNote()]));
+  }
+
+  showGoalsBelow(count: number): void {
+    this.#more.hidden = count <= 0;
+    this.#moreNote.text = moreBelowLabel(count);
+  }
+}
+
+function createEmptyNote(): Box {
+  const note = new PanelLine(t(NO_UPCOMING_GOALS));
+  note.style.color = themeColor('textMuted');
+  const row = new PanelInset({ left: 2 });
+  row.append(note);
+  return row;
 }
 
 interface ManagerElements {
-  readonly root: Box;
-  readonly hint: KeyHints;
-  readonly rows: Box;
-  readonly more: Box;
-  readonly moreNote: HintRow;
-  shown: GoalRow[] | undefined;
+  readonly root: GoalQueueView;
   firstRow: number;
 }
-
-const NO_UPCOMING_GOALS: LocalizedText = { en: 'No upcoming goals.', zh: '还没有后续目标。' };
-const MOVING_STATE: LocalizedText = { en: '  selected', zh: '  已选中' };
 
 export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
   private readonly opts: GoalQueueManagerOptions;
@@ -235,84 +308,50 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
   }
 
   protected createElements(): ManagerElements {
-    const hint = new KeyHints('textMuted', { paddingLeft: 1 });
-    const moreNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
-    const more = new Box();
-    more.append(blankRow(), moreNote.element);
-    const elements: ManagerElements = {
-      root: scrollingFrame(RULED_FRAME_STYLE),
-      hint,
-      rows: listView(),
-      more,
-      moreNote,
-      shown: undefined,
-      firstRow: 0,
-    };
-    this.press.watch(elements.root);
-    elements.root.append(
-      indented(
-        1,
-        singleLine(t({ en: 'Upcoming goals', zh: '后续目标' }), {
-          color: themeColor('primary'),
-          bold: true,
-        }),
-      ),
-      hint.element,
-      blankRow(),
-      elements.rows,
-      more,
-      blankRow(),
-    );
-    return elements;
+    const root = new GoalQueueView();
+    this.press.watch(root);
+    return { root, firstRow: 0 };
   }
 
   protected syncElements(elements: ManagerElements): void {
+    const { root } = elements;
     const view = this.list.view();
-    const shown = view.items.slice(view.page.start, view.page.end);
-    elements.hint.text = this.hint();
+    const { start, end } = view.page;
+    const shown = view.items.slice(start, end);
+    root.hint = this.hint();
     if (
-      elements.shown === undefined ||
-      elements.firstRow !== view.page.start ||
-      elements.shown.length !== shown.length ||
-      elements.shown.some((row, offset) => row.goal !== shown[offset])
+      elements.firstRow !== start ||
+      root.rows?.length !== shown.length ||
+      root.rows.some((row, offset) => row.goal !== shown[offset])
     ) {
-      const rows = shown.map((goal, offset) => {
-        const index = view.page.start + offset;
-        const row = goalRow(goal, index);
-        this.press.bind(row.element, {
-          active: () => this.focused && !this.busy,
-          selectOnHover: () => this.movingGoalId === undefined,
-          shownAt: this.shownAt,
-          select: () => {
-            if (this.list.view().selectedIndex !== index) {
-              this.list.moveTo(index);
-              this.updateElements();
-            }
-          },
-          activate: () => {
-            if (this.list.view().selectedIndex !== index) this.list.moveTo(index);
-            this.toggleMoving();
-            this.updateElements();
-          },
-        });
-        return row;
-      });
-      elements.firstRow = view.page.start;
-      elements.shown = rows;
-      elements.rows.replaceChildren(
-        ...(this.goals.length === 0
-          ? [indented(2, singleLine(t(NO_UPCOMING_GOALS), { color: themeColor('textMuted') }))]
-          : rows.map((row) => row.element)),
-      );
+      elements.firstRow = start;
+      root.rows = shown.map((goal, offset) => this.createRow(goal, start + offset));
     }
-    elements.shown.forEach(({ goal, pointer, text, state }, offset) => {
-      showChoice(pointer, text, view.page.start + offset === view.selectedIndex);
-      state.hidden = goal.id !== this.movingGoalId;
+    root.rows?.forEach((row, offset) => {
+      row.show(start + offset === view.selectedIndex, row.goal.id === this.movingGoalId);
     });
-    revealRow(elements.shown[view.selectedIndex - view.page.start]?.element);
-    const below = view.items.length - view.page.end;
-    elements.more.hidden = this.goals.length === 0 || below <= 0;
-    elements.moreNote.text = moreBelowLabel(below);
+    revealRow(root.rows?.[view.selectedIndex - start]);
+    root.showGoalsBelow(this.goals.length === 0 ? 0 : view.items.length - end);
+  }
+
+  private createRow(goal: UpcomingGoal, index: number): GoalRow {
+    const row = new GoalRow(goal, index);
+    this.press.bind(row, {
+      active: () => this.focused && !this.busy,
+      selectOnHover: () => this.movingGoalId === undefined,
+      shownAt: this.shownAt,
+      select: () => {
+        if (this.list.view().selectedIndex === index) return;
+        this.list.moveTo(index);
+        this.updateElements();
+      },
+      activate: () => {
+        if (this.list.view().selectedIndex !== index) this.list.moveTo(index);
+        this.toggleMoving();
+        this.updateElements();
+      },
+    });
+    return row;
   }
 
   private selectedGoal(): UpcomingGoal | undefined {
@@ -348,23 +387,6 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
       searchable: false,
     });
   }
-}
-
-function goalRow(goal: UpcomingGoal, index: number): GoalRow {
-  const pointer = pointerSpan();
-  const text = new Span();
-  text.append(span(`${String(index + 1)}. `, DECORATION), formatListObjective(goal.objective));
-  const label = singleLine('');
-  label.append(pointer, text);
-  const state = singleLine(t(MOVING_STATE), {
-    color: themeColor('success'),
-    flexShrink: 0,
-    userSelect: 'none',
-  });
-  const element = new Box();
-  Object.assign(element.style, { flexDirection: 'row', paddingRight: 1 });
-  element.append(label, state);
-  return { goal, element, pointer, text, state };
 }
 
 const EDIT_GOAL_TITLE: LocalizedText = { en: 'Edit upcoming goal', zh: '编辑后续目标' };
@@ -428,9 +450,7 @@ export class GoalQueueEditDialogComponent extends SingleFieldCardDialog {
 
   private createTextArea(): TextArea {
     const textArea = new TextArea();
-    Object.assign(textArea.style, {
-      maxHeight: MAX_EDIT_INPUT_LINES,
-    });
+    textArea.style.maxHeight = MAX_EDIT_INPUT_LINES;
     textArea.addEventListener('paste', (event) => {
       const cleaned = event.text.replaceAll(ANSI_CSI, '');
       if (cleaned === event.text) return;

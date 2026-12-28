@@ -35,23 +35,12 @@ import type {
   PendingApproval,
   TodoDisplayItem,
 } from '#/tui/reverse-rpc/types';
-import { currentTheme, type ColorPalette } from '#/tui/theme';
+import { currentTheme, type ColorPalette, type ColorToken } from '#/tui/theme';
 import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 import { padEndToWidth } from '#/tui/utils/text-width';
 
-import {
-  blankRow,
-  DECORATION,
-  fadeUnlessFocused,
-  indented,
-  multiLine,
-  ONE_ROW,
-  PointerPressTracker,
-  showText,
-  singleLine,
-  span,
-} from './dialog-elements';
+import { fadeUnlessFocused, ONE_ROW, PointerPressTracker, showText } from './dialog-elements';
 import { HintRow, KeyHints } from './key-hints';
 import {
   bindPanelKeys,
@@ -60,6 +49,9 @@ import {
   handleDockKey,
   HOVER_BG,
   laidOutWidth,
+  PanelGap,
+  PanelInset,
+  PanelLine,
   syncControlFocus,
 } from './form-elements';
 import { paintHoverRow } from './hover-row';
@@ -256,285 +248,198 @@ function reviewDetail(detail: string, contentWidth: number, dim: (text: string) 
   return shown.map((line) => dim(line));
 }
 
-function splitAnsiPrefixUnselectable(
-  nodes: readonly (Span | string)[],
-  prefixChars: number,
-): (Span | string)[] {
-  if (prefixChars <= 0) return [...nodes];
-  const out: (Span | string)[] = [];
-  let remaining = prefixChars;
-  for (const node of nodes) {
-    const text = typeof node === 'string' ? node : node.textContent;
-    const baseStyle = typeof node === 'string' ? {} : { ...node.style };
-    if (remaining <= 0) {
-      out.push(node);
-      continue;
-    }
-    if (text.length <= remaining) {
-      out.push(span(text, { ...baseStyle, ...DECORATION }));
-      remaining -= text.length;
-      continue;
-    }
-    out.push(span(text.slice(0, remaining), { ...baseStyle, ...DECORATION }));
-    const rest = text.slice(remaining);
-    out.push(typeof node === 'string' ? rest : span(rest, baseStyle));
-    remaining = 0;
-  }
-  return out;
+function decoration(text: string): Span {
+  const mark = new Span(text);
+  mark.style.userSelect = 'none';
+  mark.style.pointerEvents = 'none';
+  return mark;
 }
 
-function buildDisplayBlockElements(block: DisplayBlock): Box[] {
+function decorateGutter(nodes: readonly (Span | string)[], columns: number): (Span | string)[] {
+  let left = columns;
+  return nodes.flatMap((node) => {
+    if (left <= 0) return [node];
+    const text = typeof node === 'string' ? node : node.textContent;
+    const parts = [decoration(text.slice(0, left)), text.slice(left)];
+    left -= text.length;
+    if (typeof node === 'string') return parts;
+    node.replaceChildren(...parts);
+    return [node];
+  });
+}
+
+function toned(text: string, tone: ColorToken): Span {
+  const part = new Span(text);
+  part.style.color = themeColor(tone);
+  return part;
+}
+
+function cutLine(text: string, tone: ColorToken): PanelLine {
+  const line = new PanelLine(text);
+  line.style.color = themeColor(tone);
+  return line;
+}
+
+function wrappedLine(text: string, tone: ColorToken): TextBlock {
+  const line = new TextBlock(text);
+  line.style.color = themeColor(tone);
+  return line;
+}
+
+function taggedLine(tag: string, text: string): PanelLine {
+  const line = new PanelLine();
+  line.append(toned(tag, 'accent'), toned(text, 'textStrong'));
+  return line;
+}
+
+function hasText(text: string | undefined): text is string {
+  return text !== undefined && text.length > 0;
+}
+
+function diffElements(block: DiffDisplayBlock): Element[] {
+  const { lines, hiddenHint } = renderClusteredDiff(block.old_text, block.new_text, block.path, {
+    contextLines: 3,
+    expandKeyHint: t({ en: 'ctrl+e to preview', zh: 'ctrl+e 预览' }),
+    maxLines: DIFF_SUMMARY_MAX_LINES,
+  });
+  const [head, ...rows] = lines;
+  if (head === undefined) return [];
+  const header = new PanelLine();
+  header.append(...spansFromAnsi(head));
+  const diff = new PanelLine();
+  for (const [index, row] of rows.entries()) {
+    const plain = row.replaceAll(ANSI_SGR_RE, '');
+    const nodes = spansFromAnsi(row);
+    if (plain.trimStart().startsWith('… ')) {
+      const skipped = new Span(index > 0 ? '\n' : '');
+      skipped.style.userSelect = 'none';
+      skipped.append(...nodes);
+      diff.append(skipped);
+      continue;
+    }
+    if (index > 0) diff.append('\n');
+    diff.append(...decorateGutter(nodes, /^\s*\d+ /.exec(plain)?.[0].length ?? 0));
+  }
+  const elements: Element[] = [header, ...(rows.length > 0 ? [diff] : [])];
+  if (hiddenHint !== undefined) {
+    elements.push(new HintRow(ONE_ROW, {}, ...spansFromAnsi(hiddenHint)).element);
+  }
+  return elements;
+}
+
+function fileContentElements(block: FileContentDisplayBlock): Element[] {
+  const lines = highlightLines(block.content, block.language ?? langFromPath(block.path));
+  const shown = lines.slice(0, CONTENT_SUMMARY_MAX_LINES);
+  const code = new PanelLine();
+  for (const [index, line] of shown.entries()) {
+    const number = decoration(`${String(index + 1).padStart(4)}  `);
+    number.style.color = themeColor('diffGutter');
+    code.append(index > 0 ? '\n' : '', number, ...spansFromAnsi(line));
+  }
+  const elements: Element[] = [cutLine(block.path, 'textStrong'), ...(shown.length > 0 ? [code] : [])];
+  const remaining = lines.length - shown.length;
+  if (remaining > 0) {
+    const more = t({
+      en: `… ${String(remaining)} more line${remaining > 1 ? 's' : ''} hidden (ctrl+e to preview)`,
+      zh: `… 还有 ${String(remaining)} 行（ctrl+e 预览）`,
+    });
+    elements.push(new HintRow({ color: themeColor('textDim') }, { paddingLeft: 5 }, more).element);
+  }
+  return elements;
+}
+
+function shellElements(block: Extract<DisplayBlock, { type: 'shell' }>): Element[] {
+  const elements: Element[] = [];
+  if (hasText(block.cwd)) {
+    elements.push(cutLine(t({ en: `cwd: ${block.cwd}`, zh: `工作目录：${block.cwd}` }), 'textDim'));
+  }
+  if (block.danger !== undefined) {
+    const danger = wrappedLine(
+      t({ en: `Dangerous: ${block.danger}`, zh: `高危操作：${block.danger}` }),
+      'error',
+    );
+    danger.style.bold = true;
+    elements.push(danger);
+  }
+  for (const [index, line] of block.command.split('\n').entries()) {
+    const marker = cutLine(index === 0 ? '$ ' : '· ', index === 0 ? 'accent' : 'textDim');
+    marker.style.flexShrink = 0;
+    marker.style.userSelect = 'none';
+    marker.style.pointerEvents = 'none';
+    const command = wrappedLine(line, 'textStrong');
+    command.style.flexGrow = 1;
+    command.style.flexBasis = 0;
+    const row = new Box();
+    row.style.flexDirection = 'row';
+    row.append(marker, command);
+    elements.push(row);
+  }
+  if (hasText(block.description)) {
+    const description = new PanelInset({ left: 2 });
+    description.append(wrappedLine(block.description, 'textDim'));
+    elements.push(description);
+  }
+  return elements;
+}
+
+function displayBlockElements(block: DisplayBlock): Element[] {
   switch (block.type) {
-    case 'diff': {
-      const { lines, hiddenHint } = renderClusteredDiff(
-        block.old_text,
-        block.new_text,
-        block.path,
-        {
-          contextLines: 3,
-          expandKeyHint: t({ en: 'ctrl+e to preview', zh: 'ctrl+e 预览' }),
-          maxLines: DIFF_SUMMARY_MAX_LINES,
-        },
-      );
-      if (lines.length === 0) return [];
-      const header = singleLine('');
-      header.append(...spansFromAnsi(lines[0]!));
-      const out: Box[] = [];
-      const wrap = new Box();
-      wrap.append(header);
-      const bodyLines = lines.slice(1);
-      if (bodyLines.length > 0) {
-        const diffBlock = new TextBlock('');
-        diffBlock.style.textWrap = 'nowrap';
-        diffBlock.style.textOverflow = 'ellipsis';
-        bodyLines.forEach((ansiLine, index) => {
-          const plain = ansiLine.replaceAll(ANSI_SGR_RE, '');
-          const isMeta = plain.trimStart().startsWith('… ');
-          const nodes = spansFromAnsi(ansiLine);
-          if (index > 0) {
-            diffBlock.append(isMeta ? span('\n', { userSelect: 'none' }) : '\n');
-          }
-          if (isMeta) {
-            for (const part of nodes) {
-              if (typeof part === 'string') {
-                diffBlock.append(span(part, { userSelect: 'none' }));
-              } else {
-                part.style.userSelect = 'none';
-                diffBlock.append(part);
-              }
-            }
-            return;
-          }
-          const gutterMatch = /^(\s*\d+ )/.exec(plain);
-          const gutterLen = gutterMatch?.[1]?.length ?? 0;
-          diffBlock.append(...splitAnsiPrefixUnselectable(nodes, gutterLen));
-        });
-        wrap.append(diffBlock);
-      }
-      if (hiddenHint !== undefined) {
-        wrap.append(new HintRow(ONE_ROW, {}, ...spansFromAnsi(hiddenHint)).element);
-      }
-      out.push(wrap);
-      return out;
-    }
-    case 'file_content': {
-      const lang = block.language ?? langFromPath(block.path);
-      const allLines = highlightLines(block.content, lang);
-      const shown = allLines.slice(0, CONTENT_SUMMARY_MAX_LINES);
-      const wrap = new Box();
-      wrap.append(singleLine(block.path, { color: themeColor('textStrong') }));
-      if (shown.length > 0) {
-        const codeBlock = new TextBlock('');
-        codeBlock.style.textWrap = 'nowrap';
-        codeBlock.style.textOverflow = 'ellipsis';
-        shown.forEach((codeLine, index) => {
-          if (index > 0) codeBlock.append('\n');
-          codeBlock.append(
-            span(`${String(index + 1).padStart(4)}  `, {
-              color: themeColor('diffGutter'),
-              ...DECORATION,
-            }),
-            ...spansFromAnsi(codeLine),
-          );
-        });
-        wrap.append(codeBlock);
-      }
-      const remaining = allLines.length - shown.length;
-      if (remaining > 0) {
-        wrap.append(
-          new HintRow(
-            { color: themeColor('textDim') },
-            { paddingLeft: 5 },
-            t({
-              en: `… ${String(remaining)} more line${remaining > 1 ? 's' : ''} hidden (ctrl+e to preview)`,
-              zh: `… 还有 ${String(remaining)} 行（ctrl+e 预览）`,
-            }),
-          ).element,
-        );
-      }
-      return [wrap];
-    }
-    case 'shell': {
-      const wrap = new Box();
-      if (block.cwd !== undefined && block.cwd.length > 0) {
-        wrap.append(
-          singleLine(t({ en: `cwd: ${block.cwd}`, zh: `工作目录：${block.cwd}` }), {
-            color: themeColor('textDim'),
-          }),
-        );
-      }
-      if (block.danger !== undefined) {
-        wrap.append(
-          multiLine(t({ en: `Dangerous: ${block.danger}`, zh: `高危操作：${block.danger}` }), {
-            color: themeColor('error'),
-            bold: true,
-          }),
-        );
-      }
-      const cmdLines = block.command.length > 0 ? block.command.split('\n') : [''];
-      cmdLines.forEach((cmdLine, idx) => {
-        const row = new Box();
-        row.style.flexDirection = 'row';
-        const marker = singleLine(idx === 0 ? '$ ' : '· ', {
-          color: themeColor(idx === 0 ? 'accent' : 'textDim'),
-          flexShrink: 0,
-          ...DECORATION,
-        });
-        const cmdText = new TextBlock(cmdLine);
-        Object.assign(cmdText.style, {
-          flexGrow: 1,
-          flexBasis: 0,
-          color: themeColor('textStrong'),
-        });
-        row.append(marker, cmdText);
-        wrap.append(row);
-      });
-      if (block.description !== undefined && block.description.length > 0) {
-        const desc = new TextBlock(block.description);
-        desc.style.color = themeColor('textDim');
-        wrap.append(indented(2, desc));
-      }
-      return [wrap];
-    }
+    case 'diff':
+      return diffElements(block);
+    case 'file_content':
+      return fileContentElements(block);
+    case 'shell':
+      return shellElements(block);
     case 'file_op': {
-      const wrap = new Box();
-      const head = singleLine('');
-      head.append(
-        span(`${padEndToWidth(t(FILE_OPERATION_LABEL[block.operation]), 5)} `, {
-          color: themeColor('accent'),
-        }),
-        span(block.path, { color: themeColor('textStrong') }),
-      );
-      wrap.append(head);
-      if (block.detail !== undefined && block.detail.length > 0) {
-        const detail = new TextBlock(block.detail);
-        detail.style.color = themeColor('textDim');
-        wrap.append(detail);
-      }
-      return [wrap];
+      const operation = padEndToWidth(t(FILE_OPERATION_LABEL[block.operation]), 5);
+      const line = taggedLine(`${operation} `, block.path);
+      return hasText(block.detail) ? [line, wrappedLine(block.detail, 'textDim')] : [line];
     }
-    case 'url_fetch': {
-      const wrap = new Box();
-      const line = singleLine('');
-      line.append(
-        span(`${(block.method ?? 'GET').toUpperCase().padEnd(5)} `, { color: themeColor('accent') }),
-        span(block.url, { color: themeColor('textStrong') }),
-      );
-      wrap.append(line);
-      return [wrap];
-    }
+    case 'url_fetch':
+      return [taggedLine(`${(block.method ?? 'GET').toUpperCase().padEnd(5)} `, block.url)];
     case 'search': {
-      const wrap = new Box();
-      const line = singleLine('');
-      line.append(
-        span(t({ en: 'search ', zh: '搜索 ' }), { color: themeColor('accent') }),
-        span(block.query, { color: themeColor('textStrong') }),
-      );
-      wrap.append(line);
-      if (block.scope !== undefined && block.scope.length > 0) {
-        wrap.append(
-          singleLine(t({ en: `scope: ${block.scope}`, zh: `范围：${block.scope}` }), {
-            color: themeColor('textDim'),
-          }),
-        );
-      }
-      return [wrap];
+      const line = taggedLine(t({ en: 'search ', zh: '搜索 ' }), block.query);
+      if (!hasText(block.scope)) return [line];
+      const scope = t({ en: `scope: ${block.scope}`, zh: `范围：${block.scope}` });
+      return [line, cutLine(scope, 'textDim')];
     }
     case 'invocation': {
-      const wrap = new Box();
-      const line = singleLine('');
-      line.append(
-        span(`${block.kind.padEnd(5)} `, { color: themeColor('accent') }),
-        span(block.name, { color: themeColor('textStrong') }),
-      );
-      wrap.append(line);
-      if (block.description !== undefined && block.description.length > 0) {
-        wrap.append(
-          multiLine(truncateOneLine(block.description, 200), { color: themeColor('textDim') }),
-        );
-      }
-      return [wrap];
+      const line = taggedLine(`${block.kind.padEnd(5)} `, block.name);
+      if (!hasText(block.description)) return [line];
+      return [line, wrappedLine(truncateOneLine(block.description, 200), 'textDim')];
     }
     case 'review': {
-      const wrap = new Box();
-      const cleaned = sanitizeShellOutput(block.detail);
-      if (block.title !== undefined) {
-        wrap.append(multiLine(block.title, { color: themeColor('warning') }));
-        const detailBlock = new TextBlock(cleaned);
-        Object.assign(detailBlock.style, {
-          color: themeColor('textDim'),
-          maxHeight: REVIEW_DETAIL_MAX_LINES,
-        });
-        wrap.append(detailBlock);
-      } else {
-        const detailBlock = new TextBlock(cleaned);
-        Object.assign(detailBlock.style, {
-          color: themeColor('warning'),
-          maxHeight: REVIEW_DETAIL_MAX_LINES,
-        });
-        wrap.append(detailBlock);
-      }
-      return [wrap];
+      const title = block.title === undefined ? [] : [wrappedLine(block.title, 'warning')];
+      const detail = wrappedLine(
+        sanitizeShellOutput(block.detail),
+        title.length > 0 ? 'textDim' : 'warning',
+      );
+      detail.style.maxHeight = REVIEW_DETAIL_MAX_LINES;
+      return [...title, detail];
     }
-    case 'brief': {
-      if (!block.text) return [];
-      const wrap = new Box();
-      for (const line of block.text.split('\n')) {
-        wrap.append(
-          line.length > 0
-            ? multiLine(line, { color: themeColor('textStrong') })
-            : blankRow(),
-        );
-      }
-      return [wrap];
-    }
-    case 'background_task': {
-      const wrap = new Box();
-      wrap.append(
-        singleLine(
+    case 'brief':
+      return block.text ? paragraphs(block.text, 'textStrong') : [];
+    case 'background_task':
+      return [
+        cutLine(
           t({
             en: `${block.status} ${block.kind} task ${block.task_id}: ${block.description}`,
             zh: `${block.status} ${block.kind} 任务 ${block.task_id}：${block.description}`,
           }),
-          { color: themeColor('textStrong') },
+          'textStrong',
         ),
+      ];
+    case 'todo':
+      return block.items.map((item) =>
+        cutLine(`- [${t(TODO_STATUS_LABEL[item.status])}] ${item.title}`, 'textStrong'),
       );
-      return [wrap];
-    }
-    case 'todo': {
-      const wrap = new Box();
-      for (const item of block.items) {
-        wrap.append(
-          singleLine(`- [${t(TODO_STATUS_LABEL[item.status])}] ${item.title}`, {
-            color: themeColor('textStrong'),
-          }),
-        );
-      }
-      return [wrap];
-    }
     default:
       return [];
   }
+}
+
+function paragraphs(text: string, tone: ColorToken): Element[] {
+  return text.split('\n').map((line) => (line === '' ? new PanelGap() : wrappedLine(line, tone)));
 }
 
 function normalizeApprovalText(text: string): string {
@@ -592,14 +497,85 @@ export interface ApprovalPanelOptions {
   readonly onFocusUpdates?: () => boolean;
 }
 
-interface ApprovalOptionDom {
-  readonly container: Box;
-  readonly normalRow: Box;
-  readonly choiceLine: TextBlock;
-  readonly pointer: Span;
-  readonly label: Span;
-  readonly inlineDesc: Box | undefined;
-  readonly feedbackRow: Box;
+interface ApprovalChoiceState {
+  readonly selected: boolean;
+  readonly typing: boolean;
+  readonly described: boolean;
+  readonly hoverable: boolean;
+}
+
+class ApprovalChoiceRow extends Box {
+  readonly normalRow = new PanelInset({ left: 2 });
+  readonly #line = new PanelLine();
+  readonly #pointer = new Span();
+  readonly #label: Span;
+  readonly #description = new PanelInset({ left: 7 });
+  readonly #feedbackRow = new PanelInset({ left: 2 });
+
+  constructor(
+    readonly choice: ApprovalPanelChoice,
+    index: number,
+    private readonly feedback: DomInput,
+  ) {
+    super();
+
+    const text = `${String(index + 1)}. ${choice.label}`;
+    this.#label = new Span(text);
+    this.#pointer.style.color = themeColor('accent');
+    this.#pointer.style.bold = true;
+    this.#line.append(this.#pointer, this.#label);
+    this.normalRow.append(this.#line);
+
+    this.#description.append(wrappedLine(choice.description ?? '', 'textDim'));
+
+    const typedLabel = cutLine(`▶ ${text}`, 'accent');
+    typedLabel.style.bold = true;
+    typedLabel.style.flexShrink = 0;
+    this.#feedbackRow.style.flexDirection = 'row';
+    this.#feedbackRow.append(typedLabel);
+    focusOnPress(this.#feedbackRow, feedback);
+    this.append(this.normalRow, this.#description, this.#feedbackRow);
+  }
+
+  show({ selected, typing, described, hoverable }: ApprovalChoiceState): void {
+    this.normalRow.hidden = typing;
+    this.#feedbackRow.hidden = !typing;
+    this.#description.hidden = !described || typing || !hasText(this.choice.description);
+    if (typing) {
+      if (this.feedback.parentElement !== this.#feedbackRow) this.#feedbackRow.append(this.feedback);
+      return;
+    }
+    showText(this.#pointer, selected ? '▶ ' : '  ');
+    this.#label.style.color = themeColor(selected ? 'accent' : 'textStrong');
+    this.#label.style.bold = selected;
+    this.#line.style['&:hover'] = hoverable ? { backgroundColor: HOVER_BG } : undefined;
+  }
+}
+
+class ChoiceDescription extends Box {
+  readonly #lines = Array.from({ length: DESCRIPTION_AREA_MAX_ROWS }, () => {
+    const line = cutLine('', 'text');
+    line.style.height = 1;
+    return line;
+  });
+
+  constructor() {
+    super();
+    const area = new PanelInset({ left: 2 });
+    area.style.userSelect = 'none';
+    area.append(...this.#lines);
+    this.append(new PanelGap(), area);
+  }
+
+  show(rows: readonly string[], height: number, width: number): void {
+    this.hidden = height === 0;
+    for (const [index, line] of this.#lines.entries()) {
+      const row = rows[index] ?? '';
+      const isCut = index === height - 1 && rows.length > height;
+      line.hidden = index >= height;
+      showText(line, isCut ? `${truncateToWidth(row, Math.max(1, width - 1), '')}…` : row);
+    }
+  }
 }
 
 interface ApprovalDomElements {
@@ -607,10 +583,8 @@ interface ApprovalDomElements {
   readonly body: Box;
   readonly foot: Box;
   readonly choices: Box;
-  readonly options: readonly ApprovalOptionDom[];
-  readonly descSpacer: Box;
-  readonly descArea: Box;
-  readonly descLines: readonly TextBlock[];
+  readonly rows: readonly ApprovalChoiceRow[];
+  readonly description: ChoiceDescription;
   readonly hint: KeyHints;
   laidOutWidth: number;
   lastTerminalFocused: boolean;
@@ -624,13 +598,11 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
   private readonly feedback = new TextField({
     element: () => {
       const input = new DomInput();
-      Object.assign(input.style, {
-        flexGrow: 1,
-        flexBasis: 0,
-        minWidth: 6,
-        paddingLeft: 2,
-        color: themeColor('text'),
-      });
+      input.style.flexGrow = 1;
+      input.style.flexBasis = 0;
+      input.style.minWidth = 6;
+      input.style.paddingLeft = 2;
+      input.style.color = themeColor('text');
       return input;
     },
     legacy: () => legacyInput(() => this.submitFeedback()),
@@ -690,35 +662,23 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
   }
 
   protected override createDom(): ApprovalDomElements {
-    const body = new Box();
-    body.style.paddingLeft = 2;
-    this.populateDomBody(body);
+    const body = new PanelInset({ left: 2 });
+    body.append(...this.bodyElements());
 
     const foot = new Box();
-    Object.assign(foot.style, { borderBottomStyle: 'solid' });
+    foot.style.borderBottomStyle = 'solid';
     this.press.watch(foot);
-    const options = this.request.data.choices.map((choice, index) =>
-      this.buildChoiceDom(choice, index),
-    );
+    const rows = this.request.data.choices.map((choice, index) => {
+      const row = new ApprovalChoiceRow(choice, index, this.feedback.element());
+      this.bindChoicePointer(row.normalRow, index);
+      return row;
+    });
     const choices = new Box();
     choices.style.userSelect = 'none';
-    choices.append(...options.map((entry) => entry.container));
-    const descSpacer = blankRow();
-    const descLines = Array.from({ length: DESCRIPTION_AREA_MAX_ROWS }, () =>
-      singleLine('', { color: themeColor('text'), height: 1 }),
-    );
-    const descArea = new Box();
-    Object.assign(descArea.style, { paddingLeft: 2, userSelect: 'none' });
-    descArea.append(...descLines);
+    choices.append(...rows);
+    const description = new ChoiceDescription();
     const hint = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0 });
-    foot.append(
-      blankRow(),
-      choices,
-      descSpacer,
-      descArea,
-      blankRow(),
-      hint.element,
-    );
+    foot.append(new PanelGap(), choices, description, new PanelGap(), hint.element);
     bindPanelKeys(foot, (data) => {
       if (!this.handleKey(data)) {
         if (!matchesKey(data, Key.enter)) return false;
@@ -733,10 +693,8 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
       body,
       foot,
       choices,
-      options,
-      descSpacer,
-      descArea,
-      descLines,
+      rows,
+      description,
       hint,
       laidOutWidth: 0,
       lastTerminalFocused: this.isTerminalFocused(),
@@ -747,55 +705,22 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
 
   private buildHead(): Box {
     const { tool_name: toolName, environment, subagent, description } = this.request.data;
-    const title = singleLine('');
-    title.append(
-      span('▶ ', { color: themeColor('borderFocus'), bold: true, ...DECORATION }),
-      span(headerFor(toolName), { color: themeColor('borderFocus'), bold: true }),
-    );
-    if (environment !== undefined) {
-      title.append(span(`  ${environment}`, { color: themeColor('textDim') }));
-    }
-    if (subagent !== undefined) {
-      title.append(span(`  ${subagentLabel(subagent)}`, { color: themeColor('textDim') }));
-    }
+    const mark = decoration('▶ ');
+    mark.style.color = themeColor('borderFocus');
+    mark.style.bold = true;
+    const question = toned(headerFor(toolName), 'borderFocus');
+    question.style.bold = true;
+    const title = new PanelLine();
+    title.append(mark, question);
+    if (environment !== undefined) title.append(toned(`  ${environment}`, 'textDim'));
+    if (subagent !== undefined) title.append(toned(`  ${subagentLabel(subagent)}`, 'textDim'));
+    const titleRow = new PanelInset({ left: 2 });
+    titleRow.append(title);
     const head = new Box();
-    Object.assign(head.style, { borderTopStyle: 'solid' });
-    head.append(indented(2, title));
-    if (this.visibleBlocks().length > 0 || description) head.append(blankRow());
+    head.style.borderTopStyle = 'solid';
+    head.append(titleRow);
+    if (this.visibleBlocks().length > 0 || description) head.append(new PanelGap());
     return head;
-  }
-
-  private buildChoiceDom(choice: ApprovalPanelChoice, index: number): ApprovalOptionDom {
-    const number = `${String(index + 1)}. `;
-    const pointer = span('  ', { color: themeColor('accent'), bold: true });
-    const label = new Span();
-    label.append(number, choice.label);
-    const choiceLine = singleLine('');
-    choiceLine.append(pointer, label);
-    const normalRow = indented(2, choiceLine);
-    this.bindChoicePointer(normalRow, index);
-
-    let inlineDesc: Box | undefined;
-    if (choice.description !== undefined && choice.description.length > 0) {
-      const description = new TextBlock(choice.description);
-      description.style.color = themeColor('textDim');
-      inlineDesc = indented(7, description);
-    }
-
-    const feedbackRow = new Box();
-    Object.assign(feedbackRow.style, { flexDirection: 'row', paddingLeft: 2 });
-    feedbackRow.append(
-      singleLine(`▶ ${number}${choice.label}`, {
-        color: themeColor('accent'),
-        bold: true,
-        flexShrink: 0,
-      }),
-    );
-    focusOnPress(feedbackRow, this.feedback.element());
-
-    const container = new Box();
-    container.append(normalRow, ...(inlineDesc === undefined ? [] : [inlineDesc]), feedbackRow);
-    return { container, normalRow, choiceLine, pointer, label, inlineDesc, feedbackRow };
   }
 
   private bindChoicePointer(row: Box, index: number): void {
@@ -825,20 +750,15 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
     });
   }
 
-  private populateDomBody(body: Box): void {
+  private bodyElements(): Element[] {
     const blocks = this.visibleBlocks();
-    const children: Element[] = [];
-    for (const block of blocks) {
-      children.push(...buildDisplayBlockElements(block));
-    }
-    if (this.request.data.description && blocks.every((block) => block.type === 'review')) {
-      for (const descLine of this.request.data.description.split('\n')) {
-        children.push(
-          descLine === '' ? blankRow() : multiLine(descLine, { color: themeColor('textDim') }),
-        );
-      }
-    }
-    body.replaceChildren(...children);
+    const { description } = this.request.data;
+    return [
+      ...blocks.flatMap((block) => displayBlockElements(block)),
+      ...(description && blocks.every((block) => block.type === 'review')
+        ? paragraphs(description, 'textDim')
+        : []),
+    ];
   }
 
   protected override syncDom(moveFocus: boolean): void {
@@ -850,7 +770,7 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
     if (dom.renderedPalette !== currentTheme.palette || dom.renderedTerminalBg !== terminalBg) {
       dom.renderedPalette = currentTheme.palette;
       dom.renderedTerminalBg = terminalBg;
-      this.populateDomBody(dom.body);
+      dom.body.replaceChildren(...this.bodyElements());
     }
 
     this.syncFrameDom(dom);
@@ -880,43 +800,23 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
   }
 
   private syncChoicesDom(dom: ApprovalDomElements): void {
-    const input = this.feedback.element();
-    const hovered = this.hoveredChoice();
-    dom.options.forEach((option, index) => {
-      const isSelected = index === this.selectedIndex;
-      const typing = this.feedbackMode && isSelected;
-      option.normalRow.hidden = typing;
-      option.feedbackRow.hidden = !typing;
-      if (option.inlineDesc !== undefined) {
-        option.inlineDesc.hidden = this.layout !== undefined || typing;
-      }
-      if (typing) {
-        if (input.parentElement !== option.feedbackRow) option.feedbackRow.append(input);
-        return;
-      }
-      showText(option.pointer, isSelected ? '▶ ' : '  ');
-      Object.assign(option.label.style, {
-        color: themeColor(isSelected ? 'accent' : 'textStrong'),
-        bold: isSelected,
+    const hoverable = this.hoveredChoice() !== undefined;
+    for (const [index, row] of dom.rows.entries()) {
+      const selected = index === this.selectedIndex;
+      row.show({
+        selected,
+        typing: selected && this.feedbackMode,
+        described: this.layout === undefined,
+        hoverable,
       });
-      option.choiceLine.style.backgroundColor = index === hovered ? HOVER_BG : undefined;
-    });
+    }
   }
 
   private syncDescriptionDom(dom: ApprovalDomElements, width: number): void {
     const { choices } = this.request.data;
+    const shown = choices[this.hoveredChoice() ?? this.selectedIndex];
     const height = this.layout === undefined ? 0 : descriptionAreaHeight(choices, width);
-    dom.descSpacer.hidden = height === 0;
-    dom.descArea.hidden = height === 0;
-    if (height === 0) return;
-
-    const rows = descriptionRows(choices[this.hoveredChoice() ?? this.selectedIndex], width);
-    dom.descLines.forEach((line, index) => {
-      const row = rows[index] ?? '';
-      const isCut = index === height - 1 && rows.length > height;
-      line.hidden = index >= height;
-      showText(line, isCut ? `${truncateToWidth(row, Math.max(1, width - 1), '')}…` : row);
-    });
+    dom.description.show(height === 0 ? [] : descriptionRows(shown, width), height, width);
   }
 
   private hintText(width: number): string {
@@ -1009,7 +909,7 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
 
   private showChoices(): void {
     this.dom?.choices.scrollIntoView({ block: 'nearest' });
-    this.dom?.options[this.selectedIndex]?.container.scrollIntoView({ block: 'nearest' });
+    this.dom?.rows[this.selectedIndex]?.scrollIntoView({ block: 'nearest' });
   }
 
   private handleChoiceKey(data: string): boolean {

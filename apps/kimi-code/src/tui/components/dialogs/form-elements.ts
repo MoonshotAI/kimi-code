@@ -6,6 +6,7 @@ import {
   visibleWidth,
   type Component,
   type Focusable,
+  type TuiDomScreen,
   type TuiMouseDispatchResult,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
@@ -19,6 +20,7 @@ import {
   TextControl,
   themeColor,
   withAlpha,
+  type Dialog,
   type DomComponent,
   type Element,
   type ScrollStyle,
@@ -34,17 +36,137 @@ import {
 import { WIDTH_BEFORE_LAYOUT } from '#/tui/constant/rendering';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
+import type { TUIState } from '#/tui/tui-state';
 import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { layoutStyledTabStrip } from '#/tui/utils/tab-strip';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
-import { blankRow, DECORATION, multiLine, showText, singleLine, span } from './dialog-elements';
 import { KeyHints } from './key-hints';
-import { ElementButtons } from './element-button';
 import type { LegacyTextInput, TextField } from './text-field';
 
 export const HOVER_BG = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered);
 export const PRESS_BG = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pressed);
+
+export class PanelLine extends TextBlock {
+  constructor(text = '') {
+    super(text);
+    this.style.textWrap = 'nowrap';
+    this.style.textOverflow = 'ellipsis';
+  }
+}
+
+export class PanelGap extends Box {
+  constructor() {
+    super();
+    this.style.height = 1;
+  }
+}
+
+export interface PanelInsetOptions {
+  left?: number;
+}
+
+export class PanelInset extends Box {
+  constructor(options: PanelInsetOptions = {}) {
+    super();
+    this.left = options.left ?? 0;
+  }
+
+  get left(): number {
+    return this.style.paddingLeft ?? 0;
+  }
+
+  set left(value: number) {
+    this.style.paddingLeft = value;
+  }
+}
+
+export interface FieldLabelOptions {
+  text?: string;
+  activeTone?: ColorToken;
+  active?: boolean;
+  hoverable?: boolean;
+}
+
+export class FieldLabel extends PanelLine {
+  #activeTone: ColorToken = 'accent';
+  #active = false;
+
+  constructor(options: FieldLabelOptions = {}) {
+    super();
+    this.style.userSelect = 'none';
+    this.text = options.text ?? '';
+    this.activeTone = options.activeTone ?? 'accent';
+    this.active = options.active ?? false;
+    this.hoverable = options.hoverable ?? false;
+  }
+
+  get text(): string {
+    return this.textContent;
+  }
+
+  set text(value: string) {
+    this.textContent = value;
+  }
+
+  get activeTone(): ColorToken {
+    return this.#activeTone;
+  }
+
+  set activeTone(value: ColorToken) {
+    this.#activeTone = value;
+    this.#paint();
+  }
+
+  get active(): boolean {
+    return this.#active;
+  }
+
+  set active(value: boolean) {
+    this.#active = value;
+    this.#paint();
+  }
+
+  get hoverable(): boolean {
+    return this.style['&:hover'] !== undefined;
+  }
+
+  set hoverable(value: boolean) {
+    this.style['&:hover'] = value ? { backgroundColor: HOVER_BG } : undefined;
+  }
+
+  #paint(): void {
+    this.style.color = themeColor(this.#active ? this.#activeTone : 'textDim');
+    this.style.bold = this.#active;
+  }
+}
+
+export function openHostDialog(
+  host: TuiDomScreen,
+  state: Pick<TUIState, 'activeDialog'>,
+  name: NonNullable<TUIState['activeDialog']>,
+  dialog: Dialog,
+): void {
+  host.resetTextSelection();
+  dialog.addEventListener(
+    'keydown',
+    (event) => {
+      if (!matchesKey(event.sequence, Key.ctrl('c')) || copiesSelectedText(event)) return;
+      if (!host.hasActiveSelection()) return;
+      event.preventDefault();
+      void host.copyActiveSelectionToClipboard();
+      host.resetTextSelection();
+    },
+    { capture: true },
+  );
+  dialog.addEventListener('close', () => {
+    if (state.activeDialog === name) state.activeDialog = null;
+    dialog.remove();
+  });
+  host.document.root.append(dialog);
+  state.activeDialog ??= name;
+  dialog.showModal();
+}
 
 export function unfocusedContainerMouse(
   component: Component,
@@ -118,6 +240,7 @@ function copiesSelectedText({ sequence, target }: TuiKeyboardEvent): boolean {
 
 export function bindPanelKeys(root: Box, handleKey: (data: string) => boolean): void {
   root.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented) return;
     if (!copiesSelectedText(event) && handleKey(event.sequence)) event.preventDefault();
   });
 }
@@ -262,13 +385,17 @@ export function focusOnPress(area: Box, control: DomInput | TextArea): void {
 }
 
 export function promptedRow(control: DomInput | TextArea): Box {
-  Object.assign(control.style, {
-    paddingLeft: 2,
-    color: themeColor('text'),
-    placeholderColor: themeColor('textDim'),
-  });
+  control.style.paddingLeft = 2;
+  control.style.color = themeColor('text');
+  control.style.placeholderColor = themeColor('textDim');
+  const prompt = new PanelLine('> ');
+  prompt.style.position = 'absolute';
+  prompt.style.top = 0;
+  prompt.style.left = 0;
+  prompt.style.userSelect = 'none';
+  prompt.style.pointerEvents = 'none';
   const row = new Box();
-  row.append(singleLine('> ', { position: 'absolute', top: 0, left: 0, ...DECORATION }), control);
+  row.append(prompt, control);
   return row;
 }
 
@@ -278,54 +405,104 @@ export function scrollingFrame(style: ScrollStyle): ScrollView {
   return frame;
 }
 
-export interface FormCardShell {
-  readonly root: Box;
-  readonly card: Box;
-  readonly title: TextBlock;
-  readonly subtitleBox: Box;
-  readonly footer: KeyHints;
-  shownSubtitles: string;
+export interface FormCardOptions {
+  title?: string;
+  subtitles?: readonly string[];
+  subtitleTone?: ColorToken;
+  fields?: readonly Element[];
+  hint?: string;
 }
 
-export function createFormCardShell(
-  titleText: string,
-  bodyChildren: readonly Element[],
-): FormCardShell {
-  const root = new Box();
-  const card = scrollingFrame({
-    borderStyle: 'rounded',
-    borderColor: themeColor('primary'),
-    paddingTop: 1,
-    paddingBottom: 1,
-    paddingLeft: 2,
-  });
-  const title = singleLine(titleText, { color: themeColor('textStrong'), bold: true });
-  const subtitleBox = new Box();
-  const footer = new KeyHints('textDim', { flexShrink: 0 });
-  card.append(
-    title,
-    blankRow(),
-    subtitleBox,
-    blankRow(),
-    ...bodyChildren,
-    blankRow(),
-    footer.element,
-  );
-  root.append(blankRow(), card, blankRow());
-  return { root, card, title, subtitleBox, footer, shownSubtitles: '' };
-}
+export class FormCard extends Box {
+  readonly #frame = new ScrollView();
+  readonly #title = new PanelLine();
+  readonly #subtitleRows = new Box();
+  readonly #hint = new KeyHints('textDim', { flexShrink: 0 });
+  #subtitles: readonly string[] = [];
+  #subtitleTone: ColorToken = 'textDim';
+  #fields: readonly Element[] = [];
 
-export function syncCardSubtitles(
-  shell: FormCardShell,
-  lines: readonly string[],
-  tone: ColorToken = 'textDim',
-): void {
-  const key = `${tone}\u0000${lines.join('\n')}`;
-  if (shell.shownSubtitles === key) return;
-  shell.shownSubtitles = key;
-  shell.subtitleBox.replaceChildren(
-    ...lines.map((line) => multiLine(line, { color: themeColor(tone) })),
-  );
+  constructor(options: FormCardOptions = {}) {
+    super();
+
+    this.#frame.style.borderStyle = 'rounded';
+    this.#frame.style.borderColor = themeColor('primary');
+    this.#frame.style.paddingTop = 1;
+    this.#frame.style.paddingBottom = 1;
+    this.#frame.style.paddingLeft = 2;
+    this.#title.style.color = themeColor('textStrong');
+    this.#title.style.bold = true;
+    this.append(new PanelGap(), this.#frame, new PanelGap());
+
+    this.title = options.title ?? '';
+    this.subtitleTone = options.subtitleTone ?? 'textDim';
+    this.subtitles = options.subtitles ?? [];
+    this.fields = options.fields ?? [];
+    this.hint = options.hint ?? '';
+  }
+
+  get title(): string {
+    return this.#title.textContent;
+  }
+
+  set title(value: string) {
+    this.#title.textContent = value;
+  }
+
+  get subtitles(): readonly string[] {
+    return this.#subtitles;
+  }
+
+  set subtitles(value: readonly string[]) {
+    if (value.join('\n') === this.#subtitles.join('\n')) return;
+    this.#subtitles = value;
+    this.#showSubtitles();
+  }
+
+  get subtitleTone(): ColorToken {
+    return this.#subtitleTone;
+  }
+
+  set subtitleTone(value: ColorToken) {
+    if (value === this.#subtitleTone) return;
+    this.#subtitleTone = value;
+    this.#showSubtitles();
+  }
+
+  get fields(): readonly Element[] {
+    return this.#fields;
+  }
+
+  set fields(value: readonly Element[]) {
+    this.#fields = value;
+    this.#frame.replaceChildren(
+      this.#title,
+      new PanelGap(),
+      this.#subtitleRows,
+      new PanelGap(),
+      ...value,
+      new PanelGap(),
+      this.#hint.element,
+    );
+  }
+
+  get hint(): string {
+    return this.#hint.text;
+  }
+
+  set hint(value: string) {
+    this.#hint.text = value;
+  }
+
+  #showSubtitles(): void {
+    this.#subtitleRows.replaceChildren(
+      ...this.#subtitles.map((line) => {
+        const row = new TextBlock(line);
+        row.style.color = themeColor(this.#subtitleTone);
+        return row;
+      }),
+    );
+  }
 }
 
 export function renderFramedCard(
@@ -359,8 +536,7 @@ export function renderFramedCard(
 }
 
 export interface SingleFieldCardDom {
-  readonly root: Box;
-  readonly shell: FormCardShell;
+  readonly root: FormCard;
 }
 
 export abstract class SingleFieldCardDialog extends FormDialogContainer<SingleFieldCardDom> {
@@ -406,25 +582,29 @@ export abstract class SingleFieldCardDialog extends FormDialogContainer<SingleFi
 
   protected override createDom(): SingleFieldCardDom {
     const control = this.field.element();
-    const shell = createFormCardShell(this.cardTitle(), [promptedRow(control)]);
-    shell.footer.text = this.cardFooter();
+    const root = new FormCard({
+      title: this.cardTitle(),
+      fields: [promptedRow(control)],
+      hint: this.cardFooter(),
+    });
     control.addEventListener('input', () => {
       this.clearHint();
       this.syncDom(false);
     });
     bindPanelKeys(
-      shell.root,
+      root,
       (data) => !this.done && (this.handleCancelKey(data) || this.handleSubmitKey(data)),
     );
-    return { root: shell.root, shell };
+    return { root };
   }
 
   protected override syncDom(moveFocus: boolean): void {
     const dom = this.dom;
     if (dom === undefined) return;
 
-    const sub = this.cardSubtitleState();
-    syncCardSubtitles(dom.shell, sub.lines, sub.tone);
+    const { lines, tone } = this.cardSubtitleState();
+    dom.root.subtitleTone = tone;
+    dom.root.subtitles = lines;
     syncControlFocus(
       [{ element: this.field.element(), active: !this.done }],
       this.done || (moveFocus && this.isFocused),
@@ -453,102 +633,89 @@ function isInOverflowingView(element: Element): boolean {
   return false;
 }
 
-export class DomTabStrip {
-  readonly box = new Box();
-  private readonly buttons: ElementButtons;
-  private readonly tone: ColorToken;
-  private readonly separator: string;
-  private readonly shownAt: number;
-  private readonly onSelect: (index: number) => void;
-  private renderedKey = '';
+class TabStripCell extends PanelLine {
+  constructor(text = '') {
+    super(text);
+    this.style.flexShrink = 0;
+    this.style.userSelect = 'none';
+  }
+}
+
+export class DomTabStrip extends Box {
+  readonly #options: DomTabStripOptions;
+  readonly #separator: string;
+  #shown = '';
 
   constructor(options: DomTabStripOptions) {
-    this.tone = options.tone;
-    this.separator = options.separator ?? ' ';
-    this.shownAt = options.shownAt;
-    this.onSelect = options.onSelect;
-    this.buttons = new ElementButtons({
-      active: options.active,
-      cancelsPress: () => false,
+    super();
+
+    this.#options = options;
+    this.#separator = options.separator ?? ' ';
+    this.style.flexDirection = 'row';
+    this.style.userSelect = 'none';
+    this.addEventListener('wheel', (event) => {
+      const { active, onWheelStep } = this.#options;
+      if (onWheelStep === undefined || !active()) return;
+      if (event.deltaY === 0 || isInOverflowingView(this)) return;
+      event.preventDefault();
+      onWheelStep(event.deltaY > 0 ? 1 : -1);
     });
-    Object.assign(this.box.style, { flexDirection: 'row', userSelect: 'none' });
-    if (options.onWheelStep !== undefined) {
-      const step = options.onWheelStep;
-      this.box.addEventListener('wheel', (event) => {
-        if (!options.active() || event.deltaY === 0 || isInOverflowingView(this.box)) return;
-        event.preventDefault();
-        step(event.deltaY > 0 ? 1 : -1);
-      });
-    }
+  }
+
+  get box(): this {
+    return this;
   }
 
   sync(items: readonly TabStripItem[], activeIndex: number, availableWidth: number): void {
     const width = availableWidth > 0 ? availableWidth : Number.MAX_SAFE_INTEGER;
-    const strip = layoutStyledTabStrip({
+    const { line, hitRanges } = layoutStyledTabStrip({
       segments: items.map((item) => item.text),
       activeIndex,
       width,
-      separator: this.separator,
+      separator: this.#separator,
       styleMarker: (text) => text,
     });
-    const hasLeft = strip.line.startsWith('< ');
-    const hasRight = strip.line.endsWith(' >');
-    const key = [
-      String(activeIndex),
-      String(width),
-      ...items.map((item) => `${item.text}:${item.tone ?? this.tone}`),
-      ...strip.hitRanges.map(
-        (range) => `${String(range.index)}@${String(range.start)}-${String(range.end)}`,
-      ),
-    ].join('|');
-    if (key === this.renderedKey) return;
-    this.renderedKey = key;
-    this.buttons.clear();
+    const shown = JSON.stringify([activeIndex, width, items, hitRanges]);
+    if (shown === this.#shown) return;
+    this.#shown = shown;
 
-    const children: TextBlock[] = [];
-    if (!hasLeft) {
-      children.push(singleLine(' ', { flexShrink: 0, userSelect: 'none' }));
+    const ranges = [...hitRanges];
+    const left = line.startsWith('< ') ? ranges.shift() : undefined;
+    const right = line.endsWith(' >') ? ranges.pop() : undefined;
+    const cells = [
+      left === undefined ? new TabStripCell(' ') : this.#createButton('< ', left.index),
+    ];
+    for (const [position, { index, start, end }] of ranges.entries()) {
+      if (position > 0) cells.push(new TabStripCell(this.#separator));
+      const item = items[index];
+      const text = truncateToWidth(item?.text ?? '', Math.max(1, end - start), '…');
+      cells.push(
+        index === activeIndex ? createActiveTab(text) : this.#createButton(text, index, item?.tone),
+      );
     }
-
-    strip.hitRanges.forEach((range, rangeIdx) => {
-      const isLeftMarker = hasLeft && rangeIdx === 0;
-      const isRightMarker = hasRight && rangeIdx === strip.hitRanges.length - 1;
-      if (!isLeftMarker && !isRightMarker) {
-        const firstTabIdx = hasLeft ? 1 : 0;
-        if (rangeIdx > firstTabIdx) {
-          children.push(singleLine(this.separator, { flexShrink: 0, userSelect: 'none' }));
-        }
-      }
-      const block = singleLine('', { flexShrink: 0, userSelect: 'none' });
-      if (isLeftMarker || isRightMarker) {
-        showText(block, isLeftMarker ? '< ' : ' >');
-        block.style.color = themeColor(this.tone);
-        this.buttons.set(`marker:${String(rangeIdx)}`, block, () => {
-          if (!isSettlingClick(this.shownAt)) this.onSelect(range.index);
-        });
-      } else {
-        const item = items[range.index];
-        const budget = Math.max(1, range.end - range.start);
-        const shownText = truncateToWidth(item?.text ?? '', budget, '…');
-        if (range.index === activeIndex) {
-          block.append(
-            span(shownText, {
-              backgroundColor: themeColor('primary'),
-              color: themeColor('primaryForeground'),
-              bold: true,
-            }),
-          );
-        } else {
-          showText(block, shownText);
-          block.style.color = themeColor(item?.tone ?? this.tone);
-          this.buttons.set(`tab:${String(range.index)}`, block, () => {
-            if (!isSettlingClick(this.shownAt)) this.onSelect(range.index);
-          });
-        }
-      }
-      children.push(block);
-    });
-
-    this.box.replaceChildren(...children);
+    if (right !== undefined) cells.push(this.#createButton(' >', right.index));
+    this.replaceChildren(...cells);
   }
+
+  #createButton(text: string, index: number, tone = this.#options.tone): TabStripCell {
+    const button = new TabStripCell(text);
+    button.style.color = themeColor(tone);
+    button.style['&:hover'] = { backgroundColor: HOVER_BG };
+    button.style['&:active'] = { backgroundColor: PRESS_BG };
+    button.addEventListener('click', (event) => {
+      const { active, shownAt, onSelect } = this.#options;
+      if (!active()) return;
+      event.preventDefault();
+      if (!isSettlingClick(shownAt)) onSelect(index);
+    });
+    return button;
+  }
+}
+
+function createActiveTab(text: string): TabStripCell {
+  const tab = new TabStripCell(text);
+  tab.style.backgroundColor = themeColor('primary');
+  tab.style.color = themeColor('primaryForeground');
+  tab.style.bold = true;
+  return tab;
 }

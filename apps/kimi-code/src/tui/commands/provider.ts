@@ -26,7 +26,7 @@ import {
   type CustomRegistryImportResult,
   type CustomRegistryImportValue,
 } from '../components/dialogs/custom-registry-import';
-import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
+import { openModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import type { ModelSelection } from '../components/dialogs/model-selector';
 import {
   ProviderManagerComponent,
@@ -588,16 +588,17 @@ function mountProviderDefaultModelSelector(
     });
   };
   if (host.state.ui instanceof TuiDomScreen) {
-    new ModelPickerDialog(host.state.ui, host.state, {
+    const dialog = openModelPickerDialog(host.state.ui, host.state, {
       models,
       providers,
       currentValue: host.state.appState.model,
       selectedValue,
       currentThinkingEffort: host.state.appState.thinkingEffort,
       initialTabId,
-      onSelect: applyDefaultModel,
-      onCancel: () => {},
-    }).open();
+    });
+    dialog.addEventListener('modelselect', ({ detail }) => {
+      applyDefaultModel(detail);
+    });
     return;
   }
   const selector = new TabbedModelSelectorComponent({

@@ -1,21 +1,19 @@
 import { Key, matchesKey, truncateToWidth } from '@moonshot-ai/pi-tui';
-import { Box, Input as DomInput, themeColor, type TextBlock } from '@moonshot-ai/pi-tui/dom';
+import { Box, Input as DomInput } from '@moonshot-ai/pi-tui/dom';
 
 import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 
-import { blankRow, singleLine } from './dialog-elements';
 import {
-  bindHoverBackground,
   bindPanelKeys,
-  createFormCardShell,
+  FieldLabel,
+  FormCard,
   FormDialogContainer,
   isCancelKey,
+  PanelGap,
   promptedRow,
   renderFramedCard,
-  syncCardSubtitles,
   syncControlFocus,
-  type FormCardShell,
 } from './form-elements';
 import { legacyInput, TextField } from './text-field';
 
@@ -75,17 +73,49 @@ function maskInputLine(raw: string): string {
   return prefix + maskedContent + padding;
 }
 
-interface RegistryFieldDom {
-  readonly box: Box;
-  readonly label: TextBlock;
-  readonly syncHover: () => void;
+interface RegistryFieldOptions {
+  label?: string;
+  control?: DomInput;
+}
+
+class RegistryField extends Box {
+  readonly #label = new FieldLabel();
+  #control: DomInput | undefined;
+
+  constructor(options: RegistryFieldOptions = {}) {
+    super();
+    this.append(this.#label);
+    this.label = options.label ?? '';
+    this.control = options.control;
+  }
+
+  get label(): string {
+    return this.#label.text;
+  }
+
+  set label(value: string) {
+    this.#label.text = value;
+  }
+
+  get control(): DomInput | undefined {
+    return this.#control;
+  }
+
+  set control(value: DomInput | undefined) {
+    this.#control = value;
+    this.replaceChildren(this.#label, ...(value === undefined ? [] : [promptedRow(value)]));
+  }
+
+  show(active: boolean, hoverable: boolean): void {
+    this.#label.active = active;
+    this.#label.hoverable = hoverable && !active;
+  }
 }
 
 interface RegistryDomElements {
-  readonly root: Box;
-  readonly shell: FormCardShell;
-  readonly url: RegistryFieldDom;
-  readonly token: RegistryFieldDom;
+  readonly root: FormCard;
+  readonly url: RegistryField;
+  readonly token: RegistryField;
 }
 
 export class CustomRegistryImportDialogComponent extends FormDialogContainer<RegistryDomElements> {
@@ -157,52 +187,37 @@ export class CustomRegistryImportDialogComponent extends FormDialogContainer<Reg
   }
 
   protected override createDom(): RegistryDomElements {
-    const url = this.buildFieldDom('url', t(URL_LABEL));
-    const token = this.buildFieldDom('token', t(TOKEN_LABEL));
-    const shell = createFormCardShell(t(TITLE), [url.box, blankRow(), token.box]);
-    bindPanelKeys(shell.root, (data) => {
+    const url = this.createFieldBox('url', t(URL_LABEL));
+    const token = this.createFieldBox('token', t(TOKEN_LABEL));
+    const root = new FormCard({ title: t(TITLE), fields: [url, new PanelGap(), token] });
+    bindPanelKeys(root, (data) => {
       if (this.done) return false;
       if (matchesKey(data, Key.enter)) this.confirmField();
       else if (!this.handleKey(data)) return false;
       this.syncDom(true);
       return true;
     });
-    return { root: shell.root, shell, url, token };
+    return { root, url, token };
   }
 
-  private buildFieldDom(id: FieldId, labelText: string): RegistryFieldDom {
-    const label = singleLine(labelText, { userSelect: 'none' });
-    const syncHover = bindHoverBackground(
-      label,
-      () => this.isFocused && !this.done && this.activeField !== id,
-    );
-    const box = new Box();
-    box.append(label, promptedRow(this[id].element()));
-    box.addEventListener('pointerdown', (event) => {
+  private createFieldBox(id: FieldId, label: string): RegistryField {
+    const field = new RegistryField({ label, control: this[id].element() });
+    field.addEventListener('pointerdown', (event) => {
       if (event.button !== 'left') return;
       this.focusField(id);
       this.syncDom(true);
     });
-    return { box, label, syncHover };
+    return field;
   }
 
   protected override syncDom(moveFocus: boolean): void {
     const dom = this.dom;
     if (dom === undefined) return;
-    syncCardSubtitles(dom.shell, [
-      t(this.hint === 'url-empty' ? SUBTITLE_URL_EMPTY : SUBTITLE_DEFAULT),
-    ]);
-    dom.shell.footer.text = t(this.activeField === 'url' ? FOOTER_NOT_LAST : FOOTER_LAST);
-
-    const styleField = (entry: RegistryFieldDom, active: boolean): void => {
-      Object.assign(entry.label.style, {
-        color: themeColor(active ? 'accent' : 'textDim'),
-        bold: active,
-      });
-      entry.syncHover();
-    };
-    styleField(dom.url, this.activeField === 'url');
-    styleField(dom.token, this.activeField === 'token');
+    dom.root.subtitles = [t(this.hint === 'url-empty' ? SUBTITLE_URL_EMPTY : SUBTITLE_DEFAULT)];
+    dom.root.hint = t(this.activeField === 'url' ? FOOTER_NOT_LAST : FOOTER_LAST);
+    const hoverable = this.isFocused && !this.done;
+    dom.url.show(this.activeField === 'url', hoverable);
+    dom.token.show(this.activeField === 'token', hoverable);
 
     syncControlFocus(
       [

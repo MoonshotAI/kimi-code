@@ -1,10 +1,9 @@
 import { visibleWidth } from '@moonshot-ai/pi-tui';
-import { Box, Span, TextBlock, themeColor, type Element, type SpanStyle } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, TextBlock, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 
 import type { McpServerInfo, SessionUsage } from '@moonshot-ai/kimi-code-sdk';
 
 import { PRODUCT_NAME } from '#/constant/app';
-import { DECORATION } from '#/tui/components/dialogs/dialog-elements';
 import { CopyText, SpinnerGlyph } from '#/tui/components/dialogs/report-dialog';
 import {
   formatErrorLine,
@@ -143,11 +142,16 @@ export function statusReportContent(view: StatusReportView): Element[] {
       state: 'loading',
     });
   }
+  const logo = decoration('>_ ', 'primary');
+  logo.style.bold = true;
+  const product = toned(PRODUCT_NAME, 'primary');
+  product.style.bold = true;
   const header = new Box();
-  Object.assign(header.style, { flexDirection: 'row', gap: 1 });
+  header.style.flexDirection = 'row';
+  header.style.gap = 1;
   header.append(
-    line(span('>_ ', 'primary', { bold: true, ...DECORATION }), span(PRODUCT_NAME, 'primary', { bold: true })),
-    new CopyText(`(v${options.version})`, 'textDim', `v${options.version}`),
+    line(logo, product),
+    new CopyText({ text: `(v${options.version})`, tone: 'textDim', copy: `v${options.version}` }),
   );
   return present([header, section(undefined, fieldRows(fields, FIELD_LABEL_MIN_WIDTH))]);
 }
@@ -176,7 +180,7 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
     return [
       section(title, [
         line(
-          span(
+          toned(
             t({
               en: 'No MCP servers configured. Run /mcp-config to add one.',
               zh: '还没有配置 MCP 服务器。运行 /mcp-config 添加。',
@@ -215,9 +219,10 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
     const state = states[index]!;
     const status = line(
       ...mcpStatusIcon(state),
-      span(t(MCP_ROW_LABEL[state]), MCP_ROW_TONE[state]),
+      toned(t(MCP_ROW_LABEL[state]), MCP_ROW_TONE[state]),
     );
-    Object.assign(status.style, { width: statusWidth, flexShrink: 0 });
+    status.style.width = statusWidth;
+    status.style.flexShrink = 0;
     rows.push(
       row(
         cell(server.name, 'text', nameWidth),
@@ -230,16 +235,16 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
     if (lastError !== undefined && lastError.trim().length > 0) {
       rows.push(
         note(
-          span(t({ en: 'last error: ', zh: '上次错误：' }), 'textMuted'),
-          span(formatErrorLine(lastError), 'textMuted'),
+          toned(t({ en: 'last error: ', zh: '上次错误：' }), 'textMuted'),
+          toned(formatErrorLine(lastError), 'textMuted'),
         ),
       );
     }
     if (state === 'failed' && server.error !== undefined && server.error.trim().length > 0) {
       rows.push(
         note(
-          span(t({ en: 'error: ', zh: '错误：' }), 'textDim'),
-          span(formatErrorLine(server.error), 'error'),
+          toned(t({ en: 'error: ', zh: '错误：' }), 'textDim'),
+          toned(formatErrorLine(server.error), 'error'),
         ),
       );
     }
@@ -247,8 +252,8 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
       const tone = state === 'reconnecting' ? 'textMuted' : 'text';
       rows.push(
         note(
-          span(t({ en: 'action: ', zh: '操作：' }), 'textDim'),
-          span(
+          toned(t({ en: 'action: ', zh: '操作：' }), 'textDim'),
+          toned(
             t({
               en: `run /mcp-config login ${server.name}`,
               zh: `运行 /mcp-config login ${server.name}`,
@@ -262,12 +267,12 @@ export function mcpReportContent(fetched: Fetched<readonly McpServerRow[]>, reco
   return [
     section(title, rows),
     section(undefined, [
-      line(span(mcpSummary(servers, states), 'text')),
+      line(toned(mcpSummary(servers, states), 'text')),
       line(
-        span(t({ en: 'Configure with', zh: '运行' }), 'textDim'),
+        toned(t({ en: 'Configure with', zh: '运行' }), 'textDim'),
         ' ',
-        span('/mcp-config', 'text'),
-        span(t({ en: '', zh: ' 修改配置' }), 'textDim'),
+        toned('/mcp-config', 'text'),
+        toned(t({ en: '', zh: ' 修改配置' }), 'textDim'),
       ),
     ]),
   ];
@@ -285,9 +290,9 @@ function mcpLastError(server: McpServerRow): string | undefined {
 
 function mcpStatusIcon(state: McpRowState): Inline[] {
   const tone = MCP_ROW_TONE[state];
-  const gap = span(' ', tone, DECORATION);
-  if (state === 'pending' || state === 'reconnecting') return [new SpinnerGlyph(tone), gap];
-  return [span(MCP_ROW_ICON[state], tone, DECORATION), gap];
+  const gap = decoration(' ', tone);
+  if (state === 'pending' || state === 'reconnecting') return [new SpinnerGlyph({ tone }), gap];
+  return [decoration(MCP_ROW_ICON[state], tone), gap];
 }
 
 function mcpSummary(servers: readonly McpServerInfo[], states: readonly McpRowState[]): string {
@@ -312,26 +317,26 @@ function sessionUsage(fetched: Fetched<SessionUsage> | undefined): Box {
       loadingLine(t({ en: 'Loading session usage…', zh: '正在加载会话用量…' })),
     ]);
   }
-  if (fetched?.state === 'failed') return section(title, [line(span(fetched.error, 'textDim'))]);
+  if (fetched?.state === 'failed') return section(title, [line(toned(fetched.error, 'textDim'))]);
   const rows = sessionUsageRows(fetched?.value);
   if (rows.length === 0) {
     return section(title, [
       line(
-        span(t({ en: 'No token usage recorded yet.', zh: '还没有 token 用量记录。' }), 'textDim'),
+        toned(t({ en: 'No token usage recorded yet.', zh: '还没有 token 用量记录。' }), 'textDim'),
       ),
     ]);
   }
   return section(
     title,
     rows.flatMap(({ label, input, output }) => [
-      line(span(label, 'textDim')),
+      line(toned(label, 'textDim')),
       line(
         t({ en: 'input ', zh: '输入 ' }),
-        span(formatTokenCount(input), 'text'),
+        toned(formatTokenCount(input), 'text'),
         t({ en: '  output ', zh: '  输出 ' }),
-        span(formatTokenCount(output), 'text'),
+        toned(formatTokenCount(output), 'text'),
         t({ en: '  total ', zh: '  合计 ' }),
-        span(formatTokenCount(input + output), 'text'),
+        toned(formatTokenCount(input + output), 'text'),
       ),
     ]),
   );
@@ -356,7 +361,7 @@ function planUsage(fetched: Fetched<ManagedUsageReport> | undefined): Box | unde
   const { rows } = fetched.value;
   if (rows.length === 0) {
     return section(title, [
-      line(span(t({ en: 'No usage data available.', zh: '没有用量数据。' }), 'textDim')),
+      line(toned(t({ en: 'No usage data available.', zh: '没有用量数据。' }), 'textDim')),
     ]);
   }
   const limits = new Box();
@@ -373,9 +378,9 @@ function planLimit(row: QuotaUsageRow): Box {
   const ratio = safeUsageRatio(row.usedRatio);
   const limit = new Box();
   limit.append(
-    line(span(row.name, 'text')),
+    line(toned(row.name, 'text')),
     meter(ratio, [
-      span(
+      toned(
         t({
           en: `${String(Math.round(ratio * 100))}% used`,
           zh: `已用 ${String(Math.round(ratio * 100))}%`,
@@ -388,10 +393,10 @@ function planLimit(row: QuotaUsageRow): Box {
   if (breakdown !== undefined) {
     const kimi = Math.round(safeUsageRatio(breakdown.kimiRatio) * 100);
     const code = Math.round(safeUsageRatio(breakdown.codeRatio) * 100);
-    limit.append(line(span(`kimi ${String(kimi)}% · code ${String(code)}%`, 'textDim')));
+    limit.append(line(toned(`kimi ${String(kimi)}% · code ${String(code)}%`, 'textDim')));
   }
   const reset = usageRowResetHint(row);
-  if (reset !== undefined) limit.append(line(span(reset.charAt(0).toUpperCase() + reset.slice(1), 'textDim')));
+  if (reset !== undefined) limit.append(line(toned(reset.charAt(0).toUpperCase() + reset.slice(1), 'textDim')));
   return limit;
 }
 
@@ -410,8 +415,8 @@ function extraUsage(info: BoosterWalletInfo | null | undefined): Box | undefined
 
 function contextText(tokens: number, maxTokens: number): Inline[] {
   return [
-    span(`${String(usagePercent(tokens, maxTokens))}%`, 'text'),
-    span(`  (${formatTokenCount(tokens)} / ${formatTokenCount(maxTokens)})`, 'textDim'),
+    toned(`${String(usagePercent(tokens, maxTokens))}%`, 'text'),
+    toned(`  (${formatTokenCount(tokens)} / ${formatTokenCount(maxTokens)})`, 'textDim'),
   ];
 }
 
@@ -419,7 +424,8 @@ function section(title: string | undefined, rows: readonly Element[]): Box {
   const box = new Box();
   if (title !== undefined) {
     const heading = new TextBlock(title);
-    Object.assign(heading.style, { color: themeColor('primary'), bold: true });
+    heading.style.color = themeColor('primary');
+    heading.style.bold = true;
     box.append(heading);
   }
   box.append(...rows);
@@ -432,18 +438,18 @@ function fieldRows(fields: readonly Field[], minLabelWidth: number): Box[] {
 }
 
 function fieldValue(field: Field): TextBlock {
-  if (field.state === undefined) return new CopyText(field.value, 'text');
+  if (field.state === undefined) return new CopyText({ text: field.value, tone: 'text' });
   const value = field.state === 'loading' ? loadingLine(field.value) : failureLine(field.value);
   value.style.flexGrow = 1;
   return value;
 }
 
 function loadingLine(text: string): TextBlock {
-  return line(new SpinnerGlyph('primary'), span(' ', 'textMuted', DECORATION), span(text, 'textMuted'));
+  return line(new SpinnerGlyph({ tone: 'primary' }), decoration(' ', 'textMuted'), toned(text, 'textMuted'));
 }
 
 function failureLine(text: string): TextBlock {
-  return line(span('✕ ', 'error', DECORATION), span(text, 'error'));
+  return line(decoration('✕ ', 'error'), toned(text, 'error'));
 }
 
 function meter(ratio: number, text: readonly Inline[]): Box {
@@ -454,18 +460,17 @@ function meter(ratio: number, text: readonly Inline[]): Box {
 
 function bar(ratio: number): TextBlock {
   const block = new TextBlock(renderProgressBar(ratio, BAR_WIDTH));
-  Object.assign(block.style, {
-    color: themeColor(severityColor(ratioSeverity(ratio))),
-    width: BAR_WIDTH,
-    flexShrink: 0,
-    userSelect: 'none',
-  });
+  block.style.color = themeColor(severityColor(ratioSeverity(ratio)));
+  block.style.width = BAR_WIDTH;
+  block.style.flexShrink = 0;
+  block.style.userSelect = 'none';
   return block;
 }
 
 function row(...cells: TextBlock[]): Box {
   const box = new Box();
-  Object.assign(box.style, { flexDirection: 'row', gap: COLUMN_GAP });
+  box.style.flexDirection = 'row';
+  box.style.gap = COLUMN_GAP;
   box.append(...cells);
   return box;
 }
@@ -473,8 +478,12 @@ function row(...cells: TextBlock[]): Box {
 function cell(text: string, tone: ColorToken, width?: number): TextBlock {
   const block = new TextBlock(text);
   block.style.color = themeColor(tone);
-  if (width === undefined) block.style.flexGrow = 1;
-  else Object.assign(block.style, { width, flexShrink: 0 });
+  if (width === undefined) {
+    block.style.flexGrow = 1;
+  } else {
+    block.style.width = width;
+    block.style.flexShrink = 0;
+  }
   return block;
 }
 
@@ -491,9 +500,16 @@ function line(...parts: Inline[]): TextBlock {
   return block;
 }
 
-function span(text: string, tone: ColorToken, style: SpanStyle = {}): Span {
+function toned(text: string, tone: ColorToken): Span {
   const node = new Span(text);
-  Object.assign(node.style, { color: themeColor(tone) }, style);
+  node.style.color = themeColor(tone);
+  return node;
+}
+
+function decoration(text: string, tone: ColorToken): Span {
+  const node = toned(text, tone);
+  node.style.userSelect = 'none';
+  node.style.pointerEvents = 'none';
   return node;
 }
 
