@@ -117,7 +117,7 @@ export async function inspectComponentLifecycle(
   };
 
   const onceWrappers = new WeakMap<object, Map<string, (event: never) => void>>();
-  const wrapAdd = <TFn>(origAdd: TFn, bucket: Set<string>): TFn =>
+  const wrapAdd = <TFn>(targetId: 'doc' | 'root', origAdd: TFn, bucket: Set<string>): TFn =>
     ((type: string, listener: (event: never) => void, options?: ListenerOptions) => {
       const capture = options?.capture ?? false;
       const token = keyFor(type, listener, capture);
@@ -132,7 +132,7 @@ export async function inspectComponentLifecycle(
           { once: true },
         );
         if (options?.once === true) {
-          const mapKey = `${type}:${String(capture)}`;
+          const mapKey = `${targetId}:${type}:${String(capture)}`;
           let byKey = onceWrappers.get(listener);
           if (byKey === undefined) {
             byKey = new Map();
@@ -158,12 +158,12 @@ export async function inspectComponentLifecycle(
       );
     }) as TFn;
 
-  const wrapRemove = <TFn>(origRemove: TFn, bucket: Set<string>): TFn =>
+  const wrapRemove = <TFn>(targetId: 'doc' | 'root', origRemove: TFn, bucket: Set<string>): TFn =>
     ((type: string, listener: (event: never) => void, options?: { readonly capture?: boolean }) => {
       const capture = options?.capture ?? false;
       const token = keyFor(type, listener, capture);
       bucket.delete(token);
-      const mapKey = `${type}:${String(capture)}`;
+      const mapKey = `${targetId}:${type}:${String(capture)}`;
       const byKey = onceWrappers.get(listener);
       const wrapped = byKey?.get(mapKey);
       if (wrapped !== undefined) {
@@ -176,10 +176,10 @@ export async function inspectComponentLifecycle(
       );
     }) as TFn;
 
-  screen.document.addEventListener = wrapAdd(origDocAdd, docListeners);
-  screen.document.removeEventListener = wrapRemove(origDocRemove, docListeners);
-  screen.document.root.addEventListener = wrapAdd(origRootAdd, rootListeners);
-  screen.document.root.removeEventListener = wrapRemove(origRootRemove, rootListeners);
+  screen.document.addEventListener = wrapAdd('doc', origDocAdd, docListeners);
+  screen.document.removeEventListener = wrapRemove('doc', origDocRemove, docListeners);
+  screen.document.root.addEventListener = wrapAdd('root', origRootAdd, rootListeners);
+  screen.document.root.removeEventListener = wrapRemove('root', origRootRemove, rootListeners);
 
   const snapshot = (): LifecycleLeakSnapshot => ({
     activeTimeouts: activeTimeouts.size,

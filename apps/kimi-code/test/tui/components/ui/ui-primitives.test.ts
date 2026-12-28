@@ -314,6 +314,18 @@ describe('UI design system primitives', () => {
         expect(dynamic.value).toBe('first');
         dynamic.items = [{ value: 'third', label: 'Third' }];
         expect(dynamic.value).toBe('third');
+
+        const singleTab = new Tabs({ items: [{ value: 'only', label: 'Only' }] });
+        screen.document.root.append(singleTab);
+        await flushFrame();
+        const tabCellPos = singleTab.children[0]!.getBoundingClientRect();
+        expect(vt.getCell(tabCellPos.x + 1, tabCellPos.y).underline).toBe(false);
+        singleTab.focus();
+        await flushFrame();
+        expect(vt.getCell(tabCellPos.x + 1, tabCellPos.y).underline).toBe(true);
+        singleTab.blur();
+        await flushFrame();
+        expect(vt.getCell(tabCellPos.x + 1, tabCellPos.y).underline).toBe(false);
       } finally {
         stop();
       }

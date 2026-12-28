@@ -15,6 +15,8 @@ import {
   CONTROL_HOVER_BG,
   hasCommandModifier,
   interceptDisabledPointer,
+  PRIMARY_BG,
+  PRIMARY_HOVER_BG,
   styleControlLabel,
 } from './styles';
 
@@ -48,6 +50,8 @@ export class Tabs extends Box {
   #items: readonly TabItem[] = [];
   #value = '';
   #disabled = false;
+  #keyboardFocused = false;
+  #pointerFocusing = false;
   readonly #tabNodes: TabNode[] = [];
 
   constructor(options: TabsOptions = {}) {
@@ -58,8 +62,33 @@ export class Tabs extends Box {
     this.style.userSelect = 'none';
     interceptDisabledPointer(this, () => this.#disabled);
 
+    this.addEventListener(
+      'pointerdown',
+      () => {
+        this.#pointerFocusing = true;
+      },
+      { capture: true },
+    );
+    this.addEventListener('focus', () => {
+      this.#keyboardFocused = !this.#pointerFocusing;
+      this.#pointerFocusing = false;
+      this.#syncVisualState();
+    });
+    this.addEventListener('blur', () => {
+      this.#pointerFocusing = false;
+      this.#keyboardFocused = false;
+      this.#syncVisualState();
+    });
+
     this.addEventListener('keydown', (event) => {
-      if (this.#disabled || hasCommandModifier(event)) {
+      if (this.#disabled) {
+        return;
+      }
+      if (!this.#keyboardFocused) {
+        this.#keyboardFocused = true;
+        this.#syncVisualState();
+      }
+      if (hasCommandModifier(event)) {
         return;
       }
       if (event.key === 'ArrowRight') {
@@ -127,6 +156,12 @@ export class Tabs extends Box {
   set disabled(value: boolean) {
     this.#disabled = value;
     this.#syncFocusability();
+    this.#syncVisualState();
+  }
+
+  override disconnectedCallback(): void {
+    this.#pointerFocusing = false;
+    this.#keyboardFocused = false;
     this.#syncVisualState();
   }
 
@@ -221,17 +256,23 @@ export class Tabs extends Box {
 
   #syncVisualState(): void {
     this.style.opacity = this.#disabled ? CONTROL_DISABLED_OPACITY : undefined;
+    const showFocus = this.#keyboardFocused && !this.#disabled;
     for (const node of this.#tabNodes) {
       const selected = node.value === this.#value;
       const itemDisabled = this.#disabled || node.disabled;
       node.box.style.cursor = itemDisabled || selected ? 'default' : 'pointer';
-      node.box.style.backgroundColor = selected ? themeColor('primary') : undefined;
+      node.box.style.backgroundColor = selected
+        ? showFocus
+          ? PRIMARY_HOVER_BG
+          : PRIMARY_BG
+        : undefined;
       node.label.style.color = selected
         ? themeColor('primaryForeground')
         : itemDisabled
           ? themeColor('textDim')
           : themeColor('textMuted');
       node.label.style.bold = selected;
+      node.label.style.underline = selected && showFocus ? true : undefined;
 
       if (itemDisabled || selected) {
         node.box.style['&:hover'] = undefined;

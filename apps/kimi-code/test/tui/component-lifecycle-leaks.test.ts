@@ -10,8 +10,21 @@ import {
 
 class FiredOnceListenerBox extends Box {
   override connectedCallback(): void {
-    this.ownerDocument?.addEventListener('selectionchange', () => {}, { once: true });
-    this.ownerDocument?.dispatchEvent(
+    const handler = () => {};
+    const doc = this.ownerDocument;
+    if (doc === null) {
+      return;
+    }
+    const rootAsTarget = doc.root as unknown as Pick<
+      TuiDocument,
+      'addEventListener' | 'dispatchEvent'
+    >;
+    doc.addEventListener('selectionchange', handler, { once: true });
+    rootAsTarget.addEventListener('selectionchange', handler, { once: true });
+    doc.dispatchEvent(
+      new TuiEvent<TuiDocument, TuiDocument, 'selectionchange'>('selectionchange'),
+    );
+    rootAsTarget.dispatchEvent(
       new TuiEvent<TuiDocument, TuiDocument, 'selectionchange'>('selectionchange'),
     );
   }
