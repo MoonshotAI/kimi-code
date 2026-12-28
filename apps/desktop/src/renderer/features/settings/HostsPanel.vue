@@ -718,11 +718,12 @@ void loadHosts();
               :failure="row.connectFailure"
               :hint="failureText.hint(row.connectFailure, row.host, hostDisplayName(row))"
               :detail="row.connectError ?? ''"
-            />
-            <div class="re-row-failure-actions">
-              <Button class="re-row-action re-row-reconnect" variant="secondary" size="xs" :loading="retrying(row)" @click="reconnect(row.id)">{{ t('settings.hosts.reconnect') }}</Button>
-              <Button class="re-row-edit" variant="secondary" size="xs" @click="startEdit(row)">{{ t('settings.hosts.edit') }}</Button>
-            </div>
+            >
+              <template #actions>
+                <Button class="re-row-action re-row-reconnect" variant="secondary" size="xs" :loading="retrying(row)" @click="reconnect(row.id)">{{ t('settings.hosts.reconnect') }}</Button>
+                <Button class="re-row-edit" variant="secondary" size="xs" @click="startEdit(row)">{{ t('settings.hosts.edit') }}</Button>
+              </template>
+            </HostTestResult>
           </div>
           <div v-if="noticeOpen(row) && rowNotice(row) === 'needsModels'" class="re-row-setup">
             <p class="re-row-setup-text" :class="{ 're-row-setup-text--danger': copyFeedback(row)?.status === 'failed' }">{{ setupText(row) }}</p>
@@ -808,7 +809,6 @@ void loadHosts();
 .re-row-failure { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: 0 var(--space-4) var(--space-3); }
 .re-row-failure > :first-child { align-self: stretch; min-width: 0; }
 .re-row-failure :deep(.etr) { max-height: none; padding: 0; overflow: visible; background: none; border-radius: 0; }
-.re-row-failure-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .re-row-more.open { background: var(--color-hover); color: var(--color-text); }
 .re-row-setup { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: 0 var(--space-4) var(--space-3); font-family: var(--font-ui); }
 .re-row-setup-text { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); }

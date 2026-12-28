@@ -175,6 +175,36 @@ describe('HostTestResult', () => {
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(command));
     await vi.waitFor(() => expect(button.textContent).toContain('Copied'));
   });
+
+  it('separates the update command button from the hint sentence', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const hint = 'Update Kimi Code CLI on devbox, then reconnect';
+    app = createApp({
+      render: () => h(HostTestResult, {
+        state: 'failed',
+        endpoint: 'devbox',
+        failure: 'executor_outdated',
+        reason: 'Kimi Code CLI is outdated',
+        hint,
+        detail: 'kimi 0.40.0 is too old',
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+
+    const solution = host.querySelector<HTMLElement>('.etr-solution')!;
+    expect(solution.textContent).toBe(hint);
+    expect(solution.querySelector('.etr-command')).toBeNull();
+
+    const button = host.querySelector<HTMLButtonElement>('.etr-actions .etr-update-command')!;
+    expect(button.classList.contains('ui-button')).toBe(true);
+    expect(button.classList.contains('ui-button--secondary')).toBe(true);
+    expect(button.classList.contains('ui-button--xs')).toBe(true);
+    button.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('kimi upgrade'));
+    await vi.waitFor(() => expect(button.textContent).toContain('Copied'));
+  });
 });
 
 describe('HostsPanel', () => {
@@ -255,6 +285,28 @@ describe('HostsPanel', () => {
     host.querySelector<HTMLButtonElement>('.re-row-failure .re-row-edit')!.click();
     await nextTick();
     expect(host.querySelector('.re-page-title')?.textContent).toContain('devbox');
+  });
+
+  it('places copy update command, reconnect, and edit in one action row in the expanded failure card', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const { connect } = mountPanel({
+      hosts: [sshHost('devbox', { status: 'disconnected', connectError: 'too old', connectFailure: 'executor_outdated' })],
+    });
+    await flush();
+
+    await expandFailure();
+    const row = host.querySelector('.re-row-failure')!;
+    const actions = row.querySelector('.etr-actions')!;
+    expect(actions.querySelectorAll('button')).toHaveLength(3);
+    expect(actions.querySelector('.etr-update-command')).not.toBeNull();
+    expect(actions.querySelector('.re-row-reconnect')).not.toBeNull();
+    expect(actions.querySelector('.re-row-edit')).not.toBeNull();
+    expect(row.querySelector('.re-row-failure-actions')).toBeNull();
+
+    actions.querySelector<HTMLButtonElement>('.etr-update-command')!.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('kimi upgrade'));
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it('renames a host without testing it, and omits the name when an unnamed host is unchanged', async () => {
