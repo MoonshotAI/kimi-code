@@ -197,8 +197,23 @@ async function boot(
   const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   startKimiClient();
   const { warningsStore } = await import('../../../src/renderer/client/stores/warnings');
-  const stores = await import('../../../src/renderer/client/stores');
-  const hooks = await import('../../../src/renderer/client/composables');
+  const stores = {
+    ...(await import('../../../src/renderer/client/stores/sessionRuntime')),
+    ...(await import('../../../src/renderer/client/stores/sessionShell')),
+  };
+  const hooks = {
+    ...(await import('../../../src/renderer/client/composables/useConversationStatus')),
+    ...(await import('../../../src/renderer/client/composables/useConversationViews')),
+    ...(await import('../../../src/renderer/client/composables/useMainTranscript')),
+    ...(await import('../../../src/renderer/client/composables/useModelSwitching')),
+    ...(await import('../../../src/renderer/client/composables/usePromptPipeline')),
+    ...(await import('../../../src/renderer/client/composables/usePromptPrediction')),
+    ...(await import('../../../src/renderer/client/composables/useQueuedPrompts')),
+    ...(await import('../../../src/renderer/client/composables/useSessionActivity')),
+    ...(await import('../../../src/renderer/client/composables/useSessionModes')),
+    ...(await import('../../../src/renderer/client/composables/useSessionSelection')),
+    ...(await import('../../../src/renderer/client/composables/useWorkspaceBoot')),
+  };
   await hooks.useWorkspaceBoot().load();
   await hooks.useSessionSelection().selectSession('s1');
   if (opts.deferPages !== true) await vi.waitFor(() => expect(stores.sessionShellStore().sessionLoading).toBe(false));
