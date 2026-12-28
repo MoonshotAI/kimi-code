@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+import { describe, expect, it, vi } from 'vitest';
 
 import { Aborted, ParseBudget } from '#/budget';
 import type { SyntaxNode } from '#/node';
@@ -27,6 +31,15 @@ function expectTree(source: string, expected: string, hasError = false): SyntaxN
   return rootNode;
 }
 
+function parseWithElapsedTime(source: string, elapsedMs: number) {
+  const clock = vi.spyOn(Date, 'now').mockReturnValueOnce(0).mockReturnValue(elapsedMs);
+  try {
+    return parse(source);
+  } finally {
+    clock.mockRestore();
+  }
+}
+
 describe('ParseBudget', () => {
   it('counts nodes and stays under the cap', () => {
     const budget = new ParseBudget({ timeoutMs: 60_000, maxNodes: 3 });
@@ -48,6 +61,20 @@ describe('ParseBudget', () => {
     expect(() => {
       budget.tick();
     }).toThrow(Aborted);
+  });
+
+  it('checks the default 50ms deadline during a scan even when no nodes are created', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      const budget = new ParseBudget();
+      clock.mockReturnValue(1049);
+      budget.progress();
+      clock.mockReturnValue(1050);
+      expect(() => budget.progress()).toThrow(Aborted);
+      expect(budget.nodesUsed).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('applies documented defaults', () => {
@@ -436,15 +463,26 @@ describe('adversarial input', () => {
     }
   });
 
-  it('parses a 500KB double-quoted string under the default budget', () => {
+  it('parses a 500KB double-quoted string under the default budget', async () => {
+    const probe = fileURLToPath(new URL('./helpers/quoted-string-budget.ts', import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath, ['--import', import.meta.resolve('tsx'), probe]);
+    expect(stdout).toBe(String(500 * 1024));
+  });
+
+  it('preserves the entire 500KB quoted string one millisecond before the default deadline', () => {
     const body = 'a'.repeat(500 * 1024);
-    const result = parse(`echo "${body}"`);
+    const result = parseWithElapsedTime(`echo "${body}"`, 49);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.hasError).toBe(false);
     const content = descendantsOfType(result.rootNode, 'string_content');
     expect(content).toHaveLength(1);
     expect(content[0]!.text).toBe(body);
+  });
+
+  it('aborts the same 500KB quoted string at the default 50ms deadline', () => {
+    const body = 'a'.repeat(500 * 1024);
+    expect(parseWithElapsedTime(`echo "${body}"`, 50)).toEqual({ ok: false, reason: 'aborted' });
   });
 
   it('parses a 500KB heredoc body under the default budget', () => {

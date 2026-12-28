@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, DropOverlay, Input, useFileDrop } from '../../ui';
+import { Button, Dialog, DropOverlay, Icon, IconButton, Input, useFileDrop } from '../../ui';
 import {
   canPickLocalPluginDirectory,
   CUSTOM_INSTALL_ROW_ID,
@@ -87,7 +87,7 @@ const {
   onDragLeave: onFileDragLeave,
   onDrop: onFileDrop,
 } = useFileDrop({
-  enabled: () => canDrop,
+  enabled: () => canDrop && !busy.value,
   onDrop: (event) => {
     if (busy.value || !canDrop) return;
     const { folderPaths, files } = partitionDroppedItems(event);
@@ -303,7 +303,7 @@ async function browseLocalFolder(): Promise<void> {
     :open="true"
     :title="t('settings.plugins.customInstall')"
     size="md"
-    :panel-style="{ width: 'min(560px, 100%)' }"
+    panel-class="pp-custom-dialog"
     initial-focus="input"
     :close-on-overlay="!busy"
     :close-on-esc="!busy"
@@ -324,26 +324,28 @@ async function browseLocalFolder(): Promise<void> {
         <Input
           id="plugin-custom-source"
           v-model="source"
+          size="sm"
           :disabled="busy"
           :error="failure !== undefined"
           :placeholder="t('settings.plugins.customInstallPlaceholder')"
           :aria-label="t('settings.plugins.customInstall')"
         />
-        <Button
+        <IconButton
           v-if="canBrowseFolder"
-          type="button"
-          variant="secondary"
-          size="sm"
+          size="md"
           class="pp-browse-btn"
+          :label="t('settings.plugins.browseFolder')"
+          :tooltip="t('settings.plugins.browseFolder')"
+          tooltip-arrow
           :disabled="busy || previewPending"
           @click="browseLocalFolder"
         >
-          {{ t('settings.plugins.browseFolder') }}
-        </Button>
+          <Icon name="folder-jump" />
+        </IconButton>
       </div>
       <p v-if="failure" class="pp-error" role="alert">{{ failure }}</p>
       <p v-else class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
-      <DropOverlay :active="dragOver" icon="plugin" :label="t('settings.plugins.dropToInstall')" />
+      <DropOverlay :active="dragOver" icon="folder" :label="t('settings.plugins.dropToInstall')" />
     </form>
     <template #foot>
       <Button variant="secondary" :disabled="busy" @click="emit('close')">
@@ -386,7 +388,6 @@ async function browseLocalFolder(): Promise<void> {
   position: relative;
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-md);
 }
 
 .pp-custom-label {
@@ -408,13 +409,23 @@ async function browseLocalFolder(): Promise<void> {
   min-width: 0;
 }
 
-.pp-browse-btn {
-  flex: none;
+.pp-input-row .pp-browse-btn {
+  color: var(--color-text);
+}
+
+.pp-input-row .pp-browse-btn:disabled {
+  opacity: 1;
+  color: var(--color-text-quaternary);
+}
+
+.pp-input-row .pp-browse-btn :deep(svg) {
+  width: 18px;
+  height: 18px;
 }
 
 .pp-custom-hint,
 .pp-error {
-  margin: 6px 0 0;
+  margin: var(--space-4) 0 0;
   font-size: var(--text-xs);
   line-height: 18px;
 }
@@ -425,5 +436,33 @@ async function browseLocalFolder(): Promise<void> {
 
 .pp-error {
   color: var(--color-danger);
+}
+</style>
+
+<style>
+.ui-dialog.pp-custom-dialog {
+  --dialog-pad-x: var(--space-4);
+  position: relative;
+  border-radius: var(--radius-2xl);
+}
+
+.ui-dialog.pp-custom-dialog .ui-dialog__head {
+  padding-top: var(--space-4);
+  padding-bottom: var(--space-3);
+}
+
+.ui-dialog.pp-custom-dialog .ui-dialog__body {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.ui-dialog.pp-custom-dialog .ui-dialog__foot {
+  padding-top: var(--space-4);
+}
+
+@media (max-width: 640px) {
+  .ui-dialog.pp-custom-dialog {
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
 }
 </style>

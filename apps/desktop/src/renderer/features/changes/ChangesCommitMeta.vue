@@ -84,7 +84,7 @@ function openCommit(): void {
         </IconButton>
         <span v-if="expanded && shaCopy !== 'idle'" class="ccm-copied" role="status">{{ copyShaLabel }}</span>
         <IconButton v-if="expanded && commitUrl" size="xs" :label="t('diff.openCommit')" :tooltip="t('diff.openCommit')" @click="openCommit">
-          <Icon name="arrow-up-right" size="sm" />
+          <Icon name="external-link" size="sm" />
         </IconButton>
       </span>
       <span>{{ dateText }}</span>

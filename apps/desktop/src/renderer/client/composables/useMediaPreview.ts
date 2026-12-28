@@ -6,6 +6,7 @@ import { getClientApi } from '../client';
 import { OpenWithDefaultAppKey, RevealInFolderKey } from '../contracts';
 import { openImagePreview, type ImagePreviewHandle } from '../lib';
 import { warningsStore as useWarningsStore } from '../stores';
+import { useIsMobile } from './useIsMobile';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
 const IMAGE_EXT: Record<string, string> = { jpeg: 'jpg', 'svg+xml': 'svg', 'vnd.microsoft.icon': 'ico', 'x-icon': 'ico' };
@@ -34,6 +35,7 @@ export function useMediaPreview(options: {
   const revealInFolder = inject(RevealInFolderKey, undefined);
   const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
   const { isLocalWorkspace: localWorkspace } = useWorkspaceViews();
+  const isMobile = useIsMobile();
 
   const isImage = computed(() => props.media.kind === 'image');
 
@@ -65,9 +67,10 @@ export function useMediaPreview(options: {
   const currentMedia = computed(() => gallery[currentIndex.value] ?? props.media);
 
   const imageOpened = ref(false);
+  const zoomPercent = ref(100);
   let previewHandle: ImagePreviewHandle | null = null;
 
-  const canReveal = computed(() => typeof revealInFolder === 'function' && localWorkspace.value && !!currentMedia.value.path);
+  const canReveal = computed(() => typeof revealInFolder === 'function' && localWorkspace.value && !!currentMedia.value.path && !isMobile.value);
   const canOpenDefault = computed(() => typeof openWithDefaultApp === 'function' && localWorkspace.value && !!currentMedia.value.path);
   const hasPath = computed(() => !!currentMedia.value.path);
 
@@ -85,6 +88,9 @@ export function useMediaPreview(options: {
       onSlideChange: (index) => {
         currentIndex.value = index;
         closeMenu();
+      },
+      onZoomChange: (percent) => {
+        zoomPercent.value = percent;
       },
       onImageContextMenu: openMenu,
     });
@@ -188,9 +194,25 @@ export function useMediaPreview(options: {
     }
   }
 
+  function zoomIn(): void {
+    previewHandle?.zoomIn();
+  }
+
+  function zoomOut(): void {
+    previewHandle?.zoomOut();
+  }
+
+  function resetZoom(): void {
+    previewHandle?.resetZoom();
+  }
+
   return {
     isImage,
     imageOpened,
+    zoomPercent,
+    zoomIn,
+    zoomOut,
+    resetZoom,
     canReveal,
     canOpenDefault,
     hasPath,

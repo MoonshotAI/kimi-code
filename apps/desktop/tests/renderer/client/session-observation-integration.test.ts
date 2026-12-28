@@ -708,6 +708,21 @@ it('shows a compacting session as busy in both sidebar layouts until compaction 
   expect(flatRow()).toMatchObject({ busy: false });
 });
 
+it('keeps background compaction visible across conversation cache turnover until cancellation', async () => {
+  const h = await setup();
+  const { selectSession } = h.hooks.useSessionSelection();
+  await selectSession('a');
+  h.compaction('a', 'started');
+  await selectSession('b');
+  const { mainConversations } = h.hooks.useConversations();
+  for (const id of ['c', 'd', 'e']) mainConversations.prefetch(id, 'main');
+
+  const row = () => h.workspaceGroups.value[0]?.sessions.find((s) => s.id === 'a');
+  expect(row()).toMatchObject({ busy: true });
+  h.compaction('a', 'cancelled');
+  expect(row()).toMatchObject({ busy: false });
+});
+
 it('reports compaction as running immediately while compactSession is in flight, then clears and reports a failure', async () => {
   const h = await setup();
   let rejectCompact!: (error: Error) => void;

@@ -71,7 +71,7 @@ export const KNOWN_PLUGIN_ICON_NAMES = [
   'ft-sass', 'ft-scala', 'ft-svelte', 'ft-svg', 'ft-swift', 'ft-toml', 'ft-tsconfig', 'ft-typescript', 'ft-video', 'ft-vite', 'ft-vitest', 'ft-vue',
   'ft-webpack', 'ft-xml', 'ft-yaml', 'ft-yarn', 'ft-zig', 'ft-zip', 'full-access', 'gen-title', 'git-branch', 'git-branch-cloud', 'git-commit', 'git-fork',
   'git-fork-cloud', 'git-fork-off', 'git-merge', 'git-pull-request', 'glob', 'globe', 'grid-dots', 'grid-filled', 'grip', 'hand', 'heart', 'help-circle', 'highlight',
-  'histogram', 'history', 'home', 'hotkey', 'image', 'image-off', 'inbox', 'info', 'kanban', 'key', 'key-arrow-down', 'key-arrow-left', 'key-arrow-right', 'key-arrow-up',
+  'histogram', 'history', 'home', 'hook', 'hotkey', 'image', 'image-off', 'inbox', 'info', 'kanban', 'key', 'key-arrow-down', 'key-arrow-left', 'key-arrow-right', 'key-arrow-up',
   'key-backspace', 'key-command', 'key-control', 'key-enter', 'key-option', 'key-plus', 'key-shift', 'key-tab', 'keyboard', 'kimi', 'layers', 'layout',
   'layout-dashboard', 'layout-grid', 'light-mode', 'line', 'link', 'link-2', 'link-off', 'list', 'list-checks', 'list-numbers', 'list-todo', 'lock', 'log-in',
   'log-out', 'mail', 'map-pin', 'mcp', 'message', 'message-circle', 'message-square', 'microphone', 'microscope', 'minus', 'mobile-filled', 'model', 'monitor', 'music', 'package',

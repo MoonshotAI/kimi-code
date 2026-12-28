@@ -1600,8 +1600,9 @@ function parseCompactionSummary(
   const leadingOpen = /^<summary>\s*/i.exec(rawText);
   if (leadingOpen !== null) {
     const lastClose = findLastClosingSummaryTag(rawText, leadingOpen[0].length);
-    if (lastClose < 0) return { ok: false, reason: 'malformed_summary' };
-    const summary = rawText.slice(leadingOpen[0].length, lastClose).trim();
+    const summary = rawText
+      .slice(leadingOpen[0].length, lastClose < 0 ? rawText.length : lastClose)
+      .trim();
     if (summary.length === 0) return { ok: false, reason: 'malformed_summary' };
     return { ok: true, summary, rawText };
   }
@@ -1622,7 +1623,9 @@ function parseCompactionSummary(
     !isInsideMarkdownFence(rawText, standaloneOpen.index) &&
     findLastClosingSummaryTag(rawText, standaloneOpen.index + standaloneOpen[0].length) < 0
   ) {
-    return { ok: false, reason: 'malformed_summary' };
+    const summary = rawText.slice(standaloneOpen.index + standaloneOpen[0].length).trim();
+    if (summary.length === 0) return { ok: false, reason: 'malformed_summary' };
+    return { ok: true, summary, rawText };
   }
   return { ok: true, summary: rawText, rawText };
 }

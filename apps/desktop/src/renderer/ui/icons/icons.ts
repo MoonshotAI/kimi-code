@@ -52,6 +52,7 @@ import KimiDarkMode from '~icons/kimi/dark-mode';
 import KimiDownload from '~icons/kimi/download';
 import KimiEdit from '~icons/kimi/edit';
 import KimiExpand from '~icons/kimi/expand';
+import KimiExternalLink from '~icons/kimi/external-link';
 import KimiFile from '~icons/kimi/file';
 import KimiFileText from '~icons/kimi/file-text';
 import KimiFolder from '~icons/kimi/folder';
@@ -77,6 +78,7 @@ import KimiLeftPanelExpand from '~icons/kimi/left-panel-expand';
 import KimiRightPanel from '~icons/kimi/right-panel';
 import KimiRightPanelExpand from '~icons/kimi/right-panel-expand';
 import KimiLightMode from '~icons/kimi/light-mode';
+import KimiHook from '~icons/kimi/hook';
 import KimiLink from '~icons/kimi/link';
 import KimiList from '~icons/kimi/list';
 import KimiMail from '~icons/kimi/mail';
@@ -213,7 +215,6 @@ import RiCalendarScheduleLine from '~icons/ri/calendar-schedule-line';
 import RiCalendarTodoLine from '~icons/ri/calendar-todo-line';
 import RiCodeLine from '~icons/ri/code-line';
 import RiEmotionLine from '~icons/ri/emotion-line';
-import RiExternalLinkLine from '~icons/ri/external-link-line';
 import RiEyeLine from '~icons/ri/eye-line';
 import RiEyeOffLine from '~icons/ri/eye-off-line';
 import RiFileAddLine from '~icons/ri/file-add-line';
@@ -351,6 +352,7 @@ import RawKimiDarkMode from '~icons/kimi/dark-mode?raw';
 import RawKimiDownload from '~icons/kimi/download?raw';
 import RawKimiEdit from '~icons/kimi/edit?raw';
 import RawKimiExpand from '~icons/kimi/expand?raw';
+import RawKimiExternalLink from '~icons/kimi/external-link?raw';
 import RawKimiFile from '~icons/kimi/file?raw';
 import RawKimiFileText from '~icons/kimi/file-text?raw';
 import RawKimiFolder from '~icons/kimi/folder?raw';
@@ -376,6 +378,7 @@ import RawKimiLeftPanelExpand from '~icons/kimi/left-panel-expand?raw';
 import RawKimiRightPanel from '~icons/kimi/right-panel?raw';
 import RawKimiRightPanelExpand from '~icons/kimi/right-panel-expand?raw';
 import RawKimiLightMode from '~icons/kimi/light-mode?raw';
+import RawKimiHook from '~icons/kimi/hook?raw';
 import RawKimiLink from '~icons/kimi/link?raw';
 import RawKimiList from '~icons/kimi/list?raw';
 import RawKimiMail from '~icons/kimi/mail?raw';
@@ -505,7 +508,6 @@ import RawCalendarScheduleLine from '~icons/ri/calendar-schedule-line?raw';
 import RawCalendarTodoLine from '~icons/ri/calendar-todo-line?raw';
 import RawCodeLine from '~icons/ri/code-line?raw';
 import RawEmotionLine from '~icons/ri/emotion-line?raw';
-import RawExternalLinkLine from '~icons/ri/external-link-line?raw';
 import RawEyeLine from '~icons/ri/eye-line?raw';
 import RawEyeOffLine from '~icons/ri/eye-off-line?raw';
 import RawFileAddLine from '~icons/ri/file-add-line?raw';
@@ -735,6 +737,7 @@ export type IconName =
   | 'mcp'
   | 'plugin'
   | 'skill'
+  | 'hook'
   | 'blocks'
   | 'database'
   | 'layout-grid'
@@ -967,7 +970,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   'list-numbers': entry(TablerListNumbers, RawTablerListNumbers),
   'refresh': entry(KimiRefresh, RawKimiRefresh),
   link: entry(KimiLink, RawKimiLink),
-  'external-link': entry(RiExternalLinkLine, RawExternalLinkLine),
+  'external-link': entry(KimiExternalLink, RawKimiExternalLink),
   'link-off': entry(TablerLinkOff, RawTablerLinkOff),
   pip: entry(TablerPictureInPicture, RawTablerPictureInPicture),
   download: entry(KimiDownload, RawKimiDownload),
@@ -1049,6 +1052,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   mcp: entry(KimiMcp, RawKimiMcp),
   plugin: entry(KimiPlugin, RawKimiPlugin),
   skill: entry(KimiSkill, RawKimiSkill),
+  hook: entry(KimiHook, RawKimiHook),
   blocks: entry(TablerBlocks, RawTablerBlocks),
   database: entry(TablerDatabase, RawTablerDatabase),
   'layout-grid': entry(TablerLayoutGrid, RawTablerLayoutGrid),
