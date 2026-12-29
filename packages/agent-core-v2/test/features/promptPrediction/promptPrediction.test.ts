@@ -6,11 +6,10 @@ import { fromFunctionRecipe } from '#/_base/di/functionService';
 import { InstantiationService } from '#/_base/di/instantiationService';
 import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { ILogService } from '#/_base/log/log';
-import { ContextClear, ContextUndo } from '#/agent/contextMemory/contextEvents';
+import { ContextUndone } from '#/agent/undo/undoService';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnEnded, type TurnEndedPayload, type TurnModelState } from '#/agent/loop/turnOps';
-import { IAgentStateService } from '#/agent/state/agentState';
+import { TurnEnded } from '#/agent/loop/turnOps';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
@@ -32,7 +31,7 @@ import {
   type LlmRequester,
 } from '@moonshot-ai/core/llm/requester';
 import type { FullLoopLlmRequester } from '@moonshot-ai/core/loop/request';
-import type { TurnContinuation } from '@moonshot-ai/core/loop/index';
+import type { TurnContinuation, TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
   ISessionActivityView,
@@ -84,7 +83,6 @@ interface HarnessOptions {
 
 function createHarness(options: HarnessOptions = {}) {
   let enabled = options.enabled ?? true;
-  let lastEnded: TurnModelState['lastEnded'];
   let contextSnapshot: readonly ContextMessage[] = [
     { role: 'user', content: [{ type: 'text', text: 'hello' }] },
   ];
@@ -136,7 +134,6 @@ function createHarness(options: HarnessOptions = {}) {
     accessor: {
       get: (token: unknown) => {
         if (token === IAgentLoopService) return loop;
-        if (token === IAgentStateService) return { get: () => ({ lastEnded }) };
         if (token === IAgentPlanService) return { status: async () => null };
         if (token === ITelemetryService) return telemetry;
         if (token === IEventBus) return bus;
@@ -188,26 +185,32 @@ function createHarness(options: HarnessOptions = {}) {
     turnId: number,
     overrides: {
       readonly continuation?: TurnContinuation;
-      readonly reason?: TurnEndedPayload['reason'];
-      readonly promptIds?: readonly string[];
-      readonly committed?: boolean;
+      readonly reason?: 'completed' | 'cancelled' | 'failed' | 'blocked';
+      readonly outcome?: TurnOutcome;
       readonly endedAt?: number;
     } = {},
   ): void {
     const endedAt = overrides.endedAt ?? Date.now();
-    lastEnded = { turnId, reason: overrides.reason ?? 'completed', endedAt };
-    const committed: TurnEndedPayload = {
-      agentId: MAIN_AGENT_ID,
-      turnId,
-      reason: overrides.reason ?? 'completed',
-      continuation: overrides.continuation ?? 'none',
-      ...(overrides.promptIds === undefined ? {} : { promptIds: overrides.promptIds }),
-    };
+    const reason = overrides.reason ?? 'completed';
+    const outcome: TurnOutcome = overrides.outcome ?? (
+      reason === 'cancelled'
+        ? { type: 'aborted', reason: 'user_cancelled' }
+        : reason === 'failed'
+          ? { type: 'failed', error: new Error('failed') }
+          : reason === 'blocked'
+            ? { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' } }
+            : { type: 'done' }
+    );
     bus.publish(new AgentLoopEvent({
       agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.ended', turnId, outcome: { type: 'done' }, promptIds: [] },
+      event: {
+        type: 'turn.ended',
+        turnId,
+        outcome,
+        continuation: overrides.continuation ?? 'none',
+        promptIds: [],
+      },
     }, endedAt), agent);
-    if (overrides.committed !== false) bus.publish(new TurnEnded(committed, endedAt), agent);
   }
 
   return {
@@ -223,8 +226,17 @@ function createHarness(options: HarnessOptions = {}) {
         event: { type: 'turn.started', turnId, trigger, promptIds: [] },
       }), agent);
     },
-    undo: () => bus.publish(new ContextUndo({ agentId: MAIN_AGENT_ID, count: 1 }), agent),
-    clear: () => bus.publish(new ContextClear({ agentId: MAIN_AGENT_ID }), agent),
+    undo: () => bus.publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }), agent),
+    clear: () => bus.publish(new AgentLoopEvent({
+      agentId: MAIN_AGENT_ID,
+      event: { type: 'context.settled', reason: 'clear', messages: [] },
+    }), agent),
+    publishRawTurnEnded: (turnId: number) => bus.publish(new TurnEnded({
+      agentId: MAIN_AGENT_ID,
+      turnId,
+      reason: 'completed',
+      continuation: 'none',
+    }), agent),
     setActivity: (next: Partial<SessionActivityState>, cause: SessionActivityChangedEvent['cause']) => {
       activityState = { ...activityState, ...next };
       activityEmitter.fire({ state: activityState, cause });
@@ -312,16 +324,22 @@ describe('SessionPromptPredictionService', () => {
       await expect(continued.service.predict({ predictionId: 'a' })).resolves.toBeNull();
       expect(continued.generatedRequests()).toHaveLength(0);
 
-      continued.endTurn(1, { committed: false });
+      continued.endTurn(1, { reason: 'blocked' });
       await expect(continued.service.predict({ predictionId: 'b' })).resolves.toBeNull();
       expect(continued.generatedRequests()).toHaveLength(0);
 
-      continued.endTurn(2, { promptIds: ['p-1'], reason: 'failed' });
+      continued.endTurn(2, { reason: 'failed' });
       await expect(continued.service.predict({ predictionId: 'c' })).resolves.toBeNull();
       expect(continued.generatedRequests()).toHaveLength(0);
 
       continued.endTurn(3, { reason: 'cancelled' });
       await expect(continued.service.predict({ predictionId: 'd' })).resolves.toBeNull();
+      expect(continued.generatedRequests()).toHaveLength(0);
+
+      // TurnEnded is non-observable on IEventBus in production and must not be relied on.
+      expect(TurnEnded.observable).toBe(false);
+      continued.publishRawTurnEnded(4);
+      await expect(continued.service.predict({ predictionId: 'd-raw' })).resolves.toBeNull();
       expect(continued.generatedRequests()).toHaveLength(0);
 
       nonInteractive.endTurn(0);
