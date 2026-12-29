@@ -53,6 +53,7 @@ export interface ISessionLockService {
   held(sessionId: string): boolean;
   peekHolder(sessionId: string): SessionLockHolder | undefined;
   releaseForHandoff(sessionId: string): boolean;
+  forceClaimLocal(sessionId: string): boolean;
   releaseAll(): void;
 }
 
@@ -151,6 +152,15 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
       this.unpublish(sessionId, state.token);
     }
     return !(token !== undefined && this.isTokenOnDisk?.(sessionId, token) === true);
+  }
+
+  forceClaimLocal(sessionId: string): boolean {
+    try {
+      this.hold(sessionId, { required: true });
+      return this.held(sessionId);
+    } catch {
+      return false;
+    }
   }
 
   override dispose(): void {

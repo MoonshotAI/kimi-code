@@ -9,7 +9,7 @@ const WATCH = 'watch the kiln';
 const LEAVES_A_PROCESS_BEHIND = `perl -MPOSIX=setsid -e 'if (fork) { sleep 600; exit } if (!fork) { sleep 600; exit } setsid; for (1..60) { exit if -e "kiln.done"; sleep 1 }' > /dev/null 2>&1 < /dev/null`;
 
 scenario(
-  'takes a session over once the background command the user agreed to stop is stopped, even while a process of it is slow to disappear',
+  'takes a session over once the background command is stopped, even while a process of it is slow to disappear',
   {
     onlyOn: ['tui', 'web'],
     reason:
@@ -35,7 +35,7 @@ scenario(
 
     await product.sendWhileInUse(ASK, 'Kimi Code CLI');
     await product.retryStillInUse();
-    await product.takeOver({ stopsTasks: [WATCH] });
+    await product.takeOver();
     await workspace.write('kiln.done', '');
     await product.waitIdle();
     await product.expectReply('Not yet.');

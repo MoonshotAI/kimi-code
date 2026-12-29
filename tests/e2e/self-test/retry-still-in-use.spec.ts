@@ -8,13 +8,14 @@ selfTest('retryStillInUse', {
       { onlyOn: ['desktop'], reason: 'Desktop imports sessions created by another client.' },
       async (context) => {
         const { product, model } = context;
-        const terminal = await occupyImportedSession(context, 'Check the crates.', 'Check the road.', 'Clear.');
+        const terminal = await occupyImportedSession(context, 'Check the crates.', 'Check the road.', 'Clear.', 'Here now.');
         await product.sendWhileInUse('Are you there?', 'Kimi Code CLI');
         await product.retryStillInUse();
-        await product.takeOver({ refusedBecause: 'is running a turn right now' });
-        model.hold('route').release();
-        await terminal.waitIdle();
         expect(model.requests('main')).toHaveLength(3);
+        await product.takeOver();
+        await product.waitIdle();
+        await product.expectReply('Here now.');
+        await terminal.waitIdle();
       },
     ),
     'sees the offer to take the session over while the other terminal still replies': {
@@ -22,11 +23,13 @@ selfTest('retryStillInUse', {
       run: async (context) => {
         const { product, model } = context;
         const terminal = await busyTerminal(context);
+        model.script(say('Here now.'));
         await product.sendWhileInUse('Are you there?', 'Kimi Code CLI');
         await product.retryStillInUse();
         expect(model.requests('main')).toHaveLength(2);
-        await product.takeOver({ refusedBecause: 'is running a turn right now' });
-        model.hold('busy').release();
+        await product.takeOver();
+        await product.waitIdle();
+        await product.expectReply('Here now.');
         await terminal.waitIdle();
       },
     },

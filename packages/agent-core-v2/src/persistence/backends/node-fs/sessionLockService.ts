@@ -120,6 +120,33 @@ export class SessionLockService extends SessionLockHolds {
     }
   }
 
+  override forceClaimLocal(sessionId: string): boolean {
+    if (this.disabled) return super.forceClaimLocal(sessionId);
+    const lockPath = this.lockPath(sessionId);
+    try {
+      const current = this.readHolder(lockPath);
+      if (current !== undefined && current.hostname !== '' && current.hostname !== this.hostname) {
+        return false;
+      }
+      if (current !== undefined) {
+        this.leftOnDisk.add(current.token);
+        this.unlinkIfToken(lockPath, current.token);
+      }
+    } catch {
+      // Fall through to the atomic claim below.
+    }
+    try {
+      const handoffPath = `${lockPath}${SESSION_LOCK_HANDOFF_SUFFIX}`;
+      const raw = JSON.parse(fs.readFileSync(handoffPath, 'utf8')) as Partial<SessionLockHandoff>;
+      if (typeof raw.requestId === 'string' && raw.targetPid !== process.pid) {
+        this.unlinkHandoffIfSame(handoffPath, raw.requestId);
+      }
+    } catch {
+      // Missing or unreadable handoff files do not block a forced claim.
+    }
+    return super.forceClaimLocal(sessionId);
+  }
+
   private claim(lockPath: string, token: string): ClaimOutcome {
     this.ensureLockDir();
     for (let attempt = 0; attempt < 2; attempt++) {

@@ -454,6 +454,38 @@ describe('SessionLockService handoff and safe release primitives', () => {
     }
   });
 
+  it('forceClaimLocal evicts a live same-host lock and clears a conflicting handoff reservation', () => {
+    serviceB.hold(SID);
+    writeHandoff({ targetPid: process.ppid });
+    expect(serviceA.tryHold(SID)).toBe(false);
+
+    expect(serviceA.forceClaimLocal(SID)).toBe(true);
+    expect(serviceA.held(SID)).toBe(true);
+    expect(readLockFile(homeDir, SID).clientIdentity).toBe('client_a');
+    expect(existsSync(handoffPath())).toBe(false);
+    expect(serviceB.held(SID)).toBe(false);
+    expect(serviceB.tryHold(SID)).toBe(false);
+  });
+
+  it('forceClaimLocal refuses to evict a lock owned by another host', () => {
+    mkdirSync(join(homeDir, 'locks', 'sessions'), { recursive: true });
+    writeFileSync(
+      lockPath(homeDir, SID),
+      JSON.stringify({
+        version: 1,
+        token: 'remote-token',
+        pid: 12345,
+        hostname: 'other-host',
+        startedAt: Date.now(),
+        clientIdentity: 'remote',
+      }),
+    );
+
+    expect(serviceA.forceClaimLocal(SID)).toBe(false);
+    expect(serviceA.held(SID)).toBe(false);
+    expect(readLockFile(homeDir, SID).token).toBe('remote-token');
+  });
+
   it('sessionOccupiedError strips token and liveness from public holder details', () => {
     serviceB.hold(SID);
     let caught: unknown;

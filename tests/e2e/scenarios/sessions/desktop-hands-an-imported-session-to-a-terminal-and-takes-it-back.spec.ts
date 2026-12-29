@@ -9,7 +9,7 @@ const LEAVE = 'Leave at noon.';
 const WATCH = 'watch the road';
 
 scenario(
-  'hands an imported session with a background command to a terminal once the terminal confirms, shows it read-only in Desktop with the draft kept, and takes the session back',
+  'hands an imported session with a background command to a terminal without a second confirmation, shows it read-only in Desktop with the draft kept, and takes the session back',
   {
     onlyOn: ['desktop'],
     reason: 'Desktop hides sessions from the CLI until the user explicitly imports them; Web covers the same window without an import.',
@@ -36,7 +36,7 @@ scenario(
 
     await terminal.sendWhileInUse(ASK, 'Kimi Code Desktop');
     await terminal.retryStillInUse();
-    await terminal.takeOver({ stopsTasks: [WATCH] });
+    await terminal.takeOver();
     await model.hold('road').reached();
     await product.expectTakenOver('Kimi Code CLI', LEAVE);
 

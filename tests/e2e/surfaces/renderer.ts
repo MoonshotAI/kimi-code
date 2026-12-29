@@ -42,7 +42,6 @@ import {
   type SwarmMemberStatus,
   type SwarmModeState,
   type UiExtensionsState,
-  type TakeOverAnswer,
   type TaskExpectation,
   type TaskPanelExpectation,
   type WaitExpectation,
@@ -434,9 +433,7 @@ const PICK_MODEL_DIALOG = 'Choose a model';
 const SIGN_IN_REQUIRED_DIALOG = 'Sign in required';
 const SESSION_IN_USE_DIALOG = 'Session in use';
 const SESSION_STILL_IN_USE_DIALOG = 'Session still in use';
-const STOP_TASKS_DIALOG = 'Stop background tasks and take over?';
 const TAKE_OVER = 'Take over';
-const STOP_TASKS_AND_TAKE_OVER = 'Stop tasks and take over';
 const TAKE_OVER_HERE = 'Take over here';
 const TAKEOVER_FAILED = /^(?:Takeover didn't complete|Takeover cancelled to protect data|Takeover request timed out)/;
 const READ_ONLY = 'Read-only';
@@ -4882,7 +4879,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async takeOver(answer?: TakeOverAnswer): Promise<void> {
+  async takeOver(): Promise<void> {
     const held = this.inUse;
     if (held === undefined || !(await this.stillInUse().isVisible())) {
       throw new Error(`takeOver() answers the ${JSON.stringify(SESSION_STILL_IN_USE_DIALOG)} prompt; call sendWhileInUse() and retryStillInUse() first.\n${await this.describe()}`);
@@ -4891,55 +4888,20 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const failed = await failures.count();
     await this.press('takeOver()', TAKE_OVER, this.stillInUse().getByRole('button', { name: TAKE_OVER, exact: true }));
     this.inUse = undefined;
-    const stopping = this.page.getByRole('dialog', { name: STOP_TASKS_DIALOG, exact: true });
-    const settled = (label: string, asking: Locator): Promise<'sent' | 'refused' | 'tasks'> =>
-      this.wait(label, async () => {
-        if (await asking.isVisible()) return undefined;
-        if (await stopping.isVisible()) return 'tasks' as const;
-        if ((await failures.count()) > failed) return 'refused' as const;
-        return (await this.messageAfter(held.before, held.text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
-      });
-    let outcome = await settled(`the other client to answer the request to take the session over`, this.stillInUse());
-    const tasks = answer === undefined || 'refusedBecause' in answer ? undefined : 'stopsTasks' in answer ? answer.stopsTasks : answer.keepsTasks;
-    if (outcome === 'tasks') {
-      const listed = (await stopping.getByRole('listitem').allInnerTexts()).map(squashed);
-      if (tasks === undefined || listed.length !== tasks.length || !tasks.every((task) => listed.some((line) => line.startsWith(`Bash · ${task} (running `)))) {
-        const page = await this.describe();
-        await this.press('takeOver()', CANCEL, stopping.getByRole('button', { name: CANCEL, exact: true }));
-        throw new Error(`takeOver() expected the product to list ${JSON.stringify(tasks ?? [])} as background tasks to stop, but it lists ${JSON.stringify(listed)}.\n${page}`);
-      }
-      if (answer !== undefined && 'keepsTasks' in answer) {
-        await this.press('takeOver()', CANCEL, stopping.getByRole('button', { name: CANCEL, exact: true }));
-        await stopping.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
-        await this.expectUnsent('takeOver()', held);
-        return;
-      }
-      await this.press('takeOver()', STOP_TASKS_AND_TAKE_OVER, stopping.getByRole('button', { name: STOP_TASKS_AND_TAKE_OVER, exact: true }));
-      outcome = await settled('the other client to stop its background tasks and hand the session over', stopping);
-    } else if (tasks !== undefined) {
-      throw new Error(`takeOver() expected the product to ask before it stops ${JSON.stringify(tasks)}, but it did not: ${outcome}.\n${await this.describe()}`);
-    }
-    if (answer !== undefined && 'refusedBecause' in answer) {
+    const outcome = await this.wait('the other client to hand the session over', async (): Promise<'sent' | 'refused' | undefined> => {
+      if (await this.stillInUse().isVisible()) return undefined;
+      if ((await failures.count()) > failed) return 'refused' as const;
+      return (await this.messageAfter(held.before, held.text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
+    });
+    if (outcome !== 'sent') {
       const said = (await failures.allTextContents()).map(squashed);
-      if (outcome !== 'refused' || !said.some((notice) => notice.includes(answer.refusedBecause))) {
-        throw new Error(`takeOver() expected the other client to refuse because ${JSON.stringify(answer.refusedBecause)}, but the outcome was ${JSON.stringify(outcome)} and the product says ${JSON.stringify(said)}.\n${await this.describe()}`);
-      }
-      await this.expectUnsent('takeOver()', held);
-      await this.closeNotices('the notice about the refused takeover', failures);
-      return;
+      throw new Error(`takeOver() did not get the session, so ${JSON.stringify(held.text)} was not sent (${outcome}: ${JSON.stringify(said)}).\n${await this.describe()}`);
     }
-    if (outcome !== 'sent') throw new Error(`takeOver() did not get the session, so ${JSON.stringify(held.text)} was not sent.\n${await this.describe()}`);
     this.steered = [];
   }
 
   private stillInUse(): Locator {
     return this.page.getByRole('dialog', { name: SESSION_STILL_IN_USE_DIALOG, exact: true });
-  }
-
-  private async expectUnsent(verb: string, held: { readonly text: string; readonly before: number }): Promise<void> {
-    await this.wait(`${verb} to leave ${JSON.stringify(held.text)} in the message input and out of the conversation`, async () =>
-      (await this.composerText()) === held.text && (await this.messageAfter(held.before, held.text)) === undefined ? true : undefined,
-    );
   }
 
   private readOnlyBanner(): Locator {

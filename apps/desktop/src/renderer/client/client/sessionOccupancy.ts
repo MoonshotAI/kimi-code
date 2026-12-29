@@ -16,22 +16,12 @@ import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
 import { t } from './deps';
 
-const MAX_BG_TASKS_LISTED = 5;
-
 function openerClient(): 'web' | 'desktop' {
   return isDesktop ? 'desktop' : 'web';
 }
 
 function holderOwnerName(holder?: AppSessionLockHolder): string {
   return holder?.clientDisplayName || holder?.clientIdentity || t('warnings.sessionOccupied.fallbackOwner');
-}
-
-function formatTaskDuration(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  if (totalSeconds < 60) return `${totalSeconds}s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}m ${seconds}s`;
 }
 
 function pushSessionOccupiedWarning(err: unknown): void {
@@ -103,7 +93,6 @@ async function reloadSessionAfterTakeover(sessionId: string): Promise<void> {
 async function handleTakeoverOutcome(
   sessionId: string,
   result: AppTakeoverSessionResponse | undefined,
-  allowBackgroundTasksConfirm: boolean,
 ): Promise<boolean> {
   if (result === undefined || result.status === 'cancelled') return false;
 
@@ -113,61 +102,8 @@ async function handleTakeoverOutcome(
     return sessionsStore().activeSessionId === sessionId;
   }
 
-  if (result.status === 'declined' && result.reason === 'background_tasks' && allowBackgroundTasksConfirm) {
-    return confirmKillBackgroundAndTakeover(sessionId, result);
-  }
-
   pushTakeoverDeclinedWarning(result);
   return false;
-}
-
-async function confirmKillBackgroundAndTakeover(
-  sessionId: string,
-  firstResult: AppTakeoverSessionResponse,
-): Promise<boolean> {
-  const dialog = useConfirmDialog();
-  const tasks = firstResult.backgroundTasks ?? [];
-  const holder = firstResult.holder;
-  const now = Date.now();
-  const items = tasks.slice(0, MAX_BG_TASKS_LISTED).map((task) =>
-    t('warnings.sessionOccupied.bgTaskLine', {
-      tool: task.toolName || task.taskId,
-      label: task.description || task.taskId,
-      duration: formatTaskDuration(now - (task.startedAt ?? now)),
-    }),
-  );
-  let bgResult: AppTakeoverSessionResponse | undefined;
-
-  const ok = await dialog.confirm({
-    title: t('warnings.sessionOccupied.bgTitle'),
-    blocks: [
-      {
-        type: 'text',
-        text: t('warnings.sessionOccupied.bgMessage', {
-          owner: holderOwnerName(holder),
-          pid: holder?.pid ?? 0,
-          count: tasks.length,
-        }),
-      },
-      {
-        type: 'list',
-        items,
-        ...(tasks.length > MAX_BG_TASKS_LISTED
-          ? { more: t('warnings.sessionOccupied.bgMore', { count: tasks.length - MAX_BG_TASKS_LISTED }) }
-          : {}),
-      },
-      { type: 'text', text: t('warnings.sessionOccupied.bgMessageAfter') },
-    ],
-    confirmLabel: t('warnings.sessionOccupied.bgConfirm'),
-    variant: 'danger',
-    initialFocus: 'cancel',
-    action: async () => {
-      bgResult = await getClientApi().takeoverSessionLock(sessionId, { mode: 'kill_background' });
-    },
-  });
-
-  if (!ok || bgResult === undefined) return false;
-  return handleTakeoverOutcome(sessionId, bgResult, false);
 }
 
 export async function confirmSessionOccupied(err: unknown, sessionId: string): Promise<boolean> {
@@ -212,7 +148,7 @@ async function confirmSessionTakeover(err: unknown, sessionId: string): Promise<
     choice: confirmed && isTakeoverSuccess(result) ? 'takeover' : 'cancel',
   });
   if (!confirmed) return false;
-  return handleTakeoverOutcome(sessionId, result, true);
+  return handleTakeoverOutcome(sessionId, result);
 }
 
 export async function reloadSessionAccessForSession(sessionId: string): Promise<boolean> {
@@ -239,7 +175,7 @@ export async function reloadSessionAccessForSession(sessionId: string): Promise<
 export async function takeOverReadOnlySession(sessionId: string): Promise<boolean> {
   try {
     const result = await getClientApi().takeoverSessionLock(sessionId, { mode: 'graceful' });
-    return await handleTakeoverOutcome(sessionId, result, true);
+    return await handleTakeoverOutcome(sessionId, result);
   } catch (error) {
     if (isSessionOccupiedError(error) || isSessionStaleError(error)) {
       pushSessionOccupiedWarning(error);

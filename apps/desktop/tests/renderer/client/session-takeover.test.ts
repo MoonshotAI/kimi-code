@@ -98,23 +98,8 @@ describe('session takeover UIUX orchestration', () => {
     expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
   });
 
-  it('offers background_tasks list in blocks with at most 5 items and more count, then kill_background once', async () => {
-    const tasks = Array.from({ length: 7 }, (_, i) => ({
-      taskId: `task-${i + 1}`,
-      toolName: 'Bash',
-      description: `job-${i + 1}`,
-      startedAt: Date.now() - 5000,
-    }));
-    const takeoverSessionLock = vi
-      .fn()
-      .mockResolvedValueOnce({
-        takenOver: false,
-        status: 'declined',
-        reason: 'background_tasks',
-        backgroundTasks: tasks,
-        holder: { pid: 48210, hostname: 'h', clientIdentity: 'kimi_code_cli', clientDisplayName: 'Kimi Code CLI', startedAt: 1 },
-      })
-      .mockResolvedValueOnce({ takenOver: true, status: 'accepted' });
+  it('does not open a second confirmation dialog for background_tasks and only calls graceful once', async () => {
+    const takeoverSessionLock = vi.fn(async () => ({ takenOver: true, status: 'accepted' }));
     const reloadSession = vi.fn(async () => ({ id: 's1', sessionAccess: { writable: true } }));
     setupApi({ takeoverSessionLock, reloadSession });
     const err = occupiedError();
@@ -126,46 +111,33 @@ describe('session takeover UIUX orchestration', () => {
     await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.stillTitle'));
     await useConfirmDialog().runAction();
 
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.bgTitle'));
-    const bgDialog = useConfirmDialog().current.value;
-    expect(bgDialog).toMatchObject({ variant: 'danger', initialFocus: 'cancel' });
-    const blocks = bgDialog?.blocks;
-    expect(blocks?.[0]?.type).toBe('text');
-    expect(blocks?.[1]).toMatchObject({ type: 'list', more: expect.any(String) });
-    expect(blocks?.[1]?.type === 'list' ? blocks[1].items : []).toHaveLength(5);
-
-    await useConfirmDialog().runAction();
     await expect(pending).resolves.toBe('done');
-    expect(takeoverSessionLock).toHaveBeenCalledTimes(2);
-    expect(takeoverSessionLock).toHaveBeenNthCalledWith(1, 's1', { mode: 'graceful' });
-    expect(takeoverSessionLock).toHaveBeenNthCalledWith(2, 's1', { mode: 'kill_background' });
+    expect(takeoverSessionLock).toHaveBeenCalledTimes(1);
+    expect(takeoverSessionLock).toHaveBeenCalledWith('s1', { mode: 'graceful' });
     expect(run).toHaveBeenCalledTimes(3);
+    expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
   });
 
-  it('does not loop when kill_background is declined again and pushes reason warning without retrying run', async () => {
-    const takeoverSessionLock = vi
-      .fn()
-      .mockResolvedValueOnce({
-        takenOver: false,
-        status: 'declined',
-        reason: 'background_tasks',
-        backgroundTasks: [{ taskId: 't1', startedAt: Date.now() }],
-      })
-      .mockResolvedValueOnce({ takenOver: false, status: 'declined', reason: 'busy' });
+  it('shows a warning instead of a second dialog if an older daemon declines with background_tasks', async () => {
+    const takeoverSessionLock = vi.fn(async (): Promise<AppTakeoverSessionResponse> => ({
+      takenOver: false,
+      status: 'declined',
+      reason: 'background_tasks',
+      backgroundTasks: [{ taskId: 't1', startedAt: Date.now() }],
+    }));
     setupApi({ takeoverSessionLock });
     const err = occupiedError();
-    const run = vi.fn().mockRejectedValueOnce(err).mockRejectedValueOnce(err).mockResolvedValue('done');
+    const run = vi.fn().mockRejectedValueOnce(err).mockRejectedValueOnce(err);
 
     const pending = retryWhileOccupied('s1', run);
     await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.title'));
     useConfirmDialog().settle(true);
     await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.stillTitle'));
     await useConfirmDialog().runAction();
-    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('warnings.sessionOccupied.bgTitle'));
-    await useConfirmDialog().runAction();
 
     await expect(pending).rejects.toBe(err);
-    expect(takeoverSessionLock).toHaveBeenCalledTimes(2);
+    expect(takeoverSessionLock).toHaveBeenCalledTimes(1);
+    expect(takeoverSessionLock).toHaveBeenCalledWith('s1', { mode: 'graceful' });
     expect(run).toHaveBeenCalledTimes(2);
     expect(useConfirmDialog().isConfirmOpen.value).toBe(false);
     const lastWarning = warningsStore().warnings.at(-1);
@@ -173,7 +145,7 @@ describe('session takeover UIUX orchestration', () => {
       severity: 'warning',
       title: 'warnings.sessionOccupied.reasons.title',
     });
-    expect(lastWarning?.message).toContain('warnings.sessionOccupied.reasons.busy');
+    expect(lastWarning?.message).toContain('warnings.sessionOccupied.reasons.background_tasks');
   });
 
   it.each([

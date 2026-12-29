@@ -84,7 +84,7 @@ async function windowTakenOver(
   await product.waitIdle();
   await terminal.sendWhileInUse('Let me in.', window);
   await terminal.retryStillInUse();
-  await terminal.takeOver({ stopsTasks: ['keep the door open'] });
+  await terminal.takeOver();
   await model.hold('terminal').reached();
   return terminal;
 }

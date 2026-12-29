@@ -7,11 +7,11 @@ const ASK = 'Which boats came in?';
 const WATCH = 'watch the harbor';
 
 scenario(
-  'lists the background command another terminal still runs before taking its session over, and leaves the command and the message alone when the user cancels',
+  'leaves the background command another terminal still runs and keeps the message in the input when the user cancels the in-use prompt',
   {
-    onlyOn: ['tui', 'web'],
+    onlyOn: ['web'],
     reason:
-      'kimi acp has no "Session in use" prompt to take a session over from. Desktop hides sessions that kimi in a terminal creates until the user imports them, and it shares these dialogs with Web.',
+      'cancelBusySend() is a window interaction, and Desktop hides sessions that kimi in a terminal creates until the user imports them.',
   },
   async ({ product, model, workspace, secondTerminal }) => {
     model.script(
@@ -28,8 +28,7 @@ scenario(
     await product.restart();
     await product.expectTranscript('Watching the harbor.');
     await product.sendWhileInUse(ASK, 'Kimi Code CLI');
-    await product.retryStillInUse();
-    await product.takeOver({ keepsTasks: [WATCH] });
+    await product.cancelBusySend();
     await product.expectComposer(ASK);
 
     await workspace.write('harbor.go', '');

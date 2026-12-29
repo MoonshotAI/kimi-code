@@ -36,11 +36,10 @@ import {
   type PublicSessionLockHolder,
   type SessionLockHandoff,
 } from '#/persistence/interface/sessionLock';
-import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 import { SessionAccessChanged } from '#/project/sessionLifecycle/sessionLifecycleEvents';
-import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { IWireService } from '#/wire/wire';
 
@@ -58,9 +57,11 @@ const REPLY_TIMEOUT_MS = 12_000;
 const REPLY_POLL_INTERVAL_MS = 200;
 const HANDOFF_TTL_MS = 10_000;
 const HANDOFF_RETRY_INTERVAL_MS = 75;
+const FALLBACK_CLAIM_TIMEOUT_MS = 1_000;
 const QUIESCE_TIMEOUT_MS = 1_500;
 const QUIESCE_POLL_INTERVAL_MS = 50;
 const FLUSH_TIMEOUT_MS = 1_500;
+const HANDOFF_CLOSE_TIMEOUT_MS = 4_000;
 const BACKGROUND_STOP_BUDGET_MS = 3_500;
 const PROCESS_SIGTERM_GRACE_MS = 1_200;
 const POST_SIGKILL_REAP_GRACE_MS = 200;
@@ -105,12 +106,6 @@ interface TakeoverReplyFile {
   readonly reason?: SessionTakeoverDeclineReason;
   readonly backgroundTasks?: readonly SessionTakeoverBackgroundTask[];
   readonly repliedAt: number;
-}
-
-interface BlockerInfo {
-  readonly reason: SessionTakeoverDeclineReason;
-  readonly tasks: readonly SessionTakeoverBackgroundTask[];
-  readonly refs: readonly DetachedTaskRef[];
 }
 
 interface AgentEntry {
@@ -245,12 +240,6 @@ function tryGet<T>(handle: IAgentScopeHandle, id: ServiceIdentifier<T>): T | und
   } catch {
     return undefined;
   }
-}
-
-function taskToolName(kind: string): string {
-  if (kind === 'process') return 'Bash';
-  if (kind === 'agent') return 'Agent';
-  return kind;
 }
 
 function parseRequestFile(value: unknown): TakeoverRequestFile | undefined {
@@ -438,6 +427,7 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       mode,
       requestedAt: Date.now(),
     };
+    let requestHolderToken = holderToken;
 
     try {
       this.ensureLockDir();
@@ -447,14 +437,26 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       while (Date.now() < deadline) {
         if (controller.signal.aborted) return { status: 'cancelled', sessionId };
         const currentLock = this.locks.peekHolder(sessionId);
-        if (holderToken !== '' && currentLock !== undefined && currentLock.token !== holderToken) {
+        if (currentLock !== undefined && currentLock.token !== requestHolderToken) {
           if (this.locks.held(sessionId)) return { status: 'accepted', sessionId };
-          throw sessionOccupiedError(sessionId, currentLock);
+          requestHolderToken = currentLock.token;
+          try {
+            writeJsonAtomic(reqPath, { ...request, holderToken: requestHolderToken });
+          } catch (error) {
+            this.log.warn('failed to retarget takeover request to new lock holder', {
+              sessionId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
         }
         const reply = this.readReply(replyPath, requestId);
         if (reply !== undefined) {
           if (reply.status === 'accepted') {
             return await this.claimAcceptedHandoff(sessionId, requestId, controller.signal);
+          }
+          if (await this.tryFallbackClaim(sessionId, controller.signal)) {
+            this.removeHandoffIfRequestId(this.lockPath(sessionId), requestId);
+            return { status: 'accepted', sessionId };
           }
           return {
             status: 'declined',
@@ -472,6 +474,10 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       }
       if (controller.signal.aborted) return { status: 'cancelled', sessionId };
       if (this.claimOnTimeReply(sessionId, request, replyPath, deadline)) return { status: 'accepted', sessionId };
+      if (await this.tryFallbackClaim(sessionId, controller.signal)) {
+        this.removeHandoffIfRequestId(this.lockPath(sessionId), requestId);
+        return { status: 'accepted', sessionId };
+      }
       return { status: 'timeout', sessionId };
     } finally {
       externalSignal?.removeEventListener('abort', forwardAbort);
@@ -523,7 +529,34 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       await delay(HANDOFF_RETRY_INTERVAL_MS, signal);
     }
     if (signal.aborted) return { status: 'cancelled', sessionId };
+    if (await this.tryFallbackClaim(sessionId, signal)) {
+      this.removeHandoffIfRequestId(lockPath, requestId);
+      return { status: 'accepted', sessionId };
+    }
     throw sessionOccupiedError(sessionId, this.locks.peekHolder(sessionId));
+  }
+
+  private async tryFallbackClaim(sessionId: string, signal: AbortSignal): Promise<boolean> {
+    const deadline = Date.now() + FALLBACK_CLAIM_TIMEOUT_MS;
+    while (!signal.aborted) {
+      if (this.isLocallyWritable(sessionId)) return true;
+      await this.closeLocalReadOnlySession(sessionId);
+      if (this.tryDirectLease(sessionId)) return true;
+      const holder = this.locks.peekHolder(sessionId);
+      if (holder === undefined) {
+        if (this.tryDirectLease(sessionId)) return true;
+        return false;
+      }
+      if (holder.hostname !== '' && holder.hostname !== this.hostname) return false;
+      this.log.warn('session takeover falling back to forced local lock claim', {
+        sessionId,
+        holderPid: holder.pid,
+      });
+      if (this.locks.forceClaimLocal(sessionId)) return true;
+      if (Date.now() >= deadline) return false;
+      await delay(HANDOFF_RETRY_INTERVAL_MS, signal);
+    }
+    return false;
   }
 
   private readReply(replyPath: string, requestId: string): TakeoverReplyFile | undefined {
@@ -636,20 +669,6 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       if (!this.locks.held(sessionId)) return;
       const initialContext = this.liveContext(sessionId);
       const workspaceId = this.sessionWorkspaceId(initialContext.session);
-      const initial = this.inspectBlockers(sessionId, initialContext.entries);
-      if (initial.nonBackground !== undefined) {
-        this.writeDeclinedReply(
-          sessionId,
-          req.requestId,
-          initial.nonBackground.reason,
-          initial.nonBackground.reason === 'background_tasks' ? initial.nonBackground.tasks : undefined,
-        );
-        return;
-      }
-      if (req.mode === 'graceful' && initial.background !== undefined) {
-        this.writeDeclinedReply(sessionId, req.requestId, 'background_tasks', initial.background.tasks);
-        return;
-      }
 
       const admissionHandle = this.admission.suspend([sessionId], 'session-takeover', { blockLockLease: true });
       disposeAdmission = () => admissionHandle.dispose();
@@ -662,37 +681,25 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
         disposeAdmission?.();
         disposeAdmission = undefined;
       };
-      const rollback = (reason: SessionTakeoverDeclineReason) => {
-        releaseUncommitted();
-        this.writeDeclinedReply(sessionId, req.requestId, reason);
-      };
 
-      const afterSuspend = this.liveContext(sessionId);
-      const nonBackgroundAfterSuspend = this.inspectBlockers(sessionId, afterSuspend.entries).nonBackground;
-      if (nonBackgroundAfterSuspend !== undefined) {
-        rollback(nonBackgroundAfterSuspend.reason);
-        return;
-      }
       if (!this.requesterStillWaiting(sessionId, req)) {
         releaseUncommitted();
         return;
       }
 
+      this.interruptActiveWork(sessionId);
       const quiesced = await this.waitForQuiescence(sessionId, QUIESCE_TIMEOUT_MS);
-      if (!quiesced || !this.locks.held(sessionId)) {
-        rollback('quiescence_timeout');
-        return;
+      if (!quiesced) {
+        this.log.warn('session takeover proceeding before in-flight writes quiesced', { sessionId });
       }
 
       const preFlushContext = this.liveContext(sessionId);
       const flushed = await raceFalseOnTimeout(this.flushSessionWrites(preFlushContext.handles), FLUSH_TIMEOUT_MS);
-      if (!flushed || !this.locks.held(sessionId)) {
-        rollback('flush_failed');
-        return;
+      if (!flushed) {
+        this.log.warn('session takeover proceeding after flush failure or timeout', { sessionId });
       }
-      const nonBackgroundAfterFlush = this.inspectBlockers(sessionId, this.liveContext(sessionId).entries).nonBackground;
-      if (nonBackgroundAfterFlush !== undefined) {
-        rollback(nonBackgroundAfterFlush.reason);
+      if (!this.locks.held(sessionId)) {
+        releaseUncommitted();
         return;
       }
       if (!this.requesterStillWaiting(sessionId, req)) {
@@ -702,7 +709,7 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
 
       const stopContext = this.liveContext(sessionId);
       const stopRefs = this.collectActiveBackgroundRefs(stopContext.entries);
-      if (req.mode === 'kill_background' && stopRefs.length > 0) {
+      if (stopRefs.length > 0) {
         for (const { handle } of stopContext.entries) {
           const gate = tryGet(handle, IAgentLoopService)?.acquireGate();
           if (gate !== undefined) gates.push(gate);
@@ -723,20 +730,16 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
         writeJsonAtomic(`${lockPath}${SESSION_LOCK_HANDOFF_SUFFIX}`, handoff);
       } catch (error) {
         onUnexpectedError(error);
-        rollback('flush_failed');
-        return;
       }
 
-      try {
-        await this.sessionManager.withLifecycleSerialization(sessionId, (unguarded) => unguarded.closeForHandoff());
-      } catch (error) {
-        this.log.warn('failed to close local live session during handoff close', {
-          sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        this.removeHandoffIfRequestId(lockPath, req.requestId);
-        rollback('flush_failed');
-        return;
+      const closed = await raceFalseOnTimeout(
+        this.sessionManager
+          .withLifecycleSerialization(sessionId, (unguarded) => unguarded.closeForHandoff())
+          .then(() => true),
+        HANDOFF_CLOSE_TIMEOUT_MS,
+      );
+      if (!closed) {
+        this.log.warn('session takeover proceeding after local handoff close failed or timed out', { sessionId });
       }
 
       await raceFalseOnTimeout(this.flushRemainingLogWrites(), 300);
@@ -754,9 +757,6 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
         this.writeAcceptedReply(sessionId, req.requestId);
       } catch (error) {
         onUnexpectedError(error);
-        this.removeHandoffIfRequestId(lockPath, req.requestId);
-        rollback('flush_failed');
-        return;
       }
 
       handoffLease.release();
@@ -805,55 +805,25 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
     return { session, handles: entries.map((entry) => entry.handle) };
   }
 
-  private inspectBlockers(
-    sessionId: string,
-    entries: readonly AgentEntry[],
-  ): { nonBackground: BlockerInfo | undefined; background: BlockerInfo | undefined } {
-    const empty = (reason: SessionTakeoverDeclineReason): BlockerInfo => ({ reason, tasks: [], refs: [] });
-    const session = this.sessionManager.get(sessionId);
-    const pending = session === undefined ? 'none' : session.accessor.get(ISessionActivityView).state().pendingInteraction;
-    if (pending !== 'none' || this.hasActiveQuestionTask(entries)) {
-      return { nonBackground: empty('awaiting_interaction'), background: undefined };
-    }
-
-    for (const entry of entries) {
-      const compaction = tryGet(entry.handle, IAgentFullCompactionService);
-      if (compaction !== undefined && (compaction.compacting !== null || (compaction.pendingManual ?? null) !== null)) {
-        return { nonBackground: empty('compacting'), background: undefined };
+  private interruptActiveWork(sessionId: string): void {
+    for (const { handle } of this.liveContext(sessionId).entries) {
+      try {
+        tryGet(handle, IAgentFullCompactionService)?.cancel();
+      } catch (error) {
+        onUnexpectedError(error);
+      }
+      try {
+        tryGet(handle, IAgentLoopService)?.cancel(undefined, undefined, { continue: false });
+      } catch (error) {
+        onUnexpectedError(error);
       }
     }
-
-    const activeRefs = this.collectActiveBackgroundRefs(entries);
-    const backgroundAgentIds = new Set<string>();
-    for (const ref of activeRefs) {
-      if (ref.task.kind === 'agent' && ref.task.agentId !== undefined) {
-        backgroundAgentIds.add(ref.task.agentId);
-      }
-    }
-    for (const entry of entries) {
-      const loop = tryGet(entry.handle, IAgentLoopService);
-      if (loop?.loop.state.status !== 'running') continue;
-      if (entry.agentId === MAIN_AGENT_ID || !backgroundAgentIds.has(entry.agentId)) {
-        return { nonBackground: empty('busy'), background: undefined };
-      }
-    }
-
-    return {
-      nonBackground: undefined,
-      background: activeRefs.length === 0 ? undefined : this.toBackgroundBlocker(activeRefs),
-    };
   }
 
   private collectActiveBackgroundRefs(entries: readonly AgentEntry[]): DetachedTaskRef[] {
     const handles = entries.map((entry) => entry.handle);
     const candidates = collectDetachedTaskRefs(handles, { excludeKinds: ['question'] });
     return candidates.filter((ref) => this.isBackgroundTaskActive(entries, ref));
-  }
-
-  private hasActiveQuestionTask(entries: readonly AgentEntry[]): boolean {
-    const handles = entries.map((entry) => entry.handle);
-    const questionRefs = collectDetachedTaskRefs(handles).filter((ref) => ref.task.kind === 'question');
-    return questionRefs.some((ref) => this.isBackgroundTaskActive(entries, ref));
   }
 
   private isBackgroundTaskActive(entries: readonly AgentEntry[], ref: DetachedTaskRef): boolean {
@@ -868,19 +838,6 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       return status === 'running' || status === 'stopping';
     }
     return ref.task.status === 'running';
-  }
-
-  private toBackgroundBlocker(refs: readonly DetachedTaskRef[]): BlockerInfo {
-    return {
-      reason: 'background_tasks',
-      refs,
-      tasks: refs.map((ref) => ({
-        taskId: ref.task.taskId,
-        toolName: taskToolName(ref.task.kind),
-        ...(ref.task.description === undefined ? {} : { description: ref.task.description }),
-        ...(ref.task.startedAt === undefined ? {} : { startedAt: ref.task.startedAt }),
-      })),
-    };
   }
 
   private requesterStillWaiting(sessionId: string, req: TakeoverRequestFile): boolean {
@@ -1008,27 +965,6 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       repliedAt: Date.now(),
     };
     writeJsonAtomic(this.replyFilePath(sessionId, requestId), reply);
-  }
-
-  private writeDeclinedReply(
-    sessionId: string,
-    requestId: string,
-    reason: SessionTakeoverDeclineReason,
-    backgroundTasks?: readonly SessionTakeoverBackgroundTask[],
-  ): void {
-    try {
-      const reply: TakeoverReplyFile = {
-        requestId,
-        holderPid: process.pid,
-        status: 'declined',
-        reason,
-        ...(backgroundTasks === undefined ? {} : { backgroundTasks }),
-        repliedAt: Date.now(),
-      };
-      writeJsonAtomic(this.replyFilePath(sessionId, requestId), reply);
-    } catch (error) {
-      onUnexpectedError(error);
-    }
   }
 
   private publishAccessChanged(sessionId: string, workspaceId: string, holder: PublicSessionLockHolder): void {

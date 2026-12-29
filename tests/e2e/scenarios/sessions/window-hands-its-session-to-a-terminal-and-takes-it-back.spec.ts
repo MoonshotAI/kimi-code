@@ -38,7 +38,7 @@ scenario(
 
     await terminal.sendWhileInUse(HOTEL, 'Kimi Code Web');
     await terminal.retryStillInUse();
-    await terminal.takeOver({ stopsTasks: [WATCH] });
+    await terminal.takeOver();
     await model.hold('hotel').reached();
     await product.expectTakenOver('Kimi Code CLI', DINNER);
 

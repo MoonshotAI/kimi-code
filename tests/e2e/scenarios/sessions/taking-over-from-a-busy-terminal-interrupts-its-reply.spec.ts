@@ -8,14 +8,14 @@ const ASK = 'Which color is it?';
 const AGAIN = 'Paint the gate too.';
 
 scenario(
-  'refuses to hand over a session while the other terminal is replying, says why, gives the message back, and lets that terminal finish and carry on',
+  'takes over a session while the other terminal is still replying, interrupts that reply, and carries on from the new client',
   {
     onlyOn: ['tui', 'web'],
     reason:
       'kimi acp has no "Session in use" prompt to take a session over from. Desktop hides sessions that kimi in a terminal creates until the user imports them, and it shares these dialogs with Web.',
   },
   async ({ product, model, secondTerminal }) => {
-    model.script(say('Ready to paint.'), held('paint', say('The fence is painted.')), say('The gate is painted.'));
+    model.script(say('Ready to paint.'), held('paint', say('The fence is painted.')), say('It is blue.'), say('The gate is painted.'));
     const terminal = await secondTerminal();
     await terminal.send(FIRST);
     await terminal.waitIdle();
@@ -26,18 +26,17 @@ scenario(
     await product.expectTranscript(PAINT);
     await product.sendWhileInUse(ASK, 'Kimi Code CLI');
     await product.retryStillInUse();
-    await product.takeOver({ refusedBecause: 'is running a turn right now' });
-    await product.expectComposer(ASK);
+    await product.takeOver();
+    await product.waitIdle();
+    await product.expectReply('It is blue.');
 
-    model.hold('paint').release();
-    await terminal.waitIdle();
-    await terminal.expectReply('The fence is painted.');
-    await terminal.send(AGAIN);
-    await terminal.waitIdle();
-    await terminal.expectReply('The gate is painted.');
+    await product.send(AGAIN);
+    await product.waitIdle();
+    await product.expectReply('The gate is painted.');
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.userTextsSinceReply), '被拒绝的消息没有发给模型，对方的三条各发一次').toEqual([[FIRST], [PAINT], [AGAIN]]);
-    expect(requests[2]?.texts('assistant'), '对方接着聊时历史完整').toEqual(['Ready to paint.', 'The fence is painted.']);
+    expect(requests.map((request) => request.userTextsSinceReply), '被中断的回合没有回复，接管端的两条消息各发一次').toEqual([[FIRST], [PAINT], [PAINT, ASK], [AGAIN]]);
+    expect(requests[1]?.state, '对方未完成的回复被接管打断').toBe('aborted');
+    expect(requests[3]?.texts('assistant'), '接管端接着聊时历史完整').toEqual(['Ready to paint.', 'It is blue.']);
   },
 );

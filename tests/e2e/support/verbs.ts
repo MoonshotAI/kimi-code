@@ -782,7 +782,6 @@ export type SwarmModeState = 'on' | 'off';
 export type UiExtensionsState = 'on' | 'off';
 export type ReleaseChannel = 'canary' | 'stable';
 
-export type TakeOverAnswer = { readonly refusedBecause: string } | { readonly stopsTasks: readonly string[] } | { readonly keepsTasks: readonly string[] };
 
 export type SessionMode = Exclude<PermissionMode, 'manual'> | 'plan' | 'swarm';
 
@@ -1073,7 +1072,7 @@ interface VerbSignatures {
   sendWhileInUse(text: string, holder: string): Promise<void>;
   retrySend(): Promise<void>;
   retryStillInUse(): Promise<void>;
-  takeOver(answer?: TakeOverAnswer): Promise<void>;
+  takeOver(): Promise<void>;
   expectTakenOver(owner: string, draft: string): Promise<void>;
   takeOverHere(): Promise<void>;
   expectStartupFailure(reason: string): Promise<void>;

@@ -8,7 +8,7 @@ const ASK = 'Is it hot enough?';
 const WATCH = 'watch the kiln';
 
 scenario(
-  'asks before it stops the background command another terminal still runs, then stops it, takes the session over and sends the message once',
+  'stops the background command another terminal still runs without asking a second time, takes the session over and sends the message once',
   {
     onlyOn: ['tui', 'web'],
     reason:
@@ -34,7 +34,7 @@ scenario(
 
     await product.sendWhileInUse(ASK, 'Kimi Code CLI');
     await product.retryStillInUse();
-    await product.takeOver({ stopsTasks: [WATCH] });
+    await product.takeOver();
     await workspace.write('kiln.go', '');
     await product.waitIdle();
     await product.expectReply('Not yet.');
@@ -42,7 +42,7 @@ scenario(
     await terminal.exit();
 
     const requests = model.requests('main');
-    expect(requests, '确认后只发出一次').toHaveLength(4);
+    expect(requests, '接管一次就发出，没有二次确认也没有额外请求').toHaveLength(4);
     expect(requests[3]?.texts('user').filter((text) => text === FIRST || text === START || text === ASK), '接管后的请求带着原来的提问和这条消息，各一次').toEqual([FIRST, START, ASK]);
     expect(requests[3]?.texts('assistant'), '接管后的请求带着终端里的回答').toContain('Watching the kiln.');
   },
