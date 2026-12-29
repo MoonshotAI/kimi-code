@@ -2477,20 +2477,25 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 3px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  margin: -2px 0;
   background: none;
   border: none;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   font: inherit;
   font-size: var(--text-base);
   line-height: 1;
   cursor: pointer;
-  transition: opacity 0.12s, color 0.12s, background-color 0.12s;
-  min-height: 20px;
+  transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
   box-sizing: border-box;
 }
-.a-cpbtn:hover { opacity: 1; color: var(--color-text); background: var(--color-fill-2); }
+.a-cpbtn:hover:not(:disabled) { opacity: 1; color: var(--color-text); background: var(--color-fill-2); }
+.a-cpbtn:active:not(:disabled) { transform: scale(0.96); }
+.a-cpbtn:disabled { opacity: 0.5; cursor: default; }
 .u-edit-wrap { display: flex; justify-content: flex-end; }
 
 .compact-divider {

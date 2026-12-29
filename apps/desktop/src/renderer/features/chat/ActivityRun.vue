@@ -115,6 +115,11 @@ watch(effectiveOpen, (next) => {
   if (next) nextTick(() => (runStatus.value === 'running' ? followToEnd(true) : resetToStart()));
 }, { flush: 'post' });
 
+watch(() => props.items.length, (next, prev) => {
+  if (!limitBodyHeight.value || prev === undefined || next <= prev) return;
+  nextTick(() => followToEnd());
+});
+
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
 
@@ -298,12 +303,12 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 }
 .ar-head {
   flex: 1;
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   font-family: var(--font-ui);
   transition: color var(--duration-base) var(--ease-out);
 }
 .ar-head:hover {
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 .ar-head.is-static,
 .ar-head.is-static:hover {

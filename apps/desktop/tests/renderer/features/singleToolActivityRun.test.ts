@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
@@ -128,5 +128,51 @@ describe('ActivityRun flat mode height cap exemption', () => {
     expect(inner.classList.contains('is-capped')).toBe(false);
     expect(inner.classList.contains('scroll-fade-region')).toBe(false);
     expect(inner.getAttribute('role')).toBeNull();
+  });
+});
+
+describe('ActivityRun streaming follow', () => {
+  it('scrolls to end on newly appended items only while already following the bottom', async () => {
+    useActivityRunFolding().setActivityRunFolding(true);
+    const makeItem = (id: string, sourceIndex: number): ActivityItem => ({
+      kind: 'tool',
+      sourceIndex,
+      tool: {
+        id,
+        name: 'Bash',
+        arg: JSON.stringify({ command: `echo ${id}` }),
+        status: 'running',
+        output: [],
+      } as never,
+    });
+    const items = ref<ActivityItem[]>([makeItem('b1', 0), makeItem('b2', 1), makeItem('b3', 2)]);
+    app = createApp({ render: () => h(ActivityRun, { items: items.value, streaming: true, live: true }) });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(HistoryStateKey, new Map<string, unknown>());
+    app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.mount(host);
+    await nextTick();
+    await nextTick();
+
+    const inner = host.querySelector<HTMLElement>('.ar-body-inner')!;
+    expect(inner.classList.contains('is-capped')).toBe(true);
+    Object.defineProperty(inner, 'clientHeight', { configurable: true, get: () => 100 });
+    Object.defineProperty(inner, 'scrollHeight', { configurable: true, get: () => 400 });
+
+    inner.scrollTop = 300;
+    inner.dispatchEvent(new Event('scroll'));
+    inner.scrollTop = 100;
+
+    items.value = [...items.value, makeItem('b4', 3)];
+    await nextTick();
+    await nextTick();
+    expect(inner.scrollTop).toBe(400);
+
+    inner.scrollTop = 40;
+    inner.dispatchEvent(new Event('scroll'));
+    items.value = [...items.value, makeItem('b5', 4)];
+    await nextTick();
+    await nextTick();
+    expect(inner.scrollTop).toBe(40);
   });
 });

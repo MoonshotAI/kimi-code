@@ -243,14 +243,14 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 .tf-head {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   width: 100%;
   min-height: 20px;
   padding: 0;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   font-family: var(--font-ui);
   font-size: var(--text-base);
   line-height: 20px;
@@ -260,7 +260,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   transition: color var(--duration-base) var(--ease-out);
 }
 .tf-head:hover {
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 .tf-head:focus-visible {
   outline: none;
