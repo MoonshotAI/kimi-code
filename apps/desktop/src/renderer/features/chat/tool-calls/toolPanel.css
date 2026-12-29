@@ -74,6 +74,12 @@
   margin-top: 0;
 }
 
+.tp-body.scroll .op {
+  max-height: none;
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+
 .tp .hl-gutter {
   border-right: none !important;
   padding-right: 12px !important;
