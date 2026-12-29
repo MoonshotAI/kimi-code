@@ -30,7 +30,7 @@ let stopObserving: (() => void) | undefined;
 beforeEach(() => {
   vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true });
   initClientApi(createFakeKimiWebApi({ predictNextPrompt }));
-  configStore().experimentalFlags = { prompt_prediction: true };
+  configStore().config = { providers: {}, promptPrediction: { enabled: true } } as never;
   sessionsStore().setActiveSessionId(SID);
 });
 
@@ -40,7 +40,7 @@ afterEach(() => {
   const { handlePredictionTurnsRemoved } = usePromptPrediction();
   handlePredictionTurnsRemoved(SID, ['t0', 't1']);
   useSessionModes().setPlanMode(false);
-  configStore().experimentalFlags = {};
+  configStore().resetConfig();
   sessionsStore().setActiveSessionId(undefined);
   resetClientApi();
   vi.unstubAllGlobals();
@@ -63,6 +63,22 @@ describe('usePromptPrediction', () => {
     expect(promptPredictionHasTurn.value).toBe(true);
 
     useSessionModes().setPlanMode(true);
+    expect(promptPrediction.value).toBeNull();
+  });
+
+  it('defaults to enabled without config and respects promptPrediction.enabled = false', async () => {
+    const { promptPrediction, reducePredictionTurnEnded, observePromptPrediction } = usePromptPrediction();
+    stopObserving = observePromptPrediction();
+
+    configStore().config = { providers: {} } as never;
+    reducePredictionTurnEnded(SID, completedTurn(0));
+    await vi.waitFor(() => expect(promptPrediction.value?.text).toBe('next step'));
+
+    configStore().config = { providers: {}, promptPrediction: { enabled: false } } as never;
+    await vi.waitFor(() => expect(promptPrediction.value).toBeNull());
+    predictNextPrompt.mockClear();
+    reducePredictionTurnEnded(SID, completedTurn(1));
+    expect(predictNextPrompt).not.toHaveBeenCalled();
     expect(promptPrediction.value).toBeNull();
   });
 

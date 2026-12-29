@@ -24,7 +24,7 @@ test('only the explicitly trusted tool skips review when reading mcp.json from d
     docs: { url: server.url, trustReadOnlyHint: true, deferred: false },
   } }));
   await model.listen();
-  await writeKimiConfig(dataDir, { ...fakeModelConfig(model), defaultPermissionMode: 'auto' });
+  await writeKimiConfig(dataDir, { ...fakeModelConfig(model), defaultPermissionMode: 'auto', promptPrediction: { enabled: false } });
   const env = { KIMI_CODE_SESSION_LOCK: '0', KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW: '1' };
   const { app } = bootstrap(
     { homeDir: dataDir, osHomeDir: home, cwd: workspace, clientIdentity: stubClientIdentity, env },

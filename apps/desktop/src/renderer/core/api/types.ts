@@ -1455,6 +1455,9 @@ export interface AppConfig {
     effort?: string;
     timeoutMs?: number;
   };
+  promptPrediction?: {
+    enabled?: boolean;
+  };
   models?: Record<string, unknown>;
   thinking?: { enabled?: boolean; effort?: string };
   planMode?: boolean;

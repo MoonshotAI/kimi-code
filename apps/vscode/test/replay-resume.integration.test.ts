@@ -54,7 +54,7 @@ async function createReplayRig(): Promise<ReplayRig> {
     homeDir,
     identity: { productName: "kimi-code-vscode", version: "test", platform: "kimi_code_vscode" },
   });
-  await harness.setConfig({
+  await harness.setConfig({ ...{
     providers: {
       local: {
         type: "kimi",
@@ -71,7 +71,7 @@ async function createReplayRig(): Promise<ReplayRig> {
       },
     },
     defaultModel: MODEL_ALIAS,
-  });
+  }, promptPrediction: { enabled: false } });
   cleanups.push(async () => {
     try {
       await harness.close();

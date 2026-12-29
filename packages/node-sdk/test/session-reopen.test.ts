@@ -32,7 +32,7 @@ describe('a session that is not open', () => {
     model.script(say('First answer.'), say('Second answer.'));
     const records: TelemetryRecord[] = [];
     const harness = openHarness({ telemetry: recordingTelemetry(records) });
-    await harness.setConfig(MODEL_CONFIG);
+    await harness.setConfig({ ...MODEL_CONFIG, promptPrediction: { enabled: false } });
     const first = await harness.createSession({ workDir: testHome.workspace });
     await first.updateMetadata({ ticket: 'A-1', owner: 'kim' });
     await runTurn(first, 'first question');

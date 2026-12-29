@@ -528,6 +528,8 @@ export class KimiTUI {
   readonly worktreeCreation: WorktreeCreationController;
   readonly worktreePanel: WorktreePanelController;
   readonly worktreeExit: WorktreeExitController;
+  private promptPredictionConfigEnabled = true;
+  private promptPredictionConfigTouched = false;
   private inputLatencyProbe: InputLatencyProbe | undefined;
   private editorReplacementOnDisplaced: (() => void) | undefined;
   private editorReplacementOnReplaced: (() => void) | undefined;
@@ -669,6 +671,11 @@ export class KimiTUI {
     this.surveySettingSubscription = this.harness.onConfigSectionChanged((change) => {
       if (change.domain === 'disableFeedbackSurvey') {
         this.setAppState({ disableFeedbackSurvey: change.value === true ? true : undefined });
+        return;
+      }
+      if (change.domain === 'promptPrediction') {
+        this.promptPredictionConfigTouched = true;
+        this.applyPromptPredictionConfig(change.value);
         return;
       }
       if (change.domain === 'experimental') {
@@ -1335,12 +1342,32 @@ export class KimiTUI {
       setExperimentalFeatures(features);
       this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
       this.refreshSlashCommandAutocomplete();
-      if (isExperimentalFlagEnabled('prompt_prediction')) {
-        this.promptPredictionController?.handleLoopIdle();
-      } else {
-        this.promptPredictionController?.reset();
-      }
       this.state.ui.requestRender();
+    } catch {}
+  }
+
+  isPromptPredictionEnabled(): boolean {
+    return this.promptPredictionConfigEnabled;
+  }
+
+  private applyPromptPredictionConfig(value: unknown): void {
+    const enabled =
+      typeof value === 'object' && value !== null && 'enabled' in value
+        ? (value as { readonly enabled?: unknown }).enabled !== false
+        : true;
+    this.promptPredictionConfigEnabled = enabled;
+    if (enabled) {
+      this.promptPredictionController.handleLoopIdle();
+    } else {
+      this.promptPredictionController.reset();
+    }
+  }
+
+  private async refreshPromptPredictionConfigFromHarness(): Promise<void> {
+    try {
+      const config = await this.harness.getConfig();
+      if (this.aborted || this.promptPredictionConfigTouched) return;
+      this.promptPredictionConfigEnabled = config.promptPrediction?.enabled !== false;
     } catch {}
   }
 
@@ -1379,6 +1406,7 @@ export class KimiTUI {
   private async init(): Promise<boolean> {
     ++this.experimentalRefreshGeneration;
     setExperimentalFeatures(await this.harness.getExperimentalFeatures());
+    void this.refreshPromptPredictionConfigFromHarness();
     applyTranscriptPresentation(this);
     this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
     if (isViewportTUI(this.state.ui)) {

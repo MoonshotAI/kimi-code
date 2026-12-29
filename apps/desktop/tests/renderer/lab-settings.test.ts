@@ -37,7 +37,7 @@ async function flush(): Promise<void> {
 }
 
 describe('SettingsDialog Lab two-tier layout', () => {
-  it('renders Beta (prompt_prediction) and Experimental (notify_user, session_mentions, sidebar_multi_tab, tower, auto_review)', async () => {
+  it('omits prompt prediction and the empty Beta group while rendering Experimental switches', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const setConfig = vi.fn().mockResolvedValue({ providers: {} });
     const getMeta = vi.fn().mockResolvedValue(null);
@@ -73,10 +73,10 @@ describe('SettingsDialog Lab two-tier layout', () => {
         title: 'Prompt prediction',
         description: 'Next prompt placeholder',
         env: 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION',
-        stage: 'beta',
+        stage: 'ga',
         effectTiming: 'immediate',
-        enabled: false,
-        active: false,
+        enabled: true,
+        active: true,
         source: 'default',
       },
       {
@@ -138,7 +138,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       },
     ];
     configStore().experimentalFlags = {
-      prompt_prediction: false,
+      prompt_prediction: true,
       notify_user: false,
       session_mentions: false,
       sidebar_multi_tab: false,
@@ -180,40 +180,29 @@ describe('SettingsDialog Lab two-tier layout', () => {
     labTabButton!.click();
     await flush();
 
-    const bodyText = document.body.textContent ?? '';
-    expect(bodyText).toContain('Beta 功能');
-    expect(bodyText).toContain('即将推出的新功能，可能不稳定');
-    expect(bodyText).toContain('实验性功能');
-    expect(bodyText).toContain('Agent 体验与形态探索，尚未定型，可能不稳定');
-    expect(bodyText).not.toContain('抢先体验');
-    expect(bodyText).not.toContain('先锋探索');
-    expect(bodyText).toContain('重启 Kimi Code 后生效');
-
     const labPanel = [...document.querySelectorAll<HTMLElement>('section.panel')].find(
       (el) => el.style.display !== 'none',
     )!;
+    const labText = labPanel.textContent ?? '';
+    expect(labText).toContain('实验性功能');
+    expect(labText).toContain('Agent 体验与形态探索，尚未定型，可能不稳定');
+    expect(labText).toContain('重启 Kimi Code 后生效');
+    expect(labText).not.toContain('Beta 功能');
+    expect(labText).not.toContain('提示词预测');
+    expect(labText).not.toContain('抢先体验');
+    expect(labText).not.toContain('先锋探索');
+
     const labSections = labPanel.querySelectorAll('section.settings-section');
-    expect(labSections).toHaveLength(2);
+    expect(labSections).toHaveLength(1);
+    expect(labSections[0]!.querySelector('.lab-beta-toggle-label')).toBeNull();
     expect(
-      labSections[0]!.querySelector('.lab-beta-toggle-label')?.textContent,
-    ).toBe('全部');
-    expect(
-      labSections[0]!.querySelector('.settings-section__head button[role="switch"][aria-label="开启全部 Beta 功能"]'),
-    ).not.toBeNull();
-    expect(
-      labSections[0]!.querySelector('.settings-section__list button[role="switch"][aria-label="开启全部 Beta 功能"]'),
+      document.querySelector('button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
-    expect(labSections[0]!.querySelectorAll('.settings-section__list > .settings-row')).toHaveLength(1);
-    expect(labSections[1]!.querySelectorAll('.settings-section__list > .settings-row')).toHaveLength(5);
+    expect(labSections[0]!.querySelectorAll('.settings-section__list > .settings-row')).toHaveLength(5);
     expect(document.querySelector('[data-testid="settings-lab-ui-plugins-switch"]')).toBeNull();
     expect(document.querySelector('button[role="switch"][aria-label="上下文用量"]')).toBeNull();
+    expect(labPanel.querySelector('button[role="switch"][aria-label="提示词预测"]')).toBeNull();
 
-    const betaMasterSwitch = document.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="开启全部 Beta 功能"]',
-    )!;
-    const promptPredictionSwitch = document.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="提示词预测"]',
-    )!;
     const notifySwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="进展更新"]',
     )!;
@@ -230,51 +219,11 @@ describe('SettingsDialog Lab two-tier layout', () => {
       'button[role="switch"][aria-label="工具审批复核"]',
     )!;
 
-    expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
     expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(towerSwitch.getAttribute('aria-checked')).toBe('true');
     expect(autoReviewSwitch.getAttribute('aria-checked')).toBe('false');
-
-    betaMasterSwitch.click();
-    await flush();
-    document.querySelector<HTMLButtonElement>('.confirm-dialog__cancel')!.click();
-    await flush();
-    expect(setConfig).not.toHaveBeenCalled();
-    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
-
-    const enableAllBeta = async (): Promise<void> => {
-      betaMasterSwitch.click();
-      await flush();
-      const confirmDialog = document.querySelector<HTMLElement>('.confirm-dialog__message');
-      expect(confirmDialog?.textContent).toContain('后续新增的 Beta 功能也会默认开启');
-      expect(confirmDialog?.textContent).toContain('Beta 功能可能不稳定');
-      document.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
-      await vi.waitFor(() => expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('true'));
-      await flush();
-    };
-    await enableAllBeta();
-
-    expect(setConfig).toHaveBeenLastCalledWith({ experimental: { desktop: { beta: true } } });
-    expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
-    expect(promptPredictionSwitch.disabled).toBe(false);
-    expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
-    expect(notifySwitch.disabled).toBe(false);
-
-    promptPredictionSwitch.click();
-    await vi.waitFor(() => expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false'));
-    expect(setConfig).toHaveBeenLastCalledWith({
-      experimental: { desktop: { beta: false, prompt_prediction: false } },
-    });
-    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
-
-    promptPredictionSwitch.click();
-    await vi.waitFor(() => expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true'));
-    expect(setConfig).toHaveBeenLastCalledWith({
-      experimental: { desktop: { prompt_prediction: true } },
-    });
-    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
 
     notifySwitch.click();
     await flush();
@@ -306,28 +255,20 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(autoReviewSwitch.getAttribute('aria-checked')).toBe('true');
 
     configStore().experimentalFeatures = configStore().experimentalFeatures.map((feature) =>
-      feature.id === 'prompt_prediction' || feature.id === 'session_mentions'
+      feature.id === 'session_mentions'
         ? { ...feature, enabled: true, active: true, source: 'env' }
         : feature,
     );
     await flush();
 
-    expect(promptPredictionSwitch.disabled).toBe(true);
     expect(sessionMentionsSwitch.disabled).toBe(true);
-    expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION');
-    expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_SESSION_MENTIONS');
-
-    configStore().experimentalBeta = { ...configStore().experimentalBeta!, enabled: true, source: 'env' };
-    await flush();
-    expect(betaMasterSwitch.disabled).toBe(true);
-    expect(promptPredictionSwitch.disabled).toBe(true);
+    expect(labPanel.textContent).toContain('KIMI_CODE_EXPERIMENTAL_SESSION_MENTIONS');
 
     configStore().experimentalBeta = null;
     await flush();
     expect(
       document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
-    expect(promptPredictionSwitch.disabled).toBe(true);
     expect(notifySwitch.disabled).toBe(true);
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);

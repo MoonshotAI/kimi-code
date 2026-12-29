@@ -31,20 +31,6 @@ function findExperimentalFeature(id: string) {
   return configStore().experimentalFeatures.find((feature) => feature.id === id);
 }
 
-const promptPredictionFeature = computed(() => findExperimentalFeature('prompt_prediction'));
-const promptPredictionEnabled = computed(
-  () =>
-    promptPredictionFeature.value?.enabled ??
-    (betaMasterEnabled.value || configStore().experimentalFlags['prompt_prediction'] === true),
-);
-const promptPredictionLockedByEnv = computed(
-  () => promptPredictionFeature.value?.source === 'env',
-);
-const promptPredictionLocked = computed(
-  () =>
-    promptPredictionLockedByEnv.value || betaMasterLockedByEnv.value || labProfilePending.value,
-);
-
 const notifyUserFeature = computed(() => findExperimentalFeature('notify_user'));
 const notifyUserEnabled = computed(
   () => notifyUserFeature.value?.enabled ?? configStore().experimentalFlags['notify_user'] === true,
@@ -110,12 +96,6 @@ async function onBetaMasterChange(on: boolean): Promise<void> {
   }
 }
 
-async function onPromptPredictionChange(on: boolean): Promise<void> {
-  if (await configStore().setPromptPredictionEnabled(on)) {
-    track('settings_changed', { key: 'prompt-prediction', value: on ? 'on' : 'off', source_panel: 'settings' });
-  }
-}
-
 async function onNotifyUserChange(on: boolean): Promise<void> {
   if (await configStore().setNotifyUserEnabled(on)) {
     track('settings_changed', { key: 'notify-user', value: on ? 'on' : 'off', source_panel: 'settings' });
@@ -171,18 +151,7 @@ const groups = computed(() => [
     id: 'beta',
     title: t('settings.lab.betaGroup'),
     description: t('settings.lab.betaGroupHint'),
-    rows: [
-      {
-        id: 'prompt_prediction',
-        label: t('settings.lab.promptPrediction'),
-        hint: t('settings.lab.promptPredictionHint'),
-        enabled: promptPredictionEnabled.value,
-        locked: promptPredictionLocked.value,
-        lockedByEnv: promptPredictionLockedByEnv.value,
-        env: promptPredictionFeature.value?.env,
-        onChange: onPromptPredictionChange,
-      },
-    ] satisfies LabFeatureRow[],
+    rows: [] satisfies LabFeatureRow[],
   },
   {
     id: 'experimental',
@@ -241,7 +210,7 @@ const groups = computed(() => [
       },
     ] satisfies LabFeatureRow[],
   },
-]);
+].filter((group) => group.rows.length > 0));
 </script>
 
 <template>

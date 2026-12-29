@@ -297,7 +297,8 @@ describe('commands that change how Kimi works', () => {
 
     terminal.enter('/lab');
     await terminal.answer('Enable all Beta features', ' ', KEY.enter);
-    await terminal.shows('Experimental features updated. Session reloaded.', 'Hello.');
+    await terminal.shows('Experimental features updated.', 'Hello.');
+    expect(terminal.screen()).not.toContain('Session reloaded.');
     expect(terminal.dialog()).toBe('');
     expect(await terminal.savedConfig()).toMatchObject({ experimental: { cli: { beta: true } } });
 

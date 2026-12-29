@@ -51,7 +51,7 @@ test('closing the terminal window ends an MCP server that a script started', { t
       outliveStdin: true,
       shim: { binDir, args: [], argvLog: join(home.root, 'mcp-argv.json') },
     });
-    await writeKimiConfig(home.dataDir, fakeModelConfig(model));
+    await writeKimiConfig(home.dataDir,{ ...fakeModelConfig(model), promptPrediction: { enabled: false } });
     await writeFile(join(home.dataDir, 'tui.toml'), 'disable_paste_burst = true\n');
     await writeMcpConfig(join(home.dataDir, 'mcp.json'), {
       probe: { ...server, command: join(binDir, process.platform === 'win32' ? `${server.command}.cmd` : server.command) },

@@ -34,6 +34,7 @@ const configFieldsSchema = z.object({
   merge_all_available_skills: z.boolean().optional(),
   extra_skill_dirs: z.array(z.string()).optional(),
   loop_control: z.unknown().optional(),
+  prompt_prediction: z.object({ enabled: z.boolean().optional() }).optional(),
   background: z.unknown().optional(),
   subagent: z.unknown().optional(),
   secondary_model: z.unknown().optional(),

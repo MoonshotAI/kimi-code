@@ -2072,8 +2072,7 @@ describe('server-v2 /api/v1 plugins', () => {
     model.script(say('Plugin skill received.'));
     const sessionHome = await mkdtemp(join(tmpdir(), 'kap-git-session-home-'));
     await writeFile(
-      join(sessionHome, 'config.toml'),
-      [
+      join(sessionHome, 'config.toml'), ([
         'default_model = "testkit"',
         '[providers.testkit]',
         'type = "kimi"',
@@ -2083,7 +2082,7 @@ describe('server-v2 /api/v1 plugins', () => {
         'provider = "testkit"',
         'model = "testkit-model"',
         'max_context_size = 262144',
-      ].join('\n'),
+      ].join('\n') + '\n[prompt_prediction]\nenabled = false\n'),
       'utf8',
     );
     const sessionServer = await startServer({
