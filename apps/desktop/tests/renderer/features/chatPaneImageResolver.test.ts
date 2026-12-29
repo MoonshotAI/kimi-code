@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const markdownResolvers: ((src: string) => Promise<string>)[] = [];
 const injectedImageCaches: Array<import('../../../src/renderer/markdown/lib/historyImages').HistoryImageCache | undefined> = [];
 
-vi.mock('../../../src/renderer/markdown/lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
 vi.mock('../../../src/renderer/markdown', async (importOriginal) => {
   const vue = await import('vue');
   const historyImages = await import('../../../src/renderer/markdown/lib/historyImages');

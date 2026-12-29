@@ -31,7 +31,6 @@ vi.mock('markstream-vue', async (importOriginal) => ({
   enableKatex: () => {},
   enableMermaid: () => {},
 }));
-vi.mock('../../../src/renderer/markdown/lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
 
 beforeAll(() => {
   if (typeof HTMLElement !== 'undefined' && !('inert' in HTMLElement.prototype)) {

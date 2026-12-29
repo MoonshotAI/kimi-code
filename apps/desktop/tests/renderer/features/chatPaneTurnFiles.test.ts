@@ -2,8 +2,6 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-vi.mock('../../../src/renderer/markdown/lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
-
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import type { TurnFileHistoryChange } from '../../../src/renderer/core/api';

@@ -202,10 +202,10 @@ describe('sign-in', () => {
 describe('feedback', () => {
   it('asks for sign-in first, then attaches the session only when it has a conversation', () => {
     const feedback = mountHook(() => useGlobalFeedback());
-    feedback.openGlobalFeedback('menu');
+    feedback.openGlobalFeedback('command');
     expect(feedback.globalFeedbackTarget.value).toBeNull();
     expect(useAppDialogs().showLogin.value).toBe(true);
-    expect(mocks.track).toHaveBeenCalledWith('global_feedback_dialog', { action: 'blocked', source: 'menu', host_kind: 'none' });
+    expect(mocks.track).toHaveBeenCalledWith('global_feedback_dialog', { action: 'blocked', source: 'command', host_kind: 'none' });
 
     vi.spyOn(feedback.desktopFeedback, 'requireLogin').mockReturnValue(true);
     feedback.openGlobalFeedback('menu');

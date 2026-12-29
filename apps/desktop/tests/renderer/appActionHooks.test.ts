@@ -227,7 +227,7 @@ describe('the application menu', () => {
 
   it('selects all of the terminal, the text field or the conversation, whichever has the focus', () => {
     const { bridge, selectConversationRegion } = mountActions();
-    document.body.innerHTML = '<div class="terminal-host"><div class="xterm"><textarea></textarea></div></div><input value="draft name" />';
+    document.body.innerHTML = '<div class="terminal-host"><div class="xterm"><textarea></textarea></div></div><input value="draft name" /><textarea class="note">first line\nsecond line</textarea>';
     const terminalInput = document.querySelector('textarea')!;
     terminalInput.value = 'ls';
     terminalInput.setSelectionRange(0, 0);
@@ -240,13 +240,14 @@ describe('the application menu', () => {
     expect(term.selectAll).toHaveBeenCalledTimes(1);
     expect(terminalInput.selectionEnd).toBe(0);
 
-    const field = document.querySelector('input')!;
-    field.focus();
-    bridge.menu('select-all');
-    expect(field.value.slice(field.selectionStart!, field.selectionEnd!)).toBe('draft name');
+    for (const field of [document.querySelector('input')!, document.querySelector<HTMLTextAreaElement>('.note')!]) {
+      field.focus();
+      bridge.menu('select-all');
+      expect(field.value.slice(field.selectionStart!, field.selectionEnd!)).toBe(field.value);
+    }
     expect(selectConversationRegion).not.toHaveBeenCalled();
 
-    field.blur();
+    (document.activeElement as HTMLElement).blur();
     bridge.menu('select-all');
     expect(selectConversationRegion).toHaveBeenCalledTimes(1);
     expect(term.selectAll).toHaveBeenCalledTimes(1);

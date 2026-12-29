@@ -2,8 +2,6 @@
 import { createApp, h, nextTick, provide, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../src/renderer/markdown/lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
-
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { SessionRatingKey, type SessionRatingBinding } from '../../../src/renderer/client/contracts';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';

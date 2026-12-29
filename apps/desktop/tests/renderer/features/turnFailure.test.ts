@@ -2,8 +2,6 @@
 import { createApp, h, nextTick, provide, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../src/renderer/markdown/lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
-
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { SessionRatingKey } from '../../../src/renderer/client/contracts';
 import type { SessionRatingBinding } from '../../../src/renderer/client/contracts';
@@ -235,8 +233,7 @@ describe('CompactionPanel', () => {
     const summary = host.querySelector<HTMLElement>('.cp-doc')!;
     await vi.waitFor(() => expect(getByRole(summary, 'heading', { name: 'Handoff' })).toBeTruthy());
     expect(getByText(summary, 'src/App.vue').tagName).toBe('CODE');
-    expect(summary.textContent).not.toContain('The conversation so far has been compacted');
-    expect(summary.textContent).not.toContain('wire pointer');
+    expect(summary.textContent).toBe('HandoffUpdated src/App.vue');
 
     state.text = null;
     await nextTick();

@@ -2,8 +2,6 @@
 import { createApp, h, nextTick, ref, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../src/renderer/markdown/lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
-
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { sessionWorktree } from '../../../src/renderer/client/testing';
@@ -397,6 +395,7 @@ describe('ChatPane skill editing', () => {
     await nextTick();
 
     expect(skillPaths()).toEqual(['/work/B/review/SKILL.md']);
+    expect(host.querySelector('.u-text')?.textContent).toBe('review');
   });
 
   it('pins legacy snapshot pills in both echo and edit restoration', async () => {
@@ -414,6 +413,7 @@ describe('ChatPane skill editing', () => {
     mount(ref([skillTurn]), undefined, false, editMessage);
     await nextTick();
     expect(skillPaths()).toEqual(['/work/B/review/SKILL.md']);
+    expect(host.querySelector('.u-text')?.textContent).toBe('review');
 
     host.querySelector<HTMLButtonElement>('.u-edit')!.click();
     await useConfirmDialog().runAction();
