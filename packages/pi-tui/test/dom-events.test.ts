@@ -92,7 +92,7 @@ describe("dispatchEvent", () => {
 		assert.deepStrictEqual(log.splice(0), ["outer down", "inner down", "inner up"]);
 	});
 
-	it("lets same-target non-capture listeners run after capture stopPropagation unless stopImmediatePropagation is called", () => {
+	it("does not go on to the target's other listeners when a capture listener of the target stops it, as in a browser", () => {
 		const outer = new Box();
 		const inner = new Box();
 		outer.append(inner);
@@ -108,7 +108,7 @@ describe("dispatchEvent", () => {
 		inner.addEventListener("input", () => log.push("inner bubble"));
 		outer.addEventListener("input", () => log.push("outer bubble"));
 		inner.dispatchEvent(new TuiEvent("input", { bubbles: true }));
-		assert.deepStrictEqual(log.splice(0), ["inner capture", "inner bubble"]);
+		assert.deepStrictEqual(log.splice(0), ["inner capture"]);
 
 		const doc = createDocument();
 		doc.addEventListener(
@@ -121,7 +121,7 @@ describe("dispatchEvent", () => {
 		);
 		doc.addEventListener("selectionchange", () => log.push("doc bubble"));
 		doc.dispatchEvent(new TuiEvent("selectionchange"));
-		assert.deepStrictEqual(log.splice(0), ["doc capture", "doc bubble"]);
+		assert.deepStrictEqual(log.splice(0), ["doc capture"]);
 	});
 
 	it("calls the listeners of a key without what the document does by default", () => {
