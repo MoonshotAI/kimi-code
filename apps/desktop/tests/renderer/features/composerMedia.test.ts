@@ -676,6 +676,7 @@ describe('looking at an attachment', () => {
 
     it('shows the new frame of a clip that was changed on the disk and dropped again', async () => {
       const page = await openWithUploads();
+      page.uploadFile.mockImplementation(async (input) => ({ ...stored(input), id: `upload-${input.file.size}` }));
       await dropFiles([clip(11)]);
       const readFirst = loading.get('11')!;
       await dropFiles([clip(22)]);
@@ -688,6 +689,7 @@ describe('looking at an attachment', () => {
       expect(pictureOf('clip.mp4')).toBe(frameOf(22));
       await pressKey('Enter');
       expect(page.uploadFile.mock.calls.map(([input]) => input.file.size)).toEqual([11, 22]);
+      expect(sent(page).files).toEqual(['upload-22']);
     });
 
     it('shows the frame of a clip that was removed and taken back before it was read', async () => {

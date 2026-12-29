@@ -1255,6 +1255,12 @@ describe('TaskOutputTool (harness)', () => {
       ctx.get(IEventBus).subscribe(ToolUpdated, (event) => {
         if (event.fields['wait'] !== undefined) waiting.resolve();
       });
+      const expectedWaitLines = ['output_status: interrupted'];
+      if (target === 'specific') {
+        const progress = 'Build warning: missing release notes';
+        controlled.write(progress + '\n');
+        expectedWaitLines.push(progress);
+      }
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Wait for the background work.' }] });
       await waiting;
       await ctx.rpc.steer({ input: [{ type: 'text', text: 'Handle this new request first.' }] });
@@ -1263,12 +1269,14 @@ describe('TaskOutputTool (harness)', () => {
         expect(model().requests()).toHaveLength(baselineRequests + 2);
       }, { timeout: 1_000 });
       const messages = model().requests()[baselineRequests + 1]!.view.messages;
-      expect(messages.filter((message) =>
+      const results = messages.filter((message) =>
         message.role === 'tool' && (message.callId === 'list-before-wait' || message.callId === 'wait-for-task')
-      )).toMatchObject([
+      );
+      expect(results).toMatchObject([
         { callId: 'list-before-wait', parts: [{ type: 'text', text: expect.stringContaining(taskId) }] },
-        { callId: 'wait-for-task', parts: [{ type: 'text', text: expect.stringContaining('output_status: interrupted') }] },
+        { callId: 'wait-for-task', parts: [{ type: 'text' }] },
       ]);
+      expect(results[1]!.text.split('\n')).toEqual(expect.arrayContaining(expectedWaitLines));
       expect(messages.at(-1)).toMatchObject({
         role: 'user',
         parts: [{ type: 'text', text: 'Handle this new request first.' }],

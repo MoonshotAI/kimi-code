@@ -29,7 +29,7 @@ import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
 import type { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ConversationItem, ConversationTurn } from '../../src/protocol/conversation';
+import { requestDebugSchema, type ConversationItem, type ConversationTurn } from '../../src/protocol/conversation';
 import {
   applyConversationRecord,
   createConversationState,
@@ -300,6 +300,31 @@ describe('conversation fold', () => {
       attachments: [{ kind: 'image', name: 'a.png' }],
       origin: { kind: 'project_message', forwarded: true },
     });
+  });
+
+  it('exposes thinking_effort in request debug when recorded and omits it for older steps', () => {
+    const records = [
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'hello'),
+      stepBegin(0, 1, 's1'),
+      contentPart(0, 1, 's1', { type: 'text', text: 'answer' }, 0),
+      stepEnd(0, 1, 's1', { finishReason: 'end_turn', model: 'example-model', thinkingEffort: 'high' }),
+    ];
+
+    const debug = fold(records, undefined, true).turns[0]?.items[1]?.debug;
+    expect(debug?.thinking_effort).toBe('high');
+    expect(requestDebugSchema.parse(debug).thinking_effort).toBe('high');
+
+    const legacyRecords = [
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'hello'),
+      stepBegin(0, 1, 's1'),
+      contentPart(0, 1, 's1', { type: 'text', text: 'answer' }, 0),
+      stepEnd(0, 1, 's1', { finishReason: 'end_turn' }),
+    ];
+    const legacy = fold(legacyRecords, undefined, true).turns[0]?.items[1]?.debug;
+    expect(legacy?.thinking_effort).toBeUndefined();
+    expect(requestDebugSchema.parse(legacy).thinking_effort).toBeUndefined();
   });
 
   it('keeps visible user content and skill paths while hiding attachment server paths', () => {

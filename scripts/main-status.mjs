@@ -186,6 +186,8 @@ async function runsOf(github, watched, trigger) {
     const run = await github.run(trigger.id);
     recent.push({ id: run.id, attempt: run.run_attempt, sha: run.head_sha, url: run.html_url, event: run.event, createdAt: run.created_at, completed: run.status === 'completed', conclusion: run.conclusion });
   }
+  const head = await github.mainHead();
+  if (!recent.some(({ sha }) => sha === head)) recent.push({ attempt: 1, sha: head, createdAt: new Date().toISOString(), completed: false });
   return recent.map(run => {
     const finished = run.completed ? run.attempt : run.attempt - 1;
     return { ...run, finishedAttempts: String(run.id) === trigger?.id ? Math.max(finished, trigger.attempt) : finished };

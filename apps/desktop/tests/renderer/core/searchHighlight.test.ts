@@ -36,6 +36,10 @@ describe('snippet', () => {
     expect(snippet('the quick brown fox jumps over the lazy dog', 'dog', 4)).toBe('…azy dog');
   });
 
+  it('takes a separate, shorter lead before the match', () => {
+    expect(snippet('the quick brown fox jumps over the lazy dog', 'fox', 6, 2)).toBe('…n fox jumps…');
+  });
+
   it('is case-insensitive', () => {
     expect(snippet('Hello World', 'world', 10)).toBe('Hello World');
   });

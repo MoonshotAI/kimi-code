@@ -303,7 +303,7 @@ export class Session {
 
   async predictNextPrompt(input: {
     predictionId: string;
-    expectedTurnId: number;
+    expectedTurnId?: number;
   }): Promise<string | null> {
     this.ensureOpen();
     return this.rpc.predictNextPrompt({ sessionId: this.id, ...input });

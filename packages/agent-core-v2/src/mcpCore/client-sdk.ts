@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { ClientOptions } from '@modelcontextprotocol/sdk/client/index.js';
 import type { AnySchema, SchemaOutput } from '@modelcontextprotocol/sdk/server/zod-compat.js';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import {
@@ -13,6 +14,12 @@ import {
   ResourceLinkSchema,
   TextContentSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js';
+import type {
+  JsonSchemaType,
+  JsonSchemaValidator,
+  jsonSchemaValidator,
+} from '@modelcontextprotocol/sdk/validation/types.js';
 import { z } from 'zod';
 
 import { isAbortError } from '#/_base/utils/abort';
@@ -44,7 +51,32 @@ function getToolResultSchema(): typeof CallToolResultSchema {
   return toolResultSchema;
 }
 
+class OnDemandSchemaValidator implements jsonSchemaValidator {
+  private compiler: AjvJsonSchemaValidator | undefined;
+
+  getValidator<T>(schema: JsonSchemaType): JsonSchemaValidator<T> {
+    let validate: JsonSchemaValidator<T> | undefined;
+    return (input) => {
+      validate ??= this.compile<T>(schema);
+      return validate(input);
+    };
+  }
+
+  private compile<T>(schema: JsonSchemaType): JsonSchemaValidator<T> {
+    this.compiler ??= new AjvJsonSchemaValidator();
+    try {
+      return this.compiler.getValidator<T>(schema);
+    } catch {
+      return (input) => ({ valid: true, data: input as T, errorMessage: undefined });
+    }
+  }
+}
+
 export class McpSdkClient extends Client {
+  constructor(clientInfo: ConstructorParameters<typeof Client>[0], options?: ClientOptions) {
+    super(clientInfo, { jsonSchemaValidator: new OnDemandSchemaValidator(), ...options });
+  }
+
   override request<T extends AnySchema>(
     request: Parameters<Client['request']>[0],
     resultSchema: T,

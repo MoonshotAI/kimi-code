@@ -108,7 +108,7 @@ describe('project details', () => {
     store.detailById = { ...store.detailById, [PROJECT_FIXTURE_ID]: { ...store.detailById[PROJECT_FIXTURE_ID]!, memory: [] } };
     await vi.waitFor(() => expect(host.querySelector('[data-empty="memory"]')).not.toBeNull());
     host.querySelector<HTMLElement>('[data-empty="memory"] button')!.click();
-    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name input')).toBeTruthy());
   });
 
   it('is fully translated', async () => {
@@ -199,8 +199,8 @@ describe('project details', () => {
   it('does not write a new note over one that appeared meanwhile', async () => {
     const { host } = await details();
     button(host, 'Add a note').click();
-    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
-    type(dialog()!.querySelector<HTMLInputElement>('.note-name')!, 'releases');
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name input')).toBeTruthy());
+    type(dialog()!.querySelector<HTMLInputElement>('.note-name input')!, 'releases');
     type(dialog()!.querySelector('textarea')!, 'mine');
     await api.putProjectMemory(PROJECT_FIXTURE_ID, 'releases.md', 'theirs');
     await nextTick();
@@ -221,8 +221,8 @@ describe('project details', () => {
     expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'ci-quirks.md')).content).toBe('CI runs in UTC.');
 
     button(host, 'Add a note').click();
-    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
-    const name = dialog()!.querySelector<HTMLInputElement>('.note-name')!;
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name input')).toBeTruthy());
+    const name = dialog()!.querySelector<HTMLInputElement>('.note-name input')!;
     type(name, 'CI-quirks');
     await nextTick();
     expect(dialog()!.textContent).toContain('There is already a note with this name.');
@@ -255,8 +255,8 @@ describe('project details', () => {
     const { host } = await details();
     const add = async (text: string): Promise<void> => {
       button(host, 'Add a note').click();
-      await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
-      type(dialog()!.querySelector<HTMLInputElement>('.note-name')!, 'memory');
+      await vi.waitFor(() => expect(dialog()?.querySelector('.note-name input')).toBeTruthy());
+      type(dialog()!.querySelector<HTMLInputElement>('.note-name input')!, 'memory');
       type(dialog()!.querySelector('textarea')!, text);
       await nextTick();
       button(dialog()!, 'Save').click();
@@ -265,7 +265,7 @@ describe('project details', () => {
     await vi.waitFor(() => expect(dialog()).toBeNull());
     expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')).content).toBe('First fact');
     await add('Second fact');
-    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeNull());
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name input')).toBeNull());
     await vi.waitFor(() => expect(dialog()?.querySelector('textarea')?.value).toBe('First fact\n\nSecond fact'));
     expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')).content).toBe('First fact');
     button(dialog()!, 'Save').click();
@@ -295,9 +295,9 @@ describe('new project', () => {
         created.push(`${project.name} ${project.workspacePath}`),
       onClose: () => (closed += 1),
     });
-    await vi.waitFor(() => expect(document.activeElement).toBe(dialog()!.querySelector('.np-name')));
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog()!.querySelector('.np-name input')));
     expect(button(dialog()!, 'Create').disabled).toBe(true);
-    type(dialog()!.querySelector<HTMLInputElement>('.np-name')!, '  Reading lists ');
+    type(dialog()!.querySelector<HTMLInputElement>('.np-name input')!, '  Reading lists ');
     await nextTick();
     expect(button(dialog()!, 'Create').disabled).toBe(true);
     dialog()!.querySelector<HTMLElement>('.np-folder')!.click();
@@ -314,7 +314,7 @@ describe('new project', () => {
     const create = vi.spyOn(projectActions(), 'createProject').mockResolvedValue(atlasProjectFixture().detail);
     mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/a' }, 'zh');
     await nextTick();
-    type(dialog()!.querySelector<HTMLInputElement>('.np-name')!, '阅读');
+    type(dialog()!.querySelector<HTMLInputElement>('.np-name input')!, '阅读');
     await nextTick();
     button(dialog()!, '创建').click();
     expect(create).toHaveBeenCalledWith({ name: '阅读', workspacePath: '/home/user/a', locale: 'zh' });
@@ -436,7 +436,7 @@ describe('new project', () => {
     vi.spyOn(projectActions(), 'createProject').mockRejectedValue(new Error('The folder does not exist'));
     mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/a' });
     await nextTick();
-    type(dialog()!.querySelector<HTMLInputElement>('.np-name')!, 'A');
+    type(dialog()!.querySelector<HTMLInputElement>('.np-name input')!, 'A');
     await nextTick();
     button(dialog()!, 'Create').click();
     await vi.waitFor(() =>

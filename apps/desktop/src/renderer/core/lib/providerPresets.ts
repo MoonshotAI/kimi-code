@@ -16,6 +16,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     key: 'kimi-for-coding',
     catalogId: 'kimi-for-coding',
+    providerId: 'kimi-for-coding',
     catalogIds: ['kimi-code-plan-cn', 'kimi-for-coding'],
     nameKey: 'providers.presets.kimiForCoding.name',
     descKey: 'providers.presets.kimiForCoding.desc',
@@ -25,6 +26,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     key: 'kimi-global',
     catalogId: 'kimi-code-plan-global',
+    providerId: 'kimi-for-coding-global',
     catalogIds: ['kimi-code-plan-global', 'kimi-for-coding-global'],
     nameKey: 'providers.presets.kimiForCodingGlobal.name',
     descKey: 'providers.presets.kimiForCodingGlobal.desc',
@@ -34,6 +36,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     key: 'zai-intl',
     catalogId: 'zai-coding-plan',
+    providerId: 'zai-coding-plan',
     nameKey: 'providers.presets.zaiIntl.name',
     descKey: 'providers.presets.zaiIntl.desc',
     icon: 'zai',
@@ -42,6 +45,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     key: 'zai-cn',
     catalogId: 'zhipuai-coding-plan',
+    providerId: 'zhipuai-coding-plan',
     nameKey: 'providers.presets.zaiCn.name',
     descKey: 'providers.presets.zaiCn.desc',
     icon: 'zhipu',
@@ -50,6 +54,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     key: 'deepseek',
     catalogId: 'deepseek',
+    providerId: 'deepseek',
     nameKey: 'providers.presets.deepseek.name',
     descKey: 'providers.presets.deepseek.desc',
     icon: 'deepseek',
@@ -58,6 +63,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     key: 'minimax-intl',
     catalogId: 'minimax-coding-plan',
+    providerId: 'minimax-coding-plan',
     nameKey: 'providers.presets.minimaxIntl.name',
     descKey: 'providers.presets.minimaxIntl.desc',
     icon: 'minimax',
@@ -66,6 +72,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   {
     key: 'minimax-cn',
     catalogId: 'minimax-cn-coding-plan',
+    providerId: 'minimax-cn-coding-plan',
     nameKey: 'providers.presets.minimaxCn.name',
     descKey: 'providers.presets.minimaxCn.desc',
     icon: 'minimax',
@@ -122,7 +129,13 @@ export function presetProviderId(
   preset: ProviderPreset,
   entry?: { name: string },
 ): string {
-  return preset.providerId ?? catalogNameToProviderId(entry?.name ?? '', preset.catalogId);
+  if (preset.providerId !== undefined && preset.providerId !== '') return preset.providerId;
+  if (preset.catalogId !== '') return preset.catalogId;
+  return catalogNameToProviderId(entry?.name ?? '', preset.key);
+}
+
+export function catalogProviderId(entry: { id: string; name: string }): string {
+  return entry.id !== '' ? entry.id : catalogNameToProviderId(entry.name, entry.id);
 }
 
 export function presetDisplayName(
@@ -134,7 +147,11 @@ export function presetDisplayName(
 }
 
 function presetCandidateIds(preset: ProviderPreset): readonly string[] {
-  return [preset.catalogId, ...(preset.catalogIds ?? [])];
+  return [
+    ...(preset.providerId === undefined ? [] : [preset.providerId]),
+    preset.catalogId,
+    ...(preset.catalogIds ?? []),
+  ];
 }
 
 export function presetCatalogEntry<T extends { id: string }>(

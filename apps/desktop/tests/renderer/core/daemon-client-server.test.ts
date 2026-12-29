@@ -59,7 +59,7 @@ beforeAll(async () => {
   kap = await startKap({
     startServer,
     model,
-    config: { defaultPermissionMode: 'yolo', extra: { experimental: { cli: { ui_plugins: true } } } },
+    config: { defaultPermissionMode: 'yolo', promptPrediction: { enabled: false }, extra: { experimental: { cli: { ui_plugins: true } } } },
   });
   api = clientOf('desktop');
 });
@@ -259,7 +259,7 @@ describe('a session', () => {
     const slowKap = await startKap({
       startServer,
       model: slowModel,
-      config: { defaultPermissionMode: 'yolo', hooks: [{ event: 'SessionStart', matcher: '', command: waitForGo }] },
+      config: { defaultPermissionMode: 'yolo', promptPrediction: { enabled: false }, hooks: [{ event: 'SessionStart', matcher: '', command: waitForGo }] },
     });
     const slowApi = new DaemonKimiWebApi({
       origin: slowKap.origin,
@@ -829,7 +829,7 @@ describe('the live connection', () => {
       startServer,
       model: dynModel,
       provider: { capabilities: ['tool_use', 'dynamically_loaded_tools'] },
-      config: { defaultPermissionMode: 'yolo', extra: { experimental: { cli: { ui_plugins: true } } } },
+      config: { defaultPermissionMode: 'yolo', promptPrediction: { enabled: false }, extra: { experimental: { cli: { ui_plugins: true } } } },
     });
     const dynApi = new DaemonKimiWebApi({
       origin: dynKap.origin,

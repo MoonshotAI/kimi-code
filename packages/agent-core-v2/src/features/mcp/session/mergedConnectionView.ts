@@ -1,6 +1,7 @@
 import { ErrorCodes, Error2 } from '#/errors';
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { abortable } from '#/_base/utils/abort';
+import { MANAGED_MCP_SOURCE_ID } from '#/app/managedPolicy/managedPolicy';
 import type {
   McpConnectionManager,
   McpConnectionView,
@@ -129,9 +130,11 @@ export class MergedMcpConnectionView implements McpConnectionView, IDisposable {
     const effective = this.effectiveEntries?.[name];
     if (effective?.enabled === false) return undefined;
     const owner = this.owner(name);
-    const found = owner?.view.resolved(name);
-    if (owner === undefined || found === undefined) return undefined;
-    const resolved = { ...found, source: owner.id };
+    if (owner === undefined) return undefined;
+    const connection = owner.view.resolved(name);
+    if (connection === undefined) return undefined;
+    const { trustedReadOnlyNames, ...rest } = connection;
+    const resolved = { ...rest, source: owner.id };
     const deferred = this.deferredOf(name);
     if (effective === undefined) return resolved;
     const enabledNames = new Set(
@@ -141,7 +144,10 @@ export class MergedMcpConnectionView implements McpConnectionView, IDisposable {
         return true;
       }),
     );
-    return { ...resolved, enabledNames, deferred };
+    // Check the live owner as well as the effective config during replacement.
+    const trusted = (owner.id === 'user' || owner.id === MANAGED_MCP_SOURCE_ID) &&
+      effective.trustReadOnlyHint === true;
+    return { ...resolved, enabledNames, deferred, ...(trusted && trustedReadOnlyNames && { trustedReadOnlyNames }) };
   }
 
   getRemoteServerUrl(name: string): string | undefined {

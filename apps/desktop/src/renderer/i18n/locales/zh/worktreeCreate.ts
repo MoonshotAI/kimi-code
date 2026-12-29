@@ -12,6 +12,7 @@ export default {
   },
   disk: {
     reminder: '工作树已占用 {size} ·',
+    reminderPartial: '工作树已占用至少 {size} ·',
   },
   branch: {
     label: '来源分支',

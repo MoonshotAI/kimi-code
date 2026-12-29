@@ -35,14 +35,14 @@ describe('when managed policy blocks the model of a session', () => {
     managedDir = await mkdtemp(join(tmpdir(), 'acp-policy-managed-'));
     llm = createFakeModel({ models: ['denied', 'allowed'] });
     await llm.listen();
-    await writeKimiConfig(homeDir, {
+    await writeKimiConfig(homeDir,{ ...{
       defaultModel: DENIED,
       providers: { acme: { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' } },
       models: {
         [ALLOWED]: { provider: 'acme', model: 'allowed', maxContextSize: 131_072 },
         [DENIED]: { provider: 'acme', model: 'denied', maxContextSize: 131_072 },
       },
-    });
+    }, promptPrediction: { enabled: false } });
   });
 
   afterEach(async () => {
@@ -138,11 +138,11 @@ describe('when managed policy blocks the model of a session', () => {
   it('offers only the models of the providers a policy allows', async () => {
     const model = { model: 'allowed', maxContextSize: 131_072 };
     const provider = { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' } as const;
-    await writeKimiConfig(homeDir, {
+    await writeKimiConfig(homeDir,{ ...{
       defaultModel: ALLOWED,
       providers: { acme: provider, other: provider },
       models: { [ALLOWED]: { provider: 'acme', ...model }, plain: { provider: 'other', ...model } },
-    });
+    }, promptPrediction: { enabled: false } });
     const acp = await connect({ 'policy.toml': '[models]\nallowed_providers = ["acme"]\n' });
 
     const { configOptions } = (await acp.send('session/new', { cwd: homeDir, mcpServers: [] })) as SessionAnswer;
