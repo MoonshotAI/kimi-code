@@ -1544,6 +1544,9 @@ watch([() => numberedDiffs.size, segments], async () => {
 
 .md :deep(.code-block-container) {
   margin: 0;
+  --markdown-code-background: transparent;
+  --code-bg: transparent;
+  --diffs-bg: transparent;
   border: var(--markdown-code-border-width) solid var(--color-line);
   border-color: var(--color-line) !important;
   border-radius: var(--markdown-code-radius);
