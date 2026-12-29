@@ -31,7 +31,7 @@ beforeAll(() => {
 describe('summarizeActivity', () => {
   it('summarizes browser and non-browser operations into one short count clause', () => {
     const s = summarizeActivity(t, [tool('mcp__desktop_browser__run'), tool('read'), tool('mcp__desktop_browser__run', { status: 'error' })]);
-    expect(render(s.clauses)).toBe('共 3 次工具调用（1 失败）');
+    expect(render(s.clauses)).toBe('执行了 3 次工具调用（1 失败）');
   });
 
   it('produces a single plain summary clause without per-kind breakdown or duration', () => {
@@ -41,7 +41,7 @@ describe('summarizeActivity', () => {
       { durationMs: 1500, locale: 'zh' },
     );
     expect(s.clauses).toHaveLength(1);
-    expect(s.plain).toBe('共 3 次工具调用（1 失败）');
+    expect(s.plain).toBe('执行了 3 次工具调用（1 失败）');
   });
 });
 

@@ -23,7 +23,7 @@ describe('compact activity group summary', () => {
     const items = [tool('Read'), tool('Bash'), tool('Read'), tool('TodoList'), tool('Grep')];
     const s = summarizeActivity(t, items);
     expect(s.clauses).toHaveLength(1);
-    expect(s.plain).toBe('共 5 次工具调用');
+    expect(s.plain).toBe('执行了 5 次工具调用');
     expect(s.hasError).toBe(false);
   });
 
@@ -36,7 +36,7 @@ describe('compact activity group summary', () => {
       { kind: 'thinking' },
     ];
     const s = summarizeActivity(t, items);
-    expect(s.plain).toBe('共 4 次工具调用（1 失败）');
+    expect(s.plain).toBe('执行了 4 次工具调用（1 失败）');
     expect(s.hasError).toBe(true);
   });
 
@@ -45,7 +45,7 @@ describe('compact activity group summary', () => {
     const ok = tool('Read', { status: 'ok' });
     const recovered = new Set<object>([failed.tool]);
     const s = summarizeActivity(t, [failed, ok], { browser: { recovered } });
-    expect(s.plain).toBe('共 2 次工具调用');
+    expect(s.plain).toBe('执行了 2 次工具调用');
     expect(s.hasError).toBe(false);
   });
 

@@ -801,7 +801,6 @@ export default {
   },
   activity: {
     failedClause: ' ({count} failed)',
-    summaryCount: '{count} tool call | {count} tool calls',
     progressDone: '{done} / {total} done',
     liveDonePrefix: '',
     busy: 'Working…',

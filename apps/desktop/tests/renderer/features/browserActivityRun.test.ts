@@ -122,7 +122,7 @@ describe('browser activity runs', () => {
     const root = mount(() => h(ActivityRun, { items }), [turnOf(list)]);
     await settle();
     const summary = root.querySelector('.ar-sum')!;
-    expect(summary.textContent).toBe('共 10 次工具调用');
+    expect(summary.textContent).toBe('执行了 10 次工具调用');
     expect(summary.hasAttribute('title')).toBe(false);
     await hover(root.querySelector('.ar-head')!);
     expect(document.querySelector('.ui-tip__bubble')?.textContent).toContain('共 10 次浏览器操作：新建标签页 1、查看页面元素 2、点击页面元素 3（1 失败）');
@@ -177,7 +177,7 @@ describe('browser activity runs', () => {
     const opened = call('tab.navigate', { tabId: 'tab-1', url: SEARCH }, ok({ tab: tab(SEARCH, 'jeju - 搜索') }));
     const root = mount(() => h(ActivityRun, { items: itemsOf([opened, failed]) }), [turnOf([opened, failed])]);
     await settle();
-    expect(root.querySelector('.ar-sum')?.textContent).toBe('共 2 次工具调用（1 失败）');
+    expect(root.querySelector('.ar-sum')?.textContent).toBe('执行了 2 次工具调用（1 失败）');
     expect(root.querySelector('.ar-sr-only')?.textContent).toBe('error');
     expect(root.querySelector('.browser-retry')).toBeNull();
     expect(root.querySelectorAll('.tool-line.err')).toHaveLength(1);
@@ -188,7 +188,7 @@ describe('browser activity runs', () => {
     const refused = call('page.element.click', { tabId: 'tab-1', snapshotId: 'el-1', ref: 'e1' }, { ok: false, error: { code: 'ELEMENT_NOT_FOUND', message: 'gone' } });
     const root = mount(() => h(ActivityRun, { items: itemsOf([opened, refused]) }), [turnOf([opened, refused])]);
     await settle();
-    expect(root.querySelector('.ar-sum')?.textContent).toBe('共 2 次工具调用（1 失败）');
+    expect(root.querySelector('.ar-sum')?.textContent).toBe('执行了 2 次工具调用（1 失败）');
     expect(root.querySelector('.ar-sr-only')?.textContent).toBe('error');
   });
 

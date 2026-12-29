@@ -68,7 +68,7 @@ export function summarizeActivity(
   const counts = toolCounts(items, opts.browser?.recovered);
   const fragments: SummaryFragment[] = [];
   if (counts.total > 0) {
-    fragments.push({ text: t('tools.activity.summaryCount', { count: counts.total }), tone: 'normal' });
+    fragments.push({ text: t('tools.group.countOther', { count: counts.total }), tone: 'normal' });
     if (counts.errors > 0) fragments.push({ text: t('tools.activity.failedClause', { count: counts.errors }), tone: 'normal' });
   }
   const clauses: SummaryClause[] = fragments.length > 0 ? [{ fragments }] : [];
