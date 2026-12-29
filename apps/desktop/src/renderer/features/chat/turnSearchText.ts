@@ -20,7 +20,9 @@ import {
   formatTokens,
   formatZonedDateTime,
   humanizeCronSchedule,
+  isBenignExitOne,
   normalizeToolName,
+  parseShellCommandLabel,
   parseCronCreateResult,
   parseCronDeleteResult,
   parseCronListResult,
@@ -1151,7 +1153,7 @@ function pushToolCall(
     const headline = runInBackground ? t('tools.agent.backgroundAgent') : t('tools.agent.foregroundAgent');
     builder.pushBlock(headline);
     builder.pushBlock(`${displayStatus === 'ok' ? 1 : 0} / 1`);
-    if (isToolCardOpen(state, tool.id, true, 'expanded')) {
+    if (isToolCardOpen(state, tool.id, false, 'expanded')) {
       builder.pushBlock(description || subagentType || toolLabel(t, tool.name));
       const agentType = description ? subagentType : '';
       const boundModel = ctx.resolveAgentModel?.(tool.id, agentTarget);
@@ -1234,24 +1236,17 @@ function pushToolCall(
       if (view.stats.removed > 0) builder.pushBlock(`−${view.stats.removed}`);
     };
     builder.pushBlock(isWrite ? t('tools.label.write') : t('tools.label.edit'));
-    if (!isOpen) {
-      if (view.fileName) builder.pushBlock(view.fileName);
-      else if (view.pathText) builder.pushBlock(view.pathText);
-      pushStats();
-    }
+    if (view.fileName) builder.pushBlock(view.fileName);
+    else if (view.pathText) builder.pushBlock(view.pathText);
+    pushStats();
     if (!view.hasStats && isWrite && tool.status === 'ok') {
       builder.pushBlock(t('tools.chip.created'));
     }
     if (!isOpen) return;
     builder.breakBlock();
-    if (view.dirName) {
-      builder.push(view.dirName);
-      builder.push('/');
+    if (!view.fileName && view.pathText) {
+      builder.pushBlock(view.pathText);
     }
-    if (view.fileName) builder.push(view.fileName);
-    else if (view.pathText) builder.push(view.pathText);
-    builder.breakBlock();
-    pushStats();
     if (view.showDiff && view.editDiff) {
       for (const line of view.editDiff) {
         builder.pushBlock(diffLineSign(line), 'preserve');
@@ -1271,22 +1266,37 @@ function pushToolCall(
 
   if (kind === 'bash') {
     const { command, cwd } = parseBashToolArgs(tool.arg);
+    const label = parseShellCommandLabel(command);
     const hasOutput = !!(tool.output && tool.output.length > 0);
     const isRunning = tool.status === 'running';
     const canExpand = hasOutput || isRunning || command.length > 0;
     const isOpen = isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand);
-    builder.pushBlock(t('tools.label.bash'));
-    if (command && !isOpen) builder.pushBlock(command);
+    if (isRunning) {
+      const program = label.program;
+      builder.pushBlock(program && program !== 'shell' ? t('tools.activity.doing.bashProgram', { program }) : t('tools.activity.doing.bash'));
+    } else {
+      builder.pushBlock(t('tools.label.bash'));
+    }
+    if (command && !isOpen) {
+      builder.pushBlock(isRunning ? label.argsPreview || label.display : label.display);
+    }
+    if (tool.status === 'error' && isBenignExitOne(command, tool.output ?? [])) {
+      builder.pushBlock('· exit 1');
+    }
     if (tool.timing) builder.pushBlock(tool.timing);
     if (!isOpen) return;
     if (command) {
-      builder.pushBlock(tool.name?.trim() || 'Bash');
-      if (cwd) builder.pushBlock(cwd);
       for (const line of splitLines(command)) builder.pushBlock(line, 'preserve');
     }
-    builder.pushBlock(t('tasks.fieldOutput'));
     if (hasOutput) pushToolOutput(builder, tool.output);
     else builder.pushBlock(isRunning ? t('tools.output.waiting') : t('tools.output.empty'));
+    const displayCwd = label.cwd || cwd;
+    if (displayCwd) {
+      builder.breakBlock();
+      builder.push('cwd');
+      builder.push(displayCwd, 'preserve');
+      builder.breakBlock();
+    }
     return;
   }
 
@@ -1306,8 +1316,6 @@ function pushToolCall(
     if (!fileName && (path || argText)) builder.pushBlock(path || argText);
     if (!hasMedia && lineCount > 0) builder.pushBlock(t('tools.chip.lines', { count: lineCount }));
     if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand) && !hasMedia) {
-      const panelTitle = fileName || path;
-      if (panelTitle) builder.pushBlock(panelTitle);
       if (parsed) {
         parsed.contents.forEach((row, index) => {
           const lineNo = parsed.lineNumbers?.[index];

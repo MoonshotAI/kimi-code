@@ -208,7 +208,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countCompiledMatches(third, compileSearchQuery('sentinel')).count).toBe(1);
   });
 
-  it('invalidates cached index when a default-open card is explicitly collapsed with false in rowState', () => {
+  it('invalidates cached index when an agent card open state in rowState changes', () => {
     const getIndex = createTurnSearchIndexCache();
     const turn: ChatTurn = {
       id: 'a-task',
@@ -232,7 +232,12 @@ describe('extractTurnSearchSegments', () => {
     const rowState = new Map<string, unknown>([['blocks:visible-blocks', visibleStates]]);
     const ctx = makeContext({ turnFolding: false, activityRunFolding: false, rowState: () => rowState });
 
+    const defaultClosed = getIndex(turn, 0, ctx);
+    expect(countCompiledMatches(defaultClosed, compileSearchQuery('Audit virtualized search')).count).toBe(0);
+
+    blockState.set('tool:task-1:expanded', true);
     const opened = getIndex(turn, 0, ctx);
+    expect(opened).not.toBe(defaultClosed);
     expect(countCompiledMatches(opened, compileSearchQuery('Audit virtualized search')).count).toBe(1);
 
     blockState.set('tool:task-1:expanded', false);
@@ -330,7 +335,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(editTurn, 'search.ts', baseOpts)).toBe(1);
     expect(countInTurn(editTurn, 'newLimit', baseOpts)).toBe(0);
     const editOpen = makeBlockState('ed-1', [['tool:ed-1:open', true]]);
-    expect(countInTurn(editTurn, 'src/app/search.ts', { ...baseOpts, rowState: () => editOpen })).toBe(1);
+    expect(countInTurn(editTurn, 'search.ts', { ...baseOpts, rowState: () => editOpen })).toBe(1);
     expect(countInTurn(editTurn, 'newLimit', { ...baseOpts, rowState: () => editOpen })).toBe(1);
 
     const writeTurn: ChatTurn = {
@@ -378,7 +383,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(bashTurn, '/workspace/pkg', baseOpts)).toBe(0);
     const bashOpen = makeBlockState('bash-1', [['tool:bash-1:open', true]]);
     expect(countInTurn(bashTurn, '/workspace/pkg', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
-    expect(countInTurn(bashTurn, msg('tasks.fieldOutput'), { ...baseOpts, rowState: () => bashOpen })).toBe(1);
+    expect(countInTurn(bashTurn, 'cwd', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
     expect(countInTurn(bashTurn, 'command stdout line', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
 
     const commandLineTurn: ChatTurn = {
@@ -789,6 +794,7 @@ describe('extractTurnSearchSegments', () => {
     };
     const agentOpts: Partial<TurnSearchContext> = {
       ...baseOpts,
+      rowState: () => makeBlockState('ag-1', [['tool:ag-1:expanded', true]]),
       resolveAgentTaskId: (id) => (id === 'ag-1' ? 'agent-99' : undefined),
       resolveAgentModel: (id, agentId) => (id === 'ag-1' && agentId === 'agent-99' ? { display: 'Kimi K2.5', effort: 'high' } : undefined),
     };
@@ -814,7 +820,7 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    expect(countInTurn(streamingAgentTurn, 'Audit renderer layering', baseOpts)).toBe(1);
+    expect(countInTurn(streamingAgentTurn, 'Audit renderer layering', { ...baseOpts, rowState: () => makeBlockState('ag-stream', [['tool:ag-stream:expanded', true]]) })).toBe(1);
     expect(countInTurn(streamingAgentTurn, msg('tools.agent.backgroundAgent'), baseOpts)).toBe(1);
 
     const restBrowserTool = {

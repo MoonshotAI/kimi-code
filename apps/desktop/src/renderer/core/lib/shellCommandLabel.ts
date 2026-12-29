@@ -221,9 +221,10 @@ const BENIGN_BLOCKERS_RE = /(?:exit(?:ed)?(?:\s+with)?\s+code:?\s*(?!1\b)\d+|com
 function gitSubcommand(command: string): string {
   const match = /(?:^|[\s;&|"'])git\s+([\s\S]*)$/.exec(command);
   if (!match) return '';
-  const parts = match[1].trim().split(/\s+/);
+  const parts = (match[1] ?? '').trim().split(/\s+/);
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
+    if (part === undefined) continue;
     if (part === '-C' || part === '-c' || part === '--git-dir' || part === '--work-tree') {
       i++;
       continue;
