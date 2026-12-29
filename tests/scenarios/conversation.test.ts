@@ -960,6 +960,23 @@ describe('conversation over KAP', () => {
     expect((await kap.session(session.id)).last_turn_outcome).toBeUndefined();
   });
 
+  test('reports the kind and the HTTP status of a failed model request to a connected client, over REST and after a restart', async ({ kap, model }) => {
+    model.script(httpError(401, { message: 'The API key was rejected.' }));
+    const session = await kap.createSession();
+    const client = await kap.connect();
+    await client.subscribe(session.id);
+
+    await kap.prompt(session.id, 'hello');
+    await kap.waitIdle(session.id);
+    await client.waitFor((frame) => frame.type === 'turn.ended' && frame['session_id'] === session.id);
+
+    const failed = [{ outcome: 'failed', error: { code: 'provider.auth_error', status_code: 401, message: 'The API key was rejected.' } }];
+    expect(client.turns(session.id)).toMatchObject(failed);
+    expect(await kap.turns(session.id)).toMatchObject(failed);
+    await kap.restart();
+    expect(await kap.turns(session.id)).toMatchObject(failed);
+  });
+
   test('continues an interrupted or failed turn and refuses when nothing is left to continue or a turn is running', async ({ kap, model }) => {
     model.script(
       held('interrupted-answer', say(['half-1 ', 'half-2']), 1),
