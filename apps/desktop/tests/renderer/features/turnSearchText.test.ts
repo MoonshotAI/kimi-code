@@ -53,6 +53,17 @@ function makeBlockState(toolId: string, entries: [string, unknown][]): Map<strin
   return new Map<string, unknown>([['blocks:visible-blocks', visible]]);
 }
 
+function makeSoleRunBlockState(toolId: string, entries: [string, unknown][], sourceIndex = 0): Map<string, unknown> {
+  const card = new Map<string, unknown>(entries);
+  const openKey = `activity:${toolId}`;
+  const runState = new Map<string, unknown>([
+    [openKey, true],
+    [`blocks:${openKey}`, new Map<string, Map<string, unknown>>([[toolId, card]])],
+  ]);
+  const visible = new Map<string, Map<string, unknown>>([[`activity-run-${sourceIndex}`, runState]]);
+  return new Map<string, unknown>([['blocks:visible-blocks', visible]]);
+}
+
 describe('extractTurnSearchSegments', () => {
   it('matches rendered markdown across inline formatting, headings, lists, tables, links, and code blocks', () => {
     const turn: ChatTurn = {
@@ -274,7 +285,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(todoTurn, 'Run paired bench', baseOpts)).toBe(1);
     expect(countInTurn(todoTurn, 'Verify Windows CI', baseOpts)).toBe(0);
     expect(countInTurn(todoTurn, '1 / 3', baseOpts)).toBe(1);
-    const todoOpen = makeBlockState('todo-1', [['tool:todo-1:open', true]]);
+    const todoOpen = makeSoleRunBlockState('todo-1', [['tool:todo-1:open', true]]);
     expect(countInTurn(todoTurn, 'Verify Windows CI', { ...baseOpts, rowState: () => todoOpen })).toBe(1);
     expect(countInTurn(todoTurn, 'Prepare fixture', { ...baseOpts, rowState: () => todoOpen })).toBe(1);
 
@@ -305,9 +316,9 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(swarmTurn, 'Track Reviewer', baseOpts)).toBe(1);
     expect(countInTurn(swarmTurn, '01', baseOpts)).toBe(1);
     expect(countInTurn(swarmTurn, 'Found shadow host bug', baseOpts)).toBe(0);
-    const swarmRowExpanded = makeBlockState('sw-1', [['tool:sw-1:openRows', ['Track Reviewer']]]);
+    const swarmRowExpanded = makeSoleRunBlockState('sw-1', [['tool:sw-1:openRows', ['Track Reviewer']]]);
     expect(countInTurn(swarmTurn, 'Found shadow host bug', { ...baseOpts, rowState: () => swarmRowExpanded })).toBe(1);
-    const swarmClosed = makeBlockState('sw-1', [['tool:sw-1:open', false]]);
+    const swarmClosed = makeSoleRunBlockState('sw-1', [['tool:sw-1:open', false]]);
     expect(countInTurn(swarmTurn, 'Parallel review pass', { ...baseOpts, rowState: () => swarmClosed })).toBe(1);
     expect(countInTurn(swarmTurn, 'Track Reviewer', { ...baseOpts, rowState: () => swarmClosed })).toBe(0);
 
@@ -334,7 +345,7 @@ describe('extractTurnSearchSegments', () => {
     };
     expect(countInTurn(editTurn, 'search.ts', baseOpts)).toBe(1);
     expect(countInTurn(editTurn, 'newLimit', baseOpts)).toBe(0);
-    const editOpen = makeBlockState('ed-1', [['tool:ed-1:open', true]]);
+    const editOpen = makeSoleRunBlockState('ed-1', [['tool:ed-1:open', true]]);
     expect(countInTurn(editTurn, 'search.ts', { ...baseOpts, rowState: () => editOpen })).toBe(1);
     expect(countInTurn(editTurn, 'newLimit', { ...baseOpts, rowState: () => editOpen })).toBe(1);
 
@@ -357,7 +368,7 @@ describe('extractTurnSearchSegments', () => {
     };
     expect(countInTurn(writeTurn, msg('tools.chip.created'), baseOpts)).toBe(1);
     expect(countInTurn(writeTurn, 'createdToken', baseOpts)).toBe(0);
-    const writeOpen = makeBlockState('wr-1', [['tool:wr-1:open', true]]);
+    const writeOpen = makeSoleRunBlockState('wr-1', [['tool:wr-1:open', true]]);
     expect(countInTurn(writeTurn, 'createdToken', { ...baseOpts, rowState: () => writeOpen })).toBe(1);
 
     const longCommand = `echo ${'x'.repeat(140)} tailSentinelCommand`;
@@ -381,7 +392,7 @@ describe('extractTurnSearchSegments', () => {
     };
     expect(countInTurn(bashTurn, 'tailSentinelCommand', baseOpts)).toBe(1);
     expect(countInTurn(bashTurn, '/workspace/pkg', baseOpts)).toBe(0);
-    const bashOpen = makeBlockState('bash-1', [['tool:bash-1:open', true]]);
+    const bashOpen = makeSoleRunBlockState('bash-1', [['tool:bash-1:open', true]]);
     expect(countInTurn(bashTurn, '/workspace/pkg', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
     expect(countInTurn(bashTurn, 'cwd', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
     expect(countInTurn(bashTurn, 'command stdout line', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
@@ -417,7 +428,7 @@ describe('extractTurnSearchSegments', () => {
     };
     expect(countInTurn(readTurn, msg('tools.chip.lines', { count: 2 }), baseOpts)).toBe(1);
     expect(countInTurn(readTurn, 'const alpha = 1;', baseOpts)).toBe(0);
-    const readOpen = makeBlockState('rd-1', [['tool:rd-1:open', true]]);
+    const readOpen = makeSoleRunBlockState('rd-1', [['tool:rd-1:open', true]]);
     expect(countInTurn(readTurn, 'const alpha = 1;', { ...baseOpts, rowState: () => readOpen })).toBe(1);
 
     const grepTurn: ChatTurn = {
@@ -441,7 +452,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(grepTurn, 'needlePattern', baseOpts)).toBe(1);
     expect(countInTurn(grepTurn, 'apps/desktop', baseOpts)).toBe(1);
     expect(countInTurn(grepTurn, msg('tools.chip.results', { count: 1 }), baseOpts)).toBe(1);
-    const grepOpen = makeBlockState('gr-1', [['tool:gr-1:open', true]]);
+    const grepOpen = makeSoleRunBlockState('gr-1', [['tool:gr-1:open', true]]);
     expect(countInTurn(grepTurn, 'src/a.ts:12', { ...baseOpts, rowState: () => grepOpen })).toBe(1);
 
     const globTurn: ChatTurn = {
@@ -465,7 +476,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(globTurn, '**/*.vue', baseOpts)).toBe(1);
     expect(countInTurn(globTurn, 'src/features', baseOpts)).toBe(1);
     expect(countInTurn(globTurn, msg('tools.chip.files', { count: 2 }), baseOpts)).toBe(1);
-    const globOpen = makeBlockState('gl-1', [['tool:gl-1:open', true]]);
+    const globOpen = makeSoleRunBlockState('gl-1', [['tool:gl-1:open', true]]);
     expect(countInTurn(globTurn, 'src/features/B.vue', { ...baseOpts, rowState: () => globOpen })).toBe(1);
   });
 
@@ -534,7 +545,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(bgAskTurn, msg('tools.ask.waiting'), baseOpts)).toBe(1);
     expect(countInTurn(bgAskTurn, 'TAIL_TOKEN_Q1', baseOpts)).toBe(0);
     expect(countInTurn(bgAskTurn, q2, baseOpts)).toBe(0);
-    const expanded = makeBlockState('ask-bg', [['tool:ask-bg:open', true]]);
+    const expanded = makeSoleRunBlockState('ask-bg', [['tool:ask-bg:open', true]]);
     expect(countInTurn(bgAskTurn, 'TAIL_TOKEN_Q1', { ...baseOpts, rowState: () => expanded })).toBe(1);
     expect(countInTurn(bgAskTurn, q2, { ...baseOpts, rowState: () => expanded })).toBe(1);
   });
@@ -560,7 +571,7 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(browserTurn, 'Confirm purchase', { ...baseOpts, browserContexts })).toBe(1);
     expect(countInTurn(browserTurn, 'https://shop.example.com/cart', { ...baseOpts, browserContexts })).toBe(0);
     expect(countInTurn(browserTurn, '8000 ms', { ...baseOpts, browserContexts })).toBe(0);
-    const browserOpen = makeBlockState('br-click-1', [['tool:br-click-1:open', true]]);
+    const browserOpen = makeSoleRunBlockState('br-click-1', [['tool:br-click-1:open', true]]);
     expect(countInTurn(browserTurn, 'https://shop.example.com/cart', { ...baseOpts, browserContexts, rowState: () => browserOpen })).toBe(1);
     expect(countInTurn(browserTurn, '8000 ms', { ...baseOpts, browserContexts, rowState: () => browserOpen })).toBe(1);
 
@@ -734,7 +745,7 @@ describe('extractTurnSearchSegments', () => {
       ],
     };
     const cronContexts = new Map([['cd-1', { id: 'job-9', cron: '0 9 * * *', prompt: 'RECALLED_CRON_PROMPT', recurring: 'true' }]]);
-    const cronOpen = makeBlockState('cd-1', [['tool:cd-1:open', true]]);
+    const cronOpen = makeSoleRunBlockState('cd-1', [['tool:cd-1:open', true]]);
     expect(
       countInTurn(cronDelTurn, 'RECALLED_CRON_PROMPT', { ...baseOpts, cronContexts, rowState: () => cronOpen }),
     ).toBe(1);
@@ -771,7 +782,7 @@ describe('extractTurnSearchSegments', () => {
       t: (key) => (key === 'tools.bgTask.status.completed' ? '已完成' : key === 'tools.bgTask.kind.process' ? '命令' : msg(key)),
     };
     expect(countInTurn(bgTaskTurn, '已完成', zhBgOpts)).toBe(1);
-    const bgOpen = makeBlockState('bg-1', [['tool:bg-1:open', true]]);
+    const bgOpen = makeSoleRunBlockState('bg-1', [['tool:bg-1:open', true]]);
     expect(countInTurn(bgTaskTurn, '已完成', { ...zhBgOpts, rowState: () => bgOpen })).toBe(2);
     expect(countInTurn(bgTaskTurn, '命令', { ...zhBgOpts, rowState: () => bgOpen })).toBe(1);
 
@@ -837,9 +848,9 @@ describe('extractTurnSearchSegments', () => {
       text: '',
       blocks: [{ kind: 'tool', tool: restBrowserTool }],
     };
-    const brCardOpen = makeBlockState('br-rest-1', [['tool:br-rest-1:open', true]]);
+    const brCardOpen = makeSoleRunBlockState('br-rest-1', [['tool:br-rest-1:open', true]]);
     expect(countInTurn(restBrowserTurn, 'REST_SECRET_VAL', { ...baseOpts, rowState: () => brCardOpen })).toBe(0);
-    const brRestOpen = makeBlockState('br-rest-1', [
+    const brRestOpen = makeSoleRunBlockState('br-rest-1', [
       ['tool:br-rest-1:open', true],
       ['tool:br-rest-1:browser-rest', true],
     ]);
@@ -859,7 +870,7 @@ describe('extractTurnSearchSegments', () => {
       text: '',
       blocks: [{ kind: 'tool', tool: urlBrowserTool }],
     };
-    const urlOpen = makeBlockState('br-url-1', [['tool:br-url-1:open', true]]);
+    const urlOpen = makeSoleRunBlockState('br-url-1', [['tool:br-url-1:open', true]]);
     expect(countInTurn(urlBrowserTurn, '搜索词', { ...baseOpts, rowState: () => urlOpen })).toBeGreaterThanOrEqual(1);
     expect(countInTurn(urlBrowserTurn, 'HIDDEN_URL_SUFFIX_9999999', { ...baseOpts, rowState: () => urlOpen })).toBe(0);
 
@@ -898,7 +909,7 @@ describe('extractTurnSearchSegments', () => {
       ],
     };
     expect(countInTurn(skillTurn, 'SKILL_TAIL_TOKEN', baseOpts)).toBe(0);
-    const skillOpen = makeBlockState('sk-1', [['tool:sk-1:open', true]]);
+    const skillOpen = makeSoleRunBlockState('sk-1', [['tool:sk-1:open', true]]);
     expect(countInTurn(skillTurn, 'SKILL_TAIL_TOKEN', { ...baseOpts, rowState: () => skillOpen })).toBe(1);
 
     const longGenericArg = `${'generic-tool-payload-segment '.repeat(8)}GENERIC_TAIL_TOKEN`;
@@ -920,7 +931,7 @@ describe('extractTurnSearchSegments', () => {
       ],
     };
     expect(countInTurn(genericTurn, 'GENERIC_TAIL_TOKEN', baseOpts)).toBe(0);
-    const genericOpen = makeBlockState('gen-1', [['tool:gen-1:open', true]]);
+    const genericOpen = makeSoleRunBlockState('gen-1', [['tool:gen-1:open', true]]);
     expect(countInTurn(genericTurn, 'GENERIC_TAIL_TOKEN', { ...baseOpts, rowState: () => genericOpen })).toBe(1);
   });
 
@@ -1080,7 +1091,7 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    const bashOpen = makeBlockState('bash-lines', [['tool:bash-lines:open', true]]);
+    const bashOpen = makeSoleRunBlockState('bash-lines', [['tool:bash-lines:open', true]]);
     expect(countInTurn(bashTurn, 'alphaLine', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
     expect(countInTurn(bashTurn, 'betaLine', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
     expect(countInTurn(bashTurn, 'alphaLine betaLine', { ...baseOpts, rowState: () => bashOpen })).toBe(0);
@@ -1106,7 +1117,7 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    const editOpen = makeBlockState('ed-boundary', [['tool:ed-boundary:open', true]]);
+    const editOpen = makeSoleRunBlockState('ed-boundary', [['tool:ed-boundary:open', true]]);
     expect(countInTurn(editTurn, 'const newToken = 2;', { ...baseOpts, rowState: () => editOpen })).toBe(1);
     expect(countInTurn(editTurn, '+const newToken', { ...baseOpts, rowState: () => editOpen })).toBe(0);
     expect(countInTurn(editTurn, '-const oldToken', { ...baseOpts, rowState: () => editOpen })).toBe(0);
@@ -1137,7 +1148,7 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    const cronOpen = makeBlockState('cl-1', [['tool:cl-1:open', true]]);
+    const cronOpen = makeSoleRunBlockState('cl-1', [['tool:cl-1:open', true]]);
     expect(countInTurn(cronListTurn, 'Nightly audit', { ...baseOpts, rowState: () => cronOpen })).toBe(1);
     expect(countInTurn(cronListTurn, 'job_77', { ...baseOpts, rowState: () => cronOpen })).toBe(1);
     expect(countInTurn(cronListTurn, msg('tools.cron.recurring.yes'), { ...baseOpts, rowState: () => cronOpen })).toBe(1);
@@ -1188,7 +1199,7 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    const waitOpen = makeBlockState('wf-1', [['tool:wf-1:open', true]]);
+    const waitOpen = makeSoleRunBlockState('wf-1', [['tool:wf-1:open', true]]);
     expect(countInTurn(waitTurn, msg('tools.waitfor.field.timeout'), { ...baseOpts, rowState: () => waitOpen })).toBe(1);
     expect(countInTurn(waitTurn, '1m', { ...baseOpts, rowState: () => waitOpen })).toBe(1);
     expect(countInTurn(waitTurn, msg('tools.waitfor.field.finishedDuringWait'), { ...baseOpts, rowState: () => waitOpen })).toBe(1);

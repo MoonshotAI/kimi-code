@@ -7,6 +7,7 @@ import { track } from '../../client/contracts';
 import { PinScrollKey } from '../../core/contracts';
 import { useToolRowHoverIntent } from './tool-calls/useToolRowHoverIntent';
 import { useScrollFade } from './useScrollFade';
+import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
 import './scrollFade.css';
 
 const props = withDefaults(
@@ -25,10 +26,19 @@ const props = withDefaults(
 const open = useHistoryState('thinking:open', false);
 const { t } = useI18n();
 
+const soleOpen = inject(SoleItemOpenKey, undefined);
+watch(
+  () => soleOpen?.value,
+  (value) => {
+    if (value !== undefined) open.value = value;
+  },
+  { immediate: true },
+);
+
 watch(
   () => props.streaming,
   (now, prev) => {
-    if (prev && !now) open.value = false;
+    if (prev && !now && soleOpen?.value !== true) open.value = false;
   },
 );
 

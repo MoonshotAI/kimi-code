@@ -8,7 +8,10 @@ import { cleanup, render } from './helpers/dom';
 
 vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'));
 
-const items = [{ kind: 'thinking', thinking: 'Checking the file', durationMs: 1000, sourceIndex: 0 }];
+const items = [
+  { kind: 'thinking', thinking: 'Checking the file', durationMs: 1000, sourceIndex: 0 },
+  { kind: 'thinking', thinking: 'Reading the output', durationMs: 800, sourceIndex: 1 },
+];
 
 afterEach(cleanup);
 
@@ -39,4 +42,16 @@ it.each([
   await nextTick();
   expect(button().getAttribute('aria-expanded')).toBe('false');
   expect(getComputedStyle(details()).transition).not.toBe('none');
+});
+
+it('keeps a single-item activity run collapsed while running and opens it on click', async () => {
+  const single = [{ kind: 'tool', sourceIndex: 0, tool: { id: 't-single', name: 'Read', arg: '{}', status: 'running' } }] as never;
+  const { host } = render(ActivityRun, () => ({ items: single, live: true }));
+  await nextTick();
+  const details = host.querySelector<HTMLElement>('.ar-body')!;
+  const button = host.querySelector<HTMLButtonElement>('.ar-head')!;
+  expect(details.classList.contains('open')).toBe(false);
+  button.click();
+  await nextTick();
+  expect(button.getAttribute('aria-expanded')).toBe('true');
 });

@@ -209,7 +209,7 @@ describe('assistantRenderBlocks progress updates', () => {
     const rendered = assistantRenderBlocks(
       assistant([tool('read-1', 'Read'), tool('notify-1', 'NotifyUser', 'running')]),
     );
-    expect(rendered.map((block) => block.kind)).toEqual(['tool', 'tool']);
+    expect(rendered.map((block) => block.kind)).toEqual(['activity-run', 'tool']);
   });
 
   it('leaves a failed update call inside the activity run', () => {
@@ -235,9 +235,9 @@ describe('assistantRenderBlocks progress updates', () => {
       'activity-run',
     ]);
     expect(splitAssistantFold(t, { notifyUserEnabled: true }).folded.map((block) => block.kind)).toEqual([
+      'activity-run',
       'tool',
-      'tool',
-      'tool',
+      'activity-run',
     ]);
   });
 
@@ -258,7 +258,7 @@ describe('assistantRenderBlocks progress updates', () => {
         { kind: 'text', text: 'Fixed it.' },
       ]),
     );
-    expect(fold.folded.map((block) => block.kind)).toEqual(['tool', 'tool', 'tool']);
+    expect(fold.folded.map((block) => block.kind)).toEqual(['activity-run', 'tool', 'activity-run']);
     expect(fold.visible.map((block) => block.kind)).toEqual(['text']);
   });
 

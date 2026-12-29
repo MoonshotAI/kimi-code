@@ -201,10 +201,10 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
 
   const flushRun = () => {
     const [only] = run;
-    if (run.length === 1 && only) {
-      rendered.push(only);
-    } else if (run.length > 1) {
+    if (run.length > 1 || (run.length === 1 && only?.kind === 'tool')) {
       rendered.push({ kind: 'activity-run', items: run });
+    } else if (run.length === 1 && only) {
+      rendered.push(only);
     }
     run = [];
   };

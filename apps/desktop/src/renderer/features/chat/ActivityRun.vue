@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, ref, watch } from 'vue';
+import { computed, inject, nextTick, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../ui';
 import { HistoryStateKey, PinScrollKey } from '../../core/contracts';
@@ -19,6 +19,7 @@ import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
 import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { provideToolRowHoverIntentGroup } from './tool-calls/useToolRowHoverIntent';
+import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
 import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
@@ -73,9 +74,18 @@ const runStatus = computed<'running' | 'error' | 'done'>(() => {
   return 'done';
 });
 
+const isSole = computed(() => props.items.length === 1);
+const soleInnerOpen = ref(false);
+provide(SoleItemOpenKey, computed({
+  get: () => (isSole.value ? soleInnerOpen.value : undefined),
+  set: (value) => {
+    if (isSole.value && value !== undefined) soleInnerOpen.value = value;
+  },
+}));
+
 const historyState = inject(HistoryStateKey, undefined);
 const openKey = `activity:${props.items[0] ? itemKey(props.items[0]) : ''}`;
-const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running'));
+const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running' && !isSole.value));
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const { activityRunFolding } = useActivityRunFolding();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
@@ -104,24 +114,30 @@ const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
 
 watch(
-  runStatus,
-  (status, prev) => {
+  [runStatus, isSole],
+  ([status, sole], old) => {
+    const prevStatus = old?.[0];
+    const prevSole = old?.[1];
     if (status === 'running') {
-      if (prev !== undefined && prev !== 'running') open.value = true;
+      if (!sole && prevStatus !== undefined && (prevStatus !== 'running' || prevSole === true)) open.value = true;
       return;
     }
-    if (prev === 'running') foldOnCompletion();
+    if (prevStatus === 'running') {
+      foldOnCompletion();
+      soleInnerOpen.value = false;
+    }
   },
   { immediate: true },
 );
 
 watch(activityRunFolding, () => {
-  open.value = runStatus.value === 'running';
+  open.value = runStatus.value === 'running' && !isSole.value;
 });
 
 function toggle(): void {
   if (props.forceOpen) return;
   open.value = !open.value;
+  if (isSole.value) soleInnerOpen.value = open.value;
   if (props.streaming) return;
   const el = headEl.value;
   if (el) nextTick(() => pinScroll(el));
@@ -133,7 +149,12 @@ const { t } = useI18n();
 const live = computed(() => summarizeLive(t, props.items, currentItem.value, browserSummary.value));
 const settled = computed(() => summarizeActivity(t, props.items, { browser: browserSummary.value }));
 
+const pureThinking = computed(() => props.items.length > 0 && props.items.every((item) => item.kind === 'thinking'));
+
 const displayClauses = computed<SummaryClause[]>(() => {
+  if (pureThinking.value) {
+    return [{ fragments: [{ text: t(runStatus.value === 'running' ? 'thinking.streaming' : 'thinking.panelTitle'), tone: 'normal' }] }];
+  }
   if (runStatus.value !== 'running') return settled.value.clauses;
   const clauses: SummaryClause[] = [];
   if (live.value.current) clauses.push(live.value.current);
@@ -142,6 +163,7 @@ const displayClauses = computed<SummaryClause[]>(() => {
 });
 
 const plainTitle = computed(() => {
+  if (pureThinking.value) return t(runStatus.value === 'running' ? 'thinking.streaming' : 'thinking.panelTitle');
   const summary = runStatus.value === 'running' ? live.value.plain : settled.value.plain;
   const detail = runStatus.value === 'running' ? live.value.detail : settled.value.detail;
   return [summary, detail].filter(Boolean).join(' · ');

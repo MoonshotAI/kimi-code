@@ -1782,12 +1782,7 @@ function pushActivityRun(
   const isOpen = ctx.inspector || !ctx.activityRunFolding || state?.get(openKey) === true;
 
   if (ctx.inspector || ctx.activityRunFolding) {
-    const durationMs = state?.get(`${openKey}:duration`) as number | undefined;
-    const summary = summarizeActivity(t, items, {
-      durationMs,
-      locale,
-      browser: { contextOf, recovered: folded.recovered },
-    });
+    const pureThinking = items.length > 0 && items.every((item) => item.kind === 'thinking');
     const runStatus = items.some((item) => item.kind === 'tool' && item.tool.status === 'running')
       ? 'running'
       : items.some((item) => item.kind === 'tool' && browserToolFailed(item.tool) && !folded.recovered.has(item.tool))
@@ -1795,10 +1790,18 @@ function pushActivityRun(
         : 'done';
     builder.pushBlock(runStatus);
     builder.breakBlock();
-    summary.clauses.forEach((clause, ci) => {
-      if (ci > 0) builder.push(' · ');
-      for (const frag of clause.fragments) builder.push(frag.text);
-    });
+    if (pureThinking) {
+      builder.pushBlock(t(runStatus === 'running' ? 'thinking.streaming' : 'thinking.panelTitle'));
+    } else {
+      const summary = summarizeActivity(t, items, {
+        locale,
+        browser: { contextOf, recovered: folded.recovered },
+      });
+      summary.clauses.forEach((clause, ci) => {
+        if (ci > 0) builder.push(' · ');
+        for (const frag of clause.fragments) builder.push(frag.text);
+      });
+    }
     builder.breakBlock();
   }
 
