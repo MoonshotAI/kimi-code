@@ -75,7 +75,6 @@ export class PromptPredictionController {
     this.host.state.ui.requestRender();
     void target.session.predictNextPrompt({
       predictionId: active.predictionId,
-      expectedTurnId: active.turnId,
     })
       .then((prediction) => {
         if (this.active !== active) return;
