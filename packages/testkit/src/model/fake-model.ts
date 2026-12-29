@@ -578,6 +578,7 @@ export class FakeModelImpl implements FakeModel {
     const body = reply && 'body' in reply ? reply.body : undefined;
     const index = this.fileUploads.length;
     const upload = {
+      observedAt: performance.now(),
       index,
       id: typeof body === 'object' && body !== null && 'id' in body && typeof body.id === 'string' ? body.id : `file-${index}`,
       ...facts,

@@ -1,4 +1,5 @@
 export type View =
+  | { timedPrompt: string }
   | { session: string; message: string; draft: string; focused?: boolean }
   | { path: string; line?: string };
 
@@ -67,6 +68,9 @@ export function codingVisible(target: Target) {
       return file.classList.contains('is-selected') &&
         Array.from(panel.querySelectorAll('[data-panel-content] [data-line] .hl-text')).some(row => readable(row, line));
     }) && performance.now();
+  }
+  if ('timedPrompt' in target) {
+    return Array.from(document.querySelectorAll('.chat-scroll .u-text')).some(row => readable(row, target.timedPrompt, false)) && performance.now();
   }
   if ('prompt' in target) {
     return Array.from(document.querySelectorAll('.chat-scroll .u-text')).some(row => readable(row, target.prompt, false));

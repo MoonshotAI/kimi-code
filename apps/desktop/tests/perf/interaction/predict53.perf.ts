@@ -32,7 +32,8 @@ function sizes(r:ModelRequest) {
     at:r.receivedAt, end:r.settledAt,step:r.metadata?.stepReason };
 }
 
-async function round(defaults:boolean, photo:Buffer|undefined, label:string) {
+async function round(mode:string, photo:Buffer|undefined, label:string) {
+  const defaults=mode!=='off';
   const result:Record<string,unknown>={label,defaults,photo:photo?.length??0,sha:process.env['GITHUB_SHA'],run:process.env['GITHUB_RUN_ID'],
     attempt:process.env['GITHUB_RUN_ATTEMPT'],platform:process.platform,node:process.version,surface:process.env['PERF_SURFACE']??'web',cores:cpus().length,up:uptime()};
   const stage=async (s:string)=>{result['stage']=s;await write(label,result);};
@@ -50,8 +51,14 @@ async function round(defaults:boolean, photo:Buffer|undefined, label:string) {
       page.setDefaultTimeout(12000);
       const calls:number[]=[];
       const uploadsAt:number[]=[];
+      const sentToKap:number[]=[];
+      const ack:number[]=[];
+      page.on('response',r=>{
+        if(r.request().method()==='PUT'&&r.url().includes('/prompts/'))ack.push(now());
+      });
       page.on('request',r=>{
         const url=new URL(r.url());
+        if(url.pathname.includes('/prompts/')&&r.method()==='PUT')sentToKap.push(now());
         if(url.pathname.endsWith(':predict-prompt'))calls.push(now());
         if(url.pathname.endsWith('/files')&&r.method()==='POST')uploadsAt.push(now());
       });
@@ -70,7 +77,22 @@ async function round(defaults:boolean, photo:Buffer|undefined, label:string) {
       const main=()=>model.requests('main').slice(begin);
       const pred=()=>lane.requests().slice(Number(defaults));
       model.script(held('ask',say(first)),held('manual',say(second)),held('third',say(third)),say(fourth));
-      if(defaults)lane.script(held('suggest',yes),yes);
+      if(defaults)lane.script(mode==='settled'?no:held('suggest',yes),yes);
+      const sendNow=async(text:string,idx:number)=>{
+        const started=socket.waitFor(f=>f.type==='turn.started'&&f['session_id']===id&&f['agent_id']==='main',{after:socket.frames.length}).then(()=>now());
+        let pressed=0;
+        const echoed=await measureAction(page,{key:'enter'},{timedPrompt:text},async()=>{
+          pressed=now();
+          await page.keyboard.press('Enter');
+        });
+        const [request,turn]=await Promise.all([gates[idx]!.reached({timeoutMs:7000}),started]);
+        const clock=await syncClock(page);
+        const cap=idx===0 && photo ? (model.uploads()[0] as unknown as {observedAt:number}).observedAt-pressed : null;
+        await expect.poll(()=>ack.length).toBe(idx+1);
+        result['stages'+idx]={put:sentToKap[idx]!-pressed,ack:ack[idx]!-pressed,turn:turn-pressed,receive:request.receivedAt-pressed,
+          upload:cap,feedback:echoed.feedback,echo:echoed.shown+clock.offset-pressed,uncertainty:clock.uncertainty};
+        return {pressed,request};
+      };
       try{
         let picked:number|undefined;
         if(photo){
@@ -88,9 +110,8 @@ async function round(defaults:boolean, photo:Buffer|undefined, label:string) {
         await field.click();
         await page.keyboard.insertText(question);
         await waitForFeedback(send);
-        const start=now();if(picked!==undefined)result['pickToSend']=start-picked;
-        await page.keyboard.press('Enter');
-        const one=await g1!.reached();
+        const {pressed:start,request:one}=await sendNow(question,0);
+        if(picked!==undefined)result['pickToSend']=start-picked;
         result['firstRequest']=one.receivedAt-start;
         expect(one.userTextsSinceReply.join(' ')).toContain(question);
         expect(imageUrls(one)).toHaveLength(Number(!!photo));
@@ -107,14 +128,17 @@ async function round(defaults:boolean, photo:Buffer|undefined, label:string) {
         expect((await field.innerText()).trim()).toBe(manual);
         await waitForFeedback(send);
         const heldAtSend=pred()[0]?.state??'absent';
-        const sent=now();await page.keyboard.press('Enter');
-        const two=await g2!.reached({timeoutMs:7000});
+        const {pressed:sent,request:two}=await sendNow(manual,1);
         result['manual']={fromEnd:two.receivedAt-done,dispatch:two.receivedAt-sent,heldAtSend,
           predFromEnd:pred()[0]?pred()[0]!.receivedAt-done:null,predVsKey:pred()[0]?pred()[0]!.receivedAt-(key.received+offset.offset):null};
         expect(two.userTextsSinceReply).toEqual([manual]);
         expect(two.texts('assistant')).toContain(first);
-        if(defaults){
+        if(mode==='settled'){
+          expect(heldAtSend).toBe('finished');
+          expect(pred()[0]!.settledAt!).toBeLessThan(sent);
+        }else if(defaults){
           expect(heldAtSend).toBe('held');
+          expect(pred()[0]!.settledAt! >= sent || pred()[0]!.state==='held').toBe(true);
           await expect.poll(()=>pred()[0]?.state).toBe('aborted');
           result['cancel']=pred()[0]!.settledAt!-sent;
           slow!.release();released=true;
@@ -221,13 +245,16 @@ it('times predictions and queued input without consuming a scripted primary requ
   const local=!process.env['CI'];
   const count=local?1:6;
   const failed:string[]=[];
-  for(let i=0;i<count;i++)for(const image of (i%2?[false,true]:[true,false])){
-    for(const defaults of ((i+(image?1:0))%2?[true,false]:[false,true])){
-      const label=[i,image?'image':'text',defaults?'default':'off'].join('-');
+  const modes=['off','pending','settled'];
+  for(let i=0;i<count;i++){
+    const order=modes.slice(i%3).concat(modes.slice(0,i%3));
+    if(i>=3)order.reverse();
+    order.splice(i%2?order.indexOf('pending'):order.indexOf('pending')+1,0,'image');
+    for(const mode of order){
+      const label=[i,mode].join('-');
       console.log(label);
-      try{await round(defaults,image?png:undefined,label);}catch(e){
-        failed.push(label);
-        console.error(label,String(e).slice(0,440));
+      try{await round(mode,mode==='image'?png:undefined,label);}catch(e){
+        failed.push(label);console.error(label,String(e).slice(0,420));
         if(local||failed.length===3)throw e;
       }
     }

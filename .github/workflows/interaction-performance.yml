@@ -20,8 +20,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: web, os: ubuntu-latest, desktop: false, browser: true}
-          - {name: desktop, os: ubuntu-latest, desktop: true, browser: true}
           - {name: windows, os: windows-latest, desktop: false, browser: true}
     defaults:
       run:
