@@ -162,9 +162,9 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 | `TaskOutput` | 自动放行 | 读取后台任务的增量输出，或等待后台任务结束 |
 | `TaskStop` | 需审批 | 停止正在运行的后台任务 |
 
-**`TaskList`** 返回后台任务列表，包含 `task_id`、状态、描述、可读的 `Wall time`（已耗时）、ISO 格式的 `started_at`（结束后含 `ended_at`）以及 `output_size_bytes`。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100；超出时会附总数提示）。
+**`TaskList`** 返回后台任务列表，包含 `task_id`、状态、描述、可读的 `task_elapsed`（任务已运行时长，非工具调用耗时）、ISO 格式的 `started_at`（结束后含 `ended_at`）以及 `output_size_bytes`。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100；超出时会附总数提示）。
 
-**`TaskOutput`** 立即读取后台任务的输出，或等待任务结束、超时或收到 steer 消息。`timeout` 以秒为单位，范围为 0–1500（最多 25 分钟）。省略 `timeout` 或传 `0` 时必须指定 `task_id`。任务仍在运行时会立即返回快照（`output_status: snapshot`）。
+**`TaskOutput`** 立即读取后台任务的输出，或等待任务结束、超时或收到 steer 消息。`timeout` 以秒为单位，范围为 0–1500（最多 25 分钟）。省略 `timeout` 或传 `0` 时必须指定 `task_id`。任务仍在运行时会立即返回快照（`output_status: snapshot`）。任务记录包含 `task_elapsed`（任务自身已运行时长，与工具调用耗时区分），并说明本次调用在等待多久后获取到该输出。
 
 指定 `task_id` 后，首次预览在 `[new_output]` 中显示日志末尾最多 32 KiB 的内容，还可能在 `[earlier_context]` 中附上紧邻这段内容的前几行。后续读取在 `[new_output]` 中显示新增内容的末尾最多 32 KiB，并可能在 `[old_output]` 中重复显示已读的内容。两种上下文各自最多 20 行、4 KiB。
 
