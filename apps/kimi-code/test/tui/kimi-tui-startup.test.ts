@@ -5371,7 +5371,9 @@ describe('animation frame interval wiring', () => {
         if (times.length < 4) ui.requestAnimationFrame(step);
       };
       ui.requestAnimationFrame(step);
+      ui.start();
       vi.advanceTimersByTime(1_000);
+      ui.stop();
       return times.slice(1).map((time, index) => time - (times[index] ?? 0));
     };
 

@@ -1,15 +1,12 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import {
-	type AnimationClock,
-	AnimationFrameScheduler,
-	type AnimationFrameSource,
-	startAnimationFrames,
-	stopAnimationFrames,
-} from "../src/animation-frame.ts";
+import { type AnimationClock, AnimationFrameScheduler, animationFrames } from "../src/animation-frame.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { Box, DOM_ELEMENT, type DomComponent, ScrollView, TextBlock } from "../src/dom/index.ts";
+import { TuiAltScreen } from "../src/tui-alt-screen.ts";
+import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { TestTui } from "./test-tui.ts";
+import { VirtualTerminal } from "./virtual-terminal.ts";
 
 function manualClock() {
 	let time = 0;
@@ -36,28 +33,8 @@ function manualClock() {
 		fire: () => {
 			for (const timer of timers.splice(0)) timer.callback();
 		},
-	};
-}
-
-/** A source that hands out frames when it is told to. */
-function manualSource() {
-	const requests = new Map<number, (time: number) => void>();
-	let next = 100;
-	const source: AnimationFrameSource = {
-		requestAnimationFrame: (callback) => {
-			requests.set(++next, callback);
-			return next;
-		},
-		cancelAnimationFrame: (handle) => void requests.delete(handle),
-	};
-	return {
-		source,
-		requests,
-		frame: (time: number) => {
-			const due = [...requests.values()];
-			requests.clear();
-			for (const callback of due) callback(time);
-		},
+		/** Has the frames of the screens that run come from this clock, until a screen starts while none runs. */
+		install: () => void Object.assign(animationFrames, { clock }),
 	};
 }
 
@@ -97,57 +74,183 @@ describe("AnimationFrameScheduler.runDueFrame", () => {
 	});
 });
 
-describe("the global requestAnimationFrame", () => {
-	it("asks the screen that was started last and still runs", () => {
-		const first = manualSource();
-		const second = manualSource();
-		const calls: string[] = [];
-		startAnimationFrames(first.source);
-		requestAnimationFrame((time) => calls.push(`first ${time}`));
-		startAnimationFrames(second.source);
-		requestAnimationFrame((time) => calls.push(`second ${time}`));
-		assert.deepStrictEqual([first.requests.size, second.requests.size], [1, 1]);
-		stopAnimationFrames(second.source);
-		requestAnimationFrame((time) => calls.push(`third ${time}`));
-		assert.deepStrictEqual([first.requests.size, second.requests.size], [2, 1]);
-		first.frame(1);
-		assert.deepStrictEqual(calls, ["first 1", "third 1"]);
-		stopAnimationFrames(first.source);
-	});
-
-	it("gives out handles that cancel at the source they came from", () => {
-		const first = manualSource();
-		const second = manualSource();
-		const calls: string[] = [];
-		startAnimationFrames(first.source);
-		const one = requestAnimationFrame(() => calls.push("one"));
-		startAnimationFrames(second.source);
-		const two = requestAnimationFrame(() => calls.push("two"));
-		assert.notStrictEqual(one, two);
-		cancelAnimationFrame(one);
-		cancelAnimationFrame(one);
-		cancelAnimationFrame(12345);
-		assert.deepStrictEqual([first.requests.size, second.requests.size], [0, 1]);
-		second.frame(1);
-		cancelAnimationFrame(two);
-		assert.deepStrictEqual(calls, ["two"]);
-		stopAnimationFrames(first.source);
-		stopAnimationFrames(second.source);
-	});
-
-	it("calls back on a timer while no screen runs", async () => {
-		// The timer does not keep the process alive by itself.
-		const alive = setInterval(() => {}, 1000);
+describe("requestAnimationFrame", () => {
+	it("keeps the callbacks while no screen runs, without a timer, and calls them once a screen starts", async () => {
+		const { install, timers } = manualClock();
+		install();
+		const times: number[] = [];
+		const cancelled = requestAnimationFrame(() => assert.fail("a cancelled callback was called"));
+		requestAnimationFrame((time) => times.push(time));
+		cancelAnimationFrame(cancelled);
+		const tui = new TestTui(20, 2);
+		tui.host.requestAnimationFrame((time) => times.push(time));
+		// Without a timer, nothing can call them later either.
+		assert.deepStrictEqual([timers.length, times], [0, []]);
+		tui.host.start();
 		try {
-			const cancelled = requestAnimationFrame(() => assert.fail("a cancelled callback was called"));
-			const time = new Promise<number>((resolve) => requestAnimationFrame(resolve));
-			cancelAnimationFrame(cancelled);
-			assert.strictEqual((await time) % 120, 0);
+			const time = await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+			assert.deepStrictEqual(times, [time, time]);
 		} finally {
-			clearInterval(alive);
+			tui.stop();
 		}
 	});
 
+	for (const Screen of [TuiMainScreen, TuiAltScreen]) {
+		it(`shares the frames and the handles of the ${Screen.name} that runs`, () => {
+			const { install, timers, pass, fire } = manualClock();
+			const tui = new Screen(new VirtualTerminal(20, 2));
+			tui.start();
+			try {
+				install();
+				const calls: string[] = [];
+				tui.requestAnimationFrame((time) => calls.push(`screen ${time}`));
+				requestAnimationFrame((time) => calls.push(`global ${time}`));
+				cancelAnimationFrame(tui.requestAnimationFrame(() => assert.fail("a cancelled callback was called")));
+				tui.cancelAnimationFrame(requestAnimationFrame(() => assert.fail("a cancelled callback was called")));
+				assert.strictEqual(timers.length, 1);
+				pass(120);
+				fire();
+				assert.deepStrictEqual(calls, ["screen 120", "global 120"]);
+			} finally {
+				tui.stop();
+			}
+		});
+	}
+
+	it("goes on while one of several screens still runs", () => {
+		const { install, pass, fire } = manualClock();
+		const screens = [new TestTui(20, 2), new TestTui(20, 2)];
+		for (const { host } of screens) host.start();
+		try {
+			install();
+			const times: number[] = [];
+			for (const screen of [screens[1]!, screens[0]!]) {
+				requestAnimationFrame((time) => times.push(time));
+				pass(120);
+				fire();
+				screen.stop();
+			}
+			assert.deepStrictEqual(times, [120, 240]);
+		} finally {
+			for (const screen of screens) screen.stop();
+		}
+	});
+});
+
+/** A screen that shows a line, with its animation frames on a manual clock. */
+async function animatedScreen() {
+	const manual = manualClock();
+	const tui = new TestTui(20, 2);
+	const label = new TextBlock("before");
+	tui.document.root.append(label);
+	await tui.start();
+	manual.install();
+	/** Whether a frame with the text was written. */
+	const shows = (text: string): boolean => tui.writes.some((write) => write.includes(text));
+	return { ...manual, tui, label, shows };
+}
+
+describe("Animation frames of TuiDomScreen", () => {
+	it("are written in the task that runs their callbacks, however long ago the last frame was", async () => {
+		const { tui, label, shows, pass, fire } = await animatedScreen();
+		try {
+			for (const text of ["idle", "busy"]) {
+				// A frame that was just drawn holds the ones that requestRender() asks for back.
+				if (text === "busy") tui.host.renderNow();
+				requestAnimationFrame(() => {
+					label.textContent = text;
+				});
+				pass(120);
+				assert.strictEqual(shows(text), false);
+				fire();
+				assert.strictEqual(shows(text), true, text);
+			}
+			const { length } = tui.writes;
+			await tui.flush();
+			assert.strictEqual(tui.writes.length, length);
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("are laid out after the callbacks, and draw nothing when these change nothing", async () => {
+		const { tui, label, pass, fire } = await animatedScreen();
+		const order: string[] = [];
+		tui.host.addLayoutEffect(() => void order.push("layout"));
+		try {
+			await tui.draw();
+			order.length = 0;
+			requestAnimationFrame(() => order.push("callback"));
+			pass(120);
+			fire();
+			await tui.flush();
+			assert.deepStrictEqual(order.splice(0), ["callback"]);
+			requestAnimationFrame(() => {
+				order.push("callback");
+				label.textContent = "after";
+			});
+			tui.host.requestAnimationFrame(() => order.push("callback"));
+			pass(120);
+			fire();
+			await tui.flush();
+			assert.deepStrictEqual(order, ["callback", "callback", "layout"]);
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("do not come early with a frame that is drawn for something else", async () => {
+		const { tui, label, shows, pass } = await animatedScreen();
+		try {
+			const times: number[] = [];
+			requestAnimationFrame((time) => {
+				times.push(time);
+				label.textContent = "animated";
+			});
+			pass(119);
+			label.textContent = "typed";
+			await tui.flush();
+			tui.host.renderNow();
+			assert.deepStrictEqual([shows("typed"), times], [true, []]);
+			// Its time came, and its timer still waits behind the frame drawn now.
+			pass(1);
+			tui.host.renderNow();
+			assert.deepStrictEqual([shows("animated"), times], [true, [120]]);
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("wait while the terminal has not read the last frame, and then run their callbacks once", async () => {
+		const { tui, label, shows, pass, fire } = await animatedScreen();
+		const reply = (): void => tui.terminal.sendInput("\x1b[0n");
+		try {
+			reply();
+			label.textContent = "in flight";
+			await tui.flush();
+			assert.strictEqual(shows("in flight"), true);
+			const times: number[] = [];
+			requestAnimationFrame((time) => {
+				times.push(time);
+				label.textContent = "released";
+			});
+			for (let frame = 0; frame < 3; frame++) {
+				pass(120);
+				fire();
+				tui.host.renderNow();
+			}
+			assert.deepStrictEqual(times, []);
+
+			reply();
+			await new Promise<void>((resolve) => process.nextTick(resolve));
+			assert.deepStrictEqual([times, shows("released")], [[360], true]);
+		} finally {
+			tui.stop();
+		}
+	});
+});
+
+describe("The global requestAnimationFrame of a TuiDomScreen", () => {
 	it("reads where the elements of a component that no frame showed yet are going to be", async () => {
 		const tui = new TestTui(20, 6);
 		const panels = [new Panel(), new Panel()];

@@ -12,8 +12,8 @@ export interface AnimationClock {
 }
 
 function systemClock(): AnimationClock {
-	// Each scheduler keeps the timers and time source that existed when it was created. Looking
-	// them up on every frame would move a running frame chain onto fake timers a later test installs.
+	// Keeps the timers and time source that exist now. Looking them up on every frame would move a running frame chain
+	// onto fake timers a later test installs.
 	const now = performance.now.bind(performance);
 	const { setTimeout, clearTimeout } = globalThis;
 	return {
@@ -30,14 +30,20 @@ function systemClock(): AnimationClock {
 export class AnimationFrameScheduler {
 	private readonly requests = new Map<number, (time: number) => void>();
 	private nextHandle = 1;
-	private timer: { readonly handle: unknown; readonly time: number } | undefined;
+	private frame: { readonly time: number; readonly timer: unknown } | undefined;
+	/** Whether the timer of the frame has fired, and what draws it has not run it yet. */
+	private due = false;
 	private lastFrameTime = Number.NEGATIVE_INFINITY;
-	private paused = false;
 	private intervalMs = ANIMATION_FRAME_INTERVAL_MS;
-	private readonly clock: AnimationClock;
+	private paused = false;
+	/** What draws the frames of the screens that run, the last one started last. */
+	private readonly screens = new Set<() => void>();
+	private readonly givenClock: AnimationClock | undefined;
+	private clock: AnimationClock;
 
-	constructor(clock: AnimationClock = systemClock()) {
-		this.clock = clock;
+	constructor(clock?: AnimationClock) {
+		this.givenClock = clock;
+		this.clock = clock ?? systemClock();
 	}
 
 	requestAnimationFrame(callback: (time: number) => void): number {
@@ -49,56 +55,39 @@ export class AnimationFrameScheduler {
 
 	cancelAnimationFrame(handle: number): void {
 		this.requests.delete(handle);
-		this.schedule();
+		if (this.requests.size === 0) this.unschedule();
 	}
 
-	/** Stops the timer and keeps every request until {@link resume}. */
-	pause(): void {
-		this.paused = true;
-		this.schedule();
+	/** Stops the timer once no screen runs, and keeps every request until {@link resume}. */
+	pause(drawFrame?: () => void): void {
+		if (drawFrame) this.screens.delete(drawFrame);
+		this.paused = this.screens.size === 0;
+		this.reschedule();
 	}
 
-	/** Continues on the next frame; frames missed while paused are not replayed. */
-	resume(): void {
+	/**
+	 * Continues on the next frame; frames missed while paused are not replayed. From then on, `drawFrame` of a screen is
+	 * called when a frame is due, and calls {@link runDueFrame} right before it draws.
+	 */
+	resume(drawFrame?: () => void): void {
+		this.unschedule();
+		if (this.screens.size === 0) {
+			this.clock = this.givenClock ?? systemClock();
+			this.lastFrameTime = Number.NEGATIVE_INFINITY;
+		}
+		if (drawFrame) this.screens.add(drawFrame);
 		this.paused = false;
 		this.schedule();
 	}
 
 	/** Runs the callbacks now if their frame is due, for a renderer about to draw what they change. */
 	runDueFrame(): void {
-		const { timer } = this;
-		if (timer === undefined || this.clock.now() < timer.time) return;
-		this.clock.clearTimeout(timer.handle);
-		this.runFrame(timer.time);
-	}
-
-	setFrameRate(fps: number): void {
-		if (!Number.isInteger(fps) || fps < 1 || fps > MAX_ANIMATION_FRAME_RATE) {
-			throw new RangeError(`An animation frame rate must be a whole number from 1 to ${MAX_ANIMATION_FRAME_RATE}, got ${fps}`);
-		}
-		this.intervalMs = 1000 / fps;
-		if (this.timer !== undefined) this.clock.clearTimeout(this.timer.handle);
-		this.timer = undefined;
-		this.schedule();
-	}
-
-	private schedule(): void {
-		if (this.paused || this.requests.size === 0) {
-			if (this.timer !== undefined) this.clock.clearTimeout(this.timer.handle);
-			this.timer = undefined;
-			return;
-		}
-		if (this.timer !== undefined) return;
-		const now = this.clock.now();
-		const time = Math.max(this.lastFrameTime, latestFrameTime(now, this.intervalMs)) + this.intervalMs;
-		this.timer = { handle: this.clock.setTimeout(() => this.runFrame(time), time - now), time };
-	}
-
-	private runFrame(scheduledTime: number): void {
-		this.timer = undefined;
+		const { frame } = this;
+		if (frame === undefined || (!this.due && this.clock.now() < frame.time)) return;
+		this.unschedule();
 		// A timer can fire a little before its due time or long after it. The frame keeps a grid
 		// time either way, and frames missed while the event loop was busy are skipped.
-		const time = Math.max(scheduledTime, latestFrameTime(this.clock.now(), this.intervalMs));
+		const time = Math.max(frame.time, latestFrameTime(this.clock.now(), this.intervalMs));
 		this.lastFrameTime = time;
 		for (const handle of [...this.requests.keys()]) {
 			const callback = this.requests.get(handle);
@@ -110,66 +99,60 @@ export class AnimationFrameScheduler {
 				reportCallbackError(error);
 			}
 		}
+	}
+
+	setFrameRate(fps: number): void {
+		if (!Number.isInteger(fps) || fps < 1 || fps > MAX_ANIMATION_FRAME_RATE) {
+			throw new RangeError(`An animation frame rate must be a whole number from 1 to ${MAX_ANIMATION_FRAME_RATE}, got ${fps}`);
+		}
+		this.intervalMs = 1000 / fps;
+		this.reschedule();
+	}
+
+	private schedule(): void {
+		if (this.frame !== undefined || this.paused || this.requests.size === 0) return;
+		const now = this.clock.now();
+		const time = Math.max(this.lastFrameTime, latestFrameTime(now, this.intervalMs)) + this.intervalMs;
+		const timer = this.clock.setTimeout(() => {
+			this.due = true;
+			const drawFrame = [...this.screens].at(-1);
+			if (drawFrame) drawFrame();
+			else this.runDueFrame();
+		}, time - now);
+		this.frame = { time, timer };
+	}
+
+	private unschedule(): void {
+		if (this.frame !== undefined) this.clock.clearTimeout(this.frame.timer);
+		this.frame = undefined;
+		this.due = false;
+	}
+
+	private reschedule(): void {
+		this.unschedule();
 		this.schedule();
 	}
 }
 
-/** What runs the callbacks of the global requestAnimationFrame(). */
-export interface AnimationFrameSource {
-	requestAnimationFrame(callback: (time: number) => void): number;
-	cancelAnimationFrame(handle: number): void;
-}
+/** Runs the callbacks of every screen and of the global functions. They wait until a screen starts. */
+export const animationFrames = new AnimationFrameScheduler();
+animationFrames.pause();
 
 declare global {
 	/**
 	 * Calls `callback` once before the next animation frame, as in a browser: with the time of the frame, and before the
-	 * TuiDomScreen that runs lays it out. Frames come every ANIMATION_FRAME_INTERVAL_MS unless the screen sets another
-	 * rate. While no screen runs, a timer that does not keep the process alive calls it.
+	 * TuiDomScreen that runs lays it out and writes it. It is `requestAnimationFrame()` of the screen that runs. While no
+	 * screen runs, the callback waits until one starts.
 	 */
 	function requestAnimationFrame(callback: (time: number) => void): number;
 	/** Drops a callback that was not called yet; does nothing for any other handle. */
 	function cancelAnimationFrame(handle: number): void;
 }
 
-/** The screens that run, the last one started last. */
-const runningSources: AnimationFrameSource[] = [];
-const globalRequests = new Map<number, { readonly source: AnimationFrameSource; readonly handle: number }>();
-let nextGlobalHandle = 1;
-let screenless: AnimationFrameScheduler | undefined;
-
-/** Has the global requestAnimationFrame() ask `source` for frames, from when the screen that it is starts. */
-export function startAnimationFrames(source: AnimationFrameSource): void {
-	stopAnimationFrames(source);
-	runningSources.push(source);
-}
-
-export function stopAnimationFrames(source: AnimationFrameSource): void {
-	const index = runningSources.indexOf(source);
-	if (index >= 0) runningSources.splice(index, 1);
-}
-
-function requestGlobalFrame(callback: (time: number) => void): number {
-	const source = runningSources.at(-1) ?? (screenless ??= new AnimationFrameScheduler());
-	const request = nextGlobalHandle++;
-	const handle = source.requestAnimationFrame((time) => {
-		globalRequests.delete(request);
-		callback(time);
-	});
-	globalRequests.set(request, { source, handle });
-	return request;
-}
-
-function cancelGlobalFrame(request: number): void {
-	const requested = globalRequests.get(request);
-	if (!requested) return;
-	globalRequests.delete(request);
-	requested.source.cancelAnimationFrame(requested.handle);
-}
-
 /** Defines requestAnimationFrame() and cancelAnimationFrame() for code that uses them as in a browser. */
 export function installAnimationFrameGlobals(): void {
-	globalThis.requestAnimationFrame = requestGlobalFrame;
-	globalThis.cancelAnimationFrame = cancelGlobalFrame;
+	globalThis.requestAnimationFrame = (callback) => animationFrames.requestAnimationFrame(callback);
+	globalThis.cancelAnimationFrame = (handle) => animationFrames.cancelAnimationFrame(handle);
 }
 
 function latestFrameTime(now: number, intervalMs: number): number {

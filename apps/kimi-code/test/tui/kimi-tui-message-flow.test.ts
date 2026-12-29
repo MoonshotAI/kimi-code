@@ -18003,6 +18003,7 @@ describe('activity bar', () => {
       ...base,
       tuiConfig: { ...base.tuiConfig, tuiMode },
     });
+    driver.state.ui.start();
     await driver.setSession(session);
     await driver.syncRuntimeState(session);
     const emit = (event: Record<string, unknown>): void => {

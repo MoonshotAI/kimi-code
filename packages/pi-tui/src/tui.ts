@@ -3,7 +3,7 @@
  */
 
 import { performance } from "node:perf_hooks";
-import { type AnimationClock, AnimationFrameScheduler } from "./animation-frame.ts";
+import { type AnimationClock, AnimationFrameScheduler, animationFrames } from "./animation-frame.ts";
 import { isKeyRelease, matchesKey } from "./keys.ts";
 import { isKeyPressOrPaste } from "./stdin-buffer.ts";
 import type { Terminal } from "./terminal.ts";
@@ -646,7 +646,8 @@ export interface TUI extends Component {
 	 * interval apart (`ANIMATION_FRAME_INTERVAL_MS` unless the host calls `setAnimationFrameRate`),
 	 * and every callback of a frame gets the same timestamp.
 	 * A frame does not render by itself: call `requestRender()` when the callback changes what is
-	 * drawn. Returns a handle for `cancelAnimationFrame`.
+	 * drawn. Every TUI of the process shares the frames, their rate and the handles, and while none
+	 * runs, the callbacks wait until one starts. Returns a handle for `cancelAnimationFrame`.
 	 */
 	requestAnimationFrame(callback: (time: number) => void): number;
 	/** Cancels a request that has not run yet. A handle that already ran or never existed is ignored. */
@@ -722,6 +723,7 @@ export abstract class TuiBase extends Container implements TUI {
 	private lastRenderAt = 0;
 	private static readonly MIN_RENDER_INTERVAL_MS = 16;
 	protected readonly animationFrames: AnimationFrameScheduler;
+	private readonly onAnimationFrame = (): void => this.drawAnimationFrame();
 	private showHardwareCursor = false;
 	private clearOnShrink = false;
 	protected fullRedrawCount = 0;
@@ -759,13 +761,21 @@ export abstract class TuiBase extends Container implements TUI {
 		super();
 		this.terminal = terminal;
 		this.logDirectory = logDirectory;
-		this.animationFrames = new AnimationFrameScheduler(animationClock);
+		this.animationFrames = animationClock ? new AnimationFrameScheduler(animationClock) : animationFrames;
 		if (showHardwareCursor !== undefined) {
 			this.showHardwareCursor = showHardwareCursor;
 		}
 	}
 
 	protected abstract doRender(): void;
+
+	/** Called right before a frame is drawn, for what may still change it. */
+	protected beforeRender(): void {}
+
+	/** Called when an animation frame is due. */
+	protected drawAnimationFrame(): void {
+		this.animationFrames.runDueFrame();
+	}
 
 	protected resetRenderState(): void {}
 
@@ -1187,7 +1197,7 @@ export abstract class TuiBase extends Container implements TUI {
 			this.terminal.write("\x1b[?2031h");
 		}
 		this.queryCellSize();
-		this.animationFrames.resume();
+		this.animationFrames.resume(this.onAnimationFrame);
 		this.requestRender();
 	}
 
@@ -1265,7 +1275,7 @@ export abstract class TuiBase extends Container implements TUI {
 		this.stopped = true;
 		process.off("exit", this.exitRestoreHandler);
 		this.cancelRenderTimer();
-		this.animationFrames.pause();
+		this.animationFrames.pause(this.onAnimationFrame);
 		if (this.terminalColorSchemeNotificationsEnabled) {
 			this.terminal.write("\x1b[?2031l");
 		}
@@ -1282,8 +1292,19 @@ export abstract class TuiBase extends Container implements TUI {
 	renderNow(force = false): void {
 		if (force) this.resetRenderState();
 		this.contentChanged = true;
-		this.renderRequested = false;
+		this.beforeRender();
+		this.renderFrame();
+	}
+
+	/** Draws what was asked for since the last frame, and what changes right before this one. */
+	protected renderRequestedFrame(): void {
+		this.beforeRender();
+		if (!this.stopped && this.renderRequested) this.renderFrame();
+	}
+
+	private renderFrame(): void {
 		this.cancelRenderTimer();
+		this.renderRequested = false;
 		this.lastRenderAt = performance.now();
 		this.doRender();
 	}
@@ -1337,10 +1358,7 @@ export abstract class TuiBase extends Container implements TUI {
 			if (this.stopped || !this.renderRequested) return;
 			// A previously queued scheduleRender() can create a timer before this
 			// callback runs. User input must preempt that throttled frame.
-			this.cancelRenderTimer();
-			this.renderRequested = false;
-			this.lastRenderAt = performance.now();
-			this.doRender();
+			this.renderRequestedFrame();
 		});
 	}
 
@@ -1361,9 +1379,7 @@ export abstract class TuiBase extends Container implements TUI {
 			if (this.stopped || !this.renderRequested) {
 				return;
 			}
-			this.renderRequested = false;
-			this.lastRenderAt = performance.now();
-			this.doRender();
+			this.renderRequestedFrame();
 			if (this.renderRequested) {
 				this.scheduleRender();
 			}

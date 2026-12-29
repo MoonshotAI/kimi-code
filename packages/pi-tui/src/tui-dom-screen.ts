@@ -1,5 +1,5 @@
 import type { AltScreenSearchComponent } from "./alt-screen-search.ts";
-import { installAnimationFrameGlobals, startAnimationFrames, stopAnimationFrames } from "./animation-frame.ts";
+import { installAnimationFrameGlobals } from "./animation-frame.ts";
 import type { TerminalColorMode } from "./colors.ts";
 import type { ScrollView } from "./components/scroll-view.ts";
 import { type AnsiComponentElement, isDomComponent, renderedSymbol } from "./dom/ansi-component-element.ts";
@@ -730,7 +730,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		super.beforeTerminalStart();
 		this.running = true;
 		startDocument(this.document);
-		startAnimationFrames(this);
 	}
 
 	protected override afterTerminalStart(): void {
@@ -832,7 +831,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.running = false;
 		this.outputForFrame = undefined;
 		stopDocument(this.document);
-		stopAnimationFrames(this);
 	}
 
 	protected override getExitRestorePrefix(): string {
@@ -850,9 +848,18 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.images = [];
 	}
 
-	protected override doRender(): void {
+	/** Runs the callbacks that are due and draws what they change, once the terminal can take a frame. */
+	protected override drawAnimationFrame(): void {
+		if (this.frameInFlight) this.frameHeld = true;
+		else this.renderRequestedFrame();
+	}
+
+	protected override beforeRender(): void {
 		// The timer of a frame may still be waiting behind the one that draws this.
-		this.animationFrames.runDueFrame();
+		if (!this.frameInFlight) this.animationFrames.runDueFrame();
+	}
+
+	protected override doRender(): void {
 		if (this.contentChanged) this.outputForFrame = undefined;
 		this.whileLayingOut(() => super.doRender());
 	}
