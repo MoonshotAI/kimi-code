@@ -471,7 +471,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		for (const [index, token] of tokens.entries()) {
 			if (isKeyRelease(token)) continue;
 			const event = keydownEvent(token);
-			setInputModality(this.document.root, "keyboard");
+			this.noteKey(event);
 			const proceeds = dispatchEvent(this.document.root, event);
 			const target = this.domKeyboardTarget();
 			if (proceeds && target === undefined && !this.runUnfocusedDefault(token)) continue;
@@ -552,10 +552,15 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				continue;
 			}
 			const event = keydownEvent(token);
-			setInputModality(this.document.root, "keyboard");
+			this.noteKey(event);
 			if (dispatchEvent(target, event)) this.runDefaultAction(token, event);
 			this.requestImmediateRender();
 		}
+	}
+
+	/** Has the focus show from this key on, unless Ctrl, Alt or Meta is held, whose keys do not count in Chrome either. */
+	private noteKey({ ctrlKey, altKey, metaKey }: TuiKeyboardEvent): void {
+		if (!ctrlKey && !altKey && !metaKey) setInputModality(this.document.root, "keyboard");
 	}
 
 	private runDefaultEscapeAction(): void {

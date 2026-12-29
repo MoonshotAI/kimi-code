@@ -214,6 +214,38 @@ describe("Tab and Shift+Tab", () => {
 		});
 	});
 
+	it("show, as any key without Ctrl, Alt or Meta does, that a pressed element has the focus", async () => {
+		const blue = parseColor("#0000ff");
+		const keys: Record<string, [sequence: string, shows: boolean]> = {
+			a: ["a", true],
+			"Shift+A": ["A", true],
+			"an arrow": ["\x1b[B", true],
+			"Ctrl+C": ["\x03", false],
+			"Ctrl+C in the Kitty protocol": ["\x1b[99;5u", false],
+			"Alt+X": ["\x1bx", false],
+			"Super+C": ["\x1b[99;9u", false],
+			"Ctrl+ArrowDown": ["\x1b[1;5B", false],
+		};
+		for (const [name, [sequence, expected]] of Object.entries(keys)) {
+			const [a, b] = [button(), button()];
+			for (const box of [a!, b!]) box.style["&:focus-visible"] = { backgroundColor: blue };
+			await onPage([a!, b!], async (tui) => {
+				const shows = (box: Box): boolean => box[layoutSymbol].style.backgroundColor === blue;
+				let inListener: boolean | undefined;
+				b!.addEventListener("keydown", (event) => {
+					inListener = shows(b!);
+					event.preventDefault();
+				});
+				press(tui, 1, 1);
+				assert.strictEqual(shows(b!), false, name);
+				tui.terminal.sendInput(sequence);
+				assert.deepStrictEqual([inListener, shows(b!)], [expected, expected], name);
+				a!.focus();
+				assert.strictEqual(shows(a!), expected, `${name}, then focus()`);
+			});
+		}
+	});
+
 	it("scroll to what gets the focus", async () => {
 		const view = new ScrollView();
 		view.style.height = 3;

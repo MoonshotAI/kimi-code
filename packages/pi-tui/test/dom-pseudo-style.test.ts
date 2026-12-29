@@ -468,7 +468,7 @@ describe("&:hover and &:active", () => {
 describe("&:focus-visible", () => {
 	const ring: BoxStyle = { "&:focus-visible": { borderColor: BLUE } };
 
-	it("applies when a key, or code after a key, moved the focus, and not after a press", () => {
+	it("applies when a key, or code after a key, moved the focus, and after a press once a key is pressed", () => {
 		const { document, render, press, release } = createPage();
 		const first = button(ring);
 		const second = button(ring);
@@ -484,7 +484,7 @@ describe("&:focus-visible", () => {
 		assert.strictEqual(used(first).borderColor, undefined);
 
 		setInputModality(document.root, "keyboard");
-		assert.strictEqual(used(second).borderColor, undefined);
+		assert.strictEqual(used(second).borderColor, BLUE);
 		first.focus();
 		assert.strictEqual(used(first).borderColor, BLUE);
 	});

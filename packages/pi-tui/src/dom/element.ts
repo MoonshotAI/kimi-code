@@ -141,10 +141,11 @@ export interface FlexItemStyle {
 
 /**
  * Styles that take over from the element's others while it is in a state, as rules with these selectors do in a style
- * sheet. When it is in several, the later one here wins, whatever order the object lists them in: "&:focus-within" while
- * the element or something inside it has the focus, "&:hover" while the pointer is over it, "&:focus-visible" while it
- * has the focus and should show it, which a press on anything but a text control does not ask for, and "&:active" while
- * the main button is down on it. A shorthand such as borderColor replaces the sides that the styles before it set.
+ * sheet. When it is in several, the later one here wins, whatever order the object lists them in: "&:focus-within"
+ * while the element or something inside it has the focus, "&:hover" while the pointer is over it, "&:focus-visible"
+ * while it has the focus and should show it, which a press on anything but a text control does not ask for until a key
+ * is pressed without Ctrl, Alt or Meta, and "&:active" while the main button is down on it. A shorthand such as
+ * borderColor replaces the sides that the styles before it set.
  *
  * What is assigned is copied: change it through `element.style["&:hover"]`, or assign another object.
  */
@@ -487,7 +488,10 @@ export class LayoutExtras {
 	layOutAgain: (() => void) | undefined = undefined;
 	/** On a document root: the element that has the focus and those around it, as of when they were last told. */
 	focusPath: readonly Element[] = NO_CHILDREN;
-	/** On a document root: what the user did last, which decides whether an element that gets the focus shows it. */
+	/**
+	 * On a document root: what the user did last, which decides whether an element that gets the focus shows it. A key
+	 * with Ctrl, Alt or Meta does not count.
+	 */
 	inputModality: InputModality = "keyboard";
 	/**
 	 * How layout learns that the element's layout changed. "reported": the element invalidates its layout itself.
@@ -1037,10 +1041,15 @@ export function isFocusedElement(element: Element): boolean {
 	return rootOf(element)[layoutSymbol].extras?.activeElement === element;
 }
 
-/** Records what the user did last in the document whose root is `root`; see LayoutExtras.inputModality. */
+/**
+ * Records what the user did last in the document whose root is `root`; see LayoutExtras.inputModality. The keyboard makes
+ * the element that has the focus show it, though a press gave it the focus.
+ */
 export function setInputModality(root: Element, modality: InputModality): void {
 	const { extras } = root[layoutSymbol];
-	if (extras) extras.inputModality = modality;
+	if (!extras) return;
+	extras.inputModality = modality;
+	if (modality === "keyboard" && extras.activeElement) setState(extras.activeElement, FOCUS_VISIBLE, true);
 }
 
 export function setHovered(element: Element, hovered: boolean): void {
