@@ -30,7 +30,6 @@ const lineNumbers = computed(() => parsed.value?.lineNumbers);
 
 const lineCount = computed(() => parsed.value?.contents.length ?? props.tool.output?.length ?? 0);
 
-const panelTitle = computed(() => fileName.value || path.value);
 const copyText = computed(() => (parsed.value ? contentRows.value.join('\n') : (props.tool.output ?? []).join('\n')));
 
 const hasMedia = computed(() => props.tool.status === 'ok' && props.tool.media !== undefined);
@@ -62,7 +61,7 @@ function openFile(): void {
       <ToolPanel v-if="hasMedia" scroll>
         <MediaTool v-if="open" :tool="tool" :mobile="mobile" @open-media="emit('openMedia', $event)" />
       </ToolPanel>
-      <ToolPanel v-else :title="panelTitle" :copy-text="copyText" scroll>
+      <ToolPanel v-else class="read-panel" :copy-text="copyText" scroll>
         <HighlightedCode v-if="parsed && everOpened" :code="contentRows" :path="path" :line-numbers="lineNumbers" :framed="false" />
         <OutputPanel v-else :lines="tool.output" :empty-text="t('tools.output.waiting')" />
       </ToolPanel>

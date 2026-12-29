@@ -1,11 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue';
-import { useI18n } from 'vue-i18n';
-import { copyTextToClipboard } from '../../../core/lib';
-import { Icon, IconButton } from '../../../ui';
 import './toolPanel.css';
+import ToolPanelHoverActions from './ToolPanelHoverActions.vue';
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     title?: string;
     meta?: string;
@@ -16,23 +13,12 @@ const props = withDefaults(
   }>(),
   { title: '', meta: '', copyText: '', flush: false, scroll: false, compact: false },
 );
-
-const { t } = useI18n();
-
-const copied = ref(false);
-let resetTimer: ReturnType<typeof setTimeout> | undefined;
-
-async function copy(): Promise<void> {
-  if (!props.copyText || !(await copyTextToClipboard(props.copyText))) return;
-  copied.value = true;
-  clearTimeout(resetTimer);
-  resetTimer = setTimeout(() => (copied.value = false), 1500);
-}
 </script>
 
 <template>
   <div class="tp" :class="{ flush, compact }">
-    <div v-if="title || meta || copyText || $slots.head || $slots.actions" class="tp-head">
+    <ToolPanelHoverActions v-if="copyText && !$slots.actions" :copy-text="copyText" />
+    <div v-if="title || meta || $slots.head || $slots.actions" class="tp-head">
       <span class="tp-titles">
         <slot name="head">
           <span v-if="title" class="tp-title">{{ title }}</span>
@@ -40,15 +26,6 @@ async function copy(): Promise<void> {
         </slot>
       </span>
       <slot name="actions" />
-      <IconButton
-        v-if="copyText"
-        size="sm"
-        :label="t('common.copy')"
-        :tooltip="t('common.copy')"
-        @click.stop="copy"
-      >
-        <Icon :name="copied ? 'check' : 'copy'" size="md" />
-      </IconButton>
     </div>
     <div class="tp-body" :class="{ scroll }">
       <slot />

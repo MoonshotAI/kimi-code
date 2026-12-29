@@ -79,3 +79,18 @@
   background: transparent !important;
   padding: 0 !important;
 }
+
+.tool-line:hover .tp-hover-actions,
+.tool-line:focus-within .tp-hover-actions,
+.tp:hover .tp-hover-actions,
+.tp:focus-within .tp-hover-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .tp-hover-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

@@ -3,7 +3,7 @@ import { useHistoryState } from '../historyState';
 import { useIsMobile } from '../../../client/composables';
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Tooltip } from '../../../ui';
+import { Icon, Tooltip } from '../../../ui';
 import type { ToolCall } from '../../../core/client/types';
 import { ResolveDetachableTaskKey } from '../../../client/contracts';
 import { parseBashToolArgs } from './toolArgs';
@@ -12,6 +12,7 @@ import { createCodeScrollbars } from '../../../markdown/lib/codeScrollbars';
 import '../../../markdown/codeScrollbars.css';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
+import ToolPanelHoverActions from './ToolPanelHoverActions.vue';
 import OutputPanel from './OutputPanel.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 
@@ -109,18 +110,14 @@ watch(
     </template>
     <template #body>
       <div ref="boxesEl" class="bash-boxes" :class="{ 'bash-out-nowrap': !outputWrap }">
-        <ToolPanel v-if="command" flush compact class="bash-sec" :copy-text="command">
-          <template #actions>
-            <IconButton
-              size="sm"
-              :label="commandWrap ? t('conversation.unwrapCode') : t('conversation.wrapCode')"
-              :tooltip="commandWrap ? t('conversation.unwrapCode') : t('conversation.wrapCode')"
-              :pressed="commandWrap"
-              @click.stop="commandWrap = !commandWrap"
-            >
-              <Icon :name="commandWrap ? 'text-wrap-disabled' : 'text-wrap'" size="sm" />
-            </IconButton>
-          </template>
+        <ToolPanel v-if="command" flush compact class="bash-sec bash-sec--cmd">
+          <ToolPanelHoverActions
+            class="bash-sec-actions"
+            wrap
+            :wrapped="commandWrap"
+            :copy-text="command"
+            @toggle-wrap="commandWrap = !commandWrap"
+          />
           <div class="bash-cmd">
             <HighlightedCode v-if="showCommand" :code="command" path="command.bash" :framed="false" :wrap="commandWrap" />
           </div>
@@ -128,21 +125,17 @@ watch(
         <ToolPanel
           flush
           compact
-          class="bash-sec"
+          class="bash-sec bash-sec--out"
           :class="{ 'has-divider': command.length > 0 }"
-          :copy-text="hasOutput ? outputText : ''"
         >
-          <template v-if="hasOutput" #actions>
-            <IconButton
-              size="sm"
-              :label="outputWrap ? t('conversation.unwrapCode') : t('conversation.wrapCode')"
-              :tooltip="outputWrap ? t('conversation.unwrapCode') : t('conversation.wrapCode')"
-              :pressed="outputWrap"
-              @click.stop="outputWrap = !outputWrap"
-            >
-              <Icon :name="outputWrap ? 'text-wrap-disabled' : 'text-wrap'" size="sm" />
-            </IconButton>
-          </template>
+          <ToolPanelHoverActions
+            v-if="hasOutput"
+            class="bash-sec-actions"
+            wrap
+            :wrapped="outputWrap"
+            :copy-text="outputText"
+            @toggle-wrap="outputWrap = !outputWrap"
+          />
           <OutputPanel
             :lines="tool.output"
             :empty-text="isRunning ? t('tools.output.waiting') : t('tools.output.empty')"
@@ -181,16 +174,9 @@ watch(
   padding-top: var(--space-2);
   border-top: var(--p-hairline) solid var(--color-line);
 }
-.bash-boxes :deep(.tp-head) {
-  min-height: 22px;
-  padding: 0;
-  justify-content: flex-end;
-}
-.bash-boxes :deep(.tp-head:has(> .tp-titles:empty)) {
-  position: absolute;
-  top: -2px;
-  right: -4px;
-  z-index: 1;
+.bash-boxes > .tp .bash-sec-actions {
+  top: -4px;
+  right: -8px;
 }
 .bash-boxes > .tp :deep(.tp-body:has(> .bash-cmd)) {
   display: flex;

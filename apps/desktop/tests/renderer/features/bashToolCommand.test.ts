@@ -62,7 +62,7 @@ async function copyFrom(panel: Element): Promise<string[]> {
   Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
   vi.useFakeTimers();
   try {
-    panel.querySelector<HTMLButtonElement>('.tp-head button[aria-label="Copy"]')!.click();
+    panel.querySelector<HTMLButtonElement>('.tp-hover-actions button[aria-label="Copy"]')!.click();
     await vi.runAllTimersAsync();
     return writes;
   } finally {
@@ -239,12 +239,14 @@ describe('bash tool command', () => {
     expect(root.querySelector<HTMLElement>('.tl-lead .tl-mono')!.textContent).toBe(LONG_COMMAND);
   });
 
-  it('leaves the command unwrapped by default and toggles wrapping from the head', async () => {
+  it('leaves the command unwrapped by default and toggles wrapping from the panel hover actions', async () => {
     const root = mount(tool(LONG_TOKEN_COMMAND));
     await expand(root);
     const code = () => root.querySelector<HTMLElement>('.bash-cmd .hl-code')!;
-    const head = root.querySelector<HTMLElement>('.bash-cmd')!.closest('.tp')!.querySelector<HTMLElement>('.tp-head')!;
-    const buttons = Array.from(head.querySelectorAll<HTMLButtonElement>('button'));
+    const commandSection = root.querySelector<HTMLElement>('.bash-cmd')!.closest('.tp')!;
+    expect(commandSection.querySelector('.tp-head')).toBeNull();
+    const actions = commandSection.querySelector<HTMLElement>('.tp-hover-actions')!;
+    const buttons = Array.from(actions.querySelectorAll<HTMLButtonElement>('button'));
     expect(buttons).toHaveLength(2);
     const [toggle, copy] = buttons;
     expect(copy.getAttribute('aria-label')).toBe('Copy');
@@ -274,14 +276,14 @@ describe('bash tool command', () => {
     const [commandBox, outputBox] = Array.from(root.querySelectorAll<HTMLElement>('.tl-body .tp'));
     const output = outputBox.querySelector<HTMLElement>('.op')!;
     const commandCode = () => commandBox.querySelector<HTMLElement>('.hl-code')!;
-    const commandToggle = commandBox.querySelector<HTMLButtonElement>('.tp-head button')!;
-    const outputToggle = outputBox.querySelector<HTMLButtonElement>('.tp-head button')!;
+    const commandToggle = commandBox.querySelector<HTMLButtonElement>('.tp-hover-actions button')!;
+    const outputToggle = outputBox.querySelector<HTMLButtonElement>('.tp-hover-actions button')!;
     const boxes = root.querySelector<HTMLElement>('.bash-boxes')!;
     await vi.waitFor(() => expect(output.classList.contains('md-code-scroll-viewport')).toBe(true));
 
     expect(outputBox.querySelectorAll('button')).toHaveLength(2);
-    expect(outputBox.querySelector('.tp-head')!.contains(outputToggle)).toBe(true);
-    expect(outputBox.querySelector('.tp-body button')).toBeNull();
+    expect(outputBox.querySelector('.tp-hover-actions')!.contains(outputToggle)).toBe(true);
+    expect(outputBox.querySelector('.tp-body .tp-hover-actions')!.contains(outputToggle)).toBe(true);
     expect(root.querySelector('.bash-out, .bash-out-wrap')).toBeNull();
     expect(boxes.classList.contains('bash-out-nowrap')).toBe(true);
     expect(outputToggle.getAttribute('aria-label')).toBe('Enable word wrap');
@@ -311,12 +313,12 @@ describe('bash tool command', () => {
     expect(output.parentElement!.classList.contains('md-code-scroll-host')).toBe(true);
   });
 
-  it('copies the full output from an Output head copy button placed after the wrap toggle', async () => {
+  it('copies the full output from the panel hover copy button placed after the wrap toggle', async () => {
     const output = Array.from({ length: 40 }, (_, i) => `line ${i + 1}  ${'x'.repeat(i)}`);
     const root = mount(tool(LONG_COMMAND, { output }));
     await expand(root);
     const [commandBox, outputBox] = Array.from(root.querySelectorAll<HTMLElement>('.tl-body .tp'));
-    const labels = (box: HTMLElement) => Array.from(box.querySelectorAll('.tp-head button'), (b) => b.getAttribute('aria-label'));
+    const labels = (box: HTMLElement) => Array.from(box.querySelectorAll('.tp-hover-actions button'), (b) => b.getAttribute('aria-label'));
     expect(labels(commandBox)).toEqual(['Enable word wrap', 'Copy']);
     expect(labels(outputBox)).toEqual(['Enable word wrap', 'Copy']);
     expect(await copyFrom(outputBox)).toEqual([output.join('\n')]);
