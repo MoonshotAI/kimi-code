@@ -576,6 +576,16 @@ function firstLine(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
 }
 
+function isToolImageMessage(sent: ModelRequest['view']['messages'][number] | undefined, results: readonly Message[]): boolean {
+  if (sent?.role !== 'user' || sent.text !== 'Attached media from tool result:') return false;
+  const images = results.flatMap(message => message.role === 'tool'
+    ? message.content.flatMap(part => part.type === 'image_url' ? [part.imageUrl.url] : [])
+    : []);
+  const attached = sent.parts.slice(1);
+  return images.length > 0 && sent.parts[0]?.type === 'text' && attached.length === images.length &&
+    attached.every((part, index) => part.type === 'image' && part.url === images[index]);
+}
+
 export class Conversation {
   readonly log: string[] = [];
   readonly steps: string[] = [];
@@ -1195,6 +1205,9 @@ export class Conversation {
         while (ids.size > 0) {
           const result = messages[position++];
           if (result?.role !== 'tool' || result.callId === undefined || !ids.delete(result.callId)) return undefined;
+        }
+        if (baseline.protocol === 'openai' && isToolImageMessage(messages[position], prefix.slice(anchorPos + 1))) {
+          position += 1;
         }
       }
       const trailingUsers = prefix.slice(anchorPos + 1).filter((message) => message.role !== 'tool');
