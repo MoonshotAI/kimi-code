@@ -2179,7 +2179,7 @@ export class TuiAltScreen extends AltScreenTuiBase {
 	private previousScreenHeight = 0;
 	private cells: CellBuffer | undefined;
 	private readonly parsedRows = new FrameCache((line: string) => parseAnsiLine(line));
-	private readonly framePresenter = new FramePresenter();
+	private readonly framePresenter = new FramePresenter("truecolor", this.terminal.scrollsRows);
 	private readonly screenRows = this.createScreenRowModel(() => this.previousScreen);
 	protected override readonly textSelection = new TextSelection(this.screenRows);
 

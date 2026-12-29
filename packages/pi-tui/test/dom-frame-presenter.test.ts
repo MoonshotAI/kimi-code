@@ -208,6 +208,7 @@ describe("FramePresenter", () => {
 				page(top, thumb).map((line) => line.replace(/\x1b\[\d*m/g, "").trimEnd()),
 			);
 			assert.match(output, /\x1b\[2;11r/, "the rows between the header and the prompt are scrolled");
+			assert.doesNotMatch(output, /\x1b\[\d*[ST]/, "not every terminal scrolls by a count");
 			assert.ok(output.length < first.length / 2, `${output.length} of ${first.length} characters for line ${top} on top`);
 			const blankRows = (await cellsBlankWithinOutput(width, 12, before, output)).map(({ row }) => row);
 			assert.ok(!blankRows.includes(0) && !blankRows.includes(11), "the header and the prompt keep their text");
@@ -231,7 +232,7 @@ describe("FramePresenter", () => {
 		const first = presenter.present(bufferWithLines(width, page(20, " ")), { ...options, fullRedraw: true });
 		const output = presenter.present(bufferWithLines(width, page(17, "│")), options);
 
-		assert.match(output, /\x1b\[1;12r(\x1b\[1T[^T]*){3}\x1b\[r/);
+		assert.match(output, /\x1b\[1;12r(\x1b\[1;1H\x1bM[^M]*){3}\x1b\[r/, "a reverse index in the first row, three times");
 		assert.ok(output.includes(lines[18]!), "the row that comes into view is written");
 		for (const moved of [20, 22, 24, 26, 28]) assert.ok(!output.includes(lines[moved]!), `line ${moved} is moved`);
 		const terminal = createTerminal(width, 13);
@@ -259,7 +260,30 @@ describe("FramePresenter", () => {
 		assert.doesNotMatch(presenter.present(page(numbered, 1), options), scrolled, "one cell a row differs in place");
 		presenter.present(page(distinct, 0), options);
 		assert.doesNotMatch(presenter.present(page(distinct, 1), { ...options, images: [image] }), scrolled);
-		assert.match(presenter.present(page(distinct, 2), options), /\x1b\[1;8r\x1b\[1S/);
+		assert.match(presenter.present(page(distinct, 2), options), /\x1b\[1;8r\x1b\[8;1H\n/, "a line feed in the last row");
+	});
+
+	it("looks for no scroll in fewer than three changed rows", () => {
+		const options = { fullRedraw: false, cursor: null, showHardwareCursor: false };
+		const page = (...middle: string[]) => bufferWithLines(40, ["header", ...middle.map((char) => char.repeat(38)), "> prompt"]);
+		const presenter = new FramePresenter();
+		presenter.present(page("a", "b"), { ...options, fullRedraw: true });
+
+		assert.doesNotMatch(presenter.present(page("b", "c"), options), /\x1b\[\d+;\d+r/);
+	});
+
+	it("writes rows that moved in place for a terminal that does not scroll rows", async () => {
+		const options = { fullRedraw: false, cursor: null, showHardwareCursor: false };
+		const lines = (top: number) => Array.from({ length: 8 }, (_, line) => String((top + line) % 10).repeat(18));
+		const presenter = new FramePresenter("truecolor", false);
+		const first = presenter.present(bufferWithLines(20, lines(0)), { ...options, fullRedraw: true });
+		const output = presenter.present(bufferWithLines(20, lines(2)), options);
+
+		assert.doesNotMatch(output, /\x1b\[[\d;]*r|\n|\x1bM/);
+		assert.deepStrictEqual(await cellsBlankWithinOutput(20, 8, first, output), []);
+		const terminal = createTerminal(20, 8);
+		terminal.write(first + output);
+		assert.deepStrictEqual(await terminal.flushAndGetViewport(), lines(2));
 	});
 
 	it("wraps link text in its own open sequence and a close with the same terminator", () => {

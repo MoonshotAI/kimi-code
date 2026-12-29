@@ -8,10 +8,15 @@ const CLEAR_SCREEN = "\x1b[2J";
 const ERASE_TO_END_OF_LINE = "\x1b[K";
 const ERASE_LINE = "\x1b[2K";
 const RESET_SCROLL_REGION = "\x1b[r";
-const SCROLL_UP_ONE_ROW = "\x1b[1S";
-const SCROLL_DOWN_ONE_ROW = "\x1b[1T";
+/** In the last row of a scroll region, moves the region's rows up one. */
+const LINE_FEED = "\n";
+/** In the first row of a scroll region, moves the region's rows down one. */
+const REVERSE_INDEX = "\x1bM";
 
 const MOVE_COSTS_CELLS = 4;
+
+/** A scroll that changes fewer rows than this saves too little to look for. */
+const FEWEST_CHANGED_ROWS_OF_A_SCROLL = 3;
 
 const PIECE_CELLS = 16;
 
@@ -52,10 +57,15 @@ export class FramePresenter {
 	private shown: CellBuffer | null = null;
 	private cursor = "";
 	private readonly colorMode: TerminalColorMode;
+	private readonly scrollsRows: boolean;
 
-	/** Writes frames for a terminal that shows colors as `colorMode` says. */
-	constructor(colorMode: TerminalColorMode = "truecolor") {
+	/**
+	 * Writes frames for a terminal that shows colors as `colorMode` says. Rows that moved are written over in place
+	 * unless the terminal `scrollsRows`.
+	 */
+	constructor(colorMode: TerminalColorMode = "truecolor", scrollsRows = true) {
 		this.colorMode = colorMode;
+		this.scrollsRows = scrollsRows;
 	}
 
 	present(next: CellBuffer, options: PresentOptions): string {
@@ -76,7 +86,8 @@ export class FramePresenter {
 		else if (hasNewSize) output += CLEAR_SCREEN;
 
 		const changed = rewrite ? rowsOf(next) : changedRows(shown, next);
-		const scroll = rewrite || images.length > 0 ? undefined : findRowScroll(shown, next, changed);
+		const canScroll = this.scrollsRows && !rewrite && images.length === 0;
+		const scroll = canScroll ? findRowScroll(shown, next, changed) : undefined;
 		if (scroll) output += applyRowScroll(shown, next, scroll, this.colorMode);
 
 		const imageCommands = rewrite ? imageCommandsByRow(images) : undefined;
@@ -219,16 +230,26 @@ function applyRowScroll(shown: CellBuffer, next: CellBuffer, scroll: RowScroll, 
 	shown.scrollRows(scroll.firstRow, scroll.lastRow, scroll.rowsUp);
 	let output = scrollRegion(scroll);
 	for (const y of uncovered) {
-		output += scroll.rowsUp > 0 ? SCROLL_UP_ONE_ROW : SCROLL_DOWN_ONE_ROW;
-		for (const { column, text } of patchRow(shown, next, y, mode)) output += moveTo(rowLeftBlank, column) + text;
+		output += scrollOneRow(scroll);
+		for (const { column, text } of patchRow(shown, next, y, mode)) {
+			output += (column === 0 ? "" : moveTo(rowLeftBlank, column)) + text;
+		}
 	}
 	shown.copyRowsFrom(next, Math.min(...uncovered), Math.max(...uncovered));
 	return output + RESET_SCROLL_REGION;
 }
 
+/**
+ * Scrolls as printing a line at the edge of a region does, which every terminal has to get right; the sequences that
+ * scroll by a count are missing from some. The cursor is left in the first column of the row that is uncovered.
+ */
+function scrollOneRow(scroll: RowScroll): string {
+	return moveTo(rowLeftBlankBy(scroll), 0) + (scroll.rowsUp > 0 ? LINE_FEED : REVERSE_INDEX);
+}
+
 function scrollSequencesLength(scroll: RowScroll): number {
-	const perRow = SCROLL_UP_ONE_ROW.length + moveTo(rowLeftBlankBy(scroll), 0).length;
-	return scrollRegion(scroll).length + Math.abs(scroll.rowsUp) * perRow + RESET_SCROLL_REGION.length;
+	const scrolls = Math.abs(scroll.rowsUp) * scrollOneRow(scroll).length;
+	return scrollRegion(scroll).length + scrolls + RESET_SCROLL_REGION.length;
 }
 
 function scrollRegion({ firstRow, lastRow }: Rows): string {
@@ -296,7 +317,7 @@ function shownCells(buffer: CellBuffer, y: number): number {
 }
 
 function rowsMovedUp(shown: CellBuffer, next: CellBuffer, changed: readonly number[]): number {
-	if (changed.length < 2) return 0;
+	if (changed.length < FEWEST_CHANGED_ROWS_OF_A_SCROLL) return 0;
 
 	const shownRows = new Map<number, number[]>();
 	for (let y = 0; y < shown.height; y++) {

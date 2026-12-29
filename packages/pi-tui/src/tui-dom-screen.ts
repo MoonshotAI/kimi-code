@@ -202,7 +202,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
 		super(terminal, undefined, undefined, options);
 		const colorMode = options.colorMode ?? getTerminalColorMode();
-		this.presenter = new FramePresenter(colorMode);
+		this.presenter = new FramePresenter(colorMode, terminal.scrollsRows);
 		this.document = new TuiDocument({
 			requestRender: () => {
 				if (!this.inLayoutPass) this.requestRender();

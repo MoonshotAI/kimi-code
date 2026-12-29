@@ -36,6 +36,10 @@ class OutputTerminal extends VirtualTerminal {
 	}
 }
 
+class TerminalThatScrollsNoRows extends OutputTerminal {
+	readonly scrollsRows = false;
+}
+
 const SCREENS: readonly (readonly [string, new (terminal: OutputTerminal) => TUI])[] = [
 	["TuiAltScreen", TuiAltScreen],
 	["TuiDomScreen", TuiDomScreen],
@@ -65,6 +69,27 @@ async function started(Screen: new (terminal: OutputTerminal) => TUI, columns: n
 	tui.start();
 	await terminal.waitForRender();
 	return { terminal, tui };
+}
+
+const TRANSCRIPT = Array.from({ length: 200 }, (_, row) =>
+	`line ${row} ${"The quick brown fox jumps over the lazy dog. ".repeat(3)}`.slice(0, 60 + ((row * 7) % 38)).trimEnd(),
+);
+
+/** A transcript that scrolls over a prompt, 100 columns by 30 rows. */
+async function startedTranscript(Screen: new (terminal: OutputTerminal) => TUI, terminal: OutputTerminal) {
+	const view = new ScrollView(new Text(TRANSCRIPT.join("\n"), 0, 0), { primary: true });
+	const root = new VStack();
+	root.addChild(view, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
+	root.addChild(new Text("> prompt", 0, 0), { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
+	const tui = new Screen(terminal) as TuiAltScreen;
+	tui.setLayoutRoot(root);
+	tui.start();
+	await terminal.waitForRender();
+	return tui;
+}
+
+async function shownTranscript(terminal: OutputTerminal): Promise<string[]> {
+	return (await terminal.flushAndGetViewport()).map((row) => row.replace(/[│┃█]$/, "").trimEnd());
 }
 
 async function frame(terminal: OutputTerminal, tui: TUI, change: () => void): Promise<string> {
@@ -176,32 +201,34 @@ describe("the output of a frame", () => {
 		});
 
 		it(`${name} writes about the uncovered rows when a view scrolls`, async () => {
-			const lines = Array.from({ length: 200 }, (_, row) =>
-				`line ${row} ${"The quick brown fox jumps over the lazy dog. ".repeat(3)}`.slice(0, 60 + ((row * 7) % 38)).trimEnd(),
-			);
-			const view = new ScrollView(new Text(lines.join("\n"), 0, 0), { primary: true });
-			const root = new VStack();
-			root.addChild(view, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
-			root.addChild(new Text("> prompt", 0, 0), { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
 			const terminal = new OutputTerminal(100, 30, { matchVisibleWidth: true });
-			const tui = new Screen(terminal) as TuiAltScreen;
-			tui.setLayoutRoot(root);
-			tui.start();
-			await terminal.waitForRender();
+			const tui = await startedTranscript(Screen, terminal);
 			const page = terminal.bytes();
 
 			for (const [by, top] of [[1, 1], [3, 4], [-2, 2], [40, 42]] as const) {
 				terminal.output.length = 0;
 				tui.scrollBy(by);
 				await terminal.waitForRender();
-				const uncovered = lines.slice(by > 0 ? top + 29 - by : top, by > 0 ? top + 29 : top - by);
+				const uncovered = TRANSCRIPT.slice(by > 0 ? top + 29 - by : top, by > 0 ? top + 29 : top - by);
 				const most = by > 29 ? page : uncovered.join("").length + 80;
 				assert.ok(terminal.bytes() <= most, `scrolling by ${by} wrote ${terminal.bytes()} bytes, a page ${page}`);
-				assert.deepStrictEqual(
-					(await terminal.flushAndGetViewport()).map((row) => row.replace(/[│┃█]$/, "").trimEnd()),
-					[...lines.slice(top, top + 29), "> prompt"],
-				);
+				assert.deepStrictEqual(await shownTranscript(terminal), [...TRANSCRIPT.slice(top, top + 29), "> prompt"]);
 			}
+			tui.stop();
+		});
+
+		it(`${name} writes over the rows of a view that scrolls on a terminal that scrolls no rows`, async () => {
+			const terminal = new TerminalThatScrollsNoRows(100, 30, { matchVisibleWidth: true });
+			const tui = await startedTranscript(Screen, terminal);
+			const before = terminal.output.join("");
+			terminal.output.length = 0;
+			tui.scrollBy(2);
+			await terminal.waitForRender();
+			const output = terminal.output.join("");
+
+			assert.doesNotMatch(output, /\x1b\[[\d;]*r/);
+			assert.deepStrictEqual(await cellsBlankWithinOutput(100, 30, before, output), []);
+			assert.deepStrictEqual(await shownTranscript(terminal), [...TRANSCRIPT.slice(2, 31), "> prompt"]);
 			tui.stop();
 		});
 	}
