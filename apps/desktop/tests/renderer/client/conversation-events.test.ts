@@ -61,10 +61,18 @@ function endedTurn(ordinal: number, extra: Partial<ConversationTurn> = {}): Conv
 }
 
 async function compileClientModules(): Promise<void> {
-  await Promise.all([import('../../../src/renderer/client/client/startKimiClient'), import('../../../src/renderer/client/stores/warnings')]);
+  await Promise.all([
+    import('../../../src/renderer/client/client/startKimiClient'),
+    import('../../../src/renderer/client/stores/warnings'),
+    import('../../../src/renderer/client/stores'),
+    import('../../../src/renderer/client/composables'),
+  ]);
 }
 
 await compileClientModules();
+
+let activeBootGeneration = 0;
+let cancelActiveBoot: (() => void) | undefined;
 
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi(clientApiMock as never));
@@ -72,6 +80,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  activeBootGeneration += 1;
+  cancelActiveBoot?.();
+  cancelActiveBoot = undefined;
   vi.useRealTimers();
   resetClientApi();
   resetKimiClientDeps();
@@ -114,7 +125,12 @@ async function boot(
 ) {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
+  const generation = ++activeBootGeneration;
+  const assertCurrent = () => {
+    if (generation !== activeBootGeneration) throw new Error('test boot was superseded before it finished');
+  };
   const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
+  assertCurrent();
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   const sessions = (opts.sessionIds ?? ['s1']).map(session);
   let handlers: KimiEventHandlers | undefined;
@@ -195,14 +211,24 @@ async function boot(
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   Object.assign(clientApiMock, api);
 
-  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
+  const [{ startKimiClient }, { warningsStore }, stores, hooks] = await Promise.all([
+    import('../../../src/renderer/client/client/startKimiClient'),
+    import('../../../src/renderer/client/stores/warnings'),
+    import('../../../src/renderer/client/stores'),
+    import('../../../src/renderer/client/composables'),
+  ]);
+  assertCurrent();
   startKimiClient();
-  const { warningsStore } = await import('../../../src/renderer/client/stores/warnings');
-  const stores = await import('../../../src/renderer/client/stores');
-  const hooks = await import('../../../src/renderer/client/composables');
-  await hooks.useWorkspaceBoot().load();
+  const workspaceBoot = hooks.useWorkspaceBoot();
+  cancelActiveBoot = () => workspaceBoot.cancel();
+  await workspaceBoot.load();
+  assertCurrent();
   await hooks.useSessionSelection().selectSession('s1');
-  if (opts.deferPages !== true) await vi.waitFor(() => expect(stores.sessionShellStore().sessionLoading).toBe(false));
+  assertCurrent();
+  if (opts.deferPages !== true) {
+    await vi.waitFor(() => expect(stores.sessionShellStore().sessionLoading).toBe(false));
+    assertCurrent();
+  }
 
   const frame = (sid: string, next: ConversationFrame) => handlers!.onConversation?.(sid, 'main', next);
   const agentStatus = (sid: string, status: AppAgentState['status'] | 'compacting', extra: Partial<AppAgentState> = {}) =>

@@ -19,6 +19,7 @@ import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
 import { useKimiEvents } from '../../../src/renderer/client/composables/useKimiEvents';
+import { useSessionViews } from '../../../src/renderer/client/composables/useSessionViews';
 import type { WorkspaceLoadTrace } from '../../../src/renderer/client/composables/useWorkspaceLoader';
 
 const workspaceLoader = vi.hoisted(() => ({
@@ -581,12 +582,16 @@ describe('workspace boot cancellation', () => {
   });
 
   it.each([
-    { change: 'starts', listedBusy: [] as string[], busy: true },
-    { change: 'finishes', listedBusy: ['other'], busy: false },
-  ])('shows the current state and title of a session that $change a turn after the list was read', async ({ listedBusy, busy }) => {
+    { change: 'starts', listedBusy: [] as string[], busy: true, pendingInteraction: 'approval', expectedStatus: 'awaiting-approval' },
+    { change: 'finishes', listedBusy: ['other'], busy: false, pendingInteraction: 'none', expectedStatus: 'idle' },
+  ])('shows the current state and title of a session that $change a turn after the list was read', async ({
+    listedBusy, busy, pendingInteraction, expectedStatus,
+  }) => {
     const models = deferred<void>();
     api.listSessionGroups.mockResolvedValue(page(['recent', 'other'], listedBusy));
-    api.getSession.mockImplementation(async (id: string) => ({ ...session(id), title: 'renamed', busy, mainTurnActive: busy }));
+    api.getSession.mockImplementation(async (id: string) => ({
+      ...session(id), title: 'renamed', busy, mainTurnActive: busy, pendingInteraction,
+    }));
     const { boot, deps } = setup();
     deps.modelProvider.loadModels.mockReturnValueOnce(models.promise);
     const pending = boot.load();
@@ -598,6 +603,8 @@ describe('workspace boot cancellation', () => {
     await pending;
 
     await vi.waitFor(() => expect(sessionsStore().sessions.find((s) => s.id === 'other')).toMatchObject({ busy, mainTurnActive: busy, title: 'renamed' }));
+    const row = useSessionViews().workspaceGroups.value.flatMap((group) => group.sessions).find((s) => s.id === 'other');
+    expect(row?.status).toBe(expectedStatus);
     expect(api.getSession.mock.calls.map(([id]) => id)).toEqual(['other']);
   });
 

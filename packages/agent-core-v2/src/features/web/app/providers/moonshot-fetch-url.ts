@@ -2,6 +2,7 @@ import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemet
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 
 import { HttpFetchError, type UrlFetcher, type UrlFetchResult } from '../tools/fetch-url-types';
+import { readHttpErrorBody } from '../http-error-body';
 
 interface BearerTokenProvider {
   getAccessToken(options?: { readonly force?: boolean | undefined }): Promise<string>;
@@ -58,7 +59,32 @@ export class MoonshotFetchURLProvider implements UrlFetcher {
         error_type: classifyFetchError(error),
         used_api_key: attempt.credentialResolved,
       });
-      return this.localFallback.fetch(url, options ?? {});
+      try {
+        return await this.localFallback.fetch(url, options ?? {});
+      } catch (localError) {
+        const remoteSummary = error instanceof Error ? error.message : String(error);
+        const localSummary = localError instanceof Error ? localError.message : String(localError);
+        const message = `Remote fetch failed: ${remoteSummary}\nLocal fallback failed: ${localSummary}`;
+        const remoteRawBody = error instanceof HttpFetchError ? error.rawErrorBody : undefined;
+        if (localError instanceof HttpFetchError) {
+          throw new HttpFetchError(localError.status, message, {
+            cause: localError,
+            rawErrorBody: localError.rawErrorBody ?? remoteRawBody,
+          });
+        }
+        if (error instanceof HttpFetchError) {
+          throw new HttpFetchError(error.status, message, {
+            cause: localError,
+            rawErrorBody: error.rawErrorBody,
+          });
+        }
+        if (localError instanceof Error) {
+          localError.message = message;
+          localError.cause ??= error;
+          throw localError;
+        }
+        throw new Error(message, { cause: localError });
+      }
     }
   }
 
@@ -72,15 +98,11 @@ export class MoonshotFetchURLProvider implements UrlFetcher {
     const response = await this.post(bodyJson, toolCallId, signal, attempt);
 
     if (response.status !== 200) {
-      let detail = '';
-      try {
-        detail = await response.text();
-      } catch {
-      }
-      throw new HttpFetchError(
-        response.status,
-        `Moonshot fetch request failed: HTTP ${String(response.status)}. ${detail}`.trim(),
+      const { message, rawErrorBody } = await readHttpErrorBody(
+        response,
+        `Moonshot fetch request failed: HTTP ${String(response.status)}`,
       );
+      throw new HttpFetchError(response.status, message, { rawErrorBody });
     }
     return response.text();
   }
