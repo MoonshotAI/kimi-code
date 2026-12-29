@@ -35,7 +35,7 @@ it('uses the saved queue preference on the first Enter and steers the next messa
   await settle();
 
   const field = screen.getByRole('combobox', { name: 'Message input' });
-  expect(field.getAttribute('aria-placeholder')).toContain('Press Enter to queue');
+  const initialHint = field.getAttribute('aria-placeholder');
 
   async function send(text: string, ctrlKey = false) {
     field.focus();
@@ -50,6 +50,7 @@ it('uses the saved queue preference on the first Enter and steers the next messa
   await send('First queued item');
   await vi.waitFor(() => expect(requests).toHaveLength(1));
   expect(requests).toEqual([first]);
+  expect(initialHint).toContain('Press Enter to queue');
 
   await send('Immediate steer item', true);
   await vi.waitFor(() => expect(requests).toHaveLength(2));
