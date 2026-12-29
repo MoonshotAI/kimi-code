@@ -34,6 +34,7 @@ function mount(options?: {
   summary?: string;
   followMain?: boolean;
   preventClose?: boolean;
+  placeholder?: boolean;
   selected?: string[];
   allProviders?: string[];
   withEmptyProvider?: boolean;
@@ -44,6 +45,7 @@ function mount(options?: {
         summary: options?.summary ?? '跟随主模型',
         followMain: options?.followMain ?? true,
         preventClose: options?.preventClose ?? false,
+        placeholder: options?.placeholder ?? false,
         selected: options?.selected ?? [],
         allProviders: options?.allProviders ?? [],
         groups: [
@@ -154,16 +156,16 @@ describe('ModelPoolMenu', () => {
     expect(menu()).not.toBeNull();
   });
 
-  it('keeps the menu open with a flash on trigger or outside clicks while preventClose is set, and discards on Escape', async () => {
+  it('keeps the menu open with a steady invalid trigger on trigger or outside clicks while preventClose is set, and discards on Escape', async () => {
     vi.useFakeTimers();
     try {
-      mount({ followMain: false, preventClose: true, selected: [] });
+      mount({ followMain: false, preventClose: true, placeholder: true, selected: [] });
       await openMenu();
 
       trigger().click();
       await nextTick();
       expect(menu()).not.toBeNull();
-      expect(host.querySelector('.mpm')?.classList.contains('is-flashing')).toBe(true);
+      expect(trigger().getAttribute('aria-invalid')).toBe('true');
 
       await vi.advanceTimersByTimeAsync(500);
       document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
@@ -171,7 +173,7 @@ describe('ModelPoolMenu', () => {
       await vi.advanceTimersByTimeAsync(10);
       await nextTick();
       expect(menu()).not.toBeNull();
-      expect(host.querySelector('.mpm')?.classList.contains('is-flashing')).toBe(true);
+      expect(trigger().getAttribute('aria-invalid')).toBe('true');
       expect(discards).toBe(0);
 
       trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));

@@ -261,11 +261,11 @@ describe('SecondaryModelSettings', () => {
       trigger().click();
       await nextTick();
       expect(menu()).not.toBeNull();
-      expect(host.querySelector('.mpm')?.classList.contains('is-flashing')).toBe(true);
+      expect(trigger().getAttribute('aria-invalid')).toBe('true');
 
       menuOption('Kimi K2').click();
       await nextTick();
-      expect(host.querySelector('.mpm')?.classList.contains('is-flashing')).toBe(false);
+      expect(trigger().getAttribute('aria-invalid')).toBeNull();
       expect(updates.at(-1)).toEqual({ models: { 'kimi/k2': '' } });
       expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
       expect(rowNames()).toEqual(['Kimi K2']);
@@ -406,7 +406,7 @@ describe('SecondaryModelSettings', () => {
       await vi.advanceTimersByTimeAsync(10);
       await nextTick();
       expect(menu()).not.toBeNull();
-      expect(host.querySelector('.mpm')?.classList.contains('is-flashing')).toBe(true);
+      expect(trigger().getAttribute('aria-invalid')).toBe('true');
 
       trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       await nextTick();

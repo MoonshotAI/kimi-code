@@ -49,7 +49,6 @@ const ALL_PREFIX = '__all__:';
 const MENU_WIDTH = 240;
 const MENU_GAP = 4;
 const VIEWPORT_MARGIN = 8;
-const FLASH_DURATION_MS = 450;
 
 const { t } = useI18n();
 const providerCatalog = modelsStore();
@@ -60,7 +59,6 @@ const menuSurfaceRef = ref<InstanceType<typeof Menu> | null>(null);
 const searchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
 const menuRef = computed(() => menuSurfaceRef.value?.el ?? null);
 const open = ref(false);
-const flashing = ref(false);
 const flipUp = ref(false);
 const menuStyle = ref<Record<string, string>>({});
 const query = ref('');
@@ -69,7 +67,6 @@ const menuId = `model-pool-${Math.random().toString(36).slice(2, 9)}`;
 let pointerInMenu = false;
 let outsidePointerPending = false;
 let outsideCloseCheckTimer: ReturnType<typeof setTimeout> | undefined;
-let flashTimer: ReturnType<typeof setTimeout> | undefined;
 
 const selectedSet = computed(() => new Set(props.selected));
 const allProviderSet = computed(() => new Set(props.allProviders));
@@ -190,14 +187,6 @@ function openMenu(): void {
   });
 }
 
-function clearFlash(): void {
-  if (flashTimer !== undefined) {
-    clearTimeout(flashTimer);
-    flashTimer = undefined;
-  }
-  flashing.value = false;
-}
-
 function clearOutsideCloseCheck(): void {
   outsidePointerPending = false;
   if (outsideCloseCheckTimer !== undefined) {
@@ -206,23 +195,9 @@ function clearOutsideCloseCheck(): void {
   }
 }
 
-function rejectClose(): void {
-  if (flashTimer !== undefined) clearTimeout(flashTimer);
-  flashing.value = true;
-  rootRef.value?.getAnimations?.({ subtree: true }).forEach((animation) => {
-    animation.cancel();
-    animation.play();
-  });
-  flashTimer = setTimeout(() => {
-    flashTimer = undefined;
-    flashing.value = false;
-  }, FLASH_DURATION_MS);
-}
-
 function closeMenu({ restoreFocus = false } = {}): void {
   if (!open.value) return;
   clearOutsideCloseCheck();
-  clearFlash();
   open.value = false;
   query.value = '';
   pointerInMenu = false;
@@ -238,8 +213,7 @@ function discardAndClose({ restoreFocus = false } = {}): void {
 
 function toggleMenu(): void {
   if (open.value) {
-    if (props.preventClose) rejectClose();
-    else closeMenu();
+    if (!props.preventClose) closeMenu();
   } else {
     openMenu();
   }
@@ -276,7 +250,6 @@ function onKeydown(event: KeyboardEvent): void {
   }
   if (event.key === 'Tab' && props.preventClose) {
     event.preventDefault();
-    rejectClose();
     return;
   }
   handleMenuKeydown(event, {
@@ -332,7 +305,6 @@ function onPointerSettled(): void {
       discardAndClose();
       return;
     }
-    rejectClose();
     searchRef.value?.focus({ preventScroll: true });
   }, 0);
 }
@@ -370,10 +342,7 @@ function closeIfHidden(): void {
 watch(
   () => props.preventClose,
   (blocked) => {
-    if (!blocked) {
-      clearOutsideCloseCheck();
-      clearFlash();
-    }
+    if (!blocked) clearOutsideCloseCheck();
   },
 );
 
@@ -432,7 +401,6 @@ onBeforeUnmount(() => {
 onUnmounted(() => {
   disconnectOpenObservers();
   clearOutsideCloseCheck();
-  clearFlash();
   document.removeEventListener('pointerdown', onDocumentPointerDown);
   document.removeEventListener('pointerup', onPointerSettled);
   document.removeEventListener('pointercancel', onPointerSettled);
@@ -450,7 +418,6 @@ onUnmounted(() => {
     :class="{
       'is-open': open,
       'is-placeholder': placeholder,
-      'is-flashing': flashing,
       'has-error': error,
     }"
   >
@@ -461,7 +428,7 @@ onUnmounted(() => {
       role="combobox"
       :aria-controls="menuId"
       :aria-expanded="open"
-      :aria-invalid="error || flashing || undefined"
+      :aria-invalid="error || placeholder || undefined"
       aria-haspopup="listbox"
       :aria-label="t('settings.secondaryModelCandidates')"
       @click="toggleMenu"
@@ -613,24 +580,16 @@ onUnmounted(() => {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
-.mpm.has-error .mpm-trigger {
-  color: var(--color-danger);
-}
 .mpm.is-placeholder .mpm-trigger__text {
   color: var(--color-text-faint);
 }
-@keyframes mpm-ring-flash {
-  0%,
-  45% {
-    box-shadow: 0 0 0 var(--p-focus-ring-w) var(--color-danger-soft);
-  }
-  100% {
-    box-shadow: none;
-  }
+.mpm.has-error .mpm-trigger,
+.mpm.is-placeholder .mpm-trigger {
+  box-shadow: inset 0 0 0 1px var(--color-danger);
 }
-.mpm.is-flashing .mpm-trigger {
-  box-shadow: 0 0 0 var(--p-focus-ring-w) var(--color-danger-soft);
-  animation: mpm-ring-flash 0.44s var(--ease-out) forwards;
+.mpm.has-error .mpm-trigger:focus-visible,
+.mpm.is-placeholder .mpm-trigger:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--color-danger), var(--p-focus-ring);
 }
 .mpm-trigger__text {
   min-width: 0;
