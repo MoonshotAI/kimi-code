@@ -1313,6 +1313,99 @@ describe('SessionEventBroadcaster', () => {
       }
     });
 
+    it('sends project chat events only to the local desktop target and normalizes their visibility', async () => {
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const makeTarget = (clientKind?: ClientKind, viaHostBridge?: boolean) => {
+        const base = collectingTarget();
+        return {
+          envelopes: base.envelopes,
+          target: {
+            ...base.target,
+            ...(clientKind === undefined ? {} : { clientKind }),
+            ...(viaHostBridge === undefined ? {} : { viaHostBridge }),
+          },
+        };
+      };
+      const localDesktop = makeTarget('desktop');
+      const rcDesktop = makeTarget('desktop/rc');
+      const cli = makeTarget('cli');
+      const vscode = makeTarget('vscode');
+      const acp = makeTarget('acp');
+      const bridge = makeTarget(undefined, true);
+      for (const view of [localDesktop, rcDesktop, cli, vscode, acp, bridge]) {
+        desktopBc.addGlobalTarget(view.target);
+      }
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-proj-wire',
+            session: {
+              ...sessionInfo('s-proj-wire'),
+              project_id: 'atlas-10000000',
+              client_kind: 'desktop',
+              visibility: ['acp'],
+            },
+          },
+        });
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-mask-only-wire',
+            session: {
+              ...sessionInfo('s-mask-only-wire'),
+              client_kind: 'desktop',
+              visibility: ['acp'],
+            },
+          },
+        });
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-remote-proj',
+            session: {
+              ...sessionInfo('s-remote-proj'),
+              host_id: 'other-host',
+              project_id: 'atlas-99999999',
+              client_kind: 'desktop',
+            },
+          },
+        });
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-ordinary',
+            session: {
+              ...sessionInfo('s-ordinary'),
+              client_kind: 'cli',
+              visibility: ['desktop', 'cli'],
+            },
+          },
+        });
+        const sessionFrames = (frames: BroadcastFrame[]) =>
+          frames.filter((frame): frame is Extract<BroadcastFrame, { type: 'session' }> => frame.type === 'session');
+        await vi.waitFor(() => expect(sessionFrames(localDesktop.envelopes)).toHaveLength(3));
+
+        expect(sessionFrames(localDesktop.envelopes).map((frame) => [frame.session.id, frame.session.visibility])).toEqual([
+          ['s-proj-wire', ['desktop']],
+          ['s-mask-only-wire', ['desktop']],
+          ['s-ordinary', ['desktop', 'cli']],
+        ]);
+        for (const view of [rcDesktop, cli, vscode, acp, bridge]) {
+          expect(sessionFrames(view.envelopes).map((frame) => frame.session.id)).toEqual(['s-ordinary']);
+        }
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
     it('delivers the deletion of a visible subscribed session to every global target', async () => {
       const visible = new FakeLifecycle('s-visible');
       visible.visibility = ['desktop', 'cli'];

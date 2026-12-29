@@ -1,4 +1,4 @@
-import { MAIN_AGENT_ID, type Scope } from '@moonshot-ai/agent-core-v2';
+import { MAIN_AGENT_ID, type ClientKind, type Scope } from '@moonshot-ai/agent-core-v2';
 import { subscribeMessageSchema, unsubscribeMessageSchema } from '../../../protocol/ws-control';
 import { ulid } from 'ulid';
 import type { RawData, WebSocket } from 'ws';
@@ -53,6 +53,7 @@ export interface WsConnectionV1Options {
   readonly connectionRegistry: IConnectionRegistry;
   readonly remoteAddress: string | null;
   readonly userAgent: string | null;
+  readonly clientKind?: ClientKind;
   readonly flushIntervalMs?: number;
   readonly maxBatchSize?: number;
   readonly highWaterMarkBytes?: number;
@@ -65,6 +66,7 @@ export class WsConnectionV1 implements BroadcastTarget {
   readonly remoteAddress: string | null;
   readonly userAgent: string | null;
   readonly viaHostBridge: boolean;
+  readonly clientKind: ClientKind | undefined;
 
   private readonly socket: WebSocket;
   private readonly broadcaster: SessionEventBroadcaster;
@@ -93,6 +95,7 @@ export class WsConnectionV1 implements BroadcastTarget {
     this.remoteAddress = opts.remoteAddress;
     this.viaHostBridge = opts.remoteAddress === HOST_BRIDGE_REMOTE_ADDRESS;
     this.userAgent = opts.userAgent;
+    this.clientKind = opts.clientKind;
     this.socket = opts.socket;
     this.broadcaster = opts.broadcaster;
     this.flushIntervalMs = opts.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS;

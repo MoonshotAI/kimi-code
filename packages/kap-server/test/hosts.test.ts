@@ -1505,6 +1505,56 @@ describe('host WebSocket backpressure', () => {
     }
   });
 
+  it.each(['desktop', 'cli', 'vscode', 'acp'] as const)(
+    'never forwards remote Tower Project session frames to a %s caller',
+    async (callerKind) => {
+      const app = Fastify();
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const address = app.server.address();
+      if (address === null || typeof address === 'string') throw new Error('missing test server address');
+      let push!: (data: string) => void;
+      const session = {
+        request: async () => { throw new Error('unexpected HTTP request'); },
+        openWebSocket: (_path: string, handlers: { onMessage(data: string): void }) => {
+          push = handlers.onMessage;
+          return { send() {}, close() {} };
+        },
+      };
+      app.server.on('upgrade', (req, upgradeSocket, head) => {
+        void proxyHostWebSocket(
+          { session: () => session } as never,
+          { hostId: 'dev', path: '/api/v1/ws' },
+          req,
+          upgradeSocket,
+          head,
+          callerKind,
+        );
+      });
+      const ws = new WebSocketClient(`ws://127.0.0.1:${address.port}/api/v1/hosts/dev/proxy/api/v1/ws`);
+      const frames: Record<string, unknown>[] = [];
+      ws.on('message', (raw) => {
+        const text = Array.isArray(raw) ? Buffer.concat(raw).toString('utf8') : Buffer.from(raw as Buffer).toString('utf8');
+        frames.push(JSON.parse(text) as Record<string, unknown>);
+      });
+      try {
+        await new Promise<void>((resolve) => ws.once('open', resolve));
+        push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-proj', project_id: 'atlas-1', visibility: ['desktop'] } }));
+        push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-proj-mask', client_kind: 'desktop', visibility: ['acp'] } }));
+        push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-proj-acp-vis', project_id: 'atlas-2', visibility: ['acp'] } }));
+        push(JSON.stringify({ type: 'session', change: 'deleted', session: { id: 's-proj', project_id: 'atlas-1', visibility: ['acp'] } }));
+        push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-normal', visibility: ['desktop', 'cli', 'vscode', 'acp'] } }));
+
+        await vi.waitFor(() => expect(frames).toHaveLength(1));
+        expect(frames).toEqual([
+          { type: 'session', change: 'created', session: { id: 's-normal', visibility: ['desktop', 'cli', 'vscode', 'acp'] } },
+        ]);
+      } finally {
+        ws.terminate();
+        await app.close();
+      }
+    },
+  );
+
   it('buffers a maximum-size body frame and closes the RPC stream once its send buffer exceeds the limit', async () => {
     const stream = new Duplex({ read() {}, write() {} });
     const onClose = vi.fn();

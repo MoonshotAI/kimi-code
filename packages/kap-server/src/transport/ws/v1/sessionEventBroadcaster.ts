@@ -1,6 +1,7 @@
 import type {
   ApprovalRequest,
   ApprovalResponse,
+  ClientKind,
   ConfigDiagnostic,
   Event2,
   IDisposable,
@@ -33,8 +34,10 @@ import {
   IProjectService,
   IProjectStoreService,
   followSessionLifecycles,
+  isProjectChat,
   isVisibleToClient,
   listedVisibility,
+  PROJECT_CHAT_CLIENTS,
   visibilityClientKind,
   parseClientKind,
   parseVisibility,
@@ -113,6 +116,7 @@ export type BroadcastFrame =
 
 export interface BroadcastTarget {
   readonly viaHostBridge?: boolean;
+  readonly clientKind?: ClientKind;
   send(frame: BroadcastFrame, delivery?: BroadcastDelivery): void;
 }
 
@@ -180,6 +184,7 @@ export class SessionEventBroadcaster {
   private readonly sessions = new Map<string, SessionState>();
   private readonly workTrackers = new Map<string, WorkTracker>();
   private readonly globalTargets = new Set<BroadcastTarget>();
+  private readonly projectSessionIds = new Set<string>();
   private readonly deletedSessionTargets = new Map<string, Set<BroadcastTarget>>();
   private globalQueue: Promise<void> = Promise.resolve();
   private readonly coreEventSubscription: IDisposable;
@@ -729,7 +734,7 @@ export class SessionEventBroadcaster {
     change: 'created' | 'updated' | 'archived' | 'restored' | 'deleted',
     sessionId: string,
     candidate?: unknown,
-    patch?: { title?: string; lastPrompt?: string },
+    patch?: { title?: string; lastPrompt?: string; kimiProjectId?: string },
     factsOverride?: SessionFacts,
     eventTime?: number,
   ): Promise<Event | undefined> {
@@ -796,10 +801,21 @@ export class SessionEventBroadcaster {
     }
     if (patch?.title !== undefined) session = { ...session, title: patch.title };
     if (patch?.lastPrompt !== undefined) session = { ...session, last_prompt: patch.lastPrompt };
-    if (change !== 'deleted' && session.host_id === undefined) {
-      const indexed = await this.opts.core.accessor.get(ISessionIndex).get(sessionId);
-      const visibility = indexed === undefined ? undefined : listedVisibility(indexed);
-      if (indexed !== undefined && visibility !== undefined) {
+    const indexed = await this.opts.core.accessor
+      .get(ISessionIndex)
+      .get(sessionId)
+      .catch(() => undefined);
+    const projectChat =
+      session.project_id !== undefined ||
+      patch?.kimiProjectId !== undefined ||
+      (indexed !== undefined && isProjectChat(indexed)) ||
+      isProjectChat({ clientKind: session.client_kind, visibility: session.visibility });
+    if (projectChat) {
+      this.projectSessionIds.add(sessionId);
+      session = { ...session, visibility: [...PROJECT_CHAT_CLIENTS] };
+    } else if (change !== 'deleted' && session.host_id === undefined && indexed !== undefined) {
+      const visibility = listedVisibility(indexed);
+      if (visibility !== undefined) {
         session = {
           ...session,
           client_kind: session.client_kind ?? indexed.clientKind,
@@ -903,6 +919,7 @@ export class SessionEventBroadcaster {
       this.enqueueGlobal(event.type, () => this.sessionEvent('updated', sessionId, undefined, {
         title: payload.title ?? (typeof payload.patch?.['title'] === 'string' ? payload.patch['title'] : undefined),
         lastPrompt: typeof payload.patch?.['lastPrompt'] === 'string' ? payload.patch['lastPrompt'] : undefined,
+        kimiProjectId: typeof payload.patch?.['kimiProjectId'] === 'string' ? payload.patch['kimiProjectId'] : undefined,
       }));
       return;
     }
@@ -977,7 +994,8 @@ export class SessionEventBroadcaster {
   }
 
   private sendGlobal(event: Event, onlyTarget?: BroadcastTarget): void {
-    const clientKind = visibilityClientKind(this.opts.core.accessor.get(IBootstrapService).clientKind);
+    const bootstrapKind = this.opts.core.accessor.get(IBootstrapService).clientKind;
+    const clientKind = visibilityClientKind(bootstrapKind);
     const deletedTargets =
       event.type === 'session' && event.change === 'deleted'
         ? this.deletedSessionTargets.get(event.session.id)
@@ -987,6 +1005,11 @@ export class SessionEventBroadcaster {
     }
     const hiddenSession = event.type === 'session' && !isVisibleToClient(event.session.visibility, clientKind);
     const hiddenWorkspace = event.type === 'workspace' && !isVisibleToClient(event.workspace.visibility, clientKind);
+    const projectSession =
+      event.type === 'session' &&
+      (this.projectSessionIds.has(event.session.id) ||
+        event.session.project_id !== undefined ||
+        isProjectChat({ clientKind: event.session.client_kind, visibility: event.session.visibility }));
     const { agentId: _agentId, sessionId: _sessionId, time, ...fields } = this.withCurrentPendingInteraction(event);
     const envelope = {
       ...fields,
@@ -994,7 +1017,10 @@ export class SessionEventBroadcaster {
     } as EventEnvelope;
     for (const target of this.globalTargets) {
       if (onlyTarget !== undefined && target !== onlyTarget) continue;
-      if (target.viaHostBridge !== true) {
+      if (projectSession && event.type === 'session') {
+        if (target.viaHostBridge === true || event.session.host_id !== undefined) continue;
+        if ((target.clientKind ?? bootstrapKind) !== 'desktop') continue;
+      } else if (target.viaHostBridge !== true) {
         if (hiddenWorkspace) continue;
         if (hiddenSession && deletedTargets?.has(target) !== true) continue;
       }

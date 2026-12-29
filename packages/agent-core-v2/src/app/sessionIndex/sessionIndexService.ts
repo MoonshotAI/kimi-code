@@ -166,7 +166,10 @@ function singleSummaryPage(
   query: SessionListQuery,
 ): Page<SessionSummary> {
   const items =
-    summary !== undefined && (!summary.archived || query.includeArchived === true)
+    summary !== undefined &&
+    (!summary.archived || query.includeArchived === true) &&
+    (query.excludeProjectChats !== true || !isProjectChat(summary)) &&
+    isVisibleToClient(listedVisibility(summary), query.visibility)
       ? [summary]
       : [];
   return { items: query.limit !== undefined ? items.slice(0, query.limit) : items };

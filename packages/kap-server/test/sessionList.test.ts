@@ -338,6 +338,98 @@ describe('server /api/v1/sessions list', () => {
     expect(batch.status).toBe(404);
   });
 
+  it('shows Tower Project chats only to the local non-RC desktop caller and never to other clients', async () => {
+    const projectSummaries: SessionSummary[] = [
+      {
+        id: 'proj-chat',
+        projectId: WS_A,
+        cwd: '/repo/a',
+        title: 'Project chat',
+        lastPrompt: 'tower',
+        createdAt: 10_000,
+        updatedAt: 12_000,
+        archived: false,
+        clientKind: 'desktop',
+        visibility: ['acp'],
+        kimiProjectId: 'atlas-00000001',
+      },
+      {
+        id: 'marked-only',
+        projectId: WS_A,
+        cwd: '/repo/a',
+        title: 'Marked only',
+        lastPrompt: 'tower mark',
+        createdAt: 8_000,
+        updatedAt: 11_000,
+        archived: false,
+        clientKind: 'desktop',
+        visibility: ['acp'],
+      },
+      {
+        id: 'ordinary-gui',
+        projectId: WS_A,
+        cwd: '/repo/a',
+        title: 'Ordinary',
+        lastPrompt: 'hello',
+        createdAt: 1_000,
+        updatedAt: 9_000,
+        archived: false,
+        clientKind: 'desktop',
+        visibility: ['desktop', 'cli'],
+      },
+    ];
+    const srv = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      seeds: [
+        [ISessionIndex, stubSessionIndex(projectSummaries)],
+        [IProjectService, workspaceStub],
+        [IGitService, gitStub],
+      ],
+    });
+    const srvBase = `http://127.0.0.1:${srv.port}`;
+    const idsFor = async (headers?: Record<string, string>) => {
+      const res = await authedFetch(srv, srvBase, '/api/v1/sessions', headers === undefined ? {} : { headers });
+      const body = (await res.json()) as EnvelopeWire;
+      expect(res.status).toBe(200);
+      expect(body.code).toBe(0);
+      const items = (body.data as PageWire).items as Session[];
+      return items.map((item) => item.id);
+    };
+    try {
+      expect(await idsFor({ 'x-kimi-caller-client-kind': 'desktop' })).toEqual([
+        'proj-chat',
+        'marked-only',
+        'ordinary-gui',
+      ]);
+      const res = await authedFetch(srv, srvBase, '/api/v1/sessions', {
+        headers: { 'x-kimi-caller-client-kind': 'desktop' },
+      });
+      const body = (await res.json()) as EnvelopeWire;
+      const projectItem = ((body.data as PageWire).items as Session[]).find((item) => item.id === 'proj-chat');
+      expect(projectItem?.visibility).toEqual(['desktop']);
+      expect(projectItem?.project_id).toBe('atlas-00000001');
+
+      expect(await idsFor({ 'x-kimi-caller-client-kind': 'desktop/rc' })).toEqual(['ordinary-gui']);
+      expect(await idsFor({
+        'x-kimi-caller-client-kind': 'desktop',
+        'x-kimi-access-channel': 'rc',
+      })).toEqual(['ordinary-gui']);
+      for (const clientKind of ['cli', 'cli/web', 'cli/rc', 'vscode', 'acp']) {
+        const ids = await idsFor({ 'x-kimi-caller-client-kind': clientKind });
+        expect(ids).not.toContain('proj-chat');
+        expect(ids).not.toContain('marked-only');
+        expect(ids).toEqual(['ordinary-gui']);
+      }
+      expect(await idsFor()).toEqual(['ordinary-gui']);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it('lists sessions with the unified Session shape, default sort, archived excluded', async () => {
     const page = await getData();
     expect(page.has_more).toBe(false);

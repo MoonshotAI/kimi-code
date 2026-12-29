@@ -405,6 +405,29 @@ describe('FileSessionIndex (legacy)', () => {
     expect((await store.listRecent({ projectIds: [projectId], excludeProjectChats: true })).items.map((s) => s.id)).toEqual(['gui']);
   });
 
+  it('hides Tower Project chats from every non-desktop visibility in legacy list, sessionId lookup and count', async () => {
+    await seedSession('chat', { createdAt: 3, updatedAt: 30, clientKind: 'desktop', visibility: ['acp'], kimiProjectId: 'atlas' });
+    await seedSession('marked', { createdAt: 2, updatedAt: 20, clientKind: 'desktop', visibility: ['acp'] });
+    await seedSession('gui', { createdAt: 1, updatedAt: 10, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    await seedSession('acp-ordinary', { createdAt: 0, updatedAt: 5, clientKind: 'acp', visibility: ['acp'] });
+    const store = build();
+
+    for (const visibility of ['cli', 'vscode', 'acp'] as const) {
+      const expected = visibility === 'cli' ? ['gui'] : visibility === 'acp' ? ['acp-ordinary'] : [];
+      const page = await store.listRecent({ projectIds: [projectId], visibility });
+      expect(page.items.map((s) => s.id)).toEqual(expected);
+      expect(await store.count({ projectIds: [projectId], visibility })).toBe(expected.length);
+      for (const id of ['chat', 'marked']) {
+        const single = await store.listRecent({ sessionId: id, visibility });
+        expect(single.items).toEqual([]);
+      }
+    }
+    const desktopIds = (await store.listRecent({ projectIds: [projectId], visibility: 'desktop' })).items.map((s) => s.id);
+    expect(desktopIds).toEqual(['chat', 'marked', 'gui']);
+    expect((await store.get('chat'))?.visibility).toEqual(['acp']);
+    expect((await store.get('marked'))?.visibility).toEqual(['acp']);
+  });
+
   it('listByDirectory filters legacy candidates to un-widened top-level CLI sessions with a prompt', async () => {
     await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] });
     await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 4, updatedAt: 40, lastPrompt: 'p', archived: true, clientKind: 'cli', visibility: ['cli'] });
@@ -1238,6 +1261,32 @@ describe('FileSessionIndex (read model)', () => {
     mirror.record(summary('queued', { createdAt: 5, updatedAt: 50, clientKind: 'desktop', visibility: ['acp'], kimiProjectId: 'atlas' }));
     expect(await walkPages(store, excluded, 2)).toEqual(['gui', 'legacy']);
     expect(await walkPages(store, { projectIds: [projectId], visibility: 'desktop' }, 2)).toEqual(['queued', 'chat', 'marked', 'gui', 'legacy']);
+  });
+
+  it('hides Tower Project chats from every non-desktop visibility in read model list, sessionId lookup and count', async () => {
+    await seedSession('chat', { createdAt: 4, updatedAt: 40, clientKind: 'desktop', visibility: ['acp'], kimiProjectId: 'atlas' });
+    await seedSession('marked', { createdAt: 3, updatedAt: 30, clientKind: 'desktop', visibility: ['acp'] });
+    await seedSession('gui', { createdAt: 2, updatedAt: 20, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    await seedSession('cli-only', { createdAt: 1, updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('acp-ordinary', { createdAt: 0, updatedAt: 5, clientKind: 'acp', visibility: ['acp'] });
+
+    const store = build();
+    await store.prepare();
+
+    for (const visibility of ['cli', 'vscode', 'acp'] as const) {
+      const expected = visibility === 'cli' ? ['gui', 'cli-only'] : visibility === 'acp' ? ['acp-ordinary'] : [];
+      const page = await store.listRecent({ projectIds: [projectId], visibility });
+      expect(page.items.map((s) => s.id)).toEqual(expected);
+      expect(await store.count({ projectIds: [projectId], visibility })).toBe(expected.length);
+      for (const id of ['chat', 'marked']) {
+        expect((await store.listRecent({ sessionId: id, visibility })).items).toEqual([]);
+      }
+    }
+    expect((await store.listRecent({ projectIds: [projectId], visibility: 'desktop' })).items.map((s) => s.id)).toEqual([
+      'chat', 'marked', 'gui',
+    ]);
+    expect((await store.get('chat'))?.visibility).toEqual(['acp']);
+    expect((await store.get('marked'))?.visibility).toEqual(['acp']);
   });
 
   it('listByDirectory pushes candidate filters, including the prompt requirement, to SQLite and drops pending mirror widening immediately', async () => {

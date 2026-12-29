@@ -1,6 +1,7 @@
 import type { Scope } from '@moonshot-ai/agent-core-v2';
 import { WebSocketServer } from 'ws';
 
+import { requestClientKind } from '../../../lib/requestClientKind';
 import { type IConnectionRegistry } from '../connectionRegistry';
 import type { SessionEventBroadcaster } from './sessionEventBroadcaster';
 import { createTaskSource } from './taskRequests';
@@ -32,6 +33,7 @@ export function registerWsV1(core: Scope, opts: RegisterWsV1Options): WebSocketS
       connectionRegistry: registry,
       remoteAddress: req.socket.remoteAddress ?? null,
       userAgent: req.headers['user-agent'] ?? null,
+      clientKind: requestClientKind(core, { headers: req.headers }),
       flushIntervalMs: opts.flushIntervalMs,
       maxBatchSize: opts.maxBatchSize,
       highWaterMarkBytes: opts.highWaterMarkBytes,
