@@ -29,12 +29,11 @@ import {
   type VisibilityClientKind,
   type WorktreeRemoveFinishedEvent,
   type WorktreeRemovalCheck,
+  type WorktreeListing,
 } from '@moonshot-ai/agent-core-v2';
 import { sameDir, toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { findGitWorkTree, locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
 import type { Project } from '@moonshot-ai/agent-core-v2/app/project/project';
-import type { WorktreeListing } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
-import { isHostFsNotDirectory, isHostFsNotFound } from '@moonshot-ai/agent-core-v2/os/interface/hostFsErrors';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 
 import { ErrorCode } from '../../protocol/error-codes';
@@ -196,7 +195,8 @@ async function mapConcurrent<T, R>(
 }
 
 function isGoneError(error: unknown): boolean {
-  return isHostFsNotFound(error) || isHostFsNotDirectory(error);
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
 }
 
 async function statStamp(path: string): Promise<string> {
