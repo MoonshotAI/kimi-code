@@ -3,7 +3,6 @@ import { useHistoryState } from './historyState';
 import { computed, inject, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../ui';
-import { formatDuration } from '../../core/lib';
 import { track } from '../../client/contracts';
 import { PinScrollKey } from '../../core/contracts';
 import { useToolRowHoverIntent } from './tool-calls/useToolRowHoverIntent';
@@ -24,7 +23,7 @@ const props = withDefaults(
 );
 
 const open = useHistoryState('thinking:open', false);
-const { t, locale } = useI18n();
+const { t } = useI18n();
 
 watch(
   () => props.streaming,
@@ -32,32 +31,6 @@ watch(
     if (prev && !now) open.value = false;
   },
 );
-
-const nowMs = ref(Date.now());
-watch(
-  () => [props.streaming, props.startedAt] as const,
-  ([streaming, startedAt], _prev, onCleanup) => {
-    if (!streaming || !startedAt) return;
-    nowMs.value = Date.now();
-    const timer = setInterval(() => {
-      nowMs.value = Date.now();
-    }, 1000);
-    onCleanup(() => clearInterval(timer));
-  },
-  { immediate: true },
-);
-
-const elapsedLabel = computed(() => {
-  if (props.streaming && props.startedAt) {
-    const startMs = Date.parse(props.startedAt);
-    return Number.isFinite(startMs) ? formatDuration(nowMs.value - startMs, locale.value) : '';
-  }
-  if (props.durationMs !== undefined) {
-    const span = formatDuration(props.durationMs, locale.value);
-    return span ? `· ${span}` : '';
-  }
-  return '';
-});
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
@@ -93,7 +66,7 @@ function onHeadClick(): void {
 <template>
   <div
     class="think"
-    :class="{ mob: mobile, open, streaming }"
+    :class="{ mob: mobile, open, streaming, 'no-icon': !nested && !streaming }"
     :data-hover-intent="hoverIntent ? '' : undefined"
     :data-hover-skip="hoverSkip ? '' : undefined"
   >
@@ -110,9 +83,8 @@ function onHeadClick(): void {
         <span class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
         <Icon class="think-car think-car--lead" name="chevron-right" size="sm" aria-hidden="true" />
       </span>
-      <span v-else class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
-      <span class="think-title">{{ streaming ? t('thinking.streaming') : t('thinking.panelTitle') }}</span>
-      <span v-if="elapsedLabel" class="think-time">{{ elapsedLabel }}</span>
+      <span v-else-if="streaming" class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
+      <span class="think-title">{{ streaming ? t('thinking.streaming') : nested ? t('thinking.contentTitle') : t('thinking.panelTitle') }}</span>
       <Icon v-if="!nested" class="think-car" name="chevron-right" size="sm" />
     </button>
     <div class="think-body" :class="{ open, instant }" :inert="!open">
@@ -135,6 +107,8 @@ function onHeadClick(): void {
 .think {
   --think-gutter: 20px;
   --think-gap: var(--space-2);
+  --think-font-size: calc(var(--markdown-body-font-size) - 1px);
+  --think-line-height: round(calc(var(--think-font-size) * 1.6), 1px);
   margin: 0;
   transition: margin-top var(--duration-base) var(--ease-out);
 }
@@ -142,23 +116,23 @@ function onHeadClick(): void {
 .think-head {
   display: flex;
   align-items: center;
-  gap: var(--think-gap);
+  gap: var(--space-1);
   width: 100%;
-  min-height: var(--think-gutter);
+  min-height: var(--tool-row-line-height);
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: var(--think-gutter);
+  font-size: var(--tool-row-font-size);
+  line-height: var(--tool-row-line-height);
   text-align: left;
   cursor: pointer;
   user-select: none;
   transition: color var(--duration-base) var(--ease-out);
 }
 .think-head:hover {
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 .think-head:focus-visible {
   outline: none;
@@ -238,14 +212,11 @@ function onHeadClick(): void {
 }
 
 .think-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: var(--weight-regular);
-  flex: none;
-}
-
-.think-time {
-  color: var(--color-text-faint);
-  font-weight: var(--weight-regular);
-  flex: none;
 }
 
 .think.streaming .think-title {
@@ -297,8 +268,7 @@ function onHeadClick(): void {
 
 .think-text {
   position: relative;
-  font: var(--text-base)/var(--leading-normal) var(--font-ui);
-  font-weight: var(--weight-regular);
+  font: var(--weight-regular) var(--think-font-size) / var(--think-line-height) var(--font-ui);
   color: var(--color-text-muted);
   white-space: pre-wrap;
   word-break: break-word;
@@ -316,7 +286,10 @@ function onHeadClick(): void {
   pointer-events: none;
 }
 
+.think.no-icon .think-text::before {
+  display: none;
+}
 .mob .think-text {
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
 }
 </style>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '../../ui';
+import { Icon, Tooltip } from '../../ui';
 import { HistoryStateKey, PinScrollKey } from '../../core/contracts';
 import BlockList from './BlockList.vue';
 import { Markdown } from '../../markdown';
@@ -13,6 +13,7 @@ import ToolCall from './ToolCall.vue';
 import ContextCueRow from './ContextCueRow.vue';
 import NotificationCard from './NotificationCard.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
+import { useTextTruncation } from './useTextTruncation';
 import { useDebugContextOverlay } from '../../client/composables';
 import { formatDuration } from '../../core/lib';
 import { renderBlockKey, toolNoteCue, turnWorkMs, type AssistantRenderBlock } from '../chatTurnRendering';
@@ -131,6 +132,10 @@ const spanMs = computed(() =>
   }),
 );
 
+const tfSumEl = ref<HTMLElement | null>(null);
+const { isTruncated: tfTruncated, refreshTruncation } = useTextTruncation(tfSumEl);
+const tfTooltipText = computed(() => (tfTruncated.value ? label.value : null));
+
 function toggle(): void {
   open.value = !open.value;
   void nextTick(() => {
@@ -161,17 +166,20 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 
 <template>
   <div v-if="items.length > 0" class="turn-fold" :class="{ open: effectiveOpen, streaming }">
-    <button
-      v-if="!streaming"
-      ref="headEl"
-      class="tf-head"
-      type="button"
-      :aria-expanded="open"
-      @click="toggle"
-    >
-      <span class="tf-sum" :title="label">{{ label }}</span>
-      <Icon class="tf-car" name="chevron-right" size="sm" aria-hidden="true" />
-    </button>
+    <Tooltip v-if="!streaming" :text="tfTooltipText">
+      <button
+        ref="headEl"
+        class="tf-head"
+        type="button"
+        :aria-expanded="open"
+        @click="toggle"
+        @pointerenter="refreshTruncation"
+        @focusin="refreshTruncation"
+      >
+        <span ref="tfSumEl" class="tf-sum">{{ label }}</span>
+        <Icon class="tf-car" name="chevron-right" size="sm" aria-hidden="true" />
+      </button>
+    </Tooltip>
     <div v-if="bodyMounted" class="tf-body" :class="{ open: bodyOpen }" :style="bodyStyle" :inert="!effectiveOpen">
       <div class="tf-body-inner">
         <BlockList :items="visibleItems" :item-key="renderBlockKey" :enabled="!!historyState" scope="turn-fold"><template #default="{ item: blk, index: bi }">
@@ -265,14 +273,25 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   font-weight: var(--weight-regular);
 }
 .tf-car {
-  color: var(--color-text-faint);
+  color: inherit;
   flex: none;
   width: 12px;
   height: 12px;
-  transition: transform var(--duration-base) var(--ease-out);
+  opacity: 0;
+  transition: transform var(--duration-base) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+}
+.tf-head:hover .tf-car,
+.tf-head:focus-visible .tf-car,
+.turn-fold.open .tf-car {
+  opacity: 1;
 }
 .turn-fold.open .tf-car {
   transform: rotate(90deg);
+}
+@media (hover: none), (pointer: coarse) {
+  .tf-car {
+    opacity: 1;
+  }
 }
 
 .tf-body {

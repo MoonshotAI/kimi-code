@@ -1,168 +1,55 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { shallowRef } from 'vue';
-import { createConversationProjector, type ConversationProjector, type TurnBlock } from '../../../src/renderer/core/client';
-import type { ConversationTurn, ReasoningItem } from '../../../src/renderer/core/conversation';
+import { afterEach, describe, expect, it } from 'vitest';
 import ThinkingBlock from '../../../src/renderer/features/chat/ThinkingBlock.vue';
+import WorkingIndicator from '../../../src/renderer/features/chat/WorkingIndicator.vue';
 import { cleanup, render } from './helpers/dom';
 
-const DAEMON_AT = '2026-01-01T00:00:00.000Z';
-const LOCAL_AT = '2026-01-01T00:00:30.000Z';
-
-type Thinking = Extract<TurnBlock, { kind: 'thinking' }>;
-
-function reasoning(id: string, text: string, status: 'running' | 'ended', extra: Partial<ReasoningItem> = {}): ReasoningItem {
-  return {
-    type: 'reasoning',
-    item_id: id,
-    status,
-    outcome: status === 'ended' ? 'completed' : undefined,
-    created_at: DAEMON_AT,
-    started_at: DAEMON_AT,
-    text,
-    ...extra,
-  };
-}
-
-function liveTurn(items: ConversationTurn['items']): ConversationTurn {
-  return {
-    turn_id: 't0',
-    ordinal: 0,
-    kind: 'agent',
-    status: 'running',
-    started_at: DAEMON_AT,
-    steps: [],
-    items: [
-      {
-        type: 'user_message',
-        item_id: 'p0',
-        status: 'ended',
-        created_at: DAEMON_AT,
-        prompt_ids: ['p0'],
-        placement: 'opener',
-        origin: { kind: 'user' },
-        text: 'hello',
-        attachments: [],
-        skills: [],
-      },
-      ...items,
-    ],
-  };
-}
-
-function thinkingBlockOf(turns: ConversationTurn[], projector: ConversationProjector): Thinking {
-  const projected = projector(turns, { sessionId: 's' });
-  const block = projected[1]?.blocks?.at(-1);
-  if (block?.kind !== 'thinking') throw new Error('expected a thinking block');
-  return block;
-}
-
-function mountThinking(block: Thinking) {
-  return render(ThinkingBlock, () => ({
-    text: block.thinking,
-    streaming: block.streaming,
-    startedAt: block.startedAt,
-    durationMs: block.durationMs,
-  }), { locale: 'zh' });
-}
-
-function elapsedText(host: HTMLElement): string | null {
-  return host.querySelector('.think-time')?.textContent ?? null;
-}
-
-describe('ThinkingBlock live elapsed clock', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(LOCAL_AT);
-  });
-
+describe('ThinkingBlock titles and leading icon', () => {
   afterEach(() => {
     cleanup();
-    vi.useRealTimers();
   });
 
-  it('shows no 30s jump on the first frame and counts up from 1s when the daemon clock is 30s behind', async () => {
-    const projector = createConversationProjector();
-    const block = thinkingBlockOf([liveTurn([reasoning('r0', 'Checking the workspace', 'running')])], projector);
-    const { host } = mountThinking(block);
-
-    expect(elapsedText(host)).toBeNull();
-
-    await vi.advanceTimersByTimeAsync(1100);
-    expect(elapsedText(host)).toBe('1 秒');
-
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(elapsedText(host)).toBe('2 秒');
+  it('shows 思考过程 for settled top-level thinking without a leading icon or its own timer', () => {
+    const { host } = render(ThinkingBlock, () => ({ text: 'thinking body', streaming: false }), { locale: 'zh' });
+    expect(host.querySelector('.think-title')?.textContent).toBe('思考过程');
+    expect(host.querySelector('.think')?.classList.contains('no-icon')).toBe(true);
+    expect(host.querySelector('.think-ic')).toBeNull();
+    expect(host.querySelector('.think-time')).toBeNull();
   });
 
-  it('keeps counting across remounts and adjacent streaming merges without resetting', async () => {
-    const projector = createConversationProjector();
-    const first = thinkingBlockOf([liveTurn([reasoning('r0', 'Step one', 'running')])], projector);
-    const initial = mountThinking(first);
-
-    await vi.advanceTimersByTimeAsync(2500);
-    expect(elapsedText(initial.host)).toBe('2 秒');
-    initial.unmount();
-
-    const merged = thinkingBlockOf([
-      liveTurn([
-        reasoning('r0', 'Step one continued', 'running'),
-        reasoning('r1', 'Step two', 'running', { started_at: '2026-01-01T00:00:02.000Z' }),
-      ]),
-    ], projector);
-    const remounted = mountThinking(merged);
-
-    expect(elapsedText(remounted.host)).toBe('2 秒');
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(elapsedText(remounted.host)).toBe('3 秒');
+  it('keeps the icon while streaming and labels streaming thinking as 思考中…', () => {
+    const { host } = render(ThinkingBlock, () => ({ text: 'streaming', streaming: true }), { locale: 'zh' });
+    expect(host.querySelector('.think-title')?.textContent).toBe('思考中…');
+    expect(host.querySelector('.think-ic')).not.toBeNull();
   });
 
-  it('switches to the engine durationMs once streaming ends', async () => {
-    const projector = createConversationProjector();
-    const live = thinkingBlockOf([liveTurn([reasoning('r0', 'Done thinking', 'running')])], projector);
-    const state = shallowRef<Thinking>(live);
-    const { host } = render(ThinkingBlock, () => ({
-      text: state.value.thinking,
-      streaming: state.value.streaming,
-      startedAt: state.value.startedAt,
-      durationMs: state.value.durationMs,
-    }), { locale: 'zh' });
-
-    await vi.advanceTimersByTimeAsync(4200);
-    expect(elapsedText(host)).toBe('4 秒');
-
-    state.value = thinkingBlockOf([
-      {
-        ...liveTurn([reasoning('r0', 'Done thinking', 'ended', { duration_ms: 3600 })]),
-        status: 'ended' as const,
-        outcome: 'completed' as const,
-      },
-    ], projector);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(elapsedText(host)).toBe('· 3 秒');
+  it('shows fixed 思考内容 for settled thinking nested in a tool group and keeps its icon slot', () => {
+    const { host } = render(ThinkingBlock, () => ({ text: '**some summary** first sentence', streaming: false, nested: true }), { locale: 'zh' });
+    expect(host.querySelector('.think-title')?.textContent).toBe('思考内容');
+    expect(host.querySelector('.think-slot .think-ic')).not.toBeNull();
+    expect(host.querySelector('.think')?.classList.contains('no-icon')).toBe(false);
   });
 
-  it('restarts from zero when a retry replaces the live reasoning item with the same id', async () => {
-    const projector = createConversationProjector();
-    const first = thinkingBlockOf([liveTurn([reasoning('s1:0', 'First attempt', 'running')])], projector);
-    const state = shallowRef<Thinking>(first);
-    const { host } = render(ThinkingBlock, () => ({
-      text: state.value.thinking,
-      streaming: state.value.streaming,
-      startedAt: state.value.startedAt,
-      durationMs: state.value.durationMs,
-    }), { locale: 'zh' });
+  it('uses English Thinking title for nested thinking in English', () => {
+    const { host } = render(ThinkingBlock, () => ({ text: 'text', streaming: false, nested: true }), { locale: 'en' });
+    expect(host.querySelector('.think-title')?.textContent).toBe('Thinking');
+  });
+});
 
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(elapsedText(host)).toBe('20 秒');
+describe('WorkingIndicator accessible label', () => {
+  afterEach(() => {
+    cleanup();
+  });
 
-    state.value = thinkingBlockOf([
-      liveTurn([reasoning('s1:0', 'Retried attempt', 'running', { started_at: '2026-01-01T00:00:15.000Z' })]),
-    ], projector);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(elapsedText(host)).toBeNull();
-
-    await vi.advanceTimersByTimeAsync(1100);
-    expect(elapsedText(host)).toBe('1 秒');
+  it('exposes a stable aria-label while hiding ticking visual detail from live regions', () => {
+    const { host } = render(WorkingIndicator, () => ({
+      label: 'Working',
+      labelDetail: '12s',
+      ariaLabel: 'Working',
+    }), { locale: 'en' });
+    const root = host.querySelector<HTMLElement>('.working-indicator')!;
+    expect(root.getAttribute('aria-label')).toBe('Working');
+    expect(root.querySelector('.wi-label')?.getAttribute('aria-hidden')).toBe('true');
+    expect(root.querySelector('.wi-label')?.textContent).toContain('12s');
   });
 });

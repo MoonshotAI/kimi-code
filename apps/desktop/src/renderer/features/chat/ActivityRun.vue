@@ -12,6 +12,7 @@ import ContextCueRow from './ContextCueRow.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
 import { useScrollFade } from './useScrollFade';
+import { useTextTruncation } from './useTextTruncation';
 import './scrollFade.css';
 import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
 import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
@@ -20,7 +21,6 @@ import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { provideToolRowHoverIntentGroup } from './tool-calls/useToolRowHoverIntent';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
-import { formatDuration } from '../../core/lib';
 import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
 import type { OpenMediaRequest } from '../../core/client/types';
 import { summarizeActivity, summarizeLive, type SummaryClause, type SummaryTone } from '../lib/activitySummary';
@@ -103,40 +103,14 @@ watch(effectiveOpen, (next) => {
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
 
-const startedMs = ref<number | null>(null);
-const settledDurationMs = useHistoryState<number | undefined>(`${openKey}:duration`, undefined);
-const nowMs = ref(Date.now());
-
-const seededStartMs = computed<number | null>(() => {
-  let best: number | null = null;
-  for (const item of props.items) {
-    if (item.kind === 'thinking' && item.startedAt !== undefined) {
-      const ms = Date.parse(item.startedAt);
-      if (Number.isFinite(ms) && (best === null || ms < best)) best = ms;
-    }
-  }
-  return best;
-});
-
 watch(
   runStatus,
-  (status, prev, onCleanup) => {
+  (status, prev) => {
     if (status === 'running') {
       if (prev !== undefined && prev !== 'running') open.value = true;
-      if (startedMs.value === null) startedMs.value = seededStartMs.value ?? Date.now();
-      settledDurationMs.value = undefined;
-      nowMs.value = Date.now();
-      const timer = setInterval(() => {
-        nowMs.value = Date.now();
-      }, 1000);
-      onCleanup(() => clearInterval(timer));
       return;
     }
-    if (prev === 'running') {
-      foldOnCompletion();
-      if (startedMs.value !== null) settledDurationMs.value = Date.now() - startedMs.value;
-      startedMs.value = null;
-    }
+    if (prev === 'running') foldOnCompletion();
   },
   { immediate: true },
 );
@@ -155,31 +129,30 @@ function toggle(): void {
 
 const browserSummary = computed(() => ({ contextOf, recovered: folded.value.recovered }));
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const live = computed(() => summarizeLive(t, props.items, currentItem.value, browserSummary.value));
-const settled = computed(() => summarizeActivity(t, props.items, { durationMs: settledDurationMs.value, locale: locale.value, browser: browserSummary.value }));
-
-const elapsedLabel = computed(() => {
-  if (runStatus.value !== 'running' || startedMs.value === null) return '';
-  return formatDuration(nowMs.value - startedMs.value, locale.value);
-});
+const settled = computed(() => summarizeActivity(t, props.items, { browser: browserSummary.value }));
 
 const displayClauses = computed<SummaryClause[]>(() => {
   if (runStatus.value !== 'running') return settled.value.clauses;
   const clauses: SummaryClause[] = [];
   if (live.value.current) clauses.push(live.value.current);
   clauses.push(...live.value.done);
-  if (elapsedLabel.value) clauses.push({ fragments: [{ text: elapsedLabel.value, tone: 'faint' }] });
   return clauses;
 });
 
 const plainTitle = computed(() => {
-  const summary = runStatus.value === 'running'
-    ? [live.value.plain, elapsedLabel.value].filter(Boolean).join(' · ')
-    : settled.value.plain;
+  const summary = runStatus.value === 'running' ? live.value.plain : settled.value.plain;
   const detail = runStatus.value === 'running' ? live.value.detail : settled.value.detail;
   return [summary, detail].filter(Boolean).join(' · ');
 });
+
+const summaryTextEl = ref<HTMLElement | null>(null);
+const { isTruncated, refreshTruncation } = useTextTruncation(summaryTextEl);
+const summaryDetail = computed(() => (runStatus.value === 'running' ? live.value.detail : settled.value.detail));
+const tooltipText = computed(() =>
+  (summaryDetail.value?.trim() || isTruncated.value) ? plainTitle.value : null,
+);
 
 const showHead = computed(() => props.forceOpen || activityRunFolding.value);
 const showLive = computed(() => runStatus.value === 'running' && !props.forceOpen);
@@ -207,17 +180,19 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 <template>
   <div class="activity-run" :class="{ open: effectiveOpen }">
     <div v-if="showHead || showLive" class="ar-top">
-      <Tooltip v-if="showHead" :text="plainTitle">
+      <Tooltip v-if="showHead" :text="tooltipText">
         <component
           :is="forceOpen ? 'div' : 'button'"
           ref="headEl"
           class="ar-head disclosure-head"
           :class="{ 'is-static': forceOpen }"
+          @pointerenter="refreshTruncation"
+          @focusin="refreshTruncation"
           v-bind="forceOpen ? {} : { type: 'button', 'aria-expanded': effectiveOpen }"
           @click="toggle"
         >
           <span class="ar-sr-only" role="status">{{ runStatus }}</span>
-          <span class="ar-sum">
+          <span ref="summaryTextEl" class="ar-sum">
             <template v-for="(clause, ci) in displayClauses" :key="ci">
               <span v-if="ci > 0" class="ar-sep"> · </span><span
                 v-for="(frag, fi) in clause.fragments"
@@ -339,14 +314,25 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
   color: var(--color-text-faint);
 }
 .ar-car {
-  color: var(--color-text-faint);
+  color: inherit;
   flex: none;
   width: 12px;
   height: 12px;
-  transition: transform var(--duration-base) var(--ease-out);
+  opacity: 0;
+  transition: transform var(--duration-base) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+}
+.ar-head:hover .ar-car,
+.ar-head:focus-visible .ar-car,
+.activity-run.open .ar-car {
+  opacity: 1;
 }
 .activity-run.open .ar-car {
   transform: rotate(90deg);
+}
+@media (hover: none), (pointer: coarse) {
+  .ar-car {
+    opacity: 1;
+  }
 }
 
 .ar-body {

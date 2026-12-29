@@ -55,7 +55,7 @@ import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
 import { invalidateImageBlobsForSession, useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
-import { copyTextToClipboard, formatMessageTime, formatTokens, normalizeToolName, sessionWorktreeHoldsPrompts } from '../../core/lib';
+import { copyTextToClipboard, formatMessageTime, formatTokens, normalizeToolName, sessionWorktreeHoldsPrompts, formatDuration } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
 import { configStore, warningsStore } from '../../client/stores';
@@ -571,6 +571,33 @@ const workingLabelDetail = computed(() => {
   const retry = displayRetry.value;
   return retry === null ? null : retryDelayLabel(retry, t, locale.value);
 });
+
+const workingNowMs = ref(Date.now());
+watch(showWorking, (on, _prev, onCleanup) => {
+  if (!on) return;
+  workingNowMs.value = Date.now();
+  const timer = setInterval(() => {
+    workingNowMs.value = Date.now();
+  }, 1000);
+  onCleanup(() => clearInterval(timer));
+}, { immediate: true });
+
+const workingStartMs = computed(() => {
+  const last = props.turns.at(-1);
+  if (last?.role !== 'assistant') return undefined;
+  return turnActivitySeedMs(turnBlocks(last)) ?? isoMs(last.createdAt);
+});
+
+const workingElapsedLabel = computed(() => {
+  const start = workingStartMs.value;
+  if (!showWorking.value || start === undefined) return null;
+  const span = formatDuration(Math.max(0, workingNowMs.value - start), locale.value, { secondsDisplay: 'always' });
+  return span || null;
+});
+
+const workingDetailLabel = computed(
+  () => [workingLabelDetail.value, workingElapsedLabel.value].filter(Boolean).join(' · ') || null,
+);
 
 const workingLabel = computed(() => {
   const retry = activeRetry.value;
@@ -2061,7 +2088,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       <Tooltip :text="retryTooltip" :max-lines="8">
         <WorkingIndicator
           :label="showWorking ? workingLabel : ''"
-          :label-detail="showWorking ? workingLabelDetail : null"
+          :label-detail="showWorking ? workingDetailLabel : null"
+          :aria-label="showWorking ? workingLabel : undefined"
           :idle="!showWorking"
         >
           <span v-if="showWorking && isRetrying" class="sending-retry-reason">{{ retryReason }}</span>
