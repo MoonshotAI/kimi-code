@@ -1898,6 +1898,35 @@ describe("TuiAltScreen", () => {
 		}
 	});
 
+	for (const { name, image } of [
+		{
+			name: "an iTerm2 image that ends with ST",
+			image: "\x1b[2A\x1b]1337;File=inline=1;width=10;height=3:AAAAmBBBBCCCC\x1b\\",
+		},
+		{
+			name: "a Kitty image after a cursor movement",
+			image: `\x1b[2A${encodeKitty("AAAA", { columns: 4, rows: 2, imageId: 777, moveCursor: false })}`,
+		},
+	]) {
+		it(`writes no image data and keeps the rows above for ${name}`, async () => {
+			setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+			try {
+				const terminal = new VirtualTerminal(40, 5);
+				const tui = new TuiAltScreen(terminal);
+				tui.addChild({ render: () => ["first", "second", image, "after"], invalidate: () => {} });
+				tui.start();
+				await terminal.waitForRender();
+				assert.deepStrictEqual(
+					terminal.getViewport().map((row) => row.trimEnd()),
+					["first", "second", "", "after", ""],
+				);
+				tui.stop();
+			} finally {
+				resetCapabilitiesCache();
+			}
+		});
+	}
+
 	it("crops a Kitty image whose first line is above the viewport", async () => {
 		const terminal = new RecordingTerminal(20, 3);
 		const tui = new TuiAltScreen(terminal);

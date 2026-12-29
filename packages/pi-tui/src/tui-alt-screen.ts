@@ -2308,7 +2308,8 @@ export class TuiAltScreen extends AltScreenTuiBase {
 	}
 }
 
-/** The text of a line with an image, without its styles. */
+/** The text of a line with an image, without its styles; none when another sequence, such as a cursor movement, is left. */
 function textOfImageLine(line: string): string {
-	return stripTerminalSequences(stripImageSequences(line));
+	const text = stripTerminalSequences(stripImageSequences(line));
+	return text.includes("\x1b") ? "" : text;
 }
