@@ -136,11 +136,11 @@ export function rgSearchCwd(searchRoot: string, pathClass: PathClass): string {
   return cwd;
 }
 
-export function rgOperand(searchRoot: string, cwd: string): string {
+export function rgOperand(searchRoot: string, cwd: string, pathClass: PathClass): string {
   if (cwd === searchRoot) return '.';
   // ripgrep strips the resolved working directory from absolute paths, so a link above the workspace
   // would leave them whole and no glob would match. Windows needs the absolute form for long paths.
-  return searchRoot.length >= 260 ? searchRoot : `./${relative(cwd, searchRoot)}`;
+  return pathClass === 'win32' && searchRoot.length >= 260 ? searchRoot : `./${relative(cwd, searchRoot)}`;
 }
 
 export function anchorPattern(pattern: string, searchRoot: string, pathClass: PathClass): string {
@@ -280,7 +280,7 @@ export async function isIgnoredDirectory(
     try {
       const run = await runRgOnce(
         processService,
-        [rgPath, '--files', '--quiet', ...args, rgOperand(directory, directoryCwd)],
+        [rgPath, '--files', '--quiet', ...args, rgOperand(directory, directoryCwd, pathClass)],
         signal,
         { cwd: directoryCwd },
       );
@@ -384,6 +384,7 @@ export async function findIgnoredPaths(
   rgPath: string,
   filter: RgFileFilter,
   paths: Iterable<string>,
+  pathClass: PathClass,
   signal: AbortSignal,
 ): Promise<ReadonlySet<string> | undefined> {
   const { searchRoot, cwd, pattern, includeIgnored } = filter;
@@ -408,7 +409,7 @@ export async function findIgnoredPaths(
         '--files',
         '--null',
         ...rgFileFilterArgs({ ...filter, pattern: undefined }),
-        rgOperand(searchRoot, cwd),
+        rgOperand(searchRoot, cwd, pathClass),
       ],
       signal,
       {

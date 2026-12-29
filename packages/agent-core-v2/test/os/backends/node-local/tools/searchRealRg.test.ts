@@ -190,6 +190,36 @@ describe('file patterns of Grep and Glob (real ripgrep)', () => {
       .toBe('app/node_modules/dep/c.ts');
   });
 
+  it('searches an ignored folder that the Grep glob names in one of its readings', async () => {
+    await write({
+      ...needles(['src/b.ts', 'src/src/a.ts', 'src/c.ts/src/d.ts']),
+      '.gitignore': '/src/src/\n',
+      'src/src/.gitignore': '*\n',
+      '.git/HEAD': '',
+    });
+
+    const { output } = await grep({ pattern: 'needle', path: 'src', glob: 'src/**/*.ts' });
+    expect(output.split('\n').toSorted()).toEqual(['src/b.ts', 'src/c.ts/src/d.ts', 'src/src/a.ts']);
+    expect((await grep({ pattern: 'needle', path: 'src', glob: 'src/**/*.ts', output_mode: 'count_matches' })).output)
+      .toBe('Found 3 total occurrences across 3 files.\nsrc/b.ts:1\nsrc/c.ts/src/d.ts:1\nsrc/src/a.ts:1');
+    expect((await grep({ pattern: 'needle', path: 'src', glob: 'src/*.ts', output_mode: 'content', '-C': 1 })).output)
+      .toBe('src/b.ts:1:needle\n--\nsrc/src/a.ts:1:needle');
+  });
+
+  it.skipIf(isWindows)('reads the Grep glob in a long folder below a link', async () => {
+    const real = path.join(root, 'real');
+    const long = path.join(...Array.from({ length: 3 }, () => 'd'.repeat(100)));
+    await write(needles([`real/${long}/deep/a.ts`]));
+    await fs.symlink(real, path.join(root, 'link'));
+    const workspace = root;
+    root = path.join(root, 'link');
+    try {
+      expect((await grep({ pattern: 'needle', path: long, glob: '*/a.ts' })).output).toBe(`${long}/deep/a.ts`);
+    } finally {
+      root = workspace;
+    }
+  });
+
   it('reads the Grep glob from the repository or the parent of a folder outside the workspace', async () => {
     const outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'search-rg-outside-')));
     try {
