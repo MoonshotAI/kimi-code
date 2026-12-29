@@ -1381,6 +1381,25 @@ describe('SessionEventBroadcaster', () => {
           type: 'event.session.created',
           payload: {
             agentId: 'main',
+            sessionId: 's-env-proj',
+            session: {
+              id: 's-env-proj',
+              projectId: 'wd_aaa_000000000000',
+              cwd: '/repo/a',
+              createdAt: 1,
+              updatedAt: 2,
+              archived: false,
+              clientKind: 'desktop',
+              visibility: ['acp'],
+              kimiProjectId: 'atlas-env-0001',
+              environmentId: 'ssh:other-env',
+            },
+          },
+        });
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
             sessionId: 's-ordinary',
             session: {
               ...sessionInfo('s-ordinary'),

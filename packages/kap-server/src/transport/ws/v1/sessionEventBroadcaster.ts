@@ -37,6 +37,7 @@ import {
   isProjectChat,
   isVisibleToClient,
   listedVisibility,
+  LOCAL_ENVIRONMENT_ID,
   PROJECT_CHAT_CLIENTS,
   visibilityClientKind,
   parseClientKind,
@@ -185,6 +186,7 @@ export class SessionEventBroadcaster {
   private readonly workTrackers = new Map<string, WorkTracker>();
   private readonly globalTargets = new Set<BroadcastTarget>();
   private readonly projectSessionIds = new Set<string>();
+  private readonly nonLocalProjectIds = new Set<string>();
   private readonly deletedSessionTargets = new Map<string, Set<BroadcastTarget>>();
   private globalQueue: Promise<void> = Promise.resolve();
   private readonly coreEventSubscription: IDisposable;
@@ -740,6 +742,7 @@ export class SessionEventBroadcaster {
   ): Promise<Event | undefined> {
     const parsed = sessionSchema.safeParse(candidate);
     let session: Session | undefined = parsed.success ? parsed.data : undefined;
+    let summaryEnvironmentId: string | undefined;
     if (session === undefined) {
       let summary = candidate as (SessionWireFields & { cwd?: string }) | undefined;
       if (summary === undefined) {
@@ -776,6 +779,7 @@ export class SessionEventBroadcaster {
         | (SessionWireFields & { cwd?: string })
         | undefined;
       if (summary === undefined) return undefined;
+      summaryEnvironmentId = summary.environmentId;
       const cwd = summary.cwd ?? (await this.opts.core.accessor.get(IProjectService).get(summary.projectId))?.root;
       if (cwd === undefined) return undefined;
       await this.opts.worktrees?.refreshFacts([summary]);
@@ -811,7 +815,13 @@ export class SessionEventBroadcaster {
       (indexed !== undefined && isProjectChat(indexed)) ||
       isProjectChat({ clientKind: session.client_kind, visibility: session.visibility });
     if (projectChat) {
+      const environmentId = summaryEnvironmentId ?? indexed?.environmentId;
       this.projectSessionIds.add(sessionId);
+      if (environmentId !== undefined && environmentId !== LOCAL_ENVIRONMENT_ID) {
+        this.nonLocalProjectIds.add(sessionId);
+      } else {
+        this.nonLocalProjectIds.delete(sessionId);
+      }
       session = { ...session, visibility: [...PROJECT_CHAT_CLIENTS] };
     } else if (change !== 'deleted' && session.host_id === undefined && indexed !== undefined) {
       const visibility = listedVisibility(indexed);
@@ -1018,6 +1028,7 @@ export class SessionEventBroadcaster {
     for (const target of this.globalTargets) {
       if (onlyTarget !== undefined && target !== onlyTarget) continue;
       if (projectSession && event.type === 'session') {
+        if (this.nonLocalProjectIds.has(event.session.id)) continue;
         if (target.viaHostBridge === true || event.session.host_id !== undefined) continue;
         if ((target.clientKind ?? bootstrapKind) !== 'desktop') continue;
       } else if (target.viaHostBridge !== true) {

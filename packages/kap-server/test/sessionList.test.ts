@@ -366,6 +366,20 @@ describe('server /api/v1/sessions list', () => {
         visibility: ['acp'],
       },
       {
+        id: 'remote-env-proj',
+        projectId: WS_A,
+        cwd: '/repo/a',
+        title: 'Remote env project chat',
+        lastPrompt: 'other env tower',
+        createdAt: 6_000,
+        updatedAt: 13_000,
+        archived: false,
+        clientKind: 'desktop',
+        visibility: ['acp'],
+        kimiProjectId: 'atlas-remote-env',
+        environmentId: 'ssh:other-env',
+      },
+      {
         id: 'ordinary-gui',
         projectId: WS_A,
         cwd: '/repo/a',
@@ -422,6 +436,7 @@ describe('server /api/v1/sessions list', () => {
         const ids = await idsFor({ 'x-kimi-caller-client-kind': clientKind });
         expect(ids).not.toContain('proj-chat');
         expect(ids).not.toContain('marked-only');
+        expect(ids).not.toContain('remote-env-proj');
         expect(ids).toEqual(['ordinary-gui']);
       }
       expect(await idsFor()).toEqual(['ordinary-gui']);
