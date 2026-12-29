@@ -1563,7 +1563,7 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.code-block-header) {
   box-sizing: border-box;
   background: transparent !important;
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  border-bottom: 0;
   padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
   min-height: 0;
   border-radius: 0;
@@ -1571,6 +1571,16 @@ watch([() => numberedDiffs.size, segments], async () => {
   font: var(--markdown-font-weight-regular) var(--markdown-code-header-font-size)/var(--markdown-code-header-line-height) var(--markdown-font-family);
   --ms-gap-header-main: var(--space-1);
   --ms-gap-header-actions: var(--space-1);
+}
+.md :deep(.code-block-header)::after {
+  content: '';
+  position: absolute;
+  left: var(--tool-panel-padding-x);
+  right: var(--tool-panel-padding-x);
+  bottom: 0;
+  height: var(--p-hairline);
+  background: var(--color-line);
+  pointer-events: none;
 }
 .md :deep(.code-block-header *) {
   color: var(--markdown-secondary-icon-color);
