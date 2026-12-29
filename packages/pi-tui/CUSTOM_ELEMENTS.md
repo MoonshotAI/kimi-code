@@ -27,6 +27,8 @@
 ## 5. 原生组合与内聚无障碍
 
 - 直接用原生节点和 `el.style` 组装界面。单一内容区容器直接复用 `append()` 接收子节点；多区域容器暴露元素属性，如 `card.header = node`，在 setter 内调用私有槽位容器的 `replaceChildren()`。
+- 更新时只改已有节点的属性和文字，不要整棵重建，也不要先拿掉再放回，否则用户的选区和焦点会丢。文字变长时用 `append()` 只追加新的部分，给 `textContent` 赋值会让其中的选区消失。
+- 一个类要么是 DOM 元素，要么是旧的 `Component`，不要两种都做。
 - 可交互组件在内部完整处理自身的 `focusable`、`tabbable`、键盘激活与 `disabled` 拦截，不要求调用方在外部补绑基础键盘交互。
 
 ## 标准骨架
@@ -93,11 +95,11 @@ export class Toggle extends Box {
   }
 
   get label(): string {
-    return this.#labelNode.text;
+    return this.#labelNode.textContent;
   }
 
   set label(value: string) {
-    this.#labelNode.text = value;
+    this.#labelNode.textContent = value;
   }
 
   get pressed(): boolean {
