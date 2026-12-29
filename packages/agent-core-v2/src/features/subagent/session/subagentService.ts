@@ -20,9 +20,17 @@ import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/envi
 import type { Environment } from '#/environment/environment';
 import { IConfigService } from '#/app/config/config';
 import { ILogService } from '#/_base/log/log';
+import { hasPinnedPermissionMode } from '#/features/tower/tower';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
-import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
+import {
+  isSubagentMeta,
+  labelsFromAgentMeta,
+  subagentParentAgentId,
+} from '#/session/agentLifecycle/subagentMetadata';
 
 import {
   type AgentRunHandle,
@@ -30,6 +38,7 @@ import {
   type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
   ISessionSubagentService,
+  type ResolveResumeTargetInput,
   type RunAgentOptions,
 } from './subagent';
 import { runAgentTurn } from './runAgentTurn';
@@ -74,6 +83,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @ILogService private readonly log: ILogService,
+    @ISessionMetadata private readonly sessionMetadata?: ISessionMetadata,
   ) {
     super();
   }
@@ -91,12 +101,18 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
   async planSpawn(input: SubagentSpawnPlanInput): Promise<SubagentSpawnPlan> {
     const caller = this.requireCaller(input.callerAgentId);
     await this.catalog.ready;
-    const own = caller.accessor.get(IAgentLoopService).data();
+    const loop = caller.accessor.get(IAgentLoopService);
+    const own = loop.data();
+    const snapshot = loop.bindingSnapshot?.() ?? own;
     const requestedProfileName =
       input.profileName !== undefined && input.profileName.length > 0
         ? input.profileName
         : DEFAULT_PROFILE_NAME;
-    const allowlist = delegatableSubagentAllowlist(this.catalog, own);
+    const allowlist = delegatableSubagentAllowlist(this.catalog, {
+      isMain: caller.id === MAIN_AGENT_ID,
+      profileName: snapshot.profileName,
+      subagents: snapshot.subagents,
+    });
     if (allowlist !== undefined && !allowlist.includes(requestedProfileName)) {
       throw new Error2(
         ErrorCodes.AGENT_TYPE_NOT_ALLOWED,
@@ -206,6 +222,65 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     } finally {
       lease.dispose();
     }
+  }
+
+  async resolveResumeTarget(input: ResolveResumeTargetInput): Promise<IAgentScopeHandle> {
+    const { callerAgentId, agentId, signal } = input;
+    const caller = this.requireCaller(callerAgentId);
+    const meta = (await this.sessionMetadata?.read())?.agents?.[agentId];
+    const live = this.agentLifecycle.handleOf(agentId);
+    if (meta === undefined && live === undefined) {
+      throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Agent instance "${agentId}" does not exist`, {
+        details: { agentId },
+      });
+    }
+    if (meta === undefined || !isSubagentMeta(meta)) {
+      throw new Error2(ErrorCodes.AGENT_NOT_A_SUBAGENT, `Agent instance "${agentId}" is not a subagent`, {
+        details: { agentId },
+      });
+    }
+    if (subagentParentAgentId(meta) !== callerAgentId) {
+      throw new Error2(
+        ErrorCodes.AGENT_NOT_OWNED,
+        `Agent instance "${agentId}" does not belong to this parent agent`,
+        { details: { agentId, callerAgentId } },
+      );
+    }
+    const target = live ?? (await this.rebuildSubagent(agentId, meta, caller, signal));
+    if (target.accessor.get(IAgentLoopService).snapshot().state === 'running') {
+      throw new Error2(
+        ErrorCodes.AGENT_ALREADY_RUNNING,
+        `Agent instance "${agentId}" is already running and cannot run concurrently`,
+        { details: { agentId } },
+      );
+    }
+    return target;
+  }
+
+  private async rebuildSubagent(
+    agentId: string,
+    meta: AgentMeta,
+    caller: IAgentScopeHandle,
+    signal: AbortSignal,
+  ): Promise<IAgentScopeHandle> {
+    await createAgentAwaitingClose(
+      this.agentLifecycle,
+      { agentId, labels: labelsFromAgentMeta(meta), forkedFrom: meta.forkedFrom },
+      signal,
+    );
+    const rebuilt = this.agentLifecycle.handleOf(agentId);
+    if (rebuilt === undefined) {
+      throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Agent instance "${agentId}" does not exist`, {
+        details: { agentId },
+      });
+    }
+    if (!hasPinnedPermissionMode(rebuilt.accessor.get(IAgentLoopService).data().profileName)) {
+      rebuilt.accessor
+        .get(IAgentPermissionModeService)
+        .setMode(caller.accessor.get(IAgentPermissionModeService).mode);
+    }
+    this.log.info('subagent rebuilt for resume', { agentId, callerAgentId: caller.id });
+    return rebuilt;
   }
 
   notifyAgentTaskStopped(context: AgentTaskStopHookContext): void {

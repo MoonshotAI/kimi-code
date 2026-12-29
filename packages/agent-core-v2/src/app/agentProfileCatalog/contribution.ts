@@ -1,18 +1,13 @@
-import {
-  normalizeAgentProfile,
-  type AgentProfile,
-  type AgentProfileInput,
-} from './agentProfileCatalog';
+import type { AgentProfile } from './agentProfileCatalog';
 
 const _profileContributions: AgentProfile[] = [];
 
-export function registerAgentProfile(definition: AgentProfileInput): void {
-  const profile = normalizeAgentProfile(definition);
-  const existingIndex = _profileContributions.findIndex((d) => d.name === profile.name);
+export function registerAgentProfile(definition: AgentProfile): void {
+  const existingIndex = _profileContributions.findIndex((d) => d.name === definition.name);
   if (existingIndex >= 0) {
     _profileContributions.splice(existingIndex, 1);
   }
-  _profileContributions.push(profile);
+  _profileContributions.push(definition);
 }
 
 export function getAgentProfileContributions(): readonly AgentProfile[] {

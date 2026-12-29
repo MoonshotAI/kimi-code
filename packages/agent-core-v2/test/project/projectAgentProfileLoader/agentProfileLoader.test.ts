@@ -17,7 +17,6 @@ import { UserAgentProfileLoaderService } from '#/project/projectAgentProfileLoad
 import type { PluginAgentRoot, PluginReloadEvent } from '#/features/plugin/app/types';
 import {
   DEFAULT_AGENT_PROFILE_NAME,
-  normalizeAgentProfile,
   type AgentProfile,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { agentProfileRegistryInContext, IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
@@ -393,11 +392,11 @@ describe('agent profile loaders + session catalog', () => {
   beforeEach(() => {
     watchMockState.mode = 'inert';
     _clearAgentProfileContributionsForTests();
-    const builtinDefault: AgentProfile = normalizeAgentProfile({
+    const builtinDefault: AgentProfile = {
       name: DEFAULT_AGENT_PROFILE_NAME,
       description: 'builtin default',
-      systemPrompt: () => 'BUILTIN PROMPT',
-    });
+      renderSystemPrompt: (ctx) => ({ text: 'BUILTIN PROMPT', environment: { cwd: ctx.cwd ?? '' } }),
+    };
     registerAgentProfile(builtinDefault);
   });
 
@@ -881,7 +880,7 @@ describe('agent profile loaders + session catalog', () => {
       await withStack(fixture, undefined, async (stack) => {
         await stack.ready();
 
-        const prompt = stack.catalog.getDefault().systemPrompt({ cwd: '/work/dir' });
+        const prompt = stack.catalog.getDefault().renderSystemPrompt({ cwd: '/work/dir' }).text;
         expect(prompt).toContain('You are a custom main agent.');
         expect(prompt).toContain('cwd=${cwd}');
         expect(prompt).toContain('unknown=${nope}');
@@ -901,8 +900,8 @@ describe('agent profile loaders + session catalog', () => {
         await stack.ready();
 
         const defaultProfile = stack.catalog.getDefault();
-        expect(defaultProfile.systemPrompt({})).toContain('system md prompt');
-        expect(defaultProfile.systemPrompt({})).not.toContain('You are agent.');
+        expect(defaultProfile.renderSystemPrompt({}).text).toContain('system md prompt');
+        expect(defaultProfile.renderSystemPrompt({}).text).not.toContain('You are agent.');
       });
     });
   });
@@ -919,7 +918,7 @@ describe('agent profile loaders + session catalog', () => {
         await stack.ready();
 
         expect(stack.catalog.getDefault().description).toBe('project default override');
-        expect(stack.catalog.getDefault().systemPrompt({})).not.toContain('system md prompt');
+        expect(stack.catalog.getDefault().renderSystemPrompt({}).text).not.toContain('system md prompt');
       });
     });
   });
@@ -936,7 +935,7 @@ describe('agent profile loaders + session catalog', () => {
         await stack.ready();
 
         expect(stack.catalog.getDefault().description).toBe('explicit default override');
-        expect(stack.catalog.getDefault().systemPrompt({})).not.toContain('system md prompt');
+        expect(stack.catalog.getDefault().renderSystemPrompt({}).text).not.toContain('system md prompt');
       });
     });
   });
@@ -1066,11 +1065,11 @@ describe('workspace primary changes', () => {
   beforeEach(() => {
     watchMockState.mode = 'inert';
     _clearAgentProfileContributionsForTests();
-    registerAgentProfile(normalizeAgentProfile({
+    registerAgentProfile({
       name: DEFAULT_AGENT_PROFILE_NAME,
       description: 'builtin default',
-      systemPrompt: () => 'BUILTIN PROMPT',
-    }));
+      renderSystemPrompt: (ctx) => ({ text: 'BUILTIN PROMPT', environment: { cwd: ctx.cwd ?? '' } }),
+    });
   });
 
   it('reloads workspace profiles and moves the project watcher when primary changes', async () => {

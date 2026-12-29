@@ -36,46 +36,6 @@ export interface AgentProfile {
   readonly tools?: readonly string[];
   readonly disallowedTools?: readonly string[];
   readonly subagents?: readonly string[];
-  readonly systemPrompt: (context: AgentProfileContext) => string;
   readonly renderSystemPrompt: (context: AgentProfileContext) => SystemPromptRenderResult;
   readonly promptPrefix?: (ctx: AgentProfilePromptPrefixContext) => Promise<string>;
-}
-
-export type AgentProfileInput = Omit<AgentProfile, 'systemPrompt' | 'renderSystemPrompt'> &
-  (
-    | {
-        readonly systemPrompt: (context: AgentProfileContext) => string;
-        readonly renderSystemPrompt?: (
-          context: AgentProfileContext,
-        ) => SystemPromptRenderResult;
-      }
-    | {
-        readonly systemPrompt?: (context: AgentProfileContext) => string;
-        readonly renderSystemPrompt: (context: AgentProfileContext) => SystemPromptRenderResult;
-      }
-  );
-
-export function normalizeAgentProfile(input: AgentProfileInput): AgentProfile {
-  if (input.renderSystemPrompt !== undefined) {
-    const render = input.renderSystemPrompt.bind(input);
-    return {
-      ...input,
-      renderSystemPrompt: render,
-      systemPrompt: (context) => render(context).text,
-    };
-  }
-  if (input.systemPrompt !== undefined) {
-    const systemPrompt = input.systemPrompt.bind(input);
-    return {
-      ...input,
-      systemPrompt,
-      renderSystemPrompt: (context) => ({
-        text: systemPrompt(context),
-        environment: { cwd: context.cwd ?? '' },
-      }),
-    };
-  }
-  throw new Error(
-    `Agent profile "${input.name}" must define systemPrompt or renderSystemPrompt.`,
-  );
 }

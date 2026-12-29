@@ -1,4 +1,3 @@
-import type { IAgentScopeHandle } from '#/_base/di/scope';
 import {
   isAbortError,
   isUserCancellation,
@@ -31,21 +30,15 @@ import {
 import { resolveAgentTaskConfig } from '#/features/task/agent/configSection';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { ToolAccesses } from '#/tool/toolContract';
 import { ILogService } from '#/_base/log/log';
-import { hasPinnedPermissionMode } from '#/features/tower/tower';
 import { IConfigService } from '#/app/config/config';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
 import {
-  isSubagentMeta,
-  labelsFromAgentMeta,
   subagentLabels,
-  subagentParentAgentId,
   subagentProfileName,
 } from '#/session/agentLifecycle/subagentMetadata';
-import { type AgentMeta, ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
 import { emitAgentRunSpawned, mirrorAgentRun, SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -116,7 +109,6 @@ export class SubagentTool implements ISubagentTool {
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @ISessionSubagentService private readonly subagents: ISessionSubagentService,
     @IAgentScopeContext scopeContext: IAgentScopeContext,
-    @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
     @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
     @ILogService private readonly log: ILogService,
     @IConfigService private readonly config: IConfigService,
@@ -208,7 +200,11 @@ export class SubagentTool implements ISubagentTool {
     let displayModelSource: SubagentModelSource | undefined;
     let promptText = args.prompt;
     if (isResume) {
-      const target = await this.resolveResumeTarget(resumeAgentId, controller.signal);
+      const target = await this.subagents.resolveResumeTarget({
+        callerAgentId: this.callerAgentId,
+        agentId: resumeAgentId,
+        signal: controller.signal,
+      });
       agentId = target.id;
       const resumed = target.accessor.get(IAgentLoopService).data();
       profileName = resumed.profileName ?? RESUMED_LABEL;
@@ -264,63 +260,6 @@ export class SubagentTool implements ISubagentTool {
       })),
       partialOutput: run.partialOutput,
     };
-  }
-
-  private async resolveResumeTarget(
-    agentId: string,
-    signal: AbortSignal,
-  ): Promise<IAgentScopeHandle> {
-    const meta = (await this.sessionMetadata.read()).agents?.[agentId];
-    const live = this.agentLifecycle.handleOf(agentId);
-    if (meta === undefined && live === undefined) {
-      throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Agent instance "${agentId}" does not exist`, {
-        details: { agentId },
-      });
-    }
-    if (meta === undefined || !isSubagentMeta(meta)) {
-      throw new Error2(ErrorCodes.AGENT_NOT_A_SUBAGENT, `Agent instance "${agentId}" is not a subagent`, {
-        details: { agentId },
-      });
-    }
-    if (subagentParentAgentId(meta) !== this.callerAgentId) {
-      throw new Error2(
-        ErrorCodes.AGENT_NOT_OWNED,
-        `Agent instance "${agentId}" does not belong to this parent agent`,
-        { details: { agentId, callerAgentId: this.callerAgentId } },
-      );
-    }
-    const target = live ?? (await this.rebuildSubagent(agentId, meta, signal));
-    if (target.accessor.get(IAgentLoopService).snapshot().state === 'running') {
-      throw new Error2(
-        ErrorCodes.AGENT_ALREADY_RUNNING,
-        `Agent instance "${agentId}" is already running and cannot run concurrently`,
-        { details: { agentId } },
-      );
-    }
-    return target;
-  }
-
-  private async rebuildSubagent(
-    agentId: string,
-    meta: AgentMeta,
-    signal: AbortSignal,
-  ): Promise<IAgentScopeHandle> {
-    await createAgentAwaitingClose(
-      this.agentLifecycle,
-      { agentId, labels: labelsFromAgentMeta(meta), forkedFrom: meta.forkedFrom },
-      signal,
-    );
-    const rebuilt = this.agentLifecycle.handleOf(agentId);
-    if (rebuilt === undefined) {
-      throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Agent instance "${agentId}" does not exist`, {
-        details: { agentId },
-      });
-    }
-    if (!hasPinnedPermissionMode(rebuilt.accessor.get(IAgentLoopService).data().profileName)) {
-      rebuilt.accessor.get(IAgentPermissionModeService).setMode(this.permissionMode.mode);
-    }
-    this.log.info('subagent rebuilt for resume', { agentId, callerAgentId: this.callerAgentId });
-    return rebuilt;
   }
 
   async execute(

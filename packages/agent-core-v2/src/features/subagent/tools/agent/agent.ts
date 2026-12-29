@@ -8,53 +8,34 @@ import { DEFAULT_PROFILE_NAME } from '#/features/subagent/session/spawn';
 export { DEFAULT_PROFILE_NAME };
 export const RESUMED_LABEL = 'subagent';
 
-export const SubagentToolInputSchema = z.preprocess(
-  (input) => {
-    if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-      return input;
-    }
-    const record = input as Record<string, unknown>;
-    const normalized = { ...record };
-    const hasResumeId =
-      typeof normalized['resume'] === 'string' && normalized['resume'].trim().length > 0;
-    const hasSubagentType =
-      typeof normalized['subagent_type'] === 'string' && normalized['subagent_type'].length > 0;
-    if (!hasSubagentType && !hasResumeId) {
-      normalized['subagent_type'] = DEFAULT_PROFILE_NAME;
-    } else if (!hasSubagentType) {
-      delete normalized['subagent_type'];
-    }
-    return normalized;
-  },
-  z.object({
-    prompt: z.string().describe('Full task prompt for the subagent'),
-    description: z.string().describe('Short task description (3-5 words) for UI display'),
-    subagent_type: z
-      .string()
-      .optional()
-      .describe(
-        'One of the available agent types listed in the latest <system-reminder>. Defaults to "coder" when omitted.',
-      ),
-    resume: z
-      .string()
-      .optional()
-      .describe(
-        'Optional agent ID to resume instead of creating a new instance. When set, do not also pass subagent_type — the resumed agent keeps its own type, and supplying both is rejected.',
-      ),
-    run_in_background: z
-      .boolean()
-      .optional()
-      .describe(
-        'If true, return immediately without waiting for completion. Prefer false unless the task can run independently and there is a clear benefit to not waiting.',
-      ),
-    model: z
-      .string()
-      .optional()
-      .describe(
-        'Model alias to run the subagent on. Required when the latest subagent model notice in <system-reminder> lists several models: pass one of the listed aliases. Omit it when there is no such notice or the notice says to omit it. Cannot be set when resuming — resumed subagents keep their own model.',
-      ),
-  }),
-);
+export const SubagentToolInputSchema = z.object({
+  prompt: z.string().describe('Full task prompt for the subagent'),
+  description: z.string().describe('Short task description (3-5 words) for UI display'),
+  subagent_type: z
+    .string()
+    .optional()
+    .describe(
+      'One of the available agent types listed in the latest <system-reminder>. Defaults to "coder" when omitted.',
+    ),
+  resume: z
+    .string()
+    .optional()
+    .describe(
+      'Optional agent ID to resume instead of creating a new instance. When set, do not also pass subagent_type — the resumed agent keeps its own type, and supplying both is rejected.',
+    ),
+  run_in_background: z
+    .boolean()
+    .optional()
+    .describe(
+      'If true, return immediately without waiting for completion. Prefer false unless the task can run independently and there is a clear benefit to not waiting.',
+    ),
+  model: z
+    .string()
+    .optional()
+    .describe(
+      'Model alias to run the subagent on. Required when the latest subagent model notice in <system-reminder> lists several models: pass one of the listed aliases. Omit it when there is no such notice or the notice says to omit it. Cannot be set when resuming — resumed subagents keep their own model.',
+    ),
+});
 
 export type SubagentToolInput = z.infer<typeof SubagentToolInputSchema>;
 

@@ -34,7 +34,7 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { realpathExistingPrefix } from '#/environment/environment';
-import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
@@ -75,6 +75,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentStateService private readonly agentState: IAgentStateService,
     @ref(IAgentModeMutexService) private readonly modeMutex: LiveRef<IAgentModeMutexService>,
+    @ref(IAgentLifecycleService) private readonly agentLifecycle?: LiveRef<IAgentLifecycleService>,
   ) {
     super();
     this.agentState.contributeState(planKey);
@@ -109,9 +110,44 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   private async guardToolExecution(
     context: AgentToolDecisionContext,
   ): Promise<ToolStartingDecision | void> {
+    const toolName = context.call.name;
+    if (this.agentCtx.agentId !== MAIN_AGENT_ID) {
+      if (!this.isMainAgentInPlanMode()) return undefined;
+      if (toolName === 'Write' || toolName === 'Edit') {
+        return rejectToolCall(
+          context,
+          denyToolExecution(
+            this.toolApproval.formatDenyMessage(
+              'Plan mode is active on the main agent. Subagents are read-only until the main agent exits plan mode via ExitPlanMode.',
+            ),
+          ),
+        );
+      }
+      if (toolName === 'TaskStop') {
+        return rejectToolCall(
+          context,
+          denyToolExecution(
+            this.toolApproval.formatDenyMessage(
+              'TaskStop is not available while plan mode is active on the main agent.',
+            ),
+          ),
+        );
+      }
+      if (toolName === 'CronCreate' || toolName === 'CronDelete') {
+        return rejectToolCall(
+          context,
+          denyToolExecution(
+            this.toolApproval.formatDenyMessage(
+              `${toolName} is not available while plan mode is active on the main agent.`,
+            ),
+          ),
+        );
+      }
+      return undefined;
+    }
+
     const plan = await this.status();
     if (plan === null) return undefined;
-    const toolName = context.call.name;
 
     if (toolName === 'Write' || toolName === 'Edit') {
       const target = this.planFileTarget(plan.id);
@@ -173,6 +209,11 @@ export class AgentPlanService extends Service implements IAgentPlanService {
 
   private get isActive(): boolean {
     return this.agentState.get(planKey).active;
+  }
+
+  private isMainAgentInPlanMode(): boolean {
+    const main = this.agentLifecycle?.current?.handleOf(MAIN_AGENT_ID);
+    return main?.accessor.get(IAgentStateService).get(planKey).active === true;
   }
 
   private restoreTelemetryMode(): void {

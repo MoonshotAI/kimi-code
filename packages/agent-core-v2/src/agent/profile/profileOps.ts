@@ -131,6 +131,22 @@ export interface ProfileUpdatePlan {
   readonly tools?: ToolsSetActiveTools | ToolsResetActiveTools;
 }
 
+const LEGACY_MAIN_DEFAULT_SUBAGENTS = ['coder', 'explore', 'plan'] as const;
+
+function normalizeMainSubagents(
+  agentId: string,
+  subagents: readonly string[] | undefined,
+): readonly string[] | undefined {
+  if (
+    agentId === 'main' &&
+    subagents !== undefined &&
+    LEGACY_MAIN_DEFAULT_SUBAGENTS.every((name, index) => subagents[index] === name)
+  ) {
+    return undefined;
+  }
+  return subagents;
+}
+
 export function reduceLoopProfileBind(
   current: ProfileBindingSnapshot | undefined,
   event: ProfileBind,
@@ -145,7 +161,7 @@ export function reduceLoopProfileBind(
     agentsMdPaths: event.agentsMdPaths ?? current?.agentsMdPaths,
     activeToolNames: event.activeToolNames,
     disallowedTools: event.disallowedTools,
-    subagents: event.subagents,
+    subagents: normalizeMainSubagents(event.agentId, event.subagents),
   };
 }
 

@@ -247,15 +247,74 @@ it('a plan is only put to the user when there is one', async () => {
   expect(questions()).toEqual([]);
 });
 
-it('a subagent is not held to the plan of the main agent', async () => {
-  await open('yolo');
+it('a subagent is read-only while the main agent is in plan mode and can write after ExitPlanMode', async () => {
+  await open('auto');
   await session.rpc.enterPlan({});
+  const plan = await planPath();
   const notes = join(root, 'notes.txt');
-  model().lane('subagent').script(write({ path: notes, content: 'from the subagent' }), say('Written.'));
-  await ask('Collect notes.', subagent({ description: 'Collect notes', prompt: 'Write the notes.' }));
+  await writeFile(notes, 'initial');
 
-  expect(await readFile(notes, 'utf8')).toBe('from the subagent');
-  expect(await session.rpc.getPlan({})).not.toBeNull();
+  model()
+    .lane('subagent')
+    .script(
+      batch(
+        write({ path: notes, content: 'from spawn' }),
+        edit({ path: notes, old_string: 'initial', new_string: 'edited' }),
+        write({ path: plan, content: '# Hijacked plan\n' }),
+        call('CronCreate', { cron: '0 9 * * *', prompt: 'Check the build.' }),
+        taskStop('bash-abc12345'),
+      ),
+      say('Blocked in plan mode.'),
+    );
+  const [spawnResult] = await ask(
+    'Delegate investigation.',
+    subagent({ subagent_type: 'coder', description: 'Try mutations', prompt: 'Try writing.' }),
+  );
+  const childId = /agent_id:\s*([^\s]+)/.exec(spawnResult ?? '')?.[1];
+  expect(childId).toBeDefined();
+
+  const spawnToolTexts = model().requests('subagent').at(-1)!.texts('tool');
+  expect(spawnToolTexts).toHaveLength(5);
+  for (const denied of spawnToolTexts.slice(0, 3)) {
+    expect(denied).toContain('ERROR');
+    expect(denied).toContain('Plan mode is active on the main agent. Subagents are read-only');
+  }
+  expect(spawnToolTexts[3]).toContain('ERROR');
+  expect(spawnToolTexts[4]).toContain('TaskStop is not available while plan mode is active on the main agent');
+  expect(await readFile(notes, 'utf8')).toBe('initial');
+
+  model()
+    .lane('subagent')
+    .script(
+      batch(
+        write({ path: notes, content: 'from resume in plan' }),
+        edit({ path: notes, old_string: 'initial', new_string: 'resumed edit' }),
+      ),
+      say('Still blocked on resume.'),
+    );
+  await ask(
+    'Resume while still in plan mode.',
+    call('Agent', { resume: childId, description: 'Retry in plan', prompt: 'Retry writing.' }),
+  );
+  const planResumeTexts = model().requests('subagent').at(-1)!.texts('tool').slice(-2);
+  for (const denied of planResumeTexts) {
+    expect(denied).toContain('ERROR');
+    expect(denied).toContain('Plan mode is active on the main agent. Subagents are read-only');
+  }
+  expect(await readFile(notes, 'utf8')).toBe('initial');
+
+  await ask('Write the plan.', writePlan(PLAN));
+  await submitPlan('Review the plan.', { decision: 'approved' });
+  expect(await session.rpc.getPlan({})).toBeNull();
+
+  model()
+    .lane('subagent')
+    .script(write({ path: notes, content: 'written after plan exit' }), say('Written.'));
+  await ask(
+    'Resume after plan approval.',
+    call('Agent', { resume: childId, description: 'Apply change', prompt: 'Now write the notes.' }),
+  );
+  expect(await readFile(notes, 'utf8')).toBe('written after plan exit');
 });
 
 it('a saved plan stays readable when the tools run on another machine', async () => {

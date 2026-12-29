@@ -138,7 +138,6 @@ export interface IAgentProfileService extends EffectiveProfileReader {
   defaultProfile(): ProfileBindingSnapshot;
   bind(input: BindAgentInput): Promise<ProfileBindingSnapshot>;
   resolveBinding(input: BindAgentInput, current?: ProfileBindingSnapshot): Promise<ProfileBindingSnapshot>;
-  refreshBoundSubagentAllowlist(current?: ProfileBindingSnapshot): Promise<ProfileBindingSnapshot | undefined>;
   prepareUpdate(
     changed: ProfileUpdateData,
     current?: ProfileBindingSnapshot,

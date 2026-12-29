@@ -1,25 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  normalizeAgentProfile,
-  type AgentProfileContext,
-  type AgentProfileInput,
-  type SystemPromptRenderResult,
+import type {
+  AgentProfile,
+  SystemPromptRenderResult,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import {
-  _clearAgentProfileContributionsForTests,
-  getAgentProfileContributions,
-  registerAgentProfile,
-} from '#/app/agentProfileCatalog/contribution';
-import {
   DEFAULT_REPLY_RENDERING,
+  delegatableSubagentAllowlist,
   renderAgentProfilePrompt,
-  profileCanDelegate,
   renderPromptTemplateResult,
   renderSystemPromptResult,
-  rootDelegationExtras,
-  subagentAllowlistFor,
-  withoutDelegatingTargets,
 } from '#/app/agentProfileCatalog/profile-shared';
 import {
   ORGANIZATION_INSTRUCTIONS_HINT,
@@ -28,12 +18,6 @@ import {
 import NOTIFY_USER_DESCRIPTION from '../../../src/features/notify/tools/notify-user/notify-user.md?raw';
 import EXIT_PLAN_MODE_DESCRIPTION from '../../../src/features/plan/tools/exit-plan-mode/exit-plan-mode.md?raw';
 import TODO_LIST_DESCRIPTION from '../../../src/features/todo/tools/todo-list/todo-list.md?raw';
-
-type AssertFalse<T extends false> = T;
-
-type RenderlessInputIsNotAssignable = AssertFalse<
-  [{ name: string }] extends [AgentProfileInput] ? true : false
->;
 
 describe('renderPromptTemplateResult', () => {
   it('expands only ${base_prompt} and keeps every other placeholder literal', () => {
@@ -185,240 +169,136 @@ describe('renderSystemPromptResult', () => {
   });
 });
 
-describe('normalizeAgentProfile', () => {
-  it('derives a disclosure-free renderSystemPrompt for text-only input', () => {
-    const profile = normalizeAgentProfile({
-      name: 'text-only',
-      systemPrompt: (context) => `cwd:${context.cwd ?? ''}`,
-    });
+describe('delegatableSubagentAllowlist', () => {
+  interface TestProfileSpec {
+    readonly name: string;
+    readonly sourceId?: string;
+    readonly tools?: readonly string[];
+    readonly disallowedTools?: readonly string[];
+    readonly subagents?: readonly string[];
+  }
 
-    expect(profile.renderSystemPrompt({ cwd: '/work' })).toEqual({
-      text: 'cwd:/work',
-      environment: { cwd: '/work' },
-    });
-    expect(profile.renderSystemPrompt({})).toEqual({
-      text: 'cwd:',
-      environment: { cwd: '' },
-    });
-  });
-
-  it('derives systemPrompt from renderSystemPrompt for structured input', () => {
-    const render = (context: AgentProfileContext): SystemPromptRenderResult => ({
-      text: `structured:${context.cwd ?? ''}`,
-      environment: { cwd: context.cwd ?? '' },
-    });
-    const profile = normalizeAgentProfile({ name: 'structured', renderSystemPrompt: render });
-
-    expect(profile.systemPrompt({ cwd: '/work' })).toBe('structured:/work');
-    expect(profile.systemPrompt({ cwd: '/work' })).toBe(
-      profile.renderSystemPrompt({ cwd: '/work' }).text,
+  function makeCatalog(
+    defaultSubagents: readonly string[] | undefined,
+    specs: readonly TestProfileSpec[] = [],
+    defaultSourceId = 'builtin',
+  ) {
+    const defaultProfile = { name: 'agent', subagents: defaultSubagents };
+    const entries = new Map<string, TestProfileSpec>(
+      specs.map((spec) => [spec.name, spec]),
     );
-    expect(profile.renderSystemPrompt({ cwd: '/work' }).environment).toEqual({ cwd: '/work' });
-  });
-
-  it('falls back to systemPrompt when renderSystemPrompt is explicitly undefined', () => {
-    const profile = normalizeAgentProfile({
-      name: 'legacy-undefined',
-      systemPrompt: () => 'text-entry',
-      renderSystemPrompt: undefined,
-    });
-
-    expect(profile.systemPrompt({})).toBe('text-entry');
-    expect(profile.renderSystemPrompt({})).toEqual({
-      text: 'text-entry',
-      environment: { cwd: '' },
-    });
-  });
-
-  it('rejects a profile without any render entry', () => {
-    const renderless = { name: 'empty' } as unknown as AgentProfileInput;
-    expect(() => normalizeAgentProfile(renderless)).toThrow(
-      /must define systemPrompt or renderSystemPrompt/,
-    );
-  });
-
-  it('keeps the input object as receiver for a method-style text-only profile', () => {
-    const input = {
-      name: 'method-text',
-      systemPrompt() {
-        return `name:${this.name}`;
-      },
-    };
-    const profile = normalizeAgentProfile(input);
-
-    expect(profile.systemPrompt({})).toBe('name:method-text');
-    expect(profile.renderSystemPrompt({}).text).toBe('name:method-text');
-  });
-
-  it('keeps the input object as receiver for a method-style structured profile', () => {
-    const input = {
-      name: 'method-structured',
-      renderSystemPrompt(): SystemPromptRenderResult {
-        return {
-          text: `name:${this.name}`,
-          environment: { cwd: '' },
-        };
-      },
-    };
-    const profile = normalizeAgentProfile(input);
-
-    expect(profile.renderSystemPrompt({}).text).toBe('name:method-structured');
-    expect(profile.systemPrompt({})).toBe('name:method-structured');
-  });
-
-  it('prefers the structured entry when both are given and keeps cross-entry this calls working', () => {
-    const input = {
-      name: 'both',
-      systemPrompt(_context: AgentProfileContext) {
-        return 'text-entry';
-      },
-      renderSystemPrompt(context: AgentProfileContext): SystemPromptRenderResult {
-        return {
-          text: `structured:${this.systemPrompt(context)}`,
-          environment: { cwd: context.cwd ?? '' },
-        };
-      },
-    };
-    const profile = normalizeAgentProfile(input);
-
-    expect(profile.renderSystemPrompt({})).toEqual({
-      text: 'structured:text-entry',
-      environment: { cwd: '' },
-    });
-    expect(profile.systemPrompt({})).toBe('structured:text-entry');
-  });
-
-  it('registerAgentProfile rejects a renderless profile without touching the registry', () => {
-    _clearAgentProfileContributionsForTests();
-    try {
-      registerAgentProfile({ name: 'kept', systemPrompt: () => 'text' });
-      const renderless = { name: 'empty' } as unknown as AgentProfileInput;
-      expect(() => registerAgentProfile(renderless)).toThrow(
-        /must define systemPrompt or renderSystemPrompt/,
-      );
-      expect(getAgentProfileContributions().map((profile) => profile.name)).toEqual(['kept']);
-    } finally {
-      _clearAgentProfileContributionsForTests();
+    if (!entries.has('agent')) {
+      entries.set('agent', { name: 'agent', sourceId: defaultSourceId, subagents: defaultSubagents });
     }
-  });
-});
+    return {
+      getDefault: () => defaultProfile,
+      get: (name: string) => entries.get(name),
+      list: () => [...entries.values()],
+      inspect: (name: string) => {
+        const found = entries.get(name);
+        return found === undefined ? undefined : { sourceId: found.sourceId ?? 'builtin' };
+      },
+    };
+  }
 
-describe('subagentAllowlistFor', () => {
-  const catalogWithDefault = (subagents: readonly string[] | undefined) => ({
-    getDefault: () => ({ subagents }),
-  });
+  it('inherits the default profile allowlist and drops delegating targets when caller declares none', () => {
+    const catalog = makeCatalog(['coder', 'orchestrator', 'explore', 'missing'], [
+      { name: 'coder', tools: ['Read', 'Bash'] },
+      { name: 'orchestrator', tools: ['Agent', 'Read'] },
+      { name: 'explore', tools: ['Agent'], disallowedTools: ['Agent'] },
+    ]);
 
-  it('inherits the default profile allowlist when the caller declares none', () => {
-    expect(subagentAllowlistFor(catalogWithDefault(['coder']), { profileName: 'custom' })).toEqual([
+    expect(delegatableSubagentAllowlist(catalog, { profileName: 'custom' })).toEqual([
       'coder',
+      'explore',
+      'missing',
     ]);
   });
 
   it('keeps an explicit empty caller allowlist instead of inheriting', () => {
+    const catalog = makeCatalog(['coder'], [{ name: 'coder', tools: ['Read'] }]);
+
     expect(
-      subagentAllowlistFor(catalogWithDefault(['coder']), { profileName: 'custom', subagents: [] }),
+      delegatableSubagentAllowlist(catalog, { profileName: 'custom', subagents: [] }),
     ).toEqual([]);
   });
 
   it('treats a lone "*" allowlist as unrestricted', () => {
+    const catalog = makeCatalog(['coder'], [{ name: 'coder', tools: ['Read'] }]);
+
     expect(
-      subagentAllowlistFor(catalogWithDefault(['coder']), {
+      delegatableSubagentAllowlist(catalog, {
         profileName: 'custom',
         subagents: ['*'],
       }),
     ).toBeUndefined();
-  });
-
-  it('unions root delegation extras over the declared allowlist', () => {
     expect(
-      subagentAllowlistFor(
-        catalogWithDefault(['coder']),
-        { profileName: 'agent', subagents: ['coder'] },
-        ['reviewer'],
-      ),
-    ).toEqual(['coder', 'reviewer']);
-  });
-
-  it('stays unrestricted for a lone "*" even with root extras', () => {
-    expect(
-      subagentAllowlistFor(catalogWithDefault(['*']), { profileName: 'agent' }, ['reviewer']),
-    ).toBeUndefined();
-  });
-});
-
-describe('rootDelegationExtras', () => {
-  const catalog = {
-    inspect: (name: string) =>
-      name === 'ghost'
-        ? undefined
-        : name === 'agent' || name === 'coder'
-          ? { sourceId: 'builtin' }
-          : name === 'tower-worker'
-            ? { sourceId: 'feature:tower' }
-            : { sourceId: 'workspace' },
-  };
-  const profiles = [
-    { name: 'agent' },
-    { name: 'coder' },
-    { name: 'tower-worker' },
-    { name: 'reviewer' },
-  ];
-
-  it('collects discovered file-sourced profiles except the default itself', () => {
-    expect(
-      rootDelegationExtras(catalog, { profileName: 'agent', subagents: ['coder'] }, profiles),
-    ).toEqual(['reviewer']);
-  });
-
-  it('honors an explicit allowlist on a discovered main profile instead of unioning', () => {
-    expect(
-      rootDelegationExtras(catalog, { profileName: 'reviewer', subagents: ['coder'] }, profiles),
+      delegatableSubagentAllowlist(makeCatalog(['*']), { isMain: true, profileName: 'agent' }),
     ).toBeUndefined();
   });
 
-  it('honors an explicit allowlist even after the profile leaves the catalog', () => {
-    expect(
-      rootDelegationExtras(catalog, { profileName: 'ghost', subagents: ['coder'] }, profiles),
-    ).toBeUndefined();
-  });
-
-  it('unions for a discovered main profile that declares no allowlist', () => {
-    expect(rootDelegationExtras(catalog, { profileName: 'reviewer' }, profiles)).toEqual([
-      'reviewer',
+  it('unions discovered file-sourced profiles for the main agent and excludes feature profiles', () => {
+    const catalog = makeCatalog(['coder', 'explore'], [
+      { name: 'coder', tools: ['Read'] },
+      { name: 'explore', tools: ['Read'] },
+      { name: 'tower-worker', sourceId: 'feature:tower', tools: ['Read'] },
+      { name: 'reviewer', sourceId: 'workspace', tools: ['Read'] },
     ]);
-  });
-});
 
-describe('profileCanDelegate', () => {
-  it('treats an omitted tools list as delegation-capable', () => {
-    expect(profileCanDelegate({})).toBe(true);
+    expect(
+      delegatableSubagentAllowlist(catalog, { isMain: true, profileName: 'agent' }),
+    ).toEqual(['coder', 'explore', 'reviewer']);
   });
 
-  it('treats a tools list without Agent and AgentSwarm as terminal', () => {
-    expect(profileCanDelegate({ tools: ['Read', 'Bash'] })).toBe(false);
-  });
-
-  it('honors disallowedTools over the tools allowlist', () => {
-    expect(profileCanDelegate({ tools: ['Agent'], disallowedTools: ['Agent'] })).toBe(false);
-    expect(profileCanDelegate({ tools: ['AgentSwarm'] })).toBe(true);
-  });
-});
-
-describe('withoutDelegatingTargets', () => {
-  it('drops delegation-capable targets and keeps terminal and unknown ones', () => {
-    const catalog = {
-      get: (name: string) =>
-        name === 'coder'
-          ? { tools: ['Agent', 'Read'] as readonly string[] }
-          : name === 'explore'
-            ? { tools: ['Read'] as readonly string[] }
-            : undefined,
-    };
-
-    expect(withoutDelegatingTargets(catalog, ['coder', 'explore', 'missing'])).toEqual([
-      'explore',
-      'missing',
+  it('keeps subagents without explicit allowlist on the terminal base without discovered extras', () => {
+    const catalog = makeCatalog(['coder'], [
+      { name: 'coder', tools: ['Read'] },
+      { name: 'reviewer', sourceId: 'workspace', tools: ['Read'] },
     ]);
+
+    expect(
+      delegatableSubagentAllowlist(catalog, { isMain: false, profileName: 'coder' }),
+    ).toEqual(['coder']);
+  });
+
+  it('honors an explicit allowlist on a discovered main profile or overridden agent.md', () => {
+    const catalog = makeCatalog(['coder', 'explore'], [
+      { name: 'coder', tools: ['Read'] },
+      { name: 'explore', tools: ['Read'] },
+      { name: 'reviewer', sourceId: 'workspace', tools: ['Read'] },
+    ]);
+
+    expect(
+      delegatableSubagentAllowlist(catalog, {
+        isMain: true,
+        profileName: 'reviewer',
+        subagents: ['coder'],
+      }),
+    ).toEqual(['coder']);
+    expect(
+      delegatableSubagentAllowlist(catalog, {
+        isMain: true,
+        profileName: 'ghost',
+        subagents: ['coder'],
+      }),
+    ).toEqual(['coder']);
+
+    const overriddenCatalog = makeCatalog(
+      ['coder'],
+      [
+        { name: 'agent', sourceId: 'workspace', subagents: ['coder'] },
+        { name: 'coder', tools: ['Read'] },
+        { name: 'reviewer', sourceId: 'workspace', tools: ['Read'] },
+      ],
+      'workspace',
+    );
+    expect(
+      delegatableSubagentAllowlist(overriddenCatalog, {
+        isMain: true,
+        profileName: 'agent',
+        subagents: ['coder'],
+      }),
+    ).toEqual(['coder']);
   });
 });
 
@@ -482,14 +362,14 @@ describe('organization instructions', () => {
   });
 
   it('appends organization instructions to rendered and custom system prompts', () => {
-    const custom = normalizeAgentProfile({
+    const custom: AgentProfile = {
       name: 'custom-organization',
-      systemPrompt: () => 'CUSTOM',
-    });
-    const builtin = normalizeAgentProfile({
+      renderSystemPrompt: (ctx) => ({ text: 'CUSTOM', environment: { cwd: ctx.cwd ?? '' } }),
+    };
+    const builtin: AgentProfile = {
       name: 'builtin-organization',
       renderSystemPrompt: (ctx) => renderSystemPromptResult('', ctx),
-    });
+    };
     const context = { cwd: '/work', organizationInstructions: 'MANAGED' };
 
     for (const profile of [custom, builtin]) {

@@ -5,16 +5,12 @@ import { linkAbortSignal, userCancellationReason } from '#/_base/utils/abort';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { Event2 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
-import { hasPinnedPermissionMode } from '#/features/tower/tower';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
 import {
   isSubagentMeta,
-  labelsFromAgentMeta,
   subagentLabels,
   subagentParentAgentId,
   subagentSwarmItem,
@@ -27,6 +23,7 @@ import {
   SubagentFailed,
 } from '#/features/subagent/session/mirrorAgentRun';
 import { type AgentRunHandle, ISessionSubagentService } from '#/features/subagent/session/subagent';
+import { RESUMED_LABEL } from '#/features/subagent/tools/agent/agent';
 import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
@@ -61,8 +58,6 @@ export interface SubagentSuspended extends SubagentSuspendedPayload {}
 export interface SubagentSuspendedEvent extends SubagentSuspendedPayload {
   readonly type: 'subagent.suspended';
 }
-
-const RESUMED_PROFILE_FALLBACK = 'subagent';
 
 type TerminalizeSubagent = (agentId: string, event: Event2) => void;
 
@@ -222,14 +217,14 @@ export class SessionSwarmService implements ISessionSwarmService {
     terminalize: TerminalizeSubagent,
   ): Promise<AgentRunAttemptHandle> {
     options.signal.throwIfAborted();
-    const meta = await this.requireOwnedSubagent(callerAgentId, agentId);
     const caller = this.requireHandle(callerAgentId, 'Caller agent');
-    const child =
-      this.agentLifecycle.handleOf(agentId) ??
-      (await this.rebuildSubagent(agentId, meta, caller, options.signal));
-    this.requireIdleSubagent(agentId, child);
+    const child = await this.subagents.resolveResumeTarget({
+      callerAgentId,
+      agentId,
+      signal: options.signal,
+    });
     const profileName =
-      child.accessor.get(IAgentLoopService).data().profileName ?? RESUMED_PROFILE_FALLBACK;
+      child.accessor.get(IAgentLoopService).data().profileName ?? RESUMED_LABEL;
     if (!retryTurn) {
       const resumedModel = child.accessor.get(IAgentLoopService).data().modelAlias;
       emitAgentRunSpawned(caller, agentId, {
@@ -301,58 +296,6 @@ export class SessionSwarmService implements ISessionSwarmService {
       });
     }
     return handle;
-  }
-
-  private requireIdleSubagent(agentId: string, child: IAgentScopeHandle): void {
-    if (child.accessor.get(IAgentLoopService).snapshot().state === 'running') {
-      throw new Error2(
-        ErrorCodes.AGENT_ALREADY_RUNNING,
-        `Agent instance "${agentId}" is already running and cannot run concurrently`,
-        { details: { agentId } },
-      );
-    }
-  }
-
-  private async rebuildSubagent(
-    agentId: string,
-    meta: AgentMeta,
-    caller: IAgentScopeHandle,
-    signal: AbortSignal,
-  ): Promise<IAgentScopeHandle> {
-    await createAgentAwaitingClose(
-      this.agentLifecycle,
-      { agentId, labels: labelsFromAgentMeta(meta), forkedFrom: meta.forkedFrom },
-      signal,
-    );
-    const rebuilt = this.agentLifecycle.handleOf(agentId);
-    if (rebuilt === undefined) {
-      throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Agent instance "${agentId}" does not exist`, {
-        details: { agentId },
-      });
-    }
-    if (!hasPinnedPermissionMode(rebuilt.accessor.get(IAgentLoopService).data().profileName)) {
-      rebuilt.accessor
-        .get(IAgentPermissionModeService)
-        .setMode(caller.accessor.get(IAgentPermissionModeService).mode);
-    }
-    return rebuilt;
-  }
-
-  private async requireOwnedSubagent(callerAgentId: string, agentId: string): Promise<AgentMeta> {
-    const meta = await this.agentMeta(agentId);
-    if (meta === undefined || !isSubagentMeta(meta)) {
-      throw new Error2(ErrorCodes.AGENT_NOT_A_SUBAGENT, `Agent instance "${agentId}" is not a subagent`, {
-        details: { agentId },
-      });
-    }
-    if (subagentParentAgentId(meta) !== callerAgentId) {
-      throw new Error2(
-        ErrorCodes.AGENT_NOT_OWNED,
-        `Agent instance "${agentId}" does not belong to this parent agent`,
-        { details: { agentId, callerAgentId } },
-      );
-    }
-    return meta;
   }
 
   private async agentMeta(agentId: string): Promise<AgentMeta | undefined> {

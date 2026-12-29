@@ -84,7 +84,6 @@ import type { ModelOverrides } from '#/features/providerCatalog/catalog/model/mo
 import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { AgentSpaceImpl } from '#/agent/agentContext/agentSpace';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -209,7 +208,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ISessionRequestAttributionService attribution: ISessionRequestAttributionService,
     @IAgentProfileService private readonly profile: IAgentProfileService,
-    @ISessionAgentProfileCatalog private readonly catalog: ISessionAgentProfileCatalog,
     @IProviderDiscoveryService private readonly discovery: IProviderDiscoveryService,
     @IPluginService private readonly plugins: IPluginService,
     @ISessionRunGate private readonly runGate: ISessionRunGate,
@@ -292,7 +290,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       dispatcher,
       scopeContext,
       discovery,
-      catalog,
       telemetry,
       (value) => {
         if (!this.released) {
@@ -374,9 +371,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this._register(this.dispatcher.afterRestore('loop.profile', async () => {
       this.profileAdapter.restore(this.journal.snapshot());
       await this.profileAdapter.afterRestore();
-    }));
-    this._register(this.catalog.onDidChange(() => {
-      void this.profileAdapter.refreshBoundSubagentAllowlist().catch(() => {});
     }));
     this._register(this.discovery.onDidRetireModel(({ from, to }) => {
       if (this.profileAdapter.snapshot().modelAlias === from) void this.profileAdapter.setModel(to).catch(() => {});
