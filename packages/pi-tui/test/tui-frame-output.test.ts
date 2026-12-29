@@ -161,6 +161,20 @@ describe("the output of a frame", () => {
 	}
 
 	for (const [name, Screen] of FULLSCREEN) {
+		it(`${name} leaves no cell blank when it draws the whole screen again`, async () => {
+			const content = new Lines(Array.from({ length: 6 }, (_, row) => `row ${row} ${"abcde ".repeat(5)}`));
+			const { terminal, tui } = await started(Screen, 50, 8, content);
+			const before = terminal.output.join("");
+			terminal.output.length = 0;
+			tui.requestRender(true);
+			await terminal.waitForRender();
+			const output = terminal.output.join("");
+
+			assert.ok(output.includes("row 5 abcde"), "every row is written again");
+			assert.deepStrictEqual(await cellsBlankWithinOutput(50, 8, before, output), []);
+			tui.stop();
+		});
+
 		it(`${name} writes about the uncovered rows when a view scrolls`, async () => {
 			const lines = Array.from({ length: 200 }, (_, row) =>
 				`line ${row} ${"The quick brown fox jumps over the lazy dog. ".repeat(3)}`.slice(0, 60 + ((row * 7) % 38)).trimEnd(),

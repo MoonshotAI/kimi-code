@@ -863,6 +863,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const output = this.presenter.present(buffer, {
 			fullRedraw,
 			rewriteRows: imageFrame.rewriteRows,
+			screenClearFreesImages: imageFrame.screenClearFreesImages,
 			before: imageFrame.before,
 			images: images.map(({ row, column }, index) => ({ row, column, sequence: imageFrame.lines[index]! })),
 			imagesLast: imageFrame.drawImagesLast,

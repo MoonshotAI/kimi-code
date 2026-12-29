@@ -172,8 +172,10 @@ describe("FramePresenter", () => {
 		const options = { fullRedraw: false, cursor: null, showHardwareCursor: false };
 		const terminal = createTerminal(8, 2);
 		terminal.write(presenter.present(bufferWithLines(8, ["👍 abcde", "12345678"]), { ...options, fullRedraw: true }));
-		terminal.write(presenter.present(bufferWithLines(8, ["👍 abcdX", "1234567Y"]), options));
+		const output = presenter.present(bufferWithLines(8, ["👍 abcdX", "1234567Y"]), options);
+		terminal.write(output);
 
+		assert.ok(output.includes("👍 abcdX") && !output.includes("\x1b[K"));
 		assert.deepStrictEqual(await terminal.flushAndGetViewport(), ["👍 abcdX", "1234567Y"]);
 	});
 
@@ -270,7 +272,7 @@ describe("FramePresenter", () => {
 		);
 
 		const row = `see ${bel}docs\x1b]8;;\x07 or ${st}spec\x1b]8;;\x1b\\ ${plain}c\x1b]8;;\x07${st}b\x1b]8;;\x1b\\`;
-		assert.strictEqual(output, `${BEGIN}\x1b[2J\x1b[1;1H${row}\x1b[?25l${END}`);
+		assert.strictEqual(output, `${BEGIN}\x1b[2J\x1b[1;1H${row}\x1b[K\x1b[?25l${END}`);
 	});
 
 	it("writes each color as the terminal's color depth shows it, as chalk would, and no color without any", async () => {
@@ -308,9 +310,24 @@ describe("FramePresenter", () => {
 
 		assert.strictEqual(
 			presenter.present(bufferWithLines(12, ["a", "b"]), { ...options, fullRedraw: true }),
-			`${BEGIN}\x1b[2J\x1b[1;1Ha\x1b[2;1Hb\x1b[?25l${END}`,
+			`${BEGIN}\x1b[2J\x1b[1;1Ha\x1b[K\x1b[2;1Hb\x1b[K\x1b[?25l${END}`,
 		);
 		assert.strictEqual(presenter.present(bufferWithLines(12, ["a", "b"]), options), "");
+	});
+
+	it("clears the screen for a frame of a new size only, and erases its rows instead where a clear frees images", () => {
+		const presenter = new FramePresenter();
+		const options = { fullRedraw: true, cursor: null, showHardwareCursor: false };
+		presenter.present(bufferWithLines(6, ["one", "two"]), options);
+
+		assert.strictEqual(
+			presenter.present(bufferWithLines(6, ["one", "sixsix"]), options),
+			`${BEGIN}\x1b[1;1Hone\x1b[K\x1b[2;1Hsixsix\x1b[?25l${END}`,
+		);
+		assert.strictEqual(
+			presenter.present(bufferWithLines(8, ["one", "two"]), { ...options, screenClearFreesImages: true }),
+			`${BEGIN}\x1b[1;1H\x1b[2Kone\x1b[K\x1b[2;1H\x1b[2Ktwo\x1b[K\x1b[?25l${END}`,
+		);
 	});
 
 	it("writes sequences before the rows, every row whole on request, and images at their cells with their rows or last", () => {

@@ -108,6 +108,7 @@ interface CachedKittyImage {
 
 export interface ImageFrame {
 	readonly before: string;
+	readonly screenClearFreesImages: boolean;
 	readonly rewriteRows: boolean;
 	readonly lines: readonly string[];
 	readonly drawImagesLast: boolean;
@@ -868,12 +869,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 		let before = "";
 		if (fullRedraw) {
-			if (this.imageProtocol === "kitty" && hadUploadedKittyImages) {
-				// Kitty frees image data without placements on ED 2, which would break placement-only reuse.
-				// Every row is rewritten after an EL 2, so keep the uploads and skip the screen clear.
-				before += deleteAllKittyPlacements();
-			} else {
-				before += `${this.deleteKittyImages()}\x1b[2J`;
+			if (this.imageProtocol === "kitty") {
+				before += hadUploadedKittyImages ? deleteAllKittyPlacements() : deleteAllKittyImages();
 			}
 		} else if (imagesNeedRedraw) {
 			if (this.imageProtocol === "iterm2") before += "\x1b[2J";
@@ -883,6 +880,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 		return {
 			before,
+			// Kitty frees image data without placements on ED 2, which would break placement-only reuse.
+			screenClearFreesImages: this.imageProtocol === "kitty" && hadUploadedKittyImages,
 			rewriteRows: redrawImages,
 			lines: preparedKittyScreen.lines,
 			// Some terminals store Kitty images in the cells they cover (WezTerm, xterm.js's image addon in Orca),
@@ -2242,6 +2241,7 @@ export class TuiAltScreen extends AltScreenTuiBase {
 		const output = this.presenter.present(cells, {
 			fullRedraw,
 			rewriteRows: imageFrame.rewriteRows,
+			screenClearFreesImages: imageFrame.screenClearFreesImages,
 			before: imageFrame.before,
 			images,
 			imagesLast: imageFrame.drawImagesLast,

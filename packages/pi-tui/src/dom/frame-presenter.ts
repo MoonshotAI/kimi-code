@@ -6,6 +6,7 @@ const BEGIN_SYNCHRONIZED_OUTPUT = "\x1b[?2026h";
 const END_SYNCHRONIZED_OUTPUT = "\x1b[?2026l";
 const CLEAR_SCREEN = "\x1b[2J";
 const ERASE_TO_END_OF_LINE = "\x1b[K";
+const ERASE_LINE = "\x1b[2K";
 const RESET_SCROLL_REGION = "\x1b[r";
 const SCROLL_UP_ONE_ROW = "\x1b[1S";
 const SCROLL_DOWN_ONE_ROW = "\x1b[1T";
@@ -26,6 +27,8 @@ export interface PresentedImage {
 export interface PresentOptions {
 	readonly fullRedraw: boolean;
 	readonly rewriteRows?: boolean;
+	/** Kitty frees the data of an image that has no placement when the screen is cleared. */
+	readonly screenClearFreesImages?: boolean;
 	readonly before?: string;
 	/** While the frame shows any image, no rows are scrolled: terminals differ in what that moves. */
 	readonly images?: readonly PresentedImage[];
@@ -40,9 +43,10 @@ export interface RowRun {
 }
 
 /**
- * A terminal may show the output of a frame at any point within it, so nothing is erased to be written again: cells
- * are written over, and what is left of a longer row is erased after. Only a row that scrolling the terminal uncovers
- * is blank before it is written, and rows are scrolled one at a time so that it is never more than one row.
+ * A terminal may show the output of a frame at any point within it, so a frame of the size it shows erases nothing to
+ * write it again: cells are written over, and what is left of a longer row is erased after. Only a row that scrolling
+ * the terminal uncovers is blank before it is written, and rows are scrolled one at a time so that it is never more
+ * than one row.
  */
 export class FramePresenter {
 	private shown: CellBuffer | null = null;
@@ -55,22 +59,31 @@ export class FramePresenter {
 	}
 
 	present(next: CellBuffer, options: PresentOptions): string {
-		const shown = this.shownFrameFor(next, options.fullRedraw);
-		const rewrite = options.rewriteRows === true;
+		const lastShown = this.shown;
+		const hasNewSize = lastShown?.width !== next.width || lastShown.height !== next.height;
+		if (hasNewSize && !options.fullRedraw) {
+			const last = lastShown ? `a ${lastShown.width}x${lastShown.height} frame` : "no frame";
+			throw new Error(`A ${next.width}x${next.height} frame after ${last} needs fullRedraw`);
+		}
+		const shown = hasNewSize ? new CellBuffer(next.width, next.height) : lastShown;
+		this.shown = shown;
+		const rewrite = options.fullRedraw || options.rewriteRows === true;
 		const images = options.images ?? [];
 		let output = options.before ?? "";
-		if (options.fullRedraw && !rewrite) output += CLEAR_SCREEN;
+		// What a terminal shows after its size changes is not known, so only then is anything erased before it is written.
+		let eraseRowFirst = "";
+		if (hasNewSize && options.screenClearFreesImages) eraseRowFirst = ERASE_LINE;
+		else if (hasNewSize) output += CLEAR_SCREEN;
 
 		const changed = rewrite ? rowsOf(next) : changedRows(shown, next);
-		const scroll =
-			rewrite || options.fullRedraw || images.length > 0 ? undefined : findRowScroll(shown, next, changed);
+		const scroll = rewrite || images.length > 0 ? undefined : findRowScroll(shown, next, changed);
 		if (scroll) output += applyRowScroll(shown, next, scroll, this.colorMode);
 
 		const imageCommands = rewrite ? imageCommandsByRow(images) : undefined;
 		let lastImages = "";
 		for (const y of scroll ? changedRows(shown, next) : changed) {
 			const runs = rewrite ? [rewriteRow(next, y, this.colorMode)] : patchRow(shown, next, y, this.colorMode);
-			for (const { column, text } of runs) output += moveTo(y, column) + text;
+			for (const { column, text } of runs) output += moveTo(y, column) + eraseRowFirst + text;
 			const commands = imageCommands?.get(y);
 			if (commands === undefined) continue;
 			if (options.imagesLast) lastImages += commands;
@@ -83,24 +96,6 @@ export class FramePresenter {
 		this.cursor = cursor;
 		shown.copyFrom(next);
 		return BEGIN_SYNCHRONIZED_OUTPUT + output + cursor + END_SYNCHRONIZED_OUTPUT;
-	}
-
-	private shownFrameFor(next: CellBuffer, fullRedraw: boolean): CellBuffer {
-		const shown = this.shown;
-		const sameSize = shown !== null && shown.width === next.width && shown.height === next.height;
-		if (!fullRedraw) {
-			if (!sameSize) {
-				const last = shown ? `a ${shown.width}x${shown.height} frame` : "no frame";
-				throw new Error(`A ${next.width}x${next.height} frame after ${last} needs fullRedraw`);
-			}
-			return shown;
-		}
-		if (sameSize) {
-			shown.clear();
-			return shown;
-		}
-		this.shown = new CellBuffer(next.width, next.height);
-		return this.shown;
 	}
 }
 

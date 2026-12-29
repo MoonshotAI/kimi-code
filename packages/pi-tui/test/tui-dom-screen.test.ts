@@ -232,7 +232,8 @@ describe("TuiDomScreen frames", () => {
 
 		tui.host.requestRender(true);
 		await tui.flush();
-		assert.ok(frameWrites(tui.writes).at(-1)?.includes(CLEAR_SCREEN));
+		const redraw = frameWrites(tui.writes).at(-1) ?? "";
+		assert.ok(redraw.includes("world") && !redraw.includes(CLEAR_SCREEN));
 		assert.strictEqual(tui.host.fullRedraws, 2);
 		tui.stop();
 	});
@@ -321,7 +322,7 @@ describe("TuiDomScreen layout effects", () => {
 		await tui.flush();
 		assert.strictEqual(tui.host.fullRedraws, redraws + 1);
 		assert.strictEqual(frameWrites(tui.writes).length, writes + 1);
-		assert.ok(frameWrites(tui.writes).at(-1)?.includes(CLEAR_SCREEN));
+		assert.ok(frameWrites(tui.writes).at(-1)?.includes("text"));
 		tui.stop();
 	});
 
