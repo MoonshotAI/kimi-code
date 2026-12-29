@@ -40,6 +40,11 @@ function toggleMenu(event: MouseEvent): void {
   const id = shell?.projectId.value;
   if (id !== undefined) void menuRef.value?.toggle(event, id, 'left');
 }
+
+function openSettings(): void {
+  const id = shell?.projectId.value;
+  if (id !== undefined) shell?.openSettings(id);
+}
 </script>
 
 <template>
@@ -76,6 +81,15 @@ function toggleMenu(event: MouseEvent): void {
     </IconButton>
     <div class="project-head-space" />
     <ProjectHeadLinks />
+    <IconButton
+      class="project-head-settings"
+      size="sm"
+      :label="t('projects.sidebar.settings')"
+      :tooltip="t('projects.sidebar.settings')"
+      @click.stop="openSettings"
+    >
+      <Icon name="settings" size="sm" />
+    </IconButton>
     <ProjectMenu
       ref="menuRef"
       @update:open-id="openMenuId = $event"
