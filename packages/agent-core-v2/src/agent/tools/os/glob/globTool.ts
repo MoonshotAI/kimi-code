@@ -53,6 +53,7 @@ import {
   relativizeIfUnder,
   rgFileFilterArgs,
   type RgFileFilter,
+  rgOperand,
   rgSearchCwd,
   withPinnedSearchEnvironment,
 } from '../searchShared';
@@ -386,7 +387,7 @@ function buildRgArgs(rgPath: string, filter: RgFileFilter, singleThreaded: boole
   if (nullSeparated) cmd.push('--null');
   if (singleThreaded) cmd.push('-j', '1');
   cmd.push('--files', '--sortr=modified', ...rgFileFilterArgs(filter));
-  cmd.push(filter.cwd === filter.searchRoot ? '.' : filter.searchRoot);
+  cmd.push(rgOperand(filter.searchRoot, filter.cwd));
   return cmd;
 }
 

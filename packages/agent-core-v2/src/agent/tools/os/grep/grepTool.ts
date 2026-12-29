@@ -1,4 +1,4 @@
-import { basename, dirname, normalize, resolve } from 'pathe';
+import { basename, dirname, join, normalize, resolve } from 'pathe';
 
 import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
@@ -23,6 +23,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import {
   type PathClass,
   isSensitiveFile,
+  isWithinDirectory,
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { toInputJsonSchema } from '#/tool/input-schema';
@@ -51,11 +52,15 @@ import {
   gitignoreAppliesWithoutRepository,
   ignoredPathsNotice,
   isIgnoredDirectory,
+  isPlainFolderName,
+  patternBase,
   prepareSearchToolContext,
   relativizeIfUnder,
   rgFileFilterArgs,
   type RgFileFilter,
+  rgOperand,
   rgSearchCwd,
+  stripDirectoryPrefix,
   withPinnedSearchEnvironment,
 } from '../searchShared';
 import GREP_DESCRIPTION from './grep.md?raw';
@@ -179,7 +184,7 @@ export class GrepTool implements IGrepTool {
       return failedToolReturn(rgUnavailableMessage(error, environment));
     }
 
-    const target = await resolveSearchTarget(fs, searchRoot, args.glob, pathClass);
+    const target = await resolveSearchTarget(fs, searchRoot, args.glob, workspace, pathClass);
     if (target === undefined || target.isFile) {
       if ((await deniedUnder(searchRoot))?.(searchRoot) === true) {
         return textToolReturn(`No non-sensitive matches found\n${deniedPathsNotice('Read')}`);
@@ -198,6 +203,7 @@ export class GrepTool implements IGrepTool {
       searchRoot: target.directory,
       cwd: target.cwd,
       pattern: target.pattern,
+      patternFromCwd: target.patternFromCwd,
       includeIgnored: args.include_ignored === true,
       gitignoreWithoutRepository:
         args.include_ignored !== true &&
@@ -207,7 +213,7 @@ export class GrepTool implements IGrepTool {
       ...requested,
       includeIgnored:
         requested.includeIgnored ||
-        (!target.isFile && (await isIgnoredDirectory(fs, processService, rgPath, requested, workspace, pathClass, signal))),
+        (!target.isFile && (await isIgnoredDirectory(fs, processService, rgPath, { ...requested, cwd: rgSearchCwd(target.directory, pathClass) }, workspace, pathClass, signal))),
     };
 
     let runResult: RunRgResult;
@@ -403,6 +409,7 @@ interface SearchTarget {
   readonly isFile: boolean;
   readonly directory: string;
   readonly pattern: string | undefined;
+  readonly patternFromCwd?: string;
   readonly cwd: string;
   readonly operand: string;
 }
@@ -413,6 +420,7 @@ async function resolveSearchTarget(
   fs: IHostFileSystem,
   searchRoot: string,
   glob: string | undefined,
+  workspace: WorkspaceConfig,
   pathClass: PathClass,
 ): Promise<SearchTarget | undefined> {
   let isFile = false;
@@ -422,13 +430,51 @@ async function resolveSearchTarget(
     if (isHostFsNotFound(error)) return undefined;
   }
   const folder = isFile ? dirname(searchRoot) : searchRoot;
+  if (isFile) {
+    const anchored = glob === undefined ? undefined : anchorPattern(glob, folder, pathClass);
+    const cwd = rgSearchCwd(folder, pathClass);
+    const operand = cwd === folder ? `./${basename(searchRoot)}` : searchRoot;
+    return { isFile, directory: folder, pattern: anchored, cwd, operand };
+  }
+  const { directory, pattern, cwd, patternFromCwd } = await resolveFilePattern(fs, folder, glob, workspace, pathClass);
+  return { isFile, directory, pattern, patternFromCwd, cwd, operand: rgOperand(directory, cwd) };
+}
+
+// Grep shows paths from the workspace, so callers often repeat the search path in `glob`, as in path `src`
+// with `src/**/*.ts` or `**/src/**`. Read from the search path alone, that silently matches nothing. A file
+// passes when the glob matches it from either folder, even if the other reading also finds files: falling
+// back only when nothing matched would hide files behind a partial match.
+async function resolveFilePattern(
+  fs: IHostFileSystem,
+  folder: string,
+  glob: string | undefined,
+  workspace: WorkspaceConfig,
+  pathClass: PathClass,
+): Promise<Omit<SearchTarget, 'isFile' | 'operand'>> {
+  const inCwd = (target: { readonly directory: string; readonly pattern: string | undefined }) => ({
+    ...target,
+    cwd: rgSearchCwd(target.directory, pathClass),
+  });
   const anchored = glob === undefined ? undefined : anchorPattern(glob, folder, pathClass);
-  const { directory, pattern } = isFile
-    ? { directory: folder, pattern: anchored }
-    : await enterNamedDirectories(fs, folder, anchored);
-  const cwd = rgSearchCwd(directory, pathClass);
-  const operand = cwd === directory ? (isFile ? `./${basename(searchRoot)}` : '.') : isFile ? searchRoot : directory;
-  return { isFile, directory, pattern, cwd, operand };
+  const own = await enterNamedDirectories(fs, folder, anchored);
+  if (glob === undefined || !glob.replace(/[\\/]$/, '').match(/[\\/]/)) return inCwd(own);
+
+  const base = await patternBase(fs, folder, workspace, pathClass);
+  const pathFromBase = stripDirectoryPrefix(normalize(folder), normalize(base), pathClass);
+  if (pathFromBase === undefined || pathFromBase === '' || rgSearchCwd(base, pathClass) !== base) return inCwd(own);
+
+  const patternFromCwd = anchorPattern(glob, base, pathClass);
+  const first = patternFromCwd.replace(/^\//, '').split('/')[0]!;
+  if (isPlainFolderName(first) && first !== pathFromBase.split('/')[0]) return inCwd(own);
+
+  const directory = join(base, pathFromBase);
+  const named = await enterNamedDirectories(fs, base, patternFromCwd);
+  if (isWithinDirectory(named.directory, directory, pathClass)) {
+    if (own.directory === folder) return inCwd(named);
+  } else if (!isWithinDirectory(directory, named.directory, pathClass)) {
+    return inCwd(own);
+  }
+  return { directory, pattern: anchored, patternFromCwd, cwd: base };
 }
 
 function formatSpawnError(error: unknown, environment: Environment): string {
