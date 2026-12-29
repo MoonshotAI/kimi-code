@@ -37,6 +37,11 @@ export default {
     templates: '子会话模板',
     templatesHint: '协调者按工作的类型选用其中一个',
     add: '添加模板',
+    ask: '用提示词修改模板',
+    askPrompt: '修改当前项目的子会话模板。\n\n当前项目：{project}（id: {projectId}）\n当前子会话模板（{count} 个）：\n{context}\n\n用户的修改诉求：{text}',
+    asking: '协调者正在修改模板',
+    nothingChanged: '协调者已结束，没有修改模板',
+    noRolesContext: '（当前还没有子会话模板）',
   },
   models: {
     coordinator: '协调者的模型',

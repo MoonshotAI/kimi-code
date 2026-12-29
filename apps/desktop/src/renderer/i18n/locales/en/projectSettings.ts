@@ -38,6 +38,11 @@ export default {
     templates: 'Sub-session templates',
     templatesHint: 'The coordinator picks one for each kind of work',
     add: 'Add a template',
+    ask: 'Change templates with a prompt',
+    askPrompt: 'Change the sub-session templates of the current project.\n\nProject: {project} (id: {projectId})\nCurrent sub-session templates ({count}):\n{context}\n\nWhat the user wants changed: {text}',
+    asking: 'The coordinator is updating the templates',
+    nothingChanged: 'The coordinator finished without changing the templates',
+    noRolesContext: '(no sub-session templates yet)',
   },
   models: {
     coordinator: 'Models of the coordinator',

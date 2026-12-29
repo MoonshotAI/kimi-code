@@ -2,9 +2,10 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, PutProjectRoleInput } from '../../../core/api';
-import { useConfirmDialog } from '../../../client/composables';
+import { useConfirmDialog, useCoordinatorRequest } from '../../../client/composables';
 import { projectActions } from '../../../client/composables/projectActions';
 import { modelsStore, projectsStore } from '../../../client/stores';
+import { Input, SendButton, Spinner, Tooltip, isImeKeyEvent } from '../../../ui';
 import ProjectEmpty from '../empty/ProjectEmpty.vue';
 import MoreMenu, { type MoreMenuItem } from '../MoreMenu.vue';
 import { reportFailure } from '../reportFailure';
@@ -19,7 +20,7 @@ const props = defineProps<{ openRole?: string }>();
 const { t } = useI18n();
 const { confirm } = useConfirmDialog();
 const store = projectsStore();
-const { projectId, project, rolePrompt } = useProjectSettings();
+const { projectId, project, foot, rolePrompt } = useProjectSettings();
 
 const roles = computed(() => project.value?.roles ?? []);
 const roleOpen = ref(false);
@@ -44,6 +45,75 @@ function openRoleDialog(role?: AppProjectRole): void {
 function addRole(how: string): void {
   if (how === 'form') openRoleDialog();
   else rolePrompt({ mode: 'describe' });
+}
+
+const ask = ref('');
+const asking = ref(false);
+const askStatus = ref('');
+const askedAt = ref<Record<string, string> | null>(null);
+const coordinator = computed(() => project.value?.coordinatorSessionId);
+const { running: coordinatorRunning, ask: askCoordinator } = useCoordinatorRequest(coordinator);
+
+const roleContext = computed(() => {
+  if (roles.value.length === 0) return t('projectSettings.subSessions.noRolesContext');
+  return roles.value
+    .map((role) => {
+      const models = role.models.map((entry) => entry.model).join(', ') || inherited.value.model;
+      const about = role.whenToUse || role.description;
+      return `- ${role.name} (id: ${role.id}, models: ${models})${about ? `: ${about}` : ''}`;
+    })
+    .join('\n');
+});
+
+const changed = computed(
+  () =>
+    new Set(
+      askedAt.value === null
+        ? []
+        : roles.value.filter((role) => askedAt.value?.[role.id] !== role.updatedAt).map((role) => role.id),
+    ),
+);
+
+async function send(): Promise<void> {
+  const text = ask.value.trim();
+  if (text === '' || asking.value || coordinator.value === undefined) return;
+  asking.value = true;
+  askStatus.value = '';
+  askedAt.value = Object.fromEntries(roles.value.map((role) => [role.id, role.updatedAt]));
+  try {
+    await askCoordinator(
+      t('projectSettings.subSessions.askPrompt', {
+        project: project.value?.name ?? '',
+        projectId,
+        count: roles.value.length,
+        context: roleContext.value,
+        text,
+      }),
+    );
+    if (ask.value.trim() === text) ask.value = '';
+  } catch (failure) {
+    asking.value = false;
+    askStatus.value = t('projectSettings.memory.askFailed', {
+      detail: failure instanceof Error ? failure.message : String(failure),
+    });
+  }
+}
+
+watch(coordinatorRunning, (running, before) => {
+  if (!asking.value || running || !before) return;
+  asking.value = false;
+  if (changed.value.size === 0) askStatus.value = t('projectSettings.subSessions.nothingChanged');
+});
+watch(changed, (ids) => {
+  if (ids.size === 0) return;
+  askStatus.value = '';
+  if (!coordinatorRunning.value) asking.value = false;
+});
+
+function onEnter(event: KeyboardEvent): void {
+  if (isImeKeyEvent(event)) return;
+  event.preventDefault();
+  void send();
 }
 
 async function refreshRoles(): Promise<void> {
@@ -128,6 +198,33 @@ watch(
     </div>
   </SettingsSection>
 
+  <Teleport v-if="foot" :to="foot">
+    <div class="ask">
+      <p class="ps-hint" role="status">
+        <template v-if="asking"><Spinner size="xs" />{{ t('projectSettings.subSessions.asking') }}</template>
+        <template v-else>{{ coordinator === undefined ? t('projectSettings.memory.noCoordinator') : askStatus }}</template>
+      </p>
+      <div class="ask-box">
+        <Input
+          v-model="ask"
+          embedded
+          :disabled="coordinator === undefined"
+          :aria-label="t('projectSettings.subSessions.ask')"
+          :placeholder="t('projectSettings.subSessions.ask')"
+          @keydown.enter="onEnter"
+        />
+        <Tooltip :text="t('projectSettings.memory.send')">
+          <SendButton
+            :label="t('projectSettings.memory.send')"
+            :busy="asking"
+            :disabled="ask.trim() === '' || asking || coordinator === undefined"
+            @click="send"
+          />
+        </Tooltip>
+      </div>
+    </div>
+  </Teleport>
+
   <RoleDialog
     :open="roleOpen"
     :role="editedRole"
@@ -153,4 +250,10 @@ watch(
 .templates :deep(.dt-row:only-child) { border-radius: var(--radius-xl); }
 .templates :deep(.dt-row:hover) { background: var(--color-fill-2); }
 .first { margin-top: 4px; }
+.ask { padding: var(--space-1) 32px var(--space-6); }
+.ask p { display: flex; align-items: center; gap: var(--space-2); min-height: 18px; margin: 0 0 var(--space-2) 2px; }
+.ask-box { display: flex; align-items: center; gap: var(--space-2); height: 46px; padding: 0 7px 0 14px; border: var(--p-hairline) solid var(--color-composer-line); border-radius: 14px; background: var(--color-composer-bg); box-shadow: var(--shadow-input); }
+.ask-box:focus-within { border-color: var(--color-composer-focus-line); }
+.ask-box .ui-input { flex: 1; min-width: 0; }
+.ask-box .ui-input.is-embedded { background: transparent; }
 </style>

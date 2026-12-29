@@ -411,6 +411,53 @@ describe('sub-session templates', () => {
     await open({ tab: 'subSessions' });
     expect(document.querySelector('.templates [data-empty="roles"]')).not.toBeNull();
   });
+
+  it('sends a template request with current template context from the bottom bar and ignores empty input', async () => {
+    const submit = vi.fn(async () => ({ promptId: 'p', userMessageId: 'm' }));
+    (fake.api as Record<string, unknown>).submitPrompt = submit;
+    start();
+    await open({ tab: 'subSessions' });
+
+    const input = field<HTMLInputElement>('.page-foot .ask-box input');
+    expect(document.querySelector('.body .ask-box')).toBeNull();
+    const sendButton = screen.getByRole('button', { name: msg('projectSettings.memory.send') }) as HTMLButtonElement;
+    expect(sendButton.disabled).toBe(true);
+    sendButton.click();
+    type(input, '   ');
+    await settle();
+    press(input, 'Enter');
+    await settle(8);
+    expect(submit).not.toHaveBeenCalled();
+
+    type(input, '把评审模板的模型换成 flash');
+    await settle();
+    press(input, 'Enter');
+    await settle(8);
+    expect(submit).toHaveBeenCalledTimes(1);
+    const [session, prompt] = submit.mock.calls[0] as unknown as [string, { agentId: string; delivery: string; content: { text: string }[] }];
+    expect([session, prompt.agentId, prompt.delivery]).toEqual([atlas().sessionId, 'main', 'queue']);
+    expect(prompt.content[0]!.text).toContain('把评审模板的模型换成 flash');
+    expect(prompt.content[0]!.text).toContain('Review');
+    expect(prompt.content[0]!.text).toContain('reviewer');
+    expect(input.value).toBe('');
+  });
+
+  it('sends from an empty template list and says so in the prompt context', async () => {
+    atlas().detail.roles = [];
+    const submit = vi.fn(async () => ({ promptId: 'p', userMessageId: 'm' }));
+    (fake.api as Record<string, unknown>).submitPrompt = submit;
+    start();
+    await open({ tab: 'subSessions' });
+    const input = field<HTMLInputElement>('.page-foot .ask-box input');
+    type(input, '加一个写代码的模板');
+    await settle();
+    screen.getByRole('button', { name: msg('projectSettings.memory.send') }).click();
+    await settle(8);
+    expect(submit).toHaveBeenCalledTimes(1);
+    const [, prompt] = submit.mock.calls[0] as unknown as [string, { content: { text: string }[] }];
+    expect(prompt.content[0]!.text).toContain(msg('projectSettings.subSessions.noRolesContext'));
+    expect(prompt.content[0]!.text).toContain('加一个写代码的模板');
+  });
 });
 
 describe('notifications', () => {
