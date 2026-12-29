@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppConfig } from '../../../api/types';
 import { useConfirmDialog } from '../../../client/composables';
 import { configStore } from '../../../client/stores';
-import { useContextInspector, useSessionMentions, useSidebarTabs } from '../../../core/composables';
+import { useSessionMentions, useSidebarTabs } from '../../../core/composables';
 import { hasDesktopBridge } from '../../../core/lib';
 import { track } from '../../../lib/track';
 import { Switch, Tooltip } from '../../../ui';
@@ -20,7 +20,6 @@ const { confirm } = useConfirmDialog();
 const desktopBridge = hasDesktopBridge();
 
 const { sidebarTabs } = useSidebarTabs();
-const { contextInspectorEnabled } = useContextInspector();
 const { sessionMentions } = useSessionMentions();
 
 const betaMasterState = computed(() => configStore().experimentalBeta);
@@ -31,18 +30,6 @@ const labProfilePending = computed(() => !desktopBridge && betaMasterState.value
 function findExperimentalFeature(id: string) {
   return configStore().experimentalFeatures.find((feature) => feature.id === id);
 }
-
-const contextInspectorFeature = computed(() => findExperimentalFeature('context_inspector'));
-const contextInspectorToggleEnabled = computed(
-  () => contextInspectorFeature.value?.enabled ?? contextInspectorEnabled.value,
-);
-const contextInspectorLockedByEnv = computed(
-  () => contextInspectorFeature.value?.source === 'env',
-);
-const contextInspectorLocked = computed(
-  () =>
-    contextInspectorLockedByEnv.value || betaMasterLockedByEnv.value || labProfilePending.value,
-);
 
 const promptPredictionFeature = computed(() => findExperimentalFeature('prompt_prediction'));
 const promptPredictionEnabled = computed(
@@ -123,12 +110,6 @@ async function onBetaMasterChange(on: boolean): Promise<void> {
   }
 }
 
-async function onContextInspectorChange(on: boolean): Promise<void> {
-  if (await configStore().setExperimentalFlag('context_inspector', on)) {
-    track('settings_changed', { key: 'context-inspector', value: on ? 'on' : 'off', source_panel: 'settings' });
-  }
-}
-
 async function onPromptPredictionChange(on: boolean): Promise<void> {
   if (await configStore().setPromptPredictionEnabled(on)) {
     track('settings_changed', { key: 'prompt-prediction', value: on ? 'on' : 'off', source_panel: 'settings' });
@@ -191,16 +172,6 @@ const groups = computed(() => [
     title: t('settings.lab.betaGroup'),
     description: t('settings.lab.betaGroupHint'),
     rows: [
-      {
-        id: 'context_inspector',
-        label: t('settings.lab.contextInspector'),
-        hint: t('settings.lab.contextInspectorHint'),
-        enabled: contextInspectorToggleEnabled.value,
-        locked: contextInspectorLocked.value,
-        lockedByEnv: contextInspectorLockedByEnv.value,
-        env: contextInspectorFeature.value?.env,
-        onChange: onContextInspectorChange,
-      },
       {
         id: 'prompt_prediction',
         label: t('settings.lab.promptPrediction'),

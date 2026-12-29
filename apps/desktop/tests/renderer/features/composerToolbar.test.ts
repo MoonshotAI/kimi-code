@@ -3,14 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authStore, goalStore, modelsStore, promptStore, sessionsStore } from '../../../src/renderer/client/stores';
 import { appSession } from '../../../src/renderer/client/testing';
 import { useConversations } from '../../../src/renderer/client/composables/useConversations';
-import { setContextInspectorEnabled } from '../../../src/renderer/core/composables';
 import type { SessionContextSummary } from '../../../src/renderer/core/api';
 import { closeComposer, eventually, field, installComposerBrowser, openComposer, pressKey, WORKSPACE } from './helpers/composerPage';
 import { containing, getByRole, msg, press, screen, settle, textOf } from './helpers/dom';
 
 beforeEach(() => installComposerBrowser());
 afterEach(() => {
-  setContextInspectorEnabled(false);
   closeComposer();
 });
 
@@ -291,7 +289,6 @@ describe('the context card', () => {
   const card = () => screen.getByRole('dialog', { name: msg('inspector.title') });
   const usage = { contextTokens: 50_000, contextLimit: 200_000 } as never;
 
-  beforeEach(() => setContextInspectorEnabled(true));
 
   it('loads what fills the context and compacts it without touching the draft', async () => {
     const getSessionContextSummary = vi.fn(async (id: string) => summary(id, 50_000));
@@ -378,7 +375,6 @@ describe('the context card of a session that cannot be compacted now', () => {
   const usage = { contextTokens: 50_000, contextLimit: 200_000 } as never;
   const ring = () => screen.getByRole('button', { name: containing(' left of ') });
 
-  beforeEach(() => setContextInspectorEnabled(true));
 
   it('keeps Compact disabled until the session has a message', async () => {
     const page = await openComposer({ session: { usage }, api: { getSessionContextSummary: async () => ({ session_id: 's', agent_id: 'main', captured_at: 0, tokens: { used: 0 }, groups: [] }) } });
