@@ -2276,7 +2276,10 @@ export abstract class TextControl extends Element {
 	}
 }
 
-/** A field for one line of text, which scrolls sideways when the text is longer. Enter does nothing in it. */
+/**
+ * A field for one line of text, which scrolls sideways when the text is longer. Enter adds nothing to the text, and sends
+ * change if the user edited it.
+ */
 export class Input extends TextControl {
 	private currentType: "text" | "password" = "text";
 
