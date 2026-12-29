@@ -63,11 +63,6 @@ export interface TextControlStyle extends BoxStyle, CharStyle {
 	placeholderColor?: StyleColor;
 	/** The color of ghostText. Without one it is drawn in the text color, dimmed. */
 	ghostTextColor?: StyleColor;
-	/**
-	 * Whether a TextArea always reserves the 1-column scrollbar gutter ("stable") or only when its content overflows
-	 * vertically ("auto", the default). An Input never has a scrollbar.
-	 */
-	scrollbarGutter?: "auto" | "stable";
 	/** Whether a turn of the wheel that the control cannot scroll by goes on to the views around it, as in a ScrollView. */
 	overscrollBehavior?: "auto" | "contain";
 }
@@ -897,18 +892,6 @@ export abstract class TextControl extends Element {
 		return Math.max(this.anchorOffset, this.focusOffset);
 	}
 
-	/** The direction in which the selection was made: "forward", "backward", or "none" when collapsed. */
-	get selectionDirection(): "forward" | "backward" | "none" {
-		if (this.focusOffset < this.anchorOffset) return "backward";
-		if (this.focusOffset > this.anchorOffset) return "forward";
-		return "none";
-	}
-
-	/** Selects all text in the control. */
-	select(): void {
-		this.setSelectionRange(0, this.rawValue.length);
-	}
-
 	/** The rows a TextArea is scrolled by. The next layout brings what is set into range. An Input stays at 0. */
 	get scrollTop(): number {
 		ensureFreshLayout(this);
@@ -976,19 +959,13 @@ export abstract class TextControl extends Element {
 	 * Selects the text between two offsets and scrolls its end into view; equal offsets place the caret. Unlike in a
 	 * browser, a start after the end selects the text between them too.
 	 */
-	setSelectionRange(start: number, end: number, direction?: "forward" | "backward" | "none"): void {
+	setSelectionRange(start: number, end: number): void {
 		const safeStart = finiteInt(start, this.selectionStart);
 		const safeEnd = finiteInt(end, safeStart);
 		const low = Math.min(safeStart, safeEnd);
 		const high = Math.max(safeStart, safeEnd);
-		if (low === high) {
-			this.moveSelection(this.snapOffset(low, 0));
-		} else {
-			const snappedLow = this.snapOffset(low, -1);
-			const snappedHigh = this.snapOffset(high, 1);
-			if (direction === "backward") this.moveSelection(snappedHigh, snappedLow);
-			else this.moveSelection(snappedLow, snappedHigh);
-		}
+		if (low === high) this.moveSelection(this.snapOffset(low, 0));
+		else this.moveSelection(this.snapOffset(low, -1), this.snapOffset(high, 1));
 		this.ensureCaretVisible();
 		this.notifySelectionChange();
 	}
@@ -2028,8 +2005,7 @@ export abstract class TextControl extends Element {
 	}
 
 	private measureWidth(_availableWidth: number): number {
-		const style = this[layoutSymbol].style as TextControlStyle;
-		const insets = insetsOf(style);
+		const insets = insetsOf(this[layoutSymbol].style);
 		const layout = this.getLayout(0x3fffffff);
 		let placeholderWidth = 0;
 		if (this.currentPlaceholder.length > 0) {
@@ -2038,17 +2014,13 @@ export abstract class TextControl extends Element {
 			}
 		}
 		const content = Math.max(1, layout.segmented.maxLineWidth + 1, placeholderWidth);
-		const gutter = !this.isSingleLine() && style.scrollbarGutter === "stable" ? 1 : 0;
-		return insets.left + content + insets.right + gutter;
+		return insets.left + content + insets.right;
 	}
 
 	private measureHeight(width: number): number {
-		const style = this[layoutSymbol].style as TextControlStyle;
-		const insets = insetsOf(style);
+		const insets = insetsOf(this[layoutSymbol].style);
 		if (this.isSingleLine()) return insets.top + 1 + insets.bottom;
-		const reserveGutter = style.scrollbarGutter === "stable" && width - insets.left - insets.right > 1;
-		const availableWidth = reserveGutter ? width - 1 : width;
-		const innerWidth = Math.max(1, availableWidth - insets.left - insets.right);
+		const innerWidth = Math.max(1, width - insets.left - insets.right);
 		const wrapWidth = this.wrapWidthFor(innerWidth);
 		this.lastWrapWidth = wrapWidth;
 		const layout = this.getLayout(wrapWidth);
@@ -2061,8 +2033,7 @@ export abstract class TextControl extends Element {
 	}
 
 	private beforeLayout(rect: Rect): void {
-		const style = this[layoutSymbol].style as TextControlStyle;
-		const insets = insetsOf(style);
+		const insets = insetsOf(this[layoutSymbol].style);
 		const metrics = this[scrollMetricsSymbol];
 
 		if (this.isSingleLine()) {
@@ -2082,12 +2053,11 @@ export abstract class TextControl extends Element {
 			return;
 		}
 
-		const canReserveGutter = rect.width - insets.left - insets.right > 1;
-		const stableGutter = style.scrollbarGutter === "stable";
-		let viewportWidth = stableGutter && canReserveGutter ? rect.width - 1 : rect.width;
+		let viewportWidth = rect.width;
 		let wrapWidth = this.wrapWidthFor(Math.max(1, viewportWidth - insets.left - insets.right));
 		let layout = this.getLayout(wrapWidth);
-		if (!stableGutter && canReserveGutter && insets.top + layout.rowCount + insets.bottom > rect.height) {
+		const overflows = insets.top + layout.rowCount + insets.bottom > rect.height;
+		if (overflows && rect.width - insets.left - insets.right > 1) {
 			viewportWidth = rect.width - 1;
 			wrapWidth = this.wrapWidthFor(Math.max(1, viewportWidth - insets.left - insets.right));
 			layout = this.getLayout(wrapWidth);
