@@ -43,7 +43,6 @@ function createDocument(): TuiDocument {
 	return new TuiDocument({ requestRender: () => {} });
 }
 
-/** The messages of the errors that callbacks threw, which are reported as warnings of the process. */
 describe("dispatchEvent", () => {
 	it("sends a component's own event with its detail to the component only", () => {
 		const outer = new Box();

@@ -143,6 +143,9 @@ declare global {
 	 * Calls `callback` once before the next animation frame, as in a browser: with the time of the frame, and before the
 	 * TuiDomScreen that runs lays it out and writes it. It is `requestAnimationFrame()` of the screen that runs. While no
 	 * screen runs, the callback waits until one starts.
+	 *
+	 * Unlike in a browser, the frame is written as soon as its callbacks return, so what a callback changes after an
+	 * `await` shows in the next frame, where a browser runs that code before it paints.
 	 */
 	function requestAnimationFrame(callback: (time: number) => void): number;
 	/** Drops a callback that was not called yet; does nothing for any other handle. */
