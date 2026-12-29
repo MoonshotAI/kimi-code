@@ -49,7 +49,7 @@ const bodyInnerEl = ref<HTMLElement | null>(null);
 
 const { hoverIntent, hoverSkip, onPointerEnter, onPointerLeave } = useToolRowHoverIntent(
   headEl,
-  () => props.nested && !props.streaming && !open.value,
+  () => !open.value,
 );
 
 const { fade, scrollable, followToEnd, measure } = useScrollFade(bodyInnerEl, open);
@@ -78,7 +78,7 @@ function onHeadClick(): void {
 <template>
   <div
     class="think"
-    :class="{ mob: mobile, open, streaming, 'no-icon': !nested && !streaming }"
+    :class="{ mob: mobile, open, streaming }"
     :data-hover-intent="hoverIntent ? '' : undefined"
     :data-hover-skip="hoverSkip ? '' : undefined"
   >
@@ -91,13 +91,11 @@ function onHeadClick(): void {
       @pointerenter="onPointerEnter"
       @pointerleave="onPointerLeave"
     >
-      <span v-if="nested" class="think-slot">
-        <span class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
-        <Icon class="think-car think-car--lead" name="chevron-right" size="sm" aria-hidden="true" />
+      <span class="think-slot" aria-hidden="true">
+        <span class="think-ic"><Icon name="thinking" size="sm" /></span>
+        <Icon class="think-car think-car--lead" name="chevron-right" size="sm" />
       </span>
-      <span v-else-if="streaming" class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
-      <span class="think-title">{{ streaming ? t('thinking.streaming') : nested ? t('thinking.contentTitle') : t('thinking.panelTitle') }}</span>
-      <Icon v-if="!nested" class="think-car" name="chevron-right" size="sm" />
+      <span class="think-title">{{ streaming ? t('thinking.streaming') : t('thinking.panelTitle') }}</span>
     </button>
     <div class="think-body" :class="{ open, instant }" :inert="!open" :style="foldStyle">
       <div
@@ -129,6 +127,7 @@ function onHeadClick(): void {
   align-items: center;
   gap: var(--space-1);
   width: 100%;
+  height: var(--tool-row-line-height);
   min-height: var(--tool-row-line-height);
   padding: 0;
   border: none;
@@ -136,7 +135,7 @@ function onHeadClick(): void {
   color: var(--color-text-faint);
   font-family: var(--font-ui);
   font-size: var(--tool-row-font-size);
-  line-height: var(--tool-row-line-height);
+  line-height: var(--think-gutter);
   text-align: left;
   cursor: pointer;
   user-select: none;
@@ -158,7 +157,7 @@ function onHeadClick(): void {
   flex: none;
   width: var(--think-gutter);
   height: var(--think-gutter);
-  color: var(--color-text-faint);
+  color: inherit;
 }
 .think-ic :deep(.kw-icon) {
   width: var(--tool-row-icon-size);
@@ -173,6 +172,7 @@ function onHeadClick(): void {
   flex: none;
   width: var(--think-gutter);
   height: var(--think-gutter);
+  margin-right: calc(var(--think-gap) - var(--space-1));
   color: inherit;
 }
 .think-slot .think-ic {
@@ -244,7 +244,7 @@ function onHeadClick(): void {
 }
 
 .think-car {
-  color: var(--color-text-faint);
+  color: inherit;
   flex: none;
   width: 12px;
   height: 12px;
@@ -290,9 +290,6 @@ function onHeadClick(): void {
   pointer-events: none;
 }
 
-.think.no-icon .think-text::before {
-  display: none;
-}
 .mob .think-text {
   color: var(--color-text-muted);
 }
