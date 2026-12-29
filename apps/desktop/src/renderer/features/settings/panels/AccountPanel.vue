@@ -10,8 +10,9 @@ import QuotaResetCardsSection from '../../../components/settings/QuotaResetCards
 import QuotaResetHistoryPage from '../../../components/settings/QuotaResetHistoryPage.vue';
 import { useQuotaResetCards } from '../../../composables/useQuotaResetCards';
 import { isRcLocation } from '../../../core/lib';
-import { Avatar, Badge, Button } from '../../../ui';
+import { Avatar, Badge, Button, Icon } from '../../../ui';
 import PlanUpgradeCard from '../PlanUpgradeCard.vue';
+import { SettingsRow, SettingsSection } from '../ui';
 
 const props = defineProps<{
   active: boolean;
@@ -42,6 +43,8 @@ const accountLevel = computed(() => props.managedUserInfo?.userLevelName?.trim()
 const accountSubtitle = computed(() =>
   signedIn.value ? t('settings.signedIn') : t('settings.signedOutHint'),
 );
+
+const accountAvatar = computed(() => (signedIn.value ? props.managedUserInfo?.avatar : undefined));
 
 const { managedMembership } = storeToRefs(authStore());
 
@@ -77,23 +80,32 @@ const quotaResetCards = useQuotaResetCards({
       @back="emit('back')"
     />
     <div v-show="!historyOpen">
-      <section class="sec">
-        <h3 class="sec-title">{{ t('settings.account') }}</h3>
-        <div class="settings-group">
-        <div class="account-row">
-          <Avatar :src="props.managedUserInfo?.avatar" size="lg" shape="circle" aria-hidden="true" />
-          <span class="account-meta">
-            <span class="account-name-row">
-              <span class="account-name">{{ accountName }}</span>
-              <Badge v-if="accountLevel" class="account-level" variant="neutral" size="sm">{{ accountLevel }}</Badge>
-            </span>
-            <span class="account-sub">{{ accountSubtitle }}</span>
+      <SettingsSection>
+        <SettingsRow class="account-row" lines="two">
+          <template #lead>
+            <Avatar
+              v-if="accountAvatar"
+              class="account-avatar"
+              :src="accountAvatar"
+              size="lg"
+              shape="circle"
+              aria-hidden="true"
+            />
+            <Avatar v-else class="account-avatar" size="lg" shape="circle" aria-hidden="true">
+              <Icon v-if="!signedIn" class="account-avatar__icon" name="user" aria-hidden="true" />
+            </Avatar>
+          </template>
+          <span class="account-name-row">
+            <span class="account-name">{{ accountName }}</span>
+            <Badge v-if="accountLevel" class="account-level" size="sm">{{ accountLevel }}</Badge>
           </span>
-          <Button v-if="signedIn && !rcMode" variant="secondary" danger @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
-          <Button v-else-if="!signedIn" variant="primary" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
-        </div>
-        </div>
-      </section>
+          <span class="account-sub">{{ accountSubtitle }}</span>
+          <template #trail>
+            <Button v-if="signedIn && !rcMode" variant="secondary" danger size="md" @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
+            <Button v-else-if="!signedIn" variant="primary" size="md" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
+          </template>
+        </SettingsRow>
+      </SettingsSection>
       <PlanUpgradeCard v-if="showPlanUpgrade" />
       <PlanUsageCard
         v-else-if="signedIn"
@@ -111,21 +123,22 @@ const quotaResetCards = useQuotaResetCards({
   </section>
 </template>
 
-<style scoped src="../settings-common.css"></style>
-<style scoped src="./panel-common.css"></style>
-
 <style scoped>
-.sec { padding: var(--space-4) 0; }
-.account-row {
-  display: flex;
-  align-items: center;
+.account-row :deep(.settings-row__main) {
   gap: var(--space-3);
-  padding: var(--space-4);
+}
+.account-avatar {
+  background: var(--color-selected);
+}
+.account-avatar__icon {
+  width: 24px;
+  height: 24px;
+  color: var(--color-text-faint);
 }
 .account-name-row {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   min-width: 0;
 }
 .account-level {
@@ -134,26 +147,19 @@ const quotaResetCards = useQuotaResetCards({
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.account-meta {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
 .account-name {
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: var(--weight-medium);
+  line-height: var(--leading-settings-body);
   color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .account-sub {
-  font-family: var(--font-ui);
+  margin-top: 2px;
   font-size: var(--text-xs);
-  line-height: var(--leading-tight);
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
   overflow: hidden;
   text-overflow: ellipsis;

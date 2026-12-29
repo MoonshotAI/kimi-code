@@ -638,7 +638,6 @@ export * from '#/features/dateChange/dateChangeService';
 export * from '#/features/tokenCounting/agent/tokenCounting';
 export * from '#/features/tokenCounting/session/sessionTokenCounting';
 export * from '#/features/tokenCounting/session/sessionTokenCountingService';
-export * from '#/features/tokenCounting/flag';
 export * from '#/features/plugin/agent/agentPlugin';
 export * from '#/features/plugin/agent/agentPluginOps';
 export * from '#/features/plugin/agent/agentPluginService';

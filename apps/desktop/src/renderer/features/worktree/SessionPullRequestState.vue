@@ -12,7 +12,7 @@ const label = computed(() => pullRequestStateLabel(props.state));
 </script>
 
 <template>
-  <Badge size="sm" variant="neutral" :class="['spr-state', `pr-${key}`]">{{ label }}</Badge>
+  <Badge size="sm" :class="['spr-state', `pr-${key}`]">{{ label }}</Badge>
 </template>
 
 <style scoped>

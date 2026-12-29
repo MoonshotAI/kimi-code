@@ -1923,12 +1923,9 @@ describe('session continuation', () => {
     await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
   });
 
-  it('refreshes server experimental metadata and context inspector override on configChanged', async () => {
+  it('refreshes server experimental metadata on configChanged', async () => {
     const h = await boot();
     const { configStore } = await import('../../../src/renderer/client/stores/config');
-    const { useContextInspector } = await import('../../../src/renderer/core');
-    useContextInspector().setContextInspectorEnabled(false);
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
 
     vi.mocked(h.api.getMeta!).mockResolvedValueOnce({
       serverVersion: '0.0.0',
@@ -1968,7 +1965,6 @@ describe('session continuation', () => {
     });
 
     await vi.waitFor(() => expect(configStore().experimentalBeta?.enabled).toBe(true));
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
     expect(configStore().experimentalFlags['notify_user']).toBe(true);
   });
 

@@ -38,7 +38,7 @@ function segmentWidths(root: HTMLElement): string[] {
 
 describe('BlockState', () => {
   it('renders a loading spinner', () => {
-    const root = mount(() => h(BlockState, { state: 'loading' }));
+    const root = mount(() => h(BlockState, { status: 'loading' }));
 
     expect(root.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe('Loading');
   });
@@ -47,7 +47,7 @@ describe('BlockState', () => {
     const onRetry = vi.fn();
     const root = mount(() =>
       h(BlockState, {
-        state: 'error',
+        status: 'error',
         title: 'Failed to load',
         hint: 'Check your network',
         retryLabel: 'Retry',
@@ -67,7 +67,7 @@ describe('BlockState', () => {
   it('lets the action slot replace the default retry button', () => {
     const onSignIn = vi.fn();
     const root = mount(() =>
-      h(BlockState, { state: 'error', title: 'Signed out' }, {
+      h(BlockState, { status: 'error', title: 'Signed out' }, {
         action: () => h('button', { type: 'button', onClick: onSignIn }, 'Sign in'),
       }),
     );
@@ -79,7 +79,7 @@ describe('BlockState', () => {
   });
 
   it('renders the empty state copy', () => {
-    const root = mount(() => h(BlockState, { state: 'empty', title: 'No usage data' }));
+    const root = mount(() => h(BlockState, { status: 'empty', title: 'No usage data' }));
 
     expect(root.textContent).toBe('No usage data');
   });
@@ -99,15 +99,15 @@ describe('StatusLabel', () => {
     ['failed', 'exclamation'],
     ['attention', 'alert-triangle'],
     ['passed', 'check'],
-  ] as const)('renders %s with its icon and label', (type, icon) => {
-    const root = mount(() => h(StatusLabel, { type, label: 'Connection failed' }));
+  ] as const)('renders %s with its icon and label', (status, icon) => {
+    const root = mount(() => h(StatusLabel, { status, label: 'Connection failed' }));
 
     expect(root.textContent).toBe('Connection failed');
     expect(root.querySelector('svg')?.getAttribute('data-icon')).toBe(icon);
   });
 
-  it.each(['pending', 'error', 'success', 'muted'] as const)('renders %s with a plain dot before the label', (type) => {
-    const root = mount(() => h(StatusLabel, { type, label: 'Connection failed' }));
+  it.each(['pending', 'error', 'success', 'muted'] as const)('renders %s with a plain dot before the label', (status) => {
+    const root = mount(() => h(StatusLabel, { status, label: 'Connection failed' }));
 
     expect(root.textContent).toBe('Connection failed');
     expect(root.firstElementChild?.firstElementChild?.tagName).toBe('SPAN');
@@ -115,7 +115,7 @@ describe('StatusLabel', () => {
   });
 
   it('renders connecting with a decorative spinner', () => {
-    const root = mount(() => h(StatusLabel, { type: 'connecting', label: 'Connecting…' }));
+    const root = mount(() => h(StatusLabel, { status: 'connecting', label: 'Connecting…' }));
 
     expect(root.textContent).toBe('Connecting…');
     expect(root.querySelector('[aria-hidden="true"] [role="status"]')?.getAttribute('aria-label')).toBe('Loading');

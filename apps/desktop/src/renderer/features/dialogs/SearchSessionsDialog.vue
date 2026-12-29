@@ -292,7 +292,7 @@ onMounted(() => {
         <Input
           ref="inputRef"
           v-model="query"
-          embedded
+          variant="borderless"
           :placeholder="t('sidebar.searchInputPlaceholder')"
           autocomplete="off"
           spellcheck="false"
@@ -525,7 +525,7 @@ onMounted(() => {
   line-height: var(--sd-lh-b2);
   color: var(--color-text);
 }
-.sd-search :deep(.ui-input::placeholder) { color: var(--color-text-faint); }
+.sd-search :deep(.ui-input__control)::placeholder { color: var(--color-text-faint); }
 .sd-search-actions {
   flex: none;
   display: flex;
