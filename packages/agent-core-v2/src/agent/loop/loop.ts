@@ -25,6 +25,7 @@ import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import type { ContextCheckpoint } from '@moonshot-ai/core/loop/contract/emitted';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
 import type { Loop } from '@moonshot-ai/core/loop/create-loop';
+import type { CanonicalReplayFrame } from '#/wire/v1x/index';
 export interface AgentActivityRetrySnapshot {
   readonly failedAttempt: number;
   readonly nextAttempt: number;
@@ -236,6 +237,10 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   beforeStart(id: string, task: () => Promise<void> | void): IDisposable;
 
   readonly hasPersistedState: boolean;
+
+  restoredFrames(): readonly CanonicalReplayFrame[];
+
+  restoredTurnError(turnId: number): unknown;
 
   baselineTools(): readonly Tool[];
 

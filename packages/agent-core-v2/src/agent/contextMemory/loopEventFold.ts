@@ -260,8 +260,11 @@ function createLoopEventFoldWithState(
         }
         case 'content.part': {
           if (!acceptsOpenStep(event.stepUuid)) return;
-          sink.appendOpenContent(event.part);
-          openVacuous = openVacuous && isVacuousContentPart(event.part);
+          const part = event.part as ContentPart | null | undefined;
+          if (part === null || typeof part !== 'object') return;
+          if (part.type !== 'text' && part.type !== 'think' && part.type !== 'image_url' && part.type !== 'audio_url' && part.type !== 'video_url') return;
+          sink.appendOpenContent(part);
+          openVacuous = openVacuous && isVacuousContentPart(part);
           return;
         }
         case 'tool.call': {

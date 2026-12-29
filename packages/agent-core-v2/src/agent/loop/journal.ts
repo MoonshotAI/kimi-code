@@ -41,6 +41,7 @@ export interface TurnEndedCommit {
   readonly result: TurnResult;
   readonly durationMs: number;
   readonly requestId: string | undefined;
+  readonly time?: number;
 }
 
 interface PendingTurn {
@@ -121,7 +122,22 @@ export class LoopJournal implements IDisposable {
   dispose(): void {
   }
 
-  commitTurnEnded({ event, result, durationMs, requestId }: TurnEndedCommit): Promise<void> {
+  commitTurnEnded({ event, result, durationMs, requestId, time }: TurnEndedCommit): Promise<void> {
+    const previous = this.writeTime;
+    this.writeTime = time ?? Date.now();
+    try {
+      return this.commitTurnEndedNow(event, result, durationMs, requestId);
+    } finally {
+      this.writeTime = previous;
+    }
+  }
+
+  private commitTurnEndedNow(
+    event: Extract<LoopEmitted, { type: 'turn.ended' }>,
+    result: TurnResult,
+    durationMs: number,
+    requestId: string | undefined,
+  ): Promise<void> {
     if (!isTurnStartingBlocked(event.outcome)) this.writeTurnPrompt();
     const promptIds = this.unrecordedPromptIds(event);
     this.turn = undefined;
@@ -144,7 +160,7 @@ export class LoopJournal implements IDisposable {
         modelSteps: summary?.modelSteps,
         continuation: event.continuation,
       ...(promptIds === undefined ? {} : { promptIds }),
-    }));
+    }, this.writeTime));
     return dispatched;
   }
 
@@ -163,13 +179,13 @@ export class LoopJournal implements IDisposable {
       this.write({ type: 'tools.settled', ...payload });
       return;
     }
-    void this.dispatcher.dispatch(new ToolsSettled(payload));
+    void this.dispatcher.dispatch(new ToolsSettled(payload, this.writeTime));
   }
 
-  recordStreamPart(turnId: number, step: number, block: number): void {
+  recordStreamPart(turnId: number, step: number, block: number, time?: number): void {
     const journal = this.steps.get(stepKey(turnId, step));
     if (journal === undefined) return;
-    const now = Date.now();
+    const now = time ?? this.writeTime ?? Date.now();
     const streamed = journal.streamedBlocks.get(block);
     if (streamed === undefined) {
       journal.streamedBlocks.set(block, { startedAt: now, endedAt: now });
@@ -178,7 +194,19 @@ export class LoopJournal implements IDisposable {
     }
   }
 
-  append(event: LoopEmitted): void {
+  private writeTime: number | undefined;
+
+  append(event: LoopEmitted, time?: number): void {
+    const previous = this.writeTime;
+    this.writeTime = time ?? Date.now();
+    try {
+      this.appendNow(event);
+    } finally {
+      this.writeTime = previous;
+    }
+  }
+
+  private appendNow(event: LoopEmitted): void {
     switch (event.type) {
       case 'prompt.submitted':
         this.normal.push(event.message);
@@ -481,7 +509,7 @@ export class LoopJournal implements IDisposable {
         promptId: prompt?.attributes?.promptId,
         turnId: this.turnId,
         trigger: turn.trigger,
-      }));
+      }, this.writeTime));
     }
     turn.prompted = true;
     turn.recorded = true;
@@ -540,7 +568,7 @@ export class LoopJournal implements IDisposable {
   }
 
   private write(record: WireRecord): void {
-    const timed = { ...record, time: record['time'] ?? Date.now() };
+    const timed = { ...record, time: record['time'] ?? this.writeTime ?? Date.now() };
     if (timed.type === 'context.append_message' && this.dispatcher !== undefined) {
       void this.dispatcher.dispatch(new ContextAppendMessage({
         agentId: this.agentId,

@@ -54,7 +54,7 @@ export interface TurnRuntimeOptions {
   readonly agentId: string;
   readonly isGatePassed: (turnId: number) => boolean;
   readonly onActivate?: (turnId: number) => void;
-  readonly recordStreamPart: (turnId: number, step: number, block: number) => void;
+  readonly recordStreamPart: (turnId: number, step: number, block: number, time?: number) => void;
   readonly warn: (message: string, details: Record<string, unknown>) => void;
 }
 
@@ -117,8 +117,8 @@ export class AgentTurnRuntime {
     this.disarmTurnWatch();
   }
 
-  observe(event: LoopEmitted): TurnRuntimeTransition {
-    const transition = this.reduce(event);
+  observe(event: LoopEmitted, time?: number): TurnRuntimeTransition {
+    const transition = this.reduce(event, time);
     if (event.type === 'turn.ended') {
       this.promptOnlyTurnIds.delete(event.turnId);
     }
@@ -170,7 +170,7 @@ export class AgentTurnRuntime {
     };
   }
 
-  private reduce(event: LoopEmitted): TurnRuntimeTransition {
+  private reduce(event: LoopEmitted, time?: number): TurnRuntimeTransition {
     if (event.type === 'turn.started') {
       if (event.promptOnly === true) this.promptOnlyTurnIds.add(event.turnId);
       if (this.active !== undefined) return undefined;
@@ -201,7 +201,7 @@ export class AgentTurnRuntime {
       const turn = this.active;
       if (turn === undefined) return undefined;
       const step = turn.current;
-      if (event.block !== undefined && step !== undefined) this.options.recordStreamPart(turn.id, event.step, event.block);
+      if (event.block !== undefined && step !== undefined) this.options.recordStreamPart(turn.id, event.step, event.block, time);
       turn.streamPartCount += 1;
       return undefined;
     } else if (event.type === 'llm.ended') {
