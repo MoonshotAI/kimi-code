@@ -37,7 +37,7 @@ async function flush(): Promise<void> {
 }
 
 describe('SettingsDialog Lab two-tier layout', () => {
-  it('renders Beta (context_inspector, prompt_prediction) and Experimental (notify_user, session_mentions, sidebar_multi_tab, tower, auto_review)', async () => {
+  it('renders Beta (prompt_prediction) and Experimental (notify_user, session_mentions, sidebar_multi_tab, tower, auto_review)', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const setConfig = vi.fn().mockResolvedValue({ providers: {} });
     const getMeta = vi.fn().mockResolvedValue(null);
@@ -45,7 +45,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const { IconResolverKey } = await import('../../src/renderer/ui');
     const { KimiI18nKey } = await import('../../src/renderer/i18n');
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
-    const { useContextInspector, useSidebarTabs } = await import('../../src/renderer/core/composables');
+    const { useSidebarTabs } = await import('../../src/renderer/core/composables');
     const { clientPinia, configStore } = await import('../../src/renderer/client/stores');
     const { default: i18n } = await import('../../src/renderer/locale');
     const { default: SettingsDialog } = await import(
@@ -54,7 +54,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
     i18n.global.locale.value = 'zh';
     useSidebarTabs().setSidebarTabs(false);
-    useContextInspector().setContextInspectorEnabled(false);
 
     initClientApi(createFakeKimiWebApi({ setConfig, getMeta } as never));
     setKimiClientDeps({
@@ -69,18 +68,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
       env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
     };
     configStore().experimentalFeatures = [
-      {
-        id: 'context_inspector',
-        title: 'Context usage',
-        description: 'Context inspector',
-        env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
-        stage: 'beta',
-        effectTiming: 'immediate',
-        enabled: false,
-        active: false,
-        source: 'config',
-        configValue: false,
-      },
       {
         id: 'prompt_prediction',
         title: 'Prompt prediction',
@@ -151,7 +138,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
       },
     ];
     configStore().experimentalFlags = {
-      context_inspector: false,
       prompt_prediction: false,
       notify_user: false,
       session_mentions: false,
@@ -217,15 +203,13 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(
       labSections[0]!.querySelector('.settings-group button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
-    expect(labSections[0]!.querySelectorAll('.settings-group .row')).toHaveLength(2);
+    expect(labSections[0]!.querySelectorAll('.settings-group .row')).toHaveLength(1);
     expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(5);
     expect(document.querySelector('[data-testid="settings-lab-ui-plugins-switch"]')).toBeNull();
+    expect(document.querySelector('button[role="switch"][aria-label="上下文用量"]')).toBeNull();
 
     const betaMasterSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="开启全部 Beta 功能"]',
-    )!;
-    const contextSwitch = document.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="上下文用量"]',
     )!;
     const promptPredictionSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="提示词预测"]',
@@ -246,7 +230,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
       'button[role="switch"][aria-label="工具审批复核"]',
     )!;
 
-    expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
     expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
@@ -274,43 +257,24 @@ describe('SettingsDialog Lab two-tier layout', () => {
     await enableAllBeta();
 
     expect(setConfig).toHaveBeenLastCalledWith({ experimental: { desktop: { beta: true } } });
-    expect(contextSwitch.getAttribute('aria-checked')).toBe('true');
-    expect(contextSwitch.disabled).toBe(false);
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
     expect(promptPredictionSwitch.disabled).toBe(false);
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
     expect(notifySwitch.disabled).toBe(false);
-    expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
 
-    contextSwitch.click();
-    await vi.waitFor(() => expect(contextSwitch.getAttribute('aria-checked')).toBe('false'));
-    expect(setConfig).toHaveBeenLastCalledWith({
-      experimental: { desktop: { beta: false, context_inspector: false, prompt_prediction: true } },
-    });
-    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
-    expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
-
-    contextSwitch.click();
-    await vi.waitFor(() => expect(contextSwitch.getAttribute('aria-checked')).toBe('true'));
-    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
-
-    await enableAllBeta();
-    contextSwitch.click();
     promptPredictionSwitch.click();
     await vi.waitFor(() => expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false'));
     expect(setConfig).toHaveBeenLastCalledWith({
-      experimental: { desktop: { prompt_prediction: false } },
+      experimental: { desktop: { beta: false, prompt_prediction: false } },
     });
-    expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
     expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
 
-    contextSwitch.click();
-    await flush();
-    expect(setConfig).toHaveBeenCalledWith({
-      experimental: { desktop: { context_inspector: true } },
+    promptPredictionSwitch.click();
+    await vi.waitFor(() => expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true'));
+    expect(setConfig).toHaveBeenLastCalledWith({
+      experimental: { desktop: { prompt_prediction: true } },
     });
-    expect(contextSwitch.getAttribute('aria-checked')).toBe('true');
-    expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
+    expect(betaMasterSwitch.getAttribute('aria-checked')).toBe('false');
 
     notifySwitch.click();
     await flush();
@@ -341,14 +305,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     });
     expect(autoReviewSwitch.getAttribute('aria-checked')).toBe('true');
 
-    promptPredictionSwitch.click();
-    await flush();
-
-    expect(setConfig).toHaveBeenCalledWith({
-      experimental: { desktop: { prompt_prediction: true } },
-    });
-    expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
-
     configStore().experimentalFeatures = configStore().experimentalFeatures.map((feature) =>
       feature.id === 'prompt_prediction' || feature.id === 'session_mentions'
         ? { ...feature, enabled: true, active: true, source: 'env' }
@@ -364,14 +320,14 @@ describe('SettingsDialog Lab two-tier layout', () => {
     configStore().experimentalBeta = { ...configStore().experimentalBeta!, enabled: true, source: 'env' };
     await flush();
     expect(betaMasterSwitch.disabled).toBe(true);
-    expect(contextSwitch.disabled).toBe(true);
+    expect(promptPredictionSwitch.disabled).toBe(true);
 
     configStore().experimentalBeta = null;
     await flush();
     expect(
       document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
-    expect(contextSwitch.disabled).toBe(true);
+    expect(promptPredictionSwitch.disabled).toBe(true);
     expect(notifySwitch.disabled).toBe(true);
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);

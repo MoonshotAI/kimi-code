@@ -651,7 +651,6 @@ tower = true
 
 [experimental.desktop]
 beta = false
-context_inspector = true
 notify_user = true
 ```
 

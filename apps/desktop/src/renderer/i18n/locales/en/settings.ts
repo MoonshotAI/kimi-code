@@ -93,8 +93,6 @@ export default {
     notifyUserHint: 'Let the agent post progress updates in the conversation. Only applies to sessions created afterwards.',
     sessionMentions: 'Session mentions',
     sessionMentionsHint: "Search for and reference other sessions from the {'@'} menu. The agent reads the referenced session logs on its own.",
-    contextInspector: 'Context usage',
-    contextInspectorHint: 'Show context usage and composition in the composer ring and session info.',
     promptPrediction: 'Prompt prediction',
     promptPredictionHint: 'After a turn completes, predict what you might type next and show it as the composer placeholder. Press Tab or Right Arrow to insert it.',
     tower: 'Tower multi-agent mode',
