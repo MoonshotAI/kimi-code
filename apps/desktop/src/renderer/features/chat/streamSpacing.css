@@ -1,0 +1,55 @@
+:is(.a-msg, .tf-body-inner) > :is(.think, .tool-group, .activity-run, .agent-group, .tool-line, .media-tool, .ask-receipt),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row > :is(.think, .tool-group, .activity-run, .agent-group, .tool-line, .media-tool, .ask-receipt) {
+  margin-top: var(--chat-block-gap);
+}
+
+:is(.a-msg, .tf-body-inner) > :is(.think, .turn-fold, .activity-run),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row > :is(.think, .turn-fold, .activity-run) {
+  margin-top: var(--chat-strip-gap);
+}
+
+:is(.a-msg, .tf-body-inner) > :is(.tool-line, .ntf-list),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row > :is(.tool-line, .ntf-list) {
+  margin-top: var(--chat-group-gap);
+}
+
+:is(.a-msg, .tf-body-inner) > .msg + :is(.tool-line, .ntf-list),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row:has(> .msg) + .history-row > :is(.tool-line, .ntf-list) {
+  margin-top: var(--chat-strip-gap);
+}
+
+:is(.a-msg, .tf-body-inner) > :is(.tool-line + .tool-line, .ntf-list + .tool-line, .tool-line + .ntf-list),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row:has(> .tool-line) + .history-row > :is(.tool-line, .ntf-list),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row:has(> .ntf-list) + .history-row > :is(.tool-line, .ntf-list) {
+  margin-top: var(--chat-strip-tight);
+}
+
+:is(.a-msg, .tf-body-inner) > :is(.tool-line.open + .tool-line, .tool-line.open + .ntf-list),
+:is(.a-msg, .tf-body-inner) > :is(.ntf-list:has(.tool-line.open) + .tool-line, .ntf-list:has(.tool-line.open) + .ntf-list),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row:has(> .tool-line.open) + .history-row > :is(.tool-line, .ntf-list),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > :is(.tool-line, .ntf-list) {
+  margin-top: var(--chat-group-gap);
+}
+
+:is(.a-msg, .tf-body-inner) > :is(.tool-line + .think, .tool-line + .activity-run, .ntf-list + .think, .ntf-list + .activity-run),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row:has(> .tool-line) + .history-row > :is(.think, .activity-run),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row:has(> .ntf-list) + .history-row > :is(.think, .activity-run) {
+  margin-top: var(--chat-strip-tight);
+}
+
+:is(.a-msg, .tf-body-inner) > :is(.tool-line.open + .think, .tool-line.open + .activity-run, .ntf-list:has(.tool-line.open) + .think, .ntf-list:has(.tool-line.open) + .activity-run),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row:has(> .tool-line.open) + .history-row > :is(.think, .activity-run),
+:is(.a-msg, .tf-body-inner) > .block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > :is(.think, .activity-run) {
+  margin-top: var(--chat-group-gap);
+}
+
+.a-msg > .msg:has(.markdown-renderer > .node-slot:last-child > .node-content > :is(ul, ol, .table-node-wrapper, .md-table-scroll-host)) + .turn-files,
+.a-msg > .block-list:has(> .history-row:last-child > .msg .markdown-renderer > .node-slot:last-child > .node-content > :is(ul, ol, .table-node-wrapper, .md-table-scroll-host)) + .turn-files {
+  margin-top: var(--chat-group-space-after);
+}
+
+:is(.a-msg, .tf-body-inner, .ar-body-inner) > :is(.tool-line, .history-row) .tool-line + .context-cue-row,
+:is(.a-msg, .tf-body-inner, .ar-body-inner) > .block-list > .history-row > .tool-line + .context-cue-row,
+:is(.ar-body-inner) .tool-line + .context-cue-row {
+  margin-top: var(--tool-row-item-gap);
+}

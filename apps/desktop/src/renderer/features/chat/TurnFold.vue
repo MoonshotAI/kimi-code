@@ -20,6 +20,7 @@ import { formatDuration } from '../../core/lib';
 import { renderBlockKey, toolNoteCue, turnWorkMs, type AssistantRenderBlock } from '../chatTurnRendering';
 import { panelApiKey } from '../../client/panel';
 import type { OpenMediaRequest } from '../../core/client/types';
+import './streamSpacing.css';
 
 const props = withDefaults(
   defineProps<{
@@ -291,78 +292,6 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   display: flex;
   flex-direction: column;
   padding-right: var(--space-1-5);
-}
-.tf-body-inner > :deep(.think),
-.tf-body-inner > :deep(.block-list > .history-row > .think),
-.tf-body-inner > :deep(.tool-group),
-.tf-body-inner > :deep(.block-list > .history-row > .tool-group),
-.tf-body-inner > :deep(.activity-run),
-.tf-body-inner > :deep(.block-list > .history-row > .activity-run),
-.tf-body-inner > :deep(.agent-group),
-.tf-body-inner > :deep(.block-list > .history-row > .agent-group),
-.tf-body-inner > :deep(.tool-line),
-.tf-body-inner > :deep(.block-list > .history-row > .tool-line),
-.tf-body-inner > :deep(.media-tool),
-.tf-body-inner > :deep(.block-list > .history-row > .media-tool),
-.tf-body-inner > :deep(.ask-receipt),
-.tf-body-inner > :deep(.block-list > .history-row > .ask-receipt) {
-  margin-top: var(--chat-block-gap);
-}
-.tf-body-inner > :deep(.think),
-.tf-body-inner > :deep(.block-list > .history-row > .think),
-.tf-body-inner > :deep(.turn-fold),
-.tf-body-inner > :deep(.block-list > .history-row > .turn-fold),
-.tf-body-inner > :deep(.activity-run),
-.tf-body-inner > :deep(.block-list > .history-row > .activity-run) {
-  margin-top: var(--chat-strip-gap);
-}
-.tf-body-inner > :deep(.tool-line),
-.tf-body-inner > :deep(.block-list > .history-row > .tool-line),
-.tf-body-inner > :deep(.ntf-list),
-.tf-body-inner > :deep(.block-list > .history-row > .ntf-list) {
-  margin-top: var(--chat-group-gap);
-}
-.tf-body-inner > .msg + :deep(.tool-line),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .msg) + .history-row > .tool-line),
-.tf-body-inner > .msg + :deep(.ntf-list),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .msg) + .history-row > .ntf-list) {
-  margin-top: var(--chat-strip-gap);
-}
-.tf-body-inner > :deep(.tool-line + .tool-line),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .tool-line),
-.tf-body-inner > :deep(.ntf-list + .tool-line),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .tool-line),
-.tf-body-inner > :deep(.tool-line + .ntf-list),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .ntf-list) {
-  margin-top: var(--chat-strip-tight);
-}
-.tf-body-inner > :deep(.tool-line.open + .tool-line),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .tool-line),
-.tf-body-inner > :deep(.ntf-list:has(.tool-line.open) + .tool-line),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .tool-line),
-.tf-body-inner > :deep(.tool-line.open + .ntf-list),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .ntf-list) {
-  margin-top: var(--chat-group-gap);
-}
-.tf-body-inner > :deep(.tool-line + .think),
-.tf-body-inner > :deep(.tool-line + .activity-run),
-.tf-body-inner > :deep(.ntf-list + .think),
-.tf-body-inner > :deep(.ntf-list + .activity-run),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .think),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .activity-run),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .think),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .activity-run) {
-  margin-top: var(--chat-strip-tight);
-}
-.tf-body-inner > :deep(.tool-line.open + .think),
-.tf-body-inner > :deep(.tool-line.open + .activity-run),
-.tf-body-inner > :deep(.ntf-list:has(.tool-line.open) + .think),
-.tf-body-inner > :deep(.ntf-list:has(.tool-line.open) + .activity-run),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .think),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .activity-run),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .think),
-.tf-body-inner > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .activity-run) {
-  margin-top: var(--chat-group-gap);
 }
 
 .turn-fold.streaming .tf-body-inner > .msg:first-child,

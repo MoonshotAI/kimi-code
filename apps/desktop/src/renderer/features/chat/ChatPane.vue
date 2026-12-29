@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import './streamSpacing.css';
 import { docToText, composerSnapshotDocument, parseComposerSnapshot, type ComposerDocumentSnapshot } from '../../editor/model';
 import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../composer/browserReferences';
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
@@ -2293,12 +2294,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .chat {
   text-autospace: normal;
   --markdown-image-max-height: 22.5rem;
-  --chat-turn-gap: 16px;
-  --chat-assistant-gap: 10px;
-  --chat-block-gap: 10px;
-  --chat-strip-gap: 12px;
-  --chat-group-gap: 6px;
-  --chat-strip-tight: 4px;
+  --chat-turn-gap: calc(24px + var(--ui-shift));
+  --chat-assistant-gap: calc(12px + var(--ui-shift));
+  --chat-block-gap: var(--markdown-block-space-before);
+  --chat-strip-gap: var(--markdown-block-space-before);
+  --chat-group-gap: calc(6px + var(--ui-shift) * 0.5);
+  --chat-strip-tight: var(--tool-row-item-gap);
+  --chat-group-space-after: var(--markdown-group-space-after);
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -2452,7 +2454,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 
 .u-meta .u-edit:hover:not(:disabled),
-.u-meta .u-copy:hover:not(:disabled) { color: var(--color-accent); }
+.u-meta .u-copy:hover:not(:disabled) { color: var(--color-text); background: var(--color-fill-2); }
 .a-cpbtn {
   display: inline-flex;
   align-items: center;
@@ -2470,7 +2472,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   min-height: 20px;
   box-sizing: border-box;
 }
-.a-cpbtn:hover { opacity: 1; color: var(--color-accent); background: var(--color-hover); }
+.a-cpbtn:hover { opacity: 1; color: var(--color-text); background: var(--color-fill-2); }
 .u-edit-wrap { display: flex; justify-content: flex-end; }
 
 .compact-divider {
@@ -2685,78 +2687,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .a-msg .msg :deep(p) { margin: 0; }
 .a-msg .msg :deep(p + p) { margin-top: 8px; }
-.a-msg > :deep(.think),
-.a-msg > :deep(.block-list > .history-row > .think),
-.a-msg > :deep(.tool-group),
-.a-msg > :deep(.block-list > .history-row > .tool-group),
-.a-msg > :deep(.activity-run),
-.a-msg > :deep(.block-list > .history-row > .activity-run),
-.a-msg > :deep(.agent-group),
-.a-msg > :deep(.block-list > .history-row > .agent-group),
-.a-msg > :deep(.tool-line),
-.a-msg > :deep(.block-list > .history-row > .tool-line),
-.a-msg > :deep(.media-tool),
-.a-msg > :deep(.block-list > .history-row > .media-tool),
-.a-msg > :deep(.ask-receipt),
-.a-msg > :deep(.block-list > .history-row > .ask-receipt) {
-  margin-top: var(--chat-block-gap);
-}
-.a-msg > :deep(.think),
-.a-msg > :deep(.block-list > .history-row > .think),
-.a-msg > :deep(.turn-fold),
-.a-msg > :deep(.block-list > .history-row > .turn-fold),
-.a-msg > :deep(.activity-run),
-.a-msg > :deep(.block-list > .history-row > .activity-run) {
-  margin-top: var(--chat-strip-gap);
-}
-.a-msg > :deep(.tool-line),
-.a-msg > :deep(.block-list > .history-row > .tool-line),
-.a-msg > :deep(.ntf-list),
-.a-msg > :deep(.block-list > .history-row > .ntf-list) {
-  margin-top: var(--chat-group-gap);
-}
-.a-msg > .msg + :deep(.tool-line),
-.a-msg > :deep(.block-list > .history-row:has(> .msg) + .history-row > .tool-line),
-.a-msg > .msg + :deep(.ntf-list),
-.a-msg > :deep(.block-list > .history-row:has(> .msg) + .history-row > .ntf-list) {
-  margin-top: var(--chat-strip-gap);
-}
-.a-msg > :deep(.tool-line + .tool-line),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .tool-line),
-.a-msg > :deep(.ntf-list + .tool-line),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .tool-line),
-.a-msg > :deep(.tool-line + .ntf-list),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .ntf-list) {
-  margin-top: var(--chat-strip-tight);
-}
-.a-msg > :deep(.tool-line.open + .tool-line),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .tool-line),
-.a-msg > :deep(.ntf-list:has(.tool-line.open) + .tool-line),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .tool-line),
-.a-msg > :deep(.tool-line.open + .ntf-list),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .ntf-list) {
-  margin-top: var(--chat-group-gap);
-}
-.a-msg > :deep(.tool-line + .think),
-.a-msg > :deep(.tool-line + .activity-run),
-.a-msg > :deep(.ntf-list + .think),
-.a-msg > :deep(.ntf-list + .activity-run),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .think),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line) + .history-row > .activity-run),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .think),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list) + .history-row > .activity-run) {
-  margin-top: var(--chat-strip-tight);
-}
-.a-msg > :deep(.tool-line.open + .think),
-.a-msg > :deep(.tool-line.open + .activity-run),
-.a-msg > :deep(.ntf-list:has(.tool-line.open) + .think),
-.a-msg > :deep(.ntf-list:has(.tool-line.open) + .activity-run),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .think),
-.a-msg > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > .activity-run),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .think),
-.a-msg > :deep(.block-list > .history-row:has(> .ntf-list .tool-line.open) + .history-row > .activity-run) {
-  margin-top: var(--chat-group-gap);
-}
 
 .a-msg > .msg:first-child,
 .a-msg > :deep(.think:first-child),
