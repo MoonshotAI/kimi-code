@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { Translator } from '../../../src/renderer/core/contracts';
-import { toolLabel } from '../../../src/renderer/core/lib/toolText';
+import { toolLabel, toolSummary } from '../../../src/renderer/core/lib/toolText';
+import { buildApprovalBlock } from '../../../src/renderer/core/client/toolCalls';
 
 const t = ((key: string) => key) as Translator;
 
@@ -15,6 +16,19 @@ describe('toolLabel', () => {
     expect(toolLabel(t, 'TaskOutput')).toBe('tools.label.task_output');
     expect(toolLabel(t, 'TaskStop')).toBe('tools.label.task_stop');
     expect(toolLabel(t, 'task_output')).toBe('tools.label.task_output');
+  });
+
+  it('presents the desktop Node.js REPL as JavaScript', () => {
+    const name = 'mcp__desktop_node__repl';
+    const arg = JSON.stringify({ code: 'const a = 1;\na + 1' });
+    expect(toolLabel(t, name)).toBe('tools.label.node_repl');
+    expect(toolSummary(t, name, arg)).toBe('const a = 1;');
+    expect(toolSummary(t, name, arg, true)).toBe('const a = 1;\na + 1');
+    expect(toolSummary(t, name, '{"reset":true}')).toBe('tools.summary.node_repl_reset');
+    expect(buildApprovalBlock({
+      approvalId: 'a', toolCallId: 'c', toolName: name, action: 'Running JavaScript',
+      display: { kind: 'command', command: 'const a = 1', cwd: '/w' },
+    } as Parameters<typeof buildApprovalBlock>[0])).toEqual({ kind: 'shell', command: 'const a = 1', cwd: '/w', language: 'javascript' });
   });
 
   it('localizes cron tools', () => {

@@ -34,6 +34,7 @@ const NAME_ALIASES: Record<string, string> = {
   task_list: 'tasklist',
   task_output: 'taskoutput',
   task_stop: 'taskstop',
+  mcp__desktop_node__repl: 'node_repl',
 };
 
 export function normalizeToolName(name: string): string {

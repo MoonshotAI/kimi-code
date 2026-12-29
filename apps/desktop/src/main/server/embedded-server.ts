@@ -20,6 +20,7 @@ import { createDesktopBrowserHost } from '../browser/browser-host';
 import { startBrowserTestEndpoint, type BrowserTestEndpoint } from '../browser/browser-test-endpoint';
 import { browserAgentControl, browserSubagentControl } from '../browser/browser-agent-control';
 import { collectBrowserDialogReminder, forgetSessionBrowserDialogs } from '../browser/browser-automation';
+import { createLocalNodeReplBrowserChannel } from '../browser/node-repl-browser-host';
 
 export interface DesktopServerHandle {
   readonly origin: string;
@@ -113,6 +114,7 @@ export async function startDesktopServer(
         corsOrigins,
         port: opts.port,
         browser: browserHost,
+        nodeReplBrowser: (sessionId, post) => createLocalNodeReplBrowserChannel(browserHost, sessionId, post),
         resolveProxy,
         onSessionDeleted: forgetSessionBrowserDialogs,
       });

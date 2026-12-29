@@ -9,6 +9,7 @@ import { IconResolverKey } from '../../../src/renderer/ui';
 import { HistoryStateKey } from '../../../src/renderer/core/contracts';
 import type { ToolCall } from '../../../src/renderer/core/client/types';
 import BashTool from '../../../src/renderer/features/chat/tool-calls/BashTool.vue';
+import { toolIconName } from '../../../src/renderer/features/lib/toolMeta';
 
 const LONG_COMMAND = `rg --hidden --glob '!node_modules' --glob '!dist' -n "resolveToolRenderer" packages apps | head -n 40 && echo "done scanning the workspace for the tool renderer registry"`;
 const LONG_TOKEN_COMMAND = `curl -sSL https://example.com/download?payload=${'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo'.repeat(6)}`;
@@ -171,6 +172,35 @@ describe('bash tool command', () => {
       { timeout: 10000 },
     );
     expect(commandRows(root)).toEqual(['echo "hello" | grep -n hello > out.txt']);
+  });
+
+  it('renders the Node.js REPL like Bash with highlighted JavaScript input and no strip preview', async () => {
+    const code = 'const xs = [3, 1, 4];\nthrow new Error("boom")';
+    const target = tool('', {
+      id: 'repl-1',
+      name: 'mcp__desktop_node__repl',
+      arg: JSON.stringify({ code }),
+      status: 'error',
+      output: ['Error: boom'],
+    });
+    expect(toolIconName(target.name)).toBe('code');
+    const root = mount(target);
+    expect(root.querySelector('.tl-lead .tl-name')!.textContent).toBe('Run JavaScript');
+    expect(root.querySelector('.tl-lead .tl-mono')).toBeNull();
+    await expand(root);
+    const [inputBox, outputBox] = Array.from(root.querySelectorAll<HTMLElement>('.tl-body .tp'));
+    expect(inputBox.querySelector('.tp-title')!.textContent).toBe('JavaScript');
+    expect(commandRows(root)).toEqual(code.split('\n'));
+    expect(outputBox.querySelector('.tp-title')!.textContent).toBe('Output');
+    expect(outputBox.querySelector('.op')!.textContent).toBe('Error: boom');
+    const highlighted = root.querySelector<HTMLElement>('.bash-cmd .hl-code')!;
+    await vi.waitFor(
+      () => {
+        const colored = Array.from(highlighted.querySelectorAll<HTMLElement>('.hl-text span')).filter((span) => span.style.color);
+        expect(new Set(colored.map((span) => span.style.color)).size).toBeGreaterThan(1);
+      },
+      { timeout: 10000 },
+    );
   });
 
   it('puts the command in its own box above a separate output box', async () => {

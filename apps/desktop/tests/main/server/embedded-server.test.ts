@@ -27,6 +27,9 @@ const {
   startUtilityEngineMock,
   installMainEnvProxyMock,
   reportHeldEngineExitMock,
+  registerNodeReplMock,
+  nodeReplDisposeMock,
+  createLocalNodeReplChannelMock,
 } = vi.hoisted(() => ({
   startServerMock: vi.fn(),
   installProxyMock: vi.fn(),
@@ -47,6 +50,9 @@ const {
   startUtilityEngineMock: vi.fn(),
   installMainEnvProxyMock: vi.fn(async () => {}),
   reportHeldEngineExitMock: vi.fn(),
+  registerNodeReplMock: vi.fn(),
+  nodeReplDisposeMock: vi.fn(),
+  createLocalNodeReplChannelMock: vi.fn(() => ({ handle: vi.fn(), dispose: vi.fn() })),
 }));
 
 vi.mock('electron', () => ({
@@ -75,6 +81,12 @@ vi.mock('../../../src/main/browser/browser-test-endpoint', () => ({
 }));
 vi.mock('../../../src/engine/browser/browser-dialog-cleanup', () => ({
   registerBrowserDialogCleanup: registerDialogCleanupMock,
+}));
+vi.mock('../../../src/engine/node-repl/node-repl-registration', () => ({
+  registerDesktopNodeRepl: registerNodeReplMock,
+}));
+vi.mock('../../../src/main/browser/node-repl-browser-host', () => ({
+  createLocalNodeReplBrowserChannel: createLocalNodeReplChannelMock,
 }));
 vi.mock('../../../src/main/browser/browser-automation', () => ({
   collectBrowserDialogReminder: collectBrowserDialogReminderMock,
@@ -136,6 +148,9 @@ describe('startDesktopServer', () => {
     vi.mocked(logWindowsBashSelection).mockClear();
     registerDialogCleanupMock.mockReset().mockReturnValue({ dispose: registrationDisposeMock });
     registrationDisposeMock.mockReset();
+    registerNodeReplMock.mockReset().mockReturnValue({ dispose: nodeReplDisposeMock });
+    nodeReplDisposeMock.mockReset();
+    createLocalNodeReplChannelMock.mockClear();
     hostDisposeMock.mockReset();
     browserHost.dispose = hostDisposeMock;
     createDesktopBrowserHostMock.mockReset().mockReturnValue(browserHost);
@@ -550,6 +565,40 @@ describe('startDesktopServer', () => {
     const handle = await startDesktopServer({});
     handle.recoverHosts();
     expect(recover).toHaveBeenCalledOnce();
+  });
+
+  it('registers the Node.js REPL on the inline engine and disposes it when closing', async () => {
+    vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', 'inline');
+    const appCore = core();
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: appCore,
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const handle = await startDesktopServer({});
+    expect(registerNodeReplMock).toHaveBeenCalledOnce();
+    expect(registerNodeReplMock.mock.calls[0]![0]).toBe(appCore);
+    expect(nodeReplDisposeMock).not.toHaveBeenCalled();
+
+    await handle.close();
+    expect(nodeReplDisposeMock).toHaveBeenCalledOnce();
+  });
+
+  it('disposes the Node.js REPL when telemetry initialization fails after registration', async () => {
+    vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', 'inline');
+    startServerMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 54321,
+      core: core(),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+    const failure = new Error('telemetry failed');
+    wireDesktopTelemetryMock.mockRejectedValueOnce(failure);
+
+    await expect(startDesktopServer({})).rejects.toBe(failure);
+    expect(nodeReplDisposeMock).toHaveBeenCalledTimes(1);
   });
 
 });

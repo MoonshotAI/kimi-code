@@ -2,6 +2,8 @@ import type { IDisposable, TelemetryProperties } from '@moonshot-ai/agent-core-v
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 
+import type { NodeReplBrowserChannel, NodeReplBrowserChannelFactory } from '../shared/node-repl-browser';
+
 import type {
   HostBrowserRun,
   HostBrowserRunRequest,
@@ -40,6 +42,9 @@ export interface MainHostApi extends RpcSide {
     browserFinishSubagentTurn(sessionId: string, run: HostBrowserRun): void;
     browserCloseSubagent(sessionId: string, agentId: string, generation: number): void;
     browserCloseSession(sessionId: string): void;
+    nodeReplBrowserOpen(sessionId: string, channelId: string): void;
+    nodeReplBrowserFromRepl(channelId: string, message: Record<string, unknown>): void;
+    nodeReplBrowserClose(channelId: string): void;
     sessionDeleted(sessionId: string): void;
     log(level: EngineLogLevel, message: string): void;
     serverLog(payload: ServerLogPayload): void;
@@ -82,6 +87,7 @@ export interface EngineApi extends RpcSide {
   };
   readonly notifications: {
     browserAvailability(controlEnabled: boolean): void;
+    nodeReplBrowserToRepl(channelId: string, message: Record<string, unknown>): void;
     track(event: string, properties: TelemetryProperties | undefined): void;
     recoverHosts(): void;
   };
@@ -187,6 +193,11 @@ export function bridgeEngineLog(main: RpcEndpoint<MainHostApi>): EngineLog {
 export interface EngineBridge {
   readonly main: RpcEndpoint<MainHostApi>;
   readonly browser: RemoteHostBrowser;
+  readonly nodeReplBrowser: NodeReplBrowserChannelFactory;
+}
+
+function safelyNotify(send: () => void): void {
+  try { send(); } catch {}
 }
 
 export type EngineStarter = (request: EngineStartRequest, bridge: EngineBridge) => Promise<EngineHost>;
@@ -197,6 +208,8 @@ export function serveEngineBridge(port: RpcPort, start: EngineStarter): EngineBr
   let eventLoop: EventLoopDelayMonitor | undefined;
   let telemetry: EngineTelemetry | null = null;
   let track: ((event: string, properties: TelemetryProperties | undefined) => void) | undefined;
+  const nodeReplPosts = new Map<string, (message: Record<string, unknown>) => void>();
+  let nextNodeReplChannelId = 0;
   const ready = (): EngineHost => {
     if (engine === undefined) throw new Error('The engine is still starting');
     return engine;
@@ -239,11 +252,30 @@ export function serveEngineBridge(port: RpcPort, start: EngineStarter): EngineBr
     },
     notifications: {
       browserAvailability: (enabled) => browser.setControlEnabled(enabled),
+      nodeReplBrowserToRepl: (channelId, message) => { nodeReplPosts.get(channelId)?.(message); },
       track: (event, properties) => track?.(event, properties),
       recoverHosts: () => engine?.recoverHosts(),
     },
   }, (error) => bridgeEngineLog(main).error('engine bridge handler failed', error));
   const browser = createRemoteHostBrowser(main, false);
-  const bridge: EngineBridge = { main, browser };
+  main.onDidClose(() => { nodeReplPosts.clear(); });
+  const nodeReplBrowser: NodeReplBrowserChannelFactory = (sessionId, post) => {
+    const channelId = `repl-${++nextNodeReplChannelId}`;
+    nodeReplPosts.set(channelId, post);
+    safelyNotify(() => main.notify('nodeReplBrowserOpen', sessionId, channelId));
+    let disposed = false;
+    return {
+      handle: (message) => {
+        if (!disposed) safelyNotify(() => main.notify('nodeReplBrowserFromRepl', channelId, message));
+      },
+      dispose: () => {
+        if (disposed) return;
+        disposed = true;
+        nodeReplPosts.delete(channelId);
+        safelyNotify(() => main.notify('nodeReplBrowserClose', channelId));
+      },
+    };
+  };
+  const bridge: EngineBridge = { main, browser, nodeReplBrowser };
   return bridge;
 }

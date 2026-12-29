@@ -75,6 +75,15 @@ describe('answering a request to run something', () => {
     expect(decide.mock.calls).toEqual([[sends]]);
   });
 
+  it('renders JavaScript approvals with the JavaScript title and no shell prompt', () => {
+    show({ kind: 'shell', command: 'const a = 1;\na + 1', cwd: '/w', language: 'javascript' });
+    expect(screen.getByText(msg('approval.title.javascript'))).toBeTruthy();
+    expect(document.querySelector('.shell-cmd')?.textContent).toBe('const a = 1;\na + 1');
+    cleanup();
+    show(command);
+    expect(document.querySelector('.shell-cmd')?.textContent).toBe('$ pnpm test');
+  });
+
   it('ignores keys while the answer is on its way, and takes them again if it did not go through', async () => {
     const props = show(command);
     button(msg('approval.reject')).click();

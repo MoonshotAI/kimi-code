@@ -11,9 +11,15 @@ import type { BridgeBrowserRunRequest, EngineAddress, EngineApi, MainHostApi } f
 import { createRpcEndpoint, type RpcEndpoint, type RpcPort } from '../../engine/rpc';
 import type { ServerLogPayload } from '../../engine/server-log';
 import type { DesktopBrowserHost } from '../browser/browser-host';
+import { NodeReplBrowserBroker } from '../browser/node-repl-browser';
+import { desktopNodeReplBrowserHost } from '../browser/node-repl-browser-host';
 
 const STOPPED_SUBAGENT: HostBrowserSubagentState = { running: false, eligible: false };
 const NO_STATE_EVENTS: Event<void> = () => Disposable.None;
+
+function safelyPost(send: () => void): void {
+  try { send(); } catch {}
+}
 
 export class TrackedProcessMirror {
   private processes: readonly ProcessTree[] = [];
@@ -69,6 +75,14 @@ export interface MainBridge extends IDisposable {
 export function serveMainBridge(port: RpcPort, deps: MainBridgeDeps, processes = new TrackedProcessMirror()): MainBridge {
   const { browser } = deps;
   const subagents = new Map<string, { readonly sessionId: string; state: HostBrowserSubagentState }>();
+  const nodeReplBrokers = new Map<string, { readonly sessionId: string; readonly broker: NodeReplBrowserBroker }>();
+  const closeNodeReplBrokers = (sessionId?: string): void => {
+    for (const [channelId, entry] of nodeReplBrokers) {
+      if (sessionId !== undefined && entry.sessionId !== sessionId) continue;
+      nodeReplBrokers.delete(channelId);
+      entry.broker.dispose();
+    }
+  };
   const subagentKey = (sessionId: string, agentId: string, generation: number): string => JSON.stringify([sessionId, agentId, generation]);
   const fromWire = (signal: AbortSignal, request: BridgeBrowserRunRequest): HostBrowserRunRequest => {
     const { subagent, ...rest } = request;
@@ -110,7 +124,24 @@ export function serveMainBridge(port: RpcPort, deps: MainBridgeDeps, processes =
       },
       browserCloseSession: (sessionId) => {
         for (const [key, entry] of subagents) if (entry.sessionId === sessionId) subagents.delete(key);
+        closeNodeReplBrokers(sessionId);
         browser.closeSession(sessionId);
+      },
+      nodeReplBrowserOpen: (sessionId, channelId) => {
+        nodeReplBrokers.get(channelId)?.broker.dispose();
+        const broker = new NodeReplBrowserBroker(desktopNodeReplBrowserHost(browser, sessionId), (message) => {
+          safelyPost(() => engine.notify('nodeReplBrowserToRepl', channelId, message));
+        });
+        nodeReplBrokers.set(channelId, { sessionId, broker });
+      },
+      nodeReplBrowserFromRepl: (channelId, message) => {
+        nodeReplBrokers.get(channelId)?.broker.handle(message);
+      },
+      nodeReplBrowserClose: (channelId) => {
+        const entry = nodeReplBrokers.get(channelId);
+        if (entry === undefined) return;
+        nodeReplBrokers.delete(channelId);
+        entry.broker.dispose();
       },
       sessionDeleted: (sessionId) => deps.onSessionDeleted(sessionId),
       log: (level, message) => deps.log[level](message),
@@ -121,6 +152,7 @@ export function serveMainBridge(port: RpcPort, deps: MainBridgeDeps, processes =
   const availability = browser.onDidChangeAvailability(() => engine.notify('browserAvailability', browser.control.enabled()));
   engine.onDidClose(() => {
     availability.dispose();
+    closeNodeReplBrokers();
     for (const [key, entry] of subagents) {
       const [, agentId, generation] = JSON.parse(key) as [string, string, number];
       browser.closeSubagent(entry.sessionId, agentId, generation);

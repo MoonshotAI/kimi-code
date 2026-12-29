@@ -25,7 +25,7 @@ function exitWithParent(parentPid: number, engine: EngineHost): void {
 const parentPort = (process as NodeJS.Process & { readonly parentPort?: ParentPort }).parentPort;
 if (parentPort === undefined) throw new Error('The Kimi Code engine must run in an Electron utility process');
 
-serveEngineBridge(utilityParentPort(parentPort), async (request, { main, browser }) => {
+serveEngineBridge(utilityParentPort(parentPort), async (request, { main, browser, nodeReplBrowser }) => {
   const load = createRequire(import.meta.url);
   for (const preload of request.preloads) load(preload);
   const [{ createEngineHost }, { createEngineServerLogger }] = await Promise.all([
@@ -41,6 +41,7 @@ serveEngineBridge(utilityParentPort(parentPort), async (request, { main, browser
     corsOrigins: request.corsOrigins,
     port: request.port,
     browser,
+    nodeReplBrowser,
     resolveProxy: (url) => main.request('resolveProxy', [url]),
     onSessionDeleted: (sessionId) => main.notify('sessionDeleted', sessionId),
   });

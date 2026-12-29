@@ -111,11 +111,13 @@ import {
   forgetSessionBrowserDialogs,
   handleBrowserUiResponse,
   fitPendingDialog,
+  resolveBrowserCdpTarget,
   runBrowserAutomation,
 } from '../../../src/main/browser/browser-automation';
 import { runBrowserInput } from '../../../src/main/browser/browser-input';
 import { BROWSER_AUTOMATION_PROTOCOL, type BrowserUiState } from '../../../src/shared/browser-automation';
 import type { BrowserController } from '../../../src/shared/browser-run';
+import type { BrowserControlConfig, BrowserControlPresentation } from '../../../src/shared/browser-control';
 
 function createHost() {
   let state: BrowserUiState = { turnId: 'turn-1', panelVisible: false, activeTabId: null, controlledTabId: null, controlledLeaseId: null, tabs: [] };
@@ -1791,5 +1793,85 @@ describe('page dialogs', () => {
       expect(hasBrowserDialogReminder()).toBe(false);
       expect(listBrowserDialogs()).toEqual([]);
     });
+  });
+});
+
+describe('resolveBrowserCdpTarget', () => {
+  const labels = {} as BrowserControlConfig['labels'];
+
+  function setControls(controls: BrowserControlPresentation[]): void {
+    control.setBrowserControls({ controls, labels, colorScheme: 'light', reducedMotion: false });
+  }
+
+  function errorCode(run: () => void): string | undefined {
+    try {
+      run();
+      return undefined;
+    } catch (error) {
+      return (error as { code?: string }).code;
+    }
+  }
+
+  beforeEach(() => {
+    browserControlOwnership.reset();
+    control.setBrowserControls(null);
+    mocks.states.clear();
+    mocks.page.url = 'about:blank';
+    mocks.localFiles.enabled = false;
+  });
+
+  afterEach(() => {
+    control.setBrowserControls(null);
+    browserControlOwnership.reset();
+    mocks.page.url = 'about:blank';
+    mocks.localFiles.enabled = false;
+    vi.restoreAllMocks();
+  });
+
+  async function activeTab() {
+    const host = createHost();
+    attachBrowserAutomationWindow(host as never);
+    const base = { protocol: BROWSER_AUTOMATION_PROTOCOL } as const;
+    const created = await runBrowserAutomation({ ...base, operation: 'browser.create_tab', url: 'https://example.com/' }, undefined, 'session-1');
+    const tab = created.tab!;
+    setControls([{ browserId: tab.browserId, sessionId: 'session-1', turnId: 'turn-1', status: 'running' }]);
+    return { tab, base };
+  }
+
+  it('returns a CDP target for a controlled tab and enforces the live control lease', async () => {
+    const { tab, base } = await activeTab();
+    const target = await resolveBrowserCdpTarget('session-1', tab.tabId);
+    expect(target.browserId).toBe(tab.browserId);
+    expect(target.webContents).toBe(mocks.pageContents);
+    expect(errorCode(() => target.assertControl())).toBeUndefined();
+
+    await runBrowserAutomation({ ...base, operation: 'browser.release_tab', tabId: tab.tabId }, undefined, 'session-1');
+    setControls([{ browserId: tab.browserId, sessionId: 'session-1', turnId: 'turn-1', status: 'idle' }]);
+    expect(errorCode(() => target.assertControl())).toBe('TAB_NOT_ACTIVE');
+    await expect(resolveBrowserCdpTarget('session-1', tab.tabId)).rejects.toMatchObject({ code: 'TAB_NOT_ACTIVE' });
+  });
+
+  it('refuses CDP targets after a user takeover and when the file chooser guard is unavailable', async () => {
+    const { tab } = await activeTab();
+    const target = await resolveBrowserCdpTarget('session-1', tab.tabId);
+    browserControlOwnership.takeOver(tab.browserId);
+    expect(errorCode(() => target.assertControl())).toBe('BROWSER_USER_TAKEOVER');
+    await expect(resolveBrowserCdpTarget('session-1', tab.tabId)).rejects.toMatchObject({ code: 'BROWSER_USER_TAKEOVER' });
+
+    browserControlOwnership.reset();
+    vi.spyOn(pageDialogs, 'browserPageDialogControlReady').mockRejectedValueOnce(new Error('file chooser guard inactive'));
+    await expect(resolveBrowserCdpTarget('session-1', tab.tabId)).rejects.toMatchObject({ code: 'BROWSER_UNAVAILABLE' });
+  });
+
+  it('refuses local file pages and tabs with no loaded page', async () => {
+    const { tab } = await activeTab();
+    mocks.page.url = 'file:///tmp/private.html';
+    const states = mocks.states.get(tab.browserId)!;
+    states.state = { ...states.state, url: 'file:///tmp/private.html' };
+    await expect(resolveBrowserCdpTarget('session-1', tab.tabId)).rejects.toMatchObject({ code: 'LOCAL_FILE_PAGE' });
+
+    mocks.page.url = 'about:blank';
+    states.state = { ...states.state, url: '' };
+    await expect(resolveBrowserCdpTarget('session-1', tab.tabId)).rejects.toMatchObject({ code: 'PAGE_NOT_READY' });
   });
 });

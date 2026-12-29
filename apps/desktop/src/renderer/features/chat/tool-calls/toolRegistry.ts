@@ -31,6 +31,7 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
   if (isBrowserTool(tool)) return BrowserTool;
   switch (normalizeToolName(tool.name)) {
     case 'bash':
+    case 'node_repl':
       return BashTool;
     case 'read':
       return ReadTool;

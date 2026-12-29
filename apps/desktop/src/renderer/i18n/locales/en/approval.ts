@@ -18,6 +18,7 @@ export default {
   title: {
     browser: 'Browser action',
     shell: 'Run command?',
+    javascript: 'Run JavaScript?',
     diff: 'Apply changes?',
     file: 'Write file?',
     fileop: 'File operation?',

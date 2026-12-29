@@ -1,10 +1,11 @@
+import { EventEmitter } from 'node:events';
 import { MessageChannel } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 
 import { createDesktopBrowserHost } from '../../../src/main/browser/browser-host';
-import { runBrowserAutomation } from '../../../src/main/browser/browser-automation';
+import { resolveBrowserCdpTarget, runBrowserAutomation } from '../../../src/main/browser/browser-automation';
 import type { DesktopBrowserAgentControl } from '../../../src/main/browser/browser-tool';
 import { createRemoteEngineHost, serveMainBridge, TrackedProcessMirror } from '../../../src/main/server/engine-bridge';
 import type { HostBrowserSubagentState } from '../../../src/engine/browser/browser-host-contract';
@@ -15,12 +16,26 @@ import { nodeMessagePort } from '../../../src/engine/rpc';
 vi.mock('../../../src/main/browser/browser-automation', () => ({
   isAgentLocalFileAddress: () => false,
   browserTakeoverRefusal: vi.fn(async () => undefined),
+  resolveBrowserCdpTarget: vi.fn(),
   runBrowserAutomation: vi.fn(async (request: { operation: string }) => ({
     ok: true,
     operation: request.operation,
     browser: { available: true, panelVisible: false, activeTabId: null, visibleTabId: null, tabs: [] },
   })),
 }));
+
+class BridgeDebugger extends EventEmitter {
+  attached = false;
+  readonly attach = vi.fn(() => { this.attached = true; });
+  readonly detach = vi.fn(() => { this.attached = false; this.emit('detach'); });
+  readonly sendCommand = vi.fn(async (method: string) => ({ method }));
+  isAttached(): boolean { return this.attached; }
+}
+
+class BridgeContents extends EventEmitter {
+  readonly debugger = new BridgeDebugger();
+  isDestroyed(): boolean { return false; }
+}
 
 const PROTOCOL = 'kimi.browser/1.0.0';
 
@@ -81,6 +96,7 @@ afterEach(() => {
     channel.port2.close();
   }
   vi.mocked(runBrowserAutomation).mockClear();
+  vi.mocked(resolveBrowserCdpTarget).mockReset();
 });
 
 const HOST_INFO = { packaged: false, version: '1.2.3', appPath: '/app', resourcesPath: '/app/resources', userDataPath: '/user-data', singleInstance: true };
@@ -384,5 +400,79 @@ describe('engine host bridge', () => {
     await expect(Promise.all([remote.sessionCount(), remote.imageMaxEdgePx()])).resolves.toEqual([3, 1568]);
     remote.recoverHosts();
     await expect.poll(() => engine.calls).toEqual(['recoverHosts']);
+  });
+
+  it('bridges Node REPL CDP requests from the engine to main-process brokers and back', async () => {
+    const { control, engineSide } = await connect();
+    const contents = new BridgeContents();
+    vi.mocked(resolveBrowserCdpTarget).mockResolvedValue({
+      browserId: 'browser-1',
+      webContents: contents as never,
+      assertControl: vi.fn(),
+    });
+
+    const received: Array<Record<string, unknown>> = [];
+    const channel = engineSide.nodeReplBrowser('session-1', (message) => { received.push(message); });
+    channel.handle({ type: 'browser', id: 1, op: 'send', tabId: 'tab-1', method: 'Runtime.evaluate', params: { expression: '1' } });
+    await expect.poll(() => received.find((message) => message['id'] === 1)).toMatchObject({
+      ok: true,
+      value: { method: 'Runtime.evaluate' },
+    });
+    expect(contents.debugger.sendCommand).toHaveBeenCalledWith('Runtime.evaluate', { expression: '1' });
+
+    channel.handle({ type: 'browser', id: 2, op: 'send', tabId: 'tab-1', method: 'Network.getCookies' });
+    await expect.poll(() => received.find((message) => message['id'] === 2)).toMatchObject({
+      ok: false,
+      code: 'CDP_METHOD_BLOCKED',
+    });
+
+    control.set(false);
+    channel.handle({ type: 'browser', id: 3, op: 'tabs' });
+    await expect.poll(() => received.find((message) => message['id'] === 3)).toMatchObject({
+      ok: false,
+      code: 'CONTROL_DISABLED',
+    });
+    control.set(true);
+
+    channel.handle({ type: 'browser', id: 4, op: 'subscribe', tabId: 'tab-1', method: 'Page.loadEventFired' });
+    await expect.poll(() => received.find((message) => message['id'] === 4)).toMatchObject({ ok: true });
+    channel.dispose();
+    await expect.poll(() => contents.debugger.detach).toHaveBeenCalledTimes(1);
+    expect(contents.debugger.listenerCount('message')).toBe(0);
+
+    const before = received.length;
+    channel.handle({ type: 'browser', id: 5, op: 'send', tabId: 'tab-1', method: 'Runtime.evaluate' });
+    await engineSide.main.request('resolveProxy', ['https://barrier.test/']);
+    expect(received.length).toBe(before);
+  });
+
+  it('disposes main-process Node REPL brokers when the engine connection closes', async () => {
+    const { engineSide } = await connect();
+    const first = new BridgeContents();
+    const second = new BridgeContents();
+    vi.mocked(resolveBrowserCdpTarget).mockImplementation(async (sessionId) => ({
+      browserId: sessionId === 'session-1' ? 'browser-1' : 'browser-2',
+      webContents: (sessionId === 'session-1' ? first : second) as never,
+      assertControl: vi.fn(),
+    }));
+
+    const firstReplies: Array<Record<string, unknown>> = [];
+    const secondReplies: Array<Record<string, unknown>> = [];
+    const firstChannel = engineSide.nodeReplBrowser('session-1', (message) => { firstReplies.push(message); });
+    const secondChannel = engineSide.nodeReplBrowser('session-2', (message) => { secondReplies.push(message); });
+
+    firstChannel.handle({ type: 'browser', id: 1, op: 'send', tabId: 'tab-1', method: 'Runtime.evaluate' });
+    secondChannel.handle({ type: 'browser', id: 1, op: 'send', tabId: 'tab-2', method: 'Runtime.evaluate' });
+    await expect.poll(() => first.debugger.listenerCount('message')).toBe(1);
+    await expect.poll(() => second.debugger.listenerCount('message')).toBe(1);
+    await expect.poll(() => firstReplies.length).toBe(1);
+    await expect.poll(() => secondReplies.length).toBe(1);
+
+    engineSide.main.close();
+
+    await expect.poll(() => first.debugger.detach).toHaveBeenCalledTimes(1);
+    await expect.poll(() => second.debugger.detach).toHaveBeenCalledTimes(1);
+    expect(first.debugger.listenerCount('message')).toBe(0);
+    expect(second.debugger.listenerCount('message')).toBe(0);
   });
 });

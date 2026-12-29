@@ -5,8 +5,9 @@ import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Tooltip } from '../../../ui';
 import type { ToolCall } from '../../../core/client/types';
+import { normalizeToolName } from '../../../core/lib';
 import { ResolveDetachableTaskKey } from '../../../client/contracts';
-import { parseBashToolArgs } from './toolArgs';
+import { argFallbackText, parseArgRecord, parseBashToolArgs, str } from './toolArgs';
 import { createCodeScrollbars } from '../../../markdown/lib/codeScrollbars';
 import '../../../markdown/codeScrollbars.css';
 import ToolDisclosure from './ToolDisclosure.vue';
@@ -22,11 +23,18 @@ const { t } = useI18n();
 
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
 
+const isRepl = computed(() => normalizeToolName(props.tool.name) === 'node_repl');
+
 const parsedArgs = computed(() => parseBashToolArgs(props.tool.arg));
-const command = computed(() => parsedArgs.value.command);
+const command = computed(() => {
+  if (!isRepl.value) return parsedArgs.value.command;
+  const d = parseArgRecord(props.tool.arg);
+  return (str(d?.code) ?? (d ? '' : argFallbackText(props.tool.arg))).trim();
+});
 const cwd = computed(() => parsedArgs.value.cwd);
 
-const panelTitle = computed(() => props.tool.name?.trim() || 'Bash');
+const panelTitle = computed(() => (isRepl.value ? 'JavaScript' : props.tool.name?.trim() || 'Bash'));
+const codePath = computed(() => (isRepl.value ? 'input.js' : 'command.bash'));
 
 const isRunning = computed(() => props.tool.status === 'running');
 const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
@@ -79,9 +87,9 @@ watch(
 
 <template>
   <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
-    <template #leading><Icon name="terminal" size="sm" /></template>
-    <span class="tl-name">{{ t('tools.label.bash') }}</span>
-    <span v-if="command && !open" class="tl-mono">{{ command }}</span>
+    <template #leading><Icon :name="isRepl ? 'code' : 'terminal'" size="sm" /></template>
+    <span class="tl-name">{{ isRepl ? t('tools.label.node_repl') : t('tools.label.bash') }}</span>
+    <span v-if="command && !open && !isRepl" class="tl-mono">{{ command }}</span>
     <template #trailing>
       <Tooltip v-if="canDetach" :text="t('tasks.toBackground')">
         <button
@@ -111,7 +119,7 @@ watch(
             </IconButton>
           </template>
           <div class="bash-cmd">
-            <HighlightedCode v-if="showCommand" :code="command" path="command.bash" :framed="false" :wrap="commandWrap" />
+            <HighlightedCode v-if="showCommand" :code="command" :path="codePath" :framed="false" :wrap="commandWrap" />
           </div>
         </ToolPanel>
         <ToolPanel flush compact :title="t('tasks.fieldOutput')" :copy-text="hasOutput ? outputText : ''">

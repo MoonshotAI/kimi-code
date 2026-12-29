@@ -54,6 +54,7 @@ const TOOL_GLYPH: Record<string, IconName> = {
   crondelete: 'calendar-close',
   notifyuser: 'bell',
   skill: 'bolt',
+  node_repl: 'code',
 };
 
 export function toolIconName(name: string): IconName {

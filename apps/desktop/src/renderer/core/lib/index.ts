@@ -33,6 +33,7 @@ export * from './modelDisplay';
 export * from './modelThinking';
 export * from './modelSwitchConfirm';
 export * from './nativeWorkspaceDrop';
+export * from './nodeReplToolName';
 export * from './normalizeToolName';
 export * from './notifyUser';
 export * from './oauthLoginCards';

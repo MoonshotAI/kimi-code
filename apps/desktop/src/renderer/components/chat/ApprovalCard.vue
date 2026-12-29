@@ -162,6 +162,7 @@ function title(): string {
   if (b.kind === 'fileop' && b.path && OP_VERBS.includes(b.op)) {
     return t('approval.allowOp', { verb: t(`approval.opVerb.${b.op}`), name: basename(b.path) });
   }
+  if (b.kind === 'shell' && b.language === 'javascript') return t('approval.title.javascript');
   return t(`approval.title.${safeKind()}`);
 }
 
@@ -422,7 +423,7 @@ onUpdated(updateScrollSeams);
         </div>
 
         <div v-else-if="block.kind === 'shell'" class="body-shell">
-          <div class="shell-cmd">$ {{ block.command }}</div>
+          <div class="shell-cmd">{{ block.language === 'javascript' ? block.command : `$ ${block.command}` }}</div>
           <div v-if="block.cwd" class="shell-cwd">{{ t('approval.field.cwd', { value: block.cwd }) }}</div>
           <div v-if="block.danger" class="shell-danger">
             <Icon name="alert-triangle" size="sm" class="shell-danger-ic" />
