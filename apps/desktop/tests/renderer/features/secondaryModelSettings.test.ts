@@ -837,9 +837,9 @@ describe('SecondaryModelSettings', () => {
     const countBeforeCancel = updates.length;
     modelRow('Kimi Highspeed').querySelector<HTMLButtonElement>('button[aria-label="移除"]')!.click();
     await nextTick();
-    expect(useConfirmDialog().current.value?.title).toBe('取消「Kimi 订阅」的全部模型？');
+    expect(useConfirmDialog().current.value?.title).toBe('移除 Kimi Highspeed？');
     expect(useConfirmDialog().current.value?.message).toBe(
-      '移除 Kimi Highspeed 后，该供应商之后新增的模型不会再自动加入。',
+      '当前已勾选「Kimi 订阅」的全部模型。移除后其余模型仍会保留，但该供应商后续新增的模型不再自动加入。',
     );
     await confirmDialogClick('取消');
     expect(updates).toHaveLength(countBeforeCancel);

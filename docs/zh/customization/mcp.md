@@ -60,6 +60,7 @@
 | `deferred` | `boolean` | 全部 | 设为 `false` 让工具直接进入顶层列表；缺省取全局 `default_deferred`，默认按需加载，见 [按需加载工具](#按需加载工具) |
 | `startupTimeoutMs` | `number` | 全部 | 连接超时，范围 `1` 到 `2147483647` 毫秒，默认 `30000` |
 | `toolTimeoutMs` | `number` | 全部 | 单次工具调用超时，范围 `1` 到 `2147483647` 毫秒 |
+| `trustReadOnlyHint` | `boolean` | 全部 | [工具审批复核](../configuration/config-files.md#auto-review)时信任该 server 的只读声明，默认 `false` |
 | `enabledTools` | `string[]` | 全部 | 工具白名单 |
 | `disabledTools` | `string[]` | 全部 | 工具黑名单 |
 
@@ -68,6 +69,12 @@ Plugins 也可以在 manifest 中声明 MCP servers，默认启用，详见 [Plu
 ::: warning 注意
 项目级 `.kimi-code/mcp.json` 中的 stdio 条目会在会话启动时执行命令，只在你信任的仓库里启用。
 :::
+
+### 信任工具的只读声明
+
+如果你信任某个 server 对工具的分类，可以在 `~/.kimi-code/mcp.json` 的对应条目中设置 `"trustReadOnlyHint": true`。只有当 server 也为工具声明了 `annotations.readOnlyHint: true`，且调用未命中显式权限规则时，Kimi Code 才会跳过模型复核。此设置不改变 "Always Ask" 模式的行为。
+
+只有用户级或组织受管的完整 server 配置可以启用此设置。项目或插件即使使用同一个 server 名称，也不能自行获得信任。启用前请核对工具的所有参数，例如截图工具收到文件名后可能会写入本地文件。
 
 ### 认证与 OAuth 授权
 
