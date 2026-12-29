@@ -498,7 +498,6 @@ export const CLEAR_LINE = "\x1b[2K";
  * that ends before the last column: past a full row the cursor stays on the last cell, which this would erase.
  */
 export const CLEAR_TO_LINE_END = "\x1b[K";
-/** Makes the symbol before it an emoji two columns wide, as in ⚠️. */
 const EMOJI_VARIATION_SELECTOR = "\ufe0f";
 /** Turns of the wheel no further apart than this are one gesture, which keeps scrolling the view it scrolled first. */
 export const WHEEL_GESTURE_MS = 200;
@@ -510,8 +509,8 @@ export const WHEEL_GESTURE_MS = 200;
  */
 export function overwriteRow(line: string, lineWidth: number, width: number): string {
 	if (lineWidth < width) return line + CLEAR_TO_LINE_END;
-	// Terminal.app and others leave such a symbol one column wide. The line then ends before the last column, which
-	// would go on showing the old line.
+	// Terminal.app and others draw a symbol with an emoji variation selector, such as ⚠️, one column wide instead of
+	// two. The line then ends before the last column, which would go on showing the old line.
 	return line.includes(EMOJI_VARIATION_SELECTOR) ? CLEAR_LINE + line : line;
 }
 

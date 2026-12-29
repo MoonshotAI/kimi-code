@@ -49,7 +49,6 @@ const SCREENS: Readonly<Record<string, (terminal: Terminal, lines: readonly stri
 	},
 };
 
-/** Scrolls through the lines, and returns what each frame wrote and what each of its rows then shows. */
 async function scrollThrough(
 	create: (terminal: Terminal, lines: readonly string[]) => Screen,
 	lines: readonly string[],
