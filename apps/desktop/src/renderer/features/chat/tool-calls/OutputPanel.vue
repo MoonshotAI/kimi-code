@@ -36,7 +36,7 @@ const outputLines = computed(() => props.lines ?? []);
   scrollbar-gutter: auto;
 }
 .op-empty {
-  color: var(--color-text-faint);
-  font-style: italic;
+  color: var(--color-text-quaternary);
+  font-style: normal;
 }
 </style>

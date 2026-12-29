@@ -243,18 +243,18 @@ describe('extractTurnSearchSegments', () => {
     const rowState = new Map<string, unknown>([['blocks:visible-blocks', visibleStates]]);
     const ctx = makeContext({ turnFolding: false, activityRunFolding: false, rowState: () => rowState });
 
-    const defaultClosed = getIndex(turn, 0, ctx);
-    expect(countCompiledMatches(defaultClosed, compileSearchQuery('Audit virtualized search')).count).toBe(0);
-
-    blockState.set('tool:task-1:expanded', true);
-    const opened = getIndex(turn, 0, ctx);
-    expect(opened).not.toBe(defaultClosed);
-    expect(countCompiledMatches(opened, compileSearchQuery('Audit virtualized search')).count).toBe(1);
+    const defaultOpen = getIndex(turn, 0, ctx);
+    expect(countCompiledMatches(defaultOpen, compileSearchQuery('Audit virtualized search')).count).toBe(1);
 
     blockState.set('tool:task-1:expanded', false);
     const collapsed = getIndex(turn, 0, ctx);
-    expect(collapsed).not.toBe(opened);
+    expect(collapsed).not.toBe(defaultOpen);
     expect(countCompiledMatches(collapsed, compileSearchQuery('Audit virtualized search')).count).toBe(0);
+
+    blockState.set('tool:task-1:expanded', true);
+    const reopened = getIndex(turn, 0, ctx);
+    expect(reopened).not.toBe(collapsed);
+    expect(countCompiledMatches(reopened, compileSearchQuery('Audit virtualized search')).count).toBe(1);
   });
 
   it('extracts TodoTool, SwarmTool, EditTool, BashTool, ReadTool, GrepTool, and GlobTool parity across collapsed and expanded states', () => {
@@ -312,7 +312,7 @@ describe('extractTurnSearchSegments', () => {
         },
       ],
     };
-    expect(countInTurn(swarmTurn, 'Parallel review pass', baseOpts)).toBe(2);
+    expect(countInTurn(swarmTurn, 'Parallel review pass', baseOpts)).toBe(1);
     expect(countInTurn(swarmTurn, 'Track Reviewer', baseOpts)).toBe(1);
     expect(countInTurn(swarmTurn, '01', baseOpts)).toBe(1);
     expect(countInTurn(swarmTurn, 'Found shadow host bug', baseOpts)).toBe(0);

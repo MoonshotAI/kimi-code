@@ -180,7 +180,7 @@ describe('sub agent card', () => {
 });
 
 it.each<[string, Partial<ToolCall> & Pick<ToolCall, 'name'>, boolean]>([
-  ['an agent', { name: 'Agent', arg: '{"description":"Audit"}' }, false],
+  ['an agent', { name: 'Agent', arg: '{"description":"Audit"}' }, true],
   ['a plan that starts open', { name: 'ExitPlanMode', planPath: '/work/plan.md', defaultExpanded: true }, true],
   ['a plan', { name: 'ExitPlanMode', planPath: '/work/plan.md' }, false],
 ])('keeps the card of %s as the reader left it after scrolling away and back', async (_name, tool, open) => {
@@ -220,8 +220,8 @@ describe('to-do list card', () => {
     expect(textOf(head())).toContain(`${msg('tools.label.todo')} Cover the edge cases 1 / 3`);
 
     await expand();
-    expect(textOf(head())).toBe(`${msg('tools.disclosure.collapse')} ${msg('tools.label.todo')}`);
-    screen.getByText('1 / 3');
+    expect(textOf(head())).toBe(`${msg('tools.disclosure.collapse')} ${msg('tools.label.todo')} · 1 / 3`);
+    screen.getByText('· 1 / 3');
     expect(steps('Update the docs')).toEqual([
       'circle-check-filled Write the parser',
       'spinner Cover the edge cases',

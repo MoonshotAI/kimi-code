@@ -48,8 +48,8 @@ withDefaults(
   overflow: clip;
 }
 .tp.flush {
-  gap: 0;
-  padding: 0;
+  gap: 6px;
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
 }
 
 .tp-head {
@@ -82,14 +82,17 @@ withDefaults(
   font-size: var(--text-sm);
 }
 .tp-title {
-  color: var(--color-text);
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-weight: var(--weight-regular);
   flex: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tp-meta {
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -114,7 +117,7 @@ withDefaults(
 .tp-body :deep(.tp-pre) {
   margin: 0;
   color: var(--color-text-muted);
-  font: var(--tool-panel-font-size)/var(--tool-panel-line-height) var(--font-mono);
+  font: var(--text-xs)/1.55 var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

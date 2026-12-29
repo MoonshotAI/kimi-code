@@ -1,5 +1,5 @@
 
-import { buildEditDiffLines, buildWriteContent, diffStats, type SwarmCardRow, type SwarmMember } from '../../../core/client';
+import { buildEditDiffLines, buildWriteContent, diffStats, type SwarmCardRow } from '../../../core/client';
 import type { DiffViewLine, ToolCall } from '../../../core/client/types';
 import { basename, parsePartialArg } from '../../../core/lib';
 
@@ -192,33 +192,6 @@ export function canExpandSwarmRow(row: SwarmCardRow): boolean {
   if (swarmRowPanelTarget(row) !== undefined) return false;
   if (row.phase !== 'completed' && row.phase !== 'cancelled' && row.phase !== 'failed') return false;
   return row.detail.length > 0;
-}
-
-export function swarmHeaderMeta(
-  members: readonly SwarmMember[],
-  modelDisplay?: (alias: string | undefined) => string | undefined,
-  subagentEffort?: (effort: string | undefined) => string | undefined,
-): string {
-  let modelLabel: string | undefined;
-  let mixed = false;
-  for (const member of members) {
-    const display = modelDisplay?.(member.model);
-    const effort = subagentEffort?.(member.thinkingEffort);
-    const parts = [display, effort].filter((part) => part !== undefined);
-    if (parts.length === 0) continue;
-    const current = parts.join(' · ');
-    if (modelLabel === undefined) {
-      modelLabel = current;
-    } else if (modelLabel !== current) {
-      mixed = true;
-      break;
-    }
-  }
-  const firstType = members[0]?.subagentType;
-  const agentType = firstType !== undefined && members.every((member) => member.subagentType === firstType)
-    ? firstType
-    : undefined;
-  return [agentType, mixed ? undefined : modelLabel].filter(Boolean).join(' · ');
 }
 
 export interface EditToolView {

@@ -120,7 +120,6 @@ import {
   parseTodoItems,
   str,
   SWARM_ROW_STATUS_KEYS,
-  swarmHeaderMeta,
   swarmRowStatus,
   urlHost,
 } from './tool-calls/toolArgs';
@@ -1091,8 +1090,7 @@ function pushToolCall(
       return;
     }
     if (total > 0) {
-      if (current?.title) builder.pushBlock(current.title);
-      builder.pushBlock(`${doneCount} / ${total}`);
+      builder.pushBlock(`· ${doneCount} / ${total}`);
       for (const td of todos) builder.pushBlock(td.title);
     } else if (hasOutput) {
       pushToolOutput(builder, tool.output);
@@ -1113,10 +1111,6 @@ function pushToolCall(
     if (description) builder.pushBlock(description);
     if (total > 0) builder.pushBlock(`${done} / ${total}`);
     if (!isToolCardOpen(state, tool.id, true)) return;
-    builder.pushBlock(description || label);
-    const meta = swarmHeaderMeta(members, ctx.modelDisplay, ctx.subagentEffort);
-    if (meta) builder.pushBlock(meta);
-    if (total > 0) builder.pushBlock(`${done} / ${total}`);
     if (rows.length > 0) {
       const rawOpenRows = state?.get(`tool:${tool.id}:openRows`);
       const openRows = Array.isArray(rawOpenRows) ? (rawOpenRows as unknown[]) : [];
@@ -1152,7 +1146,7 @@ function pushToolCall(
     const headline = runInBackground ? t('tools.agent.backgroundAgent') : t('tools.agent.foregroundAgent');
     builder.pushBlock(headline);
     builder.pushBlock(`${displayStatus === 'ok' ? 1 : 0} / 1`);
-    if (isToolCardOpen(state, tool.id, false, 'expanded')) {
+    if (isToolCardOpen(state, tool.id, true, 'expanded')) {
       builder.pushBlock(description || subagentType || toolLabel(t, tool.name));
       const agentType = description ? subagentType : '';
       const boundModel = ctx.resolveAgentModel?.(tool.id, agentTarget);

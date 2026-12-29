@@ -199,7 +199,7 @@ describe('swarm tool row', () => {
     expect(html.match(/aria-expanded/g)).toHaveLength(1);
   });
 
-  it('keeps rows minimal: no agent type in the title, no activity text, type moves to the header', async () => {
+  it('keeps rows minimal: shows member name without activity text or summary header card', async () => {
     const html = await renderSwarm(swarmTool({ description: 'd' }), [
       member('a', 'working', {
         name: '12 路代码审查 #3 (explore)',
@@ -209,20 +209,20 @@ describe('swarm tool row', () => {
     ]);
     expect(html).toContain('12 路代码审查 #3');
     expect(html).not.toContain('(explore)');
-    expect(html.match(/explore/g)).toHaveLength(1);
+    expect(html).not.toContain('sw-head');
     expect(html).not.toContain('The user manually');
     expect(html).not.toContain('sw-act');
     expect(html).not.toContain('sw-body');
   });
 
-  it('hides the header type when any member lacks an agent type', async () => {
+  it('lists member names directly in the member list without a type summary block', async () => {
     const html = await renderSwarm(swarmTool({ description: 'd' }), [
       member('a', 'working', { name: 'task A (explore)', subagentType: 'explore' }),
       member('b', 'working', { name: 'task B' }),
     ]);
-    expect(html).toContain('task A (explore)');
+    expect(html).toContain('task A');
     expect(html).toContain('task B');
-    expect(html.match(/explore/g)).toHaveLength(1);
+    expect(html).not.toContain('sw-head');
   });
 
   it('never overrides a row name with the action it performs', async () => {

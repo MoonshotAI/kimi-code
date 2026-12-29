@@ -175,3 +175,50 @@
 .tool-line.soft .tl-body .op {
   color: var(--color-text-faint);
 }
+
+.tp-mono-row {
+  margin: 0;
+  padding: 0 var(--space-1);
+  box-sizing: border-box;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+  font-feature-settings: "liga" 0, "calt" 0;
+  font-variant-ligatures: none;
+  color: var(--color-text-muted);
+  text-align: left;
+}
+
+.tp-mono-meta {
+  color: var(--color-text-faint);
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+}
+
+.tool-shimmer-text {
+  background-image: linear-gradient(
+    100deg,
+    var(--color-text-faint) 0%,
+    var(--color-text-faint) 38%,
+    var(--color-text) 50%,
+    var(--color-text-faint) 62%,
+    var(--color-text-faint) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: tool-text-sweep 1.8s steps(30) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-shimmer-text {
+    animation: none;
+    background: none;
+    color: var(--color-text-muted);
+  }
+}
