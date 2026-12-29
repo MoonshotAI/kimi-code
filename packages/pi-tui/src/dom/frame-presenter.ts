@@ -32,6 +32,8 @@ export interface PresentedImage {
 export interface PresentOptions {
 	readonly fullRedraw: boolean;
 	readonly rewriteRows?: boolean;
+	/** The only rows that can differ from the frame presented last. Every row is compared when this is left out. */
+	readonly dirtyRows?: readonly number[];
 	/** Kitty frees the data of an image that has no placement when the screen is cleared. */
 	readonly screenClearFreesImages?: boolean;
 	readonly before?: string;
@@ -85,7 +87,7 @@ export class FramePresenter {
 		if (hasNewSize && options.screenClearFreesImages) eraseRowFirst = ERASE_LINE;
 		else if (hasNewSize) output += CLEAR_SCREEN;
 
-		const changed = rewrite ? rowsOf(next) : changedRows(shown, next);
+		const changed = rewrite ? rowsOf(next) : changedRows(shown, next, options.dirtyRows);
 		const canScroll = this.scrollsRows && !rewrite && images.length === 0;
 		const scroll = canScroll ? findRowScroll(shown, next, changed) : undefined;
 		if (scroll) output += applyRowScroll(shown, next, scroll, this.colorMode);
@@ -177,9 +179,9 @@ function rowsOf(buffer: CellBuffer): number[] {
 	return Array.from({ length: buffer.height }, (_, y) => y);
 }
 
-function changedRows(shown: CellBuffer, next: CellBuffer): number[] {
+function changedRows(shown: CellBuffer, next: CellBuffer, rows: readonly number[] = rowsOf(next)): number[] {
 	const changed: number[] = [];
-	for (let y = 0; y < next.height; y++) {
+	for (const y of rows) {
 		const row = y * next.width;
 		for (let index = row; index < row + next.width; index++) {
 			if (sameCell(shown, index, next, index)) continue;

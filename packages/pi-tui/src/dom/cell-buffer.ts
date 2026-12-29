@@ -386,6 +386,18 @@ export class CellBuffer {
 		this.forgetPainters();
 	}
 
+	clearRow(y: number): void {
+		const start = y * this.width;
+		const end = start + this.width;
+		this.chars.fill(SPACE, start, end);
+		this.fg.fill(0, start, end);
+		this.bg.fill(0, start, end);
+		this.attrs.fill(0, start, end);
+		this.links.fill("", start, end);
+		this.hrefs.fill("", start, end);
+		if (this.paintersRecorded) this.painters.fill(undefined, start, end);
+	}
+
 	copyFrom(source: CellBuffer): void {
 		this.copyRowsFrom(source, 0, source.height - 1);
 	}

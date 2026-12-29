@@ -2178,6 +2178,8 @@ export class TuiAltScreen extends AltScreenTuiBase {
 	private previousScreenWidth = 0;
 	private previousScreenHeight = 0;
 	private cells: CellBuffer | undefined;
+	/** The line each row of `cells` was written from. */
+	private cellLines: string[] = [];
 	private readonly parsedRows = new FrameCache((line: string) => parseAnsiLine(line));
 	private readonly framePresenter = new FramePresenter("truecolor", this.terminal.scrollsRows);
 	private readonly screenRows = this.createScreenRowModel(() => this.previousScreen);
@@ -2224,10 +2226,11 @@ export class TuiAltScreen extends AltScreenTuiBase {
 		if (this.cells?.width !== width || this.cells.height !== height) {
 			this.cells = new CellBuffer(width, height);
 			this.cells.recordsPainters = false;
+			this.cellLines = [];
 		}
 		const cells = this.cells;
-		cells.clear();
 		const images: PresentedImage[] = [];
+		const dirtyRows: number[] = [];
 		for (let row = 0; row < height; row++) {
 			let line = imageFrame.lines[row] ?? "";
 			if (isImageLine(line)) {
@@ -2235,12 +2238,19 @@ export class TuiAltScreen extends AltScreenTuiBase {
 				images.push(...placed.images);
 				line = placed.text;
 			}
-			if (line.length > 0) cells.writeLine(this.parsedRows.get(line), 0, row, 0, width);
+			// A line that scrolls is on another row in the next frame, so its parsed form is kept while it is on screen.
+			const parsed = this.parsedRows.get(line);
+			if (line === this.cellLines[row]) continue;
+			cells.clearRow(row);
+			cells.writeLine(parsed, 0, row, 0, width);
+			this.cellLines[row] = line;
+			dirtyRows.push(row);
 		}
 		this.parsedRows.endFrame();
 		const output = this.framePresenter.present(cells, {
 			fullRedraw,
 			rewriteRows: imageFrame.rewriteRows,
+			dirtyRows,
 			screenClearFreesImages: imageFrame.screenClearFreesImages,
 			before: imageFrame.before,
 			images,

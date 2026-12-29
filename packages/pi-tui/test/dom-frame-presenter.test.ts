@@ -144,6 +144,16 @@ describe("FramePresenter", () => {
 		assert.deepStrictEqual(terminal.getViewport(), reference.getViewport());
 	});
 
+	it("compares only the rows it is told can differ", () => {
+		const presenter = new FramePresenter();
+		const options = { fullRedraw: false, cursor: null, showHardwareCursor: false };
+		presenter.present(bufferWithLines(10, ["one", "two", "three"]), { ...options, fullRedraw: true });
+		const next = bufferWithLines(10, ["one", "twO", "threE"]);
+
+		assert.strictEqual(presenter.present(next, { ...options, dirtyRows: [1] }), `${BEGIN}\x1b[2;3HO\x1b[?25l${END}`);
+		assert.strictEqual(presenter.present(next, { ...options, dirtyRows: [] }), "");
+	});
+
 	it("writes the cells that changed, and erases what a shorter row leaves once the rest is written", async () => {
 		const presenter = new FramePresenter();
 		const options = { fullRedraw: false, cursor: null, showHardwareCursor: false };
