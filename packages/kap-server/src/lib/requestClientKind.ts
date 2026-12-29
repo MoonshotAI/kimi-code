@@ -39,8 +39,9 @@ export function isLocalDesktopRequest(
     readonly raw?: { readonly socket?: { readonly remoteAddress?: string | undefined } };
   },
 ): boolean {
+  const kind = requestClientKind(core, req);
   return (
-    requestClientKind(core, req) === 'desktop' &&
+    (kind === 'desktop' || kind === 'desktop/rc') &&
     req.raw?.socket?.remoteAddress !== HOST_BRIDGE_REMOTE_ADDRESS
   );
 }

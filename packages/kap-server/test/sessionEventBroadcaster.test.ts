@@ -1313,7 +1313,7 @@ describe('SessionEventBroadcaster', () => {
       }
     });
 
-    it('sends project chat events only to the local desktop target and normalizes their visibility', async () => {
+    it('sends project chat events only to local desktop and RC desktop targets and normalizes their visibility', async () => {
       const desktopBc = new SessionEventBroadcaster({
         core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
         conversations: conversationService(conversations),
@@ -1411,13 +1411,16 @@ describe('SessionEventBroadcaster', () => {
         const sessionFrames = (frames: BroadcastFrame[]) =>
           frames.filter((frame): frame is Extract<BroadcastFrame, { type: 'session' }> => frame.type === 'session');
         await vi.waitFor(() => expect(sessionFrames(localDesktop.envelopes)).toHaveLength(3));
+        await vi.waitFor(() => expect(sessionFrames(rcDesktop.envelopes)).toHaveLength(3));
 
-        expect(sessionFrames(localDesktop.envelopes).map((frame) => [frame.session.id, frame.session.visibility])).toEqual([
-          ['s-proj-wire', ['desktop']],
-          ['s-mask-only-wire', ['desktop']],
-          ['s-ordinary', ['desktop', 'cli']],
-        ]);
-        for (const view of [rcDesktop, cli, vscode, acp, bridge]) {
+        for (const view of [localDesktop, rcDesktop]) {
+          expect(sessionFrames(view.envelopes).map((frame) => [frame.session.id, frame.session.visibility])).toEqual([
+            ['s-proj-wire', ['desktop']],
+            ['s-mask-only-wire', ['desktop']],
+            ['s-ordinary', ['desktop', 'cli']],
+          ]);
+        }
+        for (const view of [cli, vscode, acp, bridge]) {
           expect(sessionFrames(view.envelopes).map((frame) => frame.session.id)).toEqual(['s-ordinary']);
         }
       } finally {

@@ -338,7 +338,7 @@ describe('server /api/v1/sessions list', () => {
     expect(batch.status).toBe(404);
   });
 
-  it('shows Tower Project chats only to the local non-RC desktop caller and never to other clients', async () => {
+  it('shows local Tower Project chats to the local desktop and RC desktop callers and never to other clients', async () => {
     const projectSummaries: SessionSummary[] = [
       {
         id: 'proj-chat',
@@ -427,11 +427,15 @@ describe('server /api/v1/sessions list', () => {
       expect(projectItem?.visibility).toEqual(['desktop']);
       expect(projectItem?.project_id).toBe('atlas-00000001');
 
-      expect(await idsFor({ 'x-kimi-caller-client-kind': 'desktop/rc' })).toEqual(['ordinary-gui']);
+      expect(await idsFor({ 'x-kimi-caller-client-kind': 'desktop/rc' })).toEqual([
+        'proj-chat',
+        'marked-only',
+        'ordinary-gui',
+      ]);
       expect(await idsFor({
         'x-kimi-caller-client-kind': 'desktop',
         'x-kimi-access-channel': 'rc',
-      })).toEqual(['ordinary-gui']);
+      })).toEqual(['proj-chat', 'marked-only', 'ordinary-gui']);
       for (const clientKind of ['cli', 'cli/web', 'cli/rc', 'vscode', 'acp']) {
         const ids = await idsFor({ 'x-kimi-caller-client-kind': clientKind });
         expect(ids).not.toContain('proj-chat');

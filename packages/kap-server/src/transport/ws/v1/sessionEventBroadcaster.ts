@@ -1028,9 +1028,10 @@ export class SessionEventBroadcaster {
     for (const target of this.globalTargets) {
       if (onlyTarget !== undefined && target !== onlyTarget) continue;
       if (projectSession && event.type === 'session') {
+        const targetKind = target.clientKind ?? bootstrapKind;
         if (this.nonLocalProjectIds.has(event.session.id)) continue;
         if (target.viaHostBridge === true || event.session.host_id !== undefined) continue;
-        if ((target.clientKind ?? bootstrapKind) !== 'desktop') continue;
+        if (targetKind !== 'desktop' && targetKind !== 'desktop/rc') continue;
       } else if (target.viaHostBridge !== true) {
         if (hiddenWorkspace) continue;
         if (hiddenSession && deletedTargets?.has(target) !== true) continue;

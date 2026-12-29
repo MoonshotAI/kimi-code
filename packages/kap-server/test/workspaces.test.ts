@@ -247,11 +247,11 @@ describe('server-v2 /api/v1/workspaces', () => {
         const listedFolders = (await (await fetch(`${base}/api/v1/workspaces`, { headers } as never)).json()) as Envelope<ListWire>;
         const sessionIds = listedSessions.data.items.map((item) => item.id);
         const folderIds = listedFolders.data.items.map((item) => item.id);
-        const desktop = kind === 'desktop';
+        const desktop = kind === 'desktop' || kind === 'desktop/rc';
         expect({ kind, chat: sessionIds.includes(chat.id), folder: folderIds.includes(chatFolder) }).toEqual({
           kind,
           chat: desktop,
-          folder: kind === 'desktop' || kind === 'desktop/rc',
+          folder: desktop,
         });
         expect(sessionIds).toContain(ordinary.get(kind)!.id);
         expect(folderIds).toContain(ordinary.get(kind)!.folder);
