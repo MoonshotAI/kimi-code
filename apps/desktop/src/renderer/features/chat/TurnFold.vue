@@ -14,6 +14,7 @@ import ContextCueRow from './ContextCueRow.vue';
 import NotificationCard from './NotificationCard.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
 import { useTextTruncation } from './useTextTruncation';
+import './foldChevron.css';
 import { useDebugContextOverlay } from '../../client/composables';
 import { formatDuration } from '../../core/lib';
 import { renderBlockKey, toolNoteCue, turnWorkMs, type AssistantRenderBlock } from '../chatTurnRendering';
@@ -272,28 +273,6 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   white-space: nowrap;
   font-weight: var(--weight-regular);
 }
-.tf-car {
-  color: inherit;
-  flex: none;
-  width: 12px;
-  height: 12px;
-  opacity: 0;
-  transition: transform var(--duration-base) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
-}
-.tf-head:hover .tf-car,
-.tf-head:focus-visible .tf-car,
-.turn-fold.open .tf-car {
-  opacity: 1;
-}
-.turn-fold.open .tf-car {
-  transform: rotate(90deg);
-}
-@media (hover: none), (pointer: coarse) {
-  .tf-car {
-    opacity: 1;
-  }
-}
-
 .tf-body {
   display: grid;
   grid-template-rows: minmax(0, 0fr);

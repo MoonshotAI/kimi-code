@@ -14,6 +14,7 @@ import { useAnimatedFoldBody } from './useAnimatedFoldBody';
 import { useScrollFade } from './useScrollFade';
 import { useTextTruncation } from './useTextTruncation';
 import './scrollFade.css';
+import './foldChevron.css';
 import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
 import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
 import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
@@ -335,28 +336,6 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 .ar-sep {
   color: var(--color-text-faint);
 }
-.ar-car {
-  color: inherit;
-  flex: none;
-  width: 12px;
-  height: 12px;
-  opacity: 0;
-  transition: transform var(--duration-base) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
-}
-.ar-head:hover .ar-car,
-.ar-head:focus-visible .ar-car,
-.activity-run.open .ar-car {
-  opacity: 1;
-}
-.activity-run.open .ar-car {
-  transform: rotate(90deg);
-}
-@media (hover: none), (pointer: coarse) {
-  .ar-car {
-    opacity: 1;
-  }
-}
-
 .ar-body {
   display: grid;
   grid-template-rows: minmax(0, 0fr);

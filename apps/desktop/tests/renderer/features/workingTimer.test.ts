@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { vi } from 'vitest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../src/renderer/markdown', async () => {
   const vue = await import('vue');

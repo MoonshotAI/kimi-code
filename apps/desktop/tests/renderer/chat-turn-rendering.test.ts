@@ -101,9 +101,7 @@ describe('assistantRenderBlocks', () => {
     const rendered = assistantRenderBlocks(assistantTurn([toolBlock('a')]));
     expect(rendered).toHaveLength(1);
     expect(rendered[0]?.kind).toBe('activity-run');
-    if (rendered[0]?.kind === 'activity-run') {
-      expect(rendered[0].items).toEqual([{ kind: 'tool', tool: tool('a'), sourceIndex: 0 }]);
-    }
+    expect(rendered[0]).toMatchObject({ kind: 'activity-run', items: [{ kind: 'tool', tool: tool('a'), sourceIndex: 0 }] });
   });
 
   it('folds mixed kinds into one run — runs need not be homogeneous', () => {
@@ -239,9 +237,7 @@ describe('assistantRenderBlocks', () => {
     }
     expect(rendered[1]).toMatchObject({ sourceIndex: 2 });
     expect(rendered[2]?.kind).toBe('activity-run');
-    if (rendered[2]?.kind === 'activity-run') {
-      expect(rendered[2].items[0]).toMatchObject({ sourceIndex: 3, tool: { id: 'c' } });
-    }
+    expect(rendered[2]).toMatchObject({ kind: 'activity-run', items: [{ sourceIndex: 3, tool: { id: 'c' } }] });
   });
 
   it('renders a notification in place when no run is open', () => {
