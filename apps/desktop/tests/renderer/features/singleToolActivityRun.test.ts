@@ -6,6 +6,7 @@ import { IconResolverKey } from '../../../src/renderer/ui';
 import { HistoryStateKey } from '../../../src/renderer/core/contracts';
 import ActivityRun from '../../../src/renderer/features/chat/ActivityRun.vue';
 import type { ActivityItem } from '../../../src/renderer/features/chatTurnRendering';
+import { useActivityRunFolding } from '../../../src/renderer/client/composables/useActivityRunFolding';
 
 vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'));
 
@@ -24,13 +25,14 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useActivityRunFolding().setActivityRunFolding(true);
   app?.unmount();
   app = null;
   host.remove();
 });
 
-function mountRun(items: ActivityItem[], history: Map<string, unknown>): HTMLElement {
-  app = createApp({ render: () => h(ActivityRun, { items, streaming: false, live: false }) });
+function mountRun(items: ActivityItem[], history: Map<string, unknown>, forceOpen = false): HTMLElement {
+  app = createApp({ render: () => h(ActivityRun, { items, streaming: false, live: false, forceOpen }) });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.provide(HistoryStateKey, history);
   app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
@@ -82,5 +84,49 @@ describe('single tool ActivityRun', () => {
     await nextTick();
     expect(root.querySelectorAll('.ar-head')).toHaveLength(1);
     expect(root.querySelector('.ar-sum')?.textContent).toBeTruthy();
+  });
+});
+
+describe('ActivityRun flat mode height cap exemption', () => {
+  const groupItems: ActivityItem[] = [
+    { kind: 'tool', sourceIndex: 0, tool: { id: 't1', name: 'Read', arg: JSON.stringify({ path: '/repo/a.ts' }), status: 'ok', output: ['a'] } as never },
+    { kind: 'tool', sourceIndex: 1, tool: { id: 't2', name: 'Read', arg: JSON.stringify({ path: '/repo/b.ts' }), status: 'ok', output: ['b'] } as never },
+  ];
+
+  it('does not cap height, scroll or fade when activityRunFolding is off', async () => {
+    useActivityRunFolding().setActivityRunFolding(false);
+    const root = mountRun(groupItems, new Map<string, unknown>());
+    await nextTick();
+
+    expect(root.querySelector('.ar-head')).toBeNull();
+    const inner = root.querySelector('.ar-body-inner')!;
+    expect(inner.classList.contains('is-capped')).toBe(false);
+    expect(inner.classList.contains('scroll-fade-region')).toBe(false);
+    expect(inner.getAttribute('role')).toBeNull();
+    expect(inner.getAttribute('data-fade')).toBeNull();
+    expect(inner.style.getPropertyValue('--ar-extra')).toBe('');
+  });
+
+  it('still caps height when activityRunFolding is on and the group is expanded', async () => {
+    useActivityRunFolding().setActivityRunFolding(true);
+    const root = mountRun(groupItems, new Map<string, unknown>());
+    await nextTick();
+
+    root.querySelector<HTMLElement>('.ar-head')!.click();
+    await nextTick();
+    await vi.waitFor(() => {
+      expect(root.querySelector('.ar-body-inner.is-capped')).not.toBeNull();
+    });
+  });
+
+  it('does not cap height, scroll or fade in inspector forceOpen mode even when activityRunFolding is on', async () => {
+    useActivityRunFolding().setActivityRunFolding(true);
+    const root = mountRun(groupItems, new Map<string, unknown>(), true);
+    await nextTick();
+
+    const inner = root.querySelector('.ar-body-inner')!;
+    expect(inner.classList.contains('is-capped')).toBe(false);
+    expect(inner.classList.contains('scroll-fade-region')).toBe(false);
+    expect(inner.getAttribute('role')).toBeNull();
   });
 });

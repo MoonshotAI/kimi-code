@@ -92,6 +92,7 @@ const { activityRunFolding } = useActivityRunFolding();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 const effectiveOpen = computed(() => props.forceOpen || !activityRunFolding.value || open.value);
 const { bodyMounted, bodyOpen, bodyStyle, foldOnCompletion } = useAnimatedFoldBody(effectiveOpen, open);
+const limitBodyHeight = computed(() => bodyOpen.value && activityRunFolding.value && !props.forceOpen);
 
 const bodyInnerEl = ref<HTMLElement | null>(null);
 
@@ -105,7 +106,7 @@ function updateExtraHeight(el: HTMLElement): void {
   if (el.style.getPropertyValue('--ar-extra') !== value) el.style.setProperty('--ar-extra', value);
 }
 
-const { fade, scrollable, followToEnd, resetToStart } = useScrollFade(bodyInnerEl, bodyOpen, updateExtraHeight);
+const { fade, scrollable, followToEnd, resetToStart } = useScrollFade(bodyInnerEl, limitBodyHeight, updateExtraHeight);
 
 watch(effectiveOpen, (next) => {
   if (next) nextTick(() => (runStatus.value === 'running' ? followToEnd(true) : resetToStart()));
@@ -234,7 +235,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
       <div
         ref="bodyInnerEl"
         class="ar-body-inner"
-        :class="{ 'scroll-fade-region': bodyOpen }"
+        :class="{ 'scroll-fade-region': limitBodyHeight, 'is-capped': limitBodyHeight }"
         :data-fade="fade || undefined"
         :tabindex="scrollable ? 0 : undefined"
         :role="scrollable ? 'region' : undefined"
@@ -352,6 +353,8 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 }
 .ar-body.open > .ar-body-inner {
   opacity: 1;
+}
+.ar-body.open > .ar-body-inner.is-capped {
   max-height: calc(min(18rem, 50dvh) + var(--ar-extra, 0px));
   overflow-y: auto;
   overflow-x: hidden;
