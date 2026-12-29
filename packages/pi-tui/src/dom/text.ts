@@ -525,7 +525,6 @@ function mergeAdjacentStrings(list: InlineNode[]): void {
 function detachSpan(span: Span, relayout: boolean, mergeStrings = true): void {
 	const parent = span.parentElement;
 	if (!(parent instanceof TextBlock || parent instanceof Span)) return;
-	const wasConnected = parent.isConnected;
 	const block = blockAround(parent);
 	const observer = block ? textObserverOf(block) : undefined;
 	const where = observer ? renderedStartOf(span) : undefined;
@@ -542,7 +541,14 @@ function detachSpan(span: Span, relayout: boolean, mergeStrings = true): void {
 		invalidateLayout(block);
 	}
 	if (observer && where && deleted > 0) observer[textReplacedSymbol]!(where.block, where.start, deleted, 0);
-	if (wasConnected) notifyDisconnected(span);
+	spansLeft(parent, [span]);
+}
+
+/** Takes the focus from the spans that left the container, and tells them if they left a document with that. */
+function spansLeft(container: TextBlock | Span, spans: readonly Span[]): void {
+	if (!container.isConnected) return;
+	dropLostFocus(rootOf(container));
+	for (const span of spans) notifyDisconnected(span);
 }
 
 /** Takes the spans among the nodes out of where they are, in the order they were given, as a browser does to move them. */
@@ -654,11 +660,7 @@ function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode
 		const observer = block ? textObserverOf(block) : undefined;
 		const where = observer ? renderedStartOf(container) : undefined;
 		const deleted = where ? renderedLengthOfList(container[contentSymbol].nodes) : 0;
-		const wasConnected = container.isConnected;
-		const removed = clearInlineNodes(container);
-		if (wasConnected) {
-			for (const span of removed) notifyDisconnected(span);
-		}
+		spansLeft(container, clearInlineNodes(container));
 		const edit = where ? { block: where.block, start: where.start, deleted } : undefined;
 		finishInlineInsert(container, 0, dedupeInlineNodes(nodes), edit, observer);
 	});
@@ -720,7 +722,7 @@ function mutateAroundSpan(
 			list.splice(insertIdx, 1);
 			target[layoutSymbol].parent = null;
 			syncChildren(parent);
-			if (parent.isConnected) notifyDisconnected(target);
+			spansLeft(parent, [target]);
 		}
 		const edit = where ? { block: where.block, start, deleted } : undefined;
 		finishInlineInsert(parent, insertIdx, dedupeInlineNodes(rawNodes), edit, observer);
@@ -795,7 +797,6 @@ function reconcileInlineNodes(container: TextBlock | Span, nextNodes: InlineNode
 
 	if (prefix === oldNodes.length && prefix === nextNodes.length) return mutated;
 
-	const wasConnected = container.isConnected;
 	const oldTail = oldNodes.splice(prefix);
 	const disconnected: Span[] = [];
 	for (const node of oldTail) {
@@ -816,8 +817,8 @@ function reconcileInlineNodes(container: TextBlock | Span, nextNodes: InlineNode
 	}
 	mergeAdjacentStrings(oldNodes);
 	syncChildren(container);
-	if (wasConnected) {
-		for (const span of disconnected) notifyDisconnected(span);
+	spansLeft(container, disconnected);
+	if (container.isConnected) {
 		for (const span of connected) notifyConnected(span);
 	}
 	return true;

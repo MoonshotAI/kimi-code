@@ -3,12 +3,20 @@ import { describe, it } from "node:test";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { Dialog } from "../src/dom/dialog.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
-import { Box, dispatchEvent, type Element, isFocusedElement, ScrollView, topLayerOf } from "../src/dom/element.ts";
+import {
+	Box,
+	dispatchEvent,
+	type Element,
+	isFocusedElement,
+	layoutSymbol,
+	ScrollView,
+	topLayerOf,
+} from "../src/dom/element.ts";
 import { TuiKeyboardEvent, TuiPasteEvent } from "../src/dom/events.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { DocumentPointer, type PointerInput } from "../src/dom/pointer.ts";
 import { Popover } from "../src/dom/popover.ts";
-import { Span, TextBlock } from "../src/dom/text.ts";
+import { reconcileTextWhileLayingOut, Span, TextBlock } from "../src/dom/text.ts";
 import { withoutScrollbars } from "./dom-scroll-bars.ts";
 
 function createHarness(columns = 30, rows = 10) {
@@ -181,6 +189,71 @@ describe("DOM focus and events", () => {
 		assert.strictEqual(document.activeElement, link);
 		link.hidden = true;
 		assert.strictEqual(document.activeElement, null);
+	});
+
+	it("takes the focus from a Span that leaves its place, though it is put back at once, as from any element", () => {
+		const changes: Record<string, (span: Span, block: TextBlock, other: TextBlock) => void> = {
+			"remove()": (span) => span.remove(),
+			"replaceWith()": (span) => span.replaceWith("plain"),
+			"replaceWith() around itself": (span) => span.replaceWith("plain", span),
+			"textContent of the block": (_span, block) => {
+				block.textContent = "plain";
+			},
+			"replaceChildren()": (_span, block) => block.replaceChildren(),
+			"replaceChildren() with itself": (span, block) => block.replaceChildren(span),
+			"append() to the same block": (span, block) => block.append(span),
+			"append() to another block": (span, _block, other) => other.append(span),
+			"before() of a sibling": (span, block) => (block.children[1] as Span).before(span),
+			"remove() of the Span around it": (span) => span.parentElement!.remove(),
+			"new text while it is laid out": (_span, block) => reconcileTextWhileLayingOut(block, ["plain"]),
+		};
+		for (const [name, change] of Object.entries(changes)) {
+			const { document } = createHarness();
+			const [span, block, other] = [new Span("link"), new TextBlock(), new TextBlock("other ")];
+			span.focusable = true;
+			block.append(name.includes("around it") ? new Span(span) : span, new Span("sibling"));
+			for (const each of [block, other]) each.style["&:focus-within"] = { bold: true };
+			document.root.append(block, other);
+			const blurred: string[] = [];
+			span.addEventListener("blur", () => blurred.push(name));
+			const shows = () => [block, other].map((each) => each[layoutSymbol].style.bold === true);
+			span.focus();
+			assert.deepStrictEqual([document.activeElement, shows()], [span, [true, false]], name);
+
+			change(span, block, other);
+			assert.deepStrictEqual([document.activeElement, shows(), blurred], [null, [false, false], []], name);
+		}
+	});
+
+	it("leaves the focus on a Span whose siblings or own text change", () => {
+		const { document } = createHarness();
+		const [span, sibling, block] = [new Span("link"), new Span("sibling"), new TextBlock()];
+		span.focusable = true;
+		block.append(span, sibling);
+		document.root.append(block);
+		span.focus();
+		sibling.remove();
+		block.append(" more");
+		span.textContent = "another link";
+		reconcileTextWhileLayingOut(block, [span, " and more"]);
+		assert.strictEqual(document.activeElement, span);
+	});
+
+	it("takes the focus from a Span before disconnectedCallback() runs", () => {
+		const { document } = createHarness();
+		const active: unknown[] = [];
+		class Link extends Span {
+			override disconnectedCallback(): void {
+				active.push(document.activeElement);
+			}
+		}
+		const [link, block] = [new Link("link"), new TextBlock()];
+		link.focusable = true;
+		block.append(link);
+		document.root.append(block);
+		link.focus();
+		link.remove();
+		assert.deepStrictEqual(active, [null]);
 	});
 
 	it("prevents focusing detached, hidden, closed-top-layer, or modal-inert elements", () => {
