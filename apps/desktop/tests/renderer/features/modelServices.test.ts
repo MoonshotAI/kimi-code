@@ -131,7 +131,7 @@ const notices = () => [
 ];
 const listed = () => [...host.querySelectorAll('.pp-row')].slice(1).map(textOf);
 const listRow = (name: string, type: string, count: number) =>
-  `${name} ${type} ${msg('providers.modelCount', { count })}`;
+  `${name} ${type} ${msg('providers.modelCount', { count }, count)}`;
 const visibleForm = (): HTMLElement =>
   [...host.querySelectorAll<HTMLElement>('.pf')].find((el) => !isHidden(el))!;
 const sourceSelect = () => getByRole(host, 'combobox', { name: msg('providers.fieldSource') });

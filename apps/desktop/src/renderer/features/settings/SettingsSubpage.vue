@@ -62,9 +62,6 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .settings-subpage-head {
-  margin-bottom: var(--space-6);
-}
-.settings-subpage-head:has(.settings-subpage-desc) {
   margin-bottom: var(--space-4);
 }
 .settings-subpage-back {

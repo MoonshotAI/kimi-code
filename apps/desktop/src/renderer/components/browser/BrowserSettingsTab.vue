@@ -648,10 +648,11 @@ onUnmounted(() => {
 }
 .bsp-nav {
   flex: none;
+  align-self: flex-start;
 }
 .bsp-toolbar .ui-search-field {
-  flex: 1 1 96px;
-  min-width: 96px;
+  flex: 1 1 160px;
+  min-width: min(160px, 100%);
 }
 .bsp-icon-18,
 .bsp-item-actions :deep(.kw-icon) {

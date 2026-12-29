@@ -182,8 +182,8 @@ onMounted(() => void refresh());
   margin-bottom: var(--space-3);
 }
 .browser-sites-toolbar .ui-search-field {
-  flex: 1 1 96px;
-  min-width: 96px;
+  flex: 1 1 160px;
+  min-width: min(160px, 100%);
 }
 .browser-sites-list-notice {
   margin-bottom: var(--space-3);

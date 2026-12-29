@@ -12,7 +12,7 @@ export default {
   keyNotSet: 'key not set',
   managedBadge: 'OAuth',
   kimiSubscription: 'Kimi Subscription',
-  modelCount: '{count} models',
+  modelCount: '{count} model | {count} models',
   confirmDelete: 'Confirm delete?',
   refresh: 'Refresh',
   delete: 'Delete',

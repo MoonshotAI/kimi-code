@@ -28,7 +28,7 @@ const { t } = useI18n();
     <template #trail>
       <slot name="trail">
         <span v-if="modelCount !== undefined" class="pp-count">
-          {{ t('providers.modelCount', { count: modelCount }) }}
+          {{ t('providers.modelCount', { count: modelCount }, modelCount) }}
         </span>
         <Icon name="chevron-right" size="sm" class="pp-chev" />
       </slot>

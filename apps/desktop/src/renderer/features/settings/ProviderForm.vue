@@ -619,7 +619,7 @@ const editTitle = computed(() =>
       <div v-if="registry === undefined" class="provider-form__field">
         <div class="provider-form__label">
           {{ t('providers.fieldModels') }}<span class="provider-form__req">*</span>
-          <span class="provider-form__hint-inline">{{ t('providers.modelCount', { count: form.models.length }) }}</span>
+          <span class="provider-form__hint-inline">{{ t('providers.modelCount', { count: form.models.length }, form.models.length) }}</span>
           <span class="provider-form__spacer" />
           <button
             v-if="!registryLocked"

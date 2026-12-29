@@ -475,7 +475,7 @@ async function submitRegistry(): Promise<void> {
                   </template>
                 </span>
                 <template #trail>
-                  <span class="ap-count">{{ t('providers.modelCount', { count: entry.models.length }) }}</span>
+                  <span class="ap-count">{{ t('providers.modelCount', { count: entry.models.length }, entry.models.length) }}</span>
                   <Icon name="chevron-right" size="lg" class="ap-chev" />
                 </template>
               </SettingsRow>
@@ -588,7 +588,7 @@ async function submitRegistry(): Promise<void> {
       <div class="provider-form__field">
         <div class="provider-form__label">
           {{ t('providers.fieldModels') }}<span class="provider-form__req">*</span>
-          <span class="provider-form__hint-inline">{{ t('providers.modelCount', { count: importForm.models.length }) }}</span>
+          <span class="provider-form__hint-inline">{{ t('providers.modelCount', { count: importForm.models.length }, importForm.models.length) }}</span>
         </div>
         <ProviderModelTable
           v-model="importForm.models"
