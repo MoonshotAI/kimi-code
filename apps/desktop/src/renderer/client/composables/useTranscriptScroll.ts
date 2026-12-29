@@ -174,7 +174,15 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     }
     adapter = createDomScrollAdapter({ scroller: el, model, list: runtime.listRoot, applyLayout });
     runtime.setAdapter(adapter);
-    const next = createScrollController(adapter, { followThreshold: TRANSCRIPT_FOLLOW_THRESHOLD_PX, ...options.controller, onChange });
+    const next = createScrollController(adapter, {
+      followThreshold: TRANSCRIPT_FOLLOW_THRESHOLD_PX,
+      ...options.controller,
+      onChange,
+      onWrite(top, reason) {
+        if (reason === 'animate' && controller.value?.state.mode.kind === 'navigating') runtime.refreshListOnChange(inLayout);
+        options.controller?.onWrite?.(top, reason);
+      },
+    });
     controller.value = next;
     runtime.replayObserved(next);
     if (dock.value) next.observeAux('dock', dock.value);

@@ -7,6 +7,7 @@ import {
   Icon,
   IconButton,
   isImeKeyEvent,
+  Link,
   Select,
   Textarea,
   Tooltip,
@@ -28,11 +29,16 @@ import {
 } from '../../core/lib';
 import { useConfirmDialog } from '../../client/composables';
 import { hostsStore, modelsStore } from '../../client/stores';
-import SecondaryModelPicker, { type SecondaryModelGroup } from './SecondaryModelPicker.vue';
+import ModelPoolMenu, { type ModelPoolGroup } from './ModelPoolMenu.vue';
+import { ExpandToggle, SettingsRow, SettingsSection } from './ui';
+
+const COLLAPSED_MODEL_ROWS = 3;
+const DESC_AUTOSIZE = { minRows: 2, maxRows: 6 };
+const RULE_AUTOSIZE = { minRows: 4, maxRows: 6 };
 
 const props = defineProps<{
   config?: AppConfig['secondaryModel'];
-  groups: SecondaryModelGroup[];
+  groups: ModelPoolGroup[];
   modelInfoById: Record<string, ModelThinkingInfo>;
 }>();
 
@@ -54,9 +60,7 @@ const editingDescAlias = ref<string | null>(null);
 const descDraft = ref('');
 let descEditOriginal = '';
 const sectionRef = ref<HTMLElement | null>(null);
-const modelListRef = ref<HTMLElement | null>(null);
-const listCanScrollUp = ref(false);
-const listCanScrollDown = ref(false);
+const modelsExpanded = ref(false);
 
 const ruleEditing = ref(false);
 const ruleDraft = ref('');
@@ -82,7 +86,7 @@ const optionById = computed(() => {
   return map;
 });
 
-const pickerGroups = computed<SecondaryModelGroup[]>(() => [
+const menuGroups = computed<ModelPoolGroup[]>(() => [
   ...props.groups,
   ...allProviders.value
     .filter((provider) => !props.groups.some((group) => group.provider === provider))
@@ -93,11 +97,21 @@ const selectedAliases = computed(() => items.value.map((item) => item.alias));
 const isEmptySelection = computed(
   () => !followMain.value && items.value.length === 0 && allProviders.value.length === 0,
 );
+const isUnconfigured = computed(
+  () => followMain.value && items.value.length === 0 && allProviders.value.length === 0,
+);
 const hasInvalidEmptyPool = computed(
   () => !followMain.value && items.value.length === 0 && allProviders.value.length > 0,
 );
-
 const candidateCount = computed(() => items.value.length + (followMain.value ? 1 : 0));
+
+const visibleItems = computed(() =>
+  modelsExpanded.value ? items.value : items.value.slice(0, COLLAPSED_MODEL_ROWS),
+);
+const canToggleModels = computed(() => items.value.length > COLLAPSED_MODEL_ROWS);
+const showRuleAction = computed(
+  () => !ruleEditing.value && (!isUnconfigured.value || rule.value.length > 0),
+);
 
 function emptyProvidersSummary(): string {
   if (allProviders.value.length === 1) {
@@ -113,17 +127,16 @@ const summaryText = computed(() => {
   if (items.value.length === 0 && allProviders.value.length > 0) {
     const emptySummary = emptyProvidersSummary();
     return followMain.value
-      ? `${t('settings.secondaryModelFollowMain')} · ${emptySummary}`
+      ? `${t('settings.followMainModel')} · ${emptySummary}`
       : emptySummary;
   }
-  if (followMain.value && items.value.length === 0) return t('settings.secondaryModelFollowMain');
-  if (candidateCount.value === 1) return optionLabel(items.value[0]!.alias);
-  return t('settings.secondaryModelSelectedCount', { count: candidateCount.value });
+  if (followMain.value && items.value.length === 0) return t('settings.followMainModel');
+  return t('settings.secondaryModelSelectedCount', { n: candidateCount.value }, candidateCount.value);
 });
 
 const candidatesHint = computed(() => {
   if (isEmptySelection.value) return t('settings.secondaryModelHintSelectAtLeastOne');
-  if (followMain.value && items.value.length === 0) return t('settings.secondaryModelHintFollowOnly');
+  if (isUnconfigured.value) return t('settings.secondaryModelHintFollowOnly');
   if (candidateCount.value === 0) return t('settings.secondaryModelHintEmptyProvider');
   if (!followMain.value && items.value.length === 1 && allProviders.value.length === 0) {
     return t('settings.secondaryModelHintFixedSingle', { model: optionLabel(items.value[0]!.alias) });
@@ -189,10 +202,7 @@ function restoreCommittedSelection(): void {
   followMain.value = selection.followMain;
   allProviders.value = selection.allProviders;
   items.value = selection.items;
-  void nextTick(() => {
-    measureListScroll();
-    measureRuleClamp();
-  });
+  void nextTick(measureRuleClamp);
 }
 
 function emitConfig(next: AppConfig['secondaryModel']): void {
@@ -207,14 +217,14 @@ function emitConfig(next: AppConfig['secondaryModel']): void {
 function emitSelection(): void {
   if (isEmptySelection.value) {
     if (pickerOpen.value) {
-      void nextTick(() => {
-        measureListScroll();
-        measureRuleClamp();
-      });
+      void nextTick(measureRuleClamp);
       return;
     }
     followMain.value = true;
   }
+  allProviders.value = allProviders.value.filter(
+    (provider) => (props.groups.find((group) => group.provider === provider)?.options.length ?? 0) > 0,
+  );
   emitConfig(
     buildSecondaryModelConfig({
       followMain: followMain.value,
@@ -223,10 +233,7 @@ function emitSelection(): void {
       rule: rule.value,
     }),
   );
-  void nextTick(() => {
-    measureListScroll();
-    measureRuleClamp();
-  });
+  void nextTick(measureRuleClamp);
 }
 
 function syncFromConfig(next: AppConfig['secondaryModel']): void {
@@ -258,21 +265,13 @@ function syncFromConfig(next: AppConfig['secondaryModel']): void {
   }
   if (ruleEditing.value && selection.rule !== ruleEditOriginal) ruleEditing.value = false;
   ruleExpanded.value = false;
-  void nextTick(() => {
-    measureListScroll();
-    measureRuleClamp();
-  });
+  void nextTick(measureRuleClamp);
 }
 
 watch([() => props.config, () => props.groups], () => syncFromConfig(props.config), {
   immediate: true,
   deep: true,
 });
-
-function onToggleFollow(): void {
-  followMain.value = !followMain.value;
-  emitSelection();
-}
 
 function onToggleProvider(provider: string): void {
   if (allProviders.value.includes(provider)) {
@@ -287,6 +286,11 @@ function onToggleProvider(provider: string): void {
     allProviders.value = [...allProviders.value, provider];
     items.value = arrangeProviderModels(items.value, props.groups, allProviders.value);
   }
+  emitSelection();
+}
+
+function onToggleFollow(): void {
+  followMain.value = !followMain.value;
   emitSelection();
 }
 
@@ -360,6 +364,14 @@ function onEffortChange(alias: string, effort: string): void {
   emitSelection();
 }
 
+function onToggleModelsExpanded(expanded: boolean): void {
+  if (!expanded && editingDescAlias.value !== null) {
+    const index = items.value.findIndex((item) => item.alias === editingDescAlias.value);
+    if (index >= COLLAPSED_MODEL_ROWS) saveDesc();
+  }
+  modelsExpanded.value = expanded;
+}
+
 function hasActiveTextSelection(container: EventTarget | null): boolean {
   if (!(container instanceof Node)) return false;
   const selection = window.getSelection?.();
@@ -372,7 +384,6 @@ function hasActiveTextSelection(container: EventTarget | null): boolean {
 
 function focusDescTrigger(alias: string): void {
   void nextTick(() => {
-    measureListScroll();
     const rows = sectionRef.value?.querySelectorAll<HTMLElement>('.sm-model-row[data-alias]');
     const row = [...(rows ?? [])].find((el) => el.dataset.alias === alias);
     row?.querySelector<HTMLElement>('.sm-second')?.focus({ preventScroll: true });
@@ -407,7 +418,6 @@ function startEditDesc(alias: string): void {
   descEditOriginal = item.description;
   descDraft.value = item.description;
   void nextTick(() => {
-    measureListScroll();
     const row = sectionRef.value?.querySelector<HTMLElement>('.sm-model-row.is-editing');
     row?.scrollIntoView({ block: 'nearest' });
     row?.querySelector<HTMLTextAreaElement>('.sm-desc-ta')?.focus({ preventScroll: true });
@@ -418,7 +428,6 @@ function cancelEditDesc(restoreFocus = false): void {
   const alias = editingDescAlias.value;
   editingDescAlias.value = null;
   if (restoreFocus && alias !== null) focusDescTrigger(alias);
-  else void nextTick(measureListScroll);
 }
 
 function onEditorSaveShortcut(event: KeyboardEvent, save: () => void): void {
@@ -453,8 +462,6 @@ function saveDesc(restoreFocus = false): void {
   if (current && current.description !== description) {
     items.value = items.value.map((item) => (item.alias === alias ? { ...item, description } : item));
     emitSelection();
-  } else {
-    void nextTick(measureListScroll);
   }
   if (restoreFocus) focusDescTrigger(alias);
 }
@@ -503,11 +510,6 @@ function saveRule(restoreFocus = false): void {
   if (restoreFocus) focusRuleTrigger();
 }
 
-function toggleRuleExpanded(): void {
-  ruleExpanded.value = !ruleExpanded.value;
-  void nextTick(measureRuleClamp);
-}
-
 function measureRuleClamp(): void {
   const el = ruleSavedTextRef.value;
   if (!el || ruleExpanded.value) {
@@ -515,17 +517,6 @@ function measureRuleClamp(): void {
     return;
   }
   ruleClamped.value = el.scrollHeight > el.clientHeight + 1;
-}
-
-function measureListScroll(): void {
-  const el = modelListRef.value;
-  if (!el) {
-    listCanScrollUp.value = false;
-    listCanScrollDown.value = false;
-    return;
-  }
-  listCanScrollUp.value = el.scrollTop > 1;
-  listCanScrollDown.value = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
 }
 
 function measureOnResize(target: Ref<HTMLElement | null>, measure: () => void): void {
@@ -542,7 +533,6 @@ function measureOnResize(target: Ref<HTMLElement | null>, measure: () => void): 
   );
 }
 
-measureOnResize(modelListRef, measureListScroll);
 measureOnResize(ruleSavedTextRef, measureRuleClamp);
 void document.fonts?.ready.then(measureRuleClamp);
 
@@ -554,128 +544,124 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="sectionRef" class="sec">
-    <h3 class="sec-title">{{ t('settings.secondaryModelSection') }}</h3>
-    <p v-if="hosts.hosts.length > 0" class="sm-scope-hint">{{ t('settings.secondaryModelHintLocalOnly') }}</p>
-
-    <div class="settings-group">
-      <div class="row sm-candidates-row">
-        <span class="rlabel">
-          {{ t('settings.secondaryModelCandidates') }}
-          <span
-            class="hint"
-            :class="{ 'is-danger': hasInvalidEmptyPool }"
-            :role="hasInvalidEmptyPool ? 'alert' : undefined"
-          >
-            {{ candidatesHint }}
-          </span>
-        </span>
-        <div v-if="pickerGroups.length > 0" class="select-wrap">
-          <SecondaryModelPicker
-            :summary="summaryText"
-            :placeholder="isEmptySelection"
-            :prevent-close="isEmptySelection"
-            :error="hasInvalidEmptyPool"
-            :follow-main="followMain"
-            :selected="selectedAliases"
-            :all-providers="allProviders"
-            :groups="pickerGroups"
-            @open-change="pickerOpen = $event"
-            @discard="restoreCommittedSelection"
-            @toggle-follow="onToggleFollow"
-            @toggle-model="onToggleModel"
-            @toggle-provider="onToggleProvider"
-          />
-        </div>
-        <span v-else class="rvalue">{{ summaryText }}</span>
+  <div ref="sectionRef">
+    <SettingsSection
+      :title="t('settings.secondaryModelSection')"
+      :description="hosts.hosts.length > 0 ? t('settings.secondaryModelHintLocalOnly') : undefined"
+    >
+      <div class="sm-candidates" :role="hasInvalidEmptyPool ? 'alert' : undefined">
+        <SettingsRow
+          lines="two"
+          :tone="hasInvalidEmptyPool || isEmptySelection ? 'danger' : 'neutral'"
+          :label="t('settings.secondaryModelCandidates')"
+          :description="candidatesHint"
+        >
+          <template #trail>
+            <ModelPoolMenu
+              v-if="menuGroups.length > 0"
+              :summary="summaryText"
+              :placeholder="isEmptySelection"
+              :prevent-close="isEmptySelection"
+              :error="hasInvalidEmptyPool"
+              :follow-main="followMain"
+              :selected="selectedAliases"
+              :all-providers="allProviders"
+              :groups="menuGroups"
+              @open-change="pickerOpen = $event"
+              @discard="restoreCommittedSelection"
+              @toggle-follow="onToggleFollow"
+              @toggle-model="onToggleModel"
+              @toggle-provider="onToggleProvider"
+            />
+            <span v-else class="sm-value">{{ summaryText }}</span>
+          </template>
+        </SettingsRow>
       </div>
 
-      <div
-        v-if="items.length > 0"
-        class="sm-model-list-wrap"
-        :class="{ 'is-scrollable-up': listCanScrollUp, 'is-scrollable-down': listCanScrollDown }"
-      >
-        <div ref="modelListRef" class="sm-model-list" @scroll="measureListScroll">
-          <div v-if="followMain" class="sm-model-row">
-            <div class="sm-model-head">
-              <div class="sm-line1">
-                <div class="sm-model-info">
-                  <div class="sm-title">
-                    <span class="sm-name">{{ t('settings.secondaryModelFollowMain') }}</span>
-                  </div>
-                  <div class="sm-follow-hint">{{ t('settings.secondaryModelFollowRowHint') }}</div>
+      <div v-if="items.length > 0" class="sm-models">
+        <div v-if="followMain" class="sm-model-row">
+          <div class="sm-model-head">
+            <div class="sm-line1">
+              <div class="sm-model-info">
+                <div class="sm-title">
+                  <span class="sm-name">{{ t('settings.followMainModel') }}</span>
                 </div>
-                <div class="sm-controls">
-                  <IconButton
-                    size="sm"
-                    tone="danger"
-                    :label="t('settings.secondaryModelRemove')"
-                    :tooltip="t('settings.secondaryModelRemove')"
-                    @click="onToggleFollow"
-                  >
-                    <Icon name="close" size="sm" />
-                  </IconButton>
-                </div>
+                <div class="sm-follow-hint">{{ t('settings.secondaryModelFollowRowHint') }}</div>
+              </div>
+              <div class="sm-controls">
+                <IconButton
+                  size="sm"
+                  tone="danger"
+                  :label="t('settings.secondaryModelRemove')"
+                  :tooltip="t('settings.secondaryModelRemove')"
+                  @click="onToggleFollow"
+                >
+                  <Icon name="close" size="sm" />
+                </IconButton>
               </div>
             </div>
           </div>
+        </div>
 
-          <div
-            v-for="item in items"
-            :key="item.alias"
-            :data-alias="item.alias"
-            class="sm-model-row"
-            :class="{ 'is-editing': editingDescAlias === item.alias }"
-          >
-            <div class="sm-model-head">
-              <div class="sm-line1">
-                <div class="sm-model-info">
-                  <div class="sm-title">
-                    <span class="sm-name">{{ optionLabel(item.alias) }}</span>
-                    <span v-if="optionProvider(item.alias)" class="sm-provider">{{ optionProvider(item.alias) }}</span>
-                    <Badge v-if="!isKnownModel(item.alias)" class="sm-provider-badge" variant="warning" size="sm">
-                      {{ t('settings.secondaryModelUnavailable') }}
-                    </Badge>
-                  </div>
-                  <Tooltip
-                    v-if="editingDescAlias !== item.alias"
-                    :text="descTruncated[item.alias] ? item.description : null"
-                    placement="bottom"
-                    :max-lines="12"
-                  >
-                    <div
-                      class="sm-second"
-                      :class="{ 'is-empty': !item.description }"
-                      role="button"
-                      tabindex="0"
-                      @click="onDescTriggerClick(item.alias, $event)"
-                      @keydown.enter.prevent="startEditDesc(item.alias)"
-                      @keydown.space.prevent="startEditDesc(item.alias)"
-                      @pointerenter="onDescPointerEnter(item.alias, $event)"
-                    >
-                      {{ item.description || t('settings.secondaryModelAddDescription') }}
-                    </div>
-                  </Tooltip>
+        <div
+          v-for="item in visibleItems"
+          :key="item.alias"
+          :data-alias="item.alias"
+          class="sm-model-row"
+          :class="{ 'is-editing': editingDescAlias === item.alias }"
+        >
+          <div class="sm-model-head">
+            <div class="sm-line1">
+              <div class="sm-model-info">
+                <div class="sm-title">
+                  <span class="sm-name">{{ optionLabel(item.alias) }}</span>
+                  <span v-if="optionProvider(item.alias)" class="sm-provider">{{ optionProvider(item.alias) }}</span>
+                  <Badge v-if="!isKnownModel(item.alias)" class="sm-provider-badge" tone="warning" size="sm">
+                    {{ t('settings.secondaryModelUnavailable') }}
+                  </Badge>
                 </div>
-                <div v-if="editingDescAlias !== item.alias" class="sm-controls">
-                  <template v-if="isKnownModel(item.alias)">
-                    <div
-                      v-if="supportsThinking(item.alias) && effortOptionsFor(item.alias).length > 1"
-                      class="sm-effort"
-                    >
-                      <Select
-                        size="sm"
-                        :model-value="effectiveEffort(item.alias)"
-                        :options="effortOptionsFor(item.alias)"
-                        :aria-label="`${optionLabel(item.alias)} ${t('settings.secondaryModelEffort')}`"
-                        @update:model-value="onEffortChange(item.alias, $event)"
-                      />
-                    </div>
-                    <span v-else-if="supportsThinking(item.alias)" class="hint sm-no-thinking">
-                      {{ effortOptionsFor(item.alias)[0]?.label }}
-                    </span>
-                    <span v-else class="hint sm-no-thinking">{{ t('settings.secondaryModelNoThinking') }}</span>
-                  </template>
+                <Tooltip
+                  v-if="editingDescAlias !== item.alias"
+                  :text="descTruncated[item.alias] ? item.description : null"
+                  placement="bottom"
+                  :max-lines="12"
+                >
+                  <div
+                    class="sm-second"
+                    :class="{ 'is-empty': !item.description }"
+                    role="button"
+                    tabindex="0"
+                    @click="onDescTriggerClick(item.alias, $event)"
+                    @keydown.enter.prevent="startEditDesc(item.alias)"
+                    @keydown.space.prevent="startEditDesc(item.alias)"
+                    @pointerenter="onDescPointerEnter(item.alias, $event)"
+                  >
+                    {{ item.description || t('settings.secondaryModelAddDescription') }}
+                  </div>
+                </Tooltip>
+              </div>
+              <div v-if="editingDescAlias !== item.alias" class="sm-controls">
+                <template v-if="isKnownModel(item.alias)">
+                  <div
+                    v-if="supportsThinking(item.alias) && effortOptionsFor(item.alias).length > 1"
+                    class="sm-effort"
+                  >
+                    <Select
+                      size="sm"
+                      menu-align="end"
+                      :menu-min-width="160"
+                      :model-value="effectiveEffort(item.alias)"
+                      :options="effortOptionsFor(item.alias)"
+                      :aria-label="`${optionLabel(item.alias)} ${t('settings.secondaryModelEffort')}`"
+                      @update:model-value="onEffortChange(item.alias, $event)"
+                    />
+                  </div>
+                  <span v-else-if="supportsThinking(item.alias)" class="sm-meta">
+                    {{ effortOptionsFor(item.alias)[0]?.label }}
+                  </span>
+                  <span v-else class="sm-meta">{{ t('settings.secondaryModelNoThinking') }}</span>
+                </template>
+                <div class="sm-actions">
                   <IconButton
                     size="sm"
                     :label="t('settings.secondaryModelEditDescription')"
@@ -695,194 +681,162 @@ onBeforeUnmount(() => {
                   </IconButton>
                 </div>
               </div>
-              <div v-if="editingDescAlias === item.alias" class="sm-editor sm-desc-editor">
-                <Textarea
-                  v-model="descDraft"
-                  class="sm-desc-ta"
-                  size="sm"
-                  :rows="2"
-                  :autosize="true"
-                  :placeholder="t('settings.secondaryModelDescriptionPlaceholder')"
-                  :aria-label="t('settings.secondaryModelEditDescription')"
-                  @keydown="onEditorSaveShortcut($event, () => saveDesc(true))"
-                  @keydown.esc.stop="onEditorEscape($event, () => cancelEditDesc(true))"
-                  @blur="onDescBlur"
-                />
-                <div class="sm-editor-actions">
-                  <Button
-                    variant="secondary"
-                    data-sm-skip-blur-save
-                    @pointerdown.prevent
-                    @mousedown.prevent
-                    @click="cancelEditDesc(false)"
-                  >
-                    {{ t('common.cancel') }}
-                  </Button>
-                  <Button
-                    variant="primary"
-                    @pointerdown.prevent
-                    @mousedown.prevent
-                    @click="saveDesc(false)"
-                  >
-                    {{ t('settings.secondaryModelSave') }}
-                  </Button>
-                </div>
+            </div>
+            <div v-if="editingDescAlias === item.alias" class="sm-editor sm-desc-editor">
+              <Textarea
+                v-model="descDraft"
+                class="sm-desc-ta"
+                size="sm"
+                :rows="2"
+                :autosize="DESC_AUTOSIZE"
+                :placeholder="t('settings.secondaryModelDescriptionPlaceholder')"
+                :aria-label="t('settings.secondaryModelEditDescription')"
+                @keydown="onEditorSaveShortcut($event, () => saveDesc(true))"
+                @keydown.esc.stop="onEditorEscape($event, () => cancelEditDesc(true))"
+                @blur="onDescBlur"
+              />
+              <div class="sm-editor-actions">
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  data-sm-skip-blur-save
+                  @pointerdown.prevent
+                  @mousedown.prevent
+                  @click="cancelEditDesc(false)"
+                >
+                  {{ t('common.cancel') }}
+                </Button>
+                <Button
+                  variant="primary"
+                  size="xs"
+                  @pointerdown.prevent
+                  @mousedown.prevent
+                  @click="saveDesc(false)"
+                >
+                  {{ t('settings.secondaryModelSave') }}
+                </Button>
               </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <div class="row sm-rule-row" :class="{ 'has-body': ruleEditing || Boolean(rule) }">
-        <span class="rlabel">
-          {{ t('settings.secondaryModelRuleLabel') }}
-          <span class="hint">{{ t('settings.secondaryModelRuleHint') }}</span>
-        </span>
-        <Button v-if="!ruleEditing" class="sm-rule-trigger" variant="secondary" @click="openRuleEditor">
-          {{ rule ? t('settings.secondaryModelRuleEdit') : t('settings.secondaryModelRuleAdd') }}
-        </Button>
-      </div>
-
-      <div v-if="ruleEditing" class="sm-rule-body">
-        <div class="sm-editor">
-          <Textarea
-            ref="ruleTextareaRef"
-            v-model="ruleDraft"
-            class="sm-rule-ta"
-            size="sm"
-            :rows="3"
-            :autosize="true"
-            :placeholder="t('settings.secondaryModelRulePlaceholder')"
-            :aria-label="t('settings.secondaryModelRuleLabel')"
-            @keydown="onEditorSaveShortcut($event, () => saveRule(true))"
-            @keydown.esc.stop="onEditorEscape($event, () => cancelRuleEdit(true))"
-            @blur="onRuleBlur"
+        <div v-if="canToggleModels" class="sm-models-toggle">
+          <ExpandToggle
+            :expanded="modelsExpanded"
+            :label="modelsExpanded ? t('settings.secondaryModelRuleCollapse') : t('settings.secondaryModelRuleExpand')"
+            @update:expanded="onToggleModelsExpanded"
           />
-          <div class="sm-editor-actions">
-            <Button
-              variant="secondary"
-              data-sm-skip-blur-save
-              @pointerdown.prevent
-              @mousedown.prevent
-              @click="cancelRuleEdit(false)"
-            >
-              {{ t('common.cancel') }}
-            </Button>
-            <Button
-              variant="primary"
-              @pointerdown.prevent
-              @mousedown.prevent
-              @click="saveRule(false)"
-            >
-              {{ t('settings.secondaryModelSave') }}
-            </Button>
-          </div>
         </div>
       </div>
 
-      <div v-else-if="rule" class="sm-rule-body">
-        <div class="sm-rule-saved-wrap" :class="{ 'is-clamped': ruleClamped && !ruleExpanded }">
-          <div
-            ref="ruleSavedTextRef"
-            class="sm-rule-saved-text"
-            :class="{ 'is-expanded': ruleExpanded }"
-            role="button"
-            tabindex="0"
-            @click="onRuleTextClick"
-            @keydown.enter.prevent="openRuleEditor"
-            @keydown.space.prevent="openRuleEditor"
-          >
-            {{ rule }}
+      <div class="sm-rule-block" :class="{ 'has-body': ruleEditing || Boolean(rule) }">
+        <SettingsRow
+          lines="two"
+          :label="t('settings.secondaryModelRuleLabel')"
+          :description="t('settings.secondaryModelRuleHint')"
+        >
+          <template v-if="showRuleAction" #trail>
+            <Link variant="muted" class="sm-rule-trigger" @click="openRuleEditor">
+              {{ rule ? t('settings.secondaryModelRuleEdit') : t('settings.secondaryModelRuleAdd') }}
+            </Link>
+          </template>
+        </SettingsRow>
+
+        <div v-if="ruleEditing" class="sm-rule-body">
+          <div class="sm-editor">
+            <Textarea
+              ref="ruleTextareaRef"
+              v-model="ruleDraft"
+              class="sm-rule-ta"
+              size="sm"
+              :rows="3"
+              :autosize="RULE_AUTOSIZE"
+              :placeholder="t('settings.secondaryModelRulePlaceholder')"
+              :aria-label="t('settings.secondaryModelRuleLabel')"
+              @keydown="onEditorSaveShortcut($event, () => saveRule(true))"
+              @keydown.esc.stop="onEditorEscape($event, () => cancelRuleEdit(true))"
+              @blur="onRuleBlur"
+            />
+            <div class="sm-editor-actions">
+              <Button
+                variant="secondary"
+                size="xs"
+                data-sm-skip-blur-save
+                @pointerdown.prevent
+                @mousedown.prevent
+                @click="cancelRuleEdit(false)"
+              >
+                {{ t('common.cancel') }}
+              </Button>
+              <Button
+                variant="primary"
+                size="xs"
+                @pointerdown.prevent
+                @mousedown.prevent
+                @click="saveRule(false)"
+              >
+                {{ t('settings.secondaryModelSave') }}
+              </Button>
+            </div>
           </div>
         </div>
-        <button
-          v-if="ruleExpanded || ruleClamped"
-          type="button"
-          class="sm-rule-toggle"
-          :class="{ 'is-expanded': ruleExpanded }"
-          @click="toggleRuleExpanded"
-        >
-          <span>{{ ruleExpanded ? t('settings.secondaryModelRuleCollapse') : t('settings.secondaryModelRuleExpand') }}</span>
-          <Icon name="chevron-down" size="sm" />
-        </button>
+
+        <div v-else-if="rule" class="sm-rule-body">
+          <div class="sm-rule-saved-wrap" :class="{ 'is-clamped': ruleClamped && !ruleExpanded }">
+            <div
+              ref="ruleSavedTextRef"
+              class="sm-rule-saved-text"
+              :class="{ 'is-expanded': ruleExpanded }"
+              role="button"
+              tabindex="0"
+              @click="onRuleTextClick"
+              @keydown.enter.prevent="openRuleEditor"
+              @keydown.space.prevent="openRuleEditor"
+            >
+              {{ rule }}
+            </div>
+          </div>
+          <ExpandToggle
+            v-if="ruleExpanded || ruleClamped"
+            class="sm-rule-toggle"
+            :expanded="ruleExpanded"
+            :label="ruleExpanded ? t('settings.secondaryModelRuleCollapse') : t('settings.secondaryModelRuleExpand')"
+            @update:expanded="ruleExpanded = $event"
+          />
+        </div>
       </div>
-    </div>
-  </section>
+    </SettingsSection>
+  </div>
 </template>
 
-<style scoped src="./settings-common.css"></style>
-
 <style scoped>
-.sec {
-  padding: var(--space-4) 0;
-}
-.sm-scope-hint {
-  margin: calc(var(--space-1) * -1) 0 var(--space-3);
+.sm-value {
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
+  font-size: var(--text-base);
+  line-height: var(--leading-settings-body);
+  color: var(--color-text);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.hint {
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
-  line-height: var(--leading-normal);
-  color: var(--color-text-faint);
-}
-.hint.is-danger {
-  color: var(--color-danger);
-}
-.sm-candidates-row .hint {
+.sm-candidates :deep(.settings-row__hint-text) {
   overflow-wrap: anywhere;
 }
-.sm-model-list-wrap {
-  --sm-list-indent: var(--space-4);
-  --sm-scrollbar-w: var(--space-1-5);
-  position: relative;
-  margin-inline: calc(var(--space-4) + var(--sm-list-indent)) var(--space-4);
-  border-top: var(--p-hairline) solid var(--color-line);
+.sm-candidates :deep(.settings-row__hint-icon) {
+  display: none;
 }
-.sm-model-list-wrap.is-scrollable-up::before,
-.sm-model-list-wrap.is-scrollable-down::after {
-  content: '';
-  position: absolute;
-  left: calc(-1 * var(--sm-list-indent));
-  right: 0;
-  height: var(--space-6);
-  pointer-events: none;
-  z-index: 1;
-}
-.sm-model-list-wrap.is-scrollable-up::before {
-  top: 0;
-  background: linear-gradient(var(--color-surface), transparent);
-}
-.sm-model-list-wrap.is-scrollable-down::after {
-  bottom: 0;
-  background: linear-gradient(transparent, var(--color-surface));
-}
-.sm-model-list {
-  max-height: min(320px, 40vh);
-  margin-inline: calc(-1 * var(--sm-list-indent)) calc(-1 * var(--space-4));
-  padding-inline: var(--sm-list-indent) calc(var(--space-4) - var(--sm-scrollbar-w));
-  scrollbar-gutter: stable;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: auto;
-}
-@supports not selector(::-webkit-scrollbar) {
-  .sm-model-list {
-    padding-right: var(--space-4);
-    scrollbar-gutter: auto;
-  }
+.sm-models {
+  padding-left: var(--space-4);
 }
 .sm-model-row + .sm-model-row {
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .sm-model-head {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: calc(var(--space-2) + var(--space-05)) 0;
+  padding: 10px 0;
 }
 .sm-line1 {
   display: flex;
@@ -893,9 +847,9 @@ onBeforeUnmount(() => {
 .sm-model-info {
   flex: 1;
   min-width: 0;
+  max-width: 560px;
   display: flex;
   flex-direction: column;
-  gap: var(--space-05);
 }
 .sm-title {
   min-width: 0;
@@ -908,9 +862,8 @@ onBeforeUnmount(() => {
   flex: 0 1 auto;
   min-width: 0;
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-normal);
+  font-size: var(--text-base);
+  line-height: var(--leading-settings-body);
   color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -918,27 +871,28 @@ onBeforeUnmount(() => {
 }
 .sm-provider,
 .sm-follow-hint,
-.sm-second {
+.sm-second,
+.sm-meta {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: var(--leading-normal);
+  line-height: var(--leading-settings-caption);
+}
+.sm-provider,
+.sm-follow-hint,
+.sm-second {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .sm-provider,
-.sm-follow-hint {
+.sm-follow-hint,
+.sm-meta {
   color: var(--color-text-faint);
 }
 .sm-provider {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 45%;
-}
-.sm-provider::before {
-  content: '·';
-  margin-right: var(--space-1-5);
-  opacity: 0.65;
 }
 .sm-provider-badge {
   flex: none;
@@ -947,13 +901,17 @@ onBeforeUnmount(() => {
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
+}
+.sm-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-05);
 }
 .sm-effort {
-  width: 112px;
   flex: none;
 }
-.sm-no-thinking {
+.sm-meta {
   padding: 0 var(--space-1);
   white-space: nowrap;
 }
@@ -966,6 +924,8 @@ onBeforeUnmount(() => {
 }
 .sm-second:hover {
   color: var(--color-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .sm-second:focus-visible {
   outline: none;
@@ -974,9 +934,6 @@ onBeforeUnmount(() => {
 }
 .sm-second.is-empty {
   color: var(--color-text-faint);
-}
-.sm-second.is-empty:hover {
-  color: var(--color-accent);
 }
 .sm-editor {
   display: flex;
@@ -990,23 +947,20 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: var(--space-2);
 }
-.sm-desc-ta {
-  max-height: 132px;
+.sm-models-toggle {
+  display: flex;
+  padding: 10px 0;
 }
-.sm-rule-ta {
-  max-height: 186px;
+.sm-rule-block.has-body :deep(.settings-row) {
+  padding-bottom: var(--space-2);
 }
-.sm-desc-ta.is-autosize,
-.sm-rule-ta.is-autosize {
-  overflow-x: hidden;
-  overflow-y: auto;
-}
-.settings-group > .row.sm-rule-row.has-body {
-  padding-bottom: var(--space-3);
+.sm-rule-trigger {
+  font-size: var(--text-base);
+  line-height: var(--leading-settings-body);
 }
 .sm-rule-body {
   display: flow-root;
-  padding: 0 var(--space-4) var(--space-4);
+  padding: 0 0 var(--space-3);
 }
 .sm-rule-saved-wrap {
   position: relative;
@@ -1037,7 +991,7 @@ onBeforeUnmount(() => {
   right: 0;
   bottom: 0;
   height: var(--space-6);
-  background: linear-gradient(transparent, var(--color-surface));
+  background: linear-gradient(transparent, var(--color-bg));
   pointer-events: none;
 }
 .sm-rule-saved-text.is-expanded {
@@ -1045,38 +999,9 @@ onBeforeUnmount(() => {
   overflow: visible;
 }
 .sm-rule-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
   margin-top: var(--space-1-5);
-  padding: var(--space-05) 0;
-  border: none;
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-.sm-rule-toggle:hover {
-  color: var(--color-text);
-}
-.sm-rule-toggle :deep(svg) {
-  width: var(--space-3);
-  height: var(--space-3);
-  transition: transform var(--duration-base) var(--ease-out);
-}
-.sm-rule-toggle.is-expanded :deep(svg) {
-  transform: rotate(180deg);
 }
 @media (max-width: 640px) {
-  .row {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .select-wrap {
-    width: 100%;
-    max-width: none;
-  }
   .sm-line1 {
     flex-wrap: wrap;
   }

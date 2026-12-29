@@ -11,6 +11,7 @@ import {
   Tooltip,
 } from '../../ui';
 import {
+  reportExtensionToggleResult,
   canReinstallBrokenPlugin,
   isCapabilityRepairNeeded,
   pluginRowShowsInstall,
@@ -351,7 +352,15 @@ async function onToggle(enabled: boolean): Promise<void> {
   const plugin = props.row.installedPlugin;
   if (plugin === undefined || broken.value) return;
   await setEnabled(plugin.id, enabled);
-  if (state.rowErrors[plugin.id] === undefined) return;
+  const failed = state.rowErrors[plugin.id] !== undefined;
+  reportExtensionToggleResult({
+    objectType: 'plugin',
+    targetId: plugin.id,
+    origin: pluginOriginOf(props.row),
+    enabled,
+    ok: !failed,
+  });
+  if (!failed) return;
   state.rowErrors[plugin.id] = undefined;
   showActionRetryToast(
     t(enabled ? 'plugins.enableFailed' : 'plugins.disableFailed'),

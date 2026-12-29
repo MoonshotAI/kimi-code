@@ -82,7 +82,7 @@ function sshHost(id: string, extra: Partial<AppHost> = {}): AppHost {
 }
 
 function nameInput(): HTMLInputElement {
-  const el = document.querySelector<HTMLInputElement>('.ui-dialog .ui-input');
+  const el = document.querySelector<HTMLInputElement>('.ui-dialog .ui-input__control');
   expect(el).not.toBeNull();
   return el!;
 }
@@ -353,7 +353,7 @@ describe('WorkspaceEditDialog edit mode', () => {
     expect(rows).toHaveLength(2);
     expect(nameInput().value).toBe('my workspace');
     expect(rows[0]!.querySelector('.we-dir-badge')).not.toBeNull();
-    expect(rows[0]!.querySelector('.ui-badge--outline')).not.toBeNull();
+    expect(rows[0]!.querySelector('.ui-badge--outlined')).not.toBeNull();
     expect(rows[0]!.querySelector('button.we-dir-rm')).toBeNull();
     expect(rows[1]!.querySelector<HTMLButtonElement>('.we-dir-rm')!.disabled).toBe(false);
   });

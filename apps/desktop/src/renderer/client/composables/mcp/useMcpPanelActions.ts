@@ -4,7 +4,7 @@ import type { AppMcpEntry } from '../../../core/api';
 import { mcpEntryKey, type useMcpEntries } from './useMcpEntries';
 import type { McpAuthErrorKind } from './mcpAuthPresentation';
 import { notifyMcpAuthOutcome } from './useMcpAuthFlow';
-import { trackExtensionManageItemAction, trackExtensionManageOAuthFinished } from '../plugins/pluginsTelemetry';
+import { reportExtensionToggleResult, trackExtensionManageItemAction, trackExtensionManageOAuthFinished } from '../plugins/pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from '../plugins/retryToast';
 
 export function useMcpPanelActions(options: {
@@ -34,6 +34,13 @@ export function useMcpPanelActions(options: {
 
   async function onToggle(entry: AppMcpEntry, enabled: boolean): Promise<void> {
     const ok = await mcp.setEnabled(entry, enabled);
+    reportExtensionToggleResult({
+      objectType: 'mcp',
+      targetId: entry.name,
+      origin: entry.source === 'plugin' ? 'plugin' : 'custom',
+      enabled,
+      ok,
+    });
     if (ok) return;
     showRetryToast(
       t(enabled ? 'plugins.enableFailed' : 'plugins.disableFailed'),

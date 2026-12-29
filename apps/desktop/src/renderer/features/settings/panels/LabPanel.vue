@@ -8,6 +8,7 @@ import { useSessionMentions, useSidebarTabs } from '../../../core/composables';
 import { hasDesktopBridge } from '../../../core/lib';
 import { track } from '../../../lib/track';
 import { Switch, Tooltip } from '../../../ui';
+import { SettingsRow, SettingsSection } from '../ui';
 
 const props = defineProps<{
   config?: AppConfig | null;
@@ -153,18 +154,106 @@ async function onAutoReviewChange(on: boolean): Promise<void> {
     }
   }
 }
+
+interface LabFeatureRow {
+  id: string;
+  label: string;
+  hint: string;
+  enabled: boolean;
+  locked: boolean;
+  lockedByEnv: boolean;
+  env?: string;
+  onChange: (on: boolean) => Promise<void>;
+}
+
+const groups = computed(() => [
+  {
+    id: 'beta',
+    title: t('settings.lab.betaGroup'),
+    description: t('settings.lab.betaGroupHint'),
+    rows: [
+      {
+        id: 'prompt_prediction',
+        label: t('settings.lab.promptPrediction'),
+        hint: t('settings.lab.promptPredictionHint'),
+        enabled: promptPredictionEnabled.value,
+        locked: promptPredictionLocked.value,
+        lockedByEnv: promptPredictionLockedByEnv.value,
+        env: promptPredictionFeature.value?.env,
+        onChange: onPromptPredictionChange,
+      },
+    ] satisfies LabFeatureRow[],
+  },
+  {
+    id: 'experimental',
+    title: t('settings.lab.experimentalGroup'),
+    description: t('settings.lab.experimentalGroupHint'),
+    rows: [
+      {
+        id: 'notify_user',
+        label: t('settings.lab.notifyUser'),
+        hint: t('settings.lab.notifyUserHint'),
+        enabled: notifyUserEnabled.value,
+        locked: notifyUserLocked.value,
+        lockedByEnv: notifyUserLockedByEnv.value,
+        env: notifyUserFeature.value?.env,
+        onChange: onNotifyUserChange,
+      },
+      {
+        id: 'session_mentions',
+        label: t('settings.lab.sessionMentions'),
+        hint: t('settings.lab.sessionMentionsHint'),
+        enabled: sessionMentionsToggleEnabled.value,
+        locked: sessionMentionsLocked.value,
+        lockedByEnv: sessionMentionsLockedByEnv.value,
+        env: sessionMentionsFeature.value?.env,
+        onChange: onSessionMentionsChange,
+      },
+      {
+        id: 'sidebar_multi_tab',
+        label: t('settings.sidebarTabs'),
+        hint: t('settings.sidebarTabsHint'),
+        enabled: sidebarTabsToggleEnabled.value,
+        locked: sidebarTabsLocked.value,
+        lockedByEnv: sidebarTabsLockedByEnv.value,
+        env: sidebarTabsFeature.value?.env,
+        onChange: onSidebarTabsChange,
+      },
+      {
+        id: 'tower',
+        label: t('settings.lab.tower'),
+        hint: t('settings.lab.towerHint'),
+        enabled: towerToggleEnabled.value,
+        locked: towerLocked.value,
+        lockedByEnv: towerLockedByEnv.value,
+        env: towerFeature.value?.env,
+        onChange: onTowerChange,
+      },
+      {
+        id: 'auto_review',
+        label: t('settings.lab.autoReview'),
+        hint: t('settings.lab.autoReviewHint'),
+        enabled: autoReviewToggleEnabled.value,
+        locked: autoReviewLocked.value,
+        lockedByEnv: autoReviewLockedByEnv.value,
+        env: autoReviewFeature.value?.env,
+        onChange: onAutoReviewChange,
+      },
+    ] satisfies LabFeatureRow[],
+  },
+]);
 </script>
 
 <template>
   <section class="panel">
-    <section class="sec">
-      <div class="sec-head lab-sec-head">
-        <div class="lab-sec-heading">
-          <h3 class="sec-title">{{ t('settings.lab.betaGroup') }}</h3>
-          <span class="lab-sec-desc">{{ t('settings.lab.betaGroupHint') }}</span>
-        </div>
+    <SettingsSection
+      v-for="group in groups"
+      :key="group.id"
+      :title="group.title"
+      :description="group.description"
+    >
+      <template v-if="group.id === 'beta' && betaMasterState !== null" #action>
         <Tooltip
-          v-if="betaMasterState !== null"
           :text="betaMasterLockedByEnv ? t('settings.lab.lockedByEnv', { env: betaMasterState.env }) : null"
         >
           <div class="lab-beta-toggle">
@@ -177,144 +266,41 @@ async function onAutoReviewChange(on: boolean): Promise<void> {
             />
           </div>
         </Tooltip>
-      </div>
-      <div class="settings-group">
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.lab.promptPrediction') }}
-          <span class="hint">{{ t('settings.lab.promptPredictionHint') }}</span>
-          <span v-if="promptPredictionLockedByEnv && promptPredictionFeature" class="hint">
-            {{ t('settings.lab.lockedByEnv', { env: promptPredictionFeature.env }) }}
-          </span>
-        </span>
-        <Switch
-          :model-value="promptPredictionEnabled"
-          :disabled="promptPredictionLocked"
-          :label="t('settings.lab.promptPrediction')"
-          @update:model-value="onPromptPredictionChange"
-        />
-      </label>
-      </div>
-    </section>
-
-    <section class="sec">
-      <div class="sec-head lab-sec-head">
-        <div class="lab-sec-heading">
-          <h3 class="sec-title">{{ t('settings.lab.experimentalGroup') }}</h3>
-          <span class="lab-sec-desc">{{ t('settings.lab.experimentalGroupHint') }}</span>
+      </template>
+      <SettingsRow
+        v-for="row in group.rows"
+        :key="row.id"
+        lines="two"
+      >
+        <div class="lab-row-title">{{ row.label }}</div>
+        <div class="lab-row-hint">{{ row.hint }}</div>
+        <div v-if="row.lockedByEnv && row.env" class="lab-row-hint">
+          {{ t('settings.lab.lockedByEnv', { env: row.env }) }}
         </div>
-      </div>
-      <div class="settings-group">
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.lab.notifyUser') }}
-          <span class="hint">{{ t('settings.lab.notifyUserHint') }}</span>
-          <span v-if="notifyUserLockedByEnv && notifyUserFeature" class="hint">
-            {{ t('settings.lab.lockedByEnv', { env: notifyUserFeature.env }) }}
-          </span>
-        </span>
-        <Switch
-          :model-value="notifyUserEnabled"
-          :disabled="notifyUserLocked"
-          :label="t('settings.lab.notifyUser')"
-          @update:model-value="onNotifyUserChange"
-        />
-      </label>
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.lab.sessionMentions') }}
-          <span class="hint">{{ t('settings.lab.sessionMentionsHint') }}</span>
-          <span v-if="sessionMentionsLockedByEnv && sessionMentionsFeature" class="hint">
-            {{ t('settings.lab.lockedByEnv', { env: sessionMentionsFeature.env }) }}
-          </span>
-        </span>
-        <Switch
-          :model-value="sessionMentionsToggleEnabled"
-          :disabled="sessionMentionsLocked"
-          :label="t('settings.lab.sessionMentions')"
-          @update:model-value="onSessionMentionsChange"
-        />
-      </label>
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.sidebarTabs') }}
-          <span class="hint">{{ t('settings.sidebarTabsHint') }}</span>
-          <span v-if="sidebarTabsLockedByEnv && sidebarTabsFeature" class="hint">
-            {{ t('settings.lab.lockedByEnv', { env: sidebarTabsFeature.env }) }}
-          </span>
-        </span>
-        <Switch
-          :model-value="sidebarTabsToggleEnabled"
-          :disabled="sidebarTabsLocked"
-          :label="t('settings.sidebarTabs')"
-          @update:model-value="onSidebarTabsChange"
-        />
-      </label>
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.lab.tower') }}
-          <span class="hint">{{ t('settings.lab.towerHint') }}</span>
-          <span v-if="towerLockedByEnv && towerFeature" class="hint">
-            {{ t('settings.lab.lockedByEnv', { env: towerFeature.env }) }}
-          </span>
-        </span>
-        <Switch
-          :model-value="towerToggleEnabled"
-          :disabled="towerLocked"
-          :label="t('settings.lab.tower')"
-          @update:model-value="onTowerChange"
-        />
-      </label>
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.lab.autoReview') }}
-          <span class="hint">{{ t('settings.lab.autoReviewHint') }}</span>
-          <span v-if="autoReviewLockedByEnv && autoReviewFeature" class="hint">
-            {{ t('settings.lab.lockedByEnv', { env: autoReviewFeature.env }) }}
-          </span>
-        </span>
-        <Switch
-          :model-value="autoReviewToggleEnabled"
-          :disabled="autoReviewLocked"
-          :label="t('settings.lab.autoReview')"
-          @update:model-value="onAutoReviewChange"
-        />
-      </label>
-      </div>
-    </section>
+        <template #trail>
+          <Tooltip :text="row.lockedByEnv && row.env ? t('settings.lab.lockedByEnv', { env: row.env }) : null">
+            <Switch
+              :model-value="row.enabled"
+              :disabled="row.locked"
+              :label="row.label"
+              @update:model-value="row.onChange"
+            />
+          </Tooltip>
+        </template>
+      </SettingsRow>
+    </SettingsSection>
   </section>
 </template>
 
-<style scoped src="../settings-common.css"></style>
-<style scoped src="./panel-common.css"></style>
-
 <style scoped>
-.sec { padding: var(--space-4) 0; }
-.panel > .sec:first-child { padding-top: 0; }
-.sec-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-3);
+.lab-row-title {
+  font-size: var(--text-base);
+  line-height: var(--leading-settings-body);
+  color: var(--color-text);
 }
-.sec-head .sec-title { margin-bottom: 0; }
-.lab-sec-head {
-  align-items: center;
-  min-height: 24px;
-}
-.lab-sec-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: var(--space-2);
-  row-gap: var(--space-05);
-  min-width: 0;
-}
-.lab-sec-desc {
-  font-family: var(--font-ui);
+.lab-row-hint {
   font-size: var(--text-xs);
-  line-height: var(--leading-normal);
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 .lab-beta-toggle {
@@ -322,17 +308,11 @@ async function onAutoReviewChange(on: boolean): Promise<void> {
   align-items: center;
   gap: var(--space-2);
   flex: none;
-  padding-right: var(--space-4);
 }
 .lab-beta-toggle-label {
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
+  font-size: var(--text-base);
+  line-height: var(--leading-settings-body);
   color: var(--color-text-muted);
   white-space: nowrap;
-}
-
-@media (max-width: 640px) {
-  .lab-beta-toggle { padding-right: 0; }
 }
 </style>
