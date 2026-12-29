@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { Emitter } from '#/_base/event';
-import type { ILogService } from '#/_base/log/log';
+import { SyncDescriptor } from '#/_base/di/descriptors';
+import { fromFunctionRecipe } from '#/_base/di/functionService';
+import { InstantiationService } from '#/_base/di/instantiationService';
+import { ServiceCollection } from '#/_base/di/serviceCollection';
+import { ILogService } from '#/_base/log/log';
 import { ContextClear, ContextUndo } from '#/agent/contextMemory/contextEvents';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -13,7 +17,8 @@ import { EventBusService } from '#/app/event/eventBusService';
 import { IFlagService } from '#/app/flag/flag';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentPlanService } from '#/features/plan/plan';
-import { SessionPromptPredictionService } from '#/features/promptPrediction/promptPredictionService';
+import { ISessionPromptPredictionService } from '#/features/promptPrediction/promptPrediction';
+import { sessionPromptPredictionService } from '#/features/promptPrediction/promptPredictionService';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import {
@@ -159,7 +164,21 @@ function createHarness(options: HarnessOptions = {}) {
   } as unknown as IFlagService;
   const log = { info: vi.fn() } as unknown as ILogService;
   const bootstrap = { args: { nonInteractive: options.nonInteractive === true } } as unknown as IBootstrapService;
-  const service = new SessionPromptPredictionService(lifecycle, activity, flags, log, bootstrap);
+  const ix = new InstantiationService(new ServiceCollection());
+  ix.provide(IAgentLifecycleService, lifecycle);
+  ix.provide(ISessionActivityView, activity);
+  ix.provide(IFlagService, flags);
+  ix.provide(ILogService, log);
+  ix.provide(IBootstrapService, bootstrap);
+  ix.provide(
+    ISessionPromptPredictionService,
+    new SyncDescriptor(
+      fromFunctionRecipe(sessionPromptPredictionService) as new (
+        ...args: any[]
+      ) => ISessionPromptPredictionService,
+    ),
+  );
+  const service = ix.invokeFunction((accessor) => accessor.get(ISessionPromptPredictionService));
 
   const generatedRequests = () => requests.filter((entry) => entry.input !== undefined);
 
@@ -219,6 +238,7 @@ function createHarness(options: HarnessOptions = {}) {
       contextSnapshot = next;
     },
     getContext: () => contextSnapshot,
+    dispose: () => ix.disposeAsync(),
     disposeBus: () => bus.dispose(),
   };
 }
@@ -266,7 +286,7 @@ describe('SessionPromptPredictionService', () => {
       expect(input?.profile).toBeUndefined();
       expect(h.getContext()).toBe(originalContext);
     } finally {
-      h.service.dispose();
+      await h.dispose();
       h.disposeBus();
     }
   });
@@ -300,11 +320,11 @@ describe('SessionPromptPredictionService', () => {
       await expect(disabled.service.predict({ predictionId: 'f' })).resolves.toBeNull();
       expect(disabled.generatedRequests()).toHaveLength(0);
     } finally {
-      continued.service.dispose();
+      await continued.dispose();
       continued.disposeBus();
-      nonInteractive.service.dispose();
+      await nonInteractive.dispose();
       nonInteractive.disposeBus();
-      disabled.service.dispose();
+      await disabled.dispose();
       disabled.disposeBus();
     }
   });
@@ -329,7 +349,7 @@ describe('SessionPromptPredictionService', () => {
       }));
       await expect(h.service.predict({ predictionId: 'after-turn-started' })).resolves.toBeNull();
     } finally {
-      h.service.dispose();
+      await h.dispose();
       h.disposeBus();
     }
   });
@@ -362,7 +382,7 @@ describe('SessionPromptPredictionService', () => {
       await expect(h.service.predict({ predictionId: 't4-expired' })).resolves.toBeNull();
       await expect(h.service.predict({ predictionId: 't4-expired-again' })).resolves.toBeNull();
     } finally {
-      h.service.dispose();
+      await h.dispose();
       h.disposeBus();
     }
   });
@@ -424,7 +444,7 @@ describe('SessionPromptPredictionService', () => {
       h.endTurn(4);
       const disposed = h.service.predict({ predictionId: 'dispose' });
       await vi.waitFor(() => expect(h.generatedRequests()).toHaveLength(5));
-      h.service.dispose();
+      await h.dispose();
       await expect(disposed).resolves.toBeNull();
       expect(h.generatedRequests()[4]?.signal?.aborted).toBe(true);
       expect(h.telemetry.track2).toHaveBeenCalledWith('prediction_generated', expect.objectContaining({
@@ -465,7 +485,7 @@ describe('SessionPromptPredictionService', () => {
 
       expect(h.generatedRequests()).toHaveLength(5);
     } finally {
-      h.service.dispose();
+      await h.dispose();
       h.disposeBus();
     }
   });
