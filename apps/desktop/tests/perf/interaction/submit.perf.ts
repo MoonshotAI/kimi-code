@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { held, say, withoutReminders, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
@@ -10,10 +10,10 @@ import { input, waitForFeedback, withRenderer } from './browser';
 import { codingVisible } from './coding-view';
 import { seed, withSession } from './fixture';
 import { screenshot } from './images';
-import { paired } from './paired';
+import { current } from './fixture';
 import { syncClock } from './sampling';
 
-type Mode = 'pending' | 'settled' | 'off' | 'image';
+type Mode = 'text' | 'slow' | 'image';
 const welcome = 'Ready for your question.';
 const question = 'Please check the layout.';
 const reply = 'I checked the layout.';
@@ -80,58 +80,90 @@ function bytes(rows: readonly ModelRequest[]) {
 }
 
 async function measure(entry: string, mode: Mode, png: Buffer) {
-  const enabled = mode !== 'off';
-  const pending = mode === 'pending' || mode === 'image';
+  const photo=mode!=='text';
   return withSession(entry, async session => {
     const { model, server, home } = session;
     const predictions = model.route('prediction', r => {
       const body = r.body as { response_format?: { json_schema?: { name?: string } } };
       return body.response_format?.json_schema?.name === 'next_prompt_prediction';
     });
-    if (enabled) predictions.script(empty, pending ? held('prediction', empty) : empty, empty);
+    predictions.script(empty, empty, empty);
     const id = await seed(session, title, welcome);
-    if (enabled) await expect.poll(() => predictions.requests()[0]?.state).toBe('finished');
+    await expect.poll(() => predictions.requests()[0]?.state).toBe('finished');
     const path = join(home.workspace, file);
-    if (mode === 'image') await writeFile(path, png);
+    if (photo) await writeFile(path, png);
     return withRenderer(session, async page => {
       await page.getByText(welcome, { exact: true }).first().waitFor();
-      const socket = await server.connect();
-      await socket.subscribe(id);
-      const field = input(page);
-      const first = model.hold('review');
-      const forecast = model.hold('prediction');
+      const field=input(page);
+      const first=model.hold('review');
+      const wait=Promise.withResolvers<void>();
+      const puts:number[]=[];
+      const replies:number[]=[];
+      page.on('request',r=>{if(r.method()==='PUT'&&r.url().includes('/prompts/'))puts.push(performance.now());});
+      page.on('response',r=>{if(r.request().method()==='PUT'&&r.url().includes('/prompts/'))replies.push(performance.now());});
+      let intercepted=0;
+      if(mode==='slow')await page.route('**/prompts/*',async route=>{
+        if(route.request().method()==='PUT'&&++intercepted===1)await wait.promise;
+        await route.fallback();
+      });
       model.script(held('review', say(reply)), say(answer));
       try {
-        const attachment = mode === 'image' ? await attach(page, path) : undefined;
+        const attachment=photo?await attach(page,path):undefined;
         await field.click();
         await page.keyboard.insertText(question);
-        const ask = await send(page, id, question);
-        const request = await first.reached();
-        await page.getByRole('button', { name: 'Interrupt', exact: true }).waitFor();
-        const ended = socket.waitFor(f => f.type === 'turn.ended' && f['session_id'] === id && f['agent_id'] === 'main',
-          { after: socket.frames.length }).then(() => performance.now());
-        first.release();
-        const done = await ended;
-        const typed = await measureAction(page, { key: 'w' }, { session: id, message: reply, draft: 'w', focused: true }, async () => {
-          await field.click();
-          await page.keyboard.press('w');
+        await waitForFeedback(page.getByRole('button',{name:'Send ↵',exact:true,disabled:false}));
+        const clock=await syncClock(page);
+        const watch=await page.evaluateHandle(()=>{
+          const marks:{at:number;key:string;focused:boolean;editable:boolean}[]=[];
+          const key=(e:KeyboardEvent)=>{
+            if(!e.isTrusted||!['Enter','w'].includes(e.key))return;
+            const field=document.querySelector<HTMLElement>('[aria-label="Message input"][role="combobox"]');
+            marks.push({at:performance.now(),key:e.key,focused:!!field?.contains(document.activeElement),editable:!!field?.isContentEditable});
+          };
+          document.addEventListener('keydown',key,true);
+          return ()=>{document.removeEventListener('keydown',key,true);return marks;};
         });
+        const press=performance.now();
+        await Promise.all([page.waitForFunction(codingVisible,{prompt:question}, {timeout:4500}),page.keyboard.press('Enter')]);
+        const observed=performance.now();
+        const [echo]=await Promise.all([page.waitForFunction(codingVisible,{session:id,message:question,draft:'w',focused:true},{timeout:4500}),page.keyboard.press('w')]);
+        const value=await echo.jsonValue();
+        if(typeof value!=='number')throw new Error('missing feedback');
+        const marks=await watch.evaluate(f=>f());
+        await watch.dispose();
+        expect(marks.map(r=>r.key)).toEqual(['Enter','w']);
+        expect(marks.every(r=>r.focused&&r.editable)).toBe(true);
+        const after=await syncClock(page);
+        const uncertainty=Math.max(clock.uncertainty,after.uncertainty,Math.abs(after.offset-clock.offset));
+        expect(uncertainty).toBeLessThanOrEqual(25);
         await page.keyboard.insertText(next.slice(1));
         expect((await field.innerText()).trim()).toBe(next);
-        if (mode === 'settled') await expect.poll(() => predictions.requests()[1]?.state).toBe('finished');
-        const prediction = predictions.requests()[1];
-        expect(prediction?.state).toBe(pending ? 'held' : enabled ? 'finished' : undefined);
-        const follow = await send(page, id, next);
-        await page.getByText(answer, { exact: true }).last().waitFor();
+        const complete=performance.now();
+        if(mode==='slow'){
+          expect(intercepted).toBe(1);
+          expect(model.requests('main')).toHaveLength(1);
+          expect(replies).toHaveLength(0);
+        }
+        wait.resolve();
+        const request=await first.reached();
+        await page.getByRole('button',{name:'Interrupt',exact:true}).waitFor();
+        expect((await field.innerText()).trim()).toBe(next);
+        first.release();
+        await page.getByText(reply,{exact:true}).last().waitFor();
         expect((await server.waitIdle(id)).last_turn_outcome).toBe('completed');
-        if (enabled) await expect.poll(() => predictions.requests().map(r => r.state))
-          .toEqual(['finished', pending ? 'aborted' : 'finished', 'finished']);
-        else expect(predictions.requests()).toHaveLength(0);
+        await expect.poll(()=>predictions.requests().length).toBe(2);
+        expect((await field.innerText()).trim()).toBe(next);
+        expect(model.requests('main')).toHaveLength(2);
+        await field.click();
+        const follow=await send(page,id,next);
+        await page.getByText(answer,{exact:true}).last().waitFor();
+        expect((await server.waitIdle(id)).last_turn_outcome).toBe('completed');
+        await expect.poll(()=>predictions.requests().map(r=>r.state)).toEqual(['finished','finished','finished']);
         const main = model.requests('main');
         expect(main.map(r => r.state)).toEqual(['finished', 'finished', 'finished']);
         const received = main[2]!;
         expect(request.index).toBe(main[1]!.index);
-        expect(request.receivedAt).toBeGreaterThan(ask.sent);
+        expect(request.receivedAt).toBeGreaterThan(press);
         expect(received.receivedAt).toBeGreaterThan(follow.sent);
         expect(received.userTextsSinceReply).toEqual([next]);
         expect(received.texts('assistant')).toEqual([welcome, reply]);
@@ -141,11 +173,6 @@ async function measure(entry: string, mode: Mode, png: Buffer) {
         expect(users(received)).toEqual([title, question, next]);
         expect(await server.turns(id)).toHaveLength(3);
         expect((await field.innerText()).trim()).toBe('');
-        if (pending) {
-          expect(prediction!.receivedAt).toBeLessThanOrEqual(typed.shownAt - typed.feedback + typed.uncertainty);
-          expect(prediction!.settledAt!).toBeGreaterThanOrEqual(follow.sent);
-        }
-        if (enabled) expect(predictions.requests().map(r => r.texts('assistant').at(-1))).toEqual([welcome, reply, answer]);
         verifyPrompts(model);
         const uploads = model.uploads();
         expect(uploads).toHaveLength(attachment ? 1 : 0);
@@ -156,49 +183,43 @@ async function measure(entry: string, mode: Mode, png: Buffer) {
           expect(images(request)).toEqual([`ms://${upload.id}`]);
         } else expect(images(request)).toHaveLength(0);
         for (const r of model.requests().filter(row => row.index > request.index)) expect(images(r)).toEqual(images(request));
-        return {
-          attachment, ask, follow, typed, done,
-          first: request.receivedAt - ask.sent,
-          dispatch: received.receivedAt - follow.sent,
-          total: received.receivedAt - done,
-          mainRequests: main.length - 1, mainBytes: bytes(main.slice(1)),
-          predictions: predictions.requests().slice(1).map(r => r.state), predictionBytes: bytes(predictions.requests().slice(1)),
-          predictionStart: prediction && prediction.receivedAt - done,
-          predictionEnd: prediction && prediction.settledAt! - follow.sent,
-        };
+        expect(puts).toHaveLength(2);
+        expect(replies).toHaveLength(2);
+        const stroke=marks[1]!.at+clock.offset;
+        return {attachment,initial:observed-press,key:stroke-press,firstVisible:value+clock.offset-press,feedback:value-marks[1]!.at,
+          complete:complete-press,submitted:puts[0]!-press,ack:replies[0]!-press,model:request.receivedAt-press,uncertainty,
+          primary:main.length,upload:uploads.length,wire:bytes(main),follow:received.receivedAt-follow.sent,gate:intercepted};
       } finally {
-        for (const gate of [first, forecast]) if (gate.isReached && !gate.isSettled) gate.release();
+        wait.resolve();
+        if(first.isReached&&!first.isSettled)first.release();
       }
     });
-  }, { capabilities: ['image_in'], ...(enabled && { prediction: 'default' as const }) });
+  },{capabilities:['image_in'],prediction:'default'});
 }
-
-it('submits a screenshot and follows up while next-prompt prediction is still pending', async () => {
-  const png = screenshot(1);
-  const dispatch = { extraMs: 100, ratio: 1.5 };
-  const feedback = { extraMs: 150, ratio: 1.5 };
-  const full = { extraMs: 250, ratio: 1.5 };
-  await paired('submit', {
-    text: dispatch, preview: feedback, image_echo: feedback, image_dispatch: full, image_total: full,
-    input: feedback, echo: feedback, dispatch, total: full, settled: dispatch, off: dispatch, after_image: dispatch,
-  }, async (entry, _side, pair) => {
-    const order: Mode[] = ['pending', 'image', 'settled', 'off'];
-    if (pair % 2) order.reverse();
-    const samples = new Map<Mode, Awaited<ReturnType<typeof measure>>>();
-    for (const mode of order) samples.set(mode, await measure(entry, mode, png));
-    const text = samples.get('pending')!;
-    const image = samples.get('image')!;
-    const settled = samples.get('settled')!;
-    const off = samples.get('off')!;
-    return {
-      durations: {
-        text: text.first, preview: image.attachment!.preview, image_echo: image.ask.echo.feedback,
-        image_dispatch: image.first, image_total: image.ask.sent - image.attachment!.picked + image.first,
-        input: text.typed.shownAt - text.done, echo: text.follow.echo.feedback, dispatch: text.dispatch,
-        total: text.total, settled: settled.dispatch, off: off.dispatch, after_image: image.dispatch,
-      },
-      counters: { main_bytes: text.mainBytes, prediction_bytes: text.predictionBytes, uploaded_bytes: png.length },
-      details: { text, image, settled, off },
-    };
-  });
+it('keeps typing from the first visible message through pending submit, answer and next send',async()=>{
+  const out=process.env['PERF_SAMPLES_DIR']!;
+  await mkdir(out,{recursive:true});
+  const png=screenshot(1);
+  const n=process.env['CI']?6:1;
+  const failures:string[]=[];
+  for(let i=0;i<n;i++){
+    const modes:Mode[]=['text','image','slow'];
+    const plan=modes.slice(i%3).concat(modes.slice(0,i%3));
+    if(i>2)plan.reverse();
+    for(const mode of plan){
+      const label=i+'-'+mode;
+      const save=(r:object)=>writeFile(join(out,label+'.json'),JSON.stringify({label,platform:process.platform,sha:process.env['GITHUB_SHA'],run:process.env['GITHUB_RUN_ID'],attempt:process.env['GITHUB_RUN_ATTEMPT'],...r}));
+      await save({status:'started'});
+      try{
+        const sample=await measure(current,mode,png);
+        await save({status:'verified',sample});
+        console.log(label,sample.feedback,sample.firstVisible,sample.model);
+      }catch(error){
+        failures.push(label);
+        console.error(label,String(error).slice(0,240));
+        if(!process.env['CI']||failures.length===3)throw error;
+      }
+    }
+  }
+  expect(failures).toEqual([]);
 });
