@@ -4,7 +4,7 @@ Plugins package reusable Kimi Code CLI capabilities into installable units: they
 
 ## Installation and Management
 
-Run `/plugins` in the TUI to open the plugin manager. It is a single panel with four tabs, switched with `Tab` / `Shift-Tab`:
+Run `/plugins` in the TUI to open the plugin manager. It is a single panel with four tabs, switched with `Tab` / `Shift+Tab`:
 
 - **Installed**: Manage installed plugins
 - **Official**: Kimi-maintained marketplace plugins
@@ -17,7 +17,7 @@ Common keys:
 
 | Key | Action |
 | --- | --- |
-| `Tab` / `Shift-Tab` | Switch between the Installed / Official / Curated / Custom tabs |
+| `Tab` / `Shift+Tab` | Switch between the Installed / Official / Curated / Custom tabs |
 | `↑` / `↓` | Move through the list |
 | `Space` | Enable or disable the selected installed plugin (Installed tab) |
 | `D` | Remove the selected installed plugin (Installed tab) |
@@ -329,7 +329,7 @@ Use `systemPrompt` for a short inline instruction, or `systemPromptPath` to keep
 }
 ```
 
-Instructions from enabled plugins are delivered to the main agent as `<system-reminder>` messages, independently of the system prompt template. Custom `SYSTEM.md` and agent file templates only expand `${base_prompt}`; `${plugin_sections}` is not a template variable and stays literal text, so do not add it to custom prompts. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agents-system-prompt-with-systemmd) for the supported variable.
+Instructions from enabled plugins are delivered to the main agent as `<system-reminder>` messages, independently of the system prompt template. Custom `SYSTEM.md` and agent file templates only expand `${base_prompt}`; `${plugin_sections}` is not a template variable and stays literal text, so do not add it to custom prompts. See [Custom agents and SYSTEM.md](./agents.md#overriding-the-main-agent-s-system-prompt-with-system-md) for the supported variable.
 
 ### Size limits
 

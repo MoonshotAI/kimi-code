@@ -62,8 +62,8 @@
 
 | 分类 | 配置节 / 顶层字段 | 说明 |
 | --- | --- | --- |
-| 模型与供应商 | `default_model`、`[providers]`、`[models]`、`[model_catalog]`、`[thinking]`、`[secondary_model]` | 钉住默认模型、定义企业网关供应商与模型别名、设置 Thinking 档位与 subagent 模型池 |
-| 权限与安全 | `default_permission_mode`、`default_plan_mode`、`[permission]`、`[tools]`、`[workspace]` | 钉住默认权限模式、初始 Plan 模式、权限规则与守卫开关（`dangerous_command_guard`、`sensitive_file_guard`）、全局工具开关、工作区信任要求 |
+| 模型与供应商 | `default_model`、`[providers]`、`[models]`、`[model_catalog]`、`[thinking]`、`[secondary_model]` | 钉住默认模型、定义企业网关供应商与模型别名、设置思考强度与 subagent 模型池 |
+| 权限与安全 | `default_permission_mode`、`default_plan_mode`、`[permission]`、`[tools]`、`[workspace]` | 钉住默认权限模式、初始计划模式、权限规则与守卫开关（`dangerous_command_guard`、`sensitive_file_guard`）、全局工具开关、工作区信任要求 |
 | 生命周期与扩展 | `[[hooks]]`、`extra_skill_dirs`、`extra_agent_dirs`、`merge_all_available_skills`、`builtin_product_skills`、`[hosts]`、`[experimental]` | 受管 hooks、额外 Skill / Agent 搜索目录、内置产品 Skills、远程主机声明、Beta / 实验功能开关 |
 | 循环与后台任务 | `[loop_control]`、`[task]`、`[background]`、`[subagent]`、`[swarm]`、`[cron]` | 单轮步数、重试与压缩阈值、后台任务保留与超时、subagent / swarm 超时、定时任务开关 |
 | MCP 与外部服务 | `[mcp]`、`[services]`、`[environments]` | MCP 全局超时与按需加载默认值、内置搜索 / 抓取服务端点、远程环境声明 |
@@ -121,7 +121,7 @@ update_channel = "stable"
 | 阶段 | 事件名 |
 | --- | --- |
 | 工具与审批 | `PreToolUse`、`PostToolUse`、`PostToolUseFailure`、`PermissionRequest`、`PermissionResult` |
-| 用户输入与轮次 | `UserPromptSubmit`、`UserPromptQueued`、`TurnStarted`、`Stop`、`StopFailure`、`Interrupt` |
+| 用户输入与回合 | `UserPromptSubmit`、`UserPromptQueued`、`TurnStarted`、`Stop`、`StopFailure`、`Interrupt` |
 | 会话与后台任务 | `SessionStart`、`SessionEnd`、`SessionHeartbeat`、`TaskStarted` |
 | Subagent 与压缩 | `SubagentStart`、`SubagentStop`、`PreCompact`、`PostCompact` |
 | 通知 | `Notification` |

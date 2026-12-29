@@ -18,7 +18,7 @@ Kimi Code CLI 内置三种 subagent，开箱即用，分别面向不同任务形
 
 自定义 Agent 缺省时继承内置委派列表（`coder`、`explore`、`plan`），这些内置类型自身不能再派发，因此委派链默认必然终止，不存在不受限的递归派发。如需更深的委派链，可以在 Agent 文件中显式声明 [`subagents`](#agent-文件格式) 列表。
 
-如果 subagent 结束自己的轮次时仍有后台任务在运行，这次运行会等这些后台任务全部落定后才回报完成。main agent 拿到结果时，背后的工作也已经真正完成。
+如果 subagent 结束自己的回合时仍有后台任务在运行，这次运行会等这些后台任务全部落定后才回报完成。main agent 拿到结果时，背后的工作也已经真正完成。
 
 ## 调用方式
 
@@ -81,9 +81,9 @@ extra_agent_dirs = ["~/team-agents", ".agents/team-agents"]
 
 **内置 Agent** 随 CLI 分发，优先级最低。目录中发现的文件不会仅凭同名覆盖内置 Agent；如确需替换，必须在 Frontmatter 中声明 `override: true`。通过 `--agent-file` 加载的文件视为显式启动意图，可以覆盖同名内置 Agent，优先级高于普通目录作用域，且仅对本次启动生效。
 
-此外，由管理员通过[组织受管插件](../configuration/managed-policy.md#受管插件plugins)下发的 Agent 处于最高优先级，会覆盖包括 `--agent-file` 在内的所有同名自定义 Agent。
+此外，由管理员通过[组织受管插件](../configuration/managed-policy.md#受管插件-plugins)下发的 Agent 处于最高优先级，会覆盖包括 `--agent-file` 在内的所有同名自定义 Agent。
 
-另外，`$KIMI_CODE_HOME/SYSTEM.md` 可永久覆盖默认 main agent 的系统提示词，它不参与 Agent 文件发现，优先级交互见 [SYSTEM.md 小节](#用-systemmd-覆盖-main-agent-的系统提示词)。
+另外，`$KIMI_CODE_HOME/SYSTEM.md` 可永久覆盖默认 main agent 的系统提示词，它不参与 Agent 文件发现，优先级交互见 [SYSTEM.md 小节](#用-system-md-覆盖-main-agent-的系统提示词)。
 
 默认开启文件监听时，新增、删除或修改上述目录中的 Agent `.md` 文件会自动刷新当前会话的 Agent 列表；只有当名单增删或同名 Agent 的 `description`、`whenToUse` 变化时，main agent 才会在下一步收到提醒，仅工具权限或正文变化不会触发该提醒。新派发的 subagent 使用列表中的最新定义，已在运行中的 subagent 保持启动时的定义。
 
@@ -131,7 +131,7 @@ disallowedTools:
 - 写不全的 `mcp__` 字面量：`mcp__github` 匹配不到任何工具；匹配整个服务器要用 `mcp__github__*`。
 - 任何已注册或内置工具都没有的名字：通常是笔误，如把 `Read` 写成 `read`。
 
-正文即 Agent 的系统提示词，只展开 `${base_prompt}` 这一个变量：它会在放置的位置嵌入有效默认系统提示词（内置默认，或存在时为你的 `SYSTEM.md` 覆盖），因此文件可以包裹默认行为而不是替换它。其余所有 `${...}` 占位符（如 `${cwd}`、`${skills}`）都原样保留字面量，单独的 `$` 没有特殊含义。运行环境、`AGENTS.md` 内容、Skills 目录、plugin 指令和组织指令等运行时上下文通过独立的 `<system-reminder>` 消息下发，不再通过模板变量注入。变量表见 [SYSTEM.md 小节](#用-systemmd-覆盖-main-agent-的系统提示词)。
+正文即 Agent 的系统提示词，只展开 `${base_prompt}` 这一个变量：它会在放置的位置嵌入有效默认系统提示词（内置默认，或存在时为你的 `SYSTEM.md` 覆盖），因此文件可以包裹默认行为而不是替换它。其余所有 `${...}` 占位符（如 `${cwd}`、`${skills}`）都原样保留字面量，单独的 `$` 没有特殊含义。运行环境、`AGENTS.md` 内容、Skills 目录、plugin 指令和组织指令等运行时上下文通过独立的 `<system-reminder>` 消息下发，不再通过模板变量注入。变量表见 [SYSTEM.md 小节](#用-system-md-覆盖-main-agent-的系统提示词)。
 
 未知字段会被忽略，新版本写的文件在旧版本上仍可读取。其他 Agent 工具的字段（如 Claude Code 的 `model`、OpenCode 的 `mode`）同样会被忽略。加上 `tools` 的逗号分隔写法和 `name` 缺省回退到文件名，Claude Code 与 OpenCode 风格的 Agent 文件一般可直接加载，只含 `description` 和正文的最小文件可跨工具通用。
 

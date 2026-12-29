@@ -114,7 +114,7 @@ extra_skill_dirs = ["~/team-skills", ".agents/team-skills"]
 
 用户通过斜杠命令主动调用：
 
-```
+```text
 /skill:code-style
 /skill:git-commits 修复登录接口的并发问题
 ```

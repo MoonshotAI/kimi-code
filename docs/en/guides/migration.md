@@ -1,10 +1,10 @@
 # Migrating from kimi-cli
 
+If you are migrating from the legacy version, follow the steps below — a single command migrates your config, MCP servers, and session history to the new version.
+
 ::: info
 Kimi Code CLI has gone through a major version upgrade — moving from Python/uv to Node.js, bringing a simpler install experience, faster startup, and a redesigned terminal UI. The legacy version will gradually be phased out, so we recommend upgrading as soon as possible.
 :::
-
-If you are migrating from the legacy version, follow the steps below — a single command migrates your config, MCP servers, and session history to the new version.
 
 ## What's new
 
