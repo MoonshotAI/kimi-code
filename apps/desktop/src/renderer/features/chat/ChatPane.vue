@@ -2455,6 +2455,24 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
 .u-meta .u-edit:hover:not(:disabled),
 .u-meta .u-copy:hover:not(:disabled) { color: var(--color-text); background: var(--color-fill-2); }
+@media (hover: hover) {
+  .u-meta :is(.u-copy, .u-edit-wrap),
+  .u-meta :deep(.msg-time) {
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-out);
+    transition-delay: 0ms;
+  }
+  .u-turn:is(:hover, :focus-within) .u-meta :is(.u-copy, .u-edit-wrap),
+  .u-turn:is(:hover, :focus-within) .u-meta :deep(.msg-time) { opacity: 1; }
+  .u-turn:hover .u-meta :is(.u-copy, .u-edit-wrap),
+  .u-turn:hover .u-meta :deep(.msg-time) { transition-delay: 70ms; }
+  .u-turn:focus-within .u-meta :is(.u-copy, .u-edit-wrap),
+  .u-turn:focus-within .u-meta :deep(.msg-time) { transition-delay: 0ms; }
+  @media (prefers-reduced-motion: reduce) {
+    .u-meta :is(.u-copy, .u-edit-wrap),
+    .u-meta :deep(.msg-time) { transition: none; }
+  }
+}
 .a-cpbtn {
   display: inline-flex;
   align-items: center;
