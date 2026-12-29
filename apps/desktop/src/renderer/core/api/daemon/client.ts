@@ -3285,11 +3285,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.get<AppUiPreferences>('/ui-preferences', undefined, { background: true });
   }
 
-  async getUrlMetadata(url: string): Promise<UrlMetadataResult> {
+  async getUrlMetadata(url: string, options?: { signal?: AbortSignal }): Promise<UrlMetadataResult> {
     const data = await this.http.get<UrlMetadataResponse>(
       '/url-metadata',
       { url },
-      { timeoutMs: 8_000 },
+      { timeoutMs: 8_000, signal: options?.signal },
     );
     return { url: data.url, title: data.title, siteName: data.site_name };
   }

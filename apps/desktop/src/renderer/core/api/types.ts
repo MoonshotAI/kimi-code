@@ -2633,7 +2633,7 @@ export interface KimiWebApi {
   ): Promise<AppResourceConfigItem | null>;
   markResourceConfigItemShown(name: string, id: string): Promise<void>;
   getUiPreferences(): Promise<AppUiPreferences>;
-  getUrlMetadata(url: string): Promise<UrlMetadataResult>;
+  getUrlMetadata(url: string, options?: { signal?: AbortSignal }): Promise<UrlMetadataResult>;
   patchUiPreferences(
     ops: readonly UiPreferenceOperation[],
     clientId: string,

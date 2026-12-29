@@ -2345,3 +2345,37 @@ describe('DaemonKimiWebApi while the server is out of reach', () => {
     });
   });
 });
+
+describe('DaemonKimiWebApi.getUrlMetadata', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('requests /url-metadata and aborts the underlying fetch when caller signal aborts', async () => {
+    vi.mocked(fetch).mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+      const signal = init?.signal as AbortSignal;
+      if (signal.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    }));
+    const controller = new AbortController();
+    const pending = createApi().getUrlMetadata('https://example.com/a b', { signal: controller.signal });
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+    expect(String(url)).toContain('/api/v1/url-metadata?');
+    expect(new URL(String(url)).searchParams.get('url')).toBe('https://example.com/a b');
+    const fetchSignal = init?.signal as AbortSignal;
+    expect(fetchSignal.aborted).toBe(false);
+
+    controller.abort();
+    expect(fetchSignal.aborted).toBe(true);
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
