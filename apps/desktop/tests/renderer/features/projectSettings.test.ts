@@ -346,7 +346,7 @@ describe('sub-session templates', () => {
     await open({ tab: 'subSessions' });
     row('Review').querySelector<HTMLElement>('.dt-meta')!.click();
     await settle(8);
-    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!.value).toBe('Review');
+    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input input')!.value).toBe('Review');
     press(roleDialog()!.querySelector('.role-name-input')!, 'Escape');
     await settle(8);
     expect(roleDialog()).toBeNull();
@@ -363,7 +363,7 @@ describe('sub-session templates', () => {
 
     row('Review').querySelector<HTMLElement>('.dt-name')!.click();
     await settle(8);
-    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!.value).toBe('Review');
+    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input input')!.value).toBe('Review');
   });
 
   it('adds a template with the form', async () => {
