@@ -53,6 +53,15 @@ export function isImage(item: Pick<FileItem, 'kind' | 'name' | 'mimeType'>): boo
   return IMAGE_EXTENSIONS.test(extensionOf(item.name)) || item.mimeType?.startsWith('image/') === true;
 }
 
+const VIDEO_EXTENSIONS = /^(?:mp4|m4v|webm|mov|ogv)$/;
+
+export function mediaKind(item: Pick<FileItem, 'kind' | 'name' | 'mimeType' | 'missing'>): 'image' | 'video' | undefined {
+  if (item.kind !== 'file' || item.missing) return undefined;
+  if (isImage(item)) return 'image';
+  if (item.mimeType?.startsWith('video/') === true || VIDEO_EXTENSIONS.test(extensionOf(item.name))) return 'video';
+  return undefined;
+}
+
 export type PreviewKind = 'missing' | 'folder' | 'link' | 'image' | 'pdf' | 'prose' | 'code' | 'none';
 
 export function previewKind(item: FileItem): PreviewKind {

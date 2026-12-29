@@ -7,7 +7,7 @@ import { Icon, IconButton } from '../../ui';
 import type { FilesKind, FilesView } from './detailsView';
 import ProjectEmpty from './empty/ProjectEmpty.vue';
 import FileCollection from './FileCollection.vue';
-import { foldersFirst, itemOfEntry, itemOfHit, joinPath, nameMatches, pathParts, type FileItem } from './fileItems';
+import { foldersFirst, itemOfEntry, itemOfHit, joinPath, nameMatches, OUTCOME_FILE_ID_PREFIX, pathParts, type FileItem } from './fileItems';
 import FilesDropNote from './FilesDropNote.vue';
 import FilesViewSwitch from './FilesViewSwitch.vue';
 import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
@@ -40,6 +40,7 @@ const props = withDefaults(
     kind: FilesKind;
     view: FilesView;
     folder?: FolderPlace;
+    previewMedia?: (item: FileItem, items: readonly FileItem[]) => boolean;
   }>(),
   { folder: undefined, others: () => [] },
 );
@@ -82,6 +83,9 @@ const tabs = computed(() => [
 ]);
 
 const inMade = computed(() => /^(?:outcome|output):/.test(props.folder?.fileId ?? ''));
+const inOutcome = computed(() =>
+  props.folder === undefined ? props.kind === 'made' : props.folder.fileId.startsWith(OUTCOME_FILE_ID_PREFIX),
+);
 const madeScope = computed(() => (props.folder === undefined ? props.kind === 'made' : inMade.value));
 /** What this page lists: the folder's entries, or the tab's items with those of outputs/. */
 const listed = computed(() => (props.folder === undefined ? top.value.length + others.value.length : entries.value.length));
@@ -248,6 +252,11 @@ function onSearchEscape(event: KeyboardEvent): void {
   event.stopPropagation();
   query.value = '';
 }
+
+function onOpen(item: FileItem): void {
+  if (inOutcome.value && props.previewMedia?.(item, items.value)) return;
+  openItem(item);
+}
 </script>
 
 <template>
@@ -320,7 +329,7 @@ function onSearchEscape(event: KeyboardEvent): void {
         :view="view"
         :menu-of="menuOf"
         :query="searching ? query : undefined"
-        @open="openItem"
+        @open="onOpen"
         @locate="emit('locate', $event)"
         @menu="onItemMenu"
       />

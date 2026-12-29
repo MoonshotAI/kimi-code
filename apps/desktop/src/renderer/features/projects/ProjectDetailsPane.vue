@@ -8,8 +8,9 @@ import { Button, Spinner } from '../../ui';
 import AddFileDialog from './AddFileDialog.vue';
 import AssociatedFiles, { type FolderPlace } from './AssociatedFiles.vue';
 import { useDetailsView, type FilesKind } from './detailsView';
-import { filesAdded, filesInOutcome, otherOutputs, OUTCOME_FILE_ID_PREFIX, type FileItem } from './fileItems';
+import { filesAdded, filesInOutcome, mediaKind, otherOutputs, OUTCOME_FILE_ID_PREFIX, type FileItem } from './fileItems';
 import FilesSection from './FilesSection.vue';
+import OutcomeMediaLightbox from './OutcomeMediaLightbox.vue';
 import InstructionsSection from './InstructionsSection.vue';
 import MemoryEditor from './MemoryEditor.vue';
 import MemorySection from './MemorySection.vue';
@@ -160,6 +161,16 @@ function onPaste(event: ClipboardEvent): void {
 
 const note = ref<{ file?: string }>();
 
+const outcomeLightbox = ref<{ items: readonly FileItem[]; index: number }>();
+
+function openOutcomeMedia(item: FileItem, displayed: readonly FileItem[]): boolean {
+  if (mediaKind(item) === undefined) return false;
+  const gallery = displayed.filter((entry) => mediaKind(entry) !== undefined);
+  const index = gallery.findIndex((entry) => entry.key === item.key);
+  outcomeLightbox.value = { items: gallery, index: Math.max(0, index) };
+  return true;
+}
+
 const failed = ref(false);
 async function load(): Promise<void> {
   failed.value = false;
@@ -172,6 +183,7 @@ watch(
   () => {
     note.value = undefined;
     request.value = undefined;
+    outcomeLightbox.value = undefined;
     void load();
   },
   { immediate: true },
@@ -191,6 +203,7 @@ watch(
         :kind="pageKind"
         :view="viewOf(pageKind)"
         :folder="place.mode === 'folder' ? place.folder : undefined"
+        :preview-media="openOutcomeMedia"
         @update:view="setView(pageKind, $event)"
         @open="emit('previewFile', $event)"
         @show-all="showAll"
@@ -236,6 +249,7 @@ watch(
           :view="viewOf('made')"
           :folded="isFolded('made')"
           :tall="tall"
+          :preview-media="openOutcomeMedia"
           @toggle="setFolded('made', !isFolded('made'))"
           @update:view="setView('made', $event)"
           @open="emit('previewFile', $event)"
@@ -272,6 +286,13 @@ watch(
       @close="note = undefined"
     />
     <AddFileDialog :request="request" :busy="busy" @answer="answer" @close="request = undefined" />
+    <OutcomeMediaLightbox
+      v-if="outcomeLightbox"
+      :project-id="projectId"
+      :items="outcomeLightbox.items"
+      :initial-index="outcomeLightbox.index"
+      @close="outcomeLightbox = undefined"
+    />
   </div>
 </template>
 

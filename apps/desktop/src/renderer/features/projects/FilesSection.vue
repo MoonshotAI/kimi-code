@@ -29,6 +29,7 @@ const props = defineProps<{
   outcomeDir?: string;
   /** For the section of threads: how many files and folders the old outputs/ folder still holds. */
   others?: number;
+  previewMedia?: (item: FileItem, items: readonly FileItem[]) => boolean;
 }>();
 const emit = defineEmits<{
   toggle: [];
@@ -74,6 +75,11 @@ onBeforeUnmount(() => sizes?.disconnect());
 
 const limit = computed(() => (props.view === 'gallery' ? perRow.value * (props.tall ? 2 : 1) : LIST_ROWS));
 const shown = computed(() => props.items.slice(0, limit.value));
+
+function onOpen(item: FileItem): void {
+  if (props.kind === 'made' && props.previewMedia?.(item, shown.value)) return;
+  openItem(item);
+}
 const others = computed(() => props.others ?? 0);
 const outputsLink = computed(() => (others.value > 0 ? t('projectDetails.files.outputsLink', { count: others.value }) : undefined));
 const title = computed(() => t(`projectDetails.files.${props.kind === 'made' ? 'madeByThreads' : 'title'}`));
@@ -113,7 +119,7 @@ const title = computed(() => t(`projectDetails.files.${props.kind === 'made' ? '
           :items="shown"
           :view="view"
           :menu-of="menuOf"
-          @open="openItem"
+          @open="onOpen"
           @locate="emit('locate', $event)"
           @menu="onItemMenu"
         />
