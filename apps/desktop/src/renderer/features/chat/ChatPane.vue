@@ -3391,9 +3391,9 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   line-height: 20px;
 }
 .u-forward-arrow { flex: none; }
-.u-forward-to { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u-forward-to { min-width: 0; display: flex; align-items: center; column-gap: 0.25em; overflow: hidden; white-space: nowrap; }
 .u-forward-name, .u-forward-now { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
-.u-forward-name { color: var(--color-text); }
+.u-forward-name { min-width: 0; overflow: hidden; color: var(--color-text); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .u-forward-name:disabled { cursor: default; }
 .u-forward-name:not(:disabled):hover { text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
 .u-forward-queue { flex: none; display: inline-flex; gap: 10px; }
