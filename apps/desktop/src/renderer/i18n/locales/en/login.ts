@@ -33,7 +33,7 @@ export default {
   requiredMessage: 'Sign in to your Kimi account and set up a model to start chatting.',
   goToLogin: 'Sign in',
   rejectedTitle: 'Sign-in expired',
-  rejectedMessage: 'Your Kimi account sign-in is no longer valid. Sign in again to keep using Kimi models.',
+  rejectedMessage: 'Your Kimi sign-in has expired. Please sign in again.',
   relogin: 'Sign in again',
   upgradeRequiredTitle: 'Upgrade to a membership',
   upgradeRequiredMessage: "Your current plan doesn't include Kimi models. Upgrade to a membership to unlock the full Kimi Code experience.",

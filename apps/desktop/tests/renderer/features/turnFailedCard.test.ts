@@ -53,9 +53,7 @@ describe('TurnFailedCard', () => {
     const onRelogin = vi.fn();
     const el = await mount({ relogin: true, onResume, onRelogin });
 
-    expect(el.querySelector('.tf-sub')?.textContent).toBe(
-      'Kimi 账号的登录已失效，重新登录后才能继续使用 Kimi 模型。',
-    );
+    expect(el.querySelector('.tf-sub')?.textContent).toBe('Kimi 账号登录已失效，请重新登录。');
     const buttons = el.querySelectorAll('button');
     expect(buttons).toHaveLength(1);
     expect(buttons[0]?.textContent?.trim()).toBe('重新登录');

@@ -33,7 +33,7 @@ export default {
   requiredMessage: '登录 Kimi 账号并配置模型后，才能开始对话。',
   goToLogin: '去登录',
   rejectedTitle: '登录已失效',
-  rejectedMessage: 'Kimi 账号的登录已失效，重新登录后才能继续使用 Kimi 模型。',
+  rejectedMessage: 'Kimi 账号登录已失效，请重新登录。',
   relogin: '重新登录',
   upgradeRequiredTitle: '请升级会员',
   upgradeRequiredMessage: '当前套餐暂不支持 Kimi 模型；升级会员，解锁 Kimi Code 完整体验',
