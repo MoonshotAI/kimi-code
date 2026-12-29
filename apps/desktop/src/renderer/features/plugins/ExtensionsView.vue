@@ -334,7 +334,7 @@ function closeSkillDetails(): void {
 function openPluginById(pluginId: string): void {
   const row = installedRows.value.find((item) => item.installedPlugin?.id === pluginId);
   if (row === undefined) return;
-  if (topTab.value !== 'installed') topTab.value = 'installed';
+  showInstalledTab('plugins');
   selectedSkillKey.value = null;
   void openDetails(row);
 }
@@ -431,6 +431,7 @@ const {
   hasMoreSuggestions,
   commitSearch,
   clearSearch,
+  resetInstalledSearch,
   onSearchSelect,
 } = usePluginsSearch({
   topTab,
@@ -605,8 +606,20 @@ function onAddSelect(kind: 'plugin' | 'mcp'): void {
 function onPluginAdded(name: string): void {
   addPluginOpen.value = false;
   clearDetails();
-  if (topTab.value !== 'installed') selectTopTab('installed');
+  selectTopTab('installed');
+  selectInstalledTab('plugins');
+  resetInstalledSearch('plugins');
   showSuccessToast(t('plugins.installSucceeded', { name }));
+}
+
+async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
+  await onMcpSaved(mode);
+  if (mode !== 'create') return;
+  resetInstalledSearch('mcp');
+  if (topTab.value === 'installed') return;
+  clearDetails();
+  selectTopTab('installed');
+  selectInstalledTab('mcp');
 }
 </script>
 
@@ -678,6 +691,9 @@ function onPluginAdded(name: string): void {
       :class="{ scrolling, 'ext-body--custom-marketplace': showCustomMarketplacePage }"
       @scroll="onPageScroll"
     >
+      <div class="ext-container ext-container--title">
+        <h1 class="ext-page-title">{{ t('sidebar.extensions') }}</h1>
+      </div>
       <div class="ext-fixed">
         <div class="ext-container ext-container--fixed">
           <div class="ext-header">
@@ -926,7 +942,7 @@ function onPluginAdded(name: string): void {
       :project-scope="mcpProjectScope"
       :delete-busy="editingMcpEntry !== null && mcp.busy[mcpEntryKey(editingMcpEntry)] === true"
       @close="mcpDialogOpen = false"
-      @saved="onMcpSaved"
+      @saved="onMcpSavedInView"
       @delete="onMcpDelete"
     />
 
@@ -1036,6 +1052,19 @@ function onPluginAdded(name: string): void {
   margin: 0 auto;
   padding: 24px 24px 48px;
   box-sizing: border-box;
+}
+
+.ext-container--title {
+  gap: 0;
+  padding-bottom: 0;
+}
+
+.ext-page-title {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-medium);
+  line-height: 26px;
 }
 
 .ext-container--fixed {

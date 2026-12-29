@@ -807,6 +807,21 @@ describe('ExtensionsView', () => {
     expect(localItem.querySelector('[data-testid="plugin-menu-copy-share-link"]')).toBeNull();
   });
 
+  it('renders the Extensions title above the sticky header on the list view', async () => {
+    rowData.push(
+      row('vercel', {
+        catalogEntry: entry('vercel', 'Vercel'),
+        displayName: 'Vercel',
+      }),
+    );
+    await mountPanel();
+
+    const title = host.querySelector('.ext-body > .ext-container--title > .ext-page-title');
+    expect(title?.textContent?.trim()).toBe('Extensions');
+    const fixed = host.querySelector('.ext-fixed')!;
+    expect(title!.compareDocumentPosition(fixed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('shows marketplace suggestions first and filters rows on Enter', async () => {
     rowData.push(
       row('vercel', {
@@ -1741,6 +1756,75 @@ describe('ExtensionsView', () => {
     expect(host.querySelector('[data-origin="custom"]')?.textContent).toContain('Custom plugin');
   });
 
+  it('lands on the Installed plugins tab after a custom install even if MCP was selected earlier', async () => {
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+    clickButton('MCP');
+    await settle();
+    clickButton('Marketplace');
+    await settle();
+
+    await openAddPluginDialog();
+    await settle();
+    const input = customDialog()!.querySelector<HTMLInputElement>('input')!;
+    await setInput(input, 'https://example.test/custom.zip');
+    customDialog()!.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent).toContain('Installed');
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
+  });
+
+  it('clears a previous installed plugins search filter after a custom install', async () => {
+    rowData.push(row('supa-plugin', {
+      catalogEntry: entry('supa-plugin', 'Supa Plugin'),
+      installedPlugin: installed('supa-plugin', 'marketplace', { displayName: 'Supa Plugin' }),
+      displayName: 'Supa Plugin',
+    }));
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    await setInput(search, 'supa');
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    expect(search.value).toBe('supa');
+
+    clickButton('Marketplace');
+    await settle();
+    await openAddPluginDialog();
+    await settle();
+    const input = customDialog()!.querySelector<HTMLInputElement>('input')!;
+    await setInput(input, 'https://example.test/custom.zip');
+    customDialog()!.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
+    expect(host.querySelector<HTMLInputElement>('.ext-search input')?.value).toBe('');
+    expect(host.querySelector('[data-origin="custom"]')?.textContent).toContain('Custom plugin');
+  });
+
+  it('lands on the Installed plugins sub-tab when navigation requests the installed tab', async () => {
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+    clickButton('MCP');
+    await settle();
+    clickButton('Marketplace');
+    await settle();
+
+    useExtensionsNavigation().openExtensions({ tab: 'installed' });
+    await settle();
+
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent).toContain('Installed');
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
+  });
+
   it('asks to overwrite when a custom install matches an installed plugin and keeps the input on cancel', async () => {
     rowData.push(row('team-kit', {
       catalogEntry: entry('team-kit', 'Team Kit', { version: '1.0.0' }),
@@ -1775,12 +1859,18 @@ describe('ExtensionsView', () => {
     expect(confirm()?.textContent).toContain('v2.0.0 | ZIP URL');
     expect(confirm()?.textContent).toContain('v1.0.0 | From marketplace');
 
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_overwrite_dialog', { target_type: 'plugin', action: 'view' });
+
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === 'Cancel')!
       .click();
     await settle();
     expect(confirm()).toBeUndefined();
     expect(customDialog()?.querySelector('input')?.value).toBe('https://example.test/team-kit.zip');
+    const cancelEvents = fakes.track.mock.calls.filter(
+      ([event, payload]) => event === 'extension_manage_overwrite_dialog' && (payload as { action: string }).action === 'cancel',
+    );
+    expect(cancelEvents).toHaveLength(1);
 
     submit();
     await settle();
@@ -4194,7 +4284,13 @@ describe('ExtensionsView', () => {
     const customRow = host.querySelector<HTMLElement>('[data-origin="custom"]')!;
     customRow.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
     await settle();
-    expect(fakes.track).not.toHaveBeenCalledWith('extension_manage_item_action', expect.objectContaining({ action: 'disable' }));
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_item_action', {
+      object_type: 'plugin',
+      target_id: 'custom-plugin',
+      origin: 'custom',
+      action: 'disable',
+      outcome: 'ok',
+    });
 
     customRow.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
     await settle();

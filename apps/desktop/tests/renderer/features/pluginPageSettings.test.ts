@@ -390,14 +390,14 @@ describe('choosing the plugin to add', () => {
     typeInto(source(), '/plugins/other');
     await settle();
     expect(screen.queryByRole('alert')).toBeNull();
-    screen.getByText('Supports Git / zip links or local folders; drag a folder in or click the icon');
+    screen.getByText('Supports Git repos (including subdirectories), zip links, or local folders; select or drag a folder');
   });
 
   it('explains the accepted plugin sources in Chinese without a trailing period', async () => {
     render(AddPluginDialog, { open: true }, { locale: 'zh', plugins: [clientPinia] });
     await settle();
     expect(textOf(screen.getByRole('dialog').querySelector('.pp-custom-hint')!))
-      .toBe('支持 Git / zip 链接、本地目录；也可拖入插件文件夹，或点右侧图标选择');
+      .toBe('支持 Git 仓库（含子目录）、zip 链接或本地目录；可选择或拖拽目录');
   });
 
   it('asks before replacing a plugin that the user changed, and only then', async () => {
