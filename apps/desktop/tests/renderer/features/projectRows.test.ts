@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, reactive } from 'vue';
+import { createApp, defineComponent, h, nextTick, reactive } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import ProjectRows, { type SidebarProject } from '../../../src/renderer/features/sidebar/ProjectRows.vue';
 
 const mounted: Array<() => void> = [];
@@ -20,6 +21,7 @@ function mount(initial: Record<string, unknown> = {}) {
   const host = document.createElement('div');
   document.body.append(host);
   const app = createApp({ render: () => h(ProjectRows as never, { ...props, ...on }) });
+  app.provide(IconResolverKey, (name: string) => defineComponent({ render: () => h('svg', { 'data-icon': name }) }));
   app.use(createKimiI18n({ locale: 'en' }));
   app.mount(host);
   mounted.push(() => { app.unmount(); host.remove(); });
@@ -91,6 +93,13 @@ it('offers every order in the menu of its header and marks the current one', asy
   const items = [...document.querySelectorAll<HTMLButtonElement>('.project-sort-menu [data-sort]')];
   expect(items.map((item) => item.textContent?.trim())).toEqual(['Recent activity', 'Waiting on you first', 'Name', 'Date created', 'Manual']);
   expect(items.filter((item) => item.getAttribute('aria-checked') === 'true').map((item) => item.dataset['sort'])).toEqual(['waiting']);
+  expect(items.every((item) => item.querySelector('.status-dot, .kw-dot, .kw-dot--unread') === null)).toBe(true);
+  expect(items.map((item) => item.querySelector('.ui-menu-item > svg')?.getAttribute('data-icon'))).toEqual([
+    'clock', 'check-list', 'typography', 'calendar-schedule', 'grip',
+  ]);
+  const waitingItem = items.find((item) => item.dataset['sort'] === 'waiting')!;
+  expect(waitingItem.querySelector('.anchored-menu-check svg')?.getAttribute('data-icon')).toBe('check');
+  expect(items.find((item) => item.dataset['sort'] === 'recent')!.querySelector('.anchored-menu-check svg')).toBeNull();
   items[2]!.click();
   await nextTick();
   expect(on.onSort.mock.calls).toEqual([['name']]);
