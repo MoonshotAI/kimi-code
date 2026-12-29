@@ -96,6 +96,7 @@ import { IHostProcessService, type IHostProcess } from '@moonshot-ai/agent-core-
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
+import { ContextUndone } from '@moonshot-ai/agent-core-v2/agent/undo/undoService';
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import type { ConversationItem, ConversationTurnsPage } from '../src/protocol/conversation';
 import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
@@ -2999,6 +3000,7 @@ describe('server-v2 /api/v1/sessions', () => {
       },
     }));
     await dispatcher.dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }));
+    session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IEventBus).publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }));
 
     const turns = await getJson<ConversationTurnsPage>(`/api/v1/sessions/${id}/agents/main/turns`);
     const debugTurns = await getJson<{ turns: { items: Record<string, unknown>[] }[] }>(
@@ -3038,6 +3040,7 @@ describe('server-v2 /api/v1/sessions', () => {
       message: { role: 'user', content: [{ type: 'text', text: 'first prompt' }], origin: { kind: 'user' } },
     }));
     await agent.accessor.get(IEventDispatcher).dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }));
+    agent.accessor.get(IEventBus).publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }));
     const page = await getJson<ConversationTurnsPage>(`/api/v1/sessions/${created.body.data.id}/agents/main/turns`);
     const undo = vi
       .spyOn(ConversationFeed.prototype, 'undo')
@@ -3418,17 +3421,22 @@ describe('server-v2 /api/v1/sessions', () => {
     }));
     await agent.accessor.get(IEventDispatcher).dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }));
     await wire.flush();
+    agent.accessor.get(IEventBus).publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }));
     const path = `/api/v1/sessions/${id}/agents/main/turns`;
     const before = await getJson<ConversationTurnsPage>(path);
     expect(before.body.code).toBe(0);
-    const [turn] = before.body.data.turns;
-    expect(before.body.data.turns).toHaveLength(1);
-    expect(turn!.items.filter((item) => item.type === 'user_message').map((item) => item.placement)).toEqual(['opener', 'steer', 'steer']);
+    const steeredSegments = before.body.data.turns;
+    expect(steeredSegments).toHaveLength(3);
+    expect(steeredSegments.map((segment) => segment.items.filter((item) => item.type === 'user_message').map((item) => item.text))).toEqual([
+      ['original prompt'],
+      ['steered prompt'],
+      ['second steer'],
+    ]);
 
     expect((await postJson<null>(`/api/v1/sessions/${id}:undo`, {})).body.code).toBe(40001);
     expect((await postJson<null>(`/api/v1/sessions/${id}:undo`, { turn_id: 't_missing' })).body.code).toBe(40421);
-    const undone = await postJson<{ removed_turn_ids: string[] }>(`/api/v1/sessions/${id}:undo`, { turn_id: turn!.turn_id });
-    expect(undone.body).toMatchObject({ code: 0, data: { removed_turn_ids: [turn!.turn_id] } });
+    const undone = await postJson<{ removed_turn_ids: string[] }>(`/api/v1/sessions/${id}:undo`, { turn_id: steeredSegments[0]!.turn_id });
+    expect(undone.body).toMatchObject({ code: 0, data: { removed_turn_ids: steeredSegments.map((segment) => segment.turn_id) } });
     expect((await getJson<ConversationTurnsPage>(path)).body.data.turns).toEqual([]);
   });
 
@@ -3457,6 +3465,7 @@ describe('server-v2 /api/v1/sessions', () => {
       await dispatcher.dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId, reason: 'completed' }));
     }
     await agent.accessor.get(IWireService).flush();
+    agent.accessor.get(IEventBus).publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }));
     const path = `/api/v1/sessions/${id}/agents/main/turns`;
     const turnIds = (await getJson<ConversationTurnsPage>(path)).body.data.turns.map((turn) => turn.turn_id);
     expect(turnIds).toHaveLength(3);
@@ -5940,8 +5949,22 @@ kapTest('streams live conversation deltas from core loop events across backoff a
   expect(older.has_more).toBe(false);
   expect([...older.turns, ...newest.turns]).toEqual(restTurns);
 
+  const debugPath = `/api/v1/sessions/${id}/agents/main/debug-turns`;
+  const liveDebug = await kap.rest.get<ConversationTurnsPage>(debugPath);
+  const debugRoutes = (page: ConversationTurnsPage): unknown[] =>
+    page.turns.map((turn) => turn.items.map((item) =>
+      item.debug === undefined ? undefined : {
+        provider: item.debug.provider,
+        protocol: item.debug.protocol,
+        model: item.debug.model,
+      },
+    ));
+  expect(liveDebug.turns[0]?.items.at(-1)?.debug?.protocol).toBeTruthy();
+
   await kap.restart();
   expect(await kap.turns(id)).toEqual(restTurns);
+  const replayDebug = await kap.rest.get<ConversationTurnsPage>(debugPath);
+  expect(debugRoutes(replayDebug)).toEqual(debugRoutes(liveDebug));
 });
 
 kapTest('reports the project root and where the agent works on every view of a session', { timeout: 30_000 }, async ({ kap }) => {

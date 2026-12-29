@@ -138,7 +138,14 @@ import { createLoop,
   type TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { AgentLoopEvent } from './agentLoopEvent';
-import { decode1xRecords, decodeLoopState1x, type Decoded1x, type DecodedLoopState1x } from '#/wire/v1x/index';
+import {
+  decode1xRecords,
+  decodeLoopState1x,
+  type CanonicalReplayFrame,
+  type Decoded1x,
+  type DecodedLoopState1x,
+} from '#/wire/v1x/index';
+import type { WireRecord } from '#/wire/record';
 import { LoopJournal } from './journal';
 import {
   PromptAborted,
@@ -204,6 +211,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly steeredPromptIds = new Set<string>();
   private readonly notifications = new AgentNotificationProjection();
   private readonly profileAdapter: AgentLoopProfileAdapter;
+  private restoredCache: { readonly source: readonly WireRecord[]; readonly decoded: Decoded1x } | undefined;
+  private attributionJournal: readonly WireRecord[] | undefined;
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
@@ -272,7 +281,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.turnRuntime = new AgentTurnRuntime({
       agentId: scopeContext.agentId,
       isGatePassed: (turnId) => this.isCoreGatePassed(turnId),
-      recordStreamPart: (turnId, step, block) => this.journal.recordStreamPart(turnId, step, block),
+      recordStreamPart: (turnId, step, block, time) => this.journal.recordStreamPart(turnId, step, block, time),
       warn: (message, details) => this.logger.warn(message, details),
     });
     this.turnTelemetry = instantiation.createInstance(
@@ -366,14 +375,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     this.startupGate = loop.acquireGate();
     loop.subscribe((event) => {
+      const time = Date.now();
       this.attribution.observe(this.scopeContext.agentId, event, { parentAgentId: this.requestMetadata.parentAgentId() });
       this.projectPromptQueueEvent(event);
       if (event.type === 'turn.ended') this.turnRuntime.beginTurnEnded(event.turnId);
-      this.publishLoopEvent(event);
+      this.publishLoopEvent(event, time);
       this.notifications.project(event);
-      this.projectRuntimeEvent(event);
+      this.projectRuntimeEvent(event, time);
       this.projectTaskEvent(event);
-      this.journal.append(event);
+      this.journal.append(event, time);
       this.projectExternalToolDelta(event);
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);
@@ -412,6 +422,22 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.wire.beginClose?.();
   }
 
+  private decodeRestorable(): Decoded1x {
+    const { restorable } = this.wire.readRestoreChains();
+    if (this.restoredCache?.source === restorable) return this.restoredCache.decoded;
+    const decoded = decode1xRecords(restorable);
+    this.restoredCache = { source: restorable, decoded };
+    return decoded;
+  }
+
+  restoredFrames(): readonly CanonicalReplayFrame[] {
+    return this.decodeRestorable().frames;
+  }
+
+  restoredTurnError(turnId: number): unknown {
+    return this.decodeRestorable().turnErrors[turnId];
+  }
+
   get hasPersistedState(): boolean {
     const decoded = decode1xRecords(this.wire.readLoopChain().map(({ record }) => record));
     const state = decodeLoopState1x(decoded);
@@ -421,12 +447,24 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private restoreWire(): DecodedLoopState1x & { readonly decoded: Decoded1x } {
     const decoded = decode1xRecords(this.wire.readLoopChain().map(({ record }) => record));
     const state = decodeLoopState1x(decoded);
-    const attributionDecoded = decode1xRecords(this.wire.readJournalChain(), { pruneHistory: false });
-    this.attribution.restoreAgent(
-      this.scopeContext.agentId,
-      attributionDecoded.frames.map((frame) => frame.event),
-      this.requestMetadata.parentAgentId(),
-    );
+    const journal = this.wire.readJournalChain();
+    if (this.attributionJournal !== journal) {
+      this.attributionJournal = journal;
+      const attributionDecoded = decode1xRecords(journal, { pruneHistory: false });
+      const activeTurnIds = new Set<number>();
+      for (const frame of decoded.frames) {
+        if (frame.event.type === 'turn.started' || frame.event.type === 'turn.resumed') {
+          const turnId = (frame.event as { readonly turnId?: unknown }).turnId;
+          if (typeof turnId === 'number') activeTurnIds.add(turnId);
+        }
+      }
+      this.attribution.restoreAgent(
+        this.scopeContext.agentId,
+        attributionDecoded.frames.map((frame) => frame.event),
+        this.requestMetadata.parentAgentId(),
+        activeTurnIds,
+      );
+    }
     this.journal.syncRestoredTools(state.input.profile?.tools);
     return { ...state, decoded };
   }
@@ -842,6 +880,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   async resetLoop(seededMessages?: readonly Message[]): Promise<void> {
     if (this.disposing) return;
+    this.restoredCache = undefined;
+    this.attributionJournal = undefined;
     const loop = this.loop;
     if (!this.released) {
       const restored = this.restoreWire();
@@ -957,7 +997,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return closing;
   }
 
-  private publishLoopEvent(enriched: LoopEmitted): void {
+  private publishLoopEvent(enriched: LoopEmitted, time?: number): void {
     if (!this.sessionBus.isAgentActive(this.scopeContext.agentContext)) return;
     const turn = !carriesTurnFacts(enriched)
       ? undefined
@@ -968,7 +1008,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       agentId: this.scopeContext.agentId,
       event: enriched,
       ...(turn === undefined ? {} : { turn }),
-    }));
+    }, time));
   }
 
   submit(input: UserMessage): LoopSubmitResult {
@@ -1657,8 +1697,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return requestId === undefined ? undefined : { requestId };
   }
 
-  private projectRuntimeEvent(event: LoopEmitted): void {
-    const transition = this.turnRuntime.observe(event);
+  private projectRuntimeEvent(event: LoopEmitted, time = Date.now()): void {
+    const transition = this.turnRuntime.observe(event, time);
     if (event.type === 'prompt.notified' || event.type === 'prompt.steered') {
       if (this.projectPromptSteered(event)) this.turnRuntime.abortSteer();
     }
@@ -1669,8 +1709,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       return;
     }
     const ending = transition.kind === 'blocked'
-      ? this.endBlockedRuntimeTurn(event as Extract<LoopEmitted, { type: 'turn.ended' }>, transition.outcome)
-      : this.commitSettledTurn(event as Extract<LoopEmitted, { type: 'turn.ended' }>, transition.result);
+      ? this.endBlockedRuntimeTurn(event as Extract<LoopEmitted, { type: 'turn.ended' }>, transition.outcome, time)
+      : this.commitSettledTurn(event as Extract<LoopEmitted, { type: 'turn.ended' }>, transition.result, time);
     const endedEvent = event as Extract<LoopEmitted, { type: 'turn.ended' }>;
     this.settleTurnPrompts(
       endedEvent.turnId,
@@ -1686,6 +1726,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private async commitSettledTurn(
     event: Extract<LoopEmitted, { type: 'turn.ended' }>,
     result: TurnResult,
+    time?: number,
   ): Promise<void> {
     const requestId = result.type === 'cancelled'
       ? undefined
@@ -1695,6 +1736,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       result,
       durationMs: event.durationMs ?? 0,
       requestId,
+      time,
     });
     if (result.type === 'failed') this.turnErrors.reportFailure(this.scopeContext.agentId, result.error);
     await turnEnded;
@@ -1704,6 +1746,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private async endBlockedRuntimeTurn(
     event: Extract<LoopEmitted, { type: 'turn.ended' }>,
     outcome: Extract<TurnOutcome, { type: 'blocked' }>,
+    time?: number,
   ): Promise<void> {
     const result = blockedTurnResult(outcome);
     const turnEnded = this.journal.commitTurnEnded({
@@ -1711,6 +1754,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       result,
       durationMs: event.durationMs ?? 0,
       requestId: undefined,
+      time,
     });
     if (result.type !== 'blocked') this.logger.warn('prompt gate failed', { error: outcome.cause });
     await turnEnded;

@@ -90,13 +90,13 @@ class RatingClient {
     const bus = agent.accessor.get(IEventBus);
     const dispatcher = agent.accessor.get(IEventDispatcher);
     const origin = { kind: 'user' } as const;
-    await dispatcher.dispatch(new TurnPrompt({ agentId: MAIN_AGENT_ID, input: [], origin, turnId }));
-    await dispatcher.dispatch(
-      new ContextAppendMessage({
-        agentId: MAIN_AGENT_ID,
-        message: { role: 'user', content: [{ type: 'text', text: 'Please rate.' }], origin },
-      }),
-    );
+    const promptRecord = new TurnPrompt({ agentId: MAIN_AGENT_ID, input: [], origin, turnId });
+    const appendRecord = new ContextAppendMessage({
+      agentId: MAIN_AGENT_ID,
+      message: { role: 'user', content: [{ type: 'text', text: 'Please rate.' }], origin },
+    });
+    await dispatcher.dispatch(promptRecord);
+    await dispatcher.dispatch(appendRecord);
     const message = {
       role: 'user' as const,
       content: [{ type: 'text' as const, text: 'Please rate.' }],
@@ -109,12 +109,12 @@ class RatingClient {
       pending: [], starting: false, startBlocked: false, gatePassed: true,
       promptIds: [promptId], headPromptId: promptId, origin, message: withId,
     };
-    const emit = (event: AgentLoopEvent['event']) => {
-      bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event, turn }));
+    const emit = (event: AgentLoopEvent['event'], time?: number) => {
+      bus.publish(new AgentLoopEvent({ agentId: MAIN_AGENT_ID, event, turn }, time));
     };
-    emit({ type: 'prompt.submitted', message: withId });
-    emit({ type: 'turn.started', promptIds: [promptId], turnId, trigger: 'normal' });
-    emit({ type: 'message.appended', turnId, source: 'normal', promptId, message: withId });
+    emit({ type: 'prompt.submitted', message: withId }, promptRecord.time);
+    emit({ type: 'turn.started', promptIds: [promptId], turnId, trigger: 'normal' }, appendRecord.time);
+    emit({ type: 'message.appended', turnId, source: 'normal', promptId, message: withId }, appendRecord.time);
     emit({ type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` });
     during?.(bus);
     agent.accessor.get(ISessionRequestAttributionService).observe(MAIN_AGENT_ID, {

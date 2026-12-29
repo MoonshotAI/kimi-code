@@ -14,4 +14,6 @@ export {
   decode1xFile,
   decode1xRecords,
   type DomainRecordFrame,
+  type LlmPartSealedFrame,
+  type StepObservedFrame,
 } from './decode1x';

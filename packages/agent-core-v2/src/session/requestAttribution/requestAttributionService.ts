@@ -63,7 +63,12 @@ export class SessionRequestAttributionService
     reduceAttribution(this.attributionState, { kind: 'loop', agentId, event }, options);
   }
 
-  restoreAgent(agentId: string, events: readonly CanonicalEvent[], parentAgentId: string): void {
+  restoreAgent(
+    agentId: string,
+    events: readonly CanonicalEvent[],
+    parentAgentId: string,
+    activeTurnIds?: ReadonlySet<number>,
+  ): void {
     clearAgentAttribution(this.attributionState, agentId);
     for (const event of events) {
       if (event.type === TURN_ATTRIBUTION_SETTLED_TYPE || event.type === STEP_MODEL_ATTRIBUTION_TYPE) {
@@ -80,6 +85,17 @@ export class SessionRequestAttributionService
         agentId,
         event: event as LoopEmitted,
       }, { silent: true, parentAgentId });
+    }
+    if (activeTurnIds === undefined) return;
+    const settled = this.attributionState.settledTurns.get(agentId);
+    if (settled !== undefined) {
+      for (const turnId of settled.keys()) {
+        if (!activeTurnIds.has(turnId)) settled.delete(turnId);
+      }
+    }
+    const open = this.attributionState.openTurns.get(agentId);
+    if (open !== undefined && !activeTurnIds.has(open.turnId)) {
+      this.attributionState.openTurns.delete(agentId);
     }
   }
 
