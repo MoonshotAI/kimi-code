@@ -311,7 +311,11 @@ Use `failNextStorage(serviceError(503, 'busy'))` to fail a signed upload once af
 
 Pass `{ directory, receipt }` to `systemBrowserEnv(log, { directory, receipt })` when launching Electron with `ELECTRON_BROWSER_PRELOAD`. Use the temporary Downloads directory and a fresh receipt path for each launch. The preload sets Electron's download path and writes the effective path to that file. The Desktop driver checks it before the first action. On macOS, setting `HOME` alone does not redirect Electron downloads.
 
-The loopback site from `startBrowserSite()` serves two attachments on `/reports`. The receipt has fixed contents. The archive has no declared length. It sends at most 101 MiB with backpressure and waits for the browser to disconnect. `site.interruptedArchiveBytes` counts bytes submitted to the response when that connection closes. Check the browser's reason and the files on disk separately. Close the site during teardown.
+The loopback site from `startBrowserSite()` serves two attachments on `/reports`. The receipt has fixed contents. The archive has no declared length. It sends at most 101 MiB with backpressure and waits for the browser to disconnect.
+
+Use `await site.waitForArchiveInterruption()` for the single archive download. The site must receive the request within 5 seconds. The last chunk is the first to cross 100 MiB. The client has 5 seconds to disconnect from that write or the start of the wait, whichever comes later. The entire wait is capped at 10 seconds. A second request or site shutdown fails the wait.
+
+An interruption that already happened is available immediately. The returned count measures bytes submitted by the server. Check it against the limit, then verify the browser's reason and the files on disk. `site.interruptedArchiveBytes` stays undefined while the response is open.
 
 ## The fake Remote Control relay
 
