@@ -553,6 +553,37 @@ describe("DOM focus and events", () => {
 		assert.deepStrictEqual(blurred, [dialog]);
 	});
 
+	it("gives the focus to a modal Dialog when a left press is on its backdrop, unless a listener cancelled it", () => {
+		const { document, pointer, render } = createHarness(20, 7);
+		const dialog = new Dialog();
+		const field = focusableBox();
+		field.append(new TextBlock("field"));
+		dialog.append(field);
+		document.root.append(dialog);
+		dialog.showModal();
+		render();
+		const log: string[] = [];
+		field.addEventListener("blur", () => log.push("blur"));
+		dialog.addEventListener("focus", () => log.push("focus"));
+		const pressBackdrop = (): void => {
+			pointer.handle(press(0, 0), false);
+			pointer.handle(release(0, 0), false);
+		};
+
+		document.root.addEventListener("pointerdown", (event) => event.preventDefault(), { capture: true, once: true });
+		pressBackdrop();
+		assert.deepStrictEqual([document.activeElement, log.splice(0)], [field, []]);
+		pressBackdrop();
+		assert.deepStrictEqual([document.activeElement, log.splice(0)], [dialog, ["blur", "focus"]]);
+		pressBackdrop();
+		assert.deepStrictEqual([document.activeElement, log.splice(0)], [dialog, []]);
+		field.focus();
+		field.blur();
+		log.length = 0;
+		pressBackdrop();
+		assert.deepStrictEqual([document.activeElement, log, dialog.open], [dialog, ["focus"], true]);
+	});
+
 	describe("in ScrollViews", () => {
 		const rowsOf = (height: number): Box => {
 			const box = new Box();

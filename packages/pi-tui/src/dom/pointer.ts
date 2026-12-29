@@ -304,7 +304,7 @@ export class DocumentPointer {
 					route = "document";
 					break;
 				}
-				if (allowed && input.button === "left" && !hit.backdrop) {
+				if (allowed && input.button === "left") {
 					if (this.document.activeElement === activeBeforePress) {
 						focusOnPress(this.document, target, layer);
 					}
@@ -800,7 +800,8 @@ function scrollbarHitAt(
 /**
  * Gives the focus to the closest element around a press with the main button that can have it, and as in a browser
  * scrolls nothing to it. A press on anything else in the page takes the focus from the element that has it, while one
- * in a dialog gives it to the dialog. What belongs to the host keeps the focus, as a browser's own search field does.
+ * in a dialog or on its backdrop gives it to the dialog. What belongs to the host keeps the focus, as a browser's own
+ * search field does.
  */
 function focusOnPress(document: TuiDocument, target: Element, layer: Element | undefined): void {
 	for (let element: Element | null = target; element; element = element === layer ? null : element.parentElement) {
