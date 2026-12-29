@@ -393,7 +393,7 @@ describe('ExtensionsView MCP tab', () => {
     ).toEqual(['管理所属插件']);
 
     const groupTitles = [...host.querySelectorAll('[data-mcp-group] .ext-group-title')].map((el) => el.textContent?.trim());
-    expect(groupTitles).toEqual(['自定义服务器', '来自插件', '企业']);
+    expect(groupTitles).toEqual(['自定义', '来自插件', '企业']);
 
     const managedRow = rowByTitle('org-policy');
     expect(group('managed')?.contains(managedRow)).toBe(true);
@@ -429,7 +429,7 @@ describe('ExtensionsView MCP tab', () => {
     await chooseFirstProjectScope();
 
     expect(apiMock.listMcpEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project', 'global'], projectId: 'p-1' });
-    expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('自定义服务器');
+    expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('自定义');
     expect(group('custom')?.textContent).toContain('proj-pg');
     expect(group('custom')?.textContent).not.toContain('linear');
     expect(rowByTitle('proj-pg').querySelector('.ext-source')?.textContent?.trim()).toBe('kimi-code');
@@ -446,6 +446,13 @@ describe('ExtensionsView MCP tab', () => {
 
     expect(apiMock.setMcpEntryEnabled).toHaveBeenCalledWith({ scope: 'global' }, 'pg', false);
     expect(rowByTitle('pg').querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_item_action', {
+      object_type: 'mcp',
+      target_id: 'pg',
+      origin: 'custom',
+      action: 'disable',
+      outcome: 'ok',
+    });
   });
 
   it('shows a retry toast when toggling a custom server fails', async () => {
@@ -669,6 +676,103 @@ describe('ExtensionsView MCP tab', () => {
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已安装 Supabase' }));
   });
 
+  it('jumps to the installed MCP tab after adding a custom MCP from the marketplace', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const created = entry({ name: 'docs', transport: 'http', summary: 'https://docs.example.com/mcp' });
+    let saved = false;
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (query?.sources?.includes('custom')) return saved ? [created] : [];
+      return [];
+    });
+    apiMock.saveMcpEntries.mockImplementation(async () => {
+      saved = true;
+      return [created];
+    });
+    await mountView();
+
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-menu .ui-menu-item')]
+      .find((item) => item.textContent?.trim() === '添加 MCP')!
+      .click();
+    await settle();
+
+    await typeJson(serversJson(['docs']));
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('已安装');
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('MCP');
+    expect(group('custom')?.textContent).toContain('docs');
+  });
+
+  it('clears a previous MCP search filter after adding a custom MCP', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const created = entry({ name: 'docs', transport: 'http', summary: 'https://docs.example.com/mcp' });
+    let saved = false;
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (query?.sources?.includes('custom')) return saved ? [...globalEntries(), created] : globalEntries();
+      return [];
+    });
+    apiMock.saveMcpEntries.mockImplementation(async () => {
+      saved = true;
+      return [created];
+    });
+    await mountView();
+    await openMcpTab();
+
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    search.value = 'linear';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    expect(search.value).toBe('linear');
+
+    [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')]
+      .find((tab) => tab.textContent?.trim() === '市场')!
+      .click();
+    await settle();
+    host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-menu .ui-menu-item')]
+      .find((item) => item.textContent?.trim() === '添加 MCP')!
+      .click();
+    await settle();
+
+    await typeJson(serversJson(['docs']));
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('MCP');
+    expect(host.querySelector<HTMLInputElement>('.ext-search input')?.value).toBe('');
+    expect(group('custom')?.textContent).toContain('docs');
+    expect(group('custom')?.textContent).toContain('linear');
+  });
+
+  it('shows the Plugins breadcrumb for a plugin opened from the MCP list', async () => {
+    await mountView();
+    await openMcpTab();
+
+    const pluginRow = rowByTitle('tools');
+    pluginRow.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+      .find((item) => item.textContent?.trim() === '管理所属插件')!
+      .click();
+    await settle();
+
+    expect(host.querySelector('.plugin-details__back')?.textContent?.trim()).toBe('已安装');
+    const title = host.querySelector('.plugin-details__title')?.textContent?.replace(/\s+/g, ' ').trim();
+    expect(title).toBe('/ 插件 / Acme Tools');
+
+    host.querySelector<HTMLButtonElement>('.plugin-details__back')!.click();
+    await settle();
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('插件');
+  });
+
   it('shows a selectable list for multiple servers and keeps the example hint for one', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await mountView();
@@ -762,6 +866,13 @@ describe('ExtensionsView MCP tab', () => {
     expect(testBanner().classList.contains('mcp-form__test-result--success')).toBe(true);
     expect(testBanner().textContent?.trim()).toBe('连接成功');
     expect(dialogButton('保存').disabled).toBe(false);
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_mcp_test_finished', {
+      mode: 'create',
+      source_type: 'http',
+      outcome: 'ok',
+      server_count: 1,
+      duration_ms: expect.any(Number),
+    });
 
     apiMock.testMcpEntry.mockResolvedValue({ status: 'failed', message: 'HTTP 404 Not Found' });
     await typeJson(serversJson(['docs-v2']));
@@ -769,6 +880,10 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
 
     expect(testBanner().classList.contains('mcp-form__test-result--failed')).toBe(true);
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_mcp_test_finished', expect.objectContaining({
+      outcome: 'error',
+      server_count: 1,
+    }));
     expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('连接失败');
     expect(reasonLines()).toEqual(['Not Found，请检查服务器地址']);
   });
@@ -1169,16 +1284,22 @@ describe('ExtensionsView MCP tab', () => {
       ['将被替换', 'pg', '全局｜自定义｜本地｜npx -y pg'],
     ]);
 
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_overwrite_dialog', { target_type: 'mcp', action: 'view' });
+
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
     await settle();
     expect(confirm()).toBeUndefined();
     expect(dialog()?.querySelector('textarea')?.value).toBe(payload);
+    const overwriteActions = () => fakes.track.mock.calls
+      .filter(([event, payload]) => event === 'extension_manage_overwrite_dialog' && (payload as { action: string }).action === 'cancel');
+    expect(overwriteActions()).toHaveLength(1);
 
     dialogButton('保存').click();
     await vi.advanceTimersByTimeAsync(10);
     await settle();
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '替换')!.click();
     await settle();
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_overwrite_dialog', { target_type: 'mcp', action: 'confirm' });
 
     expect(apiMock.saveMcpEntries).toHaveBeenLastCalledWith(
       { scope: 'global' },

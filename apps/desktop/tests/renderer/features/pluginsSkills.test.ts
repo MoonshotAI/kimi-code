@@ -487,6 +487,13 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     expect(apiMock.setSkillEntryEnabled).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md', false);
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_item_action', {
+      object_type: 'skill',
+      target_id: 'global-notes',
+      origin: 'custom',
+      action: 'disable',
+      outcome: 'ok',
+    });
     const updated = rowByTitle('global-notes');
     expect(updated.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
   });
