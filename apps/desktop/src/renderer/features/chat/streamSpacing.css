@@ -54,6 +54,17 @@
   margin-top: var(--tool-row-item-gap);
 }
 
-.history-row > :is(.tool-line, .think, .request-debug) + .request-debug {
+.history-row > .tool-line + .tool-line,
+.history-row > .think + .tool-line {
+  margin-top: var(--tool-row-item-gap);
+}
+
+:is(.a-msg.a-msg, .tf-body-inner.tf-body-inner) > .context-cue-row,
+:is(.a-msg.a-msg, .tf-body-inner.tf-body-inner) > .block-list > .history-row > .context-cue-row {
+  margin-top: var(--tool-row-item-gap);
+}
+
+:is(.a-msg.a-msg, .tf-body-inner.tf-body-inner) > .context-cue-row + :is(.tool-line, .think),
+:is(.a-msg.a-msg, .tf-body-inner.tf-body-inner) > .block-list > .history-row:has(> .context-cue-row) + .history-row > :is(.tool-line, .think) {
   margin-top: var(--tool-row-item-gap);
 }

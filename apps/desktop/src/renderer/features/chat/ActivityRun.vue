@@ -235,7 +235,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
       <div
         ref="bodyInnerEl"
         class="ar-body-inner"
-        :class="{ 'scroll-fade-region': limitBodyHeight, 'is-capped': limitBodyHeight }"
+        :class="{ 'scroll-fade-region': limitBodyHeight, 'is-capped': limitBodyHeight, 'no-head': !showHead && !showLive }"
         :data-fade="fade || undefined"
         :tabindex="scrollable ? 0 : undefined"
         :role="scrollable ? 'region' : undefined"
@@ -373,6 +373,9 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
   gap: var(--space-1);
   padding-top: 6px;
   padding-right: var(--space-1-5);
+}
+.ar-body-inner.no-head {
+  padding-top: 0;
 }
 .ar-body-inner > :deep(.tool-line.open + *),
 .ar-body-inner > :deep(.block-list > .history-row:has(> .tool-line.open) + .history-row > *:not(.history-navigation)) {
