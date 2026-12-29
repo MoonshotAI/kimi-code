@@ -148,7 +148,7 @@ export default {
     overridesGlobal: '在该项目中会覆盖同名全局 Skill',
   },
   mcp: {
-    customServers: '自定义服务器',
+    customServers: '自定义',
     fromPlugins: '来自插件',
     emptyCustom: '暂无自定义服务器，可点击右上角「＋添加 MCP」配置',
     emptyProject: '该项目暂无 MCP 服务器',

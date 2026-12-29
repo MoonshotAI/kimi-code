@@ -597,6 +597,13 @@ function onPluginAdded(name: string): void {
   if (topTab.value !== 'installed') selectTopTab('installed');
   showSuccessToast(t('plugins.installSucceeded', { name }));
 }
+
+async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
+  await onMcpSaved(mode);
+  if (mode !== 'create' || topTab.value === 'installed') return;
+  clearDetails();
+  showInstalledTab('mcp');
+}
 </script>
 
 <template>
@@ -943,7 +950,7 @@ function onPluginAdded(name: string): void {
       :project-scope="mcpProjectScope"
       :delete-busy="editingMcpEntry !== null && mcp.busy[mcpEntryKey(editingMcpEntry)] === true"
       @close="mcpDialogOpen = false"
-      @saved="onMcpSaved"
+      @saved="onMcpSavedInView"
       @delete="onMcpDelete"
     />
 

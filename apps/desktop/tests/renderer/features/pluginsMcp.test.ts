@@ -393,7 +393,7 @@ describe('ExtensionsView MCP tab', () => {
     ).toEqual(['管理所属插件']);
 
     const groupTitles = [...host.querySelectorAll('[data-mcp-group] .ext-group-title')].map((el) => el.textContent?.trim());
-    expect(groupTitles).toEqual(['自定义服务器', '来自插件', '企业']);
+    expect(groupTitles).toEqual(['自定义', '来自插件', '企业']);
 
     const managedRow = rowByTitle('org-policy');
     expect(group('managed')?.contains(managedRow)).toBe(true);
@@ -429,7 +429,7 @@ describe('ExtensionsView MCP tab', () => {
     await chooseFirstProjectScope();
 
     expect(apiMock.listMcpEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project', 'global'], projectId: 'p-1' });
-    expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('自定义服务器');
+    expect(group('custom')?.querySelector('.ext-group-title')?.textContent?.trim()).toBe('自定义');
     expect(group('custom')?.textContent).toContain('proj-pg');
     expect(group('custom')?.textContent).not.toContain('linear');
     expect(rowByTitle('proj-pg').querySelector('.ext-source')?.textContent?.trim()).toBe('kimi-code');
@@ -667,6 +667,38 @@ describe('ExtensionsView MCP tab', () => {
     expect(host.querySelector<HTMLInputElement>('.ext-search input')?.value).toBe('supa');
     expect(supabaseRow().querySelector('.plugin-actions__installed')?.getAttribute('aria-label')).toBe('已安装');
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已安装 Supabase' }));
+  });
+
+  it('jumps to the installed MCP tab after adding a custom MCP from the marketplace', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const created = entry({ name: 'docs', transport: 'http', summary: 'https://docs.example.com/mcp' });
+    let saved = false;
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (query?.sources?.includes('custom')) return saved ? [created] : [];
+      return [];
+    });
+    apiMock.saveMcpEntries.mockImplementation(async () => {
+      saved = true;
+      return [created];
+    });
+    await mountView();
+
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-menu .ui-menu-item')]
+      .find((item) => item.textContent?.trim() === '添加 MCP')!
+      .click();
+    await settle();
+
+    await typeJson(serversJson(['docs']));
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('已安装');
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('MCP');
+    expect(group('custom')?.textContent).toContain('docs');
   });
 
   it('shows a selectable list for multiple servers and keeps the example hint for one', async () => {
