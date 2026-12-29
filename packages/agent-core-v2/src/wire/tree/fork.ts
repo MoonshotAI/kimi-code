@@ -1,4 +1,4 @@
-import { cutTurnUndo } from '#/agent/undo/turnUndo';
+import { cutTurnUndo } from '../v1x/undo1x';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { markWireTurnClockOnly } from '#/wire/turnInput';
 import type { WireRecord } from '#/wire/record';

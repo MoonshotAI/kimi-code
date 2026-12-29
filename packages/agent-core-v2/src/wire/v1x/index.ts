@@ -17,3 +17,8 @@ export {
   type LlmPartSealedFrame,
   type StepObservedFrame,
 } from './decode1x';
+export {
+  cutTurnUndo1x,
+  type TurnUndoCut,
+} from './undo1x';
+export { extractLegacyPlanRevisionKey } from './legacyPlanRevision';
