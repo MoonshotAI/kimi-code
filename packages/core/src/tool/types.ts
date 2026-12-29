@@ -1,4 +1,5 @@
 import type { ContentPart, ToolCall, ToolDescription } from '#/llm/message';
+import type { ToolResultLimiter } from '#/tool/result-limit';
 
 export type { ToolCall, ToolDescription };
 
@@ -46,6 +47,7 @@ export interface ToolResult {
   readonly durationMs?: number;
   readonly stopTurn?: boolean;
   readonly stopTurnReason?: string;
+  readonly note?: string;
 }
 
 export type ToolReturn =
@@ -285,6 +287,7 @@ export type ToolPreparation<TPrepared> =
 
 export interface ExecutableTool<TArgs = unknown, TContext = unknown, TFields extends object = object, TPrepared = undefined>
   extends ToolDescription {
+  readonly resultLimiter?: ToolResultLimiter;
   prepare?(
     context: ToolPrepareContext<TArgs, TContext>,
   ): ToolPreparation<TPrepared> | Promise<ToolPreparation<TPrepared>>;

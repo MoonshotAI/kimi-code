@@ -14,11 +14,10 @@ import {
   type IAgentScopeHandle,
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
-import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 import { fakeModelCatalog } from './helpers/fakeModelCatalog';
 import { estimateTextTokens as estimateTokens } from '@moonshot-ai/core/llm/context-usage';
-import type { ToolCall } from '@moonshot-ai/core/llm/message';
+import { createAssistantMessage, createSystemMessage, createUserMessage, type ToolCall } from '@moonshot-ai/core/llm/message';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -247,7 +246,11 @@ describe('context routes on restored sessions and dynamic tools', () => {
     };
     await loop.initializeHistory([
       { role: 'user', content: [{ type: 'text', text: 'hello' }] },
-      historyEntryFromContext(dynamicSchema),
+      createSystemMessage(
+        dynamicSchema.content,
+        dynamicSchema.origin === undefined ? undefined : { origin: dynamicSchema.origin },
+        dynamicSchema.tools === undefined ? undefined : [...dynamicSchema.tools],
+      ),
     ]);
     await main.accessor.get(IEventDispatcher).flush();
     await main.accessor.get(IWireService).flush();
@@ -427,14 +430,44 @@ describe('context routes on restored sessions and dynamic tools', () => {
     expect(toolTexts).toEqual(['ok', 'missing file']);
   });
 
+  it('shows what a tool was asked to do, even when the model wrote broken arguments', async () => {
+    const sid = await createSession();
+    const main = await seedMainAgent(sid);
+    const calls = [
+      ['Bash', '{"command":"ls"}', { command: 'ls' }],
+      ['Read', '{"path":"READ', '{"path":"READ'],
+      ['TodoList', null, null],
+    ] as const;
+    main.accessor.get(IAgentLoopService).replaceHistory(
+      calls.flatMap(([name, args], index): ContextMessage[] => [
+        { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: `call_${index}`, name, arguments: args }] },
+        { role: 'tool', toolCallId: `call_${index}`, content: [{ type: 'text', text: 'done' }] },
+      ]),
+      'fork',
+    );
+    await main.accessor.get(IEventDispatcher).flush();
+
+    const shown = await Promise.all(calls.map(async (_call, index) =>
+      (await getJson<ContextItemDetail>(`/api/v1/sessions/${sid}/context/items/message-${index * 2}-call-0`)).parts));
+    expect(shown).toEqual(calls.map(([name, _args, data]) => [{ kind: 'function', name, data }]));
+  });
+
+  it('answers with a not-found code for a session or agent that does not exist', async () => {
+    const sid = await createSession();
+    await seedMainAgent(sid);
+    for (const path of ['context/summary', 'context/items', 'context/items/system']) {
+      const session = await getEnvelope<null>(`/api/v1/sessions/session_missing/${path}`);
+      expect(session, path).toMatchObject({ code: ErrorCode.SESSION_NOT_FOUND, msg: 'Session not found: session_missing', data: null });
+      const agent = await getEnvelope<null>(`/api/v1/sessions/${sid}/${path}?agent_id=agent-9`);
+      expect(agent, path).toMatchObject({ code: ErrorCode.SESSION_NOT_FOUND, msg: 'Agent not found: agent-9', data: null });
+    }
+  });
+
   it('groups user-role messages by where they came from, in context order', async () => {
     const sid = await createSession();
     const main = await seedMainAgent(sid);
-    const userMessage = (text: string, origin?: ContextMessage['origin']): ContextMessage => ({
-      role: 'user',
-      content: [{ type: 'text', text }],
-      origin,
-    });
+    const userMessage = (text: string, origin?: ContextMessage['origin']) =>
+      createUserMessage(text, origin === undefined ? undefined : { origin });
     main.accessor.get(IAgentLoopService).replaceHistory(
       [
         userMessage('hello', { kind: 'user' }),
@@ -460,7 +493,7 @@ describe('context routes on restored sessions and dynamic tools', () => {
         }),
         userMessage('Summary of earlier work', { kind: 'compaction_summary' }),
         userMessage('imported transcript'),
-      ].map(historyEntryFromContext),
+      ],
       'fork',
     );
     await main.accessor.get(IEventDispatcher).flush();
@@ -548,13 +581,12 @@ describe('context routes on restored sessions and dynamic tools', () => {
     const measured = before.summary.tokens.used * 3;
     const loop = main.accessor.get(IAgentLoopService);
     loop.remind(
-      historyEntryFromContext({ role: 'user', content: [{ type: 'text', text: 'seed prompt' }] }),
-      historyEntryFromContext({
-        role: 'assistant',
-        content: [{ type: 'text', text: 'seed answer' }],
-        toolCalls: [],
-        usage: { inputOther: measured - 10, output: 10, inputCacheRead: 0, inputCacheCreation: 0 },
-      }),
+      createUserMessage('seed prompt'),
+      createAssistantMessage(
+        [{ type: 'text', text: 'seed answer' }],
+        [],
+        { usage: { inputOther: measured - 10, output: 10, inputCacheRead: 0, inputCacheCreation: 0 } },
+      ),
     );
     loop.flushReminders();
     await main.accessor.get(IEventDispatcher).flush();

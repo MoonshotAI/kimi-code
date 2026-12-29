@@ -53,6 +53,17 @@ After saving and exiting, the edited content replaces the input box; exiting wit
 
 When pasting an image or video, a placeholder is shown in the input box — the actual media data is sent to the model when the message is submitted. The system clipboard is read first; on Linux, Wayland and X11 are tried; on WSL, PowerShell is also used as a fallback to read the Windows clipboard.
 
+With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on in `/lab`, the input box in fullscreen mode also supports these shortcuts:
+
+| Shortcut | Function |
+| --- | --- |
+| `Ctrl-Shift-A` | Select all of the input |
+| `Shift` + arrow keys | Select text |
+| `Ctrl-X` | Cut the selection |
+| `Ctrl-.` | Redo |
+
+On macOS, many terminals use `Cmd-A` and `Cmd-Z` themselves, so these keys never reach the input box. Use `Ctrl-Shift-A` to select all and `Ctrl--` to undo instead.
+
 ## During Streaming
 
 While streaming output is active, the input box can still receive input and supports the following additional operations:

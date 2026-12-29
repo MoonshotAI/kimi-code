@@ -1,7 +1,7 @@
 import type { Box as LegacyBox } from "../components/box.ts";
 import type { HStack } from "../components/h-stack.ts";
 import type { ScrollView as LegacyScrollView } from "../components/scroll-view.ts";
-import { allocateStackSizes, type StackSizing, visibleStackEntries } from "../components/stack.ts";
+import { allocateStackSizes, type StackSizing } from "../components/stack.ts";
 import type { VStack } from "../components/v-stack.ts";
 import {
 	imageLinesOf,
@@ -23,7 +23,7 @@ import {
 	type StackLayoutNode,
 } from "../layout-node.ts";
 import { isImageLine } from "../terminal-image.ts";
-import { type Component, SEGMENT_RESET } from "../tui.ts";
+import { type Component, isFocusable, SEGMENT_RESET } from "../tui.ts";
 import { sliceWithWidth } from "../utils.ts";
 import {
 	AnsiComponentElement,
@@ -37,23 +37,32 @@ import {
 	Box,
 	type BoxHooks,
 	detach,
+	dropLostFocus,
 	type Element,
 	EMPTY_RECT,
 	ensureChildArray,
 	ensureExtras,
+	enteredWithObservations,
 	hooksSymbol,
 	insertChild,
 	insetsOf,
+	intersect,
 	invalidateLayout,
 	layoutSymbol,
+	leaveTopLayerIfRemoved,
+	leftWithObservations,
 	markContainsPolled,
 	type Rect,
 	recountChildren,
+	removingChildren,
+	reportScrollIfMoved,
+	rootOf,
 	type ScrollHooks,
 	ScrollView,
+	scrollMetricsSymbol,
 	type UserSelect,
 } from "./element.ts";
-import { contentFrame, intersect, intrinsicWidth, layoutDocument, naturalHeight, screenRect } from "./layout.ts";
+import { contentFrame, intrinsicWidth, layoutDocument, naturalHeight, screenRect } from "./layout.ts";
 
 /**
  * How a projected container measures the height it asks for: by its component, as the legacy layout measures it in a
@@ -135,10 +144,11 @@ class LegacyBoxElement extends Box {
 		this.kind = kind;
 	}
 
+	/** Hides the elements the bridge made in a box sized to no rows. A stack is never sized: its entries say what shows. */
 	private collapseChildren(rect: Rect): void {
+		if (!this.sized) return;
 		const { style, children } = this[layoutSymbol];
-		const inner = rect.height - (style.paddingTop ?? 0) - (style.paddingBottom ?? 0);
-		const collapsed = this.sized && inner <= 0;
+		const collapsed = rect.height - (style.paddingTop ?? 0) - (style.paddingBottom ?? 0) <= 0;
 		for (const child of children) {
 			if (ownedByBridge(child)) child[layoutSymbol].hidden = collapsed;
 		}
@@ -146,9 +156,8 @@ class LegacyBoxElement extends Box {
 }
 
 /**
- * Its hooks report the layout to the bridge rather than to ScrollView, so it keeps no scroll metrics and draws no
- * scroll bar of its own: the host draws the bars of legacy scroll views. Its content is laid out at its width, so it
- * does not scroll sideways.
+ * Its hooks report the layout to the bridge rather than to ScrollView, and it draws no scroll bar of its own: the host
+ * draws the bars of legacy scroll views. Its content is laid out at its width, so it does not scroll sideways.
  */
 class LegacyScrollElement extends ScrollView {
 	override readonly [hooksSymbol]: ScrollHooks = {
@@ -169,6 +178,7 @@ class LegacyScrollElement extends ScrollView {
 	constructor(measures: LegacyMeasures, component: Component, node: ScrollLayoutNode) {
 		super();
 		ensureExtras(this[layoutSymbol]).layoutChanges = "volatile";
+		this.style.scrollbarWidth = "none";
 		this.measures = measures;
 		this.component = component;
 		this.content = node.component;
@@ -194,8 +204,8 @@ export function scrollViewComponentOf(element: Element): LegacyScrollView | unde
 	return element instanceof LegacyScrollElement ? element.state : undefined;
 }
 
-function measureModeOf({ children }: BridgeNode, placement: Placement): MeasureMode {
-	return children.some(showsElementTree) ? "children" : placement.measureMode;
+function measureModeOf(shown: readonly BridgeNode[], placement: Placement): MeasureMode {
+	return shown.some(showsElementTree) ? "children" : placement.measureMode;
 }
 
 /** Whether an element tree shows in the node: the node mounts one, or it is a container measured by its children. */
@@ -252,14 +262,25 @@ function total(sizes: readonly number[]): number {
 function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 	const children = ensureChildArray(box);
 	if (children.length === nodes.length && nodes.every((node, index) => children[index] === node.element)) return;
+	removingChildren(rootOf(box), box, () => true);
+	let observed: Set<Element> | undefined;
 	for (const child of children) {
-		if (child[layoutSymbol].parent === box) child[layoutSymbol].parent = null;
+		const node = child[layoutSymbol];
+		if (node.parent !== box) continue;
+		node.parent = null;
+		if (node.mayBeObserved || node.mayHoldObserved) (observed ??= new Set()).add(child);
 	}
 	children.length = 0;
-	for (const node of nodes) {
-		children.push(node.element);
-		node.element[layoutSymbol].parent = box;
-		markContainsPolled(box, node.element);
+	for (const { element } of nodes) {
+		const stays = element[layoutSymbol].parent === null && observed?.has(element) === true;
+		children.push(element);
+		element[layoutSymbol].parent = box;
+		markContainsPolled(box, element);
+		if (!stays) enteredWithObservations(element, box);
+	}
+	if (observed) {
+		const root = rootOf(box);
+		for (const child of observed) if (child[layoutSymbol].parent === null) leftWithObservations(child, root);
 	}
 	recountChildren(box);
 	box[layoutSymbol].firstDirtyChild = 0;
@@ -270,6 +291,22 @@ function reparent(element: Element, parent: Box | null): void {
 	if (element[layoutSymbol].parent === parent) return;
 	detach(element);
 	if (parent) insertChild(parent, element, parent[layoutSymbol].children.length);
+}
+
+/**
+ * Drops `element` from the children of `parent`, where it stayed after setChildren moved it into a box of the new
+ * tree. The element stays in the document, in the box it moved to.
+ */
+function forgetMovedChild(parent: Box, element: Element): void {
+	const children = ensureChildArray(parent);
+	const index = children.indexOf(element);
+	if (index === -1) return;
+	removingChildren(rootOf(parent), parent, (child) => child === element);
+	children.splice(index, 1);
+	recountChildren(parent);
+	const node = parent[layoutSymbol];
+	node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
+	invalidateLayout(parent);
 }
 
 class ScrollLayoutBox implements LayoutBox {
@@ -298,7 +335,8 @@ class ScrollLayoutBox implements LayoutBox {
 	}
 
 	scrollContentLines(): readonly string[] {
-		this.contentLines ??= this.context ? renderCached(this.context, this.content, this.contentWidth) : NO_LINES;
+		this.contentLines ??=
+			this.context && !this.mountedContent ? renderCached(this.context, this.content, this.contentWidth) : NO_LINES;
 		return this.contentLines;
 	}
 
@@ -445,6 +483,16 @@ function rootBoxOf(documentRoot: Box, root: BridgeNode): LayoutBox {
 	return layoutBoxOf(root, undefined, rootRect, intersect(frame.clip, rootRect), frame.clip);
 }
 
+function focusableOwnerIn(component: Component, element: Element): Component | undefined {
+	const { children } = component as { readonly children?: unknown };
+	for (const child of Array.isArray(children) ? (children as readonly Component[]) : []) {
+		const owner = focusableOwnerIn(child, element);
+		if (owner) return owner;
+	}
+	if (!isFocusable(component) || !isDomComponent(component)) return undefined;
+	return component[DOM_ELEMENT]().contains(element) ? component : undefined;
+}
+
 const NO_COMPONENT: Component = { render: () => NO_LINES, invalidate: () => {} };
 
 export class LegacyComponentBridge implements LegacyMeasures {
@@ -461,6 +509,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	private attached: Element | undefined;
 	private primaryScrollView: LegacyScrollView | undefined;
 	private primaryElement: LegacyScrollElement | undefined;
+	private focusMayBeLost = false;
 
 	constructor(host: LegacyBridgeHost) {
 		this.requestViewRender = () => host.requestViewRender();
@@ -480,12 +529,14 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		this.mounted = [];
 		this.primaryScrollView = undefined;
 		this.primaryElement = undefined;
+		this.focusMayBeLost = false;
 		const root =
 			component === undefined
 				? undefined
 				: this.project(component, { definite: true, insideScroll: false, measureMode: "stack", sizing: FILL });
 		this.attachRoot(document.root, root?.element);
-		this.unmountRemovedBoxes();
+		this.unmountRemovedBoxes(document.root);
+		if (this.focusMayBeLost) dropLostFocus(document.root);
 		layoutDocument(document, width, height, reusableOutput === undefined);
 		document.scrollingElement = this.primaryElement ?? null;
 		const rootBox: LayoutBox = root
@@ -530,7 +581,11 @@ export class LegacyComponentBridge implements LegacyMeasures {
 			this.primaryElement = element;
 		}
 		element.frameContext = this.context;
-		element.contentLinesWidth = state.getContentWidth(element[layoutSymbol].rect.width);
+		const width = state.getContentWidth(element[layoutSymbol].rect.width);
+		element.contentLinesWidth = width;
+		const metrics = { contentWidth: width, contentHeight, viewportWidth: width, viewportHeight };
+		Object.assign(element[scrollMetricsSymbol], metrics);
+		reportScrollIfMoved(element);
 	}
 
 	detach(document: TuiDocument): void {
@@ -538,21 +593,39 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		document.scrollingElement = null;
 	}
 
-	/** The element that shows the component in the last frame, if it showed. */
+	/** The element that shows the component, in the layout itself or in another component of it, if one does. */
 	elementOf(component: Component): Element | undefined {
-		return this.nodes.get(component)?.element;
+		const element = this.nodes.get(component)?.element;
+		if (element || !isDomComponent(component)) return element;
+		const box = component[DOM_ELEMENT]();
+		return box.isConnected ? box : undefined;
+	}
+
+	/** The innermost focusable component whose element holds `element`. */
+	focusableOwnerOf(element: Element): Component | undefined {
+		const node = this.mounted.find((mounted) => mounted.element.contains(element));
+		return node && focusableOwnerIn(node.component, element);
 	}
 
 	private attachRoot(parent: Box, element: Element | undefined): void {
-		if (this.attached && this.attached !== element) reparent(this.attached, null);
+		const previous = this.attached;
+		if (previous && previous !== element) {
+			if (previous[layoutSymbol].parent === parent) reparent(previous, null);
+			else forgetMovedChild(parent, previous);
+		}
 		if (element) reparent(element, parent);
 		this.attached = element;
 	}
 
-	private unmountRemovedBoxes(): void {
+	private unmountRemovedBoxes(documentRoot: Box): void {
+		let removed = false;
 		for (const node of this.previousMounted) {
-			if (this.nodes.get(node.component)?.element !== node.element) unmount(node.element);
+			if (this.nodes.get(node.component)?.element !== node.element) {
+				unmount(node.element);
+				removed = true;
+			}
 		}
+		if (removed) leaveTopLayerIfRemoved(documentRoot);
 	}
 
 	private project(component: Component, placement: Placement): BridgeNode {
@@ -609,7 +682,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 				}),
 			);
 		}
-		element.measureMode = measureModeOf(node, placement);
+		element.measureMode = measureModeOf(node.children, placement);
 	}
 
 	private projectStack(node: BridgeNode, legacy: StackLayoutNode, placement: Placement): void {
@@ -625,17 +698,28 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		element.sized = false;
 		element.clipAtRect = placement.insideScroll;
 		node.paintFrame = undefined;
-		for (const entry of visibleStackEntries(legacy.entries, this.context.viewport)) {
-			node.children.push(
-				this.project(entry.component, {
-					definite: true,
-					insideScroll: placement.insideScroll,
-					measureMode: "stack",
-					sizing: entry,
-				}),
-			);
+		const shown: BridgeNode[] = [];
+		for (const entry of legacy.entries) {
+			const child = this.project(entry.component, {
+				definite: true,
+				insideScroll: placement.insideScroll,
+				measureMode: "stack",
+				sizing: entry,
+			});
+			node.children.push(child);
+			const visible = entry.visible?.(this.context.viewport) ?? true;
+			if (entry.visible) this.showEntry(child.element, visible);
+			if (visible) shown.push(child);
 		}
-		element.measureMode = measureModeOf(node, placement);
+		element.measureMode = measureModeOf(shown, placement);
+	}
+
+	private showEntry(element: Element, shown: boolean): void {
+		const node = element[layoutSymbol];
+		if (node.hidden !== shown) return;
+		node.hidden = !shown;
+		if (!ownedByBridge(element)) invalidateLayout(element);
+		if (!shown) this.focusMayBeLost = true;
 	}
 
 	private projectScroll(node: BridgeNode, legacy: ScrollLayoutNode, placement: Placement): void {
@@ -649,7 +733,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 				sizing: AUTO,
 			}),
 		);
-		element.measureMode = measureModeOf(node, placement);
+		element.measureMode = measureModeOf(node.children, placement);
 	}
 
 	private nodeFor(

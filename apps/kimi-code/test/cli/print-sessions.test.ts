@@ -1,3 +1,7 @@
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import {
   kimiCliCommand,
   kimiCliEnv,
@@ -8,7 +12,8 @@ import {
   writeKimiConfig,
   type TestHome,
 } from '@moonshot-ai/testkit/fixtures';
-import { batch, fakeModelConfig, held, say, updateGoal } from '@moonshot-ai/testkit/model';
+import { KapProcess } from '@moonshot-ai/testkit/kap';
+import { bash, batch, fakeModelConfig, held, say, updateGoal } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base } from 'vitest';
 
@@ -127,4 +132,44 @@ test.for([
   expect(output.at(-1)).toMatchObject({ command: `kimi -r ${String(output.at(-1)!['session_id'])}` });
   expect(model.requests('main')).toHaveLength(2);
   expect(model.requests('main')[0]!.userTextsSinceReply).toEqual([objective]);
+});
+
+test('a session continued with kimi -p still asks before running commands when it is opened again', { timeout: 120_000 }, async ({ model, testHome }) => {
+  model.script(
+    say('Ready.'),
+    bash("printf 'printed\\n' > printed.txt"),
+    say('Printed.'),
+    bash("printf 'reopened\\n' > reopened.txt"),
+    say('Reopened.'),
+  );
+  await model.listen();
+  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+  const startServer = () => KapProcess.start({ home: testHome, env: { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined } });
+
+  const before = await startServer();
+  let id: string;
+  try {
+    ({ id } = await before.createSession());
+    await before.prompt(id, 'Ask me before you run anything.', { permissionMode: 'manual' });
+    expect((await before.waitIdle(id)).last_turn_outcome).toBe('completed');
+  } finally {
+    await before.close();
+  }
+
+  const cli = startPrint(testHome, ['-S', id, '-p', 'Write printed.txt.']);
+  expect((await exitOf(cli)).code, cli.stderrTail()).toBe(0);
+  expect(await readFile(join(testHome.workspace, 'printed.txt'), 'utf8')).toBe('printed\n');
+
+  const after = await startServer();
+  try {
+    await after.prompt(id, 'Write reopened.txt.');
+    const approval = await after.waitForInteraction(id);
+    expect(approval).toMatchObject({ kind: 'approval', tool_call_id: model.callId(3, 0) });
+    expect(existsSync(join(testHome.workspace, 'reopened.txt'))).toBe(false);
+    await after.answer(id, approval.interaction_id, { kind: 'approval', decision: 'approved' });
+    expect((await after.waitIdle(id)).last_turn_outcome).toBe('completed');
+    expect(await readFile(join(testHome.workspace, 'reopened.txt'), 'utf8')).toBe('reopened\n');
+  } finally {
+    await after.close();
+  }
 });

@@ -66,6 +66,7 @@ export const activateSkillPayloadSchema = z.object({
   name: z.string(),
   path: z.string().optional(),
   args: z.string().optional(),
+  content: z.array(promptPartSchema).optional(),
   promptId: z.string().min(1).optional(),
 });
 

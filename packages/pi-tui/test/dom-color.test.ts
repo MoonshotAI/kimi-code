@@ -1,13 +1,14 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { indexedColor, rgbColor } from "../src/colors.ts";
+import { indexedColor, oklchColor, rgbColor } from "../src/colors.ts";
 import { CellAttr, CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
-import { Theme, themeColor, withAlpha } from "../src/dom/color.ts";
+import { colorMix, Theme, themeColor, withAlpha } from "../src/dom/color.ts";
 import { paintDocument, renderElementToAnsiLines, setTerminalColors, TuiDocument } from "../src/dom/document.ts";
 import { Box } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
+import { TestTui } from "./test-tui.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
 const dark = new Theme({ text: rgbColor(224, 224, 224), accent: rgbColor(104, 168, 255), panel: rgbColor(30, 30, 30) });
@@ -257,5 +258,149 @@ describe("colors with an opacity", () => {
 		setTerminalColors(document, { background: { r: 0, g: 0, b: 0 } });
 		buffer = paint();
 		assert.deepStrictEqual([buffer.fg[0], buffer.bg[0]], [rgb(100, 0, 32), rgb(0, 0, 64)]);
+	});
+
+	it("compares StyleColor values structurally so repeated themeColor and withAlpha assignments do not request redundant renders", async () => {
+		const tui = new TestTui(32, 6);
+		tui.document.theme = new Theme({
+			text: rgbColor(220, 220, 220),
+			accent: rgbColor(80, 160, 255),
+		});
+		const outer = new Box();
+		const box = new Box();
+		const label = new TextBlock("Styled");
+		box.append(label);
+		outer.append(box);
+		outer.style.borderColor = themeColor("text");
+		box.style.borderTopColor = indexedColor(42);
+		box.style.borderBottomColor = oklchColor(0.6, 0.12, 200);
+		label.style.color = withAlpha(themeColor("text"), 0.5);
+		label.style.backgroundColor = rgbColor(10, 20, 30);
+		tui.document.root.append(outer);
+
+		await tui.start();
+		await tui.draw();
+
+		let renderRequests = 0;
+		const originalRequestRender = tui.host.requestRender.bind(tui.host);
+		tui.host.requestRender = (force?: boolean) => {
+			renderRequests += 1;
+			originalRequestRender(force);
+		};
+
+		outer.style.borderColor = themeColor("text");
+		box.style.borderTopColor = indexedColor(42);
+		box.style.borderBottomColor = oklchColor(0.6, 0.12, 200);
+		label.style.color = withAlpha(themeColor("text"), 0.5);
+		label.style.backgroundColor = rgbColor(10, 20, 30);
+		assert.strictEqual(renderRequests, 0);
+
+		label.style.color = withAlpha(themeColor("accent"), 0.5);
+		assert.strictEqual(renderRequests, 1);
+		await tui.draw();
+		tui.stop();
+	});
+});
+
+describe("color mixes", () => {
+	it("mixes ratio of the second color into the first, rounding each channel as color-mix() in sRGB does", () => {
+		const { document, paint } = createDocument(3, 1);
+		const block = new TextBlock();
+		const spans = [0, 0.25, 1].map((ratio) => {
+			const span = new Span("x");
+			span.style.color = colorMix(rgbColor(10, 20, 30), rgbColor(20, 40, 60), ratio);
+			return span;
+		});
+		block.append(...spans);
+		document.root.append(block);
+		const buffer = paint();
+		assert.deepStrictEqual([buffer.fg[0], buffer.fg[1], buffer.fg[2]], [rgb(10, 20, 30), rgb(13, 25, 38), rgb(20, 40, 60)]);
+	});
+
+	it("rounds a mix before it is mixed again, where CSS keeps the fractions", () => {
+		const { document, paint } = createDocument(1, 1);
+		const block = new TextBlock("x");
+		const half = colorMix(rgbColor(0, 0, 0), rgbColor(1, 1, 1), 0.5);
+		block.style.color = colorMix(half, rgbColor(0, 0, 0), 0.5);
+		document.root.append(block);
+		assert.strictEqual(paint().fg[0], rgb(1, 1, 1));
+	});
+
+	it("mixes the colors of the theme the frame paints with, so a new theme changes the mix in the next frame", () => {
+		const { document, paint, renders } = createDocument(2, 1);
+		const block = new TextBlock("ab");
+		Object.assign(block.style, {
+			color: colorMix(themeColor("text"), themeColor("accent"), 0.5),
+			backgroundColor: colorMix(themeColor("panel"), rgbColor(0, 0, 0), 0.5),
+		});
+		document.root.append(block);
+		assert.throws(paint, /No document theme to paint the color "panel" with/);
+		document.theme = dark;
+		let buffer = paint();
+		assert.deepStrictEqual([buffer.fg[0], buffer.bg[0]], [rgb(164, 196, 240), rgb(15, 15, 15)]);
+		const before = renders();
+		document.theme = light;
+		assert.strictEqual(renders(), before + 1);
+		buffer = paint();
+		assert.deepStrictEqual([buffer.fg[1], buffer.bg[1]], [rgb(13, 58, 113), rgb(125, 125, 125)]);
+	});
+
+	it("rejects a ratio outside 0 to 1, and freezes the mix", () => {
+		for (const ratio of [-0.01, 1.01, Number.NaN, Number.NEGATIVE_INFINITY]) {
+			assert.throws(() => colorMix(rgbColor(0, 0, 0), rgbColor(1, 1, 1), ratio), RangeError);
+		}
+		const mix = colorMix(themeColor("text"), rgbColor(1, 2, 3), 0.4);
+		assert.deepStrictEqual(mix, { kind: "mix", a: themeColor("text"), b: rgbColor(1, 2, 3), ratio: 0.4 });
+		assert.ok(Object.isFrozen(mix));
+	});
+
+	it("compares mixes structurally, so setting an equal mix again does not ask for a frame", () => {
+		const { document, renders } = createDocument(2, 1);
+		const block = new TextBlock("ab");
+		document.root.append(block);
+		block.style.color = colorMix(themeColor("text"), colorMix(rgbColor(1, 2, 3), themeColor("accent"), 0.5), 0.2);
+		const before = renders();
+		block.style.color = colorMix(themeColor("text"), colorMix(rgbColor(1, 2, 3), themeColor("accent"), 0.5), 0.2);
+		assert.strictEqual(renders(), before);
+		block.style.color = colorMix(themeColor("text"), colorMix(rgbColor(1, 2, 3), themeColor("accent"), 0.6), 0.2);
+		assert.strictEqual(renders(), before + 1);
+	});
+
+	it("keeps painting a mix that text laid out in an earlier frame refers to after a frame with thousands of others", () => {
+		const { document, paint } = createDocument(8, 4);
+		const kept = new TextBlock("k");
+		kept.style.color = colorMix(rgbColor(0, 0, 0), rgbColor(200, 100, 50), 0.5);
+		const filled = new TextBlock();
+		filled.style.backgroundColor = colorMix(rgbColor(0, 0, 0), rgbColor(100, 200, 0), 0.5);
+		const opaque = new Span("t");
+		opaque.style.backgroundColor = rgbColor(0, 0, 200);
+		filled.append(opaque);
+		const faint = new TextBlock();
+		const mixed = new Span();
+		mixed.style.backgroundColor = colorMix(rgbColor(0, 0, 0), rgbColor(100, 200, 0), 0.5);
+		const translucent = new Span("u");
+		translucent.style.backgroundColor = withAlpha(rgbColor(0, 0, 200), 0.5);
+		mixed.append(translucent);
+		faint.append(mixed);
+		const many = new TextBlock();
+		many.style.textWrap = "nowrap";
+		many.append(
+			...Array.from({ length: 5000 }, (_, index) => {
+				const span = new Span("m");
+				span.style.color = colorMix(rgbColor(0, 0, 0), rgbColor(255, 255, 255), index / 5000);
+				return span;
+			}),
+		);
+		document.root.append(kept, filled, faint, many);
+		let buffer = paint();
+		const painted = [buffer.fg[0], buffer.bg[9], buffer.bg[16]];
+		assert.deepStrictEqual(painted, [rgb(100, 50, 25), rgb(50, 100, 0), rgb(25, 50, 100)]);
+
+		many.remove();
+		const fresh = new TextBlock("f");
+		fresh.style.color = colorMix(rgbColor(0, 0, 0), rgbColor(10, 10, 10), 1);
+		document.root.append(fresh);
+		buffer = paint();
+		assert.deepStrictEqual([buffer.fg[0], buffer.bg[9], buffer.bg[16], buffer.fg[24]], [...painted, rgb(10, 10, 10)]);
 	});
 });

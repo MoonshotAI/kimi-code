@@ -7,6 +7,7 @@ import { countLineDiff } from '#/features/fileHistory/fileHistoryService';
 import {
   dropFileHistorySession,
   FILE_HISTORY_SESSION_WINDOW,
+  relocateFileHistorySession,
   touchFileHistorySession,
 } from '#/features/fileHistory/fileHistoryRetention';
 import {
@@ -24,13 +25,22 @@ describe('file history session lists', () => {
   const ownListOf = (docs: JsonAtomicDocumentStore, dir: string) =>
     docs.get<{ sessions: { id: string }[] }>('file-history', `wd_app.${encodeWorkDirKey(dir)}`);
 
-  function retention() {
+  function retention(failures: Readonly<Record<string, { readonly op: 'readdir' | 'remove'; readonly code: string }>> = {}) {
     const docs = new JsonAtomicDocumentStore(new InMemoryStorageService());
     const evicted: string[] = [];
+    const attempt = (op: 'readdir' | 'remove', sessionId: string) => {
+      const failure = failures[sessionId];
+      if (failure?.op === op) throw Object.assign(new Error(failure.code), { code: failure.code });
+    };
     const hostFs = {
-      readdir: async () => [{ name: 'main', isDirectory: true }],
+      readdir: async (path: string) => {
+        attempt('readdir', path.split('/').at(-2)!);
+        return [{ name: 'main', isDirectory: true }];
+      },
       remove: async (path: string) => {
-        evicted.push(path.split('/').at(-4)!);
+        const sessionId = path.split('/').at(-4)!;
+        attempt('remove', sessionId);
+        evicted.push(sessionId);
       },
     } as unknown as IHostFileSystem;
     const session = (sessionId: string, ownDir?: string, environmentId?: string) => ({
@@ -47,6 +57,14 @@ describe('file history session lists', () => {
       evicted,
       touch: (sessionId: string, ownDir?: string) => touchFileHistorySession(session(sessionId, ownDir)),
       drop: (sessionId: string, ownDir?: string) => dropFileHistorySession(session(sessionId, ownDir)),
+      move: (sessionId: string, fromDir?: string, toDir?: string) => relocateFileHistorySession({
+        docs,
+        workspaceId: 'wd_app',
+        projectRoot: '/app',
+        sessionId,
+        fromPlacement: { environmentCwd: fromDir },
+        toPlacement: { environmentCwd: toDir },
+      }),
       fill: async (prefix: string, ownDir?: string, environmentId?: string) => {
         for (let index = 0; index < FILE_HISTORY_SESSION_WINDOW; index += 1) {
           await touchFileHistorySession(session(`${prefix}-${String(index)}`, ownDir, environmentId));
@@ -137,6 +155,59 @@ describe('file history session lists', () => {
     await touch('fix', '/app-fix');
     expect((await docs.get<{ sessions: { id: string }[] }>('file-history', 'wd_app'))?.sessions).toEqual([]);
     expect((await ownListOf(docs, '/app-fix'))?.sessions.map((entry) => entry.id)).toEqual(['fix']);
+  });
+
+  const aged = (prefix: string, count: number, from: number) => Array.from({ length: count }, (_, index) => ({ id: `${prefix}-${String(index)}`, touchedAt: from + index }));
+
+  it('counts a moved session in the list of its new directory by the time it was last used', async () => {
+    const { docs, evicted, move, touch } = retention();
+    await docs.set('file-history', 'wd_app', { sessions: aged('main', FILE_HISTORY_SESSION_WINDOW, 100) });
+    await docs.set('file-history', `wd_app.${encodeWorkDirKey('/app-fix')}`, { sessions: aged('fix', FILE_HISTORY_SESSION_WINDOW - 1, 105) });
+
+    await move('main-7', undefined, '/app-fix');
+    await touch('main-new');
+    expect(evicted).toEqual([]);
+    expect((await ownListOf(docs, '/app-fix'))?.sessions.map((entry) => entry.id).slice(0, 4)).toEqual(['fix-0', 'fix-1', 'fix-2', 'main-7']);
+
+    for (const name of ['a', 'b', 'c', 'd']) await touch(`fix-new-${name}`, '/app-fix');
+    expect(evicted).toEqual(['fix-0', 'fix-1', 'fix-2', 'main-7']);
+  });
+
+  it.each([
+    { left: 'the project list into a new one', id: 'main-0', to: '/app-new', lists: [['main-1'], ['main-0']] },
+    { left: 'a list it is not in', id: 'unknown', to: '/app-new', lists: [['main-0', 'main-1'], undefined] },
+    { left: 'the project list to the primary directory', id: 'main-0', to: '/app', lists: [['main-0', 'main-1'], undefined] },
+  ])('leaves the other sessions alone when a session moves from $left', async ({ id, to, lists }) => {
+    const { docs, evicted, move } = retention();
+    await docs.set('file-history', 'wd_app', { sessions: aged('main', 2, 0) });
+
+    await move(id, undefined, to);
+
+    const kept = await docs.get<{ sessions: { id: string }[] }>('file-history', 'wd_app');
+    expect([kept?.sessions.map((entry) => entry.id), (await ownListOf(docs, to))?.sessions.map((entry) => entry.id)]).toEqual(lists);
+    expect(evicted).toEqual([]);
+  });
+
+  it('forgets a session whose files are already gone and tries again later when they could not be removed', async () => {
+    const failures: Record<string, { op: 'readdir' | 'remove'; code: string }> = {
+      'main-0': { op: 'readdir', code: 'ENOENT' },
+      'main-1': { op: 'remove', code: 'ENOENT' },
+      'main-2': { op: 'readdir', code: 'EACCES' },
+      'main-3': { op: 'remove', code: 'EACCES' },
+    };
+    const { docs, evicted, touch } = retention(failures);
+    await docs.set('file-history', 'wd_app', { sessions: aged('main', FILE_HISTORY_SESSION_WINDOW + 4, 0) });
+    const oldest = async () => (await docs.get<{ sessions: { id: string }[] }>('file-history', 'wd_app'))!.sessions.slice(0, 3).map((entry) => entry.id);
+
+    await touch('main-new');
+    expect(evicted).toEqual(['main-4']);
+    expect(await oldest()).toEqual(['main-2', 'main-3', 'main-5']);
+
+    delete failures['main-2'];
+    delete failures['main-3'];
+    await touch('main-new');
+    expect(evicted).toEqual(['main-4', 'main-2', 'main-3']);
+    expect(await oldest()).toEqual(['main-5', 'main-6', 'main-7']);
   });
 
   it('frees the place of a deleted session in the list of its working directory', async () => {

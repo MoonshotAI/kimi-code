@@ -52,7 +52,7 @@ function pressure(samples, timing) {
   return [...signals];
 }
 
-function signature(row) {
+export function signature(row) {
   const message = (row.message ?? '').replaceAll(/\x1b\[[0-9;]*m/g, '')
     .replaceAll(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, '<uuid>')
     .replaceAll(/\s+/g, ' ').trim();

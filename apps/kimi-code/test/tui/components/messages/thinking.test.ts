@@ -67,6 +67,24 @@ describe('ThinkingComponent', () => {
     expect(lines).toEqual(['', '● Thinking', '  line2', '  line3']);
   });
 
+  it.each([
+    ['Windows line ends', 'line1\r\nline2\r\n\r\n'],
+    ['blank lines made of spaces', 'line1\nline2\n   \n\t \n'],
+  ])('leaves trailing %s out of the live preview', (_case, text) => {
+    const component = new ThinkingComponent(text, true, 'live');
+    const lines = component.render(80).map((line) => strip(line).trimEnd());
+
+    expect(lines).toEqual(['', '● Thinking', '  line1', '  line2']);
+  });
+
+  it('shows only the title while a live thought has no visible text yet', () => {
+    const component = new ThinkingComponent(' \r\n\n  ', true, 'live');
+    expect(component.render(80).map((line) => strip(line).trimEnd())).toEqual(['', '● Thinking']);
+
+    component.setText(' \r\n\n  Start');
+    expect(strip(component.render(80).at(-1)!).trimEnd()).toBe('    Start');
+  });
+
   it('takes a bare carriage return as a line break when it leaves out trailing blank lines', () => {
     const component = new ThinkingComponent('line1\nline2\r', true, 'live');
     const lines = component.render(80).map((line) => strip(line).trimEnd());

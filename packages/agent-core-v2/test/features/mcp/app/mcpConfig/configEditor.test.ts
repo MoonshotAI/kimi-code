@@ -1,5 +1,5 @@
 import { stubManagedPolicyService } from '../../../../app/managedPolicy/stubs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
@@ -156,6 +156,12 @@ describe('McpConfigEditor.parse', () => {
     ['{ "linear": { "type": "http", "command": "npx" } }', { code: 'invalid-value', field: 'type', server: 'linear' }],
     ['{ "linear": { "args": ["-y"] } }', { code: 'missing-field', field: 'command', server: 'linear' }],
     ['{ "linear": { "url": "not a url" } }', { code: 'invalid-value', field: 'url', server: 'linear' }],
+    ['["linear"]', { code: 'invalid-json', message: 'Expected a JSON object of MCP servers' }],
+    ['{ "mcpServers": {} }', { code: 'empty', message: 'No MCP servers were found' }],
+    ['"linear": { "command": ', { code: 'invalid-json' }],
+    ['{ " ": { "command": "npx" } }', { code: 'missing-name', message: 'An MCP server has an empty name' }],
+    ['{ "linear": "npx linear" }', { code: 'invalid-value', server: 'linear', message: 'MCP server "linear" must be a JSON object' }],
+    ['{ "linear": { "transport": "websocket", "url": "https://example.com" } }', { code: 'unknown-type', field: 'transport', server: 'linear' }],
   ])('reports %j as %j', (text, expected) => {
     const result = createEditor().parse(text);
     expect(result.servers).toEqual([]);
@@ -565,5 +571,160 @@ describe('McpConfigEditor.read and test', () => {
     expect(failed.status).toBe('failed');
     expect(failed.message).not.toContain('example-secret');
     expect(failed.message).not.toContain('abc.def');
+  });
+
+  it('reads a global server as written and tells a missing name from one a plugin provides', async () => {
+    await seedGlobal(JSON.stringify({ mcpServers: { pg: { command: 'pg', custom: 'kept' } } }));
+    const editor = createEditor();
+
+    await expect(editor.read({ scope: 'global' }, 'pg')).resolves.toMatchObject({
+      name: 'pg',
+      scope: 'global',
+      entry: { command: 'pg', custom: 'kept' },
+    });
+    await expect(editor.read({ scope: 'global' }, 'gone')).rejects.toMatchObject({
+      code: ErrorCodes.MCP_SERVER_NOT_FOUND,
+      message: 'MCP server "gone" was not found',
+    });
+    await expect(editor.read({ scope: 'global' }, 'acme-db')).rejects.toMatchObject({
+      code: ErrorCodes.MCP_SERVER_READ_ONLY,
+    });
+  });
+
+  it.each([
+    [1, 'Connected to MCP server "linear" with 1 tool'],
+    [2, 'Connected to MCP server "linear" with 2 tools'],
+    [undefined, 'Connected to MCP server "linear" with 0 tools'],
+  ])('says how many tools a working server offers when it reports %s', async (toolCount, message) => {
+    probe.mockResolvedValueOnce({ status: 'connected', toolCount } as McpServerProbeResult);
+
+    await expect(
+      createEditor().test({ name: 'linear', entry: { url: 'https://example.com/mcp' } }),
+    ).resolves.toEqual({ status: 'connected', message, toolCount: toolCount ?? 0 });
+  });
+
+  it('hides credentials written in the server address when the connection fails', async () => {
+    probe.mockResolvedValueOnce({
+      status: 'failed',
+      error: 'GET https://user:example-pass@example.com/mcp?api_key=example-key&team=core refused',
+    });
+
+    await expect(
+      createEditor().test({
+        name: 'linear',
+        entry: { url: 'https://user:example-pass@example.com/mcp?api_key=example-key&team=core' },
+      }),
+    ).resolves.toEqual({
+      status: 'failed',
+      message: 'GET https://user:***@example.com/mcp?api_key=***&team=core refused',
+    });
+  });
+});
+
+describe('McpConfigEditor refuses a save it cannot carry out', () => {
+  it.each([
+    { label: 'no servers', mode: 'create', names: [], message: 'At least one MCP server is required' },
+    { label: 'two servers in one update', mode: 'update', names: ['pg', 'fresh'], message: 'Update one MCP server at a time' },
+    { label: 'the same name twice', mode: 'create', names: ['fresh', ' fresh '], message: 'MCP server "fresh" is listed more than once' },
+  ] as const)('writes nothing for $label', async ({ mode, names, message }) => {
+    const original = '{"mcpServers":{"pg":{"command":"pg"}}}';
+    await seedGlobal(original);
+
+    await expect(
+      createEditor().save({ scope: 'global' }, mode, names.map((name) => ({ name, entry: { command: 'other' } }))),
+    ).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID, message });
+    expect(await readGlobal()).toBe(original);
+  });
+
+  it('adds several servers to one project file in a single save', async () => {
+    const project = await makeProject('repo');
+
+    const saved = await createEditor().save({ scope: 'project', project }, 'create', [
+      { name: 'one', entry: { command: 'one' } },
+      { name: 'two', entry: { url: 'https://example.com/mcp' } },
+    ]);
+
+    expect(saved.map((entry) => [entry.name, entry.transport])).toEqual([['one', 'stdio'], ['two', 'http']]);
+    expect(JSON.parse(await readFile(join(project.root, '.kimi-code', 'mcp.json'), 'utf8'))).toEqual({
+      mcpServers: { one: { command: 'one' }, two: { url: 'https://example.com/mcp' } },
+    });
+  });
+
+  it('keeps the previous project file and leaves no temporary file when replacing it fails', async () => {
+    const project = await makeProject('repo');
+    const localFile = join(project.root, '.kimi-code', 'mcp.json');
+    const original = '{"mcpServers":{"pg":{"command":"pg"}}}';
+    await writeText(localFile, original);
+    const fs = new (class extends HostFileSystem {
+      override async rename(): Promise<void> {
+        throw new Error('EPERM: operation not permitted');
+      }
+    })();
+
+    await expect(
+      createEditor({ fs }).save({ scope: 'project', project }, 'update', [{ name: 'pg', entry: { command: 'pg2' } }]),
+    ).rejects.toThrow('EPERM');
+
+    expect(await readFile(localFile, 'utf8')).toBe(original);
+    expect(await readdir(join(project.root, '.kimi-code'))).toEqual(['mcp.json']);
+  });
+
+  describe('when the second of two project files cannot be written', () => {
+    const rootOriginal = '{"mcpServers":{"pg":{"command":"pg"}}}';
+    const localOriginal = '{"mcpServers":{"keep":{"command":"keep"}}}';
+    let project: McpConfigProject;
+    let localFile: string;
+
+    beforeEach(async () => {
+      project = await makeProject('repo');
+      localFile = join(project.root, '.kimi-code', 'mcp.json');
+      await writeText(join(project.root, '.mcp.json'), rootOriginal);
+    });
+
+    const save = (localWritesAllowed: number) => {
+      let localWrites = 0;
+      const fs = new (class extends HostFileSystem {
+        override async writeBytes(path: string, data: Uint8Array | AsyncIterable<Uint8Array>): Promise<void> {
+          if (!path.includes('.kimi-code')) throw new Error('disk full');
+          localWrites += 1;
+          if (localWrites > localWritesAllowed) throw new Error('disk still full');
+          return super.writeBytes(path, data);
+        }
+      })();
+      return createEditor({ fs }).save(
+        { scope: 'project', project },
+        'create',
+        [
+          { name: 'pg', entry: { command: 'pg2' } },
+          { name: 'fresh', entry: { command: 'fresh' } },
+        ],
+        { overwrite: true },
+      );
+    };
+
+    it('removes the project file this save had just created', async () => {
+      await expect(save(1)).rejects.toThrow(/^disk full$/);
+
+      expect(await readdir(join(project.root, '.kimi-code'))).toEqual([]);
+      expect(await readFile(join(project.root, '.mcp.json'), 'utf8')).toBe(rootOriginal);
+    });
+
+    it('puts back the project file this save had already changed', async () => {
+      await writeText(localFile, localOriginal);
+
+      await expect(save(2)).rejects.toThrow(/^disk full$/);
+
+      expect(await readFile(localFile, 'utf8')).toBe(localOriginal);
+      expect(await readFile(join(project.root, '.mcp.json'), 'utf8')).toBe(rootOriginal);
+    });
+
+    it('names the file it could not put back', async () => {
+      await writeText(localFile, localOriginal);
+
+      await expect(save(1)).rejects.toMatchObject({
+        code: ErrorCodes.CONFIG_INVALID,
+        message: `Failed to save MCP servers (disk full) and failed to roll back ${localFile}: disk still full`,
+      });
+    });
   });
 });

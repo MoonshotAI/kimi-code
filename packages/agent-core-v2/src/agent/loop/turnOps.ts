@@ -1,6 +1,8 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+import type { Draft } from 'immer';
 import { z } from 'zod';
 
+import { allowMissing } from '#/_base/utils/allowMissing';
 import { isUserCancellation } from '#/_base/utils/abort';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import {
@@ -18,12 +20,23 @@ import { ErrorCodes, isError2 } from '#/errors';
 import { defineState } from '#/state/state';
 
 import { isMaxStepsExceededError, type TurnResult } from './loop';
-import type { TurnEndReason, TurnInterruptReason } from './turnEvents';
+
+export type TurnInterruptReason = 'user_cancelled' | 'aborted' | 'max_steps' | 'error' | 'filtered' | 'blocked';
+
+export function turnInterruptReason(
+  result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' | 'blocked' }>,
+): TurnInterruptReason {
+  if (result.type === 'cancelled') return isUserCancellation(result.reason) ? 'user_cancelled' : 'aborted';
+  if (result.type === 'blocked') return 'blocked';
+  if (isMaxStepsExceededError(result.error)) return 'max_steps';
+  if (isError2(result.error) && result.error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
+  return 'error';
+}
 
 const settledToolSchema = z.object({
   name: z.string(),
   description: z.string(),
-  parameters: z.custom<Record<string, unknown>>(),
+  parameters: allowMissing(z.custom<Record<string, unknown>>()),
   deferred: z.literal(true).optional(),
 });
 
@@ -56,8 +69,8 @@ export interface TurnModelState {
 
 const turnPromptSchema = z.object({
   agentId: z.string(),
-  input: z.custom<readonly ContentPart[]>(),
-  origin: z.custom<PromptOrigin>(),
+  input: allowMissing(z.custom<readonly ContentPart[]>()),
+  origin: allowMissing(z.custom<PromptOrigin>()),
   promptId: z.string().optional(),
   turnId: z.number().optional(),
   trigger: z.enum(['normal', 'notify', 'continue']).optional(),
@@ -79,8 +92,8 @@ export interface TurnPrompt {
 
 const turnSteerSchema = z.object({
   agentId: z.string(),
-  input: z.custom<readonly ContentPart[]>(),
-  origin: z.custom<PromptOrigin>(),
+  input: allowMissing(z.custom<readonly ContentPart[]>()),
+  origin: allowMissing(z.custom<PromptOrigin>()),
   messageId: z.string().optional(),
   promptIds: z.array(z.string()).optional(),
   turnId: z.number().optional(),
@@ -132,7 +145,7 @@ export const turnModelStepSchema = z.object({
   requestId: z.string().optional(),
 });
 export type TurnModelStep = z.infer<typeof turnModelStepSchema>;
-export type RequestModel = Pick<TurnModelStep, 'model' | 'provider' | 'isKfc'>;
+export type RequestModel = Pick<TurnModelStep, 'model' | 'provider' | 'isKfc'> & { readonly providerName?: string; readonly thinkingEffort?: string };
 
 const turnEndedSchema = z.object({
   agentId: z.string(),
@@ -189,16 +202,6 @@ export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
 }
 export interface TurnEnded extends TurnEndedPayload {}
 
-export function turnInterruptReason(
-  result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' | 'blocked' }>,
-): TurnInterruptReason {
-  if (result.type === 'cancelled') return isUserCancellation(result.reason) ? 'user_cancelled' : 'aborted';
-  if (result.type === 'blocked') return 'blocked';
-  if (isMaxStepsExceededError(result.error)) return 'max_steps';
-  if (isError2(result.error) && result.error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
-  return 'error';
-}
-
 export const turnKey = defineState(
   'turn',
   (): TurnModelState => ({ nextTurnId: 0, cancelledTurnIds: [], anchorTurnIds: [] }),
@@ -208,18 +211,13 @@ export const turnKey = defineState(
     if (event.type === 'tool.result' || event.turnId === undefined) return;
     const turnId = Number.parseInt(event.turnId, 10);
     if (!Number.isInteger(turnId)) return;
-    let next: TurnModelState = s;
-    if (turnId >= next.nextTurnId) next = advanceTurnClock(next, turnId + 1);
-    if (next.lastEnded !== undefined && turnId > next.lastEnded.turnId) {
-      next = { ...next, lastEnded: undefined };
-    }
-    if (next !== s) return next;
+    if (turnId >= s.nextTurnId) advanceTurnClock(s, turnId + 1);
+    if (s.lastEnded !== undefined && turnId > s.lastEnded.turnId) s.lastEnded = undefined;
   })
   .on(TurnPrompt, (s, e) => {
     const assigned = e.turnId ?? s.nextTurnId;
-    const next = advanceTurnClock(s, assigned + 1);
-    if (!isUndoAnchorTurnPrompt(e)) return next;
-    return { ...next, anchorTurnIds: [...s.anchorTurnIds, assigned] };
+    advanceTurnClock(s, assigned + 1);
+    if (isUndoAnchorTurnPrompt(e)) s.anchorTurnIds.push(assigned);
   })
   .on(TurnSteer, () => {})
   .on(ToolsSettled, () => {})
@@ -241,18 +239,18 @@ export const turnKey = defineState(
   .on(TurnCancel, (s, e) => {
     if (e.target === undefined || e.turnId === undefined) return;
     if (e.turnId < s.nextTurnId) return;
-    return advanceTurnClock(s, s.nextTurnId, [...s.cancelledTurnIds, e.turnId]);
+    advanceTurnClock(s, s.nextTurnId, [...s.cancelledTurnIds, e.turnId]);
   })
-  .on(TurnEnded, (s, e) => ({
-    ...s,
-    lastEnded: { turnId: e.turnId, reason: e.reason, durationMs: e.durationMs, endedAt: e.time },
-  }));
+  .on(TurnEnded, (s, e) => {
+    if (e.promptIds !== undefined) return;
+    s.lastEnded = { turnId: e.turnId, reason: e.reason, durationMs: e.durationMs, endedAt: e.time };
+  });
 
 export interface TurnEndedEvent {
   readonly type: 'turn.ended';
   readonly time?: number;
   readonly turnId: number;
-  readonly reason: TurnEndReason;
+  readonly reason: TurnEndedPayload['reason'];
   readonly error?: KimiErrorPayload;
   readonly durationMs?: number;
   readonly interruptReason?: TurnInterruptReason;
@@ -262,17 +260,14 @@ export interface TurnEndedEvent {
 }
 
 function advanceTurnClock(
-  state: TurnModelState,
+  state: Draft<TurnModelState>,
   nextTurnId: number,
   cancelledTurnIds: readonly number[] = state.cancelledTurnIds,
-): TurnModelState {
+): void {
   const pendingCancellations = new Set(
     cancelledTurnIds.filter((turnId) => turnId >= nextTurnId),
   );
   while (pendingCancellations.delete(nextTurnId)) nextTurnId += 1;
-  return {
-    ...state,
-    nextTurnId,
-    cancelledTurnIds: [...pendingCancellations].toSorted((a, b) => a - b),
-  };
+  state.nextTurnId = nextTurnId;
+  state.cancelledTurnIds = [...pendingCancellations].toSorted((a, b) => a - b);
 }

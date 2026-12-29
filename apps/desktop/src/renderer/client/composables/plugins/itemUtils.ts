@@ -15,16 +15,21 @@ export function matchesItemQuery(query: string, fields: readonly (string | undef
   return fields.some((value) => (value ?? '').toLocaleLowerCase().includes(query));
 }
 
-const CONFIG_ERROR_PREFIXES = [
-  'Plugin state failed to load:',
-  'Invalid JSON in ',
-  'Invalid MCP server config in ',
-  'Failed to read ',
-];
-
-export function isItemConfigError(error: string | null | undefined): boolean {
-  if (!error) return false;
-  return CONFIG_ERROR_PREFIXES.some((prefix) => error.startsWith(prefix)) || /frontmatter/i.test(error);
+export function customScopeNames(
+  entries: readonly { name: string; source: string; scope: string; enabled: boolean }[],
+  scope: 'global' | 'project',
+  options: { enabledOnly?: boolean } = {},
+): ReadonlySet<string> {
+  const enabledOnly = options.enabledOnly ?? true;
+  return new Set(
+    entries
+      .filter((entry) =>
+        entry.source === 'custom' &&
+        entry.scope === scope &&
+        (!enabledOnly || entry.enabled),
+      )
+      .map((entry) => entry.name),
+  );
 }
 
 export function skillEntryKey(entry: {

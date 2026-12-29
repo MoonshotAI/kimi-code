@@ -32,14 +32,19 @@ const trueDiff = shallowRef<DiffViewLine[] | null>(null);
 const loading = ref(false);
 const reloadSeq = ref(0);
 const diffBody = ref<HTMLElement>();
+const codeRef = ref<InstanceType<typeof HighlightedCode> | null>(null);
 let cancelPending: (() => void) | undefined;
 let needsReload = false;
 watch(trueDiff, (lines) => {
   const body = diffBody.value;
   if (!body || !lines) return;
   const firstChange = lines.findIndex(line => line.type === 'add' || line.type === 'del');
-  const row = body.querySelectorAll<HTMLElement>('.hl-row')[Math.max(0, firstChange - 3)];
-  body.scrollTop = row ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
+  const targetIndex = Math.max(0, firstChange - 3);
+  if (codeRef.value) {
+    codeRef.value.scrollToRow(targetIndex, 'start');
+    return;
+  }
+  body.scrollTop = 0;
 }, { flush: 'post' });
 onDeactivated(() => {
   if (cancelPending === undefined) return;
@@ -150,7 +155,7 @@ const codeWrap = ref(isMobile.value);
     </PanelHeader>
 
     <div ref="diffBody" class="td-body" data-panel-content data-quote-display-lines>
-      <HighlightedCode v-if="hasDiff" :lines="trueDiff!" :path="change.path" :framed="false" :wrap="codeWrap" />
+      <HighlightedCode ref="codeRef" v-if="hasDiff" :lines="trueDiff!" :path="change.path" :framed="false" :wrap="codeWrap" virtualize />
       <div v-else-if="loading" class="td-empty">
         <Spinner size="sm" />
         <p>{{ t('conversation.turnFiles.rebuilding') }}</p>

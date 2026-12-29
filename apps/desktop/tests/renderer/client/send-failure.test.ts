@@ -145,8 +145,9 @@ describe('session occupancy notices', () => {
     ['takes over the lock and retries', true],
     ['gives up without taking over', false],
   ] as const)('offers takeover once a retry is still occupied and %s', async (_label, confirmed) => {
-    const takeoverSessionLock = vi.fn(async () => {});
-    initClientApi(createFakeKimiWebApi({ takeoverSessionLock } as never));
+    const takeoverSessionLock = vi.fn(async () => ({ takenOver: true, status: 'accepted' as const }));
+    const reloadSession = vi.fn(async () => ({ id: 's1' }) as never);
+    initClientApi(createFakeKimiWebApi({ takeoverSessionLock, reloadSession } as never));
     setKimiClientDeps({
       t: (key) => key,
     });
@@ -179,7 +180,8 @@ describe('session occupancy notices', () => {
     await (confirmed ? expect(result).resolves.toBe('done') : expect(result).rejects.toBe(err));
     expect(run).toHaveBeenCalledTimes(confirmed ? 3 : 2);
     expect(takeoverSessionLock).toHaveBeenCalledTimes(confirmed ? 1 : 0);
-    if (confirmed) expect(takeoverSessionLock).toHaveBeenCalledWith('s1');
+    expect(takeoverSessionLock.mock.calls).toEqual(confirmed ? [['s1', { mode: 'graceful' }]] : []);
+    expect(reloadSession.mock.calls).toEqual(confirmed ? [['s1']] : []);
     expect(trackSpy).toHaveBeenLastCalledWith('occupied_choice', {
       choice: confirmed ? 'takeover' : 'cancel',
     });

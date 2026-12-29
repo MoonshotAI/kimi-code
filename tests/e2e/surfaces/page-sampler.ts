@@ -3,6 +3,7 @@
 export interface SampledText {
   readonly element: number;
   readonly slot: string;
+  readonly notice?: { readonly card: number; readonly part: 'title' | 'message' };
   readonly text: string;
   readonly opacity: number;
 }
@@ -38,11 +39,19 @@ export interface PageSample {
   readonly path: string;
   readonly composer: string | undefined;
   readonly composerTop: number;
+  readonly room: number;
   readonly covered: boolean;
+  readonly cover: string;
   readonly conversation: boolean;
   readonly width: number;
+  readonly outer: number;
   readonly height: number;
+  readonly window: string;
+  readonly frames: number;
+  readonly acted: number;
+  readonly commands: number;
   readonly inputs: number;
+  readonly following: boolean;
   readonly scrollTop: number;
   readonly scrollRange: number;
   readonly size: number;
@@ -52,6 +61,8 @@ export interface PageSample {
   readonly wheeled: number;
   readonly searches: number;
   readonly sends: number;
+  readonly answering: boolean;
+  readonly failed: boolean;
   readonly rows: readonly SampledRow[];
   readonly areas: readonly SampledArea[];
 }
@@ -84,7 +95,13 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const RESTLESS_FRAMES = 60;
   const HEARTBEAT_MS = 1000;
   const HIDDEN = 0.05;
+  const CLOCK_STEP_MS = 0.1;
   const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
+  const SCROLLS = '.jump-pill, .conversation-toc';
+  const CHANGES = '.sif-diff-button';
+  const CHANGES_STATE = '.chdr-fc, .chdr ~ .cp-body .cp-empty, .chdr ~ .cp-dock';
+  const CHANGES_FILES = '.chdr ~ .cp-body [data-path]';
+  const ANSWERING = '.dock-approval button:disabled, .dock-question [aria-busy="true"]';
   const NO_TEXTS: readonly SampledText[] = [];
   const AREAS: readonly (readonly [name: string, selector: string])[] = [
     ['popup', '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ui-menu-floating'],
@@ -99,8 +116,11 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   ];
   const deliver = (window as unknown as Record<string, ((sample: PageReport) => Promise<void>) | undefined>)[report];
   if (deliver === undefined) return;
+  const documentId = performance.timeOrigin;
   const channel = new MessageChannel();
-  let touched = true;
+  let changedAfterLayout = true;
+  let layoutTime: CSSNumberish | null = null;
+  let picture: PageSample | undefined;
   let stale = true;
   let shape = '';
   let paintedTop = 0;
@@ -111,9 +131,13 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   let wheeled = 0;
   let searches = 0;
   let sends = 0;
+  let frames = 0;
+  let total = 0;
+  let commands = 0;
   let unsettledFrames = 0;
   let pointer = '';
   let animated = new Set<Element>();
+  const waiting = new WeakMap<Animation, { opacity: number; start: Animation['startTime'] }>();
   const acts = new Map<string, number>();
   const elements = new WeakMap<Element, number>();
   let known = 0;
@@ -121,6 +145,17 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     const number = elements.get(element) ?? (known += 1);
     elements.set(element, number);
     return number;
+  };
+  const notices = new WeakMap<Element, number>();
+  let noticeId = 0;
+  const connectionPart = (element: Element, text: string): SampledText['notice'] => {
+    const title = text === 'Realtime connection error' && element.matches('.ui-toast__title');
+    if (!title && !element.matches('.ui-toast__msg')) return undefined;
+    const root = element.closest('.ui-toast[role="status"]');
+    if (!root) return undefined;
+    if (title && !notices.has(root)) notices.set(root, ++noticeId);
+    const card = notices.get(root);
+    return card === undefined ? undefined : { card, part: title ? 'title' : 'message' };
   };
   const readings = new Map<Element, readonly SampledText[]>();
   const sent = new Map<string, readonly SampledText[]>();
@@ -131,12 +166,13 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   };
   const mutations = new MutationObserver((changes) => {
     forget(changes);
-    touched = true;
+    if (document.timeline.currentTime === layoutTime) changedAfterLayout = true;
     stale = true;
   });
   mutations.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
 
   const squash = (text: string | null | undefined): string => (text ?? '').replaceAll(/\s+/g, ' ').trim().slice(0, TEXT);
+  const written = (bubble: Element): string => squash([...bubble.children].filter((part) => !part.matches('.u-media-rail, .u-atts')).map((part) => part.textContent).join(' ')) || squash(bubble.textContent);
   const visible = (element: Element | null): boolean => element !== null && element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.getBoundingClientRect().height > 0;
   const scroller = (): HTMLElement | null => [...document.querySelectorAll<HTMLElement>('.chat-scroll')].find((element) => element.clientHeight > 0) ?? null;
 
@@ -167,6 +203,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
 
   const act = (area: string): void => {
     acts.set(area, (acts.get(area) ?? 0) + 1);
+    total += 1;
   };
   const actsIn = (area: string): number => (acts.get(area) ?? 0) + (acts.get('popup') ?? 0) + (acts.get('page') ?? 0);
 
@@ -175,12 +212,14 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     act(area);
     if (area === 'input' && (event instanceof KeyboardEvent ? event.key === 'Enter' : event.type === 'pointerdown')) sends += 1;
     if (event.target instanceof Element && event.target.closest('.tsearch') !== null) searches += 1;
+    if (event instanceof KeyboardEvent ? event.key.length > 1 || event.ctrlKey || event.metaKey : event.target instanceof Element && event.target.closest(SCROLLS) !== null) commands += 1;
     if (event.target instanceof Node && scroller()?.contains(event.target) === true) {
       inputs += 1;
       if (event instanceof WheelEvent) wheeled += event.deltaY;
     }
   };
   for (const kind of ['pointerdown', 'wheel', 'touchmove', 'keydown']) window.addEventListener(kind, acted, { capture: true, passive: true });
+  for (const kind of ['dragenter', 'dragleave', 'drop']) window.addEventListener(kind, () => { total += 1; }, { capture: true, passive: true });
   let hovered = 'page';
   window.addEventListener('pointermove', (event) => {
     const place = `${event.clientX},${event.clientY}`;
@@ -193,32 +232,62 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   }, { capture: true, passive: true });
   window.addEventListener(driverScroll, () => {
     inputs += 1;
+    commands += 1;
     act('conversation');
   });
 
   const endless = (animation: Animation): boolean => animation.effect?.getComputedTiming().iterations === Infinity;
   const targetOf = (animation: Animation): Element | null => (animation.effect instanceof KeyframeEffect ? animation.effect.target : null);
+  const onElement = (animation: Animation): boolean => animation.effect instanceof KeyframeEffect && animation.effect.pseudoElement === null;
+
+  const fading = (): readonly Animation[] => document.getAnimations().filter((animation) => animation.playState === 'running' && !endless(animation) && onElement(animation));
+  const noteWaiting = (): void => {
+    for (const animation of fading()) {
+      const target = targetOf(animation);
+      if (target === null || animation.startTime !== null) continue;
+      const opacity = Number(getComputedStyle(target).opacity);
+      const seen = waiting.get(animation);
+      if (seen !== undefined) {
+        seen.opacity = opacity;
+        continue;
+      }
+      const wait = { opacity, start: null as Animation['startTime'] };
+      waiting.set(animation, wait);
+      void animation.ready.then(() => { wait.start = animation.startTime; }, () => undefined);
+    }
+  };
+  const startsNow = (animation: Animation): boolean => {
+    const at = Number(animation.currentTime);
+    return at < 0 && at > -CLOCK_STEP_MS && waiting.get(animation)?.start === animation.startTime;
+  };
 
   const readTexts = (root: Element): readonly SampledText[] => {
     const texts: SampledText[] = [];
     const area = areaOf(root);
+    const topRight = area === 'toast' && root.getAttribute('data-position') === 'top-right';
     const nested = AREAS.filter(([name]) => name !== area).map(([, selector]) => selector).join(', ');
-    const pulsing = new Set(document.getAnimations().filter(endless).map(targetOf));
+    const pulsing = new Set(document.getAnimations().filter((animation) => endless(animation) && onElement(animation)).map(targetOf));
+    const starting = new Map(fading().filter((animation) => startsNow(animation)).map((animation) => [targetOf(animation), waiting.get(animation)!.opacity]));
+    const opacityOf = (element: Element, style: CSSStyleDeclaration): number => starting.get(element) ?? Number(style.opacity);
     const walk = (element: Element, above: number, slot: string): void => {
       const style = getComputedStyle(element);
       if (style.display === 'none') return;
-      const opacity = above * (pulsing.has(element) ? 1 : Number(style.opacity));
+      const opacity = above * (pulsing.has(element) ? 1 : opacityOf(element, style));
       if (opacity < HIDDEN) return;
       if (style.overflow !== 'visible') {
         const box = element.getBoundingClientRect();
         if (box.width <= 1 || box.height <= 1) return;
       }
       const own = squash([...element.childNodes].map((node) => (node.nodeType === Node.TEXT_NODE ? node.nodeValue : '')).join(' '));
-      if (own !== '' && style.visibility === 'visible') texts.push({ element: numberOf(element), slot, text: own, opacity: Math.round(opacity * 100) / 100 });
-      for (const child of element.children) if (!child.matches(PASSING) && (area === 'conversation' || !child.matches(nested))) walk(child, opacity, child.getAttribute('data-session-id') ?? slot);
+      if (own !== '' && style.visibility === 'visible') {
+        const text = { element: numberOf(element), slot, text: own, opacity: Math.round(opacity * 100) / 100 };
+        const notice = topRight ? connectionPart(element, own) : undefined;
+        texts.push(notice ? { ...text, notice } : text);
+      }
+      for (const child of element.children) if (!child.matches(PASSING) && (area === 'conversation' || !child.matches(nested))) walk(child, opacity, child.getAttribute('data-session-id') ?? (child.matches(CHANGES) ? 'changes' : child.matches(CHANGES_STATE) ? 'changes-state' : child.matches(CHANGES_FILES) ? 'changes-files' : slot));
     };
     let above = 1;
-    for (let parent = root.parentElement; parent !== null; parent = parent.parentElement) above *= Number(getComputedStyle(parent).opacity);
+    for (let parent = root.parentElement; parent !== null; parent = parent.parentElement) above *= opacityOf(parent, getComputedStyle(parent));
     walk(root, above, '');
     return texts;
   };
@@ -254,11 +323,13 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     const composer = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]');
     const rows: SampledRow[] = [];
     let size = 0;
+    let cover = '';
     let covered = area === null && visible(document.querySelector('.app.panel-expanded .global-preview'));
     if (area !== null) {
       const view = area.getBoundingClientRect();
       const middle = document.elementFromPoint(view.left + view.width / 2, view.top + view.height / 2);
       covered = middle !== null && !area.contains(middle) && !middle.contains(area);
+      if (covered && areaOf(middle) === 'page') cover = `${middle!.tagName.toLowerCase()}${[...middle!.classList].map((name) => `.${name}`).join('')}`;
       for (const row of area.querySelectorAll('.transcript-list > [role="listitem"][aria-posinset]')) {
         size = Math.max(size, Number(row.getAttribute('aria-setsize')));
         const box = row.getBoundingClientRect();
@@ -270,7 +341,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
           position: Number(row.getAttribute('aria-posinset')),
           kind,
           turn: row.querySelector('[data-turn-id]')?.getAttribute('data-turn-id') ?? '',
-          text: squash((bubble ?? row).textContent),
+          text: bubble === null ? squash(row.textContent) : written(bubble),
           top: Math.round(box.top - view.top),
           bottom: Math.round(box.bottom - view.top),
           own: Math.round((bubble ?? row).getBoundingClientRect().height),
@@ -280,19 +351,27 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       }
     }
     return {
-      document: Math.round(performance.timeOrigin),
+      document: documentId,
       at: Math.round(performance.now()),
       settled,
       placed,
-      restless: unsettledFrames >= RESTLESS_FRAMES,
+      restless: !settled && unsettledFrames >= RESTLESS_FRAMES,
       path: location.pathname,
       composer: composer === null || !visible(composer) ? undefined : squash(composer instanceof HTMLTextAreaElement ? composer.value : composer.textContent),
       composerTop: Math.round(composer?.getBoundingClientRect().top ?? 0),
+      room: Math.round(Number.parseFloat(getComputedStyle(area?.querySelector('.content-wrap') ?? document.body).paddingBottom) || 0),
       covered,
+      cover,
       conversation: area !== null,
       width: area?.clientWidth ?? 0,
+      outer: area?.offsetWidth ?? 0,
       height: area?.clientHeight ?? 0,
+      window: `${window.innerWidth} ${window.innerHeight}`,
+      frames,
+      acted: total,
+      commands,
       inputs,
+      following: area?.classList.contains('is-following') ?? false,
       scrollTop: Math.round(area?.scrollTop ?? 0),
       scrollRange: area === null ? 0 : area.scrollHeight - area.clientHeight,
       size,
@@ -302,6 +381,8 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       wheeled: Math.round(wheeled),
       searches,
       sends,
+      failed: [...(area?.querySelectorAll('[role="alert"]') ?? [])].some((element) => visible(element)),
+      answering: [...document.querySelectorAll(ANSWERING)].some((element) => element.getClientRects().length > 0),
       rows,
       areas: sampleAreas(),
     };
@@ -316,7 +397,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const measure = (): string => {
     const area = scroller();
     const list = area?.querySelector('.transcript-list')?.getBoundingClientRect();
-    return [location.pathname, inputs, [...acts.values()].join('/'), area?.scrollTop, area?.scrollHeight, area?.clientWidth, area?.clientHeight, list?.top, list?.height].join();
+    return [location.pathname, inputs, total, window.innerWidth, window.innerHeight, [...acts.values()].join('/'), area?.scrollTop, area?.scrollHeight, area?.clientWidth, area?.clientHeight, list?.top, list?.height].join();
   };
 
   const followAnimations = (): void => {
@@ -332,45 +413,81 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     animated = running;
   };
 
-  channel.port1.addEventListener('message', () => {
-    if (document.visibilityState !== 'visible' || document.body === null) return;
-    const late = mutations.takeRecords();
-    forget(late);
+  const capture = (settled: boolean): PageSample | undefined => {
     followAnimations();
-    const settled = !touched && late.length === 0 && (scroller()?.scrollTop ?? 0) === paintedTop;
-    unsettledFrames = settled ? 0 : unsettledFrames + 1;
     const measured = measure();
     const now = Math.floor(performance.now() / HEARTBEAT_MS);
     if (settled && !stale && measured === shape && now === beat) return;
     beat = now;
     stale = !settled;
     shape = measured;
-    const sample = describe(settled, settled || placement() === painted);
+    return describe(settled, settled || placement() === painted);
+  };
+
+  let reported = 0;
+  const reportFrame = (): void => {
+    if (frames === reported) return;
+    reported = frames;
+    if (document.visibilityState !== 'visible' || document.body === null) return;
+    const late = mutations.takeRecords();
+    forget(late);
+    const settled = !changedAfterLayout && late.length === 0 && (scroller()?.scrollTop ?? 0) === paintedTop;
+    unsettledFrames = settled ? 0 : unsettledFrames + 1;
+    const sample = settled ? picture : capture(false);
+    if (sample === undefined) return;
     const report: PageReport = {
       ...sample,
       rows: sample.rows.map(({ texts, ...row }) => ({ ...row, ...unsent(`row ${row.key}`, texts) })),
       areas: sample.areas.map(({ texts, ...area }) => ({ ...area, ...unsent(area.name, texts) })),
     };
     for (const root of readings.keys()) if (!root.isConnected) readings.delete(root);
-    const text = JSON.stringify({ ...report, at: beat });
+    const text = JSON.stringify({ ...report, at: beat, frames: beat });
     if (text === last) return;
     last = text;
     void deliver(report).catch(() => undefined);
+  };
+
+  window.addEventListener('beforeinput', (event) => {
+    if (event.isTrusted) reportFrame();
+  }, { capture: true, passive: true });
+
+  let messagePending = false;
+  const queueReport = (): void => {
+    if (messagePending) return;
+    messagePending = true;
+    channel.port2.postMessage(null);
+  };
+  channel.port1.addEventListener('message', () => {
+    messagePending = false;
+    reportFrame();
   });
   channel.port1.start();
 
+  let pendingLayout: ResizeObserver | undefined;
+  const captureLayout: ResizeObserverCallback = (_, observer) => {
+    observer.disconnect();
+    pendingLayout = undefined;
+    frames += 1;
+    const changes = mutations.takeRecords();
+    forget(changes);
+    if (changes.length > 0) stale = true;
+    noteWaiting();
+    layoutTime = document.timeline.currentTime;
+    changedAfterLayout = false;
+    paintedTop = scroller()?.scrollTop ?? 0;
+    painted = placement();
+    picture = document.visibilityState === 'visible' && document.body !== null ? capture(true) : undefined;
+    queueReport();
+  };
+
   const frame = (): void => {
-    const layout = new ResizeObserver(() => {
-      layout.disconnect();
-      const changes = mutations.takeRecords();
-      forget(changes);
-      if (changes.length > 0) stale = true;
-      touched = false;
-      paintedTop = scroller()?.scrollTop ?? 0;
-      painted = placement();
-    });
-    if (document.documentElement !== null) layout.observe(document.documentElement);
-    channel.port2.postMessage(null);
+    reportFrame();
+    pendingLayout?.disconnect();
+    if (document.documentElement !== null) {
+      pendingLayout = new ResizeObserver(captureLayout);
+      pendingLayout.observe(document.documentElement);
+      queueReport();
+    }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);

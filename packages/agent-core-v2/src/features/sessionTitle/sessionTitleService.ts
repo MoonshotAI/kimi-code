@@ -1,11 +1,10 @@
 import {
   KIMI_CODE_PROVIDER_NAME,
   OAuthError,
-  fetchChatTitle,
-  kimiCodeToolsUrl,
   parseKimiCodeCustomHeaders,
   resolveKimiCodeRuntimeAuth,
 } from '@moonshot-ai/kimi-code-account';
+import { fetchChatTitle, kimiCodeToolsUrl } from './titleClient';
 
 import type { SessionTitleGenerationFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';

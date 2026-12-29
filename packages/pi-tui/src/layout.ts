@@ -35,7 +35,6 @@ export interface LayoutBox {
 	lines?: readonly string[];
 	lineOffset?: number;
 	scrollView?: ScrollView;
-	/** The scroll view's content as lines; the scroll boxes of TuiDomScreen render the whole content on the first call. */
 	scrollContentLines?(): readonly string[];
 	scrollImageLines?(start: number, end: number): ReadonlyMap<number, string>;
 	paintFrame?: (rect: BoxLayoutRect, clip: BoxLayoutRect, screen: string[], totalWidth: number) => void;

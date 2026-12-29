@@ -253,7 +253,7 @@ describe('selection boundaries on the DOM host', () => {
       const row = rowOf(vt, 'first draft line');
       const column = screenRows(vt)[row]!.indexOf('draft');
       const copied = await select(vt, [column + 2, row], [5, 2]);
-      expect(copied).toMatch(/^─+╮\n│ > first dra$/);
+      expect(copied).toBe('first dra');
       expect(copied).not.toContain('answer');
       expect(highlightedRows(vt).join('\n')).toBe(copied);
     } finally {

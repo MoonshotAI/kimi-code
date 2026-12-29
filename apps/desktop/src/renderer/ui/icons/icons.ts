@@ -45,6 +45,7 @@ import KimiKeyTab from '~icons/kimi/key-tab';
 import KimiCheckboxChecked from '~icons/kimi/checkbox-checked';
 import KimiClock from '~icons/kimi/clock';
 import KimiClose from '~icons/kimi/close';
+import KimiCloseFilled from '~icons/kimi/close-filled';
 import KimiCollapse from '~icons/kimi/collapse';
 import KimiComment from '~icons/kimi/comment';
 import KimiCopy from '~icons/kimi/copy';
@@ -52,6 +53,7 @@ import KimiDarkMode from '~icons/kimi/dark-mode';
 import KimiDownload from '~icons/kimi/download';
 import KimiEdit from '~icons/kimi/edit';
 import KimiExpand from '~icons/kimi/expand';
+import KimiExternalLink from '~icons/kimi/external-link';
 import KimiFile from '~icons/kimi/file';
 import KimiFileText from '~icons/kimi/file-text';
 import KimiFolder from '~icons/kimi/folder';
@@ -77,6 +79,7 @@ import KimiLeftPanelExpand from '~icons/kimi/left-panel-expand';
 import KimiRightPanel from '~icons/kimi/right-panel';
 import KimiRightPanelExpand from '~icons/kimi/right-panel-expand';
 import KimiLightMode from '~icons/kimi/light-mode';
+import KimiHook from '~icons/kimi/hook';
 import KimiLink from '~icons/kimi/link';
 import KimiList from '~icons/kimi/list';
 import KimiMail from '~icons/kimi/mail';
@@ -119,6 +122,18 @@ import KimiTrash from '~icons/kimi/trash';
 import KimiUndo from '~icons/kimi/undo';
 import KimiUser from '~icons/kimi/user';
 import KimiViewSwitch from '~icons/kimi/view-switch';
+import KimiBox from '~icons/kimi/box';
+import KimiChatBubble from '~icons/kimi/chat-bubble';
+import KimiExternalArrow from '~icons/kimi/external-arrow';
+import KimiExternalLinkFilled from '~icons/kimi/external-link-filled';
+import KimiGitBranch from '~icons/kimi/git-branch';
+import KimiGridFilled from '~icons/kimi/grid-filled';
+import KimiHotkey from '~icons/kimi/hotkey';
+import KimiMobileFilled from '~icons/kimi/mobile-filled';
+import KimiMonitor from '~icons/kimi/monitor';
+import KimiSlidersFilled from '~icons/kimi/sliders-filled';
+import KimiUserFilled from '~icons/kimi/user-filled';
+import KimiWand from '~icons/kimi/wand';
 import KimiWarning from '~icons/kimi/warning';
 
 import TablerPointer from '~icons/tabler/pointer';
@@ -165,6 +180,35 @@ import TablerBlocks from '~icons/tabler/blocks';
 import TablerDatabase from '~icons/tabler/database';
 import TablerLayoutGrid from '~icons/tabler/layout-grid';
 import TablerLayoutKanban from '~icons/tabler/layout-kanban';
+import TablerActivity from '~icons/tabler/activity';
+import TablerCreditCard from '~icons/tabler/credit-card';
+import TablerMessageCircle from '~icons/tabler/message-circle';
+import TablerGitCommit from '~icons/tabler/git-commit';
+import TablerAlertCircle from '~icons/tabler/alert-circle';
+import TablerStack2 from '~icons/tabler/stack-2';
+import TablerUsers from '~icons/tabler/users';
+import TablerShield from '~icons/tabler/shield';
+import TablerShieldCheck from '~icons/tabler/shield-check';
+import TablerBook from '~icons/tabler/book';
+import TablerBook2 from '~icons/tabler/book-2';
+import TablerCpu from '~icons/tabler/cpu';
+import TablerChartBar from '~icons/tabler/chart-bar';
+import TablerTrendingUp from '~icons/tabler/trending-up';
+import TablerCalendar from '~icons/tabler/calendar';
+import TablerPackage from '~icons/tabler/package';
+import TablerBug from '~icons/tabler/bug';
+import TablerCloud from '~icons/tabler/cloud';
+import TablerFilter from '~icons/tabler/filter';
+import TablerBookmark from '~icons/tabler/bookmark';
+import TablerTag from '~icons/tabler/tag';
+import TablerLock from '~icons/tabler/lock';
+import TablerKey from '~icons/tabler/key';
+import TablerHome from '~icons/tabler/home';
+import TablerInbox from '~icons/tabler/inbox';
+import TablerHeart from '~icons/tabler/heart';
+import TablerFlame from '~icons/tabler/flame';
+import TablerRocket from '~icons/tabler/rocket';
+import TablerCompass from '~icons/tabler/compass';
 
 import RiBracesLine from '~icons/ri/braces-line';
 import RiCalendarCloseLine from '~icons/ri/calendar-close-line';
@@ -172,7 +216,6 @@ import RiCalendarScheduleLine from '~icons/ri/calendar-schedule-line';
 import RiCalendarTodoLine from '~icons/ri/calendar-todo-line';
 import RiCodeLine from '~icons/ri/code-line';
 import RiEmotionLine from '~icons/ri/emotion-line';
-import RiExternalLinkLine from '~icons/ri/external-link-line';
 import RiEyeLine from '~icons/ri/eye-line';
 import RiEyeOffLine from '~icons/ri/eye-off-line';
 import RiFileAddLine from '~icons/ri/file-add-line';
@@ -303,6 +346,7 @@ import RawKimiKeyTab from '~icons/kimi/key-tab?raw';
 import RawKimiCheckboxChecked from '~icons/kimi/checkbox-checked?raw';
 import RawKimiClock from '~icons/kimi/clock?raw';
 import RawKimiClose from '~icons/kimi/close?raw';
+import RawKimiCloseFilled from '~icons/kimi/close-filled?raw';
 import RawKimiCollapse from '~icons/kimi/collapse?raw';
 import RawKimiComment from '~icons/kimi/comment?raw';
 import RawKimiCopy from '~icons/kimi/copy?raw';
@@ -310,6 +354,7 @@ import RawKimiDarkMode from '~icons/kimi/dark-mode?raw';
 import RawKimiDownload from '~icons/kimi/download?raw';
 import RawKimiEdit from '~icons/kimi/edit?raw';
 import RawKimiExpand from '~icons/kimi/expand?raw';
+import RawKimiExternalLink from '~icons/kimi/external-link?raw';
 import RawKimiFile from '~icons/kimi/file?raw';
 import RawKimiFileText from '~icons/kimi/file-text?raw';
 import RawKimiFolder from '~icons/kimi/folder?raw';
@@ -335,6 +380,7 @@ import RawKimiLeftPanelExpand from '~icons/kimi/left-panel-expand?raw';
 import RawKimiRightPanel from '~icons/kimi/right-panel?raw';
 import RawKimiRightPanelExpand from '~icons/kimi/right-panel-expand?raw';
 import RawKimiLightMode from '~icons/kimi/light-mode?raw';
+import RawKimiHook from '~icons/kimi/hook?raw';
 import RawKimiLink from '~icons/kimi/link?raw';
 import RawKimiList from '~icons/kimi/list?raw';
 import RawKimiMail from '~icons/kimi/mail?raw';
@@ -377,6 +423,18 @@ import RawKimiTrash from '~icons/kimi/trash?raw';
 import RawKimiUndo from '~icons/kimi/undo?raw';
 import RawKimiUser from '~icons/kimi/user?raw';
 import RawKimiViewSwitch from '~icons/kimi/view-switch?raw';
+import RawKimiBox from '~icons/kimi/box?raw';
+import RawKimiChatBubble from '~icons/kimi/chat-bubble?raw';
+import RawKimiExternalArrow from '~icons/kimi/external-arrow?raw';
+import RawKimiExternalLinkFilled from '~icons/kimi/external-link-filled?raw';
+import RawKimiGitBranch from '~icons/kimi/git-branch?raw';
+import RawKimiGridFilled from '~icons/kimi/grid-filled?raw';
+import RawKimiHotkey from '~icons/kimi/hotkey?raw';
+import RawKimiMobileFilled from '~icons/kimi/mobile-filled?raw';
+import RawKimiMonitor from '~icons/kimi/monitor?raw';
+import RawKimiSlidersFilled from '~icons/kimi/sliders-filled?raw';
+import RawKimiUserFilled from '~icons/kimi/user-filled?raw';
+import RawKimiWand from '~icons/kimi/wand?raw';
 import RawKimiWarning from '~icons/kimi/warning?raw';
 
 import RawTablerPointer from '~icons/tabler/pointer?raw';
@@ -416,6 +474,35 @@ import RawTablerBlocks from '~icons/tabler/blocks?raw';
 import RawTablerDatabase from '~icons/tabler/database?raw';
 import RawTablerLayoutGrid from '~icons/tabler/layout-grid?raw';
 import RawTablerLayoutKanban from '~icons/tabler/layout-kanban?raw';
+import RawTablerActivity from '~icons/tabler/activity?raw';
+import RawTablerCreditCard from '~icons/tabler/credit-card?raw';
+import RawTablerMessageCircle from '~icons/tabler/message-circle?raw';
+import RawTablerGitCommit from '~icons/tabler/git-commit?raw';
+import RawTablerAlertCircle from '~icons/tabler/alert-circle?raw';
+import RawTablerStack2 from '~icons/tabler/stack-2?raw';
+import RawTablerUsers from '~icons/tabler/users?raw';
+import RawTablerShield from '~icons/tabler/shield?raw';
+import RawTablerShieldCheck from '~icons/tabler/shield-check?raw';
+import RawTablerBook from '~icons/tabler/book?raw';
+import RawTablerBook2 from '~icons/tabler/book-2?raw';
+import RawTablerCpu from '~icons/tabler/cpu?raw';
+import RawTablerChartBar from '~icons/tabler/chart-bar?raw';
+import RawTablerTrendingUp from '~icons/tabler/trending-up?raw';
+import RawTablerCalendar from '~icons/tabler/calendar?raw';
+import RawTablerPackage from '~icons/tabler/package?raw';
+import RawTablerBug from '~icons/tabler/bug?raw';
+import RawTablerCloud from '~icons/tabler/cloud?raw';
+import RawTablerFilter from '~icons/tabler/filter?raw';
+import RawTablerBookmark from '~icons/tabler/bookmark?raw';
+import RawTablerTag from '~icons/tabler/tag?raw';
+import RawTablerLock from '~icons/tabler/lock?raw';
+import RawTablerKey from '~icons/tabler/key?raw';
+import RawTablerHome from '~icons/tabler/home?raw';
+import RawTablerInbox from '~icons/tabler/inbox?raw';
+import RawTablerHeart from '~icons/tabler/heart?raw';
+import RawTablerFlame from '~icons/tabler/flame?raw';
+import RawTablerRocket from '~icons/tabler/rocket?raw';
+import RawTablerCompass from '~icons/tabler/compass?raw';
 
 import RawBracesLine from '~icons/ri/braces-line?raw';
 import RawCalendarCloseLine from '~icons/ri/calendar-close-line?raw';
@@ -423,7 +510,6 @@ import RawCalendarScheduleLine from '~icons/ri/calendar-schedule-line?raw';
 import RawCalendarTodoLine from '~icons/ri/calendar-todo-line?raw';
 import RawCodeLine from '~icons/ri/code-line?raw';
 import RawEmotionLine from '~icons/ri/emotion-line?raw';
-import RawExternalLinkLine from '~icons/ri/external-link-line?raw';
 import RawEyeLine from '~icons/ri/eye-line?raw';
 import RawEyeOffLine from '~icons/ri/eye-off-line?raw';
 import RawFileAddLine from '~icons/ri/file-add-line?raw';
@@ -528,6 +614,7 @@ export type IconName =
   | 'tab-close'
   | 'tabs-close-all'
   | 'close'
+  | 'close-filled'
   | 'check'
   | 'check-check'
   | 'circle-check'
@@ -653,6 +740,7 @@ export type IconName =
   | 'mcp'
   | 'plugin'
   | 'skill'
+  | 'hook'
   | 'blocks'
   | 'database'
   | 'layout-grid'
@@ -699,6 +787,41 @@ export type IconName =
   | 'dots-horizontal'
   | 'model'
   | 'thinking'
+  | 'activity'
+  | 'credit-card'
+  | 'message-circle'
+  | 'message-square'
+  | 'git-commit'
+  | 'check-circle'
+  | 'alert-circle'
+  | 'layers'
+  | 'users'
+  | 'shield'
+  | 'shield-check'
+  | 'zap'
+  | 'book'
+  | 'book-open'
+  | 'cpu'
+  | 'bar-chart'
+  | 'chart-bar'
+  | 'trending-up'
+  | 'calendar'
+  | 'package'
+  | 'puzzle'
+  | 'wrench'
+  | 'bug'
+  | 'cloud'
+  | 'filter'
+  | 'bookmark'
+  | 'tag'
+  | 'lock'
+  | 'key'
+  | 'home'
+  | 'inbox'
+  | 'heart'
+  | 'flame'
+  | 'rocket'
+  | 'compass'
   | 'ft-typescript'
   | 'ft-javascript'
   | 'ft-vue'
@@ -767,7 +890,19 @@ export type IconName =
   | 'ft-prettier'
   | 'ft-vite'
   | 'ft-vitest'
-  | 'ft-webpack';
+  | 'ft-webpack'
+  | 'sliders-filled'
+  | 'user-filled'
+  | 'chat-bubble'
+  | 'box'
+  | 'monitor'
+  | 'mobile-filled'
+  | 'git-branch'
+  | 'grid-filled'
+  | 'hotkey'
+  | 'wand'
+  | 'external-link-filled'
+  | 'external-arrow';
 
 export { SIZE_PX, type IconSize } from '../iconResolver';
 
@@ -793,6 +928,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   'tab-close': entry(TablerSquareX, RawTablerSquareX),
   'tabs-close-all': entry(TablerCopyX, RawTablerCopyX),
   close: entry(KimiClose, RawKimiClose),
+  'close-filled': entry(KimiCloseFilled, RawKimiCloseFilled),
   check: entry(KimiCheck, RawKimiCheck),
   'check-check': entry(KimiCheckCheck, RawKimiCheckCheck),
   'circle-check': entry(KimiCircleCheck, RawKimiCircleCheck),
@@ -838,7 +974,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   'list-numbers': entry(TablerListNumbers, RawTablerListNumbers),
   'refresh': entry(KimiRefresh, RawKimiRefresh),
   link: entry(KimiLink, RawKimiLink),
-  'external-link': entry(RiExternalLinkLine, RawExternalLinkLine),
+  'external-link': entry(KimiExternalLink, RawKimiExternalLink),
   'link-off': entry(TablerLinkOff, RawTablerLinkOff),
   pip: entry(TablerPictureInPicture, RawTablerPictureInPicture),
   download: entry(KimiDownload, RawKimiDownload),
@@ -920,6 +1056,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   mcp: entry(KimiMcp, RawKimiMcp),
   plugin: entry(KimiPlugin, RawKimiPlugin),
   skill: entry(KimiSkill, RawKimiSkill),
+  hook: entry(KimiHook, RawKimiHook),
   blocks: entry(TablerBlocks, RawTablerBlocks),
   database: entry(TablerDatabase, RawTablerDatabase),
   'layout-grid': entry(TablerLayoutGrid, RawTablerLayoutGrid),
@@ -965,6 +1102,41 @@ export const ICONS: Record<IconName, IconEntry> = {
   'dots-horizontal': entry(KimiMore, RawKimiMore),
   model: entry(KimiModel, RawKimiModel),
   thinking: entry(KimiThinking, RawKimiThinking),
+  activity: entry(TablerActivity, RawTablerActivity),
+  'credit-card': entry(TablerCreditCard, RawTablerCreditCard),
+  'message-circle': entry(TablerMessageCircle, RawTablerMessageCircle),
+  'message-square': entry(KimiComment, RawKimiComment),
+  'git-commit': entry(TablerGitCommit, RawTablerGitCommit),
+  'check-circle': entry(KimiCircleCheck, RawKimiCircleCheck),
+  'alert-circle': entry(TablerAlertCircle, RawTablerAlertCircle),
+  layers: entry(TablerStack2, RawTablerStack2),
+  users: entry(TablerUsers, RawTablerUsers),
+  shield: entry(TablerShield, RawTablerShield),
+  'shield-check': entry(TablerShieldCheck, RawTablerShieldCheck),
+  zap: entry(RiFlashlightLine, RawFlashlightLine),
+  book: entry(TablerBook2, RawTablerBook2),
+  'book-open': entry(TablerBook, RawTablerBook),
+  cpu: entry(TablerCpu, RawTablerCpu),
+  'bar-chart': entry(TablerChartBar, RawTablerChartBar),
+  'chart-bar': entry(TablerChartBar, RawTablerChartBar),
+  'trending-up': entry(TablerTrendingUp, RawTablerTrendingUp),
+  calendar: entry(TablerCalendar, RawTablerCalendar),
+  package: entry(TablerPackage, RawTablerPackage),
+  puzzle: entry(KimiPlugin, RawKimiPlugin),
+  wrench: entry(RiToolsLine, RawToolsLine),
+  bug: entry(TablerBug, RawTablerBug),
+  cloud: entry(TablerCloud, RawTablerCloud),
+  filter: entry(TablerFilter, RawTablerFilter),
+  bookmark: entry(TablerBookmark, RawTablerBookmark),
+  tag: entry(TablerTag, RawTablerTag),
+  lock: entry(TablerLock, RawTablerLock),
+  key: entry(TablerKey, RawTablerKey),
+  home: entry(TablerHome, RawTablerHome),
+  inbox: entry(TablerInbox, RawTablerInbox),
+  heart: entry(TablerHeart, RawTablerHeart),
+  flame: entry(TablerFlame, RawTablerFlame),
+  rocket: entry(TablerRocket, RawTablerRocket),
+  compass: entry(TablerCompass, RawTablerCompass),
   'ft-typescript': entry(FtTypescript, RawFtTypescript),
   'ft-javascript': entry(FtJavascript, RawFtJavascript),
   'ft-vue': entry(FtVue, RawFtVue),
@@ -1034,7 +1206,60 @@ export const ICONS: Record<IconName, IconEntry> = {
   'ft-vite': entry(FtVite, RawFtVite),
   'ft-vitest': entry(FtVitest, RawFtVitest),
   'ft-webpack': entry(FtWebpack, RawFtWebpack),
+  'sliders-filled': entry(KimiSlidersFilled, RawKimiSlidersFilled),
+  'user-filled': entry(KimiUserFilled, RawKimiUserFilled),
+  'chat-bubble': entry(KimiChatBubble, RawKimiChatBubble),
+  box: entry(KimiBox, RawKimiBox),
+  monitor: entry(KimiMonitor, RawKimiMonitor),
+  'mobile-filled': entry(KimiMobileFilled, RawKimiMobileFilled),
+  'git-branch': entry(KimiGitBranch, RawKimiGitBranch),
+  'grid-filled': entry(KimiGridFilled, RawKimiGridFilled),
+  hotkey: entry(KimiHotkey, RawKimiHotkey),
+  wand: entry(KimiWand, RawKimiWand),
+  'external-link-filled': entry(KimiExternalLinkFilled, RawKimiExternalLinkFilled),
+  'external-arrow': entry(KimiExternalArrow, RawKimiExternalArrow),
 };
+
+export const PLUGIN_ICON_ALIASES: Readonly<Record<string, IconName>> = {
+  'sliders-horizontal': 'sliders',
+  'bar-chart-2': 'bar-chart',
+  layout: 'layout-grid',
+  'layout-dashboard': 'layout-grid',
+  box: 'package',
+  bot: 'robot',
+  'circle-alert': 'alert-circle',
+  'circle-help': 'help-circle',
+  'check-square': 'checkbox-checked',
+  'check-circle-2': 'check-circle',
+  'x-circle': 'ban',
+  'link-2': 'link',
+  'trash-2': 'trash',
+  edit: 'file-edit',
+  'edit-2': 'pencil',
+  'edit-3': 'pencil',
+  pen: 'pencil',
+  'folder-open': 'folder',
+  'refresh-cw': 'refresh',
+  'rotate-cw': 'refresh',
+  'settings-2': 'sliders',
+  'list-todo': 'check-list',
+  'list-checks': 'check-list',
+  'wand-2': 'wand',
+  'sparkles-2': 'sparkles',
+};
+
+export function resolveBuiltinIconName(raw: string | undefined): IconName | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (Object.hasOwn(ICONS, trimmed)) {
+    return trimmed as IconName;
+  }
+  if (Object.hasOwn(PLUGIN_ICON_ALIASES, trimmed)) {
+    return PLUGIN_ICON_ALIASES[trimmed] ?? null;
+  }
+  return null;
+}
 
 export function getIcon(name: IconName): IconEntry {
   return ICONS[name];

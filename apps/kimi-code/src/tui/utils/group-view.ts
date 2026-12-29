@@ -7,6 +7,7 @@ import {
   TRANSCRIPT_TAIL_TIMER_COLUMNS,
   TRUNCATION_ELLIPSIS,
 } from '#/tui/constant/rendering';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { decodeMcpToolName } from '#/tui/utils/mcp-tool-name';
 import { isWhitespaceCode } from '#/tui/utils/message-lines';
 import {
@@ -75,34 +76,135 @@ export interface GroupView {
 
 interface ToolKind {
   readonly events: readonly SummaryEvent['kind'][];
-  readonly present: string;
-  readonly past: string;
-  readonly noun?: readonly [singular: string, plural: string];
+  readonly present: LocalizedText;
+  readonly past: LocalizedText;
+  readonly noun?: readonly [singular: LocalizedText, plural: LocalizedText];
   readonly countsPaths?: true;
-  readonly category: string;
+  readonly category: LocalizedText;
   readonly names: 'subject' | 'row';
 }
 
 const OTHER_TOOLS: ToolKind = {
   events: ['query', 'other'],
-  present: 'using',
-  past: 'used',
-  noun: ['tool', 'tools'],
-  category: 'using tools',
+  present: { en: 'using', zh: '调用' },
+  past: { en: 'used', zh: '调用' },
+  noun: [
+    { en: 'tool', zh: '次工具' },
+    { en: 'tools', zh: '次工具' },
+  ],
+  category: { en: 'using tools', zh: '调用工具' },
   names: 'row',
 };
 
 export const TOOL_KINDS: readonly ToolKind[] = [
-  { events: ['read'], present: 'reading', past: 'read', noun: ['file', 'files'], countsPaths: true, category: 'reading files', names: 'subject' },
-  { events: ['search'], present: 'searching', past: 'searched', noun: ['pattern', 'patterns'], category: 'searching patterns', names: 'subject' },
-  { events: ['fetch'], present: 'fetching', past: 'fetched', noun: ['page', 'pages'], category: 'fetching pages', names: 'subject' },
-  { events: ['webSearch'], present: 'running', past: 'ran', noun: ['web search', 'web searches'], category: 'running web searches', names: 'subject' },
-  { events: ['skill'], present: 'loading', past: 'loaded', noun: ['skill', 'skills'], category: 'loading skills', names: 'subject' },
-  { events: ['todo'], present: 'updating todos', past: 'updated todos', category: 'updating todos', names: 'subject' },
-  { events: ['command'], present: 'running', past: 'ran', noun: ['command', 'commands'], category: 'running commands', names: 'subject' },
-  { events: ['edit'], present: 'editing', past: 'edited', noun: ['file', 'files'], countsPaths: true, category: 'editing files', names: 'subject' },
-  { events: ['taskCheck'], present: 'checking', past: 'checked', noun: ['task', 'tasks'], category: 'checking tasks', names: 'subject' },
-  { events: ['mcp'], present: 'calling', past: 'called', noun: ['time', 'times'], category: 'calling', names: 'subject' },
+  {
+    events: ['read'],
+    present: { en: 'reading', zh: '读取' },
+    past: { en: 'read', zh: '读取' },
+    noun: [
+      { en: 'file', zh: '个文件' },
+      { en: 'files', zh: '个文件' },
+    ],
+    countsPaths: true,
+    category: { en: 'reading files', zh: '读取文件' },
+    names: 'subject',
+  },
+  {
+    events: ['search'],
+    present: { en: 'searching', zh: '搜索' },
+    past: { en: 'searched', zh: '搜索' },
+    noun: [
+      { en: 'pattern', zh: '次' },
+      { en: 'patterns', zh: '次' },
+    ],
+    category: { en: 'searching patterns', zh: '搜索' },
+    names: 'subject',
+  },
+  {
+    events: ['fetch'],
+    present: { en: 'fetching', zh: '抓取' },
+    past: { en: 'fetched', zh: '抓取' },
+    noun: [
+      { en: 'page', zh: '个页面' },
+      { en: 'pages', zh: '个页面' },
+    ],
+    category: { en: 'fetching pages', zh: '抓取页面' },
+    names: 'subject',
+  },
+  {
+    events: ['webSearch'],
+    present: { en: 'running', zh: '联网搜索' },
+    past: { en: 'ran', zh: '联网搜索' },
+    noun: [
+      { en: 'web search', zh: '次' },
+      { en: 'web searches', zh: '次' },
+    ],
+    category: { en: 'running web searches', zh: '联网搜索' },
+    names: 'subject',
+  },
+  {
+    events: ['skill'],
+    present: { en: 'loading', zh: '加载' },
+    past: { en: 'loaded', zh: '加载' },
+    noun: [
+      { en: 'skill', zh: '个技能' },
+      { en: 'skills', zh: '个技能' },
+    ],
+    category: { en: 'loading skills', zh: '加载技能' },
+    names: 'subject',
+  },
+  {
+    events: ['todo'],
+    present: { en: 'updating todos', zh: '更新待办' },
+    past: { en: 'updated todos', zh: '更新待办' },
+    category: { en: 'updating todos', zh: '更新待办' },
+    names: 'subject',
+  },
+  {
+    events: ['command'],
+    present: { en: 'running', zh: '运行' },
+    past: { en: 'ran', zh: '运行' },
+    noun: [
+      { en: 'command', zh: '条命令' },
+      { en: 'commands', zh: '条命令' },
+    ],
+    category: { en: 'running commands', zh: '运行命令' },
+    names: 'subject',
+  },
+  {
+    events: ['edit'],
+    present: { en: 'editing', zh: '编辑' },
+    past: { en: 'edited', zh: '编辑' },
+    noun: [
+      { en: 'file', zh: '个文件' },
+      { en: 'files', zh: '个文件' },
+    ],
+    countsPaths: true,
+    category: { en: 'editing files', zh: '编辑文件' },
+    names: 'subject',
+  },
+  {
+    events: ['taskCheck'],
+    present: { en: 'checking', zh: '查看' },
+    past: { en: 'checked', zh: '查看' },
+    noun: [
+      { en: 'task', zh: '个任务' },
+      { en: 'tasks', zh: '个任务' },
+    ],
+    category: { en: 'checking tasks', zh: '查看任务' },
+    names: 'subject',
+  },
+  {
+    events: ['mcp'],
+    present: { en: 'calling', zh: '调用' },
+    past: { en: 'called', zh: '调用' },
+    noun: [
+      { en: 'time', zh: '次' },
+      { en: 'times', zh: '次' },
+    ],
+    category: { en: 'calling', zh: '调用' },
+    names: 'subject',
+  },
   OTHER_TOOLS,
 ];
 
@@ -113,6 +215,11 @@ interface MemberState {
   readonly item: LogicalTranscriptItem;
   readonly facts: CallFacts | undefined;
   readonly status: RowStatus;
+}
+
+interface Fragment {
+  readonly text: string;
+  readonly running: boolean;
 }
 
 interface Bucket {
@@ -219,7 +326,7 @@ function deriveTitle(members: NonEmpty<MemberState>, now: Instant): GroupTitleVi
   if (rest.length === 0 && first.status.kind !== 'running') {
     return { kind: 'item', item: first.item, status: first.status };
   }
-  const fragments: string[] = [];
+  const fragments: Fragment[] = [];
   const thoughts = members.filter((member) => member.item.event.kind === 'thought');
   if (thoughts.length > 0) fragments.push(thoughtFragment(thoughts));
   const counted = members.filter((member) => member.item.event.kind !== 'thought' && countedAt(member.facts, now));
@@ -233,7 +340,7 @@ function deriveTitle(members: NonEmpty<MemberState>, now: Instant): GroupTitleVi
   }
   return {
     kind: 'summary',
-    text: capitalize(fragments.length > 0 ? fragments.join(', ') : categoryOf(members)),
+    text: capitalize(joinFragments(fragments.length > 0 ? fragments : [categoryOf(members)])),
     added,
     removed,
     failed: counted.filter((member) => member.status.kind === 'failed').length,
@@ -241,33 +348,54 @@ function deriveTitle(members: NonEmpty<MemberState>, now: Instant): GroupTitleVi
   };
 }
 
-function thoughtFragment(thoughts: readonly MemberState[]): string {
-  if (thoughts.some((member) => member.status.kind === 'running')) return 'thinking';
-  let totalMs = 0;
-  for (const { item } of thoughts) {
-    if (item.event.kind !== 'thought' || item.event.durationMs === undefined) return 'thought';
-    totalMs += item.event.durationMs;
-  }
-  return `thought for ${formatDuration(totalMs)}`;
+function joinFragments(fragments: readonly Fragment[]): string {
+  return t({
+    en: fragments.map(({ text }) => text).join(', '),
+    zh: fragments
+      .map(({ text, running }, index) =>
+        running === fragments[index - 1]?.running ? text : `${running ? '正在' : '已'}${text}`,
+      )
+      .join('，'),
+  });
 }
 
-function countFragment(bucket: Bucket): string {
+function thoughtFragment(thoughts: readonly MemberState[]): Fragment {
+  if (thoughts.some((member) => member.status.kind === 'running')) {
+    return { text: t({ en: 'thinking', zh: '思考' }), running: true };
+  }
+  let totalMs = 0;
+  for (const { item } of thoughts) {
+    if (item.event.kind !== 'thought' || item.event.durationMs === undefined) {
+      return { text: t({ en: 'thought', zh: '思考' }), running: false };
+    }
+    totalMs += item.event.durationMs;
+  }
+  const duration = formatDuration(totalMs);
+  return { text: t({ en: `thought for ${duration}`, zh: `思考 ${duration}` }), running: false };
+}
+
+function countFragment(bucket: Bucket): Fragment {
   const { kind, members } = bucket;
   const present = members.some((member) => member.status.kind === 'running');
-  const verb = withServer(present ? kind.present : kind.past, bucket.server);
-  if (kind.noun === undefined) return verb;
+  const verb = withServer(t(present ? kind.present : kind.past), bucket.server);
+  if (kind.noun === undefined) return { text: verb, running: present };
   const count = kind.countsPaths === true
     ? new Set(members.map((member) => pathOf(member.item.event))).size
     : members.length;
-  return `${verb} ${String(count)} ${count === 1 ? kind.noun[0] : kind.noun[1]}`;
+  return {
+    text: `${verb} ${String(count)} ${t(count === 1 ? kind.noun[0] : kind.noun[1])}`,
+    running: present,
+  };
 }
 
-function categoryOf(members: NonEmpty<MemberState>): string {
+function categoryOf(members: NonEmpty<MemberState>): Fragment {
   for (const { item } of members) {
     const kind = kindOf(item.event);
-    if (kind !== undefined) return withServer(kind.category, serverOf(item.event));
+    if (kind !== undefined) {
+      return { text: withServer(t(kind.category), serverOf(item.event)), running: true };
+    }
   }
-  return OTHER_TOOLS.category;
+  return { text: t(OTHER_TOOLS.category), running: true };
 }
 
 function bucketsOf(members: readonly MemberState[]): readonly Bucket[] {
@@ -326,23 +454,47 @@ function tailBody(tail: TailView): string {
     case 'running': return runningBody(tail.kinds, Infinity, Infinity);
     case 'thinking':
     case 'thought': return tail.text;
-    case 'preparing': return `Preparing ${tail.tool ?? UNKNOWN_TOOL}`;
-    case 'waiting': return 'Waiting for response';
+    case 'preparing':
+      return t({
+        en: `Preparing ${tail.tool ?? UNKNOWN_TOOL}`,
+        zh: tail.tool === undefined ? '正在准备调用工具' : `正在准备调用 ${tail.tool}`,
+      });
+    case 'waiting':
+      return t({ en: 'Waiting for response', zh: '正在等待模型回复' });
   }
 }
 
 function runningKind(bucket: Bucket): RunningKind {
   const [first, ...rest] = bucket.members;
   const name = (member: MemberState): string => nameOf(bucket.kind, member.item);
-  return { verb: withServer(bucket.kind.present, bucket.server), names: [name(first), ...rest.map(name)] };
+  const text = withServer(t(bucket.kind.present), bucket.server);
+  return {
+    verb: joinFragments([{ text, running: true }]),
+    names: [name(first), ...rest.map(name)],
+  };
 }
 
 function runningBody(kinds: NonEmpty<RunningKind>, perKind: number, nameWidth: number): string {
-  return capitalize(kinds.map((kind) => {
+  const parts = kinds.map((kind) => {
     const shown = kind.names.slice(0, perKind).map((name) => clip(name, nameWidth));
-    const hidden = kind.names.length - shown.length;
-    return `${kind.verb} ${shown.join(', ')}${hidden > 0 ? ` +${String(hidden)} more` : ''}`;
-  }).join('; '));
+    return { verb: kind.verb, shown, hidden: kind.names.length - shown.length };
+  });
+  return capitalize(
+    t({
+      en: parts
+        .map(
+          ({ verb, shown, hidden }) =>
+            `${verb} ${shown.join(', ')}${hidden > 0 ? ` +${String(hidden)} more` : ''}`,
+        )
+        .join('; '),
+      zh: parts
+        .map(
+          ({ verb, shown, hidden }) =>
+            `${verb} ${shown.join('、')}${hidden > 0 ? `，还有 ${String(hidden)} 个` : ''}`,
+        )
+        .join('；'),
+    }),
+  );
 }
 
 function timed(body: (room: number) => string, since: Instant, columns: number, now: Instant): string {
@@ -453,7 +605,7 @@ function collapseParagraphPrefix(
 export function latestParagraph(text: string, maxColumns = MAX_TAIL_COLUMNS): string {
   let end = text.length;
   while (end > 0 && isWhitespaceCode(text.charCodeAt(end - 1))) end--;
-  if (end === 0) return 'Thinking';
+  if (end === 0) return t({ en: 'Thinking', zh: '正在思考' });
 
   let start = 0;
   let searchFrom = end - 1;

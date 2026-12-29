@@ -12,7 +12,7 @@ import { startKimiServices } from '@moonshot-ai/testkit/services';
 import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonshot-ai/pi-tui';
 
 import { __pluginsCommandInternals } from '#/tui/commands/plugins';
-import { NoticeMessageComponent } from '#/tui/components/messages/status-message';
+import { NoticeMessageComponent, type StatusPart } from '#/tui/components/messages/status-message';
 import { formatPluginSourceLabel } from '#/tui/utils/plugin-source-label';
 import {
   PluginInstallTrustConfirmComponent,
@@ -49,6 +49,7 @@ function fakeHost(overrides: {
   installed?: readonly PluginSummary[];
 }) {
   const statuses: string[] = [];
+  const statusParts: (readonly StatusPart[])[] = [];
   const notices: { title: string; detail?: string }[] = [];
   const renders: number[] = [];
   const transcriptEntries: Component[] = [];
@@ -99,8 +100,9 @@ function fakeHost(overrides: {
       getCapability,
       installCapability,
     }),
-    showStatus: (text: string) => {
-      statuses.push(text);
+    showStatus: (content: string | readonly StatusPart[]) => {
+      if (typeof content === 'string') statuses.push(content);
+      else statusParts.push(content);
     },
     showError: (text: string) => {
       statuses.push(text);
@@ -123,6 +125,7 @@ function fakeHost(overrides: {
   return {
     host: host as never,
     statuses,
+    statusParts,
     notices,
     renders,
     transcriptEntries,
@@ -243,10 +246,6 @@ describe('plugins command capability surface', () => {
     };
   }
 
-  function stripOsc8(text: string): string {
-    return text.replaceAll(/\u001B]8;;[^\u0007]*\u0007/g, '');
-  }
-
   it('asks Trust and install with a credits note before a Code member installs a paid plugin', async () => {
     vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
       kind: 'signed-in',
@@ -287,13 +286,14 @@ describe('plugins command capability surface', () => {
       codeMember: false,
     });
     vi.spyOn(pluginMembership, 'pluginMembershipUpgradeUrl').mockReturnValue('https://www.kimi.com/code/#pricing');
-    const { host, statuses, installPlugin } = fakeHost({});
+    const { host, statusParts, installPlugin } = fakeHost({});
     await installMarketplaceEntryFromPanel(host, fakePanel().panel, paidEntry(), true);
 
     expect(installPlugin).not.toHaveBeenCalled();
-    expect(statuses.map(stripOsc8)).toContain(
-      'Kimi Code membership required. Upgrade: https://www.kimi.com/code/#pricing',
-    );
+    expect(statusParts).toContainEqual([
+      'Kimi Code membership required. Upgrade: ',
+      { text: 'https://www.kimi.com/code/#pricing', href: 'https://www.kimi.com/code/#pricing' },
+    ]);
   });
 
   it('installs free plugins directly without probing membership', async () => {
@@ -422,11 +422,14 @@ describe('plugins command capability surface', () => {
     });
   });
 
-  it('installs custom sources with a source input', async () => {
+  it('installs custom local directory sources with grantPermissions: true while keeping remote sources ungranted', async () => {
     const { host, installCapability, installPlugin } = fakeHost({});
     await installPluginFromSource(host, './demo');
 
-    expect(installPlugin).toHaveBeenCalledWith({ source: resolve('/workspace', 'demo') });
+    expect(installPlugin).toHaveBeenCalledWith({
+      source: resolve('/workspace', 'demo'),
+      grantPermissions: true,
+    });
     expect(installCapability).not.toHaveBeenCalled();
   });
 
@@ -848,5 +851,46 @@ describe('plugins command capability surface', () => {
         ],
       }),
     );
+  });
+
+  it.each([
+    {
+      name: 'could not start',
+      status: async () => { throw new Error('not reachable'); },
+      start: async () => { throw new Error('disk full'); },
+      said: ['Failed to install Kimi Computer Use: disk full'],
+    },
+    {
+      name: 'is still running after three minutes',
+      status: async () => ({ install: { running: true, step: 'download', percent: 10 } }),
+      start: async () => {},
+      said: ['Kimi Computer Use installation is still running in the background.'],
+    },
+    {
+      name: 'ended without being ready',
+      status: async () => ({ state: 'not-installed', steps: [{ id: 'runtime', state: 'missing' }], install: { running: false } }),
+      start: async () => {},
+      said: [
+        'Kimi Computer Use installation did not complete. Check the logs and install again from /plugins.',
+        'Run /new or /reload to apply plugin changes.',
+      ],
+    },
+  ])('gives the input box back and says so when a capability install $name', async ({ status, start, said }) => {
+    const { host, statuses, installCapability, restoreEditor } = fakeHost({ capabilityStatus: status });
+    installCapability.mockImplementation(start);
+    const { panel, lines } = fakePanel();
+
+    await withInstantCapabilityPoll(() =>
+      installCapabilityFromPanel(
+        host,
+        panel,
+        { id: 'kimi-cu', displayName: 'Kimi Computer Use', source: 'capability:kimi-cu' } as never,
+        'kimi-cu',
+      ),
+    );
+
+    expect(statuses).toEqual(said);
+    expect(lines).toEqual(['Kimi Computer Use', undefined]);
+    expect(restoreEditor).toHaveBeenCalledOnce();
   });
 });

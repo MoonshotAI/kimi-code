@@ -7,9 +7,8 @@ import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
-import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { Dialog } from "../src/dom/dialog.ts";
-import { paintDocument, TuiDocument, topLayerRects } from "../src/dom/document.ts";
+import { topLayerRects } from "../src/dom/document.ts";
 import {
 	Box,
 	CellCanvas,
@@ -18,10 +17,10 @@ import {
 	ScrollView as ScrollViewElement,
 	topLayerOf,
 } from "../src/dom/element.ts";
-import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
-import { getScrollViewBox } from "../src/layout.ts";
+import { Input } from "../src/dom/text-control.ts";
+import type { ScreenLabels } from "../src/screen-labels.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
 import { visibleWidth } from "../src/utils.ts";
@@ -504,7 +503,7 @@ describe("TuiDomScreen scroll content lines", () => {
 	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 	after(() => resetCapabilitiesCache());
 
-	it("builds the lines of scroll content only when something reads them", async () => {
+	it("never renders a mounted tree as lines, not even for a prompt key", async () => {
 		const mounted = new Mounted("first", "second", "third", "fourth");
 		mounted.box.append(new TextCanvas("first", "second"), new TextCanvas("third", "fourth"));
 		const status = new Lines("status");
@@ -524,36 +523,12 @@ describe("TuiDomScreen scroll content lines", () => {
 		assert.deepStrictEqual(tui.screen(), ["status 2", "third", "fourth"]);
 		status.setLines("status 3");
 		assert.deepStrictEqual(await tui.draw(), ["status 3", "third", "fourth"]);
-		assert.strictEqual(mounted.renders, 0);
 
 		tui.terminal.sendInput("\x1b[1;6A");
 		await tui.flush();
-		assert.ok(mounted.renders > 0);
-		const renders = mounted.renders;
 		status.setLines("status 4");
 		await tui.draw();
-		assert.strictEqual(mounted.renders, renders);
-		tui.stop();
-	});
-
-	it("jumps to the prompts that a mounted tree marks in its lines, at the rows where it paints them", async () => {
-		const turns = [["> one", "a", "b"], ["> two", "c"], ["> three", "d", "e", "f"]];
-		const mounted = new Mounted(...turns.flatMap(([prompt, ...answer]) => [`\x1b]133;A\x07${prompt}`, ...answer]));
-		mounted.box.append(...turns.map((turn) => new TextCanvas(...turn)));
-		const content = new VStack([new Text("header", 0, 0), { component: mounted, basis: "auto" }]);
-		const tui = new TestTui(20, 3);
-		await tui.start();
-		tui.host.setLayoutRoot(new ScrollView(content, { follow: "end", primary: true, scrollbar: "hidden" }));
-		assert.deepStrictEqual(await tui.draw(), ["d", "e", "f"]);
-		const jump = async (key: string) => {
-			tui.terminal.sendInput(key);
-			await tui.flush();
-			return tui.screen();
-		};
-		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> three", "d", "e"]);
-		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> two", "c", "> three"]);
-		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> one", "a", "b"]);
-		assert.deepStrictEqual(await jump("\x1b[1;6B"), ["> two", "c", "> three"]);
+		assert.strictEqual(mounted.renders, 0);
 		tui.stop();
 	});
 
@@ -713,6 +688,23 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
+	it("leaves a match unmarked where an element painted later covers it, when the search opens after frames without one", async () => {
+		const mounted = new Mounted();
+		const cover = new TextBlock("[x]");
+		Object.assign(cover.style, { position: "absolute", top: 0, left: 8 });
+		mounted.box.append(new TextBlock("alpha needle beta"), cover);
+		const tui = new TestTui(40, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		assert.strictEqual((await tui.draw())[0], "alpha ne[x]e beta");
+		tui.host.openSearch("needle");
+		await tui.flush();
+
+		assert.deepStrictEqual(searchMarks(tui, 0), { current: [6, 7, 11], other: [] });
+		tui.stop();
+	});
+
 	it("leaves a zero-width character of a TextBlock out of the text it searches, as the screen shows none", async () => {
 		const mounted = new Mounted();
 		mounted.box.append(new TextBlock("a\u200Bb c"), new TextBlock("x\uFEFFy"));
@@ -733,6 +725,36 @@ describe("TuiDomScreen search", () => {
 		assert.deepStrictEqual(await find("ab", 0), ["1/1", [0, 1]]);
 		assert.deepStrictEqual(await find("xy", 1), ["1/1", [0, 1]]);
 		assert.deepStrictEqual(await find("x y", 1), ["No matches", []]);
+		tui.stop();
+	});
+
+	it("finds no match under the ellipsis of a lineClamp or in the rows it hides, as the screen shows neither", async () => {
+		const cut = new TextBlock("abcdefgh\nnext");
+		Object.assign(cut.style, { width: 6, lineClamp: 1 });
+		const clamped = new TextBlock("one\nneedle");
+		Object.assign(clamped.style, { lineClamp: 1, flexGrow: 1 });
+		const tall = new Box();
+		Object.assign(tall.style, { width: 1, height: 3 });
+		const row = new Box();
+		row.style.flexDirection = "row";
+		row.append(clamped, tall);
+		const mounted = new Mounted();
+		mounted.box.append(cut, row);
+		const tui = new TestTui(40, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		assert.deepStrictEqual(tui.screen().slice(0, 4), ["abcde…", "one…", "", ""]);
+		const find = async (query: string) => {
+			tui.host.openSearch(query);
+			await tui.flush();
+			return tui.screen().join("\n").match(/\d+\/\d+|No matches/)?.[0];
+		};
+
+		assert.deepStrictEqual(
+			[await find("abcde"), await find("def"), await find("one"), await find("needle")],
+			["1/1", "No matches", "1/1", "No matches"],
+		);
 		tui.stop();
 	});
 
@@ -976,7 +998,7 @@ describe("TuiDomScreen search", () => {
 		assert.deepStrictEqual(boxes(), [{ x: 27, y: 1, width: 32, height: 3 }]);
 		assert.deepStrictEqual(tui.screen()[1], `${" ".repeat(27)}┌${"─".repeat(30)}┐`);
 		const [layer] = topLayerOf(tui.document.root);
-		assert.ok(layer && descendants(layer).some((element) => element instanceof AnsiComponentElement));
+		assert.ok(layer && descendants(layer).some((element) => element instanceof Input));
 
 		await tui.resize(80, 8);
 		assert.deepStrictEqual(boxes(), [{ x: 47, y: 1, width: 32, height: 3 }]);
@@ -991,7 +1013,67 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
-	it("keeps the search in the overlay stack, which gives it the focus back from an overlay shown over it", async () => {
+	it("shows the search labels the app gives, and lays out and clicks them by the columns they take", async () => {
+		let labels: Partial<ScreenLabels> = {
+			searchPlaceholder: "在对话中查找",
+			searchNoMatches: "没有匹配",
+			searchPrevious: "上一个",
+			searchNext: "下一个",
+		};
+		const mounted = new Mounted();
+		// Rows 1 to 3 show the search box.
+		mounted.box.style.paddingTop = 4;
+		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
+		const tui = new TestTui(80, 8, { labels: () => labels });
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		const box = () => tui.screen().slice(1, 4).map((line) => line.trim());
+		const clickLastColumnOf = async (text: string) => {
+			const line = tui.screen()[3] ?? "";
+			assert.ok(line.includes(text), line);
+			await click(tui, visibleWidth(line.slice(0, line.indexOf(text) + text.length)) - 1, 3);
+		};
+
+		tui.host.openSearch();
+		await tui.flush();
+		assert.deepStrictEqual(box(), [
+			`┌${"─".repeat(30)}┐`,
+			`│ 在对话中查找${" ".repeat(17)}│`,
+			`└${"─".repeat(8)} ↑ 上一个 · ↓ 下一个 ─┘`,
+		]);
+		tui.terminal.sendInput("zz");
+		await tui.flush();
+		assert.strictEqual(box()[1], `│ zz${" ".repeat(17)} 没有匹配 │`);
+
+		tui.host.openSearch("needle");
+		await tui.flush();
+		assert.match(box()[1] ?? "", / 1\/2 │$/);
+		await clickLastColumnOf("下一个");
+		assert.match(box()[1] ?? "", / 2\/2 │$/);
+		await clickLastColumnOf(" ·");
+		assert.match(box()[1] ?? "", / 2\/2 │$/);
+		await clickLastColumnOf("上一个");
+		assert.match(box()[1] ?? "", / 1\/2 │$/);
+
+		await tui.resize(26, 8);
+		assert.strictEqual(box()[2], "└ ↑ 上一个 · ↓ 下一个 ─┘");
+		await tui.resize(25, 8);
+		assert.strictEqual(box()[2], `└${"─".repeat(15)} ↑ ↓ ─┘`);
+		await clickLastColumnOf("↓");
+		assert.match(box()[1] ?? "", / 2\/2 │$/);
+
+		await tui.resize(80, 8);
+		tui.terminal.sendInput("\x1b");
+		labels = { searchPlaceholder: "Rechercher", searchNext: "Suivant" };
+		tui.host.openSearch();
+		await tui.flush();
+		assert.match(box()[1] ?? "", /^│ Rechercher +│$/);
+		assert.match(box()[2] ?? "", /^└─+ ↑ Previous · ↓ Suivant ─┘$/);
+		tui.stop();
+	});
+
+	it("keeps the search in the overlay stack, and shows no other overlay over it", async () => {
 		const mounted = new Mounted();
 		mounted.box.append(new TextBlock("alpha needle"));
 		const tui = new TestTui(80, 8);
@@ -1004,11 +1086,10 @@ describe("TuiDomScreen search", () => {
 		assert.ok(tui.host.hasOverlayEntries);
 		assert.deepStrictEqual(tui.screen()[1], `${" ".repeat(47)}┌${"─".repeat(30)}┐`);
 
-		const prompt = new Lines("prompt");
-		const handle = tui.host.showOverlay(prompt, { anchor: "bottom-left" });
-		await tui.flush();
-		assert.strictEqual(tui.host.getFocusedComponent(), prompt);
-		handle.hide();
+		assert.throws(
+			() => tui.host.showOverlay(new Lines("prompt"), { anchor: "bottom-left" }),
+			/TuiDomScreen draws no overlays/,
+		);
 		assert.strictEqual(tui.host.getFocusedComponent(), search);
 		tui.terminal.sendInput("needle");
 		await tui.flush();
@@ -1020,7 +1101,7 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
-	it("keeps the search box over a dialog and a popover shown after it", async () => {
+	it("stacks dialogs and popovers shown after the search box over it, and restores focus to search when a modal dialog closes", async () => {
 		const mounted = new Mounted();
 		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
 		const tui = new TestTui(80, 12);
@@ -1032,6 +1113,8 @@ describe("TuiDomScreen search", () => {
 		const box = () => tui.screen().slice(1, 4).map((line) => line.slice(47));
 		const shown = box();
 		assert.match(shown[1] ?? "", / 1\/2 │$/);
+		const searchInput = tui.document.activeElement;
+		assert.ok(searchInput instanceof Input);
 
 		const dialog = new Dialog();
 		Object.assign(dialog.style, { width: 76, height: 10 });
@@ -1039,7 +1122,15 @@ describe("TuiDomScreen search", () => {
 		mounted.box.append(dialog);
 		dialog.showModal();
 		await tui.flush();
-		assert.deepStrictEqual(box(), shown);
+		assert.strictEqual(tui.document.activeElement, dialog);
+		assert.notDeepStrictEqual(box(), shown);
+
+		const nextCol = 47 + (shown[2] ?? "").indexOf("↓ Next");
+		await click(tui, nextCol, 3);
+		dialog.close();
+		await tui.flush();
+		assert.strictEqual(tui.document.activeElement, searchInput);
+		assert.match(box()[1] ?? "", / 1\/2 │$/);
 
 		const popover = new Popover();
 		Object.assign(popover.style, { top: 0, right: 0, width: 50, height: 6 });
@@ -1047,64 +1138,127 @@ describe("TuiDomScreen search", () => {
 		mounted.box.append(popover);
 		popover.show();
 		await tui.flush();
-		assert.deepStrictEqual(box(), shown);
+		assert.notDeepStrictEqual(box(), shown);
 
-		const next = (tui.screen()[3] ?? "").indexOf("↓ Next");
-		await click(tui, next, 3);
+		tui.host.openSearch();
+		await tui.flush();
+		assert.deepStrictEqual(box(), shown);
+		await click(tui, nextCol, 3);
 		assert.match(box()[1] ?? "", / 2\/2 │$/);
 		tui.stop();
 	});
-});
 
-class Ruler extends CellCanvas {
-	static override readonly reportsLayoutChanges = true;
+	it("opens search via openSearch and Ctrl+F before the first frame, after setLayoutRoot, and after requestRender(true)", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
+		const tui = new TestTui(80, 12);
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
 
-	static line(width: number): string {
-		return `\x1b[3${width % 8}m${String(width).padStart(width, "-")}\x1b[39m`;
-	}
+		tui.host.openSearch("needle");
+		assert.strictEqual(tui.host.hasOverlay(), false);
 
-	protected override measureWidth(width: number): number {
-		return width;
-	}
+		tui.host.start();
+		try {
+			const writesBeforeRelease = tui.writes.length;
+			tui.terminal.sendInput("\x1b[102;5:3u");
+			assert.strictEqual(tui.writes.length, writesBeforeRelease);
+			assert.strictEqual(tui.host.hasOverlay(), false);
 
-	protected override measureHeight(): number {
-		return 1;
-	}
+			tui.host.openSearch("needle");
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			await tui.flush();
+			assert.match(tui.screen().join("\n"), /needle.*1\/2/);
 
-	protected override paint(context: PaintContext): void {
-		context.writeLine(parseAnsiLine(Ruler.line(context.width)), 0, 0);
-	}
-}
+			tui.terminal.sendInput("\x1b[102;5:3u");
+			assert.strictEqual(tui.host.hasOverlay(), true);
 
-function cellsOf(buffer: CellBuffer) {
-	return { chars: buffer.chars, fg: [...buffer.fg], bg: [...buffer.bg], attrs: [...buffer.attrs], links: buffer.links };
-}
+			tui.terminal.sendInput("\x1b");
+			await tui.flush();
+			assert.strictEqual(tui.host.hasOverlay(), false);
 
-describe("LegacyComponentBridge scroll content lines", () => {
-	it("are the cells that a mounted tree paints, at the width it is laid out at", () => {
-		const head = ["\x1b[31mone\x1b[39m", "two"];
-		const tail = ["\x1b[1mthree\x1b[22m", "four"];
-		const box = new Box();
-		box.style.paddingLeft = 1;
-		box.append(new TextCanvas(...head), new Ruler(), new TextCanvas(...tail));
-		const mounted: DomComponent = {
-			[DOM_ELEMENT]: () => box,
-			render: (width) => [...head, Ruler.line(width - 1), ...tail].map((line) => ` ${line}`),
-			invalidate: () => {},
-		};
-		const view = new ScrollView(mounted, { scrollbar: "always" });
-		const bridge = new LegacyComponentBridge({ requestViewRender: () => {} });
-		const document = new TuiDocument({ requestRender: () => {} });
-		bridge.layout(document, view, 12, 3, undefined);
-		view.scrollTo(2);
-		const frame = bridge.layout(document, view, 12, 3, undefined);
+			tui.host.requestRender(true);
+			tui.terminal.sendInput("\x06");
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			await tui.flush();
+			assert.ok(tui.document.activeElement instanceof Input);
 
-		const painted = new CellBuffer(12, 3);
-		paintDocument(document, painted);
-		const lines = getScrollViewBox(frame, view)?.scrollContentLines?.() ?? [];
-		const expected = new CellBuffer(12, 3);
-		lines.slice(2, 5).forEach((line, y) => expected.writeLine(parseAnsiLine(line), 0, y, 0, 12));
-		assert.deepStrictEqual(cellsOf(painted), cellsOf(expected));
-		assert.strictEqual(painted.rowText(0), " --------10 ");
+			tui.terminal.sendInput("\x1b");
+			await tui.flush();
+			assert.strictEqual(tui.host.hasOverlay(), false);
+
+			const takeoverInputs: string[] = [];
+			const takeover: Component = {
+				render: () => ["takeover"],
+				invalidate: () => {},
+				handleInput: (data) => {
+					takeoverInputs.push(data);
+				},
+			};
+			tui.host.setLayoutRoot(takeover);
+			tui.host.setFocus(takeover);
+			tui.host.openSearch("needle");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			tui.terminal.sendInput("\x06");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			assert.deepStrictEqual(takeoverInputs, ["\x06"]);
+
+			const replacement = new Mounted();
+			replacement.box.append(new TextBlock("gamma match"));
+			tui.host.setLayoutRoot(new ScrollView(replacement, { primary: true, scrollbar: "hidden" }));
+			tui.host.openSearch("gamma");
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			await tui.flush();
+			assert.match(tui.screen().join("\n"), /gamma.*1\/1/);
+		} finally {
+			tui.stop();
+		}
+
+		tui.host.openSearch("needle");
+		assert.strictEqual(tui.host.hasOverlay(), false);
+	});
+
+	it("keeps search inert when a modal dialog is open or opens during search layout", async () => {
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
+		const dialog = new Dialog();
+		Object.assign(dialog.style, { width: 40, height: 6 });
+		dialog.append(new TextBlock("modal"));
+		mounted.box.append(dialog);
+
+		const tui = new TestTui(80, 12);
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		let openModalInEffect = false;
+		tui.host.addLayoutEffect(() => {
+			if (!openModalInEffect) return;
+			openModalInEffect = false;
+			dialog.showModal();
+		});
+		tui.host.start();
+		try {
+			openModalInEffect = true;
+			tui.host.openSearch("needle");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			assert.strictEqual(tui.document.activeElement, dialog);
+
+			tui.host.requestRender(true);
+			tui.host.openSearch("needle");
+			tui.terminal.sendInput("\x06");
+			assert.strictEqual(tui.host.hasOverlay(), false);
+			assert.strictEqual(tui.document.activeElement, dialog);
+
+			dialog.close();
+			await tui.flush();
+			tui.host.openSearch("needle");
+			await tui.flush();
+			assert.strictEqual(tui.host.hasOverlay(), true);
+			assert.ok(tui.document.activeElement instanceof Input);
+
+			openModalInEffect = true;
+			tui.host.requestRender(true);
+			tui.host.openSearch("two");
+			assert.strictEqual(tui.document.activeElement, dialog);
+		} finally {
+			tui.stop();
+		}
 	});
 });

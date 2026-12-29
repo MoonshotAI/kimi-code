@@ -4,15 +4,49 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppCatalogProvider, AppProvider } from '../../../src/renderer/core/api';
 
 const client = vi.hoisted(() => ({ current: undefined as unknown }));
-vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => client.current }));
+vi.mock('../../../src/renderer/client/client/toast', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/renderer/client/client/toast')>()),
+  showBarToast: (options: { tone?: string; title?: string }) => {
+    (client.current as { notify: (notice: { severity: string; title?: string }) => void }).notify({
+      severity: options.tone === 'danger' ? 'error' : (options.tone ?? 'info'),
+      title: options.title,
+    });
+  },
+}));
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    warningsStore: () => vue.reactive({ pushWarning: client.current.notify }),
+    configStore: () => vue.reactive({ config: client.current.config }),
+    modelsStore: () => vue.reactive({
+      catalogProviders: client.current.presetCatalogProviders,
+      loadCatalogProviders: client.current.loadPresetCatalog,
+      catalogState: client.current.presetCatalogState,
+    }),
+    authStore: () => vue.reactive({ managedProviderStatus: client.current.managedProviderStatus }),
+  };
+});
 vi.mock('../../../src/renderer/client/composables', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
   useProviderRegistryActions: () => ({ deleteProviderRegistry: vi.fn() }),
+  useConversationStatus: () => ({ status: client.current.status }),
+  useModelProvider: () => ({
+      providers: client.current.providers,
+      addProvider: client.current.addProvider,
+      updateProvider: client.current.updateProvider,
+      fetchProviderModels: client.current.fetchProviderModels,
+      models: client.current.models,
+      loadCatalogProviders: client.current.loadCatalogProviders,
+      getProvider: client.current.getProvider,
+      importCustomRegistry: client.current.importCustomRegistry,
+      importCatalogProvider: client.current.importCatalogProvider,
+    }),
 }));
 
 import AddProviderPage from '../../../src/renderer/features/settings/AddProviderPage.vue';
 import ProviderForm from '../../../src/renderer/features/settings/ProviderForm.vue';
-import { cleanup, getByRole, getByText, isHidden, msg, queryAllByText, render, settle, typeInto } from './helpers/dom';
+import { cleanup, containing, getByRole, getByText, isHidden, msg, queryAllByText, render, settle, typeInto } from './helpers/dom';
 
 const acme: AppCatalogProvider = {
   id: 'acme',
@@ -73,6 +107,12 @@ const fill = async (placeholder: string, value: string): Promise<void> => {
   await nextTick();
 };
 const notices = (): [string, string][] => fake.notify.mock.calls.map(([notice]) => [notice.severity, notice.title]);
+const chooseSource = async (label: string): Promise<void> => {
+  getByRole(host, 'combobox', { name: msg('providers.fieldSource') }).click();
+  await settle();
+  getByRole(document.body, 'option', { name: label }).click();
+  await settle();
+};
 
 beforeEach(() => {
   added.mockReset();
@@ -91,8 +131,8 @@ describe('adding a provider from the catalog', () => {
   beforeEach(async () => {
     host = render(AddProviderPage, { onAdded: added, onCancel: cancel }).host;
     await settle();
-    await click(msg('providers.catalog.sourceCatalog'));
-    getByText(host, 'Acme AI').closest('button')!.click();
+    await chooseSource(msg('providers.catalog.sourceCatalog'));
+    getByRole(host, 'button', { name: containing('Acme AI') }).click();
     await settle();
   });
   const importIt = (): Promise<void> => click(msg('providers.catalog.importAction'));
@@ -147,13 +187,32 @@ describe('adding a provider from the catalog', () => {
   });
 });
 
+describe('moving between the directory and the import form', () => {
+  beforeEach(async () => {
+    host = render(AddProviderPage, { onAdded: added, onCancel: cancel }).host;
+    await settle();
+    await chooseSource(msg('providers.catalog.sourceCatalog'));
+  });
+
+  it('keeps the search term when returning from the import form', async () => {
+    await fill(msg('providers.catalog.searchPlaceholder'), 'acme');
+    getByRole(host, 'button', { name: containing('Acme AI') }).click();
+    await settle();
+    await click(msg('providers.addProvider'));
+
+    expect(field(msg('providers.catalog.searchPlaceholder')).value).toBe('acme');
+    getByRole(host, 'button', { name: containing('Acme AI') });
+  });
+
+});
+
 describe('adding providers from an api.json address', () => {
   const ADDRESS = 'https://example.com/api.json';
 
   beforeEach(async () => {
     host = render(AddProviderPage, { onAdded: added, onCancel: cancel }).host;
     await settle();
-    await click('api.json');
+    await chooseSource('api.json');
   });
   const importIt = (): Promise<void> => click(msg('providers.catalog.importAction'));
 

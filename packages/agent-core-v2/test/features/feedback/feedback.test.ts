@@ -1,10 +1,10 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 import { createKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { FeedbackService } from '#/features/feedback/feedbackService';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -357,5 +357,126 @@ describe('FeedbackService', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  const acme = (provider: Partial<ProviderConfig>) => ({
+    providers: { acme: { type: 'openai' as const, feedbackUrl: at('/registry/v1/feedback'), ...provider } },
+    models: { 'acme/k3': { provider: 'acme', model: 'k3', maxContextSize: 131072 } },
+  });
+
+  it('sends the key from the environment variable the provider names, and asks for it when it is missing', async () => {
+    vi.stubEnv('ACME_KEY', '');
+    const svc = service(acme({ apiKeyEnv: 'ACME_KEY' }));
+    const missing = {
+      kind: 'error',
+      message: 'Provider "acme" declares api_key_env = "ACME_KEY" in config.toml, but the environment variable is not set or is empty.',
+    };
+
+    await expect(svc.availability('acme/k3')).resolves.toEqual(missing);
+    await expect(svc.submit(SUBMIT)).resolves.toEqual(missing);
+    expect(services.requests()).toEqual([]);
+
+    vi.stubEnv('ACME_KEY', 'YOUR_API_KEY');
+    await expect(svc.submit(SUBMIT)).resolves.toEqual({ kind: 'ok', feedbackId: 1 });
+    expect(services.requests('feedback')[0]?.authorization).toBe('Bearer YOUR_API_KEY');
+  });
+
+  it.each([
+    {
+      label: 'no credential',
+      provider: {},
+      message: 'Provider "acme" declares feedback_url but has no usable credential.',
+    },
+    {
+      label: 'two credentials',
+      provider: { apiKey: 'YOUR_API_KEY', apiKeyEnv: 'ACME_KEY' },
+      message: 'Provider "acme" has both apiKey and apiKeyEnv set in config.toml - they are mutually exclusive. Remove one.',
+    },
+  ])('explains a provider with $label instead of sending feedback elsewhere', async ({ provider, message }) => {
+    const svc = service(acme(provider));
+
+    await expect(svc.availability('acme/k3')).resolves.toEqual({ kind: 'error', message: expect.stringContaining(message) });
+    await expect(svc.submit(SUBMIT)).resolves.toEqual({ kind: 'error', message: expect.stringContaining(message) });
+    expect(services.requests()).toEqual([]);
+  });
+
+  it('checks a signed-in provider with the stored session and sends feedback with a renewed one', async () => {
+    const oauth = { storage: 'file', key: 'oauth/acme' } as const;
+    const getCachedAccessToken = vi.fn(async () => 'stored-token');
+    const resolveTokenProvider = vi.fn(() => ({ getAccessToken: async () => 'renewed-token' }));
+    const svc = service({ ...acme({ oauth }), oauth: { getCachedAccessToken, resolveTokenProvider } });
+
+    await expect(svc.availability('acme/k3')).resolves.toEqual({ kind: 'ready' });
+    expect(resolveTokenProvider).not.toHaveBeenCalled();
+    await expect(svc.submit(SUBMIT)).resolves.toEqual({ kind: 'ok', feedbackId: 1 });
+    expect(resolveTokenProvider).toHaveBeenCalledExactlyOnceWith('acme', oauth);
+    expect(services.requests('feedback')[0]?.authorization).toBe('Bearer renewed-token');
+  });
+
+  it('reports a Kimi session that cannot be renewed', async () => {
+    const svc = service({
+      oauth: {
+        resolveTokenProvider: () => ({
+          getAccessToken: async () => {
+            throw new Error('Sign in again to continue.');
+          },
+        }),
+      },
+    });
+
+    await expect(svc.submit(SUBMIT)).resolves.toEqual({ kind: 'error', message: 'Sign in again to continue.' });
+    expect(services.requests()).toEqual([]);
+  });
+
+  it('stays available when the session files cannot be listed', async () => {
+    const preview = vi.fn(async () => {
+      throw new Error('session not found');
+    });
+    const svc = service({ ...acme({ apiKey: 'YOUR_API_KEY' }), sessionExport: { preview } });
+
+    await expect(svc.availability('acme/k3', 's1')).resolves.toEqual({ kind: 'ready' });
+    await expect(svc.submit(SUBMIT)).resolves.toEqual({ kind: 'ok', feedbackId: 1 });
+    expect(preview.mock.calls).toEqual([['s1'], ['s1']]);
+    expect(JSON.parse(services.requests('feedback')[0]!.body)).not.toHaveProperty('info');
+  });
+
+  it.each([
+    { label: 'the key is revoked before the upload starts', revokedDuring: 'export', stored: undefined, reason: 'invalid access token' },
+    { label: 'the key is revoked while the archive uploads', revokedDuring: 'storage', stored: 'session archive bytes', reason: 'invalid access token' },
+    { label: 'the project folder is gone', revokedDuring: undefined, stored: 'session archive bytes', reason: 'gone' },
+  ])('keeps the feedback and notes the failed attachment when $label', async ({ revokedDuring, stored, reason }) => {
+    const root = await mkdtemp(join(tmpdir(), 'feedback-svc-refused-'));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    services = createKimiServices({ accessToken: 'YOUR_API_KEY' });
+    vi.stubGlobal('fetch', services.fetch);
+    const upload = revokedDuring === 'storage' ? services.holdNext('storage') : undefined;
+    const svc = service({
+      ...acme({ apiKey: 'YOUR_API_KEY' }),
+      bootstrap: { cacheDir: join(root, 'cache'), logsDir: join(root, 'logs') },
+      sessionExport: {
+        export: async ({ outputPath }) => {
+          await writeFile(outputPath!, 'session archive bytes');
+          if (revokedDuring === 'export') services.expireAccessToken();
+          return { zipPath: outputPath!, entries: [], sessionDir: root, manifest: {} as never };
+        },
+      },
+    });
+
+    const submitted = svc.submit({
+      ...SUBMIT,
+      attachmentLevel: revokedDuring === undefined ? 'logs+codebase' : 'logs',
+      workDir: revokedDuring === undefined ? join(root, 'gone') : undefined,
+    });
+    await upload?.reached();
+    if (upload !== undefined) services.expireAccessToken();
+    upload?.release();
+
+    await expect(submitted).resolves.toEqual({ kind: 'ok', feedbackId: 1, attachmentFailed: true });
+    const [feedback] = services.feedback();
+    expect(feedback?.body).toMatchObject({ content: SUBMIT.content });
+    expect(feedback?.uploads.map(({ bytes }) => Buffer.from(bytes ?? []).toString())).toEqual(stored === undefined ? [] : [stored]);
+    await expect(readFile(join(root, 'logs', 'feedback-upload.log'), 'utf8')).resolves.toContain(reason);
+    const cached = await readdir(join(root, 'cache'), { recursive: true });
+    expect(cached.filter((name) => name.endsWith('.zip'))).toEqual([]);
   });
 });

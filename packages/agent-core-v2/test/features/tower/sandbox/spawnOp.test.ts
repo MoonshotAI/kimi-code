@@ -18,6 +18,7 @@ import { STATE_FILE, TowerProtocolError, TowerStore } from '#/features/tower/pro
 import type { TowerState } from '#/features/tower/protocol/index';
 import { IAgentTowerService } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
+import type { ProfileUpdateData } from '#/agent/profile/profile';
 import { IAgentToolExecutorService, type AgentToolContext, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import {
   ToolExecutor as HandlerToolExecutor,
@@ -27,6 +28,7 @@ import type { ToolExecutionResponse } from '@moonshot-ai/core/tool/types';
 import { runNativeTool } from '../../../tools/fixtures/execute-tool';
 import type { TowerSpawnInput } from '#/features/tower/sandbox/schemas';
 import { TowerSpawnOp } from '#/features/tower/sandbox/ops/spawn';
+import { TOWER_WORKER_PROFILE_DEF } from '#/features/tower/workerProfile';
 import { TOWER_MODE_USER_ENABLED_ONLY } from '#/features/tower/sandbox/ops/support';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
@@ -91,6 +93,9 @@ describe('TowerSpawnOp', () => {
   let thinkingEnabled: boolean | undefined;
   let modelMeta: Record<string, Partial<Model>>;
   let createdSetMode: Mock<(mode: PermissionMode) => void>;
+  let createdLoopUpdate: Mock<(changed: ProfileUpdateData) => void>;
+  let callerActiveToolNames: readonly string[] | undefined;
+  let callerDisallowedTools: readonly string[];
   let createdThinkingEffort: string;
   let createdLoopStub: unknown;
   let liveRunningAgentIds: string[];
@@ -123,9 +128,21 @@ describe('TowerSpawnOp', () => {
     thinkingEnabled = undefined;
     modelMeta = {};
     createdSetMode = vi.fn();
+    createdLoopUpdate = vi.fn();
+    callerActiveToolNames = undefined;
+    callerDisallowedTools = [];
     createdThinkingEffort = 'off';
     liveRunningAgentIds = [];
     createdLoopStub = {
+      data: () => ({
+        profileName: 'tower-worker',
+        modelAlias: callerModelAlias,
+        thinkingLevel: 'off',
+        activeToolNames: TOWER_WORKER_PROFILE_DEF.tools,
+        disallowedTools: [],
+      }),
+      update: createdLoopUpdate,
+      settledTools: () => undefined,
       getEffectiveThinkingLevel: () => createdThinkingEffort,
       snapshot: () => ({ state: 'idle', queue: [] }),
       cancel: () => false,
@@ -226,7 +243,13 @@ describe('TowerSpawnOp', () => {
         })),
     } as unknown as IAgentToolExecutorService);
     ix.stub(IAgentLoopService, {
-      data: () => ({ profileName: 'agent', modelAlias: callerModelAlias, thinkingLevel: 'off' }),
+      data: () => ({
+        profileName: 'agent',
+        modelAlias: callerModelAlias,
+        thinkingLevel: 'off',
+        activeToolNames: callerActiveToolNames,
+        disallowedTools: callerDisallowedTools,
+      }),
     } as unknown as IAgentLoopService);
     ix.stub(IConfigService, {
       get: ((domain: string) =>
@@ -780,11 +803,102 @@ describe('TowerSpawnOp', () => {
     });
   });
 
+  describe('a worker that ends before its work is done', () => {
+    beforeEach(() => {
+      runAgent.mockImplementation(
+        async (agent: AgentContext, _request: unknown, options: { signal: AbortSignal }) =>
+          ({
+            agentId: agent.agentId,
+            turn: undefined,
+            completion: new Promise((resolve, reject) => {
+              options.signal.addEventListener('abort', () => { reject(options.signal.reason as Error); }, { once: true });
+              void completion.promise.then(resolve, reject);
+            }),
+          }) as unknown as AgentRunHandle,
+      );
+    });
+
+    it('is stopped and marked as timed out once it used up its time', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      subagentTimeoutMs = 60_000;
+      await execute(WORKER_ARGS);
+
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(lastHandler?.snapshot().status).toBe('running');
+      await vi.advanceTimersByTimeAsync(1);
+      vi.useRealTimers();
+
+      await expect(lastHandler?.wait()).resolves.toMatchObject({ content: [{ type: 'text', text: 'Timed out' }], outcome: { type: 'failed' } });
+      expect(lastHandler?.snapshot().fields.task).toMatchObject({ timedOut: true, stopReason: 'Timed out' });
+      const [entry] = (await store.load()).roster.agents;
+      expect(entry).toMatchObject({ name: 'agent-build', deathStatus: 'timed_out', deathReason: 'Timed out' });
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      { reason: 'The user stopped this worker.', shown: 'The user stopped this worker.' },
+      { reason: new Error('Stopped from the task list'), shown: 'Stopped from the task list' },
+      { reason: { code: 'user' }, shown: '{"code":"user"}' },
+    ])('frees its place and tells the roster why the user stopped it: $shown', async ({ reason, shown }) => {
+      await execute(WORKER_ARGS);
+      const cancel = vi.fn(() => true);
+      createdLoopStub = { snapshot: () => ({ queue: [] }), cancel };
+
+      void lastHandler?.stop(reason);
+      await lastHandler?.wait();
+
+      expect(lastHandler?.snapshot().fields.task).toMatchObject({ stopReason: shown });
+      expect(cancel).toHaveBeenCalledWith(undefined, shown);
+      const [entry] = (await store.load()).roster.agents;
+      expect(entry).toMatchObject({ name: 'agent-build', deathReason: shown });
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('pins the spawned agent to the auto permission mode', async () => {
     const result = await execute(WORKER_ARGS);
 
     expect(result.isError).toBeUndefined();
     expect(createdSetMode).toHaveBeenCalledWith('auto');
+  });
+
+  it('leaves worker tools untouched when the caller has no profile tool restrictions', async () => {
+    const result = await execute(WORKER_ARGS);
+
+    expect(result.isError).toBeUndefined();
+    expect(createdLoopUpdate).not.toHaveBeenCalled();
+  });
+
+  it('applies caller disallowedTools to spawned workers and reviewers', async () => {
+    callerDisallowedTools = ['Bash', 'Write', 'Edit'];
+
+    for (const kind of ['worker', 'reviewer'] as const) {
+      createdLoopUpdate.mockClear();
+      const args = kind === 'worker' ? WORKER_ARGS : argsFor('reviewer');
+      const result = await execute(args);
+      expect(result.isError).toBeUndefined();
+      expect(createdLoopUpdate).toHaveBeenCalledTimes(1);
+      expect(createdLoopUpdate).toHaveBeenCalledWith({
+        disallowedTools: ['Bash', 'Write', 'Edit'],
+      });
+    }
+  });
+
+  it('intersects caller tools allowlist with worker tools while keeping tower protocol tools', async () => {
+    callerActiveToolNames = ['Read', 'Grep', 'TowerExec', 'mcp__github__*'];
+
+    const result = await execute(WORKER_ARGS);
+
+    expect(result.isError).toBeUndefined();
+    expect(createdLoopUpdate).toHaveBeenCalledTimes(1);
+    const update = createdLoopUpdate.mock.calls[0]![0];
+    expect(update.disallowedTools).toBeUndefined();
+    for (const name of ['Read', 'Grep', 'TowerExec', 'TowerComplete', 'TowerSend', 'mcp__github__*']) {
+      expect(update.activeToolNames, name).toContain(name);
+    }
+    for (const name of ['Bash', 'Write', 'Edit', 'mcp__*']) {
+      expect(update.activeToolNames, name).not.toContain(name);
+    }
   });
 
   it('carries the bound model and the spawned agent thinking effort into the registered task info', async () => {
@@ -1107,6 +1221,7 @@ describe('TowerSpawnOp', () => {
   it('formats object death reasons and cancels untracked queued turns when a spawned worker dies', async () => {
     const cancellations: unknown[] = [];
     createdLoopStub = {
+      ...(createdLoopStub as Record<string, unknown>),
       getEffectiveThinkingLevel: () => createdThinkingEffort,
       snapshot: () => ({
         state: 'running',
@@ -1248,6 +1363,19 @@ describe('TowerSpawnOp', () => {
       cwd: repo,
     });
     expect(stdout.trim()).toBe('');
+  });
+
+  it.each([
+    { args: { kind: 'worker' as const, name: 'w1' }, reason: 'worker spawns require mission_id' },
+    { args: { kind: 'worker' as const, name: 'w1', mission_id: 'M9' }, reason: 'unknown mission "M9" — known missions: ' },
+    { args: { kind: 'reviewer' as const, name: 'r1' }, reason: 'reviewer spawns require review_target' },
+  ])('tells the model what is wrong with the spawn, before any side effects: $reason', async ({ args, reason }) => {
+    const result = await execute(args);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain(reason);
+    expect(createAgent).not.toHaveBeenCalled();
+    expect((await store.load()).roster.agents).toEqual([]);
   });
 
   it('refuses a whitespace-padded name before any side effects', async () => {

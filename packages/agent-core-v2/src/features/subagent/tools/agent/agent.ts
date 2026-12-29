@@ -33,7 +33,7 @@ export const SubagentToolInputSchema = z.preprocess(
       .string()
       .optional()
       .describe(
-        'One of the available agent types (see "Available agent types" in this tool description). Defaults to "coder" when omitted.',
+        'One of the available agent types listed in the latest <system-reminder>. Defaults to "coder" when omitted.',
       ),
     resume: z
       .string()
@@ -82,7 +82,6 @@ export const SUBAGENT_STOPPED_MESSAGE = 'The subagent was stopped before it fini
 
 export interface ISubagentTool extends NativeAgentTool<SubagentToolInput, SubagentPrepared> {
   readonly _serviceBrand: undefined;
-  invalidateProfileDescriptions(): void;
 }
 
 export const ISubagentTool = createDecorator<ISubagentTool>('subagentTool');

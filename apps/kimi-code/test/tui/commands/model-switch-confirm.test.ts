@@ -629,6 +629,22 @@ describe('confirmThenPerformModelSwitch', () => {
     });
   });
 
+  it('names the model the session really uses when it is not the picked one', async () => {
+    const { appState, host, session } = makeSwitchHost();
+    vi.mocked(session.getStatus).mockResolvedValue({ model: 'served-alias', thinkingEffort: 'low' } as never);
+    Object.assign(appState.availableModels, { 'served-alias': { ...appState.availableModels['new-alias'], displayName: 'Served' } });
+
+    confirmThenPerformModelSwitch(host, 'new-alias', 'high', 'session');
+
+    await vi.waitFor(() => {
+      expect(host.showStatus).toHaveBeenCalledWith(
+        'Switched to Served with thinking low for this session only.',
+        'success',
+      );
+    });
+    expect(appState).toMatchObject({ model: 'served-alias', thinkingEffort: 'low' });
+  });
+
   it('keeps the already-using notice unchanged while busy', async () => {
     const { host, appState } = makeSwitchHost();
     appState.streamingPhase = 'waiting';
@@ -678,7 +694,7 @@ describe('confirmThenPerformModelSwitch', () => {
     await showModelPicker(host);
     await showModelPicker(host);
 
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(host.showNotice).toHaveBeenCalledTimes(2);
   });
 });

@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import nodePath from 'node:path';
 import path from 'pathe';
 
-import { findUpwardRoot, isWindowsAbsolutePath } from '#/_base/utils/paths';
+import { findUpwardRoot, homeRelativePath, isWindowsAbsolutePath } from '#/_base/utils/paths';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 
 import type { SkillRoot, SkillSource } from './types';
@@ -167,8 +167,8 @@ async function pushExistingRoot(
 }
 
 function resolveConfiguredDir(dir: string, projectRoot: string, osHomeDir: string): string {
-  if (dir === '~') return osHomeDir;
-  if (dir.startsWith('~/')) return path.join(osHomeDir, dir.slice(2));
+  const inHome = homeRelativePath(dir, osHomeDir);
+  if (inHome !== undefined) return inHome === '' ? osHomeDir : path.join(osHomeDir, inHome);
   if (path.isAbsolute(dir)) return dir;
   return path.resolve(projectRoot, dir);
 }

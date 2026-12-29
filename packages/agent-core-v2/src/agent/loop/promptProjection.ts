@@ -45,6 +45,7 @@ export interface PromptRecord {
   entry?: UserMessage;
   failedEntry?: UserMessage;
   launchedTurnId?: number;
+  appended?: boolean;
 }
 
 interface PromptTerminal {
@@ -268,6 +269,7 @@ export class AgentPromptProjection {
     if (event.source !== 'normal' && event.source !== 'notify') return;
     const entry = event.message as UserMessage;
     const record = this.ensure(entry, false);
+    record.appended = true;
     if (event.source !== 'notify' || activeTurnId === undefined) return;
     if (event.promptId !== undefined && this.active !== undefined) this.active.steeredPromptIds.add(event.promptId);
     this.launched(record, activeTurnId);

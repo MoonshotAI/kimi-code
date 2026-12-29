@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util';
+
 import { TuiAltScreen, type Terminal } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import type { BackgroundTaskInfo } from '@moonshot-ai/kimi-code-sdk';
@@ -220,6 +222,77 @@ describe('AgentActivityViewer', () => {
     expect(text).toContain('Found 3 call sites.');
   });
 
+  it('shows what a running agent is doing and why it waits', () => {
+    const call = (id: string, name: string, args: Record<string, unknown>) => ({ id, name, args, startedAt: 0 });
+    const viewer = makeViewer({
+      record: record({
+        steps: [
+          { step: 1, textTail: '', toolCalls: [], retrying: 'retrying · attempt 2/3 (APIStatusError)' },
+          {
+            step: 2,
+            textTail: '',
+            toolCalls: [
+              {
+                ...call('t1', 'Read', { path: 'gone.ts' }),
+                status: 'error',
+                result: { tool_call_id: 't1', output: 'no such file', is_error: true },
+              },
+              {
+                ...call('t2', 'ReadMediaFile', { path: 'shot.png' }),
+                status: 'done',
+                result: {
+                  tool_call_id: 't2',
+                  output: JSON.stringify([{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,QUJD' } }]),
+                  is_error: false,
+                },
+              },
+              { ...call('t3', 'Bash', { command: 'npm test' }), status: 'running', liveOutputTail: '12 passed' },
+              { ...call('t4', 'Bash', { command: 'npm run lint' }), status: 'running' },
+            ],
+          },
+        ],
+        totalSteps: 2,
+      }),
+    });
+
+    const body = viewer
+      .render(80)
+      .slice(2, -2)
+      .map((line) => stripVTControlCharacters(line).replaceAll('│ ', '|').replaceAll('│', '').trim())
+      .filter((line) => line !== '|' && line !== '');
+    expect(body).toEqual([
+      '|── step 1 ──',
+      '|  ↻ retrying · attempt 2/3 (APIStatusError)',
+      '|── step 2 ──',
+      expect.stringMatching(/^\|✗ Used Read \(gone\.ts\)/),
+      '|  no such file',
+      '|● Used ReadMediaFile (shot.png) · image (image/png, 3 B)',
+      '|  [media output omitted]',
+      '|● Using Bash (npm test)',
+      '|  |12 passed',
+      '|● Using Bash (npm run lint)',
+    ]);
+  });
+
+  it('shows why an agent failed instead of a result', () => {
+    const viewer = makeViewer({
+      info: agentTask({ status: 'failed' }),
+      record: record({ status: 'failed', error: 'Model overloaded', resultSummary: 'half done' }),
+    });
+    const text = renderPlain(viewer);
+    expect(text).toMatch(/Failed\s[\s\S]*Model overloaded/);
+    expect(text).not.toContain('Result');
+    expect(text).not.toContain('half done');
+  });
+
+  it('says that a cancelled agent was cancelled and that a new one has not started yet', () => {
+    const cancelled = makeViewer({ info: undefined, record: record({ status: 'cancelled' }) });
+    expect(renderPlain(cancelled).split('\n')[0]).toContain('cancelled');
+    expect(renderPlain(cancelled)).not.toContain('Waiting for activity…');
+
+    expect(renderPlain(makeViewer({ record: record() }))).toContain('Waiting for activity…');
+  });
+
   it('closes on q and escape', () => {
     const onClose = vi.fn();
     const viewer = makeViewer({ record: record(), onClose });
@@ -342,6 +415,14 @@ describe('formatSubagentActivityPreview', () => {
     expect(text).toContain('Result:');
     expect(text).toContain('Found 3 call sites.');
     expect(text).not.toMatch(/\[[0-9;]*m/);
+  });
+
+  it('ends with the error of a failed agent instead of its result', () => {
+    expect(
+      formatSubagentActivityPreview(
+        record({ status: 'failed', error: 'Model overloaded\nTry again later\n', resultSummary: 'half done' }),
+      ),
+    ).toBe('Failed:\nModel overloaded\nTry again later');
   });
 
   it('shows the live output tail for a running call', () => {

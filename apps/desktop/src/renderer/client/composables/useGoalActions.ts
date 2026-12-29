@@ -2,6 +2,7 @@ import { sessionWorktreeBlocksSend, sessionWorktreeHoldsPrompts } from '../../co
 import { GOAL_OBJECTIVE_MAX_LENGTH, isDaemonApiError } from '../../core/api';
 import type { Translator } from '../../core/contracts';
 import { getClientApi } from '../client/api';
+import { t } from '../client/deps';
 import type { PromptEnvelope, PromptEnvelopeContent, SendOutcome } from '../client/types';
 import { composerDisplayText } from '../lib/browserReferenceSubmission';
 import { modeStore } from '../stores/mode';
@@ -9,6 +10,7 @@ import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
 import { useConfirmDialog } from './useConfirmDialog';
+import { usePromptPipeline } from './usePromptPipeline';
 import { useWarningActions } from './useWarningActions';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
@@ -52,12 +54,12 @@ export interface GoalPromptPipeline {
   flushQueueHead: (sessionId: string) => void;
 }
 
-export interface UseGoalActionsOptions {
+export interface GoalActionsDeps {
   t: Translator;
   promptPipeline: GoalPromptPipeline;
 }
 
-export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
+export function createGoalActions({ t, promptPipeline }: GoalActionsDeps) {
   const { confirm } = useConfirmDialog();
   const { pushOperationFailure } = useWarningActions();
   const { activeWorkspaceId } = useWorkspaceViews();
@@ -213,4 +215,11 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
     controlGoal,
     editGoalObjective,
   };
+}
+
+let sharedGoalActions: ReturnType<typeof createGoalActions> | undefined;
+
+export function useGoalActions() {
+  sharedGoalActions ??= createGoalActions({ t, promptPipeline: usePromptPipeline() });
+  return sharedGoalActions;
 }

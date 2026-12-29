@@ -155,7 +155,7 @@ async function copy(url: string): Promise<void> {
                   <span class="bsrc-address">{{ address(page) }}</span>
                 </span>
                 <span class="bsrc-trail">
-                  <Badge class="bsrc-tag" :variant="page.read ? 'success' : 'neutral'" size="sm">{{ tag(page) }}</Badge>
+                  <Badge class="bsrc-tag" :tone="page.read ? 'success' : 'neutral'" size="sm">{{ tag(page) }}</Badge>
                 </span>
               </button>
             </Tooltip>
@@ -266,7 +266,7 @@ async function copy(url: string): Promise<void> {
   padding: var(--space-1);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-lg);
-  animation: kimi-card-in var(--duration-base) var(--ease-out);
+  animation: kimi-card-in var(--duration-base) var(--ease-out) backwards;
 }
 .bsrc-group + .bsrc-group {
   margin-top: var(--space-1);

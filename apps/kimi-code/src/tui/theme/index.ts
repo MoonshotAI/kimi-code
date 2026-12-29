@@ -17,10 +17,6 @@ export function isBuiltInTheme(value: string): value is BuiltInTheme {
   return value === 'dark' || value === 'light' || value === 'auto';
 }
 
-export function isThemeName(_value: string): _value is ThemeName {
-  return true;
-}
-
 export async function getColorPalette(theme: ThemeName): Promise<ColorPalette> {
   if (theme === 'light') return getBuiltInPalette('light');
   if (theme === 'dark') return getBuiltInPalette('dark');
@@ -30,9 +26,4 @@ export async function getColorPalette(theme: ThemeName): Promise<ColorPalette> {
   }
   const custom = await loadCustomThemeMerged(theme);
   return custom ?? getBuiltInPalette('dark');
-}
-
-export function getColorPaletteSync(theme: ThemeName): ColorPalette {
-  if (theme === 'light') return getBuiltInPalette('light');
-  return getBuiltInPalette('dark');
 }

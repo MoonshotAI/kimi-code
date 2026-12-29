@@ -35,7 +35,7 @@ export class WebSearchTool implements IWebSearchTool {
         description: `Searching: ${preview}`,
         display: { kind: 'search', query: args.query },
         approvalRule: literalRulePattern(this.name, args.query),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.query),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.query, decision),
       },
     };
   }

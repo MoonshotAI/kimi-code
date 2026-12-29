@@ -34,6 +34,7 @@ const HookSpecificOutputSchema = z.preprocess(
       additionalContext: OptionalStringSchema,
       updatedInput: z.unknown().optional(),
       updatedToolOutput: z.unknown().optional(),
+      appendToolOutput: z.unknown().optional(),
     })
     .optional(),
 );
@@ -161,6 +162,8 @@ function resultFromExitCode(exitCode: number, stdout: string, stderr: string): H
     invalidUpdatedInput: structured?.invalidUpdatedInput,
     updatedToolOutput: structured?.updatedToolOutput,
     invalidUpdatedToolOutput: structured?.invalidUpdatedToolOutput,
+    appendToolOutput: structured?.appendToolOutput,
+    invalidAppendToolOutput: structured?.invalidAppendToolOutput,
   });
 }
 
@@ -174,6 +177,8 @@ interface StructuredHookOutput {
   readonly invalidUpdatedInput?: string;
   readonly updatedToolOutput?: string | readonly unknown[];
   readonly invalidUpdatedToolOutput?: string;
+  readonly appendToolOutput?: string;
+  readonly invalidAppendToolOutput?: string;
 }
 
 function structuredOutput(stdout: string): StructuredHookOutput | undefined {
@@ -212,16 +217,27 @@ function structuredOutput(stdout: string): StructuredHookOutput | undefined {
 }
 
 function extractMutation(
-  output: { updatedInput?: unknown; updatedToolOutput?: unknown } | undefined,
+  output: {
+    updatedInput?: unknown;
+    updatedToolOutput?: unknown;
+    appendToolOutput?: unknown;
+  } | undefined,
 ): Pick<
   StructuredHookOutput,
-  'updatedInput' | 'invalidUpdatedInput' | 'updatedToolOutput' | 'invalidUpdatedToolOutput'
+  | 'updatedInput'
+  | 'invalidUpdatedInput'
+  | 'updatedToolOutput'
+  | 'invalidUpdatedToolOutput'
+  | 'appendToolOutput'
+  | 'invalidAppendToolOutput'
 > {
   if (output === undefined) return {};
   let updatedInput: Record<string, unknown> | undefined;
   let invalidUpdatedInput: string | undefined;
   let updatedToolOutput: string | readonly unknown[] | undefined;
   let invalidUpdatedToolOutput: string | undefined;
+  let appendToolOutput: string | undefined;
+  let invalidAppendToolOutput: string | undefined;
   if (output.updatedInput !== undefined) {
     if (isRecord(output.updatedInput)) updatedInput = output.updatedInput;
     else invalidUpdatedInput = 'updatedInput must be an object';
@@ -233,7 +249,23 @@ function extractMutation(
       invalidUpdatedToolOutput = 'updatedToolOutput must be a string or an array of content parts';
     }
   }
-  return { updatedInput, invalidUpdatedInput, updatedToolOutput, invalidUpdatedToolOutput };
+  if (output.appendToolOutput !== undefined && output.appendToolOutput !== null) {
+    if (typeof output.appendToolOutput === 'string') {
+      if (output.appendToolOutput.length > 0) {
+        appendToolOutput = output.appendToolOutput;
+      }
+    } else {
+      invalidAppendToolOutput = 'appendToolOutput must be a string';
+    }
+  }
+  return {
+    updatedInput,
+    invalidUpdatedInput,
+    updatedToolOutput,
+    invalidUpdatedToolOutput,
+    appendToolOutput,
+    invalidAppendToolOutput,
+  };
 }
 
 function nonEmpty(value: string | undefined): string | undefined {

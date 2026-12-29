@@ -1,16 +1,15 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { KIMI_REGION_PROFILES } from '@moonshot-ai/kimi-code-account';
-import { createKimiServices, serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
+import { serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
+import { IOAuthService } from '@moonshot-ai/agent-core-v2';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { KIMI_CODE_PROVIDER_NAME, resolveKimiCodeOAuthRef } from '@moonshot-ai/kimi-code-account';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  clientConfigsBaseUrl,
   EFFORT_SWITCH_CONFIG_NAME,
-  fetchClientConfig,
-  isRegisteredClientConfig,
   MODEL_SWITCH_CONFIRM_CONFIG_NAME,
 } from '../src/services/clientConfigs';
 import { type RunningServer, startServer } from '../src/start';
@@ -23,163 +22,6 @@ interface Envelope<T> {
   data: T;
   request_id: string;
 }
-
-function jsonResponse(body: unknown, ok = true): Response {
-  return {
-    ok,
-    json: async () => body,
-  } as unknown as Response;
-}
-
-describe('clientConfigsBaseUrl', () => {
-  it('prefers the env override and strips trailing slashes', () => {
-    expect(clientConfigsBaseUrl('https://example.com/coding/v1//', 'mainland-cn')).toBe(
-      'https://example.com/coding/v1',
-    );
-  });
-
-  it('falls back to the region profile when the override is missing or blank', () => {
-    expect(clientConfigsBaseUrl(undefined, 'mainland-cn')).toBe(
-      KIMI_REGION_PROFILES['mainland-cn'].baseUrl,
-    );
-    expect(clientConfigsBaseUrl('   ', 'global')).toBe(KIMI_REGION_PROFILES.global.baseUrl);
-  });
-});
-
-describe('fetchClientConfig', () => {
-  it('posts the config name and parses the envelope payload', async () => {
-    const service = createKimiServices();
-    const payload = {
-      enable: true,
-      rules: [{ session_type: 'old', from: 'kimi-k2.5', to: 'kimi-k3', hint: { en: 'heads-up', zh: '注意' } }],
-    };
-    service.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, payload);
-    const fetchImpl = vi.fn(service.fetch);
-    const config = await fetchClientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, service.baseUrl, fetchImpl);
-    service.verify();
-    expect(config).toEqual(payload);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe(new URL('client_configs', service.baseUrl + '/').href);
-    expect(init.method).toBe('POST');
-    expect(init.body).toBe(JSON.stringify({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME }));
-    expect((init.headers as Record<string, string>)['content-type']).toBe('application/json');
-    expect(init.signal).toBeInstanceOf(AbortSignal);
-  });
-
-  it('returns undefined for an unregistered name without hitting the network', async () => {
-    const fetchImpl = vi.fn(async () => jsonResponse({}));
-    expect(
-      await fetchClientConfig('nope', 'https://example.com', fetchImpl as unknown as typeof fetch),
-    ).toBeUndefined();
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
-  it('returns undefined when the response is not ok or the envelope mismatches', async () => {
-    const notOk = vi.fn(async () => jsonResponse({}, false));
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        notOk as unknown as typeof fetch,
-      ),
-    ).toBeUndefined();
-
-    const wrongName = vi.fn(async () =>
-      jsonResponse({ name: 'other', config: { enable: true, rules: [] } }),
-    );
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        wrongName as unknown as typeof fetch,
-      ),
-    ).toBeUndefined();
-
-    const garbageBody = vi.fn(async () => jsonResponse('garbage'));
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        garbageBody as unknown as typeof fetch,
-      ),
-    ).toBeUndefined();
-  });
-
-  it('tolerates malformed payloads: invalid rules dropped, invalid enable falls back to false', async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse({
-        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: {
-          enable: 'yes',
-          rules: [{ session_type: 'old', from: 'a' }, { session_type: 'old', from: 'a', to: 'b' }, 'junk'],
-        },
-      }),
-    );
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).toEqual({ enable: false, rules: [{ session_type: 'old', from: 'a', to: 'b' }] });
-
-    const nonObject = vi.fn(async () =>
-      jsonResponse({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME, config: 42 }),
-    );
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        nonObject as unknown as typeof fetch,
-      ),
-    ).toEqual({ enable: false, rules: [] });
-  });
-
-  it('passes id lists through and drops rules with empty or mixed lists', async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse({
-        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        config: {
-          enable: true,
-          rules: [
-            { session_type: 'old', from: ['a', 'b'], to: 'c' },
-            { session_type: 'old', from: 'd', to: ['e', 'f'] },
-            { session_type: 'old', from: [], to: 'g' },
-            { session_type: 'old', from: ['a', 1], to: 'c' },
-            { session_type: 'old', from: 'h', to: [1] },
-          ],
-        },
-      }),
-    );
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).toEqual({
-      enable: true,
-      rules: [
-        { session_type: 'old', from: ['a', 'b'], to: 'c' },
-        { session_type: 'old', from: 'd', to: ['e', 'f'] },
-      ],
-    });
-  });
-
-  it('returns undefined when the fetch throws', async () => {
-    const fetchImpl = vi.fn(async () => {
-      throw new Error('network down');
-    });
-    expect(
-      await fetchClientConfig(
-        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
-        'https://example.com',
-        fetchImpl as unknown as typeof fetch,
-      ),
-    ).toBeUndefined();
-  });
-});
 
 describe('server-v2 GET /api/v1/client-configs/{name}', () => {
   let server: RunningServer | undefined;
@@ -204,14 +46,14 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
     }
   });
 
-  async function boot(): Promise<void> {
+  async function boot(env: NodeJS.ProcessEnv = { KIMI_CODE_BASE_URL: cloud.baseUrl }): Promise<void> {
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      env: { ...process.env, KIMI_CODE_BASE_URL: cloud.baseUrl },
+      env: { ...process.env, ...env },
     });
     base = `http://127.0.0.1:${server.port}`;
   }
@@ -374,20 +216,135 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
     expect(body.data).toEqual({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME, config: null });
     cloud.verify();
   });
-});
 
-describe('client_upgrade_policy', () => {
-  it('is registered and normalizes the cloud payload', async () => {
-    expect(isRegisteredClientConfig('client_upgrade_policy')).toBe(true);
-    const fetchImpl = vi.fn(async () => jsonResponse({
-      name: 'client_upgrade_policy',
-      config: { cli_min_version: '0.6.0', desktop_min_version: '1.2.0' },
-    }));
-
-    await expect(fetchClientConfig('client_upgrade_policy', 'https://example.com/coding/v1', fetchImpl)).resolves.toEqual({
-      cliMinVersion: '0.6.0',
-      desktopMinVersion: '1.2.0',
-      channels: {},
+  it('strips trailing slashes from KIMI_CODE_BASE_URL', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, { enable: true, rules: [] });
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      env: { ...process.env, KIMI_CODE_BASE_URL: `${cloud.baseUrl}//` },
     });
+    base = `http://127.0.0.1:${server.port}`;
+
+    const body = await postClientConfigs(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+    expect(body.data).toEqual({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME, config: { enable: true, rules: [] } });
+    cloud.verify();
+  });
+
+  async function postBatch(names: string[]): Promise<Envelope<{ configs: Record<string, unknown> }>> {
+    const res = await fetch(`${base}/api/v1/client-configs/batch`, {
+      method: 'POST',
+      headers: { ...authHeaders(server as RunningServer), 'content-type': 'application/json' },
+      body: JSON.stringify({ names }),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as Envelope<{ configs: Record<string, unknown> }>;
+  }
+
+  it('POST /client-configs/batch fetches several registered configs in one cloud request', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, {
+      enable: true,
+      rules: [{ session_type: 'old', from: 'a', to: 'b' }],
+    });
+    cloud.clientConfig(EFFORT_SWITCH_CONFIG_NAME, {
+      descriptions: { enable: true, items: { high: { en: 'Deep' } } },
+      confirm: { enable: false, rules: [] },
+    });
+    await boot();
+
+    const body = await postBatch([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME, 'nope']);
+
+    expect(body.code).toBe(0);
+    expect(body.data).toEqual({
+      configs: {
+        [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: {
+          enable: true,
+          rules: [{ session_type: 'old', from: 'a', to: 'b' }],
+        },
+        [EFFORT_SWITCH_CONFIG_NAME]: {
+          descriptions: { enable: true, items: { high: { en: 'Deep' } } },
+          confirm: { enable: false, rules: [] },
+        },
+        nope: null,
+      },
+    });
+    expect(cloud.requests('client-configs').map((request) => request.json)).toEqual([
+      { names: [MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME] },
+    ]);
+    cloud.verify();
+  });
+
+  it('POST /client-configs/batch skips the cloud when no name is registered', async () => {
+    await boot();
+    const body = await postBatch(['nope']);
+    expect(body.data).toEqual({ configs: { nope: null } });
+    expect(cloud.requests()).toHaveLength(0);
+    cloud.verify();
+  });
+
+  it('POST /client-configs/batch returns null for unconfigured registered names, matching GET /client-configs/{name}', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, { enable: true, rules: [] });
+    await boot();
+
+    const single = await postClientConfigs(EFFORT_SWITCH_CONFIG_NAME);
+    const batch = await postBatch([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME]);
+
+    expect(single.data).toEqual({ name: EFFORT_SWITCH_CONFIG_NAME, config: null });
+    expect(batch.data).toEqual({
+      configs: {
+        [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: { enable: true, rules: [] },
+        [EFFORT_SWITCH_CONFIG_NAME]: null,
+      },
+    });
+    cloud.verify();
+  });
+
+  it('uses the saved provider URL and its OAuth token without an environment override', async ({ onTestFinished }) => {
+    const oauth = resolveKimiCodeOAuthRef({ baseUrl: cloud.baseUrl });
+    await writeFile(join(home!, 'config.toml'), `
+[providers."${KIMI_CODE_PROVIDER_NAME}"]
+type = "kimi"
+base_url = "${cloud.baseUrl}"
+oauth = { storage = "file", key = "${oauth.key}" }
+`);
+    await boot({});
+    const auth = server!.core.accessor.get(IOAuthService);
+    const spy = vi.spyOn(auth, 'resolveTokenProvider').mockReturnValue({
+      getAccessToken: async () => 'saved-provider-token',
+    });
+    onTestFinished(() => spy.mockRestore());
+
+    await postBatch([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME]);
+    expect(spy).toHaveBeenCalledWith(KIMI_CODE_PROVIDER_NAME, oauth);
+    expect(cloud.requests('client-configs')[0]?.headers['authorization']).toBe('Bearer saved-provider-token');
+    cloud.verify();
+  });
+
+  it('forwards the managed OAuth bearer token when signed in', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, { enable: true, rules: [] });
+    await boot();
+    const providers = server!.core.accessor.get(IProviderCatalogService);
+    const providerSpy = vi.spyOn(providers, 'getProviderConfig').mockImplementation((name) =>
+      name === KIMI_CODE_PROVIDER_NAME
+        ? { type: 'kimi', apiKey: '', oauth: { storage: 'file', key: 'oauth/kimi-code' } }
+        : undefined,
+    );
+    const oauth = server!.core.accessor.get(IOAuthService);
+    const spy = vi.spyOn(oauth, 'resolveTokenProvider').mockReturnValue({
+      getAccessToken: async () => 'desktop-oauth-token',
+    });
+    try {
+      await postClientConfigs(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+      expect(cloud.requests('client-configs')[0]?.headers['authorization']).toBe(
+        'Bearer desktop-oauth-token',
+      );
+    } finally {
+      spy.mockRestore();
+      providerSpy.mockRestore();
+    }
+    cloud.verify();
   });
 });

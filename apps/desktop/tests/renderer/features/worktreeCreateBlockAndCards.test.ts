@@ -61,6 +61,18 @@ describe('CreateProgressBlock', () => {
     expect(steps[2]).toContain('git cherry-pick --no-commit abc');
   });
 
+  it('plays its entrance once per session, not again when its message is rebuilt', async () => {
+    const show = async (status: 'running' | 'ready', sessionId: string) => {
+      const { host } = render(CreateProgressBlock, { worktree: sessionWorktree(status), sessionId });
+      await nextTick();
+      return host.querySelector('[data-worktree-create-block]')!.classList.contains('is-entering');
+    };
+
+    expect(await show('running', 's1')).toBe(true);
+    expect(await show('ready', 's1')).toBe(false);
+    expect(await show('running', 's2')).toBe(true);
+  });
+
   it('collapses once created, notes included changes and expands on demand', async () => {
     const worktree = sessionWorktree(
       'ready',

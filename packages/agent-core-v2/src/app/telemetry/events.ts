@@ -361,6 +361,7 @@ export interface CompactionFinishedEvent {
   source: 'manual' | 'auto';
   tokens_before: number;
   tokens_after: number;
+  summary_chars: number;
   duration_ms: number;
   compacted_count: number;
   dropped_count?: number;
@@ -431,6 +432,16 @@ export interface DeprecatedToolCalledEvent {
   tool_call_id: string;
   tool_name: string;
   request_id?: string;
+}
+
+export interface BashCommandExecutedEvent {
+  turn_id?: number;
+  tool_call_id: string;
+  request_id?: string;
+  run_in_background: boolean;
+  nonsense_kind: 'raw_sleep' | 'no_output' | 'noop_only' | 'sleep_with_output';
+  sleep_seconds?: number;
+  output_length: number;
 }
 
 export interface ModelSwitchEvent {
@@ -1408,6 +1419,7 @@ export const telemetryEventDefinitions = {
       source: 'Whether compaction was triggered manually or automatically',
       tokens_before: 'Token count before compaction',
       tokens_after: 'Token count after compaction',
+      summary_chars: 'Length of the accepted handoff summary in UTF-16 code units, never its text',
       duration_ms: 'Compaction wall-clock time in milliseconds',
       compacted_count: 'Number of entries compacted',
       dropped_count: 'Number of entries dropped',
@@ -1451,6 +1463,21 @@ export const telemetryEventDefinitions = {
       assistants_merged: 'Consecutive assistant messages merged',
       whitespace_dropped: 'Whitespace-only text blocks dropped',
       vacuous_dropped: 'Messages dropped because every recorded part serialized to nothing',
+    },
+  }),
+  bash_command_executed: defineAgentTelemetryEvent<BashCommandExecutedEvent>({
+    owner: 'kimi-code',
+    comment: 'A Bash tool call with a sleep command or a no-op-only command such as true settles execution.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      tool_call_id: 'Provider-assigned tool call id',
+      request_id: 'Trace id of the LLM request that produced this tool call; absent for non-Kimi protocols',
+      run_in_background: 'Whether the command was launched with run_in_background=true',
+      nonsense_kind:
+        'raw_sleep for sleep-only commands, no_output for sleep plus no-op commands (true, :, exit 0), noop_only for no-op-only commands without sleep (such as bare true), and sleep_with_output for other sleep-containing commands',
+      sleep_seconds: 'Parsed total duration in seconds of sleep segment duration arguments when present',
+      output_length:
+        'Length in UTF-16 code units of the settled text output after joining text parts with newline; 0 when output is empty; raw output text is not reported',
     },
   }),
   background_task_created: defineAgentTelemetryEvent<BackgroundTaskCreatedEvent>({

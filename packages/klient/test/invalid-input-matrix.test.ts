@@ -198,17 +198,25 @@ async function promptAndWait(ctx: CaseContext, input: readonly ContentPart[]): P
 function openAiMessages(ctx: CaseContext, callIndex: number): Record<string, unknown>[] {
   const body = ctx.body(callIndex) as { messages?: Record<string, unknown>[] };
   expect(body.messages, `request #${callIndex} should carry a messages array`).toBeDefined();
-  return body.messages!.filter((message) => !isDateReminderMessage(message));
+  return body.messages!.filter((message) => !isAmbientReminderMessage(message));
 }
 
-const DATE_REMINDER_MARKERS = [
+const AMBIENT_REMINDER_MARKERS = [
   'The current date is restated in a reminder whenever it changes',
   'Rely on this reminder over any earlier date statement',
+  'Available agent types (pass via subagent_type',
+  'The applicable `AGENTS.md` instructions are',
+  'The `AGENTS.md` instructions above are current and supersede any earlier',
+  'Skills are reusable, composable capabilities',
+  'These skill listing supersedes any earlier',
+  'You are running on **',
+  'These organization instructions are current and supersede',
+  'These plugin instructions are current and supersede',
 ];
 
-function isDateReminderMessage(message: Record<string, unknown>): boolean {
+function isAmbientReminderMessage(message: Record<string, unknown>): boolean {
   const serialized = JSON.stringify(message);
-  return DATE_REMINDER_MARKERS.some((marker) => serialized.includes(marker));
+  return AMBIENT_REMINDER_MARKERS.some((marker) => serialized.includes(marker));
 }
 
 describe('l1: klient input validation', () => {

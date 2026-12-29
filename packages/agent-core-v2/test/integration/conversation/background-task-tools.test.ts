@@ -7,7 +7,6 @@ import { bash, call, held, say, taskOutput, taskStop, type ModelRequest } from '
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
-import { IConfigService } from '#/app/config/config';
 import { openTestAgent, permissionModeServices, realHostServices } from '../../harness/agent';
 
 const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
@@ -102,26 +101,40 @@ test('keeps live output, stop receipts and completion notifications with the sel
   }
 });
 
-test('a foreground timeout inherited from background stops the command and leaves no active task', async ({ model, testHome }) => {
+test('after a restart the model can still list how each background task ended', async ({ model, testHome }) => {
   const cwd = testHome.workspace;
   const agent = await openTestAgent({ cwd, model }, permissionModeServices('yolo'), await realHostServices());
   try {
-    const config = agent.get(IConfigService);
-    await config.set('background', { bashAutoBackgroundOnTimeout: false });
-    await config.set('task', { bashTaskTimeoutS: 0 });
-    model.script(
-      bash({ command: 'while [ ! -f publish.go ]; do sleep 0.1; done; echo published > result.txt', timeout: 1 }, { id: 'publish' }),
-      call('TaskList', {}, { id: 'remaining' }),
-      say('The report stopped.'),
-    );
-    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Publish and list the remaining tasks.' }] });
+    model.script(monitor('north'), monitor('south'), say('Monitoring both.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Monitor both routes.' }] });
     await agent.untilTurnEnd();
-    const requests = model.requests('main');
-    expect(requests).toHaveLength(3);
-    expect(resultFor(requests[1]!, 'publish')).toContain('Command killed by timeout (1s)');
-    expect(resultFor(requests[2]!, 'remaining').split('\n')).toContain('active_background_tasks: 0');
-    expect(existsSync(join(cwd, 'result.txt'))).toBe(false);
+    const launched = model.requests('main').at(-1)!;
+    const [north, south] = ['north', 'south'].map(route => /^task_id: (\S+)$/m.exec(resultFor(launched, route))![1]!);
+    model.script(taskStop({ task_id: north!, reason: 'Route retired' }), say('North is stopped.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Stop north.' }] });
+    await agent.untilTurnEnd();
+
+    const resumed = await agent.resumeFromWire();
+    try {
+      model.script(
+        call('TaskList', { active_only: false }, { id: 'all' }),
+        call('TaskList', {}, { id: 'active' }),
+        held('listed', say('One stopped, one lost.')),
+      );
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'What happened to the monitors?' }] });
+      const listed = await model.hold('listed').reached();
+      model.hold('listed').release();
+      await expect.poll(() => listed.state).toBe('finished');
+      const rows = resultFor(listed, 'all').split('\n---\n').map(row => row.split('\n'));
+      expect(rows).toHaveLength(2);
+      expect(rows.find(row => row.includes(`task_id: ${north}`))).toEqual(expect.arrayContaining(['status: killed', 'stop_reason: Route retired']));
+      expect(rows.find(row => row.includes(`task_id: ${south}`))).toContain('status: lost');
+      expect(resultFor(listed, 'active')).toContain('No background tasks found.');
+    } finally {
+      await resumed.dispose();
+    }
   } finally {
     await agent.dispose();
   }
 });
+

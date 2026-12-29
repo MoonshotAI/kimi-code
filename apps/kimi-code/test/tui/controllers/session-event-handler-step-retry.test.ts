@@ -186,6 +186,20 @@ describe('SessionEventHandler step retry state', () => {
     expect(host.state.appState.stepRetry).toMatchObject({ phase: 'backoff' });
   });
 
+  it.each([
+    ['idle', 0],
+    ['waiting', 1],
+  ] as const)('shows the wait after a tool result only during a turn (%s)', (streamingPhase, waits) => {
+    const { host } = makeHost();
+    host.state.appState.streamingPhase = streamingPhase;
+    const handler = new SessionEventHandler(host);
+    handler.handleEvent(
+      { type: 'tool.result', sessionId: 's1', agentId: 'main', turnId: 1, toolCallId: 'call_1', output: 'stopped', isError: true } as any,
+      vi.fn(),
+    );
+    expect(host.patchLivePane).toHaveBeenCalledTimes(waits);
+  });
+
   it('records cache activity when a step completes without usage', () => {
     const { host } = makeHost();
     const handler = new SessionEventHandler(host);

@@ -1258,6 +1258,10 @@ export function matchesKey(data: string, keyId: KeyId): boolean {
 			if (data === `\x1b${rawCtrl}`) return true;
 		}
 
+		if (modifier === MODIFIERS.shift + MODIFIERS.alt && !_kittyProtocolActive && isLetter) {
+			if (data === `\x1b${key.toUpperCase()}`) return true;
+		}
+
 		if (modifier === MODIFIERS.alt && !_kittyProtocolActive && (isLetter || isDigit || SYMBOL_KEYS.has(key))) {
 			// Legacy: alt+printable key is ESC followed by the key
 			if (data === `\x1b${key}`) return true;
@@ -1516,6 +1520,174 @@ function decodeModifyOtherKeysPrintable(data: string): string | undefined {
 	}
 }
 
+/**
+ * Decodes the Ctrl+letter key codes (ESC [ <code> ; 5 u) in a paste to the characters they stand for. Some terminals,
+ * such as tmux popups with extended-keys-format=csi-u, write the control characters of a paste that way, newlines
+ * among them.
+ */
+export function decodePastedControlKeys(pastedText: string): string {
+	return pastedText.replace(/\x1b\[(\d+);5u/g, (match, code) => {
+		const cp = Number(code);
+		if (cp >= 97 && cp <= 122) return String.fromCharCode(cp - 96);
+		if (cp >= 65 && cp <= 90) return String.fromCharCode(cp - 64);
+		return match;
+	});
+}
+
 export function decodePrintableKey(data: string): string | undefined {
 	return decodeKittyPrintable(data) ?? decodeModifyOtherKeysPrintable(data);
+}
+
+export interface KeyEventInfo {
+	readonly key: string;
+	readonly shiftKey: boolean;
+	readonly altKey: boolean;
+	readonly ctrlKey: boolean;
+	readonly metaKey: boolean;
+	readonly repeat: boolean;
+}
+
+const WEB_SPECIAL_KEYS: Readonly<Record<string, string>> = {
+	escape: "Escape",
+	esc: "Escape",
+	enter: "Enter",
+	return: "Enter",
+	tab: "Tab",
+	space: " ",
+	backspace: "Backspace",
+	delete: "Delete",
+	insert: "Insert",
+	clear: "Clear",
+	home: "Home",
+	end: "End",
+	pageup: "PageUp",
+	pagedown: "PageDown",
+	up: "ArrowUp",
+	down: "ArrowDown",
+	left: "ArrowLeft",
+	right: "ArrowRight",
+	f1: "F1",
+	f2: "F2",
+	f3: "F3",
+	f4: "F4",
+	f5: "F5",
+	f6: "F6",
+	f7: "F7",
+	f8: "F8",
+	f9: "F9",
+	f10: "F10",
+	f11: "F11",
+	f12: "F12",
+};
+
+type HeldModifiers = Pick<KeyEventInfo, "shiftKey" | "altKey" | "ctrlKey" | "metaKey">;
+
+function modifiersOf(modifier: number): HeldModifiers {
+	return {
+		shiftKey: (modifier & MODIFIERS.shift) !== 0,
+		altKey: (modifier & MODIFIERS.alt) !== 0,
+		ctrlKey: (modifier & MODIFIERS.ctrl) !== 0,
+		metaKey: (modifier & MODIFIERS.super) !== 0,
+	};
+}
+
+function webKeyFromCodepoint(codepoint: number, shiftedKey: number | undefined, held: HeldModifiers): string {
+	const { shiftKey } = held;
+	const cp = normalizeKittyFunctionalCodepoint(codepoint);
+	if (cp === CODEPOINTS.escape) return "Escape";
+	if (cp === CODEPOINTS.tab) return "Tab";
+	if (cp === CODEPOINTS.enter || cp === CODEPOINTS.kpEnter) return "Enter";
+	if (cp === CODEPOINTS.space) return " ";
+	if (cp === CODEPOINTS.backspace) return "Backspace";
+	if (cp === FUNCTIONAL_CODEPOINTS.delete) return "Delete";
+	if (cp === FUNCTIONAL_CODEPOINTS.insert) return "Insert";
+	if (cp === FUNCTIONAL_CODEPOINTS.home) return "Home";
+	if (cp === FUNCTIONAL_CODEPOINTS.end) return "End";
+	if (cp === FUNCTIONAL_CODEPOINTS.pageUp) return "PageUp";
+	if (cp === FUNCTIONAL_CODEPOINTS.pageDown) return "PageDown";
+	if (cp <= FUNCTIONAL_CODEPOINTS.f1 && cp >= FUNCTIONAL_CODEPOINTS.f12) {
+		return `F${FUNCTIONAL_CODEPOINTS.f1 - cp + 1}`;
+	}
+	if (cp === ARROW_CODEPOINTS.up) return "ArrowUp";
+	if (cp === ARROW_CODEPOINTS.down) return "ArrowDown";
+	if (cp === ARROW_CODEPOINTS.left) return "ArrowLeft";
+	if (cp === ARROW_CODEPOINTS.right) return "ArrowRight";
+	if (cp >= KITTY_FUNCTIONAL_PUA_START && cp <= KITTY_FUNCTIONAL_PUA_END) return "";
+	if (shiftKey && shiftedKey !== undefined && shiftedKey >= 32) {
+		const shifted = normalizeKittyFunctionalCodepoint(shiftedKey);
+		if (shifted < KITTY_FUNCTIONAL_PUA_START || shifted > KITTY_FUNCTIONAL_PUA_END) {
+			return String.fromCodePoint(shifted);
+		}
+	}
+	if (cp >= 97 && cp <= 122) return shiftKey ? String.fromCharCode(cp - 32) : String.fromCharCode(cp);
+	if (cp >= 65 && cp <= 90) {
+		// Without Ctrl, Alt or Super the key types the letter as it is in the sequence, which Caps Lock can make a capital.
+		const typed = !held.altKey && !held.ctrlKey && !held.metaKey;
+		return shiftKey || typed ? String.fromCharCode(cp) : String.fromCharCode(cp + 32);
+	}
+	return cp >= 32 ? String.fromCodePoint(cp) : "";
+}
+
+function isPlainPrintableText(data: string): boolean {
+	if (data.length === 0) return false;
+	for (const ch of data) {
+		const code = ch.charCodeAt(0);
+		if (code < 32 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) return false;
+	}
+	return true;
+}
+
+export function describeKeyEvent(data: string): KeyEventInfo {
+	const kitty = parseKittySequence(data);
+	if (kitty) {
+		const held = modifiersOf(kitty.modifier);
+		const key = webKeyFromCodepoint(kitty.codepoint, kitty.shiftedKey, held);
+		return { key, ...held, repeat: kitty.eventType === "repeat" };
+	}
+
+	const modifyOther = parseModifyOtherKeysSequence(data);
+	if (modifyOther) {
+		const held = modifiersOf(modifyOther.modifier);
+		return { key: webKeyFromCodepoint(modifyOther.codepoint, undefined, held), ...held, repeat: false };
+	}
+
+	const repeat = isKeyRepeat(data);
+	if (data.length === 1 && data >= "A" && data <= "Z") {
+		return { key: data, shiftKey: true, altKey: false, ctrlKey: false, metaKey: false, repeat: false };
+	}
+
+	const parsedId = parseKey(data);
+	if (parsedId !== undefined) {
+		const parts = parseKeyId(parsedId);
+		if (parts) {
+			const special = WEB_SPECIAL_KEYS[parts.key];
+			const key =
+				special ??
+				(parts.key.length === 1 && parts.key >= "a" && parts.key <= "z"
+					? parts.shift
+						? parts.key.toUpperCase()
+						: parts.key
+					: parts.key);
+			return {
+				key,
+				shiftKey: parts.shift,
+				altKey: parts.alt,
+				ctrlKey: parts.ctrl,
+				metaKey: parts.super,
+				repeat,
+			};
+		}
+	}
+
+	// Legacy Alt+Shift+letter. parseKey() leaves it out: the hosts use it to tell key presses from other input.
+	const altShifted = _kittyProtocolActive ? undefined : /^\x1b([A-Z])$/.exec(data)?.[1];
+	if (altShifted !== undefined) {
+		return { key: altShifted, shiftKey: true, altKey: true, ctrlKey: false, metaKey: false, repeat: false };
+	}
+
+	if (isPlainPrintableText(data)) {
+		return { key: data, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, repeat: false };
+	}
+
+	return { key: "", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, repeat };
 }

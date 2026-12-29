@@ -5,7 +5,7 @@ import type { CompactionResult } from '#/features/compaction/types';
 import type { PermissionApprovalResultRecord } from '#/agent/permissionRules/permissionRules';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { AgentConfigUpdateData } from '#/agent/profile/profile';
-import type { TurnEndReason } from '#/agent/loop/turnEvents';
+import type { TurnEndedPayload } from '#/agent/loop/turnOps';
 import type { ErrorCode } from '#/errors';
 import type {
   GoalActor,
@@ -663,7 +663,7 @@ function readNumber(record: WireRecord, key: string): number | undefined {
   return typeof value === 'number' ? value : undefined;
 }
 
-function readTurnEndReason(value: unknown): TurnEndReason | undefined {
+function readTurnEndReason(value: unknown): TurnEndedPayload['reason'] | undefined {
   switch (value) {
     case 'completed':
     case 'cancelled':

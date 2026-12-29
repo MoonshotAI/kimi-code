@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useIsMobile, useNewSessionEnvironment } from '../../client/composables';
-import { Icon, isImeKeyEvent, MenuItem, MenuSearch, StatusDot, Switch, menuNavigationIndex } from '../../ui';
+import { Icon, isImeKeyEvent, MenuItem, MenuSearch, StatusDot, Switch, menuNavigationIndex, trackTooltipSurface } from '../../ui';
 import CreatePicker from './CreatePicker.vue';
 
 const props = defineProps<{
@@ -183,6 +183,7 @@ function setUseRemote(value: boolean): void {
 
 const hoverOpen = ref(false);
 let hoverTimer: ReturnType<typeof setTimeout> | null = null;
+trackTooltipSurface(() => hoverOpen.value && !open.value);
 
 function showHover(): void {
   if (isMobile.value || open.value || hoverTimer !== null) return;
@@ -302,7 +303,7 @@ onUnmounted(hideHover);
         <span class="wsb-foot-label">{{ t('worktreeCreate.branch.useRemote') }}</span>
         <Switch
           :model-value="view.useRemote"
-          :size="isMobile ? 'lg' : 'sm'"
+          :size="isMobile ? 'md' : 'sm'"
           :label="t('worktreeCreate.branch.useRemote')"
           @update:model-value="setUseRemote"
         />

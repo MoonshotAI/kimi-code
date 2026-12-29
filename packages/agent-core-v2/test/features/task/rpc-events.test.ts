@@ -587,6 +587,7 @@ describe('AgentTaskService — notification delivery', () => {
         acquire: () => {
           throw sessionOccupiedError('test-session');
         },
+        inFlightCount: () => 0,
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );
@@ -620,6 +621,7 @@ describe('AgentTaskService — notification delivery', () => {
         acquire: () => {
           throw sessionOccupiedError('test-session');
         },
+        inFlightCount: () => 0,
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );
@@ -676,6 +678,7 @@ describe('AgentTaskService — notification delivery', () => {
         acquire: () => {
           throw sessionOccupiedError('test-session');
         },
+        inFlightCount: () => 0,
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );
@@ -704,6 +707,7 @@ describe('AgentTaskService — notification delivery', () => {
         begin: () => {},
         tryAcquire: () => ({ sessionId: 'test-session', release }),
         acquire: () => ({ sessionId: 'test-session', release }),
+        inFlightCount: () => 0,
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
     );

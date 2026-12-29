@@ -37,18 +37,26 @@ vi.mock('../../../src/renderer/editor/transcript', async () => {
   };
 });
 
-vi.mock('../../../src/renderer/client/client', async () => {
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
   const vue = await import('vue');
   return {
-    useKimiWebClient: () => ({
-      experimentalFlags: vue.ref({}),
-      activeSessionId: vue.ref(null),
-      resolveImageUrl: (src: string) => src,
-      skills: vue.ref([{ name: 'review', path: '/work/A/review/SKILL.md' }]),
-      notify: vi.fn(),
-      unqueue,
-      cancelScheduledCompaction,
-    }),
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
+    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useWorkspaceFiles: () => ({ resolveImageUrl: (src: string) => src }),
+    useActiveSkills: () => ({ skills: vue.ref([{ name: 'review', path: '/work/A/review/SKILL.md' }]) }),
+    usePromptPipeline: () => ({ unqueue, cancelScheduledCompaction }),
+    useActiveSession: () => ({ activeSessionId: vue.ref(null) }),
+  };
+});
+vi.mock('../../../src/renderer/client/client', async () => {
+  return {
     getClientApi: () => ({}),
   };
 });
@@ -819,6 +827,35 @@ describe('ChatPane queue actions', () => {
     expect(unqueue).toHaveBeenCalledExactlyOnceWith('second');
     expect(onEditQueued).toHaveBeenCalledTimes(1);
   });
+
+  it('shows a message that is still being sent and lets the user act on it only once the server has it', async () => {
+    const entry: QueuedPromptView = { id: 'q1', text: 'Next', attachmentCount: 0 };
+    const queued = ref<QueuedPromptView[]>([{ ...entry, editable: false, sending: true }]);
+    const onSteerQueued = vi.fn();
+    const onEditQueued = vi.fn();
+    await mountPane(() => ({ turns: [], queued: queued.value, onSteerQueued, onEditQueued }));
+    const row = getByRole(host, 'button', { name: 'Next' });
+    const steer = getByRole(host, 'button', { name: msg('composer.queueSteer') });
+    const remove = getByRole(host, 'button', { name: msg('composer.remove') });
+
+    const grip = host.querySelector<HTMLElement>(`[title="${msg('composer.queueDragTitle')}"]`)!;
+    for (const button of [row, steer, remove]) button.click();
+    expect(grip.draggable).toBe(false);
+    expect(row.closest('[aria-busy="true"]')).not.toBeNull();
+    expect(onSteerQueued).not.toHaveBeenCalled();
+    expect(onEditQueued).not.toHaveBeenCalled();
+    expect(unqueue).not.toHaveBeenCalled();
+
+    queued.value = [entry];
+    await nextTick();
+    expect(getByRole(host, 'button', { name: 'Next' })).toBe(row);
+    expect(row.closest('[aria-busy="true"]')).toBeNull();
+    expect(grip.draggable).toBe(true);
+    steer.click();
+    remove.click();
+    expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith('q1');
+    expect(unqueue).toHaveBeenCalledExactlyOnceWith('q1');
+  });
 });
 
 describe('ChatPane worktree creation block', () => {
@@ -870,6 +907,31 @@ describe('ChatPane turn-boundary compaction', () => {
   const injectedSteerTurn = turn({ id: 'u-injected', role: 'user', no: 3, text: 'Already injected', steered: true, steerPhase: 'injected' });
   const unreadSteer = turn({ id: 'u-steer', role: 'user', no: 4, text: 'Steer note', steered: true, steerPhase: 'accepted' });
   const queued: QueuedPromptView[] = [{ id: 'q1', text: 'Queued next', attachmentCount: 0 }];
+
+  it('keeps the queued message available but hides steering only while compaction runs', async () => {
+    const compacting = ref(false);
+    const onSteerQueued = vi.fn();
+    const steer = { name: msg('composer.queueSteer') };
+    await mountPane(() => ({
+      turns: [runningAssistant],
+      working: true,
+      turnActive: true,
+      queued,
+      compaction: compacting.value ? { status: 'running' } : null,
+      onSteerQueued,
+    }));
+    expect(getByRole(host, 'button', steer)).toBeTruthy();
+
+    compacting.value = true;
+    await nextTick();
+    expect(getByRole(host, 'button', { name: queued[0]!.text })).toBeTruthy();
+    expect(queryByRole(host, 'button', steer)).toBeNull();
+
+    compacting.value = false;
+    await nextTick();
+    getByRole(host, 'button', steer).click();
+    expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith(queued[0]!.id);
+  });
 
   it('transitions scheduled, compacting, and settled compaction ahead of unread steers and the queue', async () => {
     const state = ref<{

@@ -306,6 +306,13 @@ export interface UploadFileOptions {
   readonly expiresInSec?: number;
 }
 
+/** Bytes and metadata of one attachment stored in a session's media store. */
+export interface SessionAttachmentContent {
+  readonly data: Uint8Array;
+  readonly mimeType: string;
+  readonly name: string;
+}
+
 export interface EditGoalObjectiveInput {
   readonly objective: string;
 }
@@ -340,6 +347,7 @@ export interface KimiHarnessOptions {
   readonly autoLoadConfig?: boolean | undefined;
   readonly uiMode?: string;
   readonly skillDirs?: readonly string[];
+  readonly agentFiles?: readonly string[];
   /**
    * UI surfaces this host can render, declared once per process and passed
    * into the engine through `BootstrapInput.args.uiCapabilities`. Engine
@@ -379,11 +387,6 @@ export interface CreateSessionOptions {
    * an agentfile discovered from the user/project agent directories.
    */
   readonly agentProfile?: string;
-  /**
-   * Explicit agentfiles (`--agent-file`) loaded for this session with the
-   * highest precedence; an invalid file fails session creation.
-   */
-  readonly agentFiles?: readonly string[];
   readonly sessionStartedProperties?: TelemetryProperties;
   /**
    * Print-mode (`kimi -p`) only: when the main agent ends a turn while
@@ -609,12 +612,15 @@ export interface SessionSummary {
   readonly archived?: boolean | undefined;
   readonly metadata?: JsonObject | undefined;
   readonly additionalDirs?: readonly string[];
+  /** The part of `additionalDirs` that belongs to this session alone; the rest is shared by the project. */
+  readonly sessionAdditionalDirs?: readonly string[];
   /** Terminal outcome of the session's latest main turn, when one ended. */
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
 }
 
 export interface AddAdditionalDirResult {
   readonly additionalDirs: readonly string[];
+  readonly sessionAdditionalDirs: readonly string[];
   readonly persisted: boolean;
 }
 

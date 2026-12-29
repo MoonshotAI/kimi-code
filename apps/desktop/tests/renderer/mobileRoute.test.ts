@@ -49,3 +49,11 @@ describe('mobile shell route mapping', () => {
     }
   });
 });
+
+describe('local mobile route device prefix cleanup', () => {
+  it('strips fake /devices/<id> prefix from local non-RC URLs and keeps root route state', () => {
+    const loc = { pathname: '/devices/dev-9/', search: '?mTab=devices' };
+    expect(buildMobileUrl(loc, null, 'devices')).toBe('/?mTab=devices');
+    expect(buildMobileUrl(loc, { kind: 'chat', sessionId: 's-1' }, 'sessions')).toBe('/sessions/s-1');
+  });
+});

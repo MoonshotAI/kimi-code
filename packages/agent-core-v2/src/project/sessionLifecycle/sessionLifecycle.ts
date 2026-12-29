@@ -1,11 +1,18 @@
+import { randomUUID } from 'node:crypto';
+
 import type { SyncDescriptor } from '#/_base/di/descriptors';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { type Event, type IWaitUntil } from '#/_base/event';
 import type { BindAgentInput } from '#/agent/profile/profile';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
+import type { AdditionalDirsMode } from '#/session/additionalDirs/additionalDirs';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import type { ClientKind } from '#/app/clientKind/clientKind';
+
+export function createSessionId(): string {
+  return `session_${randomUUID()}`;
+}
 
 export type SessionCreateSource = 'startup' | 'resume' | 'reclaimed' | 'fork';
 
@@ -31,13 +38,23 @@ export interface ForkSessionOptions {
   readonly title?: string;
   readonly metadata?: Record<string, unknown>;
   readonly turnIndex?: number;
+  readonly additionalDirs?: readonly string[];
   readonly clientKind?: ClientKind;
 }
 
 export interface ResumeSessionOptions {
   readonly additionalDirs?: readonly string[];
+  readonly additionalDirsMode?: AdditionalDirsMode;
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>;
   readonly disabledMcpSources?: readonly string[];
+}
+
+export function changesOpenSession(opts: ResumeSessionOptions | undefined): boolean {
+  return opts?.mcpServers !== undefined || requestsDirs(opts);
+}
+
+export function requestsDirs(opts: ResumeSessionOptions | undefined): boolean {
+  return opts?.additionalDirsMode === 'replace' || (opts?.additionalDirs?.length ?? 0) > 0;
 }
 
 export interface MoveSessionOptions {
@@ -68,6 +85,7 @@ export interface SessionWillCloseEvent {
   readonly sessionId: string;
   readonly handle: ISessionScopeHandle;
   readonly reason: SessionCloseReason;
+  readonly suppressExternalHooks?: boolean;
 }
 
 export interface SessionArchivedEvent {

@@ -1,5 +1,47 @@
 # @moonshot-ai/kimi-code-sdk
 
+## 0.27.0
+
+### Minor Changes
+
+- [#5739](https://github.com/MoonshotAI/kimi-code/pull/5739) [`661fa2e`](https://github.com/MoonshotAI/kimi-code/commit/661fa2ec4cddc09d287d0a84f2208a6b2de2a744) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Add optional `continueIfPaused` and `continueIfBlocked` options to session goal resume so callers can let the runtime start a goal continuation when idle or adopt the running turn.
+
+- [#6455](https://github.com/MoonshotAI/kimi-code/pull/6455) [`716027a`](https://github.com/MoonshotAI/kimi-code/commit/716027a41e8dde6463f6b8bfa42a9769b65dc07f) Thanks [@sailist](https://github.com/sailist)! - Resolve prompt submissions once the prompt is admitted instead of after turn launch. Skill prompt and activation submissions now resolve with a submission receipt carrying `promptId`, `createdAt`, `state`, and `steered` rather than `turnId`, steering receipts likewise omit `turnId`, and skill activation accepts an optional `promptId` option. Because a subagent prompt is admitted without waiting for its turn to start, the parent's `subagent.spawned` / `subagent.started` and task `tool.updated` events now arrive before the subagent's own `turn.prompt` / `turn.started` / `turn.step.started` events.
+
+- [#6472](https://github.com/MoonshotAI/kimi-code/pull/6472) [`5787b63`](https://github.com/MoonshotAI/kimi-code/commit/5787b638d9485ecf2197556c7a46902c934d95aa) Thanks [@liruifengv](https://github.com/liruifengv)! - Expose `providerRegistries` in the config shape and `registry` on providers, and drop a provider registry when `removeProvider` removes its last provider.
+
+- [#5490](https://github.com/MoonshotAI/kimi-code/pull/5490) [`b3866ec`](https://github.com/MoonshotAI/kimi-code/commit/b3866ec20cdc033807ba73f9537c823489c96a24) Thanks [@7Sageer](https://github.com/7Sageer)! - Support `followMain`, `providers`, `rule`, per-model `{ description, effort }` entries, and merge-patch `null` deletion in `SecondaryModelConfig`.
+
+### Patch Changes
+
+- [#6060](https://github.com/MoonshotAI/kimi-code/pull/6060) [`dba7ce9`](https://github.com/MoonshotAI/kimi-code/commit/dba7ce9f40e5fa8217d41b8d89666afc8c5b64be) Thanks [@7Sageer](https://github.com/7Sageer)! - Add opt-in Auto Review for Bash and MCP tool calls that Always Ask would prompt for, with session- and agent-scoped review services, ancestry authorization and call-decision snapshots, fallback to native permission handling when the reviewer is unavailable, and optional `approval_detail` fields and `auto_review.*` events across KAP, SDK, and ACP.
+
+- [#6456](https://github.com/MoonshotAI/kimi-code/pull/6456) [`306a79b`](https://github.com/MoonshotAI/kimi-code/commit/306a79b7c4888244dcbf723a1d36153c2c95fa6f) Thanks [@sailist](https://github.com/sailist)! - Clearing the session context during a running turn now waits for that turn to end, clears the context, and then lets queued prompts run, instead of clearing history under the running turn.
+
+- [#6661](https://github.com/MoonshotAI/kimi-code/pull/6661) [`25bb7ed`](https://github.com/MoonshotAI/kimi-code/commit/25bb7ed9a53562fe45cf722b91e65fb97603a55d) Thanks [@RealKai42](https://github.com/RealKai42)! - Report unknown MCP tool outcomes to the model when replies are lost and preserve automatic recovery for connections closed before a call.
+
+- [#6651](https://github.com/MoonshotAI/kimi-code/pull/6651) [`f7bd4ca`](https://github.com/MoonshotAI/kimi-code/commit/f7bd4cabd7a893093968c4e62e181231d6d7d743) Thanks [@RealKai42](https://github.com/RealKai42)! - Treat MCP response validation errors as protocol failures and stop retrying tool calls that returned malformed results.
+
+- [#6689](https://github.com/MoonshotAI/kimi-code/pull/6689) [`03e730f`](https://github.com/MoonshotAI/kimi-code/commit/03e730fa4d1a8f0760e8eb39e3e07d5699194cd1) Thanks [@wbxl2000](https://github.com/wbxl2000)! - Add the `git` plugin source kind to plugin summaries.
+
+- [#6743](https://github.com/MoonshotAI/kimi-code/pull/6743) [`393b5fa`](https://github.com/MoonshotAI/kimi-code/commit/393b5fafdccf5789a749674ed7dbc47c9db6f3d0) Thanks [@liruifengv](https://github.com/liruifengv)! - Suppress session-start refreshes for every plugin skill source change batch belonging to one plugin mutation, and only emit the no-active-session-starts reminder when the session previously rendered plugin session-start guidance.
+
+- [#6743](https://github.com/MoonshotAI/kimi-code/pull/6743) [`393b5fa`](https://github.com/MoonshotAI/kimi-code/commit/393b5fafdccf5789a749674ed7dbc47c9db6f3d0) Thanks [@liruifengv](https://github.com/liruifengv)! - Report installation of an already-installed plugin as an update rather than a fresh install, and do not emit plugin-change reminders for plugin updates.
+
+- [#6760](https://github.com/MoonshotAI/kimi-code/pull/6760) [`702e099`](https://github.com/MoonshotAI/kimi-code/commit/702e099b8d8fcef2f87921e4364c18c1ddba666a) Thanks [@RealKai42](https://github.com/RealKai42)! - Report a reason when a model provider answers an HTTP error without a usable message. A body that is not JSON now yields the HTML page title or up to 300 characters of its plain text, and an error payload whose message would be empty names the HTTP status, for example `HTTP 502 Bad Gateway`. Google GenAI errors no longer carry whole HTML pages.
+
+- [#6474](https://github.com/MoonshotAI/kimi-code/pull/6474) [`3de2880`](https://github.com/MoonshotAI/kimi-code/commit/3de2880460f989d40fc886e4fe1328a850f96e3b) Thanks [@liruifengv](https://github.com/liruifengv)! - Record a provider removed by `removeProvider` in its provider registry's `exclude` list so refreshes do not bring it back.
+
+- [#6625](https://github.com/MoonshotAI/kimi-code/pull/6625) [`fba05fe`](https://github.com/MoonshotAI/kimi-code/commit/fba05fe11870560d3235453eb4bd5e4d0d66ae06) Thanks [@RealKai42](https://github.com/RealKai42)! - Restore empty tool arguments from older sessions as an empty object when the original argument bytes are absent.
+
+- [#6660](https://github.com/MoonshotAI/kimi-code/pull/6660) [`a053884`](https://github.com/MoonshotAI/kimi-code/commit/a0538842bb5e87affd06fd429de4d79723aff810) Thanks [@RealKai42](https://github.com/RealKai42)! - Settle buffered tool results and follow-up messages before applying a compaction record during session recovery.
+
+- [#6635](https://github.com/MoonshotAI/kimi-code/pull/6635) [`cf2de54`](https://github.com/MoonshotAI/kimi-code/commit/cf2de54873a193d1714114e14b32782d9abb0053) Thanks [@RealKai42](https://github.com/RealKai42)! - Refresh stale sessions before edits, report conflicts with an active writer, and wait for edits to reach storage before confirming them.
+
+- [#6752](https://github.com/MoonshotAI/kimi-code/pull/6752) [`f36086c`](https://github.com/MoonshotAI/kimi-code/commit/f36086cd81b196f75c5afcbee90434342a6716a4) Thanks [@RealKai42](https://github.com/RealKai42)! - Carry the provider's error message, code, and status into the failure of a subagent whose model request is rejected or runs out of retries, so tool results, background task notifications, and `subagent.failed` events no longer contain `[object Object]`. Such foreground subagents now report `stop_reason: provider_error`, and a status-less stream error whose message describes a rate limit requeues its swarm member.
+
+- [#6454](https://github.com/MoonshotAI/kimi-code/pull/6454) [`34f7a9f`](https://github.com/MoonshotAI/kimi-code/commit/34f7a9fd26e1a245bae9da2d07047451fdd0eaf4) Thanks [@sailist](https://github.com/sailist)! - Open a step only for each model-and-tool cycle while appending input messages at turn level inside a single turn lifecycle, record prompts blocked at turn start as payload-only appends so their text never enters the model context or the session log, carry authoritative origin, prompt ids, and converged outcomes on turn start and end events, and run post-turn scheduling outside the durable commit critical section. A prompt blocked by a hook now ends with a paired `turn.started` / `turn.ended` whose outcome is `blocked`, whose error carries the hook reason, and whose `promptIds` name the blocked prompts; KAP turns expose the same ids as an optional `prompt_ids`.
+
 ## 0.26.2
 
 ### Patch Changes

@@ -4,15 +4,21 @@ export function ranSelfTests(jobs) {
   return !jobs.some(({ steps }) => steps?.some(({ name, conclusion }) => name === SELF_TESTS_LEFT_OUT && conclusion === 'success'));
 }
 
-export async function recentRuns({ get, repo, workflow, event, status, currentRunId, createdBefore, most }) {
-  const filters = ['branch=main', `event=${event}`, `per_page=${most + 1}`];
+export function isNightlyRun(run) {
+  const hour = new Date(run.createdAt).getUTCHours();
+  return hour >= 19 && hour < 23;
+}
+
+export async function recentRuns({ get, repo, workflow, event, status, currentRunId, createdBefore, most, match }) {
+  const filters = ['branch=main', `event=${event}`, `per_page=${match === undefined ? most + 1 : 100}`];
   if (status !== undefined) filters.push(`status=${status}`);
   if (createdBefore !== undefined) filters.push(`created=${encodeURIComponent(`<${createdBefore}`)}`);
   const { workflow_runs: runs } = await get(`repos/${repo}/actions/workflows/${workflow}/runs?${filters.join('&')}`);
   return runs
     .filter(entry => String(entry.id) !== String(currentRunId))
-    .slice(0, most)
-    .map(entry => ({ id: entry.id, attempt: entry.run_attempt, sha: entry.head_sha, url: entry.html_url, event: entry.event, createdAt: entry.created_at, completed: entry.status === 'completed' }));
+    .map(entry => ({ id: entry.id, attempt: entry.run_attempt, sha: entry.head_sha, url: entry.html_url, event: entry.event, createdAt: entry.created_at, completed: entry.status === 'completed', conclusion: entry.conclusion }))
+    .filter(run => match === undefined || match(run))
+    .slice(0, most);
 }
 
 export async function commitsBetween({ get, repo, base, head }) {

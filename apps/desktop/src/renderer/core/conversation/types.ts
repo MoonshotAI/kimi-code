@@ -59,8 +59,10 @@ export interface ConversationRequestDebug {
   readonly usage?: ConversationUsage;
   readonly timing?: ConversationRequestTiming;
   readonly provider?: string;
+  readonly protocol?: string;
   readonly model?: string;
   readonly request_id?: string;
+  readonly thinking_effort?: string;
 }
 
 interface ConversationItemBase {

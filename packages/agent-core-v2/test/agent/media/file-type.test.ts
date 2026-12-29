@@ -421,6 +421,17 @@ describe('sniffImageDimensions', () => {
     expect(sniffImageDimensions(data)).toEqual({ width: 16383, height: 1 });
   });
 
+  it.each([
+    { between: 'padding bytes', bytes: [0x00, 0x00, 0x00] },
+    { between: 'a second start marker', bytes: [0xff, 0xd8] },
+    { between: 'restart markers', bytes: [0xff, 0xd0, 0xff, 0xd7] },
+  ])('reads the size of a JPEG with $between before the frame header', ({ bytes }) => {
+    const jpeg = buildJpeg(100, 700);
+    const data = Buffer.concat([jpeg.subarray(0, 2), Buffer.from(bytes), jpeg.subarray(2)]);
+
+    expect(sniffImageDimensions(data)).toEqual({ width: 100, height: 700 });
+  });
+
   it('keeps JPEG height/width order distinct (non-square frame)', () => {
     const data = buildJpeg(100, 700);
     expect(sniffImageDimensions(data)).toEqual({ width: 100, height: 700 });

@@ -24,6 +24,8 @@ import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapsho
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
 
+import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
+import { SessionAdmissionService } from '#/app/sessionAdmission/sessionAdmissionService';
 import { registerAppendLogStore } from '../../persistence/appendLog';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubSessionIndexMirror } from '../../app/sessionIndex/stubs';
@@ -42,6 +44,7 @@ describe('SessionSnapshotService', () => {
     ix.stub(IBootstrapService, stubBootstrap());
     ix.stub(ISessionIndexMirror, stubSessionIndexMirror());
     ix.stub(ISessionLockService, new InMemorySessionLockService());
+    ix.stub(ISessionAdmission, new SessionAdmissionService());
     ix.stub(ISessionContext, makeSessionContext({
       sessionId: 's1',
       workspaceId: 'wd_test',
@@ -86,6 +89,7 @@ describe('SessionSnapshotService', () => {
     reloaded.stub(ILogService, stubLog());
     reloaded.stub(ISessionIndexMirror, stubSessionIndexMirror());
     reloaded.stub(ISessionLockService, ix.get(ISessionLockService));
+    reloaded.stub(ISessionAdmission, new SessionAdmissionService());
     reloaded.stub(ISessionContext, ix.get(ISessionContext));
     reloaded.stub(ISessionProjectInfo, ix.get(ISessionProjectInfo));
     reloaded.set(ISessionStateService, new SyncDescriptor(SessionStateService));

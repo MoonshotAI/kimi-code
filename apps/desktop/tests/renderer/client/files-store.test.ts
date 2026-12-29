@@ -6,7 +6,8 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
-import { useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';
+import { clearImageBlobCache, invalidateImageBlobUrl, invalidateImageBlobsForSession, useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';
+import { retainImageObjectUrl } from '../../../src/renderer/core/lib';
 import { useFileDiffs } from '../../../src/renderer/client/composables/useFileDiffs';
 import { filesStore } from '../../../src/renderer/client/stores/files';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
@@ -15,6 +16,7 @@ import { workspacesStore } from '../../../src/renderer/client/stores/workspaces'
 
 const {
   loadGitStatus,
+  observeSessionMoves,
   probeWorkspacePath,
   readWorkspaceFileBlob,
   getFileDownloadUrl,
@@ -63,9 +65,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearImageBlobCache();
   resetClientApi();
   resetKimiClientDeps();
   setProductTracker(noopProductTracker);
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('filesStore loadGitStatus', () => {
@@ -456,6 +461,19 @@ describe('filesStore resolveImageUrl', () => {
     expect(apiMock.readHostFileContent).toHaveBeenCalledWith('/Users/alice/My Cat.png');
   });
 
+  it('reads an image written with a Windows home path from the home directory', async () => {
+    initClientApi(createFakeKimiWebApi({
+      ...apiMock,
+      getFsHome: async () => ({ home: 'C:\\Users\\me', recentRoots: [] }),
+    } as unknown as KimiWebApi));
+    sessionsStore().setSessions([{ id: 's1', cwd: 'D:\\work' } as never]);
+    sessionsStore().setActiveSessionId('s1');
+    apiMock.readHostFileContent.mockResolvedValue({ isBinary: true, encoding: 'base64', mime: 'image/png', content: 'QUJD' });
+
+    expect(await resolveImageUrl('~\\Pictures\\cat.png')).toBe('data:image/png;base64,QUJD');
+    expect(apiMock.readHostFileContent).toHaveBeenCalledWith('C:\\Users\\me\\Pictures\\cat.png');
+  });
+
   it('keeps literal percent names and Windows file URLs intact when reading from the host', async () => {
     sessionsStore().setSessions([{ id: 's1', cwd: '/repo/app' } as never]);
     sessionsStore().setActiveSessionId('s1');
@@ -471,7 +489,7 @@ describe('filesStore resolveImageUrl', () => {
   it('streams local images larger than the 10 MiB read limit as bounded object URLs', async () => {
     const createObjectURL = vi.fn(() => 'blob:large-image');
     const revokeObjectURL = vi.fn();
-    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
     try {
       sessionsStore().setSessions([{ id: 's1', cwd: '/repo/app' } as never]);
       sessionsStore().setActiveSessionId('s1');
@@ -488,6 +506,262 @@ describe('filesStore resolveImageUrl', () => {
       apiMock.downloadHostFile.mockRejectedValue(new FileTooLargeError({ size: 80 * 1024 * 1024, limit: 50 * 1024 * 1024 }));
       expect(await resolveImageUrl('/elsewhere/huge.png')).toBe('/elsewhere/huge.png');
     } finally {
+      clearImageBlobCache();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('deduplicates concurrent streamed blob requests for the same large local image', async () => {
+    const createObjectURL = vi.fn(() => 'blob:shared-large-image');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([{ id: 's-dedup', cwd: '/repo/app' } as never]);
+      sessionsStore().setActiveSessionId('s-dedup');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+      let finishDownload!: (blob: Blob) => void;
+      apiMock.downloadSessionFile.mockImplementation(() => new Promise<Blob>((resolve) => { finishDownload = resolve; }));
+
+      const first = resolveImageUrl('assets/concurrent-big.png');
+      const second = resolveImageUrl('assets/concurrent-big.png');
+      await vi.waitFor(() => expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(1));
+      finishDownload(new Blob(['shared'], { type: 'image/png' }));
+
+      expect(await Promise.all([first, second])).toEqual(['blob:shared-large-image', 'blob:shared-large-image']);
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(1);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+    } finally {
+      clearImageBlobCache();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('recovers after a synchronous throw while starting a streamed blob download', async () => {
+    const createObjectURL = vi.fn(() => 'blob:recovered-large-image');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([{ id: 's-sync-throw', cwd: '/repo/app' } as never]);
+      sessionsStore().setActiveSessionId('s-sync-throw');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+      apiMock.downloadSessionFile
+        .mockImplementationOnce(() => {
+          throw new Error('host not ready');
+        })
+        .mockResolvedValueOnce(new Blob(['recovered'], { type: 'image/png' }));
+
+      expect(await resolveImageUrl('assets/sync-throw-big.png')).toBe('assets/sync-throw-big.png');
+      expect(await resolveImageUrl('assets/sync-throw-big.png')).toBe('blob:recovered-large-image');
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+    } finally {
+      clearImageBlobCache();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('defers LRU blob eviction release across the microtask turn so concurrent callers can retain evicted URLs', async () => {
+    vi.useFakeTimers();
+    let seq = 0;
+    const createObjectURL = vi.fn(() => `blob:lru-${++seq}`);
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([{ id: 's-lru', cwd: '/repo/app' } as never]);
+      sessionsStore().setActiveSessionId('s-lru');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+      const resolvers: Array<(blob: Blob) => void> = [];
+      let notifyAllStarted!: () => void;
+      const allStarted = new Promise<void>((resolve) => { notifyAllStarted = resolve; });
+      apiMock.downloadSessionFile.mockImplementation(() => new Promise<Blob>((resolve) => {
+        resolvers.push(resolve);
+        if (resolvers.length === 3) notifyAllStarted();
+      }));
+
+      const first = resolveImageUrl('assets/a.png');
+      const second = resolveImageUrl('assets/b.png');
+      const third = resolveImageUrl('assets/c.png');
+      await allStarted;
+
+      const bigBlob = (size: number) => ({ size, type: 'image/png' } as Blob);
+      resolvers[0]!(bigBlob(30 * 1024 * 1024));
+      resolvers[1]!(bigBlob(30 * 1024 * 1024));
+      resolvers[2]!(bigBlob(30 * 1024 * 1024));
+
+      const [urlA, urlB, urlC] = await Promise.all([first, second, third]);
+      expect([urlA, urlB, urlC]).toEqual(['blob:lru-1', 'blob:lru-2', 'blob:lru-3']);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+
+      const releaseA = retainImageObjectUrl(urlA);
+      expect(releaseA).toBeTypeOf('function');
+      vi.advanceTimersByTime(0);
+      expect(revokeObjectURL).not.toHaveBeenCalledWith(urlA);
+
+      releaseA!();
+      expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith(urlA);
+    } finally {
+      clearImageBlobCache();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('revokes unretained LRU-evicted blobs after the deferred macrotask completes', async () => {
+    vi.useFakeTimers();
+    let seq = 0;
+    const createObjectURL = vi.fn(() => `blob:unretained-${++seq}`);
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([{ id: 's-lru-drop', cwd: '/repo/app' } as never]);
+      sessionsStore().setActiveSessionId('s-lru-drop');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+      apiMock.downloadSessionFile.mockImplementation(async () => ({ size: 30 * 1024 * 1024, type: 'image/png' } as Blob));
+
+      const urlA = await resolveImageUrl('assets/a.png');
+      await resolveImageUrl('assets/b.png');
+      await resolveImageUrl('assets/c.png');
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(0);
+      expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith(urlA);
+    } finally {
+      clearImageBlobCache();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('invalidates individual blob URLs, session-scoped inside/outside blobs, and in-flight downloads cleanly', async () => {
+    let seq = 0;
+    const createObjectURL = vi.fn(() => `blob:inv-${++seq}`);
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([
+        { id: 's1', cwd: '/repo/one' } as never,
+        { id: 's2', cwd: '/repo/two' } as never,
+      ]);
+      sessionsStore().setActiveSessionId('s1');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+      apiMock.readHostFileContent.mockRejectedValue(new FileTooLargeError({ size: 12 * 1024 * 1024, limit: 10_485_760 }));
+      apiMock.downloadSessionFile.mockImplementation(async () => new Blob(['session'], { type: 'image/png' }));
+      apiMock.downloadHostFile.mockImplementation(async () => new Blob(['host'], { type: 'image/png' }));
+
+      const firstInside = await resolveImageUrl('assets/chart.png');
+      expect(firstInside).toBe('blob:inv-1');
+      expect(await resolveImageUrl('assets/chart.png')).toBe('blob:inv-1');
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(1);
+
+      invalidateImageBlobUrl(firstInside);
+      expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith(firstInside);
+
+      const refreshedInside = await resolveImageUrl('assets/chart.png');
+      expect(refreshedInside).toBe('blob:inv-2');
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
+
+      const outsideS1 = await resolveImageUrl('/elsewhere/shared.png');
+      expect(outsideS1).toBe('blob:inv-3');
+
+      sessionsStore().setActiveSessionId('s2');
+      const outsideS2 = await resolveImageUrl('/elsewhere/shared.png');
+      expect(outsideS2).toBe('blob:inv-4');
+
+      sessionsStore().setActiveSessionId('s1');
+      let resolveInFlight!: (blob: Blob) => void;
+      apiMock.downloadSessionFile.mockImplementationOnce(() => new Promise<Blob>((resolve) => { resolveInFlight = resolve; }));
+      const inFlight = resolveImageUrl('assets/late.png');
+      await vi.waitFor(() => expect(resolveInFlight).toBeTypeOf('function'));
+
+      invalidateImageBlobsForSession('s1');
+      expect(revokeObjectURL).toHaveBeenCalledWith(refreshedInside);
+      expect(revokeObjectURL).toHaveBeenCalledWith(outsideS1);
+      expect(revokeObjectURL).not.toHaveBeenCalledWith(outsideS2);
+
+      resolveInFlight(new Blob(['stale'], { type: 'image/png' }));
+      expect(await inFlight).toBe('assets/late.png');
+
+      apiMock.downloadSessionFile.mockResolvedValueOnce(new Blob(['fresh'], { type: 'image/png' }));
+      expect(await resolveImageUrl('assets/late.png')).toBe('blob:inv-5');
+    } finally {
+      clearImageBlobCache();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('invalidates cached streamed blobs when a session moves to a different cwd', async () => {
+    let seq = 0;
+    const createObjectURL = vi.fn(() => `blob:move-${++seq}`);
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    const stop = observeSessionMoves();
+    try {
+      sessionsStore().setSessions([{ id: 's-move', cwd: '/repo/a' } as never]);
+      sessionsStore().setActiveSessionId('s-move');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+      apiMock.downloadSessionFile.mockImplementation(async () => new Blob(['moved'], { type: 'image/png' }));
+      apiMock.getGitStatus.mockResolvedValue({ available: true, entries: [], pullRequest: null });
+
+      const beforeMove = await resolveImageUrl('assets/shot.png');
+      expect(beforeMove).toBe('blob:move-1');
+
+      sessionsStore().setSessions([{ id: 's-move', cwd: '/repo/b' } as never]);
+      await vi.waitFor(() => expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith(beforeMove));
+
+      const afterMove = await resolveImageUrl('assets/shot.png');
+      expect(afterMove).toBe('blob:move-2');
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      clearImageBlobCache();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('retries an in-flight streamed blob on refresh invalidation and aborts on session switch', async () => {
+    let seq = 0;
+    const createObjectURL = vi.fn(() => `blob:refresh-${++seq}`);
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([
+        { id: 's1', cwd: '/repo/one' } as never,
+        { id: 's2', cwd: '/repo/two' } as never,
+      ]);
+      sessionsStore().setActiveSessionId('s1');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+
+      let finishStale!: (blob: Blob) => void;
+      let finishFresh!: (blob: Blob) => void;
+      apiMock.downloadSessionFile
+        .mockImplementationOnce(() => new Promise<Blob>((resolve) => { finishStale = resolve; }))
+        .mockImplementationOnce(() => new Promise<Blob>((resolve) => { finishFresh = resolve; }));
+
+      const firstCaller = resolveImageUrl('assets/chart.png');
+      await vi.waitFor(() => expect(finishStale).toBeTypeOf('function'));
+
+      invalidateImageBlobsForSession('s1', { reason: 'refresh' });
+      const secondCaller = resolveImageUrl('assets/chart.png');
+      await vi.waitFor(() => expect(finishFresh).toBeTypeOf('function'));
+
+      finishStale(new Blob(['stale'], { type: 'image/png' }));
+      finishFresh(new Blob(['fresh'], { type: 'image/png' }));
+
+      expect(await Promise.all([firstCaller, secondCaller])).toEqual(['blob:refresh-1', 'blob:refresh-1']);
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+
+      let finishRead!: (err: unknown) => void;
+      apiMock.readFile.mockImplementationOnce(() => new Promise((_resolve, reject) => { finishRead = reject; }));
+      const switchedCall = resolveImageUrl('assets/other.png');
+      await vi.waitFor(() => expect(finishRead).toBeTypeOf('function'));
+      sessionsStore().setActiveSessionId('s2');
+      finishRead(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r2' }));
+
+      expect(await switchedCall).toBe('assets/other.png');
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledTimes(2);
+    } finally {
+      clearImageBlobCache();
       vi.unstubAllGlobals();
     }
   });

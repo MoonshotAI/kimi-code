@@ -13,6 +13,7 @@ import {
   safeRemove,
   type DroppedItem,
 } from '../../core/lib';
+import { getClientApi } from '../client/api';
 import { promptAttachmentToTurnAttachment } from '../client/attachmentsToContent';
 import type { PromptAttachment } from '../client/types';
 
@@ -22,7 +23,7 @@ type UploadImage = (
 ) => Promise<{ fileId: string; name: string; mediaType: string } | null>;
 
 export interface AttachmentUploadDeps {
-  api: Pick<KimiWebApi, 'getFileBlob' | 'getSessionMediaBlob' | 'getFileUrl' | 'getSessionMediaUrl'>;
+  api?: Pick<KimiWebApi, 'getFileBlob' | 'getSessionMediaBlob' | 'getFileUrl' | 'getSessionMediaUrl'>;
   uploadImage: () => UploadImage | undefined;
   sessionId: () => string | undefined;
   insertFolderPaths?: (paths: string[]) => void;
@@ -59,7 +60,9 @@ function resetAllDragOver(): void {
 }
 
 export function useAttachmentUpload(deps: AttachmentUploadDeps) {
-  const { api, uploadImage, sessionId, insertFolderPaths, insertFileAttachment, insertFileAttachments, adoptFileAttachment, adoptMediaAttachment } = deps;
+  const { uploadImage, sessionId, insertFolderPaths, insertFileAttachment, insertFileAttachments, adoptFileAttachment, adoptMediaAttachment } = deps;
+
+  const api = () => deps.api ?? getClientApi();
 
   const fileInputRef = ref<HTMLInputElement | null>(null);
   const isDragOver = ref(false);
@@ -87,7 +90,7 @@ export function useAttachmentUpload(deps: AttachmentUploadDeps) {
 
   function adoptDrafts(drafts: readonly PersistedAttachmentDraft[]): void {
     for (const att of drafts) {
-      const turn = promptAttachmentToTurnAttachment(api, att);
+      const turn = promptAttachmentToTurnAttachment(api(), att);
       if (turn.kind === 'file') adoptFileAttachment?.(turn);
       else adoptMediaAttachment?.(turn);
     }

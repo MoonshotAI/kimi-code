@@ -31,24 +31,27 @@ const mockGetUsage = vi.fn().mockResolvedValue({ kind: 'ok', quota: { usages: {}
 const mockUpdateConfig = vi.fn().mockResolvedValue(undefined);
 const mockNotify = vi.fn();
 
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ config: mockConfig, updateConfig: mockUpdateConfig }),
+    warningsStore: () => vue.reactive({ pushWarning: mockNotify }),
+    authStore: () => vue.reactive({
+      managedProviderStatus: mockManagedProviderStatus,
+      managedUserInfo: mockManagedUserInfo,
+      managedWorkspaces: mockManagedWorkspaces,
+      managedWorkspacesLoading: mockManagedWorkspacesLoading,
+      managedWorkspacesError: mockManagedWorkspacesError,
+      hasBusinessWorkspace: mockHasBusinessWorkspace,
+      switchingWorkspaceKey: mockSwitchingWorkspaceKey,
+      probeMembership: mockProbeManagedMembership,
+      reloadManagedWorkspaces: mockReloadManagedWorkspaces,
+    }),
+  };
+});
 vi.mock('../../src/renderer/client/client', () => ({
   toast: (...args: unknown[]) => mockToast(...args),
-  useKimiWebClient: () => ({
-    config: mockConfig,
-    managedProviderStatus: mockManagedProviderStatus,
-    managedUserInfo: mockManagedUserInfo,
-    managedWorkspaces: mockManagedWorkspaces,
-    managedWorkspacesLoading: mockManagedWorkspacesLoading,
-    managedWorkspacesError: mockManagedWorkspacesError,
-    hasBusinessWorkspace: mockHasBusinessWorkspace,
-    switchingWorkspaceKey: mockSwitchingWorkspaceKey,
-    probeManagedMembership: mockProbeManagedMembership,
-    reloadManagedWorkspaces: mockReloadManagedWorkspaces,
-    switchManagedWorkspace: mockSwitchManagedWorkspace,
-    getUsage: mockGetUsage,
-    updateConfig: mockUpdateConfig,
-    notify: mockNotify,
-  }),
 }));
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
@@ -56,6 +59,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
+    useManagedAccount: () => ({ switchManagedWorkspace: mockSwitchManagedWorkspace, getUsage: mockGetUsage }),
   };
 });
 
@@ -214,7 +218,7 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
       expect(onUpdateModelValue).toHaveBeenCalledExactlyOnceWith(false);
       expect(open.value).toBe(false);
       expect(mockToast).toHaveBeenCalledExactlyOnceWith({
-        variant: 'success',
+        tone: 'success',
         position: 'bottom-right',
         title: '当前身份已切换为「Acme Studio」，后续用量计入对应空间',
       });
@@ -264,7 +268,7 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
         '   ',
       );
       expect(mockToast).toHaveBeenCalledExactlyOnceWith({
-        variant: 'success',
+        tone: 'success',
         position: 'bottom-right',
         title: toastTitle,
       });
@@ -314,7 +318,7 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
     await nextTick();
 
     expect(mockToast).toHaveBeenNthCalledWith(1, {
-      variant: 'danger',
+      tone: 'danger',
       position: 'bottom-right',
       title: '企业空间已停用',
       message: '请联系企业管理员恢复使用',
@@ -327,7 +331,7 @@ describe('MobileSettingsSheet enterprise workspace behavior', () => {
     await nextTick();
 
     expect(mockToast).toHaveBeenNthCalledWith(2, {
-      variant: 'danger',
+      tone: 'danger',
       position: 'bottom-right',
       title: '切换工作空间失败',
       message: 'Workspace service temporarily unavailable',

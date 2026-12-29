@@ -1,7 +1,7 @@
 import picomatch from 'picomatch';
 
 import { Error2, ErrorCodes } from '#/errors';
-import type { PermissionRule } from './permissionRules';
+import type { PermissionRule, PermissionRuleDecision } from './permissionRules';
 
 export interface ParsedPattern {
   readonly toolName: string;
@@ -11,7 +11,7 @@ export interface ParsedPattern {
 export type ParsedPermissionPattern = ParsedPattern;
 
 export interface PermissionRuleMatchExecution {
-  readonly matchesRule?: ((ruleArgs: string) => boolean) | undefined;
+  readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
 }
 
 export type PermissionRuleMatchStrategy = 'tool_name_only' | 'matches_rule';
@@ -76,7 +76,7 @@ export function matchPermissionRule({
     return { rule, strategy: 'tool_name_only', hasRuleArgs: false };
   }
 
-  return execution.matchesRule?.(parsed.argPattern) === true
+  return execution.matchesRule?.(parsed.argPattern, rule.decision) === true
     ? { rule, strategy: 'matches_rule', hasRuleArgs: true }
     : undefined;
 }

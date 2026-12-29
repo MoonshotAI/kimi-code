@@ -45,8 +45,6 @@ const props = defineProps<{
   pinnedWorkspaceIds?: readonly string[];
   workspaceRowCount?: number;
   activeId: string;
-  pendingBySession: Record<string, { approvals: number; questions: number }>;
-  unreadBySession: Record<string, boolean>;
   stateTag?: 'open' | 'done';
   flashSessionId?: string | null;
   flashWorkspaceId?: string | null;
@@ -643,9 +641,6 @@ const {
               :show-pinned-workspace="showPinnedWorkspace"
               :session="entry.session"
               :active="entry.session.id === activeId"
-              :approval-count="pendingBySession[entry.session.id]?.approvals ?? 0"
-              :question-count="pendingBySession[entry.session.id]?.questions ?? 0"
-              :unread="unreadBySession[entry.session.id] ?? false"
               :state-tag="props.stateTag"
               :data-session-id="entry.session.id"
               :class="{ 'se-locate-flash': flashSessionId === entry.session.id }"

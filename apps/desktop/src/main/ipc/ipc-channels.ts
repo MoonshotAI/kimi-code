@@ -7,8 +7,10 @@ export const IPC = {
   serverCredential: 'kimi:server-credential',
   dialogOpen: 'kimi:dialog-open',
   dialogSave: 'kimi:dialog-save',
+  saveFile: 'kimi:save-file',
   openInList: 'kimi:open-in-list',
   openInApp: 'kimi:open-in',
+  openInRemote: 'kimi:open-in-remote',
   isFullscreen: 'kimi:is-fullscreen',
   menuAction: 'kimi:menu-action',
   menuPopup: 'kimi:menu-popup',
@@ -29,6 +31,7 @@ export const IPC = {
   prPreviewGetState: 'kimi:pr-preview-get-state',
   prPreviewCheckUpdate: 'kimi:pr-preview-check-update',
   prPreviewStart: 'kimi:pr-preview-start',
+  prPreviewOpenWindow: 'kimi:pr-preview-open-window',
   prPreviewCancel: 'kimi:pr-preview-cancel',
   prPreviewExit: 'kimi:pr-preview-exit',
   prPreviewDismissRollback: 'kimi:pr-preview-dismiss-rollback',
@@ -63,6 +66,7 @@ export const IPC = {
   selectionContextMenu: 'kimi:selection-context-menu',
   rendererLog: 'kimi:renderer-log',
   startupMilestone: 'kimi:startup-milestone',
+  serverReachable: 'kimi:server-reachable',
   jumpList: 'kimi:jump-list',
   launchAction: 'kimi:launch-action',
   deepLinkAuth: 'kimi:deep-link-auth',
@@ -175,6 +179,11 @@ export const IPC = {
   browserOverlayHostConfirm: 'kimi:browser-overlay-host-confirm',
   browserOverlayHostConfirmRequest: 'kimi:browser-overlay-host-confirm-request',
   browserOverlayHostConfirmResult: 'kimi:browser-overlay-host-confirm-result',
+  browserToastSync: 'kimi:browser-toast-sync',
+  browserToastEvent: 'kimi:browser-toast-event',
+  browserToastReady: 'kimi:browser-toast-ready',
+  browserToastConfig: 'kimi:browser-toast-config',
+  browserToastMeasured: 'kimi:browser-toast-measured',
   screenshotCapture: 'kimi:screenshot-capture',
   screenshotCancel: 'kimi:screenshot-cancel',
   screenshotHotkey: 'kimi:screenshot-hotkey',
@@ -240,5 +249,6 @@ export type RendererEventChannel =
   | typeof IPC.browserOverlayDialogAction
   | typeof IPC.browserOverlayDialogClosed
   | typeof IPC.browserOverlayHostConfirm
+  | typeof IPC.browserToastEvent
   | typeof IPC.screenshotHotkey
   | typeof IPC.screenshotHotkeyResult;

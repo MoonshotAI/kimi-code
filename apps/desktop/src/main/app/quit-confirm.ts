@@ -14,7 +14,7 @@ import {
   type QuitConfirmDetails,
   type QuitConfirmPurpose,
 } from '../../shared/quit-confirm';
-import { setRemoteControlPreviousEnabled } from './ui-state';
+import { getRemoteControlRestoreState, setRemoteControlPreviousEnabled } from './ui-state';
 import type { TrayLocale } from '../shell/tray';
 import { addMainWindowCloseInterceptor, isQuitConfirmSkipped, onMainWindowGone, sendToRenderer } from '../window/window-registry';
 import { isRendererReady, isRendererUnresponsive, onRendererUnresponsive, showMainWindow } from '../window/main-window';
@@ -198,14 +198,16 @@ async function queryQuitPrompt(
   const remoteControl = parseRemoteControlEnabled(remoteControlPayload);
   if (remoteControl !== undefined) {
     setRemoteControlPreviousEnabled(remoteControl);
-    if (remoteControl) reasons.push('remote-control');
+    const restoresRemoteControl = purpose !== 'quit' && getRemoteControlRestoreState().restoreEnabled;
+    if (remoteControl && !restoresRemoteControl) reasons.push('remote-control');
   }
-  const running = busySessions.sessions.filter((session) => session.turnRunning);
+  const listed =
+    purpose === 'update' ? busySessions.sessions : busySessions.sessions.filter((session) => session.turnRunning);
   return {
     purpose,
     reasons,
-    sessionTitles: running.map((session) => session.title),
-    runningSessionIds: running.map((session) => session.id),
+    sessionTitles: listed.map((session) => session.title),
+    runningSessionIds: listed.map((session) => session.id),
   };
 }
 

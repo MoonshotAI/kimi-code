@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { nextTick } from 'vue';
+import { nextTick, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppWorktree } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client';
@@ -7,8 +7,12 @@ import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '../../../s
 import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
 import { worktreesStore, type WorktreeRemovalItem } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi, appWorktree, memoryStorage, sessionRef, worktreeManageApi, worktreeRisk } from '../../../src/renderer/client/testing';
+import {
+  SettingsPageActionsKey,
+  SettingsPageSubtitleKey,
+} from '../../../src/renderer/features/settings/SettingsPageAction.vue';
 import WorktreesPanel from '../../../src/renderer/features/settings/WorktreesPanel.vue';
-import { cleanup, msg, render, screen, settle, textOf, within, type Rendered } from './helpers/dom';
+import { cleanup, msg, render, screen, settle, textOf, translator, within, type Rendered } from './helpers/dom';
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -16,6 +20,8 @@ const GB = 1024 * MB;
 const api = worktreeManageApi();
 const dialogs = useWorktreeManageDialogs();
 let rendered: Rendered;
+let pageActions: HTMLElement;
+let pageSubtitle: HTMLElement;
 let openSession: ReturnType<typeof vi.fn>;
 const trackMock = vi.fn();
 
@@ -62,7 +68,23 @@ function mount(options: {
   const ensureLoaded = vi.spyOn(store, 'ensureLoaded').mockResolvedValue(true);
   const refreshSizes = vi.spyOn(store, 'refreshSizes').mockResolvedValue(true);
   const markReminded = vi.spyOn(store, 'markDiskUsageReminded');
-  rendered = render(WorktreesPanel, { onOpenSession: openSession });
+  pageActions = document.createElement('div');
+  pageSubtitle = document.createElement('div');
+  rendered = render(
+    WorktreesPanel,
+    { onOpenSession: openSession },
+    {
+      provide: [
+        [SettingsPageActionsKey, ref(pageActions)],
+        [SettingsPageSubtitleKey, ref(pageSubtitle)],
+      ],
+    },
+  );
+  const pageTitle = document.createElement('h2');
+  pageTitle.textContent = msg('worktreeManage.title');
+  rendered.host.prepend(pageActions);
+  rendered.host.prepend(pageSubtitle);
+  rendered.host.prepend(pageTitle);
   return { store, load, ensureLoaded, refreshSizes, markReminded };
 }
 
@@ -150,7 +172,7 @@ describe('Worktrees settings page', () => {
     expect(ensureLoaded).toHaveBeenCalledOnce();
     expect(load).not.toHaveBeenCalled();
     expect(markReminded).toHaveBeenCalled();
-    expect(view().getByText(msg('worktreeManage.loading'))).toBeTruthy();
+    expect(view().getByRole('status', { name: msg('worktreeManage.loading') })).toBeTruthy();
   });
 
   it.each([
@@ -215,8 +237,8 @@ describe('Worktrees settings page', () => {
     expect(view().getByRole('heading', { name: msg('worktreeManage.title') })).toBeTruthy();
     const demoToggle = projectToggle('kimi-worktree-demo');
     const appToggle = projectToggle('kimi-code-app');
-    expect(textOf(demoToggle)).toBe(`kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })} · 60 MB`);
-    expect(textOf(appToggle)).toBe(`kimi-code-app ${msg('worktreeManage.projectSummary', { n: 4 })} · 2.3 GB`);
+    expect(textOf(demoToggle)).toBe(`kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })}｜60 MB`);
+    expect(textOf(appToggle)).toBe(`kimi-code-app ${msg('worktreeManage.projectSummary', { n: 4 })}｜2.3 GB`);
     expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
     expect(appToggle.getAttribute('aria-expanded')).toBe('false');
     expect(rowPaths()).toEqual([]);
@@ -229,6 +251,14 @@ describe('Worktrees settings page', () => {
 
     const total = view().getByText(msg('worktreeManage.totalReminder', { size: '5.3 GB' }));
     expect(total.parentElement!.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
+  });
+
+  it('presents the disk usage reminder as an inline warning notice', () => {
+    mount({ total: 5.3 * GB });
+
+    const notice = view().getByRole('status');
+    expect(textOf(notice)).toBe(msg('worktreeManage.totalReminder', { size: '5.3 GB' }));
+    expect(notice.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
   });
 
   it.each<[string, { title: string; label?: string; notes: string[]; open: boolean; deletable: boolean }]>([
@@ -303,6 +333,20 @@ describe('Worktrees settings page', () => {
     expect(refreshSizes).toHaveBeenCalledOnce();
   });
 
+  it('places batch delete and refresh in the settings page action slot', async () => {
+    mount();
+
+    const refresh = view().getByRole('button', { name: msg('worktreeManage.refresh') });
+    expect(pageActions.contains(batchButton())).toBe(true);
+    expect(pageActions.contains(refresh)).toBe(true);
+
+    batchButton().click();
+    await nextTick();
+
+    expect(pageActions.contains(deleteSelectedButton())).toBe(true);
+    expect(pageActions.contains(view().getByRole('button', { name: msg('worktreeManage.cancelBatch') }))).toBe(true);
+  });
+
   it('refuses to delete while the associated session is running', async () => {
     mount();
     await expandProject('kimi-code-app');
@@ -337,22 +381,69 @@ describe('Worktrees settings page', () => {
     expect(textOf(row('demo'))).toContain(msg(key));
   });
 
-  it('expands and collapses the raw output of a failed deletion', async () => {
+  it('expands and collapses the raw output of a failed deletion and copies it', async () => {
+    const writeClipboardText = vi.fn(async () => true);
+    (window as { kimiDesktop?: unknown }).kimiDesktop = { writeClipboardText };
+    try {
+      mount({ removals: [failedRemoval('demo', 'in_use', 'Directory not empty')] });
+      const show = rowButton('demo', msg('worktreeManage.viewOutput'))!;
+      expect(show.getAttribute('aria-expanded')).toBe('false');
+      expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
+
+      show.click();
+      await nextTick();
+      const hide = rowButton('demo', msg('worktreeManage.hideOutput'))!;
+      expect(hide.getAttribute('aria-expanded')).toBe('true');
+      expect(within(row('demo')).getByText('Directory not empty')).toBeTruthy();
+
+      row('demo').querySelector<HTMLButtonElement>('.manage-row__output .ui-log-block__copy')!.click();
+      await settle();
+      expect(writeClipboardText).toHaveBeenCalledExactlyOnceWith('Directory not empty');
+
+      hide.click();
+      await nextTick();
+      expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
+    } finally {
+      delete (window as { kimiDesktop?: unknown }).kimiDesktop;
+    }
+  });
+
+  it('labels a deleted session in neutral wording so the failure stays the only alert', () => {
+    mount({
+      items: [...fixture(), worktree('hello')],
+      removals: [failedRemoval('hello', 'in_use', 'busy')],
+      deleted: { '/wt/hello': 'Hello' },
+    });
+
+    const deleted = within(row('hello')).getByText(msg('worktreeManage.labelDeleted'));
+    expect(msg('worktreeManage.labelDeleted')).toBe('Session deleted');
+    expect(msg('worktreeManage.labelArchived')).toBe('Session archived');
+    expect(translator('zh')('worktreeManage.labelDeleted')).toBe('会话已删除');
+    expect(translator('zh')('worktreeManage.labelArchived')).toBe('会话已归档');
+    expect(deleted.closest('.status-label')?.classList.contains('status-label--muted')).toBe(true);
+  });
+
+  it('renders the failure line and its raw output full width outside the two-column row body', async () => {
     mount({ removals: [failedRemoval('demo', 'in_use', 'Directory not empty')] });
     await expandProject('kimi-worktree-demo');
-    const show = rowButton('demo', msg('worktreeManage.viewOutput'))!;
-    expect(show.getAttribute('aria-expanded')).toBe('false');
-    expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
+    const rowEl = row('demo');
+    const top = rowEl.querySelector<HTMLElement>('.manage-row__top')!;
+    const failure = rowEl.querySelector<HTMLElement>('.manage-row__failure')!;
 
-    show.click();
-    await nextTick();
-    const hide = rowButton('demo', msg('worktreeManage.hideOutput'))!;
-    expect(hide.getAttribute('aria-expanded')).toBe('true');
-    expect(within(row('demo')).getByText('Directory not empty')).toBeTruthy();
+    expect(top.contains(failure)).toBe(false);
+    expect(failure.parentElement).toBe(rowEl);
+    expect(failure.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
 
-    hide.click();
+    const toggle = rowButton('demo', msg('worktreeManage.viewOutput'))!;
+    expect(toggle.querySelector('[data-icon="chevron-down"]')).not.toBeNull();
+
+    toggle.click();
     await nextTick();
-    expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
+
+    expect(rowButton('demo', msg('worktreeManage.hideOutput'))!.querySelector('[data-icon="chevron-up"]')).not.toBeNull();
+    const output = rowEl.querySelector<HTMLElement>('.manage-row__output')!;
+    expect(top.contains(output)).toBe(false);
+    expect(output.parentElement).toBe(rowEl);
   });
 
   it('auto-expands groups with failed deletions on open and clears them when the page closes', async () => {
@@ -463,10 +554,10 @@ describe('batch mode', () => {
     }
   }
 
-  it('styles Batch Delete as destructive and explains how many worktrees it can delete', async () => {
+  it('styles the batch-manage entry as a neutral button and explains how many worktrees it can delete', async () => {
     mount();
 
-    expect(batchButton().classList.contains('ui-button--danger')).toBe(true);
+    expect(batchButton().classList.contains('ui-button--danger')).toBe(false);
     expect(await hoverBatch()).toBe(msg('worktreeManage.batchDeleteTip', { n: 4 }));
   });
 

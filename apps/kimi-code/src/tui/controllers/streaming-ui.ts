@@ -1,6 +1,8 @@
 import type { Session } from '@moonshot-ai/kimi-code-sdk';
 import type { Component } from '@moonshot-ai/pi-tui';
 
+import { t } from '#/tui/i18n';
+
 import { AgentGroupComponent } from '../components/messages/agent-group';
 import { AssistantMessageComponent } from '../components/messages/assistant-message';
 import { CompactionComponent } from '../components/dialogs/compaction';
@@ -566,14 +568,6 @@ export class StreamingUIController {
     }
   }
 
-  markAssistantDirty(): void {
-    this.pendingAssistantFlush = true;
-  }
-
-  markThinkingDirty(): void {
-    this.pendingThinkingFlush = true;
-  }
-
   flushThinkingToTranscript(nextMode: LivePaneState['mode'] = 'idle'): void {
     this.flushNow();
     this._thinkingDraft = '';
@@ -672,36 +666,6 @@ export class StreamingUIController {
     return completedTurnKey;
   }
 
-  finalizeTurnlessRequest(sendQueued: (item: QueuedMessage) => void): void {
-    const completedTurnKey = this.completeRequest('idle');
-    if (completedTurnKey === undefined) return;
-    const { state } = this.host;
-    if (state.scheduledCompaction !== undefined) {
-      this.heldContinuation = 'none';
-      this.host.setAppState({ streamingPhase: 'waiting' });
-      return;
-    }
-
-    const next = this.host.shiftQueuedMessage();
-    if (next !== undefined) {
-      state.queuedMessageDispatchPending = true;
-      this.host.setAppState({ streamingPhase: 'idle' });
-      this.host.resetLivePane();
-      setTimeout(() => {
-        state.queuedMessageDispatchPending = false;
-        sendQueued(next);
-      }, 0);
-      return;
-    }
-
-    this.host.setAppState({ streamingPhase: 'idle' });
-    this.host.resetLivePane();
-    notifyTerminalOnce(state, `turn-complete:${completedTurnKey}`, {
-      title: 'Kimi Code task complete',
-      body: state.appState.sessionTitle ?? undefined,
-    });
-  }
-
   resetContinuation(): void {
     this.endedTurnId = undefined;
     this.heldContinuation = undefined;
@@ -761,11 +725,14 @@ export class StreamingUIController {
       `turn-complete:${completedTurnKey}`,
       continuation === 'background'
         ? {
-            title: 'Kimi Code background tasks still running',
+            title: t({
+              en: 'Kimi Code background tasks still running',
+              zh: 'Kimi Code 后台任务仍在运行',
+            }),
             body: state.appState.sessionTitle ?? undefined,
           }
         : {
-            title: 'Kimi Code task complete',
+            title: t({ en: 'Kimi Code task complete', zh: 'Kimi Code 任务已完成' }),
             body: state.appState.sessionTitle ?? undefined,
           },
     );

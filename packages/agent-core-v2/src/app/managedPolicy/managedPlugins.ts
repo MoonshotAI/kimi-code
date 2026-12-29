@@ -154,6 +154,27 @@ function validateManifestPaths(
       expect: 'directory',
     });
   }
+  if (manifest.backend !== undefined) {
+    const rawBackendEntry =
+      typeof manifest.backend === 'string' ? manifest.backend : manifest.backend.entry;
+    if (rawBackendEntry.split(/[\\/]+/).includes('..')) {
+      throw invalidPlugin(
+        manifestPath,
+        `"backend" path resolves outside the plugin (${rawBackendEntry})`,
+      );
+    }
+    const normalizedBackendEntry = rawBackendEntry.startsWith('./')
+      ? rawBackendEntry
+      : `./${rawBackendEntry}`;
+    resolveContainedPath({
+      pluginRoot,
+      pluginRootReal,
+      manifestPath,
+      field: 'backend',
+      value: normalizedBackendEntry,
+      expect: 'file',
+    });
+  }
   for (const [name, config] of Object.entries(manifest.mcpServers ?? {})) {
     if (config.transport !== 'stdio') continue;
     const field = `mcpServers.${name}`;
@@ -257,7 +278,7 @@ function loadPluginDescriptor(
   validateManifestPaths(pluginRoot, pluginRootReal, manifestPath, manifest);
   const systemPrompt = readManagedSystemPrompt(pluginRoot, pluginRootReal, manifestPath, manifest);
   return {
-    id: normalizePluginId(manifest.name),
+    id: normalizePluginId((manifest.id ?? manifest.name ?? '').trim()),
     root: pluginRootReal,
     manifestPath,
     systemPrompt,

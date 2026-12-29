@@ -6,11 +6,15 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as slowDisk } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { mcpResultToToolResultData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import { createUserMessage, type Message as LoopMessage } from '@moonshot-ai/core/llm/message';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
 import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, removeDirectory, slashPathOf, until } from '@moonshot-ai/testkit/fixtures';
@@ -18,6 +22,7 @@ import type { KapFrame, KapHarness, KapItem } from '@moonshot-ai/testkit/kap';
 import { startKimiServices } from '@moonshot-ai/testkit/services';
 import {
   agent,
+  askUserQuestion,
   bash,
   fakeModelConfig,
   held,
@@ -60,6 +65,7 @@ import {
   IFileSystemStorageService,
   ISessionActivityView,
   ISessionContext,
+  ISessionExportService,
   ISessionIndex,
   ISessionIndexMirror,
   ISessionManager,
@@ -82,6 +88,8 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
+import { SessionLockService } from '@moonshot-ai/agent-core-v2/persistence/backends/node-fs/sessionLockService';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadataService';
 import { IHostProcessService, type IHostProcess } from '@moonshot-ai/agent-core-v2/os/interface/hostProcess';
@@ -89,7 +97,6 @@ import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvi
 import { TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
-import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import type { ConversationItem, ConversationTurnsPage } from '../src/protocol/conversation';
 import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
 import { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
@@ -107,10 +114,6 @@ import { PRODUCT_DEFAULT_READ_MODEL, settleSessionIndexReadModel } from './helpe
 import { ensureMainAgent } from '../src/transport/mainAgent';
 import { readAgentState, readContextState, readGoalState } from '../src/transport/ws/v1/agentState';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
-
-function historyEntries(messages: readonly ContextMessage[]) {
-  return messages.map(historyEntryFromContext);
-}
 
 interface Envelope<T> {
   code: number;
@@ -383,12 +386,36 @@ describe('server-v2 /api/v1/sessions', () => {
     await expect.poll(() => listExportTempDirs(id)).toEqual([]);
   });
 
-  it('returns the JSON session-not-found envelope instead of a ZIP', async () => {
+  it('returns the JSON session-not-found envelope with HTTP 404 instead of a ZIP', async () => {
     const id = 'sess_missing_export';
+    const res = await fetch(`${base}/api/v1/sessions/${id}/export`, {
+      method: 'POST',
+      headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+      body: '{}',
+    } as never);
+
+    expect(res.status).toBe(404);
+    expect(res.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(await res.json()).toMatchObject({
+      code: 40401,
+      data: null,
+      request_id: expect.any(String),
+    });
+    await expect.poll(() => listExportTempDirs(id)).toEqual([]);
+  });
+
+  it('returns the JSON internal-error envelope with HTTP 500 when the export fails', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const exportService = (server as RunningServer).core.accessor.get(ISessionExportService);
+    vi.spyOn(exportService, 'export').mockRejectedValueOnce(new Error('disk unavailable'));
+
     const { status, body } = await postJson<null>(`/api/v1/sessions/${id}/export`, {});
 
-    expect(status).toBe(200);
-    expect(body.code).toBe(40401);
+    expect(status).toBe(500);
+    expect(body).toMatchObject({ code: 50001, msg: 'disk unavailable', data: null });
     await expect.poll(() => listExportTempDirs(id)).toEqual([]);
   });
 
@@ -430,7 +457,7 @@ describe('server-v2 /api/v1/sessions', () => {
       { web_log: '你'.repeat(87_382) },
     );
 
-    expect(status).toBe(200);
+    expect(status).toBe(400);
     expect(body.code).toBe(40001);
     expect(body.details?.[0]?.path).toBe('web_log');
   });
@@ -1539,7 +1566,7 @@ describe('server-v2 /api/v1/sessions', () => {
       useQuotaResetCard: async () => ({ kind: 'error', message: 'unused' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => 'test-token' }),
       getCachedAccessToken: async () => 'test-token',
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -2096,26 +2123,102 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('takes over the session lock via :takeover', async () => {
+  it('takes over the session lock via negotiated :takeover action', async () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', {
       metadata: { cwd: home as string },
     });
     const id = created.body.data.id;
-    const takeover = vi.spyOn(
-      (server as RunningServer).core.accessor.get(ISessionLockService),
-      'takeover',
-    );
+    const takeover = vi
+      .spyOn((server as RunningServer).core.accessor.get(ISessionTakeoverService), 'takeover')
+      .mockResolvedValueOnce({ status: 'accepted', sessionId: id })
+      .mockResolvedValueOnce({ status: 'declined', sessionId: id, reason: 'busy' });
     try {
-      const taken = await postJson<{ taken_over: boolean }>(`/api/v1/sessions/${id}:takeover`);
+      const taken = await postJson<{ taken_over: boolean; status: string }>(`/api/v1/sessions/${id}:takeover`);
       expect(taken.body.code).toBe(0);
-      expect(taken.body.data).toEqual({ taken_over: true });
-      expect(takeover).toHaveBeenCalledWith(id);
+      expect(taken.body.data).toEqual({ taken_over: true, status: 'accepted' });
+      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover.mock.calls[0]?.[0]).toBe(id);
+
+      const declined = await postJson<{
+        taken_over: boolean;
+        status: string;
+        reason?: string;
+      }>(`/api/v1/sessions/${id}:takeover`, { mode: 'graceful' });
+      expect(declined.body.code).toBe(0);
+      expect(declined.body.data).toMatchObject({ taken_over: false, status: 'declined', reason: 'busy' });
 
       const missing = await postJson<null>('/api/v1/sessions/sess_missing_takeover:takeover');
       expect(missing.body.code).toBe(40401);
-      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover).toHaveBeenCalledTimes(2);
     } finally {
       takeover.mockRestore();
+    }
+  });
+
+  it('passes kill_background mode and request_id through HTTP :takeover route without stripping', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const takeover = vi
+      .spyOn((server as RunningServer).core.accessor.get(ISessionTakeoverService), 'takeover')
+      .mockResolvedValueOnce({ status: 'accepted', sessionId: id });
+    try {
+      const taken = await postJson<{ taken_over: boolean; status: string }>(`/api/v1/sessions/${id}:takeover`, {
+        mode: 'kill_background',
+        request_id: 'req-kill-bg-1',
+      });
+      expect(taken.body.code).toBe(0);
+      expect(taken.body.data).toEqual({ taken_over: true, status: 'accepted' });
+      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover.mock.calls[0]?.[0]).toBe(id);
+      expect(takeover.mock.calls[0]?.[1]).toMatchObject({ mode: 'kill_background', requestId: 'req-kill-bg-1' });
+    } finally {
+      takeover.mockRestore();
+    }
+  });
+
+  it('returns session_access without resuming, reports external holder without token, and strips token in HTTP 40931', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const core = (server as RunningServer).core;
+    await core.accessor.get(ISessionManager).close(id);
+    expect(getLiveSessionById(core.accessor, id)).toBeUndefined();
+
+    type SessionWithAccess = SessionWire & { session_access?: { writable: boolean; holder?: { client_identity?: string } } };
+    const freeGet = await getJson<SessionWithAccess>(`/api/v1/sessions/${id}`);
+    expect(freeGet.status).toBe(200);
+    expect(freeGet.body.data.session_access).toBeDefined();
+    expect(freeGet.body.data.session_access?.writable).toBe(true);
+    expect(getLiveSessionById(core.accessor, id)).toBeUndefined();
+
+    const externalLocks = new SessionLockService(
+      {
+        homeDir: core.accessor.get(IBootstrapService).homeDir,
+        clientIdentity: { platform: 'kimi_code_cli', productName: 'kimi-code-cli', version: '0.0.0' },
+        getEnv: () => undefined,
+      } as unknown as ConstructorParameters<typeof SessionLockService>[0],
+      { warn: () => {}, info: () => {}, error: () => {}, debug: () => {} } as unknown as ConstructorParameters<typeof SessionLockService>[1],
+    );
+    try {
+      externalLocks.hold(id);
+      const lockedGet = await getJson<SessionWithAccess>(`/api/v1/sessions/${id}`);
+      expect(lockedGet.body.data.session_access?.writable).toBe(false);
+      expect(lockedGet.body.data.session_access?.holder?.client_identity).toBe('kimi_code_cli');
+      expect(JSON.stringify(lockedGet.body.data.session_access)).not.toContain('"token"');
+      expect(JSON.stringify(lockedGet.body.data.session_access)).not.toContain('liveness');
+
+      const cont = await postJson<unknown>(`/api/v1/sessions/${id}:continue`, {});
+      expect(cont.body.code).toBe(40931);
+      const holder = (cont.body as { details?: { holder?: Record<string, unknown> } }).details?.holder;
+      expect(holder).toMatchObject({ clientIdentity: 'kimi_code_cli' });
+      expect(holder).not.toHaveProperty('token');
+      expect(holder).not.toHaveProperty('liveness');
+    } finally {
+      externalLocks.release(id);
+      externalLocks.dispose();
     }
   });
 
@@ -2510,7 +2613,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('reloads a session via :reload and injects change reminders for external updates', async () => {
+  it('reloads a session via :reload without injecting retired change reminders and discloses via state reminders on next step', async () => {
     await server?.close();
     server = undefined;
     await writeFile(
@@ -2563,7 +2666,6 @@ describe('server-v2 /api/v1/sessions', () => {
         const main = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
         return main?.accessor.get(IAgentLoopService).history() ?? [];
       };
-      const baselineCount = readHistory(id).length;
 
       await writeFile(join(cwd, 'AGENTS.md'), 'new workspace rules');
       const projectsPath = join(home as string, 'projects.json');
@@ -2579,40 +2681,59 @@ describe('server-v2 /api/v1/sessions', () => {
       expect(second.body.code).toBe(0);
 
       const afterItems = readHistory(id);
-      expect(afterItems.length).toBeGreaterThan(baselineCount);
-      const text = JSON.stringify(afterItems);
-      expect(text).toContain('AGENTS.md');
-      expect(text).toContain('were not included in your system prompt');
-      expect(text).toContain(`Added directories: ${slashPathOf(extra)}.`);
-      expect(
-        afterItems.filter(
-          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'workspace_dirs_change',
-        ),
-      ).toHaveLength(1);
+      const retiredReminders = (items: readonly unknown[]) =>
+        items.filter((item) => {
+          const variant = (item as { origin?: { kind?: string; variant?: string } }).origin;
+          return (
+            variant?.kind === 'injection' &&
+            ['agents_md_change', 'workspace_dirs_change', 'skills_change'].includes(variant.variant ?? '')
+          );
+        });
+      expect(retiredReminders(afterItems)).toHaveLength(0);
+      expect(JSON.stringify(afterItems)).not.toContain('were not included in your system prompt');
+
+      const live = getLiveSessionById((server as RunningServer).core.accessor, id)!;
+      const mainLoop = live
+        .accessor.get(IAgentLifecycleService)
+        .handleOf(MAIN_AGENT_ID)!
+        .accessor.get(IAgentLoopService);
+      await runLoopStepHooks(mainLoop);
+      const withStepItems = readHistory(id);
+      expect(retiredReminders(withStepItems)).toHaveLength(0);
+      const textsFor = (variant: string) =>
+        withStepItems
+          .filter(
+            (item) =>
+              (item.origin as { kind?: string; variant?: string } | undefined)?.kind === 'injection' &&
+              (item.origin as { variant?: string } | undefined)?.variant === variant,
+          )
+          .map((item) =>
+            (item.content as readonly { type: string; text?: string }[]).map((part) => part.text ?? '').join(''),
+          )
+          .join('\n');
+      expect(textsFor('agents_md_context')).toContain('new workspace rules');
+      expect(textsFor('environment_snapshot')).toContain(extra);
 
       const third = await postJson<SessionWire>(`/api/v1/sessions/${id}:reload`);
       expect(third.body.code).toBe(0);
       const reloadedItems = readHistory(id);
-      expect(
-        reloadedItems.filter(
-          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'workspace_dirs_change',
-        ),
-      ).toHaveLength(1);
+      expect(retiredReminders(reloadedItems)).toHaveLength(0);
     } finally {
       await rm(cwd, { recursive: true, force: true });
       await rm(extra, { recursive: true, force: true });
     }
   });
 
-  it('delivers a subagents reminder when profiles change on reload', async () => {
+  it('delivers a subagent roles reminder on the next turn when profiles change on reload', async () => {
     await server?.close();
     server = undefined;
+    const model = await startFakeModel();
     const configToml = [
       'default_model = "stub"',
       '',
       '[providers.stub]',
       'type = "openai"',
-      'base_url = "http://127.0.0.1:9999"',
+      `base_url = "${model.baseUrl}"`,
       'api_key = "stub"',
       '',
       '[models.stub]',
@@ -2656,15 +2777,31 @@ describe('server-v2 /api/v1/sessions', () => {
 
       const live = getLiveSessionById((server as RunningServer).core.accessor, id);
       const main = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-      const history = main?.accessor.get(IAgentLoopService).history() ?? [];
-      const subagentReminders = history.filter(
-        (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagents_change',
+      expect(main).toBeDefined();
+      const loop = main!.accessor.get(IAgentLoopService);
+      expect(
+        loop.history().filter(
+          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagents_change',
+        ),
+      ).toHaveLength(0);
+
+      model.script(say('ok'));
+      const prompted = await postJson(`/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: 'hello' }],
+      });
+      expect(prompted.body.code).toBe(0);
+      await loop.settled();
+
+      const roleReminders = loop.history().filter(
+        (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagent_roles',
       );
-      expect(subagentReminders).toHaveLength(1);
-      const text = JSON.stringify(subagentReminders[0]);
-      expect(text).toContain('The available subagent profiles changed:');
-      expect(text).toContain('Profiles added: deploy');
+      expect(roleReminders).toHaveLength(1);
+      const text = JSON.stringify(roleReminders[0]);
+      expect(text).toContain('Available agent types');
+      expect(text).toContain('- deploy: Deploys things.');
+      expect(text).not.toContain('Tools:');
     } finally {
+      await model.close();
       await rm(cwd, { recursive: true, force: true });
       await rm(join(home as string, 'agents'), { recursive: true, force: true });
     }
@@ -2735,7 +2872,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('rejects unsupported actions and serves prediction actions with disconnect cancellation', async () => {
+  it('rejects unsupported actions and serves prediction actions without disconnect cancellation', async () => {
     const { body } = await postJson<null>('/api/v1/sessions/sess_missing:delete');
     expect(body.code).toBe(40401);
 
@@ -2793,13 +2930,13 @@ describe('server-v2 /api/v1/sessions', () => {
     } as never).catch(() => undefined);
     await vi.waitFor(() => expect(predict).toHaveBeenCalledOnce());
     abortController.abort();
-    await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith('disconnect-me', 'disconnect'));
     releasePrediction();
     await request;
     await predictionSettled;
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
+    expect(cancel).not.toHaveBeenCalledWith('disconnect-me', 'disconnect');
 
     const coldCreated = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const coldId = coldCreated.body.data.id;
@@ -3140,14 +3277,10 @@ describe('server-v2 /api/v1/sessions', () => {
     await session!.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
     const main = session!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
     const loop = main.accessor.get(IAgentLoopService);
-    await loop.initializeHistory(historyEntries([
+    await loop.initializeHistory([
       ...loop.history(),
-      {
-        role: 'user',
-        content: [{ type: 'text', text: 'selected through REST' }],
-        origin: { kind: 'user' },
-      },
-    ]));
+      createUserMessage('selected through REST', { origin: { kind: 'user' } }),
+    ]);
     await main.accessor.get(IWireService).flush();
     const cron = main.accessor.get(IAgentCronService);
     const task = cron.addTask({ cron: '0 9 * * *', prompt: 'fork me', recurring: true });
@@ -3756,6 +3889,25 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(body.code).toBe(0);
     expect(body.data).toEqual({ warnings: [] });
     expect(sessionWarningsResponseSchema.parse(body.data)).toEqual({ warnings: [] });
+  });
+
+  it('returns the paths of unavailable session directories for localized warnings', async () => {
+    const cwd = home as string;
+    const extra = join(cwd, 'notes, 归档');
+    await mkdir(extra);
+    const { id } = (await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } })).body.data;
+    const core = (server as RunningServer).core.accessor;
+    await resumeSessionById(core, id, { additionalDirs: [extra] });
+    await closeSessionById(core, id);
+    await rm(extra, { recursive: true });
+
+    const { body } = await getJson<unknown>(`/api/v1/sessions/${id}/warnings`);
+    expect(sessionWarningsResponseSchema.parse(body.data).warnings).toContainEqual({
+      code: 'additional-dirs-missing',
+      severity: 'warning',
+      message: expect.stringContaining(slashPathOf(extra)),
+      details: { project_paths: [], session_paths: [slashPathOf(extra)] },
+    });
   });
 
   it('returns 40401 for warnings of a missing session', async () => {
@@ -5283,6 +5435,67 @@ const kapTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
     modelFrames.push(frame);
   },
 }));
+
+async function waitDuringSessionRead(kap: KapHarness<RunningServer>, id: string, timeoutMs: number, change: () => Promise<void>) {
+  const session = getLiveSessionById(kap.server.core.accessor, id)!;
+  const metadata = session.accessor.get(ISessionMetadata);
+  const read = metadata.read.bind(metadata);
+  const paused = vi.spyOn(metadata, 'read').mockImplementationOnce(async () => {
+    const snapshot = await read();
+    await change();
+    return snapshot;
+  });
+  try {
+    return await kap.wait(id, timeoutMs);
+  } finally {
+    paused.mockRestore();
+  }
+}
+
+for (const kind of ['approval', 'question'] as const) {
+  kapTest(`:wait includes the ${kind} that arrives while reading the session`, async ({ kap, model }) => {
+    const tool = kind === 'approval'
+      ? bash('printf report')
+      : askUserQuestion({ questions: [{ question: 'Which report?', options: [{ label: 'Daily' }, { label: 'Weekly' }] }] });
+    model.script(held('tool', tool), say('The report is ready.'));
+    const { id } = await kap.createSession();
+    await kap.prompt(id, 'Prepare a report.', { permissionMode: 'manual' });
+    const toolCall = model.hold('tool');
+    await toolCall.reached();
+    const result = await waitDuringSessionRead(kap, id, 10_000, async () => {
+      toolCall.release();
+      await until(`the ${kind} to appear`, async () => (await kap.interactions(id)).length > 0);
+    });
+    const [pending] = await kap.interactions(id);
+    expect(pending?.kind).toBe(kind);
+    await kap.answer(id, pending!.interaction_id, kind === 'approval'
+      ? { kind, decision: 'approved' }
+      : { kind, dismissed: true });
+    await kap.waitIdle(id);
+    expect(result.timed_out).toBe(false);
+    expect(result.session).toMatchObject({ activity: 'turn', pending_interaction: kind });
+    expect(result.pending_interactions).toEqual([pending]);
+  });
+}
+
+kapTest(':wait omits an approval another client answered while reading the session', async ({ kap, model }) => {
+  model.script(bash('printf ready'), held('reply', say('Ready.')));
+  const { id } = await kap.createSession();
+  await kap.prompt(id, 'Check the report.', { permissionMode: 'manual' });
+  const approval = await kap.waitForInteraction(id);
+  expect(approval.kind).toBe('approval');
+  const reply = model.hold('reply');
+  const result = await waitDuringSessionRead(kap, id, 0, async () => {
+    await kap.answer(id, approval.interaction_id, { kind: 'approval', decision: 'approved' });
+    await reply.reached();
+  });
+  reply.release();
+  await kap.waitIdle(id);
+  expect(result.timed_out).toBe(true);
+  expect(result.session).toMatchObject({ activity: 'turn', pending_interaction: 'none' });
+  expect(result.pending_interactions).toEqual([]);
+});
+
 const SLOW_WRITE_MS = 1_000;
 
 kapTest(':wait reports a finished turn only after the session wrote it to disk, even when the disk is slow', { timeout: 30_000 }, async ({ kap, model }) => {
@@ -5405,6 +5618,38 @@ kapTest(':wait keeps waiting for received prompts that have not started, wakes o
     hook.dispose();
     for (const release of entries) release();
   }
+});
+
+kapTest('answers the legacy prompt request when the prompt is aborted before its turn starts, without asking the model', { timeout: 30_000 }, async ({ kap, model }) => {
+  const session = await kap.createSession();
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const starting = deferred();
+  const release = deferred();
+  const hook = loop.addLoopHook({
+    id: 'test-hold-turn-start',
+    point: 'turn.starting',
+    hook: async () => {
+      starting.resolve();
+      await release.promise;
+      return undefined;
+    },
+  });
+  onTestFinished(() => {
+    hook.dispose();
+    release.resolve();
+  });
+  const answer = kap.rest.post(`/api/v1/sessions/${session.id}/prompts`, {
+    prompt_id: 'legacy-aborted',
+    content: [{ type: 'text', text: 'Never mind.' }],
+  });
+  await starting.promise;
+  await kap.rest.post(`/api/v1/sessions/${session.id}/prompts/legacy-aborted:abort`, {});
+  release.resolve();
+  await expect(answer).resolves.toMatchObject({ prompt_id: 'legacy-aborted', status: 'queued' });
+  expect((await kap.wait(session.id, 10_000)).session.activity).toBe('idle');
+  expect(model.requests('main')).toHaveLength(0);
 });
 
 kapTest('continues a failed turn woken by an injection prompt', { timeout: 30_000 }, async ({ kap, model }) => {
@@ -5600,6 +5845,32 @@ kapTest('reports the project root and where the agent works on every view of a s
   );
   expect((await sessionFrame('created'))['session']).toMatchObject(location);
   expect((await sessionFrame('updated'))['session']).toMatchObject(location);
+});
+
+kapTest('keeps the session lock while :reload reads the session again, and frees it when that fails', { timeout: 30_000 }, async ({ kap }) => {
+  const { id } = await kap.createSession();
+  const locks = kap.server.core.accessor.get(ISessionLockService);
+  const manager = kap.server.core.accessor.get(ISessionManager);
+  const resume = manager.resume.bind(manager);
+  const held: boolean[] = [];
+  let fails = false;
+  const spy = vi.spyOn(manager, 'resume').mockImplementation(async (sessionId, options) => {
+    held.push(locks.held(sessionId));
+    if (fails) throw new Error('unreadable');
+    return resume(sessionId, options);
+  });
+  try {
+    locks.hold(id);
+    await kap.rest.post(`/api/v1/sessions/${id}:reload`, {});
+    expect(held).toEqual([true]);
+    fails = true;
+    locks.hold(id);
+    await expect(kap.rest.post(`/api/v1/sessions/${id}:reload`, {})).rejects.toThrow();
+    expect(held).toEqual([true, true]);
+    expect(locks.held(id)).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 kapTest('a session whose saved model was removed opens with history and a model error notice', { timeout: 30_000 }, async ({ kap, model }) => {
@@ -5968,6 +6239,10 @@ function resolveTsxCli(): string {
   return join(dirname(packageJson), 'dist', 'cli.mjs');
 }
 
+function resolveTsxLoader(): string {
+  return pathToFileURL(join(dirname(resolveTsxCli()), 'loader.mjs')).href;
+}
+
 function resolveExecServerFixture(): string {
   const packageJson = require.resolve('@moonshot-ai/agent-core-v2/package.json');
   return join(dirname(packageJson), 'test', 'remote', 'fixtures', 'exec-server-child.ts');
@@ -6046,3 +6321,129 @@ slowEnvironmentTest('offers the MCP tools of the project in the first request of
 
   expect(model.requests()[0]!.tools).toContain('mcp__slow__echo');
 });
+
+const remoteAccountHome = mkdtempSync(join(tmpdir(), 'kimi-remote-account-'));
+const LOCAL_MACHINE_MARKER = 'only-on-the-local-machine';
+const hideLocalMachineFolders = `data:text/javascript,${encodeURIComponent(`
+  import { existsSync } from 'node:fs';
+  import fsp from 'node:fs/promises';
+  import { syncBuiltinESMExports } from 'node:module';
+  import { dirname, join } from 'node:path';
+  for (const name of ['readFile', 'open', 'stat', 'lstat', 'realpath']) {
+    const real = fsp[name];
+    fsp[name] = async (path, ...rest) => {
+      if (existsSync(join(dirname(String(path)), ${JSON.stringify(LOCAL_MACHINE_MARKER)}))) {
+        throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+      }
+      return real(path, ...rest);
+    };
+  }
+  syncBuiltinESMExports();
+`)}`;
+
+afterAll(async () => {
+  await rm(remoteAccountHome, { recursive: true, force: true });
+});
+
+const remoteMachineTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
+  startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
+  config: {
+    extra: {
+      environments: {
+        remote: {
+          command: process.execPath,
+          args: ['--import', hideLocalMachineFolders, '--import', resolveTsxLoader(), resolveExecServerFixture()],
+          env: { EXEC_SERVER_VERSION: '9.9.9-test', HOME: remoteAccountHome, USERPROFILE: remoteAccountHome },
+        },
+      },
+    },
+  },
+}));
+
+async function openRemoteSession(kap: KapFixtures<RunningServer>['kap']): Promise<string> {
+  await writeFile(join(kap.home.dataDir, 'AGENTS.md'), 'Global rules kept on this machine.\n');
+  await writeFile(join(kap.home.dataDir, LOCAL_MACHINE_MARKER), '');
+  await mkdir(join(remoteAccountHome, '.agents'), { recursive: true });
+  await writeFile(join(remoteAccountHome, '.agents', 'AGENTS.md'), 'Rules of the remote account.\n');
+  await writeFile(join(kap.home.workspace, 'AGENTS.md'), 'Project rules on the remote machine.\n');
+  const mainAgentBinding = await creationMainAgentBinding(kap.server.core, {});
+  const handle = await kap.server.core.accessor.get(ISessionManager).create({
+    workDir: kap.home.workspace,
+    environmentId: 'remote',
+    environmentCwd: kap.home.workspace,
+    mainAgentBinding,
+  });
+  return handle.accessor.get(ISessionContext).sessionId;
+}
+
+remoteMachineTest('gives a session on a remote machine the global AGENTS.md of this machine and the project AGENTS.md of the remote one', { timeout: 60_000 }, async ({ kap, model }) => {
+  const sessionId = await openRemoteSession(kap);
+  model.script(say('done'));
+  await kap.prompt(sessionId, 'hi');
+  await kap.waitIdle(sessionId);
+
+  const request = model.requests('main')[0]!;
+  const sent = [request.view.system, ...request.texts('user')].join('\n');
+  expect(sent).toContain('Project rules on the remote machine.');
+  expect(sent).toContain('Global rules kept on this machine.');
+  expect(sent).not.toContain('Rules of the remote account.');
+});
+
+remoteMachineTest('tells a reloaded session on a remote machine what the changed global AGENTS.md says, and only then', { timeout: 60_000 }, async ({ kap, model }) => {
+  const sessionId = await openRemoteSession(kap);
+  const globalFile = join(kap.home.dataDir, 'AGENTS.md').replaceAll('\\', '/');
+  const projectFile = join(kap.home.workspace, 'AGENTS.md').replaceAll('\\', '/');
+  const send = async (prompt: string): Promise<readonly string[]> => {
+    model.script(say('done'));
+    await kap.prompt(sessionId, prompt);
+    await kap.waitIdle(sessionId);
+    return model.requests('main').at(-1)!.texts('user');
+  };
+  let seen = await send('start');
+  const newsAfterReload = async (prompt: string): Promise<string> => {
+    await kap.rest.post(`/api/v1/sessions/${sessionId}:reload`, {});
+    const before = seen.length;
+    seen = await send(prompt);
+    return seen.slice(before).join('\n');
+  };
+
+  await writeFile(globalFile, 'New global rules.\n');
+  const afterGlobal = await newsAfterReload('global file changed');
+  expect(afterGlobal).toContain(`<!-- From: ${globalFile} -->\nNew global rules.`);
+  expect(afterGlobal).not.toContain(`- ${globalFile}`);
+
+  await writeFile(projectFile, 'New project rules.\n');
+  const afterProject = await newsAfterReload('project file changed');
+  expect(afterProject).toContain(`Read them for the latest instructions:\n- ${projectFile}`);
+  expect(afterProject).not.toContain('New global rules.');
+  expect(afterProject).not.toContain(globalFile);
+
+  await rm(globalFile);
+  const afterRemoval = await newsAfterReload('global file removed');
+  expect(afterRemoval).toContain(`can be disregarded:\n- ${globalFile}`);
+  expect(await newsAfterReload('nothing changed')).not.toContain('AGENTS.md');
+});
+
+async function runLoopStepHooks(loop: IAgentLoopService): Promise<void> {
+  const registry = Reflect.get(loop, 'loopHooks') as LoopHookRegistry;
+  const appended: LoopMessage[] = [];
+  await runStepStarting(
+    registry.hook,
+    {
+      turnId: 0,
+      step: 1,
+      messages: loop.rawHistory(),
+      profile: { systemPrompt: loop.getSystemPrompt() },
+      append: (message) => {
+        appended.push(message);
+      },
+    },
+    new AbortController().signal,
+  );
+  if (appended.length > 0) {
+    loop.remind(...appended);
+    loop.flushReminders();
+  }
+  loop.flushReminders();
+}

@@ -24,10 +24,6 @@ export default defineConfig({
     '@moonshot-ai/kimi-code-sdk': resolve(root, '../../packages/node-sdk/src/index.ts'),
     '@moonshot-ai/kimi-telemetry': resolve(root, '../../packages/telemetry/src/index.ts'),
     '@moonshot-ai/migration-legacy': resolve(root, '../../packages/migration-legacy/src/index.ts'),
-    '@moonshot-ai/kimi-code-account/provider-credential': resolve(
-      root,
-      '../../packages/account/src/provider-credential.ts',
-    ),
     '@moonshot-ai/kimi-code-account': resolve(root, '../../packages/account/src/index.ts'),
   },
   define: {

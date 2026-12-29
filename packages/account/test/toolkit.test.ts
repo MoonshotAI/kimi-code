@@ -6,7 +6,6 @@ import { createKimiServices, type AccountReply, type KimiServicesOptions } from 
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
-  applyManagedKimiCodeConfig,
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
   BUSINESS_WORKSPACE_DISABLED_MESSAGE,
@@ -17,7 +16,6 @@ import {
   OAuthWorkspaceSwitchError,
   resolveKimiCodeOAuthKey,
   resolveKimiTokenStorageName,
-  type ManagedKimiConfigShape,
   type TokenInfo,
   type TokenStorage,
   type WorkspaceTarget,
@@ -469,181 +467,6 @@ describe('KimiOAuthToolkit', () => {
     expect(account.requests('workspaces')).toHaveLength(3);
   });
 
-  it('provisions managed config after login when an adapter is configured', async () => {
-    const storage = new MemoryTokenStorage();
-    const order: string[] = [];
-    const write = vi.fn(() => {
-      order.push('write');
-    });
-    const onTokenGranted = vi.fn(() => {
-      order.push('token-granted');
-    });
-    const fetchImpl = accountForTest().fetch;
-    const config: { providers: Record<string, unknown> } = { providers: {} };
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
-      identity: TEST_IDENTITY,
-      storage,
-      now: () => 100,
-      fetchImpl,
-      configAdapter: {
-        read: () => config,
-        write,
-        apply: (target, input) => {
-          target.providers[KIMI_CODE_PROVIDER_NAME] = {
-            type: 'kimi',
-            apiKey: '',
-          };
-          return {
-            defaultModel: `kimi-code/${input.models[0]?.id ?? 'unknown'}`,
-            defaultThinking: true,
-          };
-        },
-      },
-    });
-
-    storage.tokens.set('kimi-code', token('access-1'));
-    await expect(toolkit.login(undefined, { onTokenGranted })).resolves.toMatchObject({
-      providerName: KIMI_CODE_PROVIDER_NAME,
-      ok: true,
-      provision: {
-        defaultModel: 'kimi-code/kimi-for-coding',
-      },
-    });
-    expect(write).toHaveBeenCalledWith(config);
-    expect(order).toEqual(['token-granted', 'write']);
-  });
-
-  it.each([401, 402])(
-    'force-refreshes a stored token when managed model provisioning rejects cached auth with HTTP %i',
-    async (status) => {
-      const storage = new MemoryTokenStorage();
-      const write = vi.fn();
-      const onDeviceCode = vi.fn();
-      const config = { providers: {} };
-      const oauthHost = 'https://auth.test';
-      const oauthKey = resolveKimiCodeOAuthKey({ oauthHost });
-      storage.tokens.set(resolveKimiTokenStorageName({ oauthKey }), token('stale-access'));
-      const account = accountForTest({
-        accessToken: 'stale-access',
-        refreshToken: 'refresh-stale-access',
-        nextTokens: { access: 'rotated-access', refresh: 'rotated-refresh', scope: '' },
-      });
-      account.accountReply('models', {
-        status,
-        body: { error: { message: 'The API Key appears to be invalid or may have expired.' } },
-      });
-      const fetchMock = vi.fn(account.fetch);
-      const fetchImpl = fetchMock;
-      const oauthFetch = vi.fn<typeof fetch>(async (input, init) => {
-        if (typeof init?.body !== 'string') throw new TypeError('expected form body');
-        expect(new URLSearchParams(init.body).get('grant_type')).toBe('refresh_token');
-        return account.fetch(input, init);
-      });
-      vi.stubGlobal('fetch', oauthFetch);
-      const toolkit = new KimiOAuthToolkit({
-        homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
-        identity: TEST_IDENTITY,
-        storage,
-        now: () => 100,
-        fetchImpl,
-        flowConfig: {
-          name: 'kimi-code',
-          oauthHost,
-          clientId: 'test-client-id',
-        },
-        configAdapter: {
-          read: () => config,
-          write,
-          apply: (target, input) => {
-            target.providers[KIMI_CODE_PROVIDER_NAME] = {
-              type: 'kimi',
-              apiKey: '',
-            };
-            return {
-              defaultModel: `kimi-code/${input.models[0]?.id ?? 'unknown'}`,
-              defaultThinking: true,
-            };
-          },
-        },
-      });
-
-      await expect(toolkit.login(undefined, { onDeviceCode })).resolves.toMatchObject({
-        providerName: KIMI_CODE_PROVIDER_NAME,
-        ok: true,
-        provision: {
-          defaultModel: 'kimi-code/kimi-for-coding',
-        },
-      });
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      const firstModelRequest = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
-      const secondModelRequest = fetchMock.mock.calls[1]?.[1] as RequestInit | undefined;
-      expect(new Headers(firstModelRequest?.headers).get('authorization')).toBe(
-        'Bearer stale-access',
-      );
-      expect(new Headers(secondModelRequest?.headers).get('authorization')).toBe(
-        'Bearer rotated-access',
-      );
-      expect(oauthFetch).toHaveBeenCalledTimes(1);
-      expect(onDeviceCode).not.toHaveBeenCalled();
-      expect(write).toHaveBeenCalledWith(config);
-    },
-  );
-
-  it('uses a scoped credential slot for non-default OAuth login environments', async () => {
-    const storage = new MemoryTokenStorage();
-    storage.tokens.set('kimi-code', token('prod-access'));
-    const config: ManagedKimiConfigShape = { providers: {} };
-    const devBaseUrl = 'https://api.dev.example.test/coding/v1';
-    const devOauthHost = 'https://auth.dev.example.test';
-    const devOauthKey = resolveKimiCodeOAuthKey({
-      oauthHost: devOauthHost,
-      baseUrl: devBaseUrl,
-    });
-    const devStorageName = resolveKimiTokenStorageName({ oauthKey: devOauthKey });
-    const write = vi.fn();
-    const account = accountForTest({
-      deviceCode: { userCode: 'WDJB-MJHT', interval: 1 },
-      nextTokens: { access: 'dev-access', refresh: 'dev-refresh', scope: '' },
-    });
-    const fetchMock = vi.fn(account.fetch);
-    const oauthFetch = deviceLogin(account);
-    vi.stubGlobal('fetch', oauthFetch);
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
-      identity: TEST_IDENTITY,
-      storage,
-      now: () => 100,
-      fetchImpl: fetchMock,
-      flowConfig: {
-        name: 'kimi-code',
-        oauthHost: devOauthHost,
-        clientId: 'test-client-id',
-      },
-      configAdapter: {
-        read: () => config,
-        write,
-        apply: applyManagedKimiCodeConfig,
-      },
-    });
-
-    await expect(toolkit.login(undefined, { baseUrl: devBaseUrl })).resolves.toMatchObject({
-      providerName: KIMI_CODE_PROVIDER_NAME,
-      ok: true,
-    });
-    expect(oauthFetch).toHaveBeenCalledTimes(2);
-    expect(storage.tokens.get('kimi-code')?.accessToken).toBe('prod-access');
-    expect(storage.tokens.get(devStorageName)?.accessToken).toBe('dev-access');
-    expect(config.providers[KIMI_CODE_PROVIDER_NAME]?.oauth).toEqual({
-      storage: 'file',
-      key: devOauthKey,
-      oauthHost: devOauthHost,
-    });
-    const modelRequest = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
-    expect(new Headers(modelRequest?.headers).get('authorization')).toBe('Bearer dev-access');
-    expect(write).toHaveBeenCalledWith(config);
-  });
-
   it('starts a new device flow when the stored refresh token is invalid', async () => {
     const storage = new MemoryTokenStorage();
     const oauthHost = 'https://auth.test';
@@ -835,180 +658,6 @@ describe('KimiOAuthToolkit', () => {
       status: 401,
       message: 'Authorization failed. Please check your API key (try /login).',
     });
-  });
-
-  it('removes managed config on logout when an adapter supports cleanup', async () => {
-    const storage = new MemoryTokenStorage();
-    storage.tokens.set('kimi-code', token('access-1'));
-    const config = { providers: { [KIMI_CODE_PROVIDER_NAME]: { type: 'kimi' } } };
-    const write = vi.fn();
-    const remove = vi.fn();
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
-      identity: TEST_IDENTITY,
-      storage,
-      now: () => 100,
-      configAdapter: {
-        read: () => config,
-        write,
-        apply: () => ({ defaultModel: 'kimi-code/kimi-for-coding', defaultThinking: true }),
-        remove,
-      },
-    });
-
-    await expect(toolkit.logout()).resolves.toMatchObject({
-      providerName: KIMI_CODE_PROVIDER_NAME,
-      ok: true,
-    });
-    expect(remove).toHaveBeenCalledWith(config);
-    expect(write).toHaveBeenCalledWith(config);
-    await expect(storage.load('kimi-code')).resolves.toBeUndefined();
-  });
-
-  it('skips force refresh and goes straight to device login when /models returns 401 REASON_BUSINESS_MEMBER_REMOVED', async () => {
-    const storage = new MemoryTokenStorage();
-    storage.tokens.set('kimi-code', token('removed-access'));
-    const account = accountForTest({
-      accessToken: 'removed-access',
-      deviceCode: { userCode: 'ABCD-1234', interval: 1, omitOptionalFields: true },
-      nextTokens: { access: 'device-fresh-access', refresh: 'device-fresh-refresh' },
-      managedModels: [{ id: 'kimi-for-coding', limit: { context: 200000 } }],
-    });
-    account.accountReply('models', {
-      status: 401,
-      body: { error: { code: 'REASON_BUSINESS_MEMBER_REMOVED', message: 'removed', type: 'invalid_authentication_error' } },
-    });
-    const oauthFetch = deviceLogin(account);
-    const fetchImpl = account.fetch;
-    vi.stubGlobal('fetch', oauthFetch);
-
-    const config = { providers: {} };
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
-      identity: TEST_IDENTITY,
-      storage,
-      fetchImpl,
-      now: () => 100,
-      sleep: async () => {},
-      configAdapter: {
-        read: () => config,
-        write: () => {},
-        apply: () => ({ defaultModel: 'kimi-code/kimi-for-coding', defaultThinking: true }),
-      },
-    });
-
-    await expect(toolkit.login()).resolves.toMatchObject({ ok: true });
-    const tokenCalls = account.requests().filter((request) => request.path.endsWith('/api/oauth/token'))
-      .map((request) => new URLSearchParams(request.body).get('grant_type'));
-    expect(account.requests('models').map((request) => request.authorization)).toEqual(['Bearer removed-access', 'Bearer device-fresh-access']);
-    expect(tokenCalls).toEqual(['urn:ietf:params:oauth:grant-type:device_code']);
-    expect(account.requests().map(({ endpoint }) => endpoint)).toEqual(['models', 'device-authorization', 'sign-in-page', 'token', 'models']);
-  });
-
-  it('serializes logout behind an in-flight switchWorkspace so config and credentials end cleared', async () => {
-    const storage = new MemoryTokenStorage();
-    storage.tokens.set('kimi-code', token('initial-access'));
-
-    const account = accountForTest({ managedModels: [{ id: 'kimi-for-coding', limit: { context: 200000 } }] });
-    account.accountReply('user-info', {
-      status: 200,
-      body: {
-        user_id: 'u-1', nickname: 'Alex', status: 'USER_STATUS_NORMAL', region: 'REGION_CN',
-        user_level: 50, user_level_name: 'Premium', domain: 1, domain_name: 'DOMAIN_EXAMPLE', workspace_name: 'Acme AI',
-      },
-    });
-    account.accountReply('workspaces', {
-      status: 200,
-      body: {
-        workspaces: [{
-          kind: 'business', business_id: 'biz-1', name: 'Acme AI', status: 'STATUS_ACTIVE',
-          current: true, disabled: false, roles: ['ROLE_MEMBER'],
-        }],
-      },
-    });
-    const gate = account.holdNext('workspace-switch');
-    account.accountReply('workspace-switch', {
-      status: 200,
-      body: { access_token: 'switched-access', refresh_token: 'switched-refresh', expires_in: 3600, scope: 'kimi-code', token_type: 'Bearer' },
-    });
-    const fetchImpl = account.fetch;
-    vi.stubGlobal('fetch', fetchImpl);
-
-    const config: { providers: Record<string, unknown> } = { providers: {} };
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
-      identity: TEST_IDENTITY,
-      storage,
-      fetchImpl,
-      now: () => 100,
-      configAdapter: {
-        read: () => config,
-        write: () => {},
-        apply: (target) => {
-          target.providers[KIMI_CODE_PROVIDER_NAME] = { type: 'kimi', apiKey: '' };
-          return { defaultModel: 'kimi-code/kimi-for-coding', defaultThinking: true };
-        },
-        remove: (target) => {
-          delete target.providers[KIMI_CODE_PROVIDER_NAME];
-        },
-      },
-    });
-
-    const pendingSwitch = toolkit.switchWorkspace({ kind: 'business', businessId: 'biz-1' });
-    expect((await gate.reached()).endpoint).toBe('workspace-switch');
-
-    const pendingLogout = toolkit.logout();
-
-    gate.release();
-
-    await pendingSwitch;
-    await pendingLogout;
-    expect(account.requests().map(({ endpoint }) => endpoint).toSorted()).toEqual(['models', 'user-info', 'workspace-switch', 'workspaces']);
-
-    await expect(storage.load('kimi-code')).resolves.toBeUndefined();
-    expect(config.providers[KIMI_CODE_PROVIDER_NAME]).toBeUndefined();
-  });
-
-  it('skips overwriting provisioned config when another process rotates the token before /models finishes', async () => {
-    const storage = new MemoryTokenStorage();
-    storage.tokens.set('kimi-code', token('initial-access'));
-
-    const account = accountForTest({ managedModels: [{ id: 'workspace-a-only', limit: { context: 200000 } }] });
-    const gate = account.holdNext('models');
-    account.accountReply('workspace-switch', {
-      status: 200,
-      body: { access_token: 'workspace-a-access', refresh_token: 'workspace-a-refresh', expires_in: 3600, scope: 'kimi-code', token_type: 'Bearer' },
-    });
-    const fetchImpl = account.fetch;
-    vi.stubGlobal('fetch', fetchImpl);
-
-    const write = vi.fn();
-    const config: { providers: Record<string, unknown> } = { providers: {} };
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
-      identity: TEST_IDENTITY,
-      storage,
-      fetchImpl,
-      now: () => 100,
-      configAdapter: {
-        read: () => config,
-        write,
-        apply: (target) => {
-          target.providers[KIMI_CODE_PROVIDER_NAME] = { type: 'kimi', apiKey: '' };
-          return { defaultModel: 'kimi-code/workspace-a-only', defaultThinking: true };
-        },
-      },
-    });
-
-    const pendingSwitch = toolkit.switchWorkspace({ kind: 'business', businessId: 'biz-a' });
-    expect((await gate.reached()).authorization).toBe('Bearer workspace-a-access');
-
-    storage.tokens.set('kimi-code', token('workspace-b-access'));
-    gate.release();
-
-    await expect(pendingSwitch).resolves.toMatchObject({ ok: true });
-    expect(account.requests().map(({ endpoint }) => endpoint)).toEqual(['workspace-switch', 'models']);
-    expect(write).not.toHaveBeenCalled();
   });
 
   it('honors custom oauthHost and baseUrl in listWorkspaces and getAccountProfile without an explicit oauthRef', async () => {
@@ -1491,4 +1140,57 @@ describe('KimiOAuthToolkit', () => {
       expect((await storage.load('kimi-code'))?.accessToken).toBe('business-a-access');
     },
   );
+});
+
+describe('KimiOAuthToolkit quota requests', () => {
+  it('asks the configured address for the quota of the signed-in account', async () => {
+    const storage = new MemoryTokenStorage();
+    storage.tokens.set('kimi-code', token('access-1'));
+    const account = accountForTest({ accessToken: 'access-1' });
+    account.accountReply('usages', {
+      status: 200,
+      body: { goods_version: 1, usages: { limit_5h: { used_ratio: 0.25, reset_time: '2026-12-22T18:00:00Z' } } },
+    });
+    const toolkit = new KimiOAuthToolkit({
+      homeDir: tempHome(),
+      identity: TEST_IDENTITY,
+      storage,
+      now: () => 100,
+      fetchImpl: account.fetch,
+    });
+
+    await expect(
+      toolkit.getManagedUsage(undefined, {
+        baseUrl: `${account.origin}/team/coding/v1/`,
+        oauthRef: { key: 'oauth/kimi-code' },
+      }),
+    ).resolves.toMatchObject({ kind: 'ok', quota: { usages: { limit5h: { usedRatio: 0.25, resetAt: '2026-12-22T18:00:00Z' } } } });
+
+    expect(account.requests().map(({ path, authorization }) => [path, authorization])).toEqual([
+      ['/team/coding/v1/usages', 'Bearer access-1'],
+    ]);
+  });
+
+  it.each([
+    { action: 'lists quota reset cards', run: (toolkit: KimiOAuthToolkit) => toolkit.listQuotaResetCards() },
+    { action: 'checks a quota reset card', run: (toolkit: KimiOAuthToolkit) => toolkit.getQuotaResetCardEligibility('card_1') },
+    { action: 'uses a quota reset card', run: (toolkit: KimiOAuthToolkit) => toolkit.useQuotaResetCard('card_1') },
+  ])('answers with an error and sends nothing when a signed-out user $action', async ({ run }) => {
+    const account = accountForTest();
+    vi.stubGlobal('fetch', account.fetch);
+    const toolkit = new KimiOAuthToolkit({
+      homeDir: tempHome(),
+      identity: TEST_IDENTITY,
+      storage: new MemoryTokenStorage(),
+      now: () => 100,
+      fetchImpl: account.fetch,
+    });
+
+    await expect(run(toolkit)).resolves.toEqual({
+      kind: 'error',
+      status: 401,
+      message: expect.stringMatching(/^No token for .*Run \/login to authenticate\.$/),
+    });
+    expect(account.requests()).toEqual([]);
+  });
 });

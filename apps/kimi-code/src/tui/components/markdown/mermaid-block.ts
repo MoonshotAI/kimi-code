@@ -7,7 +7,6 @@ import {
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 import {
-  AnsiComponentElement,
   Box,
   DOM_ELEMENT,
   ScrollView,
@@ -21,6 +20,7 @@ import {
 } from '@moonshot-ai/pi-tui/dom';
 import type { MermaidArt } from 'lovely-mermaid';
 
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { KimiMarkdownOptions } from '#/tui/components/markdown/markdown';
@@ -47,10 +47,10 @@ const PRESSED_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pres
 
 type CopyState = 'idle' | 'copied' | 'failed';
 
-const COPY_STATE_LABEL: Readonly<Record<CopyState, string>> = {
-  idle: '[Copy Source]',
-  copied: '[Copied]',
-  failed: '[Copy failed]',
+const COPY_STATE_LABEL: Readonly<Record<CopyState, LocalizedText>> = {
+  idle: { en: '[Copy Source]', zh: '[复制源码]' },
+  copied: { en: '[Copied]', zh: '[已复制]' },
+  failed: { en: '[Copy failed]', zh: '[复制失败]' },
 };
 
 const COPY_STATE_TONE: Readonly<Record<CopyState, ColorToken>> = {
@@ -59,15 +59,7 @@ const COPY_STATE_TONE: Readonly<Record<CopyState, ColorToken>> = {
   failed: 'warning',
 };
 
-interface DomShell {
-  readonly root: Box;
-  readonly domBox: Box;
-  readonly legacyView: AnsiComponentElement;
-}
-
-type DomBody =
-  | { readonly kind: 'art'; readonly scrollView: ScrollView; readonly width: number; readonly rows: number }
-  | { readonly kind: 'fallback' };
+type DomBody = 'art' | 'fallback';
 
 function buildMermaidArtNodes(art: MermaidArt): (Span | string)[] {
   const nodes: (Span | string)[] = [];
@@ -89,7 +81,7 @@ function buildMermaidArtNodes(art: MermaidArt): (Span | string)[] {
   return nodes;
 }
 
-export class MermaidBlock implements DomComponent {
+export class MermaidBlock extends Box implements DomComponent {
   private copyState: CopyState = 'idle';
   private pressed = false;
   private hovered = false;
@@ -98,7 +90,6 @@ export class MermaidBlock implements DomComponent {
   private copyRevertTimer: ReturnType<typeof setTimeout> | undefined;
   private codeMarkdown: PiMarkdown | undefined;
   private drawResult: MermaidDrawResult | undefined;
-  private domShell: DomShell | undefined;
   private domBody: DomBody | undefined;
   private copyButton: TextBlock | undefined;
   private layout:
@@ -117,7 +108,9 @@ export class MermaidBlock implements DomComponent {
     private readonly paddingX: number,
     private theme: MarkdownTheme,
     private readonly options: KimiMarkdownOptions,
-  ) {}
+  ) {
+    super();
+  }
 
   matches(fenceBody: string, fenceRaw: string): boolean {
     return this.fenceBody === fenceBody && this.fenceRaw === fenceRaw;
@@ -128,7 +121,7 @@ export class MermaidBlock implements DomComponent {
     this.layout = undefined;
     if (this.codeMarkdown !== undefined) {
       this.codeMarkdown.setTheme(theme);
-      if (this.domBody?.kind === 'fallback') this.codeMarkdown[DOM_ELEMENT]();
+      if (this.domBody === 'fallback') this.codeMarkdown[DOM_ELEMENT]();
     }
   }
 
@@ -137,30 +130,13 @@ export class MermaidBlock implements DomComponent {
     this.drawResult = undefined;
     if (this.codeMarkdown !== undefined) {
       this.codeMarkdown.invalidate();
-      if (this.domBody?.kind === 'fallback') this.codeMarkdown[DOM_ELEMENT]();
+      if (this.domBody === 'fallback') this.codeMarkdown[DOM_ELEMENT]();
     }
   }
 
   [DOM_ELEMENT](): Box {
-    if (this.domShell === undefined) {
-      const root = new Box();
-      const domBox = new Box();
-      domBox.style.paddingLeft = this.paddingX;
-      domBox.style.paddingRight = this.paddingX;
-      domBox.hidden = true;
-      const legacyView = new AnsiComponentElement(this);
-      const shell: DomShell = { root, domBox, legacyView };
-      const probe = new AnsiComponentElement({
-        render: (width) => {
-          this.syncElement(shell, width);
-          return [];
-        },
-        invalidate: () => {},
-      });
-      root.append(probe, domBox, legacyView);
-      this.domShell = shell;
-    }
-    return this.domShell.root;
+    if (this.domBody === undefined) this.buildElement();
+    return this;
   }
 
   render(width: number): string[] {
@@ -183,16 +159,19 @@ export class MermaidBlock implements DomComponent {
     } else {
       const reason =
         draw.status === 'error'
-          ? COULD_NOT_DRAW_MESSAGE
+          ? t(COULD_NOT_DRAW_MESSAGE)
           : draw.art !== null
-            ? `mermaid diagram too wide to render (needs ${draw.art.width} columns)`
+            ? t({
+                en: `mermaid diagram too wide to render (needs ${draw.art.width} columns)`,
+                zh: `Mermaid 图太宽，放不下（需要 ${draw.art.width} 列）`,
+              })
             : undrawnDiagramReason(this.fenceBody);
       content.push(currentTheme.fg('warning', truncateToWidth(reason, contentWidth, '…')));
       this.codeMarkdown ??= new PiMarkdown(this.fenceRaw, 0, 0, this.theme, undefined, this.options);
       content.push(...this.codeMarkdown.render(contentWidth));
     }
     if (showButton) {
-      const label = truncateToWidth(COPY_STATE_LABEL[this.copyState], contentWidth, '…');
+      const label = truncateToWidth(t(COPY_STATE_LABEL[this.copyState]), contentWidth, '…');
       content.push(this.styledCopyLabel(label));
     }
 
@@ -211,7 +190,7 @@ export class MermaidBlock implements DomComponent {
     const lines = this.render(event.width);
     if (lines.length === 0) return undefined;
     const label = truncateToWidth(
-      COPY_STATE_LABEL[this.copyState],
+      t(COPY_STATE_LABEL[this.copyState]),
       Math.max(1, event.width - this.paddingX * 2),
       '…',
     );
@@ -241,49 +220,21 @@ export class MermaidBlock implements DomComponent {
     return (this.drawResult ??= drawMermaid(this.fenceBody));
   }
 
-  private syncElement({ root, domBox, legacyView }: DomShell, width: number): void {
-    if (!root.isConnected) {
-      if (!domBox.hidden) domBox.hidden = true;
-      if (legacyView.hidden) legacyView.hidden = false;
-      return;
-    }
-    this.ensureDomContent(domBox);
-    if (!legacyView.hidden) legacyView.hidden = true;
-    if (domBox.hidden) domBox.hidden = false;
-    if (this.domBody?.kind === 'art') {
-      const contentWidth = Math.max(1, width - this.paddingX * 2);
-      const scrollbarRow = this.domBody.rows > 0 && this.domBody.width > contentWidth ? 1 : 0;
-      const nextHeight = this.domBody.rows + scrollbarRow;
-      if (this.domBody.scrollView.style.height !== nextHeight) {
-        this.domBody.scrollView.style.height = nextHeight;
-      }
-    }
-  }
-
-  private ensureDomContent(domBox: Box): void {
-    if (this.domBody !== undefined) return;
+  private buildElement(): void {
     const draw = this.draw();
     const children: Element[] = [];
     if (draw.status === 'ok' && draw.art !== null) {
       const scrollView = new ScrollView();
       Object.assign(scrollView.style, { overflowX: 'auto', overflowY: 'hidden' });
       const artBlock = new TextBlock();
-      Object.assign(artBlock.style, {
-        textWrap: 'nowrap',
-        width: Math.max(1, draw.art.width),
-      });
+      artBlock.style.textWrap = 'nowrap';
       artBlock.append(...buildMermaidArtNodes(draw.art));
       scrollView.append(artBlock);
       children.push(scrollView);
-      this.domBody = {
-        kind: 'art',
-        scrollView,
-        width: draw.art.width,
-        rows: draw.art.styled.length,
-      };
+      this.domBody = 'art';
     } else {
       const reason =
-        draw.status === 'error' ? COULD_NOT_DRAW_MESSAGE : undrawnDiagramReason(this.fenceBody);
+        draw.status === 'error' ? t(COULD_NOT_DRAW_MESSAGE) : undrawnDiagramReason(this.fenceBody);
       const warning = new TextBlock(reason);
       Object.assign(warning.style, {
         color: themeColor('warning'),
@@ -292,18 +243,19 @@ export class MermaidBlock implements DomComponent {
       });
       this.codeMarkdown ??= new PiMarkdown(this.fenceRaw, 0, 0, this.theme, undefined, this.options);
       children.push(warning, this.codeMarkdown[DOM_ELEMENT]());
-      this.domBody = { kind: 'fallback' };
+      this.domBody = 'fallback';
     }
     if (this.options.copySource === true) {
       children.push(this.buildCopyRow());
     }
-    domBox.replaceChildren(...children);
+    Object.assign(this.style, { paddingLeft: this.paddingX, paddingRight: this.paddingX });
+    this.replaceChildren(...children);
   }
 
   private buildCopyRow(): Box {
     const row = new Box();
     Object.assign(row.style, { flexDirection: 'row', userSelect: 'none' });
-    const button = new TextBlock(COPY_STATE_LABEL[this.copyState]);
+    const button = new TextBlock(t(COPY_STATE_LABEL[this.copyState]));
     Object.assign(button.style, {
       userSelect: 'none',
       textWrap: 'nowrap',
@@ -362,7 +314,7 @@ export class MermaidBlock implements DomComponent {
   private updateCopyButton(): void {
     const button = this.copyButton;
     if (button === undefined) return;
-    button.textContent = COPY_STATE_LABEL[this.copyState];
+    button.textContent = t(COPY_STATE_LABEL[this.copyState]);
     const pressedLook = this.domPressed && this.hovered;
     button.style.color = themeColor(COPY_STATE_TONE[this.copyState]);
     button.style.backgroundColor = pressedLook

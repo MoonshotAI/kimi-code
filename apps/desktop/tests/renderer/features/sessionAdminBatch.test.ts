@@ -2,14 +2,29 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionAdminBatchOutcome } from '../../../src/renderer/client/client';
 
 const client = vi.hoisted(() => ({
+  notify: vi.fn(),
+}));
+const admin = vi.hoisted(() => ({
   archiveSessions: vi.fn(),
   restoreSessions: vi.fn(),
-  notify: vi.fn(),
+}));
+const toasts = vi.hoisted(() => ({
   showActionToast: vi.fn(),
 }));
 
+vi.mock('../../../src/renderer/client/composables', () => ({
+  useSessionAdmin: () => admin,
+  useSessionToasts: () => toasts,
+}));
+
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    warningsStore: () => vue.reactive({ pushWarning: client.notify }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', () => ({
-  useKimiWebClient: () => client,
   planAdminBatchToast: (direction: 'archive' | 'restore', outcome: SessionAdminBatchOutcome) =>
     outcome.succeeded === 0
       ? null
@@ -34,16 +49,16 @@ function deferred<T>() {
 
 describe('useSessionAdminBatch', () => {
   beforeEach(() => {
-    client.archiveSessions.mockReset();
-    client.restoreSessions.mockReset();
+    admin.archiveSessions.mockReset();
+    admin.restoreSessions.mockReset();
     client.notify.mockReset();
-    client.showActionToast.mockReset();
+    toasts.showActionToast.mockReset();
   });
 
   it('ignores a new batch while one is running', async () => {
     const pending = deferred<SessionAdminBatchOutcome>();
-    client.archiveSessions.mockReturnValue(pending.promise);
-    client.restoreSessions.mockResolvedValue({ okIds: ['c'], succeeded: 1, failed: 0 });
+    admin.archiveSessions.mockReturnValue(pending.promise);
+    admin.restoreSessions.mockResolvedValue({ okIds: ['c'], succeeded: 1, failed: 0 });
     const { sessionAdminBatchRunning, runSessionAdminBatch } = useSessionAdminBatch();
 
     const first = runSessionAdminBatch('archive', ['a', 'b']);
@@ -51,23 +66,23 @@ describe('useSessionAdminBatch', () => {
     await runSessionAdminBatch('restore', ['c']);
     await runSessionAdminBatch('archive', ['d']);
 
-    expect(client.archiveSessions).toHaveBeenCalledTimes(1);
-    expect(client.archiveSessions).toHaveBeenCalledWith(['a', 'b']);
-    expect(client.restoreSessions).not.toHaveBeenCalled();
+    expect(admin.archiveSessions).toHaveBeenCalledTimes(1);
+    expect(admin.archiveSessions).toHaveBeenCalledWith(['a', 'b']);
+    expect(admin.restoreSessions).not.toHaveBeenCalled();
 
     pending.resolve({ okIds: ['a', 'b'], succeeded: 2, failed: 0 });
     await first;
 
     expect(sessionAdminBatchRunning.value).toBeNull();
-    expect(client.showActionToast).toHaveBeenCalledTimes(1);
-    expect(client.showActionToast).toHaveBeenCalledWith({
+    expect(toasts.showActionToast).toHaveBeenCalledTimes(1);
+    expect(toasts.showActionToast).toHaveBeenCalledWith({
       kind: 'adminBatch',
       plan: { direction: 'archive', ids: ['a', 'b'], succeeded: 2, failed: 0 },
     });
   });
 
   it('notifies instead of showing a toast when every session fails', async () => {
-    client.restoreSessions.mockResolvedValue({ okIds: [], succeeded: 0, failed: 3 });
+    admin.restoreSessions.mockResolvedValue({ okIds: [], succeeded: 0, failed: 3 });
     const { sessionAdminBatchRunning, runSessionAdminBatch } = useSessionAdminBatch();
 
     await runSessionAdminBatch('restore', ['a', 'b', 'c']);
@@ -77,7 +92,7 @@ describe('useSessionAdminBatch', () => {
       severity: 'error',
       title: 'admin.batchReopenFailedNotice:{"n":3}',
     });
-    expect(client.showActionToast).not.toHaveBeenCalled();
+    expect(toasts.showActionToast).not.toHaveBeenCalled();
     expect(sessionAdminBatchRunning.value).toBeNull();
   });
 });

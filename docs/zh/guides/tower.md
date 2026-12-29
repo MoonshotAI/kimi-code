@@ -118,6 +118,8 @@ kimi-code 重启后，如果改由另一个会话接管当前项目，原会话�
 
 Tower 与 Goal、Plan 和 swarm 模式互斥。进入 Tower 会退出 Plan 或 swarm，并暂停正在运行的 goal；启用 goal、Plan 或 swarm 也会退出 Tower。Tower 的状态会保留在磁盘上，之后可以用 `/tower on` 返回。
 
+`TodoList` 在 Tower 开启期间不可用。进入 Tower 时会清空已有 todo 列表，避免它继续留在界面的待办面板或上下文压缩生成的摘要中；在 Tower 开启期间撤销之前的轮次也不会把它恢复。退出 Tower 后会恢复 `TodoList` 工具，但不会带回已清空的列表。
+
 未配置 `[secondary_model]` 时，worker 继承 Tower 当前模型；只配置 1 个候选模型时，新派生的 worker 自动使用该模型；配置 2 个及以上候选模型时，Tower 派生 worker 必须按选择规则从可选模型中指定一个，开启 `follow_main` 时也可以传入 `inherit` 使用 Tower 当前模型。reviewer 则默认继承 Tower 当前模型，让合并门禁的评审与 Tower 保持同一模型；只有显式指定可选别名时，reviewer 才改用其他模型。配置方式见 [subagent 模型池](../configuration/config-files.md#subagent-模型池)。
 
 你也可以通过普通消息为某次新派生明确指定模型。例如，假设 `smart/slow` 已在池内配置：
@@ -131,7 +133,7 @@ Tower 与 Goal、Plan 和 swarm 模式互斥。进入 Tower 会退出 Plan 或 s
 
 ## 安全边界与资源开销
 
-worktree 只能隔离写入，不能当作安全沙箱。worker 可以读取仓库内容，并以你的权限运行工具；在 Never Ask 模式下，worker 和 reviewer 不会逐项向你请求审批。Tower worker 没有 `Agent` 工具，不能再派发 subagent。不过，mission 范围和合并检查只是流程约束，不是安全边界。
+worktree 只能隔离写入，不能当作安全沙箱。worker 可以读取仓库内容，并以你的权限运行工具；在 Never Ask 模式下，worker 和 reviewer 不会逐项向你请求审批，但会继承父 profile 的 [`tools` 和 `disallowedTools`](../customization/agents.md#agent-文件格式) 限制，并在执行前拒绝这些工具。如果父 profile 配置了 `tools` 白名单，worker 仍会保留 `TowerExec` 以及 `TowerComplete`、`TowerSend`、`TowerFinding`、`TowerReview`、`TowerMission` 这些 Tower 协议工具名，以便与 Tower 协作汇报；`disallowedTools` 对它们依然生效。Tower worker 没有 `Agent` 工具，不能再派发 subagent。不过，mission 范围和合并检查只是流程约束，不是安全边界。
 
 worker 和 reviewer 都有独立的模型上下文，也会分别消耗 token。Tower 的规划、消息路由、故障恢复和合并轮次还会产生额外消耗。Agent 越多，配额、CPU 和磁盘压力越大。Tower 同时运行的 worker 和 reviewer 合计最多 256 个。`/tower status` 会显示当前数值预算和运行数量，而且不会启动模型轮次。建议先拆少量相互独立的 mission，完成后及时清理 worktree，释放磁盘空间。
 

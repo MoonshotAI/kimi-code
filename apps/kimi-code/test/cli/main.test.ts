@@ -1,3 +1,7 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 
@@ -566,6 +570,27 @@ describe('main entry command handling', () => {
     expect(mocks.runShell).not.toHaveBeenCalled();
   });
 
+  it('exits without starting the shell once a forced upgrade is done', async () => {
+    const opts = defaultOpts();
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
+    mocks.runForcedUpgradePreflight.mockResolvedValueOnce('exit');
+
+    const exitCode = await runHandleMainCommand(opts);
+
+    expect(exitCode).toBe(0);
+    expect(mocks.runUpdatePreflight).not.toHaveBeenCalled();
+    expect(mocks.runShell).not.toHaveBeenCalled();
+  });
+
+  it('still starts when the check for a downloaded update fails', async () => {
+    mocks.maybeRelaunch.mockRejectedValueOnce(new Error('update state is damaged'));
+
+    main();
+    await waitForProgramArgs();
+
+    expect(mocks.parse).toHaveBeenCalledWith(process.argv);
+  });
+
   it('exits early when update preflight requests process exit', async () => {
     const opts = defaultOpts();
     mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'shell' });
@@ -726,5 +751,206 @@ describe('main entry command handling', () => {
     expect(mocks.runForcedUpgradePreflight).not.toHaveBeenCalled();
     expect(mocks.runUpdatePreflight).not.toHaveBeenCalled();
     expect(promptToken).toBeUndefined();
+  });
+});
+
+describe('subcommands started from the main entry', () => {
+  type Action = (...args: never[]) => void;
+
+  let originalExitCode: typeof process.exitCode;
+  let stderr: string[];
+  let exit: ReturnType<typeof vi.spyOn>;
+  let home: string;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.flushDiagnosticLogs.mockResolvedValue(undefined);
+    mocks.shutdownTelemetry.mockResolvedValue(undefined);
+    mocks.harness.close.mockResolvedValue(undefined);
+    originalExitCode = process.exitCode;
+    process.exitCode = undefined;
+    stderr = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderr.push(String(chunk));
+      return true;
+    });
+    exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    home = mkdtempSync(join(tmpdir(), 'kimi-main-'));
+    vi.stubEnv('KIMI_CODE_HOME', join(home, 'new'));
+    vi.stubEnv('KIMI_SHARE_DIR', join(home, 'old'));
+  });
+
+  afterEach(() => {
+    process.exitCode = originalExitCode;
+    vi.restoreAllMocks();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  async function action(position: number): Promise<(...args: unknown[]) => void> {
+    main();
+    return (await waitForProgramArgs())[position] as Action as (...args: unknown[]) => void;
+  }
+
+  function logHint(): string {
+    return `See log: ${join(home, 'new', 'logs', 'kimi-code.log')}\n`;
+  }
+
+  it('hands the exit code of a finished prompt run to the forced exit', async () => {
+    const opts: CLIOptions = { ...defaultOpts(), prompt: 'ship it' };
+    mocks.validateOptions.mockReturnValue({ options: opts, uiMode: 'print' });
+    mocks.runPrompt.mockResolvedValue(void 0);
+
+    (await action(1))(opts);
+    await vi.waitFor(() => {
+      expect(mocks.finalizeHeadlessRun).toHaveBeenCalledOnce();
+    });
+    const exitCodeOf = mocks.finalizeHeadlessRun.mock.calls[0]?.[2] as () => number;
+
+    expect(exitCodeOf()).toBe(0);
+    process.exitCode = 3;
+    expect(exitCodeOf()).toBe(3);
+  });
+
+  it('refuses kimi migrate --config-only without --run and starts nothing', async () => {
+    (await action(2))({ run: false, configOnly: true });
+    await vi.waitFor(() => {
+      expect(process.exitCode).toBe(2);
+    });
+
+    expect(stderr).toEqual(['error: --config-only requires --run\n']);
+    expect(mocks.runShell).not.toHaveBeenCalled();
+  });
+
+  it('migrates without a terminal for kimi migrate --run and reports the result as the exit code', async () => {
+    mkdirSync(join(home, 'old'));
+    writeFileSync(join(home, 'old', 'config.toml'), 'default_thinking = true\n');
+    const stdout: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      stdout.push(String(chunk));
+      return true;
+    });
+
+    (await action(2))({ run: true, configOnly: true });
+    await vi.waitFor(() => {
+      expect(process.exitCode).toBe(0);
+    });
+    expect(stdout.at(-1)).toMatch(/ result: complete — .*\n$/);
+    expect(existsSync(join(home, 'new', 'migration-report.json'))).toBe(true);
+
+    vi.stubEnv('KIMI_SHARE_DIR', join(home, 'new'));
+    (await action(2))({ run: true, configOnly: true });
+    await vi.waitFor(() => {
+      expect(process.exitCode).toBe(2);
+    });
+    expect(stdout.at(-1)).toMatch(/ error: source and target are the same directory; refusing to migrate\n$/);
+    expect(mocks.runShell).not.toHaveBeenCalled();
+  });
+
+  it('explains a failed interactive migration and exits 1', async () => {
+    mocks.runShell.mockRejectedValueOnce(new Error('disk full'));
+
+    (await action(2))({ run: false, configOnly: false });
+    await vi.waitFor(() => {
+      expect(exit).toHaveBeenCalled();
+    });
+
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(stderr.join('')).toBe(`error: failed to run migration: disk full\n${logHint()}`);
+  });
+
+  it('explains a failed upgrade, closes what it opened and exits 1', async () => {
+    mocks.harness.ensureConfigFile.mockRejectedValueOnce(new Error('disk full'));
+
+    (await action(4))(true);
+    await vi.waitFor(() => {
+      expect(exit).toHaveBeenCalled();
+    });
+
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(stderr.join('')).toBe(`error: failed to upgrade: disk full\n${logHint()}`);
+    expect(mocks.handleUpgrade).not.toHaveBeenCalled();
+    expect(mocks.harness.close).toHaveBeenCalledOnce();
+  });
+
+  it('exits with the result of an update download, and with 1 when the download crashes', async () => {
+    mocks.runUpdateDownloadCommand.mockResolvedValueOnce(7);
+    const download = await action(5);
+
+    download('1.2.3', true, 'upgrade', 'stable');
+    await vi.waitFor(() => {
+      expect(exit).toHaveBeenCalledExactlyOnceWith(7);
+    });
+    expect(mocks.runUpdateDownloadCommand).toHaveBeenCalledExactlyOnceWith('1.2.3', true, 'upgrade', 'stable');
+
+    exit.mockClear();
+    mocks.runUpdateDownloadCommand.mockRejectedValueOnce(new Error('disk full'));
+    download('1.2.3', false, undefined, undefined);
+    await vi.waitFor(() => {
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    });
+  });
+
+  it('refuses to run the executor on anything but standard input and output', async () => {
+    (await action(6))('tcp://0.0.0.0:9000');
+    await vi.waitFor(() => {
+      expect(process.exitCode).toBe(2);
+    });
+
+    expect(stderr).toEqual([
+      'error: exec-server supports only "--listen stdio" (got "--listen tcp://0.0.0.0:9000")\n',
+    ]);
+  });
+
+  describe('running a script of a plugin', () => {
+    let originalArgv: string[];
+
+    beforeEach(() => {
+      originalArgv = process.argv;
+      mkdirSync(join(home, 'plugin'));
+    });
+
+    afterEach(() => {
+      process.argv = originalArgv;
+    });
+
+    function script(folder: string, name: string): string {
+      const path = join(home, folder, name);
+      writeFileSync(
+        path,
+        "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.argv[2], JSON.stringify(process.argv.slice(2)));\n",
+      );
+      return path;
+    }
+
+    it('passes the arguments on as if node had started the script', async () => {
+      vi.stubEnv('KIMI_PLUGIN_ROOT', join(home, 'plugin'));
+      const output = join(home, 'args.json');
+
+      (await action(3))(script('plugin', 'server.mjs'), [output, '--port', '1']);
+      await vi.waitFor(() => {
+        expect(existsSync(output)).toBe(true);
+      });
+
+      expect(JSON.parse(readFileSync(output, 'utf8'))).toEqual([output, '--port', '1']);
+      expect(process.argv[1]).toMatch(/server\.mjs$/);
+      expect(exit).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { problem: 'lies outside the plugin', root: 'plugin', message: 'Plugin node entry must be inside KIMI_PLUGIN_ROOT: ' },
+      { problem: 'is started outside a plugin', root: undefined, message: 'KIMI_PLUGIN_ROOT is required to run a plugin node entry.' },
+    ])('refuses a script that $problem and exits 1', async ({ root, message }) => {
+      vi.stubEnv('KIMI_PLUGIN_ROOT', root === undefined ? undefined : join(home, root));
+      const output = join(home, 'args.json');
+
+      (await action(3))(script('.', 'elsewhere.mjs'), [output]);
+      await vi.waitFor(() => {
+        expect(exit).toHaveBeenCalled();
+      });
+
+      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+      expect(stderr.join('')).toContain(message);
+      expect(existsSync(output)).toBe(false);
+    });
   });
 });

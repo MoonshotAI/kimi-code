@@ -1,12 +1,12 @@
 import * as vscode from "vscode";
 
+import { KIMI_CODE_PROVIDER_NAME } from "@moonshot-ai/kimi-code-account";
 import {
   createKimiRegionResolver,
-  KIMI_CODE_PROVIDER_NAME,
   type KimiRegionAuthRead,
-  type KimiRegionResolution,
   type KimiRegionResolver,
-} from "@moonshot-ai/kimi-code-account";
+} from "@moonshot-ai/agent-core-v2/features/serviceRegion/resolver";
+import type { KimiRegionResolution } from "@moonshot-ai/agent-core-v2/features/serviceRegion/resolve";
 import { loadRuntimeConfigSafe, resolveConfigPath } from "@moonshot-ai/kimi-code-sdk";
 
 export interface ExtensionRegionOptions {

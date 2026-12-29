@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { isKimiError } from "@moonshot-ai/kimi-code-sdk";
 
 import { Events, Methods } from "../../shared/bridge";
-import type { ApprovalResponse, ContentPart } from "../../shared/legacy-sdk";
+import type { ApprovalResponse, ApprovalResponseDetail, ContentPart } from "../../shared/legacy-sdk";
 import {
   describeCaughtRuntimeError,
   formatBusinessMembershipRevokedMessage,
@@ -24,7 +24,7 @@ interface StreamChatParams {
   sessionId?: string;
 }
 
-interface RespondApprovalParams {
+interface RespondApprovalParams extends ApprovalResponseDetail {
   requestId: string;
   response: ApprovalResponse;
 }
@@ -154,7 +154,8 @@ const abortChat: Handler<void, { aborted: boolean }> = async (_, ctx) => {
 };
 
 const respondApproval: Handler<RespondApprovalParams, { ok: boolean }> = async (params, ctx) => {
-  return { ok: ctx.getSession()?.respondApproval(params.requestId, params.response) ?? false };
+  const detail: ApprovalResponseDetail = { selectedLabel: params.selectedLabel, feedback: params.feedback };
+  return { ok: ctx.getSession()?.respondApproval(params.requestId, params.response, detail) ?? false };
 };
 
 const respondQuestion: Handler<RespondQuestionParams, { ok: boolean }> = async (params, ctx) => {

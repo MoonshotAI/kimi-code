@@ -9,6 +9,7 @@ import {
 import { agentStatesStore } from '../stores/agentStates';
 import { foldDaemonPluginDevMode, modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
+import { promptStore } from '../stores/prompt';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
 
@@ -16,6 +17,14 @@ const MAIN_AGENT_ID = 'main';
 const MAIN_AGENT_STATE_WAIT_MS = 3000;
 
 export function useMainAgentState() {
+  function mainCompacting(sessionId: string): boolean {
+    return agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID)?.compacting === true;
+  }
+
+  function isMainCompactingOrStarting(sessionId: string): boolean {
+    return mainCompacting(sessionId) || promptStore().isCompactStarting(sessionId);
+  }
+
   function markSessionStatusSettled(sid: string): void {
     if (sessionRuntimeStore().sessionStatusSettledBySession[sid] === true) return;
     sessionRuntimeStore().sessionStatusSettledBySession = { ...sessionRuntimeStore().sessionStatusSettledBySession, [sid]: true };
@@ -98,6 +107,8 @@ export function useMainAgentState() {
   }
 
   return {
+    mainCompacting,
+    isMainCompactingOrStarting,
     markSessionStatusSettled,
     whenSessionStatusSettled,
     applyMainAgentState,

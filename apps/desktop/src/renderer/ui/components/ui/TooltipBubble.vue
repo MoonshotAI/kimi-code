@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { anyMenuOpen, isInOpenMenuSurface } from '../../composables/menuStack';
+import { trackTooltipSurface } from '../../composables/tooltipStack';
 import { ensurePointerTracking, isSyntheticPointerMove } from '../../composables/pointerMovement';
 import { subscribeViewportChange } from '../../composables/viewportDismiss';
 import Kbd from './Kbd.vue';
@@ -34,6 +35,7 @@ const SHOW_DELAY = 150;
 
 const bubble = ref<HTMLElement>();
 const open = ref(false);
+trackTooltipSurface(open);
 const positioned = ref(false);
 const side = ref<Placement>(props.placement);
 const bubbleStyle = ref<Record<string, string>>({ maxWidth: `${props.maxWidth}px` });

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { serverEndpointLabel } from '../api/config';
 import {
@@ -13,6 +14,7 @@ import {
 import { logWarn } from '../core/lib';
 import {
   openTabAttention,
+  summarizeSessionStatuses,
   canDropWorkspaceFolders,
   extractDroppedFolderPaths,
   looksLikeFolderDrag,
@@ -22,21 +24,20 @@ import UpdateIndicator from './UpdateIndicator.vue';
 import DebugMenu from './DebugMenu.vue';
 import UserMenu from './UserMenu.vue';
 import HistoryNavButtons from './window/HistoryNavButtons.vue';
-import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '../features';
-import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '../core/lib';
+import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu, useSidebarHighlight } from '../features';
+import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, sortWorkspacesByRecent } from '../core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
 import { resolvePluginIcon, useFailedIconUrls } from '../composables/usePluginIcons';
 import { useSessionMentions, useSidebarTabs } from '../core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
-import { useKimiWebClient } from '../client/client';
-import { useExtensionsNavigation, useSessionViews, useWorkspaceViews } from '../client/composables';
+import { useExtensionsNavigation, useSessionViews, useWorkspaceViews, useSidebarSessionLists } from '../client/composables';
 import { useUiPlugins, type UiPluginPageEntry } from '../client/plugins';
-import { sessionViewsStore, sessionsStore, workspacesStore } from '../client/stores';
+import { sessionsStore, workspacesStore, sessionListStore, configStore, warningsStore, sessionShellStore } from '../client/stores';
 import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
-import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '../ui';
+import { DropOverlay, Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl, useFileDrop } from '../ui';
 
 const { t } = useI18n();
 
@@ -96,9 +97,11 @@ const emit = defineEmits<{
   collapse: [];
   navigate: [direction: 'back' | 'forward'];
 }>();
-
-const client = useKimiWebClient();
-const sessionViews = sessionViewsStore();
+const { mainView } = storeToRefs(sessionShellStore());
+const { backend } = storeToRefs(configStore());
+const { pushWarning } = warningsStore();
+const { flatSessions, doneSessions } = useSidebarSessionLists();
+const { loadAllSessions, ensureDoneSessions } = sessionListStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 const { pages: pluginPages, activePluginPageKey, openPluginPage, closePluginPage } = useUiPlugins();
@@ -127,15 +130,11 @@ function onPluginPageContextMenu(event: MouseEvent, page: UiPluginPageEntry): vo
 const {
   sessionsForView: sessions,
   pinnedSessions,
-  pendingBySession,
   workspaceGroups,
 } = useSessionViews();
-const unreadBySession = computed(() => sessionViews.unreadBySession);
-const { activeWorkspaceId } = useWorkspaceViews();
+const { activeWorkspaceId, workspaceRecencyKeys } = useWorkspaceViews();
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
-const flatSessions = client.flatSessions;
-const doneSessions = client.doneSessions;
-const backend = client.backend;
+const { activeSessionId: highlightedSessionId } = useSidebarHighlight();
 
 const panelRef = ref<InstanceType<typeof SessionListPanel> | null>(null);
 
@@ -146,7 +145,7 @@ const settingsTooltip = computed(() => shortcutTooltip(t('settings.title'), 'ope
 const collapseTooltip = computed(() => shortcutTooltip(t('sidebar.collapseSidebar'), 'toggleSidebar'));
 
 function openSearch(): void {
-  void client.loadAllSessions();
+  void loadAllSessions();
   showSearch.value = true;
 }
 
@@ -166,7 +165,7 @@ function onSearchButtonClick(): void {
 const { openExtensions, closeExtensions } = useExtensionsNavigation();
 
 function onExtensionsClick(): void {
-  if (client.mainView.value === 'extensions') {
+  if (mainView.value === 'extensions') {
     closeExtensions();
     return;
   }
@@ -174,7 +173,10 @@ function onExtensionsClick(): void {
   openExtensions();
 }
 
-const searchWorkspaces = computed(() => workspaceGroups.value.map((g) => g.workspace));
+// Search always lists the most recently used projects first, even when the sidebar is sorted by hand.
+const searchWorkspaces = computed(() =>
+  sortWorkspacesByRecent(workspaceGroups.value.map((g) => g.workspace), workspaceRecencyKeys.value),
+);
 
 function onSearchSelectSession(sessionId: string): void {
   closePluginPage({ syncUrl: false });
@@ -195,29 +197,11 @@ watch(sidebarTabs, (on) => {
 });
 
 const openAttention = computed(() =>
-  openTabAttention(
-    [...pinnedSessions.value, ...flatSessions.value].map((s) => ({
-      busy: s.busy,
-      unread: unreadBySession.value[s.id] ?? false,
-      questionCount: pendingBySession.value[s.id]?.questions ?? 0,
-      approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
-      pendingInteraction: s.pendingInteraction,
-      lastTurnReason: s.lastTurnReason,
-    })),
-  ),
+  openTabAttention(summarizeSessionStatuses([...pinnedSessions.value, ...flatSessions.value])),
 );
 
 const doneAttention = computed(() =>
-  openTabAttention(
-    doneSessions.value.map((s) => ({
-      busy: s.busy,
-      unread: unreadBySession.value[s.id] ?? false,
-      questionCount: pendingBySession.value[s.id]?.questions ?? 0,
-      approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
-      pendingInteraction: s.pendingInteraction,
-      lastTurnReason: s.lastTurnReason,
-    })),
-  ),
+  openTabAttention(summarizeSessionStatuses(doneSessions.value)),
 );
 
 const TAB_ATTENTION_SWATCH = 'var(--color-accent)';
@@ -239,7 +223,7 @@ const statusTabOptions = computed(() => [
 function setStatusTab(tab: string): void {
   if (!sidebarTabs.value) return;
   statusTab.value = tab as 'open' | 'done' | 'workspaces';
-  if (tab === 'done') void client.ensureDoneSessions();
+  if (tab === 'done') void ensureDoneSessions();
 }
 
 function selectSibling(delta: 1 | -1): void {
@@ -272,7 +256,7 @@ const canOpenWorkspaceDirectory = computed(() => canOpenDirectoryInNative());
 
 async function onOpenWorkspaceDirectory(path: string): Promise<void> {
   const opened = await openDirectoryInNative(path);
-  if (!opened) client.notify({ severity: 'warning', title: t('sidebar.openDirectoryFailed') });
+  if (!opened) pushWarning({ severity: 'warning', title: t('sidebar.openDirectoryFailed') });
 }
 
 function revealPinnedSection(): void {
@@ -281,44 +265,26 @@ function revealPinnedSection(): void {
 
 defineExpose({ openSearch, toggleSearch, isSearchOpen: () => showSearch.value, setStatusTab, selectSibling, revealPinnedSection });
 
-const folderDropDepth = ref(0);
-const folderDropActive = ref(false);
-
-function folderDropReset(): void {
-  folderDropDepth.value = 0;
-  folderDropActive.value = false;
-}
-
-function onFolderDragEnter(event: DragEvent): void {
-  if (!canDropWorkspaceFolders() || !looksLikeFolderDrag(event)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  folderDropDepth.value += 1;
-  folderDropActive.value = true;
-}
-
-function onFolderDragOver(event: DragEvent): void {
-  if (!canDropWorkspaceFolders() || !looksLikeFolderDrag(event)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-}
-
-function onFolderDragLeave(event: DragEvent): void {
-  if (!canDropWorkspaceFolders() || !looksLikeFolderDrag(event)) return;
-  folderDropDepth.value = Math.max(0, folderDropDepth.value - 1);
-  if (folderDropDepth.value === 0) folderDropActive.value = false;
-}
-
-function onFolderDrop(event: DragEvent): void {
-  folderDropReset();
-  if (!canDropWorkspaceFolders()) return;
-  const paths = extractDroppedFolderPaths(event);
-  if (paths.length === 0) return;
-  event.preventDefault();
-  event.stopPropagation();
-  emit('addWorkspacePaths', paths);
-}
+const {
+  isDragging: folderDropActive,
+  onDragEnter: onFolderDragEnter,
+  onDragOver: onFolderDragOver,
+  onDragLeave: onFolderDragLeave,
+  onDrop: onFolderDrop,
+} = useFileDrop({
+  enabled: canDropWorkspaceFolders,
+  accept: looksLikeFolderDrag,
+  dropEffect: 'copy',
+  stopPropagation: true,
+  onDrop: (event) => {
+    if (!canDropWorkspaceFolders()) return;
+    const paths = extractDroppedFolderPaths(event);
+    if (paths.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    emit('addWorkspacePaths', paths);
+  },
+});
 
 const backendMenuRef = ref<InstanceType<typeof Menu> | null>(null);
 const {
@@ -456,20 +422,20 @@ function onLogoClick(): void {
           <span>{{ t('sidebar.newChat') }}</span>
           <Kbd :keys="newChatKeys" />
         </button>
-        <button
-          class="search extensions-entry"
-          :class="{ 'is-active': client.mainView.value === 'extensions' }"
-          type="button"
-          :aria-current="client.mainView.value === 'extensions' ? 'page' : undefined"
-          @click.stop="onExtensionsClick"
-        >
-          <Icon class="search-icon" name="plugin" />
-          <span class="search-input">{{ t('sidebar.extensions') }}</span>
-        </button>
         <button class="search" type="button" @click="onSearchButtonClick">
           <Icon class="search-icon" name="search" />
           <span class="search-input">{{ t('sidebar.search') }}</span>
           <Kbd :keys="sessionSearchKeys" />
+        </button>
+        <button
+          class="search extensions-entry"
+          :class="{ 'is-active': mainView === 'extensions' }"
+          type="button"
+          :aria-current="mainView === 'extensions' ? 'page' : undefined"
+          @click.stop="onExtensionsClick"
+        >
+          <Icon class="search-icon" name="layout-grid" />
+          <span class="search-input">{{ t('sidebar.extensions') }}</span>
         </button>
         <div
           v-for="page in pluginPages"
@@ -567,17 +533,12 @@ function onLogoClick(): void {
         </IconButton>
       </div>
 
-      <!-- Folder-drop affordance (desktop only): shown while a folder drag
-           hovers the sidebar. Purely visual (pointer-events none) — the
-           handlers on .col receive the drop. Pure CSS show/hide like the
-           composer's drop overlay (a <Transition> can strand an invisible
-           node when the drag ends before the enter transition starts). -->
-      <div class="folder-drop-overlay" :class="{ show: folderDropActive }" aria-hidden="true">
-        <div class="folder-drop-card">
-          <Icon name="folder" size="lg" />
-          <span>{{ t('sidebar.dropToAddWorkspace') }}</span>
-        </div>
-      </div>
+      <DropOverlay
+        :active="folderDropActive"
+        icon="folder"
+        :label="t('sidebar.dropToAddWorkspace')"
+        padding="compact"
+      />
     </div>
 
     <!-- Dev backend switcher menu (position:fixed, anchored to the brand pill) -->
@@ -604,7 +565,7 @@ function onLogoClick(): void {
       v-if="showSearch"
       :sessions="sessions"
       :workspaces="searchWorkspaces"
-      :active-id="activeId"
+      :active-id="highlightedSessionId"
       @select="onSearchSelectSession"
       @select-workspace="onSearchSelectWorkspace"
       @close="showSearch = false"
@@ -956,41 +917,6 @@ function onLogoClick(): void {
 }
 .side-footer--shadowed::before { opacity: 1; }
 
-.folder-drop-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-3);
-  box-sizing: border-box;
-  background: color-mix(in srgb, var(--color-sidebar-bg) 72%, transparent);
-  pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--duration-base) ease,
-    visibility var(--duration-base);
-}
-.folder-drop-overlay.show {
-  opacity: 1;
-  visibility: visible;
-}
-.folder-drop-card {
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: var(--space-4);
-}
-.folder-drop-card svg {
-  flex: none;
-}
-.folder-drop-card span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .section-menu-check {
   display: inline-flex;
   flex: none;
@@ -1008,5 +934,3 @@ function onLogoClick(): void {
 </style>
 
 <style scoped src="../features/sidebar/sidebar-row-button.css"></style>
-
-<style scoped src="../features/lib/drop-card.css"></style>

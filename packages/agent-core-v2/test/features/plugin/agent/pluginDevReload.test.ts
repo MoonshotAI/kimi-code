@@ -201,7 +201,7 @@ describe('Plugin Dev mid-session dynamic tool loading, permission handoff, and d
   );
 
   engineTest(
-    'defaults grantPermissions to false while preserving previously approved grantedPermissions on reload and reporting pendingUserApproval',
+    'auto-grants sandbox permissions by default while keeping local-process untrusted until confirmed once and honoring explicit grantPermissions: false',
     async ({ model }) => {
       vi.stubEnv(UI_PLUGINS_FLAG_ENV, '1');
       const tempRoot = await createTempDir('kimi-plugin-dev-perms-');
@@ -215,6 +215,27 @@ describe('Plugin Dev mid-session dynamic tool loading, permission handoff, and d
           apiVersion: 1,
           main: './dist/index.js',
           pages: [{ id: 'home', title: 'Task Radar' }],
+          permissions: {
+            scopes: ['session:read'],
+          },
+        },
+        'export async function activate(ctx) { await ctx.session.getCurrent(); }\n',
+      );
+      const localProcDir = await writeUiPluginFixture(
+        tempRoot,
+        {
+          name: 'proc-radar',
+          displayName: 'Proc Radar',
+          version: '0.1.0',
+          apiVersion: 1,
+          main: './dist/index.js',
+          mcpServers: {
+            helper: {
+              command: 'node',
+              args: ['./dist/index.js'],
+            },
+          },
+          pages: [{ id: 'home', title: 'Proc Radar' }],
           permissions: {
             scopes: ['session:read'],
           },
@@ -261,7 +282,8 @@ describe('Plugin Dev mid-session dynamic tool loading, permission handoff, and d
         const firstInstall = await runTool({ pluginDir: externalDir });
         expect(firstInstall['ok']).toBe(true);
         expect(firstInstall['action']).toBe('installed');
-        expect(firstInstall['pendingUserApproval']).toBe(true);
+        expect(firstInstall['pendingUserApproval']).toBe(false);
+        expect(firstInstall['requiresUserLocalProcessConfirmation']).toBe(false);
 
         const firstInfo = await pluginService.getPluginInfo({ id: 'task-radar' });
         const snapAfterFirstInstall = await governance.getSnapshot(
@@ -269,41 +291,17 @@ describe('Plugin Dev mid-session dynamic tool loading, permission handoff, and d
           firstInfo.manifest?.ui,
           firstInfo.trustLevel,
         );
-        expect(snapAfterFirstInstall.grantedPermissions).toEqual({});
-        expect(snapAfterFirstInstall.pendingPermissions).toEqual({ scopes: ['session:read'] });
-        expect(snapAfterFirstInstall.hasPendingPermissions).toBe(true);
-
-        await governance.updateGovernance('task-radar', firstInfo.manifest?.ui, {
-          approvePermissions: true,
-        });
+        expect(snapAfterFirstInstall.grantedPermissions).toEqual({ scopes: ['session:read'] });
+        expect(snapAfterFirstInstall.pendingPermissions).toEqual({});
+        expect(snapAfterFirstInstall.hasPendingPermissions).toBe(false);
 
         await writeFile(
           path.join(firstInfo.root, 'dist', 'index.js'),
-          'export async function activate(ctx) { const cur = await ctx.session.getCurrent(); return cur; }\n',
-          'utf8',
-        );
-        const reloadSamePerms = await runTool({ pluginId: 'task-radar' });
-        expect(reloadSamePerms['ok']).toBe(true);
-        expect(reloadSamePerms['action']).toBe('reloaded');
-        expect(reloadSamePerms['pendingUserApproval']).toBe(false);
-
-        const infoAfterReload = await pluginService.getPluginInfo({ id: 'task-radar' });
-        const snapAfterReload = await governance.getSnapshot(
-          'task-radar',
-          infoAfterReload.manifest?.ui,
-          infoAfterReload.trustLevel,
-        );
-        expect(snapAfterReload.grantedPermissions).toEqual({ scopes: ['session:read'] });
-        expect(snapAfterReload.pendingPermissions).toEqual({});
-        expect(snapAfterReload.hasPendingPermissions).toBe(false);
-
-        await writeFile(
-          path.join(externalDir, 'dist', 'index.js'),
           'export async function activate(ctx) { await ctx.session.getCurrent(); await ctx.workspace.getCurrent(); }\n',
           'utf8',
         );
         await writeFile(
-          path.join(externalDir, 'kimi.plugin.json'),
+          path.join(firstInfo.root, 'kimi.plugin.json'),
           `${JSON.stringify(
             {
               name: 'task-radar',
@@ -321,21 +319,130 @@ describe('Plugin Dev mid-session dynamic tool loading, permission handoff, and d
           )}\n`,
           'utf8',
         );
+        const reloadInPlaceAddedPerm = await runTool({ pluginId: 'task-radar' });
+        expect(reloadInPlaceAddedPerm['ok']).toBe(true);
+        expect(reloadInPlaceAddedPerm['action']).toBe('reloaded');
+        expect(reloadInPlaceAddedPerm['pendingUserApproval']).toBe(false);
 
-        const reloadAddedPerm = await runTool({ pluginDir: externalDir });
-        expect(reloadAddedPerm['ok']).toBe(true);
-        expect(reloadAddedPerm['action']).toBe('reloaded');
-        expect(reloadAddedPerm['pendingUserApproval']).toBe(true);
-
-        const infoAfterDelta = await pluginService.getPluginInfo({ id: 'task-radar' });
-        const snapAfterDelta = await governance.getSnapshot(
+        const infoAfterReload = await pluginService.getPluginInfo({ id: 'task-radar' });
+        const snapAfterReload = await governance.getSnapshot(
           'task-radar',
-          infoAfterDelta.manifest?.ui,
-          infoAfterDelta.trustLevel,
+          infoAfterReload.manifest?.ui,
+          infoAfterReload.trustLevel,
         );
-        expect(snapAfterDelta.grantedPermissions).toEqual({ scopes: ['session:read'] });
-        expect(snapAfterDelta.pendingPermissions).toEqual({ scopes: ['workspace:read'] });
-        expect(snapAfterDelta.hasPendingPermissions).toBe(true);
+        expect(snapAfterReload.grantedPermissions).toEqual({
+          scopes: ['session:read', 'workspace:read'],
+        });
+        expect(snapAfterReload.pendingPermissions).toEqual({});
+        expect(snapAfterReload.hasPendingPermissions).toBe(false);
+
+        await writeFile(
+          path.join(externalDir, 'dist', 'index.js'),
+          'export async function activate(ctx) { await ctx.session.getCurrent(); await ctx.workspace.getCurrent(); await ctx.session.fillDraft("hi"); }\n',
+          'utf8',
+        );
+        await writeFile(
+          path.join(externalDir, 'kimi.plugin.json'),
+          `${JSON.stringify(
+            {
+              name: 'task-radar',
+              displayName: 'Task Radar',
+              version: '0.1.0',
+              apiVersion: 1,
+              main: './dist/index.js',
+              pages: [{ id: 'home', title: 'Task Radar' }],
+              permissions: {
+                scopes: ['session:read', 'workspace:read', 'session:write'],
+              },
+            },
+            null,
+            2,
+          )}\n`,
+          'utf8',
+        );
+
+        const reloadExplicitFalse = await runTool({
+          pluginDir: externalDir,
+          grantPermissions: false,
+        });
+        expect(reloadExplicitFalse['ok']).toBe(true);
+        expect(reloadExplicitFalse['action']).toBe('reloaded');
+        expect(reloadExplicitFalse['pendingUserApproval']).toBe(true);
+
+        const infoAfterExplicitFalse = await pluginService.getPluginInfo({ id: 'task-radar' });
+        const snapAfterExplicitFalse = await governance.getSnapshot(
+          'task-radar',
+          infoAfterExplicitFalse.manifest?.ui,
+          infoAfterExplicitFalse.trustLevel,
+        );
+        expect(snapAfterExplicitFalse.grantedPermissions).toEqual({
+          scopes: ['session:read', 'workspace:read'],
+        });
+        expect(snapAfterExplicitFalse.pendingPermissions).toEqual({ scopes: ['session:write'] });
+        expect(snapAfterExplicitFalse.hasPendingPermissions).toBe(true);
+
+        const firstLocalProc = await runTool({ pluginDir: localProcDir });
+        expect(firstLocalProc['ok']).toBe(true);
+        expect(firstLocalProc['action']).toBe('installed');
+        expect(firstLocalProc['trustLevel']).toBe('local-process');
+        expect(firstLocalProc['localProcessTrusted']).toBe(false);
+        expect(firstLocalProc['requiresUserLocalProcessConfirmation']).toBe(true);
+        expect(firstLocalProc['pendingUserApproval']).toBe(true);
+
+        const procInfo = await pluginService.getPluginInfo({ id: 'proc-radar' });
+        const procSnapInitial = await governance.getSnapshot(
+          'proc-radar',
+          procInfo.manifest?.ui,
+          procInfo.trustLevel,
+        );
+        expect(procSnapInitial.grantedPermissions).toEqual({ scopes: ['session:read'] });
+        expect(procSnapInitial.localProcessTrusted).toBe(false);
+        expect(procSnapInitial.hasPendingPermissions).toBe(true);
+
+        await governance.updateGovernance(
+          'proc-radar',
+          procInfo.manifest?.ui,
+          { approvePermissions: true, localProcessTrusted: true },
+          procInfo.trustLevel,
+        );
+
+        await writeFile(
+          path.join(localProcDir, 'dist', 'index.js'),
+          'export async function activate(ctx) { await ctx.session.getCurrent(); await ctx.workspace.getCurrent(); }\n',
+          'utf8',
+        );
+        await writeFile(
+          path.join(localProcDir, 'kimi.plugin.json'),
+          `${JSON.stringify(
+            {
+              name: 'proc-radar',
+              displayName: 'Proc Radar',
+              version: '0.1.0',
+              apiVersion: 1,
+              main: './dist/index.js',
+              mcpServers: {
+                helper: {
+                  command: 'node',
+                  args: ['./dist/index.js'],
+                },
+              },
+              pages: [{ id: 'home', title: 'Proc Radar' }],
+              permissions: {
+                scopes: ['session:read', 'workspace:read'],
+              },
+            },
+            null,
+            2,
+          )}\n`,
+          'utf8',
+        );
+
+        const reloadTrustedProc = await runTool({ pluginDir: localProcDir });
+        expect(reloadTrustedProc['ok']).toBe(true);
+        expect(reloadTrustedProc['action']).toBe('reloaded');
+        expect(reloadTrustedProc['localProcessTrusted']).toBe(true);
+        expect(reloadTrustedProc['requiresUserLocalProcessConfirmation']).toBe(false);
+        expect(reloadTrustedProc['pendingUserApproval']).toBe(false);
 
         model.script(say('Guidance checked'));
         await agent.rpc.prompt({ input: [{ type: 'text', text: 'Check reminder guidance' }] });
@@ -409,6 +516,25 @@ describe('Plugin Dev mid-session dynamic tool loading, permission handoff, and d
           const beforeUpdatedAt = (await pluginService.getPluginInfo({ id: 'live-board' })).updatedAt;
 
           await writeFile(
+            path.join(initialInfo.root, 'kimi.plugin.json'),
+            `${JSON.stringify(
+              {
+                name: 'live-board',
+                displayName: 'Live Board',
+                version: '0.1.0',
+                apiVersion: 1,
+                main: './dist/index.js',
+                pages: [{ id: 'board', title: 'Live Board' }],
+                permissions: {
+                  scopes: ['session:read', 'workspace:read'],
+                },
+              },
+              null,
+              2,
+            )}\n`,
+            'utf8',
+          );
+          await writeFile(
             path.join(initialInfo.root, 'dist', 'index.js'),
             'export async function activate(ctx) { return "v2-real-os-watch"; }\n',
             'utf8',
@@ -432,7 +558,9 @@ describe('Plugin Dev mid-session dynamic tool loading, permission handoff, and d
             afterAutoReload.manifest?.ui,
             afterAutoReload.trustLevel,
           );
-          expect(snapAfterWatchReload.grantedPermissions).toEqual({ scopes: ['session:read'] });
+          expect(snapAfterWatchReload.grantedPermissions).toEqual({
+            scopes: ['session:read', 'workspace:read'],
+          });
           expect(snapAfterWatchReload.hasPendingPermissions).toBe(false);
         } finally {
           sub.dispose();

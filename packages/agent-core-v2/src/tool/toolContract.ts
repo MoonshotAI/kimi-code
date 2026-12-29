@@ -1,16 +1,10 @@
 import type { ExecutableTool as CoreExecutableTool } from '@moonshot-ai/core/tool/types';
 
-export const DEFAULT_TOOL_RESULT_MAX_CHARS = 50_000;
-
-export const DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS = 10_000_000;
-
-export interface ToolResultSpill {
-  readonly outputPath?: string;
-  readonly totalChars?: number;
-  /** A notice generated separately from the output, even if the log contains the same text. */
-  readonly separateNotice?: string;
-  readonly suffix?: string;
-}
+export {
+  DEFAULT_TOOL_RESULT_MAX_CHARS,
+  DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
+  type ToolResultSpill,
+} from '@moonshot-ai/core/tool/result-limit';
 
 export const MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE = 'mcp.oauth.authorization_url';
 
@@ -119,12 +113,6 @@ export const ToolAccesses = {
   searchTree(path: string): ToolAccesses {
     return ToolAccesses.file('search', path, { recursive: true });
   },
-
-  conflict(left: ToolAccesses, right: ToolAccesses): boolean {
-    return left.some((leftAccess) =>
-      right.some((rightAccess) => resourceAccessesConflict(leftAccess, rightAccess)),
-    );
-  },
 };
 
 export function isConcurrencySafe(
@@ -139,52 +127,6 @@ export function isConcurrencySafe(
 interface ToolConcurrencyMetadata {
   readonly accesses?: ToolAccesses | undefined;
   readonly concurrencySafe?: boolean | undefined;
-}
-
-function resourceAccessesConflict(left: ToolResourceAccess, right: ToolResourceAccess): boolean {
-  if (left.kind === 'all' || right.kind === 'all') return true;
-  if (!fileOperationsConflict(left.operation, right.operation)) return false;
-  return fileAccessesOverlap(left, right);
-}
-
-function fileOperationsConflict(
-  left: ToolFileAccessOperation,
-  right: ToolFileAccessOperation,
-): boolean {
-  return fileOperationWrites(left) || fileOperationWrites(right);
-}
-
-function fileOperationWrites(operation: ToolFileAccessOperation): boolean {
-  switch (operation) {
-    case 'read':
-    case 'search':
-      return false;
-    case 'write':
-    case 'readwrite':
-      return true;
-  }
-}
-
-function fileAccessesOverlap(left: ToolFileAccess, right: ToolFileAccess): boolean {
-  const leftPath = normalizePath(left.path);
-  const rightPath = normalizePath(right.path);
-  if (leftPath === rightPath) return true;
-
-  const leftPrefix = leftPath.endsWith('/') ? leftPath : `${leftPath}/`;
-  const rightPrefix = rightPath.endsWith('/') ? rightPath : `${rightPath}/`;
-  return (
-    (left.recursive === true && rightPath.startsWith(leftPrefix)) ||
-    (right.recursive === true && leftPath.startsWith(rightPrefix))
-  );
-}
-
-function normalizePath(path: string): string {
-  const normalized = path.replaceAll('\\', '/').replaceAll(/\/+/g, '/');
-  const folded = normalized.toLowerCase();
-  if (folded.length > 1 && folded.endsWith('/')) {
-    return folded.slice(0, -1);
-  }
-  return folded;
 }
 
 const MCP_NAME_PREFIX = 'mcp__';

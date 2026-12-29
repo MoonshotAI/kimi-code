@@ -246,7 +246,7 @@ function show(payload: BrowserOverlayShown): void {
       const target = dialogRef.value
         ?.querySelector<HTMLElement>(
           config.value.input && !config.value.input.readOnly
-            ? 'textarea, input.ui-input'
+            ? 'textarea, .ui-input__control'
             : config.value.initialFocus === 'cancel'
               ? '.browser-overlay-dialog__cancel:not(:disabled)'
               : '.browser-overlay-dialog__confirm:not(:disabled)',

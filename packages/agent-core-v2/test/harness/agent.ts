@@ -22,6 +22,8 @@ import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { type AgentCommandInfo, IAgentCommandService } from '#/agent/command/agentCommand';
 import type { AgentContextData, ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { AgentReminderService, IAgentReminderService } from '#/features/reminder/reminderService';
+import type { ReminderFold, ReminderRegistration, StateReminderCompute } from '#/features/reminder/types';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import type {
     LoopNotifyMessage,
@@ -273,6 +275,7 @@ import {
 } from './resume-twin';
 import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
+import { projectionInputFromContext } from '#/agent/loop/history';
 import {
     DEFAULT_TEST_SYSTEM_PROMPT,
     type EventSnapshot,
@@ -486,7 +489,29 @@ export type TestAgentContext = AgentTestContext;
 
 export type { TestModelEndpoint } from './model-endpoint';
 
+const SP_CONTEXT_REMINDER_VARIANTS = new Set([
+  'environment_snapshot',
+  'workspace_dirs',
+  'agents_md_context',
+  'skills_catalog',
+  'plugin_instructions',
+]);
+
+class FilteringAgentReminderService extends AgentReminderService {
+  override registerState<S = unknown>(
+    variant: string,
+    fold: ReminderFold<S>,
+    compute: StateReminderCompute<S>,
+  ): ReminderRegistration {
+    if (SP_CONTEXT_REMINDER_VARIANTS.has(variant)) {
+      return { dispose: () => {} };
+    }
+    return super.registerState(variant, fold, compute);
+  }
+}
+
 export interface TestAgentOptions {
+  readonly enableSpContextReminders?: boolean;
   readonly model?: TestModelEndpoint;
   readonly providerCatalog?: TestModelProviderOptions | undefined;
   readonly telemetry?: ITelemetryService | undefined;
@@ -926,6 +951,14 @@ function normalizeTestAgentInputs(inputs: readonly TestAgentInput[]): {
       overrides.push(input);
     }
   }
+  if (options.enableSpContextReminders !== true) {
+    overrides.push(
+      agentService(
+        IAgentReminderService,
+        new SyncDescriptor(FilteringAgentReminderService),
+      ),
+    );
+  }
   return { options, overrides };
 }
 
@@ -1131,6 +1164,10 @@ class PersistenceAppendLogStore implements IAppendLogStore {
 
   externallyModified(): boolean {
     return false;
+  }
+
+  unflushedCount(): number {
+    return 0;
   }
 
   bindWriteGuard(): IDisposable {
@@ -2022,7 +2059,7 @@ export class AgentTestContext {
   }
 
   project(messages?: readonly ContextMessage[]) {
-    return projectMessages(messages ?? this.get(IAgentLoopService).history(), {
+    return projectMessages(projectionInputFromContext(messages ?? this.get(IAgentLoopService).history()), {
       renderWallTime: shouldRenderWallTime,
     });
   }
@@ -2363,7 +2400,15 @@ export class AgentTestContext {
     const records = await this.mainRecords();
     const recorder: { agent?: AgentTestContext } = {};
     const resumed = createTestAgent(
-      { autoConfigure: false, cwd: this.cwd, providerCatalog: this.options.providerCatalog, hookEngine: this.options.hookEngine, storage: this.storage, ...model },
+      {
+        autoConfigure: false,
+        cwd: this.cwd,
+        providerCatalog: this.options.providerCatalog,
+        hookEngine: this.options.hookEngine,
+        storage: this.storage,
+        enableSpContextReminders: this.options.enableSpContextReminders,
+        ...model,
+      },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
       this.replayLogs(records, (event) => recorder.agent?.captureRecord(event), forkRecords),
@@ -2670,7 +2715,7 @@ export class AgentTestContext {
     const env = this.root.accessor.get(IHostEnvironment);
     const bootstrapService = this.root.accessor.get(IBootstrapService);
     const cwd = this.cwd;
-    let current: LoadedAgentsMd = { content: '', warning: undefined, paths: [], files: new Map() };
+    let current: LoadedAgentsMd = { content: '', warning: undefined, paths: [], files: new Map(), personal: { content: '', paths: [] } };
     return {
       _serviceBrand: undefined,
       get ready(): Promise<void> {
@@ -3130,18 +3175,21 @@ function configService(readConfig: () => KimiConfig): IConfigService {
     ready: Promise.resolve(),
     onDidChangeConfiguration: sectionEmitter.event,
     onDidSectionChange: sectionEmitter.event,
+    onDidChangeDiagnostics: Event.None as IConfigService['onDidChangeDiagnostics'],
+    registerSectionFallback: () => ({ refresh() {}, dispose() {} }),
     get: <T>(domain: string) => valueFor(domain) as T,
     assertValid: () => {},
-    inspect: (domain: string) => {
-      const value = (effectiveConfig() as Record<string, unknown>)[domain];
+    inspect: <T>(domain: string) => {
+      const value = (effectiveConfig() as Record<string, unknown>)[domain] as T | undefined;
       return {
         value,
         defaultValue: undefined,
+        envValue: undefined,
         userValue: undefined,
         memoryValue: value,
       };
     },
-    getAll: () => ({ ...effectiveConfig(), ...Object.fromEntries(memory) }) as never,
+    getAll: () => ({ ...effectiveConfig(), ...Object.fromEntries(memory) }),
     set: (domain: string, patch: unknown) => {
       const current = valueFor(domain);
       const value =
@@ -3151,9 +3199,12 @@ function configService(readConfig: () => KimiConfig): IConfigService {
       return replace(domain, value);
     },
     replace,
+    replaceSections: async (sections) => {
+      for (const [domain, value] of Object.entries(sections)) await replace(domain, value);
+    },
     reload: () => Promise.resolve(),
     diagnostics: () => [],
-  } as unknown as IConfigService;
+  };
 }
 
 function configWithEnvOverrides(config: KimiConfig): KimiConfig {

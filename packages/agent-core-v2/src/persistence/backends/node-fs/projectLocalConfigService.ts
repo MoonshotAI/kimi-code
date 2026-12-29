@@ -3,9 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, normalize, resolve } from 'pathe';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { z } from 'zod';
+import { withoutByteOrderMark } from '#/_base/text/encoding';
+import { workspaceRootKey } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   IProjectLocalConfigService,
+  type DirectoryReadPolicy,
   type ProjectAdditionalDirsLoadResult,
   type ProjectPermissionRulesLoadResult,
 } from '#/app/projectLocalConfig/projectLocalConfig';
@@ -35,25 +38,20 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
     private readonly homeDir = bootstrap.osHomeDir,
   ) {}
 
-  async readAdditionalDirs(workDir: string): Promise<ProjectAdditionalDirsLoadResult> {
+  async readAdditionalDirs(
+    workDir: string,
+    policy: DirectoryReadPolicy = 'strict',
+  ): Promise<ProjectAdditionalDirsLoadResult> {
     const projectRoot = await this.findProjectRoot(workDir);
     const configPath = this.getProjectLocalConfigPath(projectRoot);
     const file = await this.readProjectLocalToml(configPath);
-
-    const additionalDirs = file?.parsed.workspace?.additional_dir;
-    if (additionalDirs === undefined) {
-      return { projectRoot, configPath, additionalDirs: [] };
-    }
-
-    return {
-      projectRoot,
-      configPath,
-      additionalDirs: await this.resolveAdditionalDirs(projectRoot, additionalDirs),
-    };
+    const paths = file?.parsed.workspace?.additional_dir ?? [];
+    const resolved = await this.resolveAdditionalDirsInternal(projectRoot, paths, policy);
+    return { projectRoot, configPath, ...resolved };
   }
 
-  resolveAdditionalDirs(baseDir: string, additionalDirs: readonly string[]): Promise<string[]> {
-    return this.resolveAdditionalDirsInternal(baseDir, additionalDirs);
+  async resolveAdditionalDirs(baseDir: string, additionalDirs: readonly string[]): Promise<string[]> {
+    return (await this.resolveAdditionalDirsInternal(baseDir, additionalDirs, 'strict')).additionalDirs;
   }
 
   async readPermissionRules(workDir: string): Promise<ProjectPermissionRulesLoadResult> {
@@ -139,7 +137,7 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
   ): Promise<{ raw: Record<string, unknown>; parsed: ProjectLocalToml } | undefined> {
     let text: string;
     try {
-      text = await this.fs.readText(configPath);
+      text = withoutByteOrderMark(await this.fs.readText(configPath));
     } catch (error: unknown) {
       if (isPathMissing(error)) return undefined;
       throw toStorageIoError(error, { path: configPath, op: 'read' });
@@ -173,27 +171,26 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
 
   private async resolveAdditionalDirsInternal(
     baseDir: string,
-    additionalDirs: readonly string[],
-  ): Promise<string[]> {
-    const resolvedDirs: string[] = [];
-
-    for (const additionalDir of normalizeAdditionalDirs(additionalDirs)) {
-      const resolvedDir = await this.resolveAdditionalDir(baseDir, additionalDir);
-      if (this.hasSameAdditionalDir(resolvedDirs, resolvedDir)) continue;
-      resolvedDirs.push(resolvedDir);
+    paths: readonly string[],
+    policy: DirectoryReadPolicy,
+  ): Promise<{ additionalDirs: string[]; skippedDirs: string[] }> {
+    const additionalDirs: string[] = [];
+    const skippedDirs: string[] = [];
+    const seen = new Set<string>();
+    for (const input of paths) {
+      const path = this.resolvePath(baseDir, normalizeAdditionalDirInput(input));
+      const key = workspaceRootKey(path);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (await this.isDirectory(path)) {
+        additionalDirs.push(path);
+      } else if (policy === 'skipUnavailable') {
+        skippedDirs.push(path);
+      } else {
+        throw new Error2(ErrorCodes.CONFIG_INVALID, `workspace.additional_dir must exist and be a directory: ${path}`);
+      }
     }
-
-    return resolvedDirs;
-  }
-
-  private async resolveAdditionalDir(
-    baseDir: string,
-    additionalDir: string,
-  ): Promise<string> {
-    const normalizedInput = normalizeAdditionalDirInput(additionalDir);
-    const resolvedDir = this.resolvePath(baseDir, normalizedInput);
-    await this.assertDirectory(resolvedDir);
-    return resolvedDir;
+    return { additionalDirs, skippedDirs };
   }
 
   private resolvePath(baseDir: string, additionalDir: string): string {
@@ -207,30 +204,12 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
     return join(this.homeDir, value.slice(2));
   }
 
-  private hasSameAdditionalDir(dirs: readonly string[], target: string): boolean {
-    const normalizedTarget = normalize(target);
-    return dirs.some((dir) => normalize(dir) === normalizedTarget);
-  }
-
-  private async assertDirectory(filePath: string): Promise<void> {
-    let stat: Awaited<ReturnType<IHostFileSystem['stat']>>;
+  private async isDirectory(filePath: string): Promise<boolean> {
     try {
-      stat = await this.fs.stat(filePath);
+      return (await this.fs.stat(filePath)).isDirectory;
     } catch (error: unknown) {
-      if (isPathMissing(error)) {
-        throw new Error2(
-          ErrorCodes.CONFIG_INVALID,
-          `workspace.additional_dir must exist and be a directory: ${filePath}`,
-        );
-      }
+      if (isPathMissing(error)) return false;
       throw toStorageIoError(error, { path: filePath, op: 'stat' });
-    }
-
-    if (!stat.isDirectory) {
-      throw new Error2(
-        ErrorCodes.CONFIG_INVALID,
-        `workspace.additional_dir must exist and be a directory: ${filePath}`,
-      );
     }
   }
 
@@ -242,20 +221,6 @@ export class FileProjectLocalConfigService implements IProjectLocalConfigService
       return false;
     }
   }
-}
-
-function normalizeAdditionalDirs(additionalDirs: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const normalizedDirs: string[] = [];
-
-  for (const additionalDir of additionalDirs) {
-    const normalized = normalize(additionalDir);
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
-    normalizedDirs.push(normalized);
-  }
-
-  return normalizedDirs;
 }
 
 function normalizeAdditionalDirInput(additionalDir: string): string {

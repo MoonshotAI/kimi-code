@@ -4,6 +4,10 @@ export const openMenuCount = ref(0);
 
 export const anyMenuOpen = computed(() => openMenuCount.value > 0);
 
+export const openInAppMenuCount = ref(0);
+
+export const inAppMenuOpen = computed(() => openInAppMenuCount.value > 0);
+
 export interface MenuSurfaceElement {
   contains(other: MenuSurfaceElement | null): boolean;
 }
@@ -13,11 +17,15 @@ const surfaces = new Set<MenuSurfaceElement>();
 export function registerMenuSurface(el: MenuSurfaceElement): () => void {
   surfaces.add(el);
   openMenuCount.value += 1;
+  openInAppMenuCount.value += 1;
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    if (surfaces.delete(el)) openMenuCount.value -= 1;
+    if (surfaces.delete(el)) {
+      openMenuCount.value -= 1;
+      openInAppMenuCount.value = Math.max(0, openInAppMenuCount.value - 1);
+    }
   };
 }
 

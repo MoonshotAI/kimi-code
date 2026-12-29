@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { computed, ref } from 'vue';
+import { reactive } from 'vue';
 
 const client = vi.hoisted(() => ({ current: undefined as unknown }));
-vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => client.current }));
+const hooks = vi.hoisted(() => ({ admin: undefined as unknown, actions: undefined as unknown, list: undefined as unknown }));
+vi.mock('../../../src/renderer/client/composables', () => ({
+  useSessionAdmin: () => hooks.admin,
+  useSessionActions: () => hooks.actions,
+  useSessionSelection: () => ({ selectSession: client.current.selectSession }),
+}));
+vi.mock('../../../src/renderer/client/stores', () => ({ sessionListStore: () => hooks.list }));
 
 import type { AppSession } from '../../../src/renderer/core/api';
 import SessionAdminTable from '../../../src/renderer/features/admin/SessionAdminTable.vue';
@@ -23,27 +29,34 @@ const items = [session('open-1'), session('open-2'), session('done-1', true), se
 const archiveSessions = vi.fn<(ids: string[]) => void>();
 const restoreSessions = vi.fn<(ids: string[]) => void>();
 
-function makeClient() {
-  const selected = ref(new Map<string, boolean>());
+function makeAdmin() {
+  const state = reactive({
+    selectedIds: new Map<string, boolean>(),
+    allMatching: false,
+    materializingAll: false,
+  });
   return {
-    sessionAdminSelectedIds: selected,
-    sessionAdminSelectedCount: computed(() => selected.value.size),
-    sessionAdminOpenSelectedIds: computed(() => [...selected.value].filter(([, done]) => !done).map(([id]) => id)),
-    sessionAdminDoneSelectedIds: computed(() => [...selected.value].filter(([, done]) => done).map(([id]) => id)),
-    sessionAdminAllMatching: ref(false),
-    sessionAdminMaterializingAll: ref(false),
-    setSessionAdminSelection: vi.fn((entries: { id: string; archived: boolean }[]) => {
-      selected.value = new Map(entries.map((entry) => [entry.id, entry.archived]));
+    state,
+    selectedIdsByArchived: (archived: boolean) =>
+      [...state.selectedIds].filter(([, done]) => done === archived).map(([id]) => id),
+    setSelection: vi.fn((entries: { id: string; archived: boolean }[]) => {
+      state.selectedIds = new Map(entries.map((entry) => [entry.id, entry.archived]));
     }),
+    refresh: vi.fn(async () => {}),
+  };
+}
+
+function makeActions() {
+  return {
     selectSession: vi.fn(async () => {}),
     forkSession: vi.fn(async () => {}),
     exportSession: vi.fn(async () => {}),
     renameSession: vi.fn(async () => {}),
-    refreshSessionAdminSessions: vi.fn(async () => {}),
   };
 }
 
-let fake: ReturnType<typeof makeClient>;
+let admin: ReturnType<typeof makeAdmin>;
+let fake: ReturnType<typeof makeActions>;
 
 const row = (id: string): HTMLElement => {
   const found = getByRole(document.body, 'checkbox', { name: id }).closest('tr');
@@ -67,8 +80,12 @@ const openMore = async (id: string): Promise<void> => {
 beforeEach(async () => {
   archiveSessions.mockReset();
   restoreSessions.mockReset();
-  fake = makeClient();
+  admin = makeAdmin();
+  fake = makeActions();
   client.current = fake;
+  hooks.admin = admin;
+  hooks.actions = fake;
+  hooks.list = fake;
   render(SessionAdminTable, {
     items,
     total: items.length,
@@ -121,7 +138,7 @@ describe('actions on one session in the session list', () => {
 
 describe('right-clicking several selected sessions', () => {
   const select = (...ids: string[]): void =>
-    fake.setSessionAdminSelection(items.filter((item) => ids.includes(item.id)));
+    admin.setSelection(items.filter((item) => ids.includes(item.id)));
 
   it('finishes only the open ones and reopens only the done ones', async () => {
     select('open-1', 'open-2', 'done-1');
@@ -166,7 +183,7 @@ describe('renaming a session in the session list', () => {
     press(await startRenaming('open-2', '  Release notes '), 'Enter');
     await settle();
     expect(fake.renameSession).toHaveBeenCalledExactlyOnceWith('open-2', 'Release notes');
-    expect(fake.refreshSessionAdminSessions).toHaveBeenCalledTimes(1);
+    expect(admin.refresh).toHaveBeenCalledTimes(1);
     expect(nameField()).toBeNull();
   });
 

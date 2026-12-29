@@ -1,4 +1,3 @@
-import { execFileSync, spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 
 import {
@@ -20,19 +19,21 @@ import {
 } from '@moonshot-ai/kimi-telemetry';
 
 import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, TUI_HOST_UI_CAPABILITIES } from '#/constant/app';
+import { getEarlyInput } from '#/early-input/slot';
 import { detectPendingMigration, resolveLegacySourceHome, sameLegacyPath } from '#/migration/index';
 import type { TuiConfig } from '#/tui/config';
 import { loadTuiConfig, resolveAnimationFrameRate, resolveTuiMode, TuiConfigParseError } from '#/tui/config';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { formatWorktreeExit } from '#/tui/controllers/worktree-exit';
+import { DEFAULT_LOCALE, setLocale, t } from '#/tui/i18n';
 import { KimiTUI } from '#/tui/index';
 import { experimentalFeatureMap } from '#/utils/experimental-features';
 import { startupTrace } from '#/utils/startup-trace';
 import { currentTheme, getColorPalette } from '#/tui/theme';
 import { combineStartupNotice } from '#/tui/utils/startup';
 import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
+import { disableFlowControl } from '#/utils/flow-control';
 import { restoreTerminalModes } from '#/utils/terminal-restore';
-import { resolveCommandPath } from '#/utils/process/resolve-command';
 
 import type { CLIOptions } from './options';
 import { resolveAgentProfileSelection } from './agent-selection';
@@ -65,6 +66,7 @@ export async function runShell(
 
   const palette = await getColorPalette(tuiConfig.theme);
   currentTheme.setPalette(palette);
+  setLocale(tuiConfig.language ?? DEFAULT_LOCALE);
 
   const workDir = process.cwd();
   const launchPaths = resolveLaunchPaths(opts, workDir);
@@ -81,6 +83,7 @@ export async function runShell(
     homeDir: telemetryBootstrap.homeDir,
     identity: createKimiCodeHostIdentity(version),
     skillDirs: launchPaths.skillDirs,
+    agentFiles: launchPaths.agentFiles,
     uiCapabilities: TUI_HOST_UI_CAPABILITIES,
     clientKind: CLI_CLIENT_KIND,
     telemetry: telemetryClient,
@@ -144,8 +147,7 @@ export async function runShell(
   const animationFrameRateResolution = resolveAnimationFrameRate();
   const tuiDom = experimentalFeatureMap(await harness.getExperimentalFeatures())['tui_dom'] === true;
   tui = new KimiTUI(harness, {
-    cliOptions:
-      opts.worktree !== undefined ? { ...opts, agentFiles: launchPaths.agentFiles } : opts,
+    cliOptions: opts,
     agentProfile,
     additionalDirs:
       opts.worktree !== undefined
@@ -171,12 +173,14 @@ export async function runShell(
       : { programResumeToken: runOptions.programResumeToken }),
   });
 
+  const started = Promise.withResolvers<void>();
   initializeCliTelemetry({
     harness,
     bootstrap: telemetryBootstrap,
     config,
     version,
     uiMode: CLI_UI_MODE,
+    resendSavedEventsAfter: started.promise,
   });
   setCrashPhase('runtime');
 
@@ -195,31 +199,15 @@ export async function runShell(
     trackLifecycleForSession(tui.getCurrentSessionId(), event, properties);
   };
 
-  let savedStty: string | undefined;
-  const sttyPath = process.platform === 'win32' ? undefined : resolveCommandPath('stty');
-  if (sttyPath !== undefined) {
-    try {
-      const saved = execFileSync(sttyPath, ['-g'], {
-        encoding: 'utf8',
-        stdio: ['inherit', 'pipe', 'ignore'],
-      });
-      savedStty = saved.trim();
-      execFileSync(sttyPath, ['-ixon'], { stdio: ['inherit', 'ignore', 'ignore'] });
-    } catch {}
-  }
-  const restoreStty = (): void => {
-    if (sttyPath === undefined || savedStty === undefined) return;
-    const args = savedStty.split(/\s+/).filter((arg) => arg.length > 0);
-    if (args.length === 0) return;
-    spawnSync(sttyPath, args, { stdio: ['inherit', 'ignore', 'ignore'] });
-  };
+  const early = getEarlyInput();
+  const restoreFlowControl = early === undefined ? disableFlowControl() : early.claimFlowControl();
 
   const emergencyExit = (exitCode: number): void => {
     try {
       flushDiagnosticLogsSync();
     } catch {}
     restoreTerminalModes();
-    restoreStty();
+    restoreFlowControl?.();
     process.exit(exitCode);
   };
   const onUncaughtException = (error: unknown): void => {
@@ -259,20 +247,28 @@ export async function runShell(
     if (worktreeExit !== undefined) {
       process.stderr.write(formatWorktreeExit(worktreeExit).map((line) => `${gutter}${line}\n`).join(''));
     }
-    if (tui.exitError === undefined) process.stdout.write(`${gutter}Bye!\n`);
-    else process.stderr.write(`${tui.exitError}\n`);
+    if (tui.exitError === undefined) {
+      process.stdout.write(`${gutter}${t({ en: 'Bye!', zh: '再见！' })}\n`);
+    } else {
+      process.stderr.write(`${tui.exitError}\n`);
+    }
     const hints: string[] = [];
     if (sessionId !== '' && hasContent) {
-      hints.push(`${gutter}To resume this session: kimi -r ${sessionId}`);
+      const resume = t({
+        en: `To resume this session: kimi -r ${sessionId}`,
+        zh: `恢复本次会话：kimi -r ${sessionId}`,
+      });
+      hints.push(`${gutter}${resume}`);
     }
     if (tui.exitOpenUrl !== undefined) {
-      hints.push(`${gutter}open ${toTerminalHyperlink(tui.exitOpenUrl, tui.exitOpenUrl)}`);
+      const link = toTerminalHyperlink(tui.exitOpenUrl, tui.exitOpenUrl);
+      hints.push(`${gutter}${t({ en: `open ${link}`, zh: `打开 ${link}` })}`);
     }
     if (hints.length > 0) {
       process.stderr.write(`\n${hints.join('\n')}\n`);
     }
     removeCrashHandlers();
-    restoreStty();
+    restoreFlowControl?.();
     if (tui.exitForegroundTask !== undefined) {
       await tui.exitForegroundTask(exitCode);
       return;
@@ -291,6 +287,7 @@ export async function runShell(
     startupTrace('tui.start:begin');
     await tui.start();
     startupTrace('tui.start:end');
+    started.resolve();
     const initMs = Date.now() - initStartedAt;
     const startupSessionId = tui.getCurrentSessionId();
     const mcpMs = await tui.getStartupMcpMs();
@@ -304,6 +301,7 @@ export async function runShell(
       tui_mode_fallback: tuiModeResolution.fallback,
     });
   } catch (error) {
+    started.resolve();
     removeCrashHandlers();
     setCrashPhase('shutdown');
     trackLifecycle('exit', {

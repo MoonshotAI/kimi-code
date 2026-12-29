@@ -151,6 +151,17 @@ describe('TruncatedOutputComponent', () => {
     expect(domTail).toEqual(legacyTail);
     expect(domTail[1]).toBe('  12345');
 
+    const tabbed = new TruncatedOutputComponent('a\tb c\td e\tf g\th i\tj', {
+      expanded: false,
+      isError: false,
+      maxLines: 2,
+      indent: 2,
+    });
+    const legacyTabbed = tabbed.render(14).map((line) => stripAllAnsi(line).trimEnd());
+    const domTabbed = renderDom(tabbed.createDomElement(14), 14);
+    expect(domTabbed).toEqual(legacyTabbed);
+    expect(domTabbed.slice(0, 2)).toEqual(['  a   b c', '  d e   f g']);
+
     const ansiHeavy = Array.from({ length: 5 }, (_, row) =>
       `\u001B[38;2;240;100;80mtok${String(row)}a\u001B[39m \u001B[1;32mtok${String(row)}b\u001B[22;39m`,
     ).join('\n');

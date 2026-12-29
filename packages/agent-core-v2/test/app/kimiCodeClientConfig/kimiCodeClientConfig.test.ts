@@ -1,7 +1,19 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { KIMI_CODE_PROVIDER_NAME, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
+import {
+  KIMI_CODE_PROVIDER_NAME,
+  KimiOAuthToolkit,
+  OAuthUnauthorizedError,
+  resolveKimiCodeRuntimeAuth,
+  resolveKimiTokenStorageName,
+  type TokenInfo,
+  type TokenStorage,
+} from '@moonshot-ai/kimi-code-account';
 import { createKimiServices, serviceError, type KimiServices } from '@moonshot-ai/testkit/services';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
@@ -16,7 +28,7 @@ import type {
 } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
 import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService, type OAuthIdentityChange } from '#/features/auth/auth';
+import { IOAuthService, IOAuthToolkit, type OAuthIdentityChange } from '#/features/auth/auth';
 import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
@@ -26,6 +38,22 @@ const options: KimiCodeClientConfigOptions<string | undefined> = {
   name: NAME,
   schema: z.string().transform((value) => (value.length > 0 ? value : undefined)),
 };
+
+const BUSINESS_WORKSPACES = {
+  workspaces: [
+    {
+      type: 'business',
+      current: true,
+      business: { id: 'biz-1', name: 'Acme', status: 'STATUS_ACTIVE' },
+      roles: [],
+    },
+  ],
+};
+
+function jwt(claims: Record<string, unknown>): string {
+  const encode = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${encode({ alg: 'ES256', typ: 'JWT' })}.${encode(claims)}.signature`;
+}
 
 function host(platform: string): IBootstrapService {
   return {
@@ -45,9 +73,11 @@ describe('KimiCodeClientConfigService', () => {
   let getAccessToken: ReturnType<typeof vi.fn<() => Promise<string>>>;
   let warn: ReturnType<typeof vi.fn<(message: string, payload?: unknown) => void>>;
   let telemetry: { event: string; properties: unknown }[];
+  let homeDir: string;
+  let tokens: Map<string, TokenInfo>;
 
   beforeEach(() => {
-    services = createKimiServices({ accessToken: 'access-token' });
+    services = createKimiServices();
     vi.stubGlobal('fetch', services.fetch);
     disposables = new DisposableStore();
     identityEvents = disposables.add(new Emitter<OAuthIdentityChange>());
@@ -59,6 +89,18 @@ describe('KimiCodeClientConfigService', () => {
     };
     warn = vi.fn<(message: string, payload?: unknown) => void>();
     telemetry = [];
+    homeDir = mkdtempSync(join(tmpdir(), 'kimi-client-config-'));
+    tokens = new Map();
+    const storage: TokenStorage = {
+      load: async (name) => tokens.get(name),
+      save: async (name, token) => {
+        tokens.set(name, token);
+      },
+      remove: async (name) => {
+        tokens.delete(name);
+      },
+      list: async () => [...tokens.keys()],
+    };
     ix = createServices(disposables, {
       additionalServices: (reg) => {
         reg.definePartialInstance(IConfigService, { ready: Promise.resolve() });
@@ -71,6 +113,10 @@ describe('KimiCodeClientConfigService', () => {
           resolveTokenProvider: () => ({ getAccessToken }),
           getRegion: () => 'global',
         });
+        reg.defineInstance(
+          IOAuthToolkit,
+          new KimiOAuthToolkit({ homeDir, storage }) as unknown as IOAuthToolkit,
+        );
         reg.defineInstance(IBootstrapService, host('kimi_code_cli'));
         reg.definePartialInstance(ILogService, { warn });
         reg.definePartialInstance(ITelemetryService, {
@@ -86,6 +132,7 @@ describe('KimiCodeClientConfigService', () => {
     disposables.dispose();
     vi.unstubAllGlobals();
     await services.close();
+    rmSync(homeDir, { recursive: true, force: true });
   });
 
   function create(
@@ -115,6 +162,87 @@ describe('KimiCodeClientConfigService', () => {
       headers: expect.objectContaining({ 'content-type': 'application/json', 'x-host': 'test' }),
     });
     expect(refreshes()[0]).toMatchObject({ name: NAME, outcome: 'success' });
+  });
+
+  it('notifies onDidChange and serves peek snapshots without triggering background network fetches', async () => {
+    services.clientConfig(NAME, 'V1');
+    const startup = services.holdNext('client-configs');
+    const config = create();
+    const changes: Array<string | undefined> = [];
+    disposables.add(
+      config.onDidChange(() => {
+        changes.push(config.peek()?.config);
+      }),
+    );
+
+    expect(config.peek()).toBeUndefined();
+    await startup.reached();
+    startup.release();
+    await config.ready;
+
+    expect(config.peek()?.config).toBe('V1');
+    expect(config.peek()?.config).toBe('V1');
+    expect(changes).toEqual(['V1']);
+    expect(services.requests('client-configs')).toHaveLength(1);
+
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
+    expect(config.peek()).toBeUndefined();
+    expect(changes).toEqual(['V1', undefined]);
+  });
+
+  it('bounds background retries after a missing config and refreshes immediately on login', async () => {
+    vi.useFakeTimers();
+    try {
+      services.clientConfig(NAME, serviceError(404));
+      const config = create({ minRefreshIntervalMs: 60_000 });
+      await config.ready;
+      config.refreshInBackground();
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(getAccessToken).toHaveBeenCalledTimes(1);
+
+      services.clientConfig(NAME, 'V1');
+      await vi.advanceTimersByTimeAsync(1);
+      config.refreshInBackground();
+      await vi.waitFor(() => expect(config.peek()?.config).toBe('V1'));
+      config.refreshInBackground();
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(getAccessToken).toHaveBeenCalledTimes(2);
+
+      services.clientConfig(NAME, 'V2');
+      identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
+      await vi.waitFor(() => expect(config.peek()?.config).toBe('V2'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('signals identity changes even when the initial fetch failed', async () => {
+    services.clientConfig(NAME, serviceError(503));
+    const config = create();
+    await config.ready;
+    const changed = vi.fn();
+    disposables.add(config.onDidChange(changed));
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('includes the authenticated account userId and cached businessId in snapshot identityKey', async () => {
+    ix.stub(IBootstrapService, { ...host('kimi_code_cli'), homeDir } as unknown as IBootstrapService);
+    services.clientConfig(NAME, 'V1');
+    getAccessToken.mockResolvedValue(jwt({ user_id: 'user-a' }));
+    const configA = create();
+    await configA.ready;
+    const keyA = configA.peek()?.identityKey;
+    expect(keyA).toBeDefined();
+    configA.dispose();
+
+    services.clientConfig(NAME, 'V1');
+    getAccessToken.mockResolvedValue(jwt({ user_id: 'user-b' }));
+    const configB = create();
+    await configB.ready;
+    const keyB = configB.peek()?.identityKey;
+    expect(keyB).toBeDefined();
+    expect(keyB).not.toBe(keyA);
   });
 
   it('waits for the startup fetch only, then serves the held value while refreshing in the background', async () => {
@@ -391,5 +519,85 @@ describe('KimiCodeClientConfigService', () => {
     await expect(config.get()).resolves.toBeUndefined();
     identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
     expect(services.requests('client-configs')).toHaveLength(0);
+  });
+
+  describe('workspace: business', () => {
+    function signInWorkspace(userId: string): void {
+      const accessToken = jwt({ user_id: userId });
+      const { oauthRef } = resolveKimiCodeRuntimeAuth({
+        configuredBaseUrl: provider?.baseUrl,
+        configuredOAuthRef: provider?.oauth,
+        env: {},
+      });
+      tokens.set(resolveKimiTokenStorageName({ oauthKey: oauthRef.key }), {
+        accessToken,
+        refreshToken: `refresh-${userId}`,
+        expiresAt: Math.floor(Date.now() / 1000) + 3600,
+        scope: '',
+        tokenType: 'Bearer',
+        expiresIn: 3600,
+      });
+      getAccessToken.mockResolvedValue(accessToken);
+    }
+
+    it('looks up an uncached personal workspace once and never fetches the config', async () => {
+      signInWorkspace('u_personal');
+      services.clientConfig(NAME, 'V1');
+      const first = create({ workspace: 'business' });
+
+      await expect(first.get()).resolves.toBeUndefined();
+      await expect(first.get()).resolves.toBeUndefined();
+      const second = create({ workspace: 'business' });
+      await expect(second.get()).resolves.toBeUndefined();
+
+      expect(services.requests('workspaces')).toHaveLength(1);
+      expect(services.requests('client-configs')).toHaveLength(0);
+      expect(refreshes()).toHaveLength(0);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('fetches for a business workspace and reuses the cached workspace lookup on later refreshes', async () => {
+      signInWorkspace('u_business');
+      services.accountReply('workspaces', { status: 200, body: BUSINESS_WORKSPACES });
+      services.clientConfig(NAME, 'V1');
+      const config = create({ workspace: 'business' });
+
+      await expect(config.get()).resolves.toBe('V1');
+      expect(services.requests('workspaces')).toHaveLength(1);
+      expect(services.requests('client-configs')).toHaveLength(1);
+
+      services.clientConfig(NAME, 'V2');
+      await vi.waitFor(async () => {
+        await expect(config.get()).resolves.toBe('V2');
+      });
+      expect(services.requests('workspaces')).toHaveLength(1);
+    });
+
+    it('serves nothing without fetching or warning when the workspace lookup fails', async () => {
+      signInWorkspace('u_unreachable');
+      services.accountReply('workspaces', { status: 503, text: 'unavailable' });
+      services.clientConfig(NAME, 'V1');
+      const config = create({ workspace: 'business' });
+
+      await expect(config.get()).resolves.toBeUndefined();
+      expect(services.requests('workspaces')).toHaveLength(1);
+      expect(services.requests('client-configs')).toHaveLength(0);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('drops the held value and stops fetching after switching to a personal workspace', async () => {
+      signInWorkspace('u_business');
+      services.accountReply('workspaces', { status: 200, body: BUSINESS_WORKSPACES });
+      services.clientConfig(NAME, 'V1');
+      const config = create({ workspace: 'business' });
+      await expect(config.get()).resolves.toBe('V1');
+
+      signInWorkspace('u_personal');
+      identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
+
+      await vi.waitFor(() => expect(services.requests('workspaces')).toHaveLength(2));
+      await expect(config.get()).resolves.toBeUndefined();
+      expect(services.requests('client-configs')).toHaveLength(1);
+    });
   });
 });

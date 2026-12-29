@@ -8,7 +8,7 @@ import { FontPreviewBrandKey } from './features';
 import i18n from './locale';
 import { initClientApi, setKimiClientDeps, setSessionLifecycleHandlers, startKimiClient } from './client/client';
 import { createKimiToast } from './client/client';
-import { AppToasts } from './features';
+import DesktopAppToasts from './components/DesktopAppToasts.vue';
 import { clientPinia } from './client/stores';
 import { initVibrancy } from './composables/useVibrancy';
 import { useFontPrefs } from './core/composables';
@@ -107,7 +107,7 @@ const kimiI18n: KimiI18nApi = {
 app.provide(KimiI18nKey, kimiI18n);
 app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
 app.provide(FontPreviewBrandKey, BrandLogo);
-app.use(createKimiToast(AppToasts));
+app.use(createKimiToast(DesktopAppToasts));
 
 if (isMacosDesktop) {
   document.documentElement.classList.add('macos-desktop');

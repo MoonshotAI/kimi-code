@@ -3,12 +3,16 @@ import {
   type IAgentEnvironmentService,
   withPinnedGenerationFs,
 } from '#/agent/environmentBinding/agentEnvironment';
+import { resolveRuledPath } from '#/agent/tools/ruledPath';
+import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { failedToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import { abortable } from '#/_base/utils/abort';
+import { type Environment, realpathExistingPrefix } from '#/environment/environment';
 import type { IAgentPlanService } from '#/features/plan/plan';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import { resolvePathAccessPath } from '#/tool/path-access';
 import { literalRulePattern, matchesPathRuleSubject } from '#/tool/rule-match';
 import type { ToolAccesses } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
@@ -38,6 +42,7 @@ export async function prepareFileMutation(
   workspaceCtx: ISessionWorkspaceContext,
   skillCatalog?: ISessionSkillCatalog,
   planService?: IAgentPlanService,
+  permissionRules?: IAgentPermissionRulesService,
 ): Promise<ToolPreparation<FileMutationPrepared>> {
   const planTarget = await planService?.resolveFile(rawPath);
   if (planTarget !== undefined) {
@@ -49,35 +54,24 @@ export async function prepareFileMutation(
         description: metadata.description,
         display: metadata.display(path),
         approvalRule: literalRulePattern(toolName, path),
-        matchesRule: (ruleArgs) => matchesPathRuleSubject(ruleArgs, path, {
+        matchesRule: (ruleArgs, decision) => matchesPathRuleSubject(ruleArgs, path, {
           cwd: planTarget.environmentPath.dirname(path),
           pathClass: planTarget.pathClass,
-        }),
+        }, decision),
         path,
         planFile: true,
       },
     };
   }
-  return withToolWorkspace(environment, workspaceCtx, skillCatalog, ({ expectedGeneration, view, env, workspace }) => {
-    const path = resolvePathAccessPath(rawPath, {
-      env,
-      shellPathBridge: view.shellPathBridge,
-      workspace,
-      operation: 'write',
-    });
+  return withToolWorkspace(environment, workspaceCtx, skillCatalog, async ({ environment: inspected, expectedGeneration, view }) => {
+    const { path, permission } = await resolveRuledPath(toolName, rawPath, 'write', inspected, view, permissionRules);
     return {
       type: 'execute',
       prepared: {
         accesses: metadata.accesses(path),
         description: metadata.description,
         display: metadata.display(path),
-        approvalRule: literalRulePattern(toolName, path),
-        matchesRule: (ruleArgs) =>
-          matchesPathRuleSubject(ruleArgs, path, {
-            cwd: workspace.workspaceDir,
-            pathClass: env.pathClass,
-            homeDir: env.homeDir,
-          }),
+        ...permission,
         path,
         planFile: false,
         expectedGeneration,
@@ -86,8 +80,46 @@ export async function prepareFileMutation(
   });
 }
 
+const mutationTails = new Map<string, Promise<void>>();
+
+async function serializeFileMutation<T>(
+  fs: IHostFileSystem,
+  environment: Environment,
+  path: string,
+  signal: AbortSignal,
+  run: () => Promise<T>,
+): Promise<T> {
+  const key = `${environment.identity.environmentId}\0${await resolveMutationTarget(fs, environment, path)}`;
+  const previous = mutationTails.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => current);
+  mutationTails.set(key, tail);
+  void tail.then(() => {
+    if (mutationTails.get(key) === tail) mutationTails.delete(key);
+  });
+  try {
+    await abortable(previous, signal);
+    return await run();
+  } finally {
+    release();
+  }
+}
+
+async function resolveMutationTarget(fs: IHostFileSystem, environment: Environment, path: string): Promise<string> {
+  if (environment.path === undefined) return path;
+  try {
+    return await realpathExistingPrefix(fs, environment.path, path, isHostFsNotFound);
+  } catch {
+    return path;
+  }
+}
+
 export async function runFileMutation(
   prepared: FileMutationPrepared,
+  signal: AbortSignal,
   environment: IAgentEnvironmentService,
   planService: IAgentPlanService | undefined,
   runPlan: (fs: IHostFileSystem, parentDir: string) => Promise<ToolReturn>,
@@ -101,6 +133,10 @@ export async function runFileMutation(
     }
     return runPlan(current.fs, current.environmentPath.dirname(path));
   }
-  const result = await withPinnedGenerationFs(environment, prepared.expectedGeneration, runFs);
+  const result = await withPinnedGenerationFs(
+    environment,
+    prepared.expectedGeneration,
+    (fs, lease) => serializeFileMutation(fs, lease, path, signal, () => runFs(fs)),
+  );
   return 'isError' in result ? failedToolReturn(result.output) : result;
 }

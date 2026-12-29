@@ -19,6 +19,7 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentPlanService } from '#/features/plan/plan';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { ToolAccesses } from '#/tool/toolContract';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IWriteTool, WriteInputSchema, type WriteInput } from './write';
@@ -37,6 +38,7 @@ export class WriteTool implements IWriteTool {
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
     @IAgentPlanService private readonly planService?: IAgentPlanService,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
   async prepare({ args }: ToolPrepareContext<WriteInput>): Promise<ToolPreparation<WritePrepared>> {
@@ -52,6 +54,7 @@ export class WriteTool implements IWriteTool {
       this.workspaceCtx,
       this.skillCatalog,
       this.planService,
+      this.permissionRules,
     );
   }
 
@@ -61,6 +64,7 @@ export class WriteTool implements IWriteTool {
     const { args, prepared } = ctx;
     return runFileMutation(
       prepared,
+      ctx.signal,
       this.environment,
       this.planService,
       (fs, parent) => this.writeFile(ctx, fs, args, prepared.path, parent),

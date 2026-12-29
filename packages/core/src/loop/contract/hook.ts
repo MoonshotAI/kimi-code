@@ -1,6 +1,6 @@
 import type { ContentPart, Message, ToolCall } from '#/llm/message';
 import type { QueuedItem, TurnTrigger } from './inbox';
-import type { Cause, StepOutcome } from './outcome';
+import type { Cause, LoopLlmSettlement, RawToolOutcome, StepOutcome, TurnOutcome } from './outcome';
 import type { LoopProfile } from './profile';
 
 export interface HookToolResult {
@@ -27,6 +27,7 @@ export interface StepStartingEvent {
   readonly step: number;
   readonly messages: readonly Message[];
   readonly profile: LoopProfile;
+  append(message: Message): void;
 }
 
 export interface ToolBatchStartingEvent {
@@ -35,18 +36,27 @@ export interface ToolBatchStartingEvent {
   readonly toolCalls: readonly ToolCall[];
 }
 
-export interface StepStoppingEvent {
+export interface StepFactFields {
   readonly turnId: number;
   readonly step: number;
-  readonly draft: Extract<StepOutcome, { type: 'continue' | 'done' | 'failed' | 'aborted' }>;
   readonly messages: readonly Message[];
+  readonly llm?: LoopLlmSettlement;
+  readonly tools: readonly { readonly toolCall: ToolCall; readonly outcome: RawToolOutcome }[];
 }
 
-export interface StepContinuingEvent {
-  readonly turnId: number;
-  readonly step: number;
+export interface StepStoppingEvent extends StepFactFields {
+  readonly draft: Extract<StepOutcome, { type: 'continue' | 'done' | 'failed' | 'aborted' }>;
+}
+
+export interface StepContinuingEvent extends StepFactFields {
   readonly cause?: Cause;
+}
+
+export interface TurnEndingEvent {
+  readonly turnId: number;
+  readonly draft: TurnOutcome;
   readonly messages: readonly Message[];
+  append(message: Message): void;
 }
 
 export type TurnStartingVerdict = { readonly type: 'blocked'; readonly cause: Cause };
@@ -68,6 +78,7 @@ type Hook<E, D> = (event: Readonly<E>, signal: AbortSignal) => Promise<void | D>
 
 export interface LoopHooks {
   readonly 'turn.starting': Hook<TurnStartingEvent, TurnStartingVerdict>;
+  readonly 'turn.ending': Hook<TurnEndingEvent, void>;
   readonly 'message.appending': Hook<MessageAppendingEvent, MessageAppendingDecision>;
   readonly 'step.starting': Hook<StepStartingEvent, StepStartingDecision>;
   readonly 'tool.batch-starting': Hook<ToolBatchStartingEvent, ToolBatchStartingDecision>;

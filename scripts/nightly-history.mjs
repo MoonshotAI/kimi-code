@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { isNightlyRun } from './main-history.mjs';
 import { vitestCaseId } from './vitest-ci-evidence.mjs';
 import { SUITES } from './vitest-nightly-results.mjs';
 
@@ -165,7 +166,7 @@ function unreadLine(total, reasons) {
 }
 
 export async function downloadHistory({ github, run, dir, download, most = EARLIER_NIGHTS }) {
-  const runs = await github.recentRuns({ workflow: run.workflow_id, event: 'schedule', currentRunId: run.id, createdBefore: run.created_at, most });
+  const runs = await github.recentRuns({ workflow: run.workflow_id, event: 'schedule', currentRunId: run.id, createdBefore: run.created_at, most, match: isNightlyRun });
   const nights = [];
   const reasons = [];
   for (const night of runs) {

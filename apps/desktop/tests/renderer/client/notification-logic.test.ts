@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { Translator } from '../../../src/renderer/core/contracts';
 import { STORAGE_KEYS, safeGetString } from '../../../src/renderer/core/lib';
@@ -6,7 +6,6 @@ import {
   approvalNotificationCopy,
   completionNotificationCopy,
   questionNotificationCopy,
-  shouldNotifyCompletion,
 } from '../../../src/renderer/client/composables/useNotification';
 import { notificationsStore } from '../../../src/renderer/client/stores/notifications';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
@@ -154,38 +153,6 @@ describe('notification copy', () => {
   });
 });
 
-describe('shouldNotifyCompletion', () => {
-  it('returns true only for idle + no pending approval + no pending question', () => {
-    expect(shouldNotifyCompletion('idle', false, false)).toBe(true);
-  });
-
-  it('returns false for aborted', () => {
-    expect(shouldNotifyCompletion('aborted', false, false)).toBe(false);
-  });
-
-  it('returns false when pending approval exists', () => {
-    expect(shouldNotifyCompletion('idle', true, false)).toBe(false);
-  });
-
-  it('returns false when pending question exists', () => {
-    expect(shouldNotifyCompletion('idle', false, true)).toBe(false);
-  });
-
-  it.each(['none', 'background'] as const)('returns true when continuation is %s', (continuation) => {
-    expect(shouldNotifyCompletion('idle', false, false, continuation)).toBe(true);
-  });
-
-  it('returns false while another turn follows', () => {
-    expect(shouldNotifyCompletion('idle', false, false, 'turn')).toBe(false);
-  });
-
-  it.each(['none', 'background'] as const)('still blocks aborted turns and pending interactions when continuation is %s', (continuation) => {
-    expect(shouldNotifyCompletion('aborted', false, false, continuation)).toBe(false);
-    expect(shouldNotifyCompletion('idle', true, false, continuation)).toBe(false);
-    expect(shouldNotifyCompletion('idle', false, true, continuation)).toBe(false);
-  });
-});
-
 describe('notification tags', () => {
   class FakeNotification {
     static permission = 'granted';
@@ -264,5 +231,115 @@ describe('notification tags', () => {
   it('lets the system play the sound while the sound toggle is on', () => {
     maybeNotifyCompletion('s1', { ...base, promptId: 'p1' });
     expect(FakeNotification.fired[0]?.silent).toBe(false);
+  });
+});
+
+describe('system notifications', () => {
+  class SystemNotification {
+    static permission: NotificationPermission = 'granted';
+    static requestPermission = vi.fn<() => Promise<NotificationPermission>>();
+    static shown: SystemNotification[] = [];
+    onclick: (() => void) | null = null;
+    close = vi.fn();
+    constructor(readonly title: string, readonly options: NotificationOptions) {
+      SystemNotification.shown.push(this);
+    }
+  }
+  const texts = () => SystemNotification.shown.map(({ title, options }) => [title, options.body, options.silent]);
+  const showWindow = vi.fn();
+  const focus = vi.fn();
+
+  beforeEach(() => {
+    i18n.global.locale.value = 'en';
+    setKimiClientDeps({ t });
+    installStorage(createMemoryStorage());
+    SystemNotification.permission = 'granted';
+    SystemNotification.requestPermission.mockReset().mockImplementation(async () => {
+      SystemNotification.permission = 'granted';
+      return 'granted';
+    });
+    SystemNotification.shown = [];
+    showWindow.mockReset();
+    focus.mockReset();
+    vi.stubGlobal('Notification', SystemNotification);
+    vi.stubGlobal('window', { kimiDesktop: { showWindow }, focus });
+    store.notifyEnabled = true;
+    store.notifySound = true;
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetKimiClientDeps();
+  });
+
+  it('asks the system first and stays off when the user says no there', async () => {
+    await store.setNotifyEnabled(false);
+    SystemNotification.permission = 'default';
+    SystemNotification.requestPermission.mockResolvedValueOnce('denied');
+    await store.setNotifyEnabled(true);
+    expect(store.notifyEnabled).toBe(false);
+    expect(store.notifyPermission).toBe('denied');
+    expect(safeGetString(STORAGE_KEYS.notifyEnabled)).toBe('0');
+
+    SystemNotification.requestPermission.mockRejectedValueOnce(new Error('no user gesture'));
+    await store.setNotifyEnabled(true);
+    expect(store.notifyEnabled).toBe(false);
+    expect(store.notifyPermission).toBe('default');
+
+    await store.setNotifyEnabled(true);
+    expect(store.notifyEnabled).toBe(true);
+    expect(store.notifyPermission).toBe('granted');
+    expect(safeGetString(STORAGE_KEYS.notifyEnabled)).toBe('1');
+    await store.setNotifyEnabled(true);
+    expect(SystemNotification.requestPermission).toHaveBeenCalledTimes(3);
+
+    vi.stubGlobal('Notification', undefined);
+    await store.setNotifyEnabled(false);
+    await store.setNotifyEnabled(true);
+    expect(store.notifyEnabled).toBe(false);
+  });
+
+  it('brings the window forward and opens the session when a notification is clicked', () => {
+    const open = vi.fn();
+    store.maybeNotifyCompletion('s1', { isUserWatching: false, sessionTitle: 'Release', onClick: open, promptId: 'p1' });
+    store.maybeNotifyCompletion('s2', { isUserWatching: true, sessionTitle: 'On screen', onClick: open, promptId: 'p2' });
+    store.setNotifySound(false);
+    store.maybeNotifyApproval({ isUserWatching: false, sessionTitle: 'Release', toolName: 'Bash', approvalId: 'a1', onClick: open });
+    expect(texts()).toEqual([
+      ['Kimi Code · Turn finished', 'Release', false],
+      ['Kimi Code · Approval required', 'Bash', true],
+    ]);
+
+    const [finished] = SystemNotification.shown;
+    expect(open).not.toHaveBeenCalled();
+    finished!.onclick!();
+    expect(showWindow).toHaveBeenCalledTimes(1);
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(finished!.close).toHaveBeenCalledTimes(1);
+
+    focus.mockImplementation(() => { throw new Error('blocked'); });
+    SystemNotification.shown[1]!.onclick!();
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the first notification only after the system allows it', async () => {
+    const ask = { isUserWatching: false, sessionTitle: 'Release', onClick: () => {} };
+    SystemNotification.permission = 'default';
+    SystemNotification.requestPermission.mockResolvedValueOnce('denied');
+    store.maybeNotifyQuestion({ ...ask, questionPreview: 'Which one?', questionId: 'q1' });
+    await vi.waitFor(() => expect(store.notifyPermission).toBe('denied'));
+    expect(texts()).toEqual([]);
+
+    store.maybeNotifyQuestion({ ...ask, questionPreview: 'Which one?', questionId: 'q1' });
+    await vi.waitFor(() => expect(texts()).toEqual([['Kimi Code · Needs answer', 'Which one?', false]]));
+
+    SystemNotification.permission = 'denied';
+    store.maybeNotifyQuestion({ ...ask, questionPreview: 'And now?', questionId: 'q2' });
+    SystemNotification.permission = 'granted';
+    store.notifyEnabled = false;
+    store.maybeNotifyQuestion({ ...ask, questionPreview: 'Off', questionId: 'q3' });
+    expect(texts()).toHaveLength(1);
+    expect(SystemNotification.requestPermission).toHaveBeenCalledTimes(2);
   });
 });

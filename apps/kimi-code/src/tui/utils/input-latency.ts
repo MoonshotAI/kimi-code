@@ -1,8 +1,10 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import type { Component, TUI } from '@moonshot-ai/pi-tui';
+import { TuiDomScreen, type Component, type OverlayHandle, type TUI } from '@moonshot-ai/pi-tui';
+import { Popover, TextBlock } from '@moonshot-ai/pi-tui/dom';
 
 const MAX_SAMPLES = 500;
+const PANEL_WIDTH = 80;
 
 export interface LatencySample {
   latency: number;
@@ -55,31 +57,75 @@ export class LatencyStats {
   }
 }
 
-export function installInputLatencyProbe(tui: TUI): void {
-  const stats = new LatencyStats();
-  const pending: number[] = [];
-  const logPath = process.env['KIMI_TUI_INPUT_LATENCY_LOG'];
-  if (logPath) mkdirSync(path.dirname(logPath), { recursive: true });
-
-  tui.addInputListener(() => {
-    pending.push(performance.now());
-    return undefined;
-  });
-
-  const overlay: Component = {
+export class InputLatencyProbe {
+  private readonly stats = new LatencyStats();
+  private readonly pending: number[] = [];
+  private readonly logPath = process.env['KIMI_TUI_INPUT_LATENCY_LOG'];
+  private readonly overlay: Component = {
     invalidate: () => {},
     render: () => {
-      if (pending.length > 0) {
-        const now = performance.now();
-        const at = new Date().toISOString().slice(11, 23);
-        for (const t of pending.splice(0)) {
-          const latency = now - t;
-          stats.record(latency, at);
-          if (logPath) appendFileSync(logPath, `${JSON.stringify({ t: new Date().toISOString(), latencyMs: Math.round(latency) })}\n`);
-        }
-      }
-      return stats.formatLines();
+      this.record();
+      return this.stats.formatLines();
     },
   };
-  tui.showOverlay(overlay, { nonCapturing: true, anchor: 'top-right', margin: 0 });
+  private overlayHandle: OverlayHandle | undefined;
+  private disposePanel: (() => void) | undefined;
+
+  constructor(tui: TUI) {
+    if (this.logPath) mkdirSync(path.dirname(this.logPath), { recursive: true });
+    tui.addInputListener(() => {
+      this.pending.push(performance.now());
+      return undefined;
+    });
+  }
+
+  mount(tui: TUI): void {
+    this.disposePanel?.();
+    this.disposePanel = undefined;
+    if (tui instanceof TuiDomScreen) {
+      this.overlayHandle?.hide();
+      this.overlayHandle = undefined;
+      this.disposePanel = this.showPanel(tui);
+    } else {
+      this.overlayHandle ??= tui.showOverlay(this.overlay, { nonCapturing: true, anchor: 'top-right', margin: 0 });
+    }
+  }
+
+  private showPanel(host: TuiDomScreen): () => void {
+    const text = new TextBlock(this.stats.formatLines().join('\n'));
+    text.style.textWrap = 'nowrap';
+    const panel = new Popover();
+    Object.assign(panel.style, { top: 0, right: 0, width: PANEL_WIDTH });
+    panel.append(text);
+    host.document.root.append(panel);
+    panel.show();
+    const disposeEffect = host.addLayoutEffect(() => {
+      if (!this.record()) return;
+      queueMicrotask(() => {
+        text.textContent = this.stats.formatLines().join('\n');
+      });
+    });
+    return () => {
+      disposeEffect();
+      panel.remove();
+    };
+  }
+
+  private record(): boolean {
+    if (this.pending.length === 0) return false;
+    const now = performance.now();
+    const at = new Date().toISOString().slice(11, 23);
+    for (const t of this.pending.splice(0)) {
+      const latency = now - t;
+      this.stats.record(latency, at);
+      if (this.logPath) appendFileSync(this.logPath, `${JSON.stringify({ t: new Date().toISOString(), latencyMs: Math.round(latency) })}\n`);
+    }
+    return true;
+  }
+}
+
+export function installInputLatencyProbe(tui: TUI): InputLatencyProbe {
+  const probe = new InputLatencyProbe(tui);
+  probe.mount(tui);
+  return probe;
 }

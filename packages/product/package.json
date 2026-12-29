@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/kimi-code-product",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Kimi Code product logic shared by clients and hosts.",
   "license": "MIT",
@@ -18,6 +18,10 @@
     "#/*": "./src/*.ts"
   },
   "exports": {
+    "./client-configs/common": {
+      "types": "./src/client-configs/common/index.ts",
+      "default": "./src/client-configs/common/index.ts"
+    },
     "./client-configs/node": {
       "types": "./src/client-configs/node/index.ts",
       "default": "./src/client-configs/node/index.ts"

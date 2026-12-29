@@ -4,7 +4,6 @@ import type { AgentContextData } from '@moonshot-ai/agent-core-v2/agent/contextM
 import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
 import type { IAgentEnvironmentBindingService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBinding';
 import type {
-  TurnEndReason,
   AssistantDeltaEvent,
   ThinkingDeltaEvent,
   TurnStartedEvent,
@@ -618,8 +617,10 @@ const _promptWithSkillsPayload: AssertWireToEngine<
   PromptWithSkillsPayload
 > = true;
 const _steerEntry: AssertWireToEngine<typeof steerEntrySchema, AgentSteerEntry> = true;
-const _activateSkillPayload: AssertWire<typeof activateSkillPayloadSchema, ActivateSkillPayload> =
-  true;
+const _activateSkillPayload: AssertWireToEngine<
+  typeof activateSkillPayloadSchema,
+  ActivateSkillPayload
+> = true;
 const _promptLaunchResult: AssertWire<typeof promptLaunchResultSchema, PromptLaunchResult> = true;
 const _steerResult: AssertWire<typeof steerResultSchema, SteerResult> = true;
 type PromptWithSkillsResult = Awaited<ReturnType<IAgentSkillService['promptWithSkills']>>;

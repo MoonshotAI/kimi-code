@@ -6,15 +6,14 @@ import { createSessionRoute } from '../client/sessionRoute';
 import { createSessionSelection } from '../client/sessionSelection';
 import { createSessionActions } from '../client/sessionActions';
 import { createPromptPipeline, type PromptPipelineDeps } from '../client/usePromptPipeline';
-import { configureWorkspaceHooks } from '../lib/workspaceHooks';
-import { workspaceModeActions } from '../lib/workspaceModeActions';
-import { useGoalActions } from '../composables/useGoalActions';
+import { createGoalActions } from '../composables/useGoalActions';
+import { createSessionModes } from '../composables/useSessionModes';
+import { createSessionPermission } from '../composables/useSessionPermission';
 import { useWarningActions } from '../composables/useWarningActions';
-import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
-import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
+import { createWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
+import { createWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
 import { useFlatSessions } from '../composables/useFlatSessions';
 import { authStore } from '../stores/auth';
-import { permissionsStore } from '../stores/permissions';
 import { sessionListStore } from '../stores/sessionList';
 import { warningsStore } from '../stores/warnings';
 
@@ -86,10 +85,11 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
     openDraft: sessionRoute.openDraft,
     leaveToDraft: sessionRoute.leaveToDraft,
   };
-  const { openWorkspace, openWorkspaceDraft, openNewSessionDraft } = useWorkspaceNavigation(navigation);
-  const { applyWorkspaceEvent } = useWorkspaceLifecycle(navigation);
-  configureWorkspaceHooks(deps.persistSessionProfile);
-  const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
+  const { openWorkspace, openWorkspaceDraft, openNewSessionDraft } = createWorkspaceNavigation(navigation);
+  const { applyWorkspaceEvent } = createWorkspaceLifecycle(navigation);
+  const sessionModes = createSessionModes(deps);
+  const sessionPermission = createSessionPermission(deps);
+  const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = createGoalActions({ t, promptPipeline });
   const { refreshSessionWarnings } = useWarningActions();
   const { ensureFlatSessions, loadMoreFlatSessions } = useFlatSessions();
 
@@ -145,12 +145,20 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
     runSessionWorktreeAction: promptPipeline.runSessionWorktreeAction,
     refreshSessionWarnings,
     markSessionWarningShown: warningsStore().markSessionWarningShown,
-    ...workspaceModeActions(promptPipeline.sendTowerPrompt),
+    setPlanMode: sessionModes.setPlanMode,
+    togglePlanMode: sessionModes.togglePlanMode,
+    setSwarmMode: sessionModes.setSwarmMode,
+    toggleSwarmMode: sessionModes.toggleSwarmMode,
+    setTowerMode: sessionModes.setTowerMode,
+    toggleTowerMode: sessionModes.toggleTowerMode,
+    setGoalMode: sessionModes.setGoalMode,
+    toggleGoalMode: sessionModes.toggleGoalMode,
+    sendTowerPrompt: promptPipeline.sendTowerPrompt,
     createGoalObjective,
     createGoal,
     controlGoal,
     editGoalObjective,
-    setPermission: permissionsStore().setPermission,
+    setPermission: sessionPermission.setPermission,
     dismissWarning: warningsStore().dismissWarning,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,

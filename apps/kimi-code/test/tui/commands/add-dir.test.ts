@@ -203,6 +203,17 @@ describe('handleAddDirCommand', () => {
     expect(host.showStatus).toHaveBeenCalledWith('Did not add ../shared as a working directory.');
   });
 
+  it('adds nothing when Esc leaves the question', async () => {
+    const { host, session, getMountedPanel } = makeHost();
+
+    await handleAddDirCommand(host, '../shared');
+    getMountedPanel()?.handleInput('\u001B');
+
+    expect(getMountedPanel()).toBeNull();
+    expect(host.showStatus).toHaveBeenCalledExactlyOnceWith('Did not add ../shared as a working directory.');
+    expect(session.addAdditionalDir).not.toHaveBeenCalled();
+  });
+
   it('routes /add-dir errors through the slash-command dispatcher error handler', async () => {
     const { host, session, getMountedPanel } = makeHost();
     session.addAdditionalDir.mockRejectedValueOnce(new Error('workspace.additional_dir must exist and be a directory'));

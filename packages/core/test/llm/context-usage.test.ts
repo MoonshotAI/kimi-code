@@ -55,17 +55,37 @@ function box(type: string, ...payload: Uint8Array[]): Uint8Array {
   return concatBytes(u32(body.length + 8), ascii(type), body);
 }
 
-function buildMp4(width: number, height: number, frames: number, fps: number, faststart: boolean, zeroTkhdDimensions = false): Uint8Array {
+function u64(value: number): Uint8Array {
+  return concatBytes(u32(Math.floor(value / 2 ** 32)), u32(value % 2 ** 32));
+}
+
+function largeBox(type: string, ...payload: Uint8Array[]): Uint8Array {
+  const body = concatBytes(...payload);
+  return concatBytes(u32(1), ascii(type), u64(body.length + 16), body);
+}
+
+interface Mp4Variant {
+  readonly zeroTkhdDimensions?: boolean;
+  readonly longDuration?: boolean;
+  readonly largeMediaBox?: boolean;
+  readonly timecodeSample?: boolean;
+  readonly mediaBytes?: number;
+}
+
+function buildMp4(width: number, height: number, frames: number, fps: number, faststart: boolean, variant: Mp4Variant = {}): Uint8Array {
+  const { zeroTkhdDimensions = false, longDuration = false, largeMediaBox = false, timecodeSample = false, mediaBytes = 200 * 1024 } = variant;
   const timescale = fps * 1000;
   const duration = (frames / fps) * timescale;
   const ftyp = box('ftyp', ascii('isom'), u32(0), ascii('isomiso2avc1mp41'));
-  const mdat = box('mdat', new Uint8Array(200 * 1024));
+  const mdat = (largeMediaBox ? largeBox : box)('mdat', new Uint8Array(mediaBytes));
   const tkhdPayload = new Uint8Array(84);
   if (!zeroTkhdDimensions) {
     new DataView(tkhdPayload.buffer).setUint32(76, width << 16);
     new DataView(tkhdPayload.buffer).setUint32(80, height << 16);
   }
-  const mdhd = box('mdhd', new Uint8Array(4), u32(0), u32(0), u32(timescale), u32(duration), u16(0x55c4), u16(0));
+  const mdhd = longDuration
+    ? box('mdhd', Uint8Array.of(1, 0, 0, 0), u64(0), u64(0), u32(timescale), u64(duration), u16(0x55c4), u16(0))
+    : box('mdhd', new Uint8Array(4), u32(0), u32(0), u32(timescale), u32(duration), u16(0x55c4), u16(0));
   const avc1 = box(
     'avc1',
     new Uint8Array(6),
@@ -75,7 +95,9 @@ function buildMp4(width: number, height: number, frames: number, fps: number, fa
     u16(height),
     new Uint8Array(50),
   );
-  const stsd = box('stsd', new Uint8Array(4), u32(1), avc1);
+  const stsd = timecodeSample
+    ? box('stsd', new Uint8Array(4), u32(2), box('tmcd', new Uint8Array(28)), avc1)
+    : box('stsd', new Uint8Array(4), u32(1), avc1);
   const stts = box('stts', new Uint8Array(4), u32(1), u32(frames), u32(1000));
   const stbl = box('stbl', stsd, stts);
   const minfo = box('minf', stbl);
@@ -181,11 +203,24 @@ describe('calibrated token estimation', () => {
   });
 
   it('reads MP4 dimensions from the video sample entry when tkhd dimensions are zero', () => {
-    const meta = sniffMp4Metadata(buildMp4(1280, 720, 180, 30, true, true));
+    const meta = sniffMp4Metadata(buildMp4(1280, 720, 180, 30, true, { zeroTkhdDimensions: true }));
     expect(meta?.width).toBe(1280);
     expect(meta?.height).toBe(720);
     expect(meta?.durationSeconds).toBeCloseTo(6, 6);
     expect(meta?.fps).toBeCloseTo(30, 6);
+  });
+
+  it.each([
+    { video: 'too large to be read whole, with its description at the end', faststart: false, variant: { mediaBytes: 3 * 1024 * 1024 } },
+    { video: 'with a 64-bit media box before its description', faststart: false, variant: { largeMediaBox: true } },
+    { video: 'with a 64-bit duration', faststart: true, variant: { longDuration: true } },
+    { video: 'with a timecode sample before the picture', faststart: true, variant: { zeroTkhdDimensions: true, timecodeSample: true } },
+  ])('estimates the tokens of a video $video', ({ faststart, variant }) => {
+    const mp4 = buildMp4(1280, 720, 180, 30, faststart, variant);
+    const metadata = sniffMediaMetadataFromDataUrl(`data:video/mp4;base64,${Buffer.from(mp4).toString('base64')}`, 'video');
+
+    expect(metadata).toEqual({ width: 1280, height: 720, durationSeconds: 6, fps: 30, byteLength: mp4.length });
+    expect(estimateVideoTokens(metadata!)).toBe(12 * (46 * 26 + 7) + 2);
   });
 
   it('sniffs PNG dimensions from data URLs and truncates text by calibrated token budget', () => {

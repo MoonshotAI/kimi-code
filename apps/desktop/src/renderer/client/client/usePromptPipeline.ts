@@ -2,10 +2,11 @@ import { getClientApi } from './api';
 import { toRaw, type ComputedRef } from 'vue';
 import {
   isDaemonApiError,
+  isDaemonNetworkError,
   isSessionOccupiedError,
   WORKTREE_UNSUPPORTED_CODE,
   type AppMessage,
-  type AppMessageContent,
+  type AppQueuedInput,
   type AppSession,
   type AppWorkspace,
   type AppWorktreeHeldPrompt,
@@ -23,13 +24,15 @@ import {
   sessionWorktreeHoldsPrompts,
 } from '../../core/lib';
 import type { SessionUrlMode } from '../../core/lib';
-import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '../lib/browserReferenceSubmission';
+import { buildPromptContent, buildPromptMetadata, promptFromSentContent, skillArgsForSubmit } from '../lib/browserReferenceSubmission';
 import {
   hasUnresolvedPluginReferences,
   resolvePromptPluginReferences,
 } from '../plugins/pluginReferences';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
+import { bindFirstPrompt, noteFirstSubmission, type FirstPrompt } from '../lib/firstPromptDrafts';
 import { markDraftPromotion } from './draftPromotion';
+import { buildOptimisticUserMessage, steeredQueueMessage } from './optimisticUserMessage';
 import { newPromptId } from './promptId';
 import { createSendFailureNotifier } from './sendFailure';
 import { retryWhileOccupied } from './sessionOccupancy';
@@ -44,6 +47,7 @@ import { permissionsStore } from '../stores/permissions';
 import { movedQueue, promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionRatingStore } from '../stores/sessionRating';
+import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
 import { useWarningActions } from '../composables/useWarningActions';
@@ -282,9 +286,12 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
           ...(args === undefined ? {} : { args }),
         }],
       });
+      sessionViewsStore().clearUnread(sid);
       return true;
     }
-    return modelProvider.activateSkill(skillName, args, attachments, sid, opts);
+    const activated = await modelProvider.activateSkill(skillName, args, attachments, sid, opts);
+    if (activated && sid !== undefined) sessionViewsStore().clearUnread(sid);
+    return activated;
   }
 
   async function runSessionWorktreeAction(
@@ -336,13 +343,14 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
   async function createSessionInWorkspace(
     ws: AppWorkspace,
     model: string | undefined,
-    opts?: { local?: boolean },
+    opts?: { local?: boolean; first?: FirstPrompt },
   ): Promise<{ session: AppSession; workspaceId: string | undefined }> {
     const api = getClientApi();
     const worktree = opts?.local === true ? undefined : useNewSessionEnvironment().worktreeRequest(ws.id);
     const request = {
       cwd: ws.root,
       model,
+      ...(opts?.first ? { waitForPromptOnRecovery: true } : {}),
       ...(worktree !== undefined ? { worktree } : {}),
     };
     const workspaceId = ws.id === ws.root ? undefined : ws.id;
@@ -369,11 +377,12 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     return { session, workspaceId: session.workspaceId };
   }
 
-  async function createDraftSession(workspaceId: string, opts?: { local?: boolean }): Promise<string | null> {
+  async function createDraftSession(workspaceId: string, opts?: { local?: boolean; first?: FirstPrompt }): Promise<string | null> {
     const ws = mergedWorkspaces.value.find((w) => w.id === workspaceId);
     if (!ws) return null;
     const stillOnStartingDraft = watchDraftEntry();
     const sessionSource = consumeSessionIntent('sidebar');
+    const draftModes = { ...modeStore().draftModes };
     const draftThinking = modeStore().thinking;
     const draftThinkingExplicit = modeStore().draftThinkingExplicit;
     const draftPermission = permissionsStore().forDraftPrompt();
@@ -387,7 +396,11 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       sessionWorktreeHoldsPrompts(createdSession)
         ? { ...createdSession, cwd: known.cwd, worktree: known.worktree }
         : createdSession;
-    modelsStore().setDraftModel(null);
+    const promote = !opts?.first || (
+      !sessionsStore().activeSessionId && activeWorkspaceId.value === workspaceId &&
+      opts.first.entry === promptStore().draftEntryNonce
+    );
+    if (promote) modelsStore().setDraftModel(null);
     const sid = session.id;
     sessionListStore().notePoolInsert(sid);
     upsertSessionSorted(session.model === '' && draftPick !== undefined ? { ...session, model: draftPick } : session);
@@ -396,9 +409,12 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       modeStore().thinkingBySession = { ...modeStore().thinkingBySession, [sid]: draftThinkingWrite };
       markThinkingPending(modeStore(), sid);
     }
-    markDraftPromotion({ workspaceId, sessionId: sid });
-    modeStore().draftThinkingExplicit = false;
-    workspacesStore().selectWorkspace(session.workspaceId ?? workspaceIdForCreate ?? workspaceId);
+    if (opts?.first) bindFirstPrompt(opts.first, sid);
+    if (promote) {
+      markDraftPromotion({ workspaceId, sessionId: sid });
+      modeStore().draftThinkingExplicit = false;
+      workspacesStore().selectWorkspace(session.workspaceId ?? workspaceIdForCreate ?? workspaceId);
+    }
     const isWorktree = session.worktree !== undefined && session.worktree.setup.status !== 'local';
     track('session_created', {
       kind: 'new',
@@ -406,15 +422,17 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       is_worktree: isWorktree,
       ...(isWorktree ? { worktree_origin: 'product' } : {}),
     });
-    await selectSession(session.id, {
-      urlMode: stillOnStartingDraft() ? 'replace' : 'push',
-      skipTrack: true,
-      skipStatusRefresh: true,
-    });
+    if (promote) {
+      await selectSession(session.id, {
+        urlMode: stillOnStartingDraft() ? 'replace' : 'push',
+        skipTrack: true,
+        skipStatusRefresh: true,
+      });
+    }
     permissionsStore().materializeDraft(sid, draftPermission);
-    const { swarmMode, towerMode, towerBase } = modeStore().draftModes;
-    const pluginDevMode = modeStore().draftModes.pluginDevMode === true;
-    if (modeStore().draftModes.planMode) {
+    const { swarmMode, towerMode, towerBase } = draftModes;
+    const pluginDevMode = draftModes.pluginDevMode === true;
+    if (draftModes.planMode) {
       modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: true };
       modeStore().savePlanModeToStorage();
     }
@@ -448,10 +466,11 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     if (draftThinkingWrite !== undefined && draftPick !== undefined && session.model !== draftPick) {
       void modelProvider.normalizeDraftSessionModel(sid, draftPick);
     }
-    if (modeStore().draftModes.goalMode) {
+    if (draftModes.goalMode) {
       modeStore().goalModeBySession = { ...modeStore().goalModeBySession, [sid]: true };
       modeStore().saveGoalModeToStorage();
     }
+    if (!promote) return sid;
     modeStore().draftModes.planMode = false;
     modeStore().draftModes.swarmMode = false;
     modeStore().draftModes.towerMode = false;
@@ -464,20 +483,30 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
   async function startSessionAndSendPrompt(
     workspaceId: string,
     prompt: PromptEnvelope,
-  ): Promise<{ sessionId: string | null; promptRejected: boolean; promptStopped?: boolean; concurrent?: boolean }> {
-    if (!promptStore().tryBeginStartingFirstPrompt(workspaceId)) {
+    first?: FirstPrompt,
+  ): Promise<{ sessionId: string | null; promptRejected: boolean; promptStopped?: boolean; concurrent?: boolean; unconfirmed?: boolean }> {
+    if (!promptStore().tryBeginStartingFirstPrompt(workspaceId, first ? 'composer' : 'direct')) {
       return { sessionId: null, promptRejected: false, concurrent: true };
     }
     let createdId: string | null = null;
     try {
-      const sid = await createDraftSession(workspaceId);
+      const sid = await createDraftSession(workspaceId, { first });
       if (!sid) return { sessionId: null, promptRejected: false };
       createdId = sid;
-      const outcome = await submitPromptInternal(sid, prompt, { throughWorktreeHold: true });
-      return { sessionId: sid, promptRejected: outcome === 'rejected', ...(outcome === 'stopped' ? { promptStopped: true } : {}) };
+      let unconfirmed = false;
+      const outcome = await submitPromptInternal(sid, prompt, {
+        throughWorktreeHold: true,
+        ...(first ? { first, onUnconfirmed: () => { unconfirmed = true; } } : {}),
+      });
+      return {
+        sessionId: sid,
+        promptRejected: outcome === 'rejected',
+        ...(outcome === 'stopped' ? { promptStopped: true } : {}),
+        ...(unconfirmed && outcome === 'rejected' ? { unconfirmed: true } : {}),
+      };
     } catch (err) {
       pushOperationFailure('startSessionAndSendPrompt', err);
-      return { sessionId: createdId, promptRejected: false };
+      return { sessionId: createdId, promptRejected: createdId !== null };
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
     }
@@ -530,39 +559,6 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
     }
-  }
-
-  function buildOptimisticUserMessage(
-    sid: string,
-    tempId: string,
-    content: AppMessageContent[],
-    skills: PromptSkillActivation[],
-    extraMetadata?: Record<string, unknown>,
-  ): AppMessage {
-    return {
-      id: tempId,
-      sessionId: sid,
-      role: 'user',
-      content,
-      createdAt: new Date().toISOString(),
-      metadata: {
-        'kimiWeb.optimisticUserMessage': true,
-        ...extraMetadata,
-        ...(skills.length > 0
-          ? {
-              origin: {
-                kind: 'user',
-                skillActivations: skills.map((skill, index) => ({
-                  activationId: `optimistic-${index}-${skill.name}`,
-                  skillName: skill.name,
-                  skillPath: skill.path,
-                  skillArgs: skill.args,
-                })),
-              },
-            }
-          : {}),
-      },
-    };
   }
 
   function rollBackSubmit(sid: string, tempId: string): 'rejected' {
@@ -641,12 +637,18 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     return (promptStore().queueBySession[sid] ?? []).some((entry) => entry.promptId === promptId);
   }
 
+  function queuedSteerOf(sid: string, promptId: string): AppQueuedInput['steer'] {
+    return (promptStore().queueBySession[sid] ?? []).find((entry) => entry.promptId === promptId)?.steer;
+  }
+
   async function submitPromptInternal(
     sid: string,
     prompt: PromptEnvelope,
     opts?: {
       recoverConflicts?: boolean;
       throughWorktreeHold?: boolean;
+      first?: FirstPrompt;
+      onUnconfirmed?: () => void;
       delivery?: PromptDelivery;
       editText?: string;
       followTowerMode?: boolean;
@@ -655,7 +657,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     if (opts?.throughWorktreeHold === true ? worktreeBlocksSend(sid) : queueHeld(sid)) return 'rejected';
     const busyBeforeSubmit = activity.value !== 'idle';
     const { sessionGenAtEntry, endFlight } = beginSubmitFlight(sid);
-    const { text, skills } = prompt;
+    const { text } = prompt;
     let delivery = opts?.delivery ?? 'queue';
     const tempId = nextOptimisticMsgId();
     const promptId = newPromptId();
@@ -666,6 +668,15 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       rollBackSubmit(sid, tempId);
       outcome = unsent.stopped ? 'ok' : 'rejected';
       return outcome;
+    };
+    const accept = (value: 'ok' | 'queued'): 'ok' | 'queued' => {
+      sessionViewsStore().clearUnread(sid);
+      return value;
+    };
+    const noteAnswered = (): boolean => {
+      const missing = promptStore().optimisticMessagesBySession[sid]?.find((message) => message.id === tempId)?.metadata?.['kimiWeb.missingFromQueue'] === true;
+      promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.unanswered': undefined, 'kimiWeb.missingFromQueue': undefined });
+      return missing;
     };
     const markDelivery = (steered: boolean) =>
       steered
@@ -678,7 +689,14 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         ? await resolvePromptPluginReferences(text)
         : undefined;
       const content = buildPromptContent(prompt, pluginReferences);
+      const skills = prompt.skills.map((skill) => {
+        const { args: typed, ...picked } = skill;
+        const args = typed === undefined ? undefined : skillArgsForSubmit(typed, prompt.snapshot);
+        return args === undefined ? picked : { ...picked, args };
+      });
       if (content.length === 0) return 'rejected';
+      const promptMetadata = buildPromptMetadata(prompt);
+      const metadata = opts?.editText === undefined ? promptMetadata : { ...promptMetadata, edit_text: opts.editText };
 
       const expectQueued =
         opts?.throughWorktreeHold !== true &&
@@ -694,8 +712,10 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       promptStore().addOptimisticMessage(sid, buildOptimisticUserMessage(sid, tempId, content, skills, {
         'kimiWeb.promptId': promptId,
         'kimiWeb.queued': expectQueued ? true : undefined,
+        'kimiWeb.unanswered': true,
         ...markDelivery(delivery === 'steer'),
         ...(prompt.snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': prompt.snapshot }),
+        ...(metadata === undefined ? {} : { 'kimiWeb.clientMetadata': metadata }),
       }));
 
       if (!(await commitArmedPlanMode(sid))) return withdraw();
@@ -720,11 +740,10 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         });
       }
 
-      const metadata = buildPromptMetadata(prompt);
       const request = {
         promptId,
         content,
-        metadata: opts?.editText === undefined ? metadata : { ...metadata, edit_text: opts.editText },
+        metadata,
         skills: skills.length > 0 ? skills : undefined,
         delivery,
       };
@@ -732,6 +751,15 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         if (permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry) return null;
         if (unsent.stopped) return null;
         unsentPrompts.delete(promptId);
+        if (opts?.first) {
+          noteFirstSubmission(opts.first, promptId);
+          try {
+            return await api.submitPrompt(sid, request);
+          } catch (error) {
+            if (isDaemonNetworkError(error)) opts.onUnconfirmed?.();
+            throw error;
+          }
+        }
         return submitWithNetworkRetry(() => api.submitPrompt(sid, request));
       };
       const result = opts?.recoverConflicts === true
@@ -743,12 +771,23 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         outcome = 'stopped';
         return outcome;
       }
+      const missing = noteAnswered();
       if (opts?.throughWorktreeHold === true) {
         sentToWorktreeHold.set(sid, { promptId, prompt });
-        outcome = 'ok';
+        outcome = accept('ok');
         return outcome;
       }
 
+      if (result.acceptedAs === 'queue' && missing) {
+        promptStore().removeOptimisticMessage(sid, tempId);
+        outcome = accept('queued');
+        return outcome;
+      }
+      const steerPlaced = promptStore().optimisticMessagesBySession[sid]?.find((message) => message.id === tempId)?.metadata?.['kimiWeb.steerPlaced'] === true;
+      if (result.acceptedAs === 'queue' && steerPlaced) {
+        outcome = accept('queued');
+        return outcome;
+      }
       if (result.acceptedAs === 'queue') {
         const shown = (promptStore().optimisticMessagesBySession[sid] ?? []).some(
           (message) => message.id === tempId && message.metadata?.['kimiWeb.queued'] !== true,
@@ -758,7 +797,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
           ...(shown ? { 'kimiWeb.shownBeforeQueued': true } : {}),
           ...markDelivery(false),
         });
-        outcome = 'queued';
+        outcome = accept('queued');
         return outcome;
       }
       if (result.acceptedAs === 'steer') {
@@ -766,17 +805,21 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       } else {
         promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': undefined, ...markDelivery(false) });
       }
-      outcome = 'ok';
+      outcome = accept('ok');
       return outcome;
     } catch (err) {
-      if (!opts?.throughWorktreeHold && transcriptHasPrompt?.(sid, promptId) === true) {
+      const reconcile = !opts?.throughWorktreeHold || opts.first !== undefined;
+      if (reconcile && transcriptHasPrompt?.(sid, promptId) === true) {
         promptStore().removeOptimisticMessage(sid, tempId);
-        outcome = 'ok';
+        outcome = accept('ok');
         return outcome;
       }
-      if (!opts?.throughWorktreeHold && queuedOnServer(sid, promptId)) {
-        promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true, ...markDelivery(false) });
-        outcome = 'queued';
+      if (reconcile && queuedOnServer(sid, promptId)) {
+        noteAnswered();
+        if (queuedSteerOf(sid, promptId) === undefined) {
+          promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true, ...markDelivery(false) });
+        }
+        outcome = accept('queued');
         return outcome;
       }
       const withdrawn = withdraw();
@@ -883,14 +926,15 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     if (worktreeBlocksSend(sid)) return 'rejected';
     if (queueHeld(sid)) {
       promptStore().enqueueForSession(sid, prompt, editText);
+      sessionViewsStore().clearUnread(sid);
       return 'queued';
     }
-    return submitPromptInternal(sid, prompt, { delivery: 'steer', editText });
+    return submitPromptInternal(sid, prompt, { delivery: isCompacting?.(sid) === true ? 'queue' : 'steer', editText });
   }
 
   async function steerQueued(promptId: string): Promise<'ok' | 'rejected'> {
     const sid = sessionsStore().activeSessionId;
-    if (sid === undefined) return 'rejected';
+    if (sid === undefined || isCompacting?.(sid) === true) return 'rejected';
     const localEntries = promptStore().queuedBySession[sid] ?? [];
     const localIndex = localEntries.findIndex((entry) => entry.id === promptId);
     if (localIndex >= 0) {
@@ -908,16 +952,13 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     const input = (promptStore().queueBySession[sid] ?? []).find((entry) => entry.promptId === promptId);
     if (input === undefined) return 'rejected';
     const tempId = nextOptimisticMsgId();
-    const snapshot = input.clientMetadata?.['kimi_code_composer'] as PromptEnvelope['snapshot'] | undefined;
-    promptStore().addOptimisticMessage(sid, buildOptimisticUserMessage(sid, tempId, [...input.content], [...(input.skills ?? [])], {
-      'kimiWeb.promptId': input.promptId,
-      'kimiWeb.steered': true,
-      'kimiWeb.steerPhase': 'accepted',
-      ...(snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': snapshot }),
-    }));
+    promptStore().addOptimisticMessage(sid, steeredQueueMessage(sid, tempId, input));
     try {
       const result = await getClientApi().steerPrompts(sid, [input.promptId]);
       if (result.steered && result.promptIds.includes(input.promptId)) {
+        const steer = queuedSteerOf(sid, input.promptId);
+        if (steer === 'refused') promptStore().removeOptimisticMessage(sid, tempId);
+        if (steer !== undefined) return 'ok';
         promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true });
         promptStore().dropQueueEntry(sid, input.promptId);
         return 'ok';
@@ -954,6 +995,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
     promptStore().enqueueForSession(sid, prompt, editText);
+    sessionViewsStore().clearUnread(sid);
   }
 
   function flushQueueHead(sid: string): void {
@@ -1061,6 +1103,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         return api.continueSession(sid);
       });
       if (result === null) return 'rejected';
+      sessionViewsStore().clearUnread(sid);
       if (isMainTurnRunning?.(sid) !== true && lastAgentTurnId?.(sid) === turnIdBefore) {
         promptStore().beginContinueTurnStart(sid);
       }

@@ -180,7 +180,7 @@ export class FileStorageService implements Storage {
     const filePath = this.pathFor(scope, key);
     try {
       const file = statSync(filePath, { bigint: true });
-      return { size: Number(file.size), revision: `${file.dev}:${file.ino}:${file.mtimeNs}:${file.ctimeNs}` };
+      return { size: Number(file.size), revision: `${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}` };
     } catch (error) {
       if (isEnoent(error)) return undefined;
       throw this.mapError(error, { path: filePath, op: 'stat' });

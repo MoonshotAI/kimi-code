@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import {
   deleteAllKittyImages,
   resetCapabilitiesCache,
@@ -31,6 +32,7 @@ import { checkReportedFailures, useKimiServices } from '@moonshot-ai/testkit/vit
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import type { CustomEditor } from '#/tui/components/editor/custom-editor';
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import {
   isExperimentalFlagEnabled,
@@ -40,7 +42,6 @@ import { StatusMessageComponent } from '#/tui/components/messages/status-message
 import { OAUTH_LOGIN_REQUIRED_CODE } from '#/tui/constant/kimi-tui';
 import { CacheHintDialogComponent } from '#/tui/components/dialogs/cache-hint-dialog';
 import * as cacheHintConfig from '#/utils/cache-hint-config';
-import { clientConfigs } from '#/utils/client-configs';
 import {
   peekModelSwitchConfirmConfig,
   refreshModelSwitchConfirmConfig,
@@ -101,6 +102,7 @@ import type { SurveyController } from '#/tui/controllers/survey-controller';
 import { handleFeedbackCommand } from '#/tui/commands/info';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
+import { resumeInDirectoryCommand } from '#/utils/resume-command';
 import { isPromptQueuedMessage, type InlineSkillActivation, type QueuedMessage, type TranscriptEntry } from '#/tui/types';
 import type { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { isToolCallId, monotonicNow, phaseAt, TurnTimeline } from '#/tui/utils/turn-timeline';
@@ -124,6 +126,7 @@ vi.mock('#/tui/commands/prompts', async (importOriginal) => {
 vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
 
 vi.mock('#/utils/client-configs', () => ({
+  clientConfigsBaseUrl: () => 'https://api.example.test',
   clientConfigs: {
     region: vi.fn(() => 'mainland-cn'),
     get: vi.fn(async () => undefined),
@@ -147,7 +150,7 @@ function stripSgr(text: string): string {
 }
 
 async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<() => void> {
-  const fetchMock = vi.spyOn(clientConfigs, 'fetch').mockResolvedValue({
+  const config = {
     enable: true,
     rules: [
       {
@@ -158,16 +161,21 @@ async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<(
         warning: sessionType === 'old' ? { en: 'Highspeed warning' } : undefined,
       },
     ],
-  });
+  };
+  const services = createKimiServices();
+  services.clientConfig('model_switch_confirm', config);
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(services.fetch);
   await refreshModelSwitchConfirmConfig();
   return () => {
     fetchMock.mockRestore();
+    resetModelSwitchConfirmConfigCache();
+    void services.close();
   };
 }
 
 interface MessageDriver {
   showError: KimiTUI['showError'];
-  state: TUIState;
+  state: TUIState & { editor: CustomEditor };
   btwPanelController: KimiTUI['btwPanelController'];
   surveyController: SurveyController;
   streamingUI: StreamingUIController;
@@ -466,6 +474,7 @@ async function makeDriver(
   vi.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
   vi.spyOn(driver.state.terminal, 'setProgress').mockImplementation(() => {});
   driver.persistInputHistory = vi.fn(async () => {});
+  shownScreens.push(driver.state.ui);
   await driver.init();
   if (startupInput === undefined) {
     await driver.setSession(session);
@@ -604,6 +613,7 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 const tempDirs: string[] = [];
+const shownScreens: TUIState['ui'][] = [];
 
 const childRecordEnvironmentKeys = [
   'TMUX',
@@ -628,9 +638,18 @@ function stagedImage(imageStore: ImageAttachmentStore, fileId: string) {
   return imageStore.addImage(new Uint8Array([0xaa, 0xbb]), 'image/png', 1, 1, fileId);
 }
 
-function emitTurn(driver: MessageDriver, turnId: number, between?: () => void): void {
+function steeredPromptId(session: { readonly steer: unknown }): string | undefined {
+  const [, options] = vi.mocked(session.steer as (input: unknown, options?: { promptId?: string }) => unknown).mock.lastCall ?? [];
+  return options?.promptId;
+}
+
+function settleStaging(driver: MessageDriver): Promise<void> {
+  return (driver as unknown as { staging: { drain(): Promise<void> } }).staging.drain();
+}
+
+function emitTurn(driver: MessageDriver, turnId: number, between?: () => void, promptId?: string): void {
   driver.sessionEventHandler.handleEvent(
-    { type: 'turn.started', agentId: 'main', turnId, origin: { kind: 'user' } } as Event,
+    { type: 'turn.started', agentId: 'main', turnId, origin: { kind: 'user' }, promptId } as Event,
     () => {},
   );
   between?.();
@@ -641,6 +660,7 @@ function emitTurn(driver: MessageDriver, turnId: number, between?: () => void): 
 }
 
 afterEach(async () => {
+  for (const ui of shownScreens.splice(0)) ui.stop();
   resetCapabilitiesCache();
   resetModelSwitchConfirmConfigCache();
   resetEffortSwitchConfigCache();
@@ -1694,7 +1714,7 @@ describe('KimiTUI message flow', () => {
       .fn(async (_input: unknown) => {})
       .mockRejectedValueOnce(occupied)
       .mockRejectedValueOnce(occupied);
-    const takeOverLock = vi.fn(async () => {});
+    const takeOverLock = vi.fn(async () => ({ status: 'accepted' as const, sessionId: 's-test' }));
     const session = makeSession({ prompt, takeOverLock });
     const { driver } = await makeDriver(session);
     type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };
@@ -1711,8 +1731,8 @@ describe('KimiTUI message flow', () => {
     await vi.waitFor(() => {
       expect(stripSgr(picker().render(80).join(' '))).toContain('Session still in use');
     });
-    expect(stripSgr(picker().render(120).join(' '))).toContain(
-      'If another Kimi Code process is still running, taking over may mix up the history.',
+    expect(stripSgr(picker().render(120).join(' ')).replaceAll(/\s+/g, ' ')).toContain(
+      'will save and release the session',
     );
     if (takeOver) picker().handleInput('\u001B[B');
     picker().handleInput('\r');
@@ -3338,6 +3358,25 @@ describe('KimiTUI message flow', () => {
     expect(harness.track).toHaveBeenCalledWith('theme_switch', { theme: 'light' });
   });
 
+  it('keeps the language from tui.toml when another setting is saved', async () => {
+    const homeDir = await makeTempHome();
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
+    const input = makeStartupInput();
+    const { driver } = await makeDriver(undefined, undefined, {
+      ...input,
+      tuiConfig: { ...input.tuiConfig, language: 'zh' },
+    });
+
+    driver.handleUserInput('/theme light');
+
+    await vi.waitFor(() => {
+      expect(driver.state.appState.theme).toBe('light');
+    });
+    expect(await readFile(join(homeDir, 'tui.toml'), 'utf8')).toContain(
+      '\ntheme = "light" # "auto" | "dark" | "light" | custom theme name\nlanguage = "zh"',
+    );
+  });
+
   it('dispatches /reload-tui without reloading the active session', async () => {
     const homeDir = await makeTempHome();
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
@@ -3391,6 +3430,33 @@ command = "vim"
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('hello before reload');
     expect(transcript).toContain('Session reloaded.');
+  });
+
+  it('runs a skill and a custom command that were added before /reload', async () => {
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
+    const skills: object[] = [];
+    const commands: object[] = [];
+    const activated: unknown[] = [];
+    const session = makeSession({
+      listSkills: vi.fn(async () => skills),
+      listPluginCommands: vi.fn(async () => commands),
+      promptWithSkills: vi.fn(async (_text: string, used: object[]) => { activated.push(...used); }),
+      activatePluginCommand: vi.fn(async (...call: unknown[]) => { activated.push(call); }),
+    });
+    const { driver } = await makeDriver(session);
+    skills.push({ name: 'packing', description: 'Packs', path: '/skills/packing/SKILL.md', source: 'user' });
+    commands.push({ pluginId: 'trip', name: 'route', description: 'Plans a route', body: '', path: '/plugins/trip/route.md' });
+
+    driver.handleUserInput('/reload');
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Session reloaded.');
+    });
+    driver.handleUserInput('/trip:route by rail');
+    await vi.waitFor(() => { expect(activated).toEqual([['trip', 'route', 'by rail']]); });
+    driver.state.appState.streamingPhase = 'idle';
+    driver.handleUserInput('/skill:packing for two days');
+
+    await vi.waitFor(() => { expect(activated).toContainEqual(expect.objectContaining({ name: 'packing', args: 'for two days' })); });
   });
 
   it('prints the sign-up page and GitHub Issues links when not signed in', async () => {
@@ -3733,6 +3799,28 @@ command = "vim"
     );
     expect(harness.track).toHaveBeenCalledWith('input_command', { command: 'yolo' });
     expect(harness.track).not.toHaveBeenCalledWith('yolo_toggle', expect.anything());
+  });
+
+  it('keeps showing the old permission mode when the session refuses the new one', async () => {
+    const session = makeSession({
+      setPermission: vi.fn(async () => {
+        throw new Error('the session is closing');
+      }),
+    });
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/yolo');
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(PermissionSelectorComponent);
+    });
+    (driver.state.editorContainer.children[0] as PermissionSelectorComponent).handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Failed to set permission mode: the session is closing');
+    });
+    expect(session.setPermission).toHaveBeenCalledWith('yolo');
+    expect(driver.state.appState.permissionMode).toBe('manual');
+    expect(stripSgr(renderTranscript(driver))).not.toContain('Permission mode: YOLO');
   });
 
   it('hydrates MCP server status after subscribing to session events', async () => {
@@ -4662,6 +4750,53 @@ command = "vim"
     expect(attachment.fileId).toBeUndefined();
   });
 
+  it('sends the same pasted video after switching to a model that can watch it', async () => {
+    const session = makeSession();
+    const { driver, harness } = await makeDriver(session);
+    const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
+    const attachment = imageStore.addVideo('video/mp4', '/tmp/clip.mp4');
+    imageStore.completeVideo(attachment, { fileId: 'file-v1' });
+    const model = (capabilities: string[]) => ({ provider: 'stub', model: 'stub', maxContextSize: 1_000, capabilities });
+    driver.state.appState.availableModels = { blind: model([]), viewer: model(['video_in']) };
+    driver.state.appState.model = 'blind';
+
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(stripSgr(renderTranscript(driver))).toContain('Current model does not support video input.');
+    expect(session.prompt).not.toHaveBeenCalled();
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    driver.state.appState.model = 'viewer';
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(vi.mocked(session.prompt).mock.calls[0]?.[0]).toEqual([
+      { type: 'text', text: 'watch ' },
+      { type: 'video_url', videoUrl: { url: 'kimi-file://file-v1' } },
+    ]);
+
+    emitTurn(driver, 1);
+    await vi.waitFor(() => {
+      expect(harness.deleteFile).toHaveBeenCalledExactlyOnceWith('file-v1');
+    });
+  });
+
+  it('deletes a refused video when the conversation is cleared', async () => {
+    const { driver, harness } = await makeDriver();
+    const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
+    const attachment = imageStore.addVideo('video/mp4', '/tmp/clip.mp4');
+    imageStore.completeVideo(attachment, { fileId: 'file-v1' });
+    driver.state.appState.availableModels = {
+      blind: { provider: 'stub', model: 'stub', maxContextSize: 1_000, capabilities: [] },
+    };
+    driver.state.appState.model = 'blind';
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    (driver as unknown as { clearTranscriptAndRedraw(): void }).clearTranscriptAndRedraw();
+
+    await vi.waitFor(() => {
+      expect(harness.deleteFile).toHaveBeenCalledExactlyOnceWith('file-v1');
+    });
+  });
+
   it('queues a pasted video (kimi-file part) while a turn is streaming', async () => {
     const session = makeSession();
     const { driver } = await makeDriver(session);
@@ -4724,7 +4859,7 @@ command = "vim"
     expect(attachFile).not.toHaveBeenCalled();
     expect(dispatch).toHaveBeenCalledWith(
       [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AQ==' } }],
-      ...(goalActive ? [] : [expect.anything()]),
+      { promptId: expect.any(String) },
     );
   });
 
@@ -5350,7 +5485,7 @@ command = "vim"
     expect(onExit).toHaveBeenCalledWith(130);
   });
 
-  it('releases goal-steered staging media when the running goal turn ends', async () => {
+  it('keeps goal-steered staging media past the running goal turn until its own turn ends', async () => {
     const { driver, session, harness } = await makeDriver();
     const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
     const attachment = stagedImage(imageStore, 'file-goal');
@@ -5366,11 +5501,14 @@ command = "vim"
     });
 
     expect(session.steer).toHaveBeenCalledOnce();
-    expect(harness.deleteFile).not.toHaveBeenCalled();
     driver.sessionEventHandler.handleEvent(
       { type: 'turn.ended', agentId: 'main', turnId: 7, reason: 'completed', continuation: 'none' } as Event,
       () => {},
     );
+    await settleStaging(driver);
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    emitTurn(driver, 8, undefined, steeredPromptId(session));
     await vi.waitFor(() => {
       expect(harness.deleteFile).toHaveBeenCalledWith('file-goal');
     });
@@ -8368,7 +8506,7 @@ command = "vim"
       expect(driver.state.queuedMessages).toEqual([{ text: 'queued objective', agentId: 'main' }]);
     });
 
-    it('steers draft media and releases the upload when the turn ends', async () => {
+    it('steers draft media and keeps the upload until the turn that takes it ends', async () => {
       const { driver, session, harness } = await makeDriver();
       const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
       const attachment = stagedImage(imageStore, 'file-draft');
@@ -8380,12 +8518,16 @@ command = "vim"
       expect(session.steer).toHaveBeenCalledWith([
         { type: 'text', text: 'check ' },
         { type: 'image_url', imageUrl: { url: 'kimi-file://file-draft' } },
-      ]);
-      expect(harness.deleteFile).not.toHaveBeenCalled();
+      ], { promptId: expect.any(String) });
       driver.sessionEventHandler.handleEvent(
         { type: 'turn.ended', agentId: 'main', turnId: 7, reason: 'completed', continuation: 'none' } as Event,
         () => {},
       );
+      emitTurn(driver, 8, undefined, 'another-prompt');
+      await settleStaging(driver);
+      expect(harness.deleteFile).not.toHaveBeenCalled();
+
+      emitTurn(driver, 9, undefined, steeredPromptId(session));
       await vi.waitFor(() => {
         expect(harness.deleteFile).toHaveBeenCalledExactlyOnceWith('file-draft');
       });
@@ -9504,9 +9646,11 @@ max_context_size = 262144
 
       const startedTurns = new Map<number, Extract<Event, { type: 'turn.started' }>>();
       let shellStarts = 0;
+      const shellCompleted = Promise.withResolvers<void>();
       session.onEvent((event) => {
         if (event.type === 'turn.started') startedTurns.set(event.turnId, event);
         if (event.type === 'shell.started') shellStarts += 1;
+        if (event.type === 'shell.completed') shellCompleted.resolve();
       });
       const continuationTurns = () =>
         [...startedTurns.values()].filter(
@@ -9651,6 +9795,7 @@ max_context_size = 262144
       expect(driver.state.editor.getText()).toBe('');
       expect(driver.state.queuedMessages).toEqual([]);
       expect(continuationTurns()).toHaveLength(3);
+      await shellCompleted.promise;
 
       await vi.waitFor(async () => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
@@ -10134,6 +10279,10 @@ max_context_size = 262144
       { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', continuation: 'none' } as Event,
       () => {},
     );
+    await settleStaging(driver);
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    emitTurn(driver, 2, undefined, steeredPromptId(session));
     await vi.waitFor(() => {
       expect(harness.deleteFile).toHaveBeenCalledWith('file-batched');
     });
@@ -12624,6 +12773,35 @@ max_context_size = 262144
     expect(stripSgr(renderTranscript(driver))).toContain('LLM not set');
   });
 
+  it('says why a custom command failed and is ready for the next message', async () => {
+    const activatePluginCommand = vi.fn(async () => {
+      throw new Error('command file is missing');
+    });
+    const session = makeSession({ activatePluginCommand });
+    const { driver } = await makeDriver(session);
+    driver.pluginCommandMap.set('trip:route', 'trip');
+
+    driver.handleUserInput('/trip:route by rail');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Command "trip:route" failed: command file is missing');
+    });
+    expect(activatePluginCommand).toHaveBeenCalledWith('trip', 'route', 'by rail');
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+  });
+
+  it('says that /model does not know a name instead of opening the list', async () => {
+    const { driver } = await makeDriver();
+
+    driver.handleUserInput('/model k9');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Unknown model alias: k9');
+    });
+    expect(driver.state.editorReplacementMounted).toBe(false);
+    expect(driver.state.appState.model).toBe('k2');
+  });
+
   it('blocks prompts, inline skills, and plugin commands when the session model is not configured', async () => {
     const activatePluginCommand = vi.fn(async () => {});
     const session = makeSession({ activatePluginCommand });
@@ -14536,6 +14714,33 @@ max_context_size = 262144
     await vi.waitFor(() => {
       expect(session.installPlugin).toHaveBeenCalledWith({
         source: resolve('/tmp/proj-a', './plugins/kimi-datasource'),
+        grantPermissions: true,
+      });
+    });
+  });
+
+  it('installs a plugin from a Windows home path', async () => {
+    const home = 'C:\\Users\\me';
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    const session = makeSession();
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/plugins install ~\\plugins\\demo');
+
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
+        PluginInstallTrustConfirmComponent,
+      );
+    });
+    const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
+    confirm.handleInput('\u001B[B');
+    confirm.handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(session.installPlugin).toHaveBeenCalledWith({
+        source: join(home, 'plugins\\demo'),
+        grantPermissions: true,
       });
     });
   });
@@ -15336,7 +15541,9 @@ max_context_size = 262144
       await vi.waitFor(() => {
         expect(driver.state.editorContainer.children[0]).toBeInstanceOf(TabbedModelSelectorComponent);
       });
-      (driver.state.editorContainer.children[0] as TabbedModelSelectorComponent).handleInput(`${ESC}s`);
+      const picker = driver.state.editorContainer.children[0] as TabbedModelSelectorComponent;
+      expect(stripSgr(picker.render(120).join('\n'))).toContain('Switching models invalidates the existing prompt cache');
+      picker.handleInput(`${ESC}s`);
 
       await vi.waitFor(() => {
         expect(driver.state.editorContainer.children[0]).toBeInstanceOf(ModelSwitchConfirmDialogComponent);
@@ -15503,6 +15710,49 @@ max_context_size = 262144
     });
     expect(setConfig).not.toHaveBeenCalled();
     expect(session.setThinking).not.toHaveBeenCalled();
+  });
+
+  it('applies /effort to the session only on Alt+S without persisting', async () => {
+    const session = makeSession();
+    const setConfig = vi.fn(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: {
+            provider: 'managed:kimi-code',
+            model: 'kimi-k2',
+            maxContextSize: 100,
+            displayName: 'Kimi K2',
+            capabilities: ['thinking'],
+            supportEfforts: ['low', 'high', 'max'],
+            defaultEffort: 'high',
+          },
+        },
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'low' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput('/effort high');
+    await vi.waitFor(() => {
+      expect(setConfig).toHaveBeenCalledOnce();
+    });
+    setConfig.mockClear();
+    driver.handleUserInput('/effort');
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(EffortSelectorComponent);
+    });
+    const picker = driver.state.editorContainer.children[0] as EffortSelectorComponent;
+    picker.handleInput(`${ESC}[C`);
+    picker.handleInput(`${ESC}s`);
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Thinking set to max for this session only.');
+    });
+    expect(session.setThinking).toHaveBeenLastCalledWith('max');
+    expect(driver.state.appState.thinkingEffort).toBe('max');
+    expect(setConfig).not.toHaveBeenCalled();
   });
 
   it('persists the effort together with the model when a switch keeps the same effort', async () => {
@@ -15884,9 +16134,7 @@ max_context_size = 262144
   });
 
   it('forks the active session and stays in the source session', async () => {
-    const resumeCommand = process.platform === 'win32'
-      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
-      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
+    const resumeCommand = resumeInDirectoryCommand('/tmp/proj-a', 'ses-fork');
     const originalTitle = process.title;
     const source = makeSession({
       id: 'ses-source',
@@ -15910,11 +16158,9 @@ max_context_size = 262144
           'Session forked (ses-fork). Still in the original session; switch to the fork via /sessions.',
         );
       });
-      expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand);
+      expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand.clipboard);
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
-      expect(transcript).toContain(
-        `To enter the fork in a new process, run: ${resumeCommand}`,
-      );
+      for (const line of `To enter the fork in a new process, run:${resumeCommand.shown}`.split('\n')) expect(transcript).toContain(line);
       expect(transcript).toContain('Command copied to clipboard');
       expect(driver.getCurrentSessionId()).toBe('ses-source');
       expect(source.close).not.toHaveBeenCalled();
@@ -15929,9 +16175,7 @@ max_context_size = 262144
   });
 
   it('still prints the fork resume command when the clipboard copy fails', async () => {
-    const resumeCommand = process.platform === 'win32'
-      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
-      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
+    const resumeCommand = resumeInDirectoryCommand('/tmp/proj-a', 'ses-fork');
     vi.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error('no clipboard'));
     const source = makeSession({ id: 'ses-source' });
     const forked = makeSession({ id: 'ses-fork' });
@@ -15942,9 +16186,7 @@ max_context_size = 262144
 
     await vi.waitFor(() => {
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
-      expect(transcript).toContain(
-        `To enter the fork in a new process, run: ${resumeCommand}`,
-      );
+      for (const line of `To enter the fork in a new process, run:${resumeCommand.shown}`.split('\n')) expect(transcript).toContain(line);
       expect(transcript).toContain('Failed to copy command to clipboard');
     });
     expect(driver.getCurrentSessionId()).toBe('ses-source');
@@ -15985,7 +16227,7 @@ max_context_size = 262144
 
       await vi.waitFor(() => {
         expect(copyTextToClipboard).toHaveBeenCalledWith(
-          'pushd "D:\\proj" && kimi --resume "ses-fork"',
+          'pushd "D:\\proj"\r\nkimi --resume "ses-fork"',
         );
       });
       expect(driver.getCurrentSessionId()).toBe('ses-source');
@@ -16853,43 +17095,9 @@ describe('footer ctrl+o hint', () => {
     return stripSgr(driver.state.footer.render(160)[0] ?? '');
   }
 
-  it('offers expand while a card hides output and collapse once it is shown', async () => {
-    const { driver } = await makeDriver();
-    expect(renderFooterLine1(driver)).not.toContain('ctrl+o');
-
-    emitBashResult(driver, 'call_bash', ['line1', 'line2', 'line3', 'line4', 'Tests 5 passed'].join('\n'));
-    expect(renderFooterLine1(driver)).toContain('ctrl+o expand');
-
-    driver.toggleToolOutputExpansion();
-    expect(renderFooterLine1(driver)).toContain('ctrl+o collapse');
-
-    driver.toggleToolOutputExpansion();
-    expect(renderFooterLine1(driver)).toContain('ctrl+o expand');
-  });
-
   it('stays silent when every card shows its whole output', async () => {
     const { driver } = await makeDriver();
     emitBashResult(driver, 'call_bash', ['line1', 'line2', 'line3'].join('\n'));
-    expect(renderFooterLine1(driver)).not.toContain('ctrl+o');
-  });
-
-  it('keeps the collapse hint for an expanded card that slid out of the expansion window', async () => {
-    const { driver } = await makeDriver();
-    emitBashResult(driver, 'call_bash', ['line1', 'line2', 'line3', 'line4', 'Tests 5 passed'].join('\n'));
-    driver.toggleToolOutputExpansion();
-    expect(renderFooterLine1(driver)).toContain('ctrl+o collapse');
-
-    for (let i = 0; i < 4; i++) {
-      driver.appendTranscriptEntry({
-        id: `later-${String(i)}`,
-        kind: 'user',
-        renderMode: 'plain',
-        content: `next ${String(i)}`,
-      });
-    }
-    expect(renderFooterLine1(driver)).toContain('ctrl+o collapse');
-
-    driver.toggleToolOutputExpansion();
     expect(renderFooterLine1(driver)).not.toContain('ctrl+o');
   });
 
@@ -17989,6 +18197,11 @@ describe('activity bar', () => {
   );
 });
 
+async function measureContext(session: ReturnType<typeof makeSession>, contextTokens: number): Promise<void> {
+  const status = await session.getStatus();
+  session.getStatus.mockResolvedValue({ ...status, contextTokens });
+}
+
 describe('KimiTUI session rating survey', () => {
   beforeEach(() => {
     vi.stubEnv('KIMI_DISABLE_TELEMETRY', undefined);
@@ -18021,6 +18234,7 @@ describe('KimiTUI session rating survey', () => {
         }
         vi.useFakeTimers();
         harness.trackWithContext.mockClear();
+        await measureContext(session, 205_000);
         emitTurn(driver, 41, () => {
           driver.sessionEventHandler.handleEvent(
             { type: 'agent.status.updated', agentId: 'main', contextTokens: 205_000 } as Event,
@@ -18061,6 +18275,7 @@ describe('KimiTUI session rating survey', () => {
         }
         vi.useFakeTimers();
         harness.trackWithContext.mockClear();
+        await measureContext(session, 205_000);
         emitTurn(driver, 1, () => {
           driver.sessionEventHandler.handleEvent(
             { type: 'agent.status.updated', agentId: 'main', contextTokens: 205_000 } as Event,
@@ -18087,7 +18302,7 @@ describe('KimiTUI session rating survey', () => {
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
     vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
-      const { driver, harness } = await makeDriver();
+      const { driver, harness, session } = await makeDriver();
       vi.useRealTimers();
       await new Promise((resolve) => {
         setImmediate(resolve);
@@ -18100,6 +18315,7 @@ describe('KimiTUI session rating survey', () => {
       await vi.advanceTimersByTimeAsync(2_000);
       expect(driver.state.surveyContainer.children).toHaveLength(0);
 
+      await measureContext(session, 4321);
       emitTurn(driver, 5, () => {
         driver.sessionEventHandler.handleEvent(
           {
@@ -18229,7 +18445,7 @@ describe('KimiTUI session rating survey', () => {
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
     vi.spyOn(Math, 'random').mockReturnValue(0);
     try {
-      const { driver, harness } = await makeDriver();
+      const { driver, harness, session } = await makeDriver();
       vi.useRealTimers();
       await new Promise((resolve) => {
         setImmediate(resolve);
@@ -18237,6 +18453,7 @@ describe('KimiTUI session rating survey', () => {
       vi.useFakeTimers();
       harness.track.mockClear();
 
+      await measureContext(session, 205_000);
       emitTurn(driver, 1, () => {
         driver.sessionEventHandler.handleEvent(
           {

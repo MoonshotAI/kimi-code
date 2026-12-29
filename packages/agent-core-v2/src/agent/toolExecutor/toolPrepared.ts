@@ -1,5 +1,6 @@
 import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import { hasSettledToolResult } from '@moonshot-ai/core/loop/index';
 import type {
   AfterExecuteHookContext,
   ToolAbort,
@@ -10,6 +11,7 @@ import type {
   ToolStoppingContext,
   ToolView,
 } from '@moonshot-ai/core/tool/types';
+import type { PermissionRuleDecision } from '#/agent/permissionRules/permissionRules';
 import type { ToolAccesses, ToolResultSpill } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { AgentToolResultData } from './toolResult';
@@ -21,7 +23,8 @@ export interface AgentToolPrepared {
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string | undefined;
   readonly approvalRule?: string | undefined;
-  readonly matchesRule?: ((ruleArgs: string) => boolean) | undefined;
+  readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
+  readonly pathUnresolved?: boolean | undefined;
 }
 
 export type AgentToolPreparation = AgentToolPrepared | undefined;
@@ -31,7 +34,6 @@ export interface AgentToolResultFields {
   readonly brief?: string;
   readonly isError?: boolean;
   readonly spill?: ToolResultSpill;
-  readonly spillExempt?: true;
   readonly truncated?: boolean;
 }
 
@@ -41,7 +43,8 @@ export interface AgentToolExecutionMetadata {
   readonly display?: ToolInputDisplay | undefined;
   readonly description?: string | undefined;
   readonly approvalRule: string;
-  readonly matchesRule?: ((ruleArgs: string) => boolean) | undefined;
+  readonly matchesRule?: ((ruleArgs: string, decision?: PermissionRuleDecision) => boolean) | undefined;
+  readonly pathUnresolved?: boolean | undefined;
 }
 
 export interface AgentToolUpdate {
@@ -169,12 +172,7 @@ export function toolExecutionMetadata(
   return metadata;
 }
 
-export function hasSettledToolResult(result: ToolResult): boolean {
-  if (result.outcome.type === 'success') return true;
-  return result.outcome.type === 'failed' &&
-    result.outcome.error.phase === 'execute' &&
-    result.outcome.error.type !== 'unknown';
-}
+export { hasSettledToolResult, settledToolIsError, settledToolNote } from '@moonshot-ai/core/loop/index';
 
 export function isSyntheticToolResult(
   snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
@@ -198,22 +196,6 @@ export function telemetryToolDurationMs(snapshot: ToolExecutionSnapshot<Record<s
   return snapshot.result?.durationMs ?? snapshot.timing.execute?.elapsedMs ?? 0;
 }
 
-export function settledToolNote(
-  snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
-): string | undefined {
-  if (snapshot === undefined) return undefined;
-  const note = snapshot.fields['note'];
-  return typeof note === 'string' ? note : undefined;
-}
-
-export function settledToolIsError(
-  snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
-): boolean | undefined {
-  if (snapshot === undefined) return undefined;
-  const isError = snapshot.fields['isError'];
-  return typeof isError === 'boolean' ? isError : undefined;
-}
-
 export function settledToolOpenFields(
   snapshot: ToolExecutionSnapshot<Record<string, unknown>> | undefined,
   result: ToolResult,
@@ -230,7 +212,6 @@ export function settledToolOpenFields(
     ...(typeof brief === 'string' ? { brief } : {}),
     ...(typeof isError === 'boolean' ? { isError } : {}),
     ...(typeof spill === 'object' && spill !== null ? { spill: spill as ToolResultSpill } : {}),
-    ...(fields['spillExempt'] === true ? { spillExempt: true as const } : {}),
     ...(typeof truncated === 'boolean' ? { truncated } : {}),
   };
 }
@@ -240,7 +221,6 @@ const RESULT_TOOL_FIELD_KEYS: ReadonlySet<string> = new Set([
   'brief',
   'isError',
   'spill',
-  'spillExempt',
   'truncated',
 ]);
 
@@ -261,9 +241,6 @@ export function writeSettledOpenFields(
   if (fields.brief !== undefined || context.fields['brief'] !== undefined) update['brief'] = fields.brief;
   if (fields.isError !== undefined || context.fields['isError'] !== undefined) update['isError'] = fields.isError;
   if (fields.spill !== undefined || context.fields['spill'] !== undefined) update['spill'] = fields.spill;
-  if (fields.spillExempt !== undefined || context.fields['spillExempt'] !== undefined) {
-    update['spillExempt'] = fields.spillExempt;
-  }
   if (fields.truncated !== undefined || context.fields['truncated'] !== undefined) {
     update['truncated'] = fields.truncated;
   }

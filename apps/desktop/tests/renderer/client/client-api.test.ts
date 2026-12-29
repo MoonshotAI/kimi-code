@@ -64,7 +64,7 @@ describe('client api holder', () => {
     expect(() => getDeviceApi('devbox')).toThrow('SSH host "devbox" is unavailable without host routing');
   });
 
-  it('imports useKimiWebClient without an initialized api at module evaluation time', async () => {
-    await expect(import('../../../src/renderer/client/client/useKimiWebClient')).resolves.toBeDefined();
+  it('imports startKimiClient without an initialized api at module evaluation time', async () => {
+    await expect(import('../../../src/renderer/client/client/startKimiClient')).resolves.toBeDefined();
   });
 });

@@ -259,6 +259,43 @@ describe('ModelSelectorComponent', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
+  it('says when no model matches the search, selects nothing, and lists every model again after Esc', () => {
+    const onSelect = vi.fn();
+    const onCancel = vi.fn();
+    const component = new ModelSelectorComponent({
+      models: { k2: model('Kimi K2'), k3: model('Kimi K3') },
+      currentValue: 'k2',
+      currentThinkingEffort: 'off',
+      searchable: true,
+      onSelect,
+      onCancel,
+    });
+    for (const key of 'zzz') component.handleInput(key);
+    expect(text(component)).toContain('No matches');
+    expect(text(component)).not.toContain('Kimi K2');
+    component.handleInput('\r');
+    expect(onSelect).not.toHaveBeenCalled();
+
+    component.handleInput(ESC);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(text(component)).toContain('Kimi K2');
+    expect(text(component)).toContain('Kimi K3');
+  });
+
+  it('starts at the first effort when the default effort of a model is not one it supports', () => {
+    const onSelect = vi.fn();
+    const component = new ModelSelectorComponent({
+      models: { k2: model('Kimi K2'), deep: effortModel('Deep', ['low', 'high'], 'max') },
+      currentValue: 'k2',
+      selectedValue: 'deep',
+      currentThinkingEffort: 'off',
+      onSelect,
+      onCancel: vi.fn(),
+    });
+    component.handleInput('\r');
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'deep', thinking: 'low' });
+  });
+
   it('shows a "more" indicator when the list overflows a page', () => {
     const models: Record<string, ModelAlias> = {};
     for (let i = 0; i < 12; i++) models[`m${String(i)}`] = model(`Model ${String(i)}`);
@@ -712,5 +749,74 @@ describe('ModelSelectorComponent overrides', () => {
       ui.stop();
       vi.restoreAllMocks();
     }
+  });
+});
+
+
+describe('ModelSelectorComponent folded models', () => {
+  const ENTER = '\r';
+
+  function foldModels(): Record<string, ModelAlias> {
+    return {
+      main: model('K3 Flash'),
+      legacy: { ...model('K3 Legacy'), fold: true },
+    };
+  }
+
+  it('expands and collapses More models without height jitter and selects a folded model', () => {
+    const onSelect = vi.fn();
+    const picker = new ModelSelectorComponent({
+      models: foldModels(),
+      currentValue: 'main',
+      currentThinkingEffort: 'on',
+      searchable: true,
+      onSelect,
+      onCancel: vi.fn(),
+    });
+
+    const initialHeight = picker.render(120).length;
+    expect(text(picker)).toContain('More models (1)');
+    picker.handleInput(DOWN);
+    expect(text(picker)).toContain('Thinking');
+    expect(picker.render(120)).toHaveLength(initialHeight);
+
+    picker.handleInput(ENTER);
+    expect(text(picker)).toContain('K3 Legacy');
+    expect(picker.selectedRowIndex()).toBe(1);
+
+    picker.handleInput(DOWN);
+    expect(text(picker)).toContain('Less models');
+    expect(text(picker)).toContain('Thinking');
+    expect(picker.render(120)).toHaveLength(initialHeight);
+    picker.handleInput(DOWN);
+    expect(picker.selectedRowIndex()).toBe(2);
+
+    picker.handleInput(ENTER);
+    expect(text(picker)).toContain('More models (1)');
+    expect(picker.selectedRowIndex()).toBe(1);
+    expect(picker.render(120)).toHaveLength(initialHeight);
+
+    picker.handleInput(ENTER);
+    expect(text(picker)).toContain('K3 Legacy');
+    expect(picker.selectedRowIndex()).toBe(1);
+    picker.handleInput(ENTER);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'legacy', thinking: 'on' });
+  });
+
+  it('finds a folded model by searching and selects it', () => {
+    const onSelect = vi.fn();
+    const picker = new ModelSelectorComponent({
+      models: foldModels(),
+      currentValue: 'main',
+      currentThinkingEffort: 'on',
+      searchable: true,
+      onSelect,
+      onCancel: vi.fn(),
+    });
+
+    for (const ch of 'legacy') picker.handleInput(ch);
+    expect(text(picker)).toContain('K3 Legacy');
+    picker.handleInput(ENTER);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'legacy', thinking: 'on' });
   });
 });

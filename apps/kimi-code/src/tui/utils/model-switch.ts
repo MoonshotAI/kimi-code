@@ -5,14 +5,23 @@ import {
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { t, type LocalizedText } from '#/tui/i18n';
+
 import type { SlashCommandHost } from '../commands/dispatch';
 import { defaultThinkingEffortFor, modelDisplayName } from '../components/dialogs/model-selector';
 import type { AppState, ModelSwitchPersistence } from '../types';
 import { formatErrorMessage } from './event-payload';
 import { thinkingEffortFromConfig, thinkingEffortToConfig } from './thinking-config';
 
-export const MODEL_SWITCH_CACHE_WARNING =
-  'Note: Switching models invalidates the existing prompt cache. Use /new to avoid extra token costs.';
+export const MODEL_SWITCH_CACHE_WARNING: LocalizedText = {
+  en: 'Note: Switching models invalidates the existing prompt cache. Use /new to avoid extra token costs.',
+  zh: '注意：切换模型会让已有的提示词缓存失效。用 /new 新建会话，可以避免额外的 token 消耗。',
+};
+
+export function thinkingEffortText(effort: ThinkingEffort): string {
+  if (effort === 'on') return t({ en: effort, zh: '开启' });
+  return effort === 'off' ? t({ en: effort, zh: '关闭' }) : effort;
+}
 
 export function hasConversationHistory(host: SlashCommandHost): boolean {
   if (host.state.transcriptEntries.some((entry) => entry.kind === 'user' && entry.bullet !== '')) {
@@ -57,7 +66,10 @@ export function hasUnavailableSessionModel(
   const { model, availableModels } = host.state.appState;
   if (model.trim().length === 0 || availableModels[model] !== undefined) return false;
   host.showError(
-    `Model "${model}" is not configured in config.toml. Use /model to select an available model.`,
+    t({
+      en: `Model "${model}" is not configured in config.toml. Use /model to select an available model.`,
+      zh: `config.toml 中没有配置模型「${model}」。运行 /model 选择可用的模型。`,
+    }),
   );
   return true;
 }
@@ -109,7 +121,7 @@ export async function performModelSwitch(
     }
   } catch (error) {
     const msg = formatErrorMessage(error);
-    host.showError(`Failed to switch model: ${msg}`);
+    host.showError(t({ en: `Failed to switch model: ${msg}`, zh: `切换模型失败：${msg}` }));
     return false;
   }
 
@@ -144,27 +156,48 @@ export async function performModelSwitch(
       persisted = await persistModelSelection(host, effectiveAlias, effectiveEffort);
     } catch (error) {
       const msg = formatErrorMessage(error);
-      host.showError(`Switched to ${displayName}, but failed to save default: ${msg}`);
+      host.showError(
+        t({
+          en: `Switched to ${displayName}, but failed to save default: ${msg}`,
+          zh: `已切换到 ${displayName}，但保存默认模型失败：${msg}`,
+        }),
+      );
       return false;
     }
   }
 
+  const shownEffort = thinkingEffortText(effectiveEffort);
   let status: string;
   if (effectiveModelChanged) {
     status = saveDefault
-      ? `Switched to ${displayName} with thinking ${effectiveEffort}.`
-      : `Switched to ${displayName} with thinking ${effectiveEffort} for this session only.`;
+      ? t({
+          en: `Switched to ${displayName} with thinking ${shownEffort}.`,
+          zh: `已切换到 ${displayName}（思考：${shownEffort}）。`,
+        })
+      : t({
+          en: `Switched to ${displayName} with thinking ${shownEffort} for this session only.`,
+          zh: `已切换到 ${displayName}（思考：${shownEffort}），仅本次会话有效。`,
+        });
   } else if (effectiveEffortChanged) {
     status = saveDefault
-      ? `Thinking set to ${effectiveEffort}.`
-      : `Thinking set to ${effectiveEffort} for this session only.`;
+      ? t({ en: `Thinking set to ${shownEffort}.`, zh: `思考强度已设为「${shownEffort}」。` })
+      : t({
+          en: `Thinking set to ${shownEffort} for this session only.`,
+          zh: `思考强度已设为「${shownEffort}」，仅本次会话有效。`,
+        });
   } else if (saveDefault && persisted) {
-    status = `Saved ${displayName} with thinking ${effectiveEffort} as default.`;
+    status = t({
+      en: `Saved ${displayName} with thinking ${shownEffort} as default.`,
+      zh: `已把 ${displayName}（思考：${shownEffort}）设为默认模型。`,
+    });
   } else {
-    status = `Already using ${displayName} with thinking ${effectiveEffort}.`;
+    status = t({
+      en: `Already using ${displayName} with thinking ${shownEffort}.`,
+      zh: `已经在使用 ${displayName}（思考：${shownEffort}）。`,
+    });
   }
   if (appliesNextTurn && (effectiveModelChanged || effectiveEffortChanged)) {
-    status += ' Takes effect from the next turn.';
+    status += t({ en: ' Takes effect from the next turn.', zh: '下一轮生效。' });
   }
   host.showStatus(status, 'success');
   return true;

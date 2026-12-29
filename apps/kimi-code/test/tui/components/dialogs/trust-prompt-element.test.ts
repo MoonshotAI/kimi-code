@@ -11,12 +11,15 @@ import {
   asLines,
   click,
   copyRows,
+  drag,
+  dragRows,
   expectElementsSameAsLines,
   key,
   pastClickGuard,
   pointer,
   settle,
   showOnDomHost,
+  wheel,
   type Screen,
   type Step,
 } from '../../../helpers/element-parity';
@@ -168,6 +171,17 @@ describe('TrustPromptComponent on the new host', () => {
     await expectSameAsLines(MANY, [key(RIGHT), key(RIGHT), key(LEFT), key(PAGE_DOWN), key(DOWN)]);
   });
 
+  it('keeps the page and its number together under the wheel, as the lines did', async () => {
+    rows = 20;
+    await expectSameAsLines(MANY, [
+      wheel(projectRoot, true),
+      wheel(projectRoot, true),
+      key(RIGHT),
+      wheel('source-9', false),
+      wheel('←→ page', true),
+    ]);
+  });
+
   it('pages again after a resize, as the lines did', async () => {
     rows = 20;
     await expectSameAsLines(MANY, [key(RIGHT), resizeTo(24), key(RIGHT), resizeTo(40)]);
@@ -275,29 +289,55 @@ describe('TrustPromptComponent on the new host', () => {
     ]);
   });
 
-  it('ends a cut row with one …, where the lines ended it with ...', async () => {
+  it('wraps the hint, where the lines cut it', async () => {
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
         const panel = prompt(info(), vi.fn());
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 30 });
         try {
-          return screen.vt.getViewport().find((row) => row.includes('navigate'))?.trimEnd();
+          return screen.vt
+            .getViewport()
+            .filter((row) => /navigate|Esc exit/.test(row))
+            .map((row) => row.trimEnd());
         } finally {
           screen.state.ui.stop();
         }
       }),
     );
-    expect(shown).toEqual(['  ↑↓ navigate · Enter sele...', '  ↑↓ navigate · Enter select…']);
+    expect(shown).toEqual([['  ↑↓ navigate · Enter sele...'], ['  ↑↓ navigate ·', '  Enter select · Esc exit']]);
   });
 
-  it('copies the project, its sources and the choices without the pointer or the indentation', async () => {
+  it('asks for a larger terminal at the heights where the lines did, although its hint wraps', async () => {
+    const asksAt: number[][] = [];
+    for (const asElements of [false, true]) {
+      const panel = prompt(MIXED, vi.fn());
+      rows = 34;
+      const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 30, height: rows });
+      const heights: number[] = [];
+      for (let height = 24; height >= 10; height--) {
+        resizeTo(height)(screen);
+        await settle(screen);
+        if (screen.vt.getViewport().some((row) => row.includes('Enlarge'))) heights.push(height);
+      }
+      asksAt.push(heights);
+      screen.state.ui.stop();
+    }
+    expect(asksAt[0]!.length).toBeGreaterThan(0);
+    expect(asksAt[1]).toEqual(asksAt[0]);
+  });
+
+  it('copies the project and its sources without the title, the choices, the pointer or the indentation, and selects nothing from a drag that starts on the title', async () => {
     const screen = await showOnDomHost(prompt(MIXED, vi.fn()), { width: 80 });
     try {
-      expect(await copyRows(screen, copies, 'Trust this project?', 'Exit')).toBe(
+      const rows = screen.vt.getViewport();
+      const title = rows.findIndex((row) => row.includes('Trust this project?'));
+      const below = rows.findIndex((row) => row.includes('Exit')) + 1;
+      expect(await drag(screen, copies, { x: rows[title]!.indexOf('Trust'), y: title }, { x: 0, y: below })).toEqual({
+        copied: undefined,
+        highlighted: [],
+      });
+      expect((await drag(screen, copies, { x: 0, y: title - 1 }, { x: 0, y: below })).copied).toBe(
         [
-          'Trust this project?',
-          '↑↓ navigate · Enter select · Esc exit',
-          '',
           '/tmp/example-project',
           '',
           'Start 2 MCP servers automatically',
@@ -312,11 +352,29 @@ describe('TrustPromptComponent on the new host', () => {
           'Could not read /tmp/example-project/.kimi-code/broken.toml',
           'Trust is remembered for this project, including future project config changes.',
           'Tool approvals follow your permission settings.',
-          '',
-          'Trust and continue',
-          'Exit',
         ].join('\n'),
       );
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('selects nothing from a drag that starts on a choice, and copies the notes above the choices without them', async () => {
+    const screen = await showOnDomHost(prompt(MIXED, vi.fn()), { width: 80 });
+    try {
+      const rows = screen.vt.getViewport();
+      const notes = rows.findIndex((row) => row.includes('Tool approvals follow'));
+      for (const start of ['Trust and continue', 'Exit']) {
+        const y = rows.findIndex((row) => row.includes(start));
+        expect(await drag(screen, copies, { x: rows[y]!.indexOf(start), y }, { x: 0, y: notes }), start).toEqual({
+          copied: undefined,
+          highlighted: [],
+        });
+      }
+      expect(await dragRows(screen, copies, 'Tool approvals follow', 'Exit')).toEqual({
+        copied: 'Tool approvals follow your permission settings.',
+        highlighted: ['Tool approvals follow your permission settings.'],
+      });
     } finally {
       screen.state.ui.stop();
     }
@@ -329,20 +387,14 @@ describe('TrustPromptComponent on the new host', () => {
       const viewport = screen.vt.getViewport();
       const warning = viewport.findIndex((row) => row.includes('Could not read   /tmp/example'));
       expect(viewport[warning + 1]).toContain('project/.kimi-code/broken.toml');
-      expect(await copyRows(screen, copies, 'Trust this project?', 'Exit')).toBe(
+      expect(await copyRows(screen, copies, spacedRoot, 'Exit')).toBe(
         [
-          'Trust this project?',
-          '↑↓ navigate · Enter select · Esc exit',
-          '',
           spacedRoot,
           '',
           spacedWarning,
           '',
           'Trust is remembered for this project, including future project config changes.',
           'Tool approvals follow your permission settings.',
-          '',
-          'Trust and continue',
-          'Exit',
         ].join('\n'),
       );
     } finally {
