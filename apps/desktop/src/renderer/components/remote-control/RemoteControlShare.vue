@@ -97,7 +97,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: var(--space-3);
-  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border: var(--p-hairline) solid var(--color-separator);
   border-radius: var(--radius-lg);
   background: #ffffff;
   color: rgba(0, 0, 0, 0.45);
