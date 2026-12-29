@@ -807,6 +807,21 @@ describe('ExtensionsView', () => {
     expect(localItem.querySelector('[data-testid="plugin-menu-copy-share-link"]')).toBeNull();
   });
 
+  it('renders the Extensions title above the sticky header on the list view', async () => {
+    rowData.push(
+      row('vercel', {
+        catalogEntry: entry('vercel', 'Vercel'),
+        displayName: 'Vercel',
+      }),
+    );
+    await mountPanel();
+
+    const title = host.querySelector('.ext-body > .ext-container--title > .ext-page-title');
+    expect(title?.textContent?.trim()).toBe('Extensions');
+    const fixed = host.querySelector('.ext-fixed')!;
+    expect(title!.compareDocumentPosition(fixed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('shows marketplace suggestions first and filters rows on Enter', async () => {
     rowData.push(
       row('vercel', {

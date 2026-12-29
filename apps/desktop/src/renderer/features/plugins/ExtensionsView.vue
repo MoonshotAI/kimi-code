@@ -674,6 +674,9 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
       :class="{ scrolling, 'ext-body--custom-marketplace': showCustomMarketplacePage }"
       @scroll="onPageScroll"
     >
+      <div class="ext-container ext-container--title">
+        <h1 class="ext-page-title">{{ t('sidebar.extensions') }}</h1>
+      </div>
       <div class="ext-fixed">
         <div class="ext-container ext-container--fixed">
           <div class="ext-header">
@@ -1062,6 +1065,19 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
   box-sizing: border-box;
 }
 
+.ext-container--title {
+  gap: 0;
+  padding-bottom: 0;
+}
+
+.ext-page-title {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-medium);
+  line-height: 26px;
+}
+
 .ext-container--fixed {
   padding-bottom: 0;
 }
@@ -1209,7 +1225,7 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: var(--text-lg);
   font-weight: var(--weight-medium);
@@ -1223,7 +1239,7 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
 }
 
 .ext-page-tab:hover:not(.is-active) {
-  color: var(--color-text-muted);
+  color: var(--color-text);
 }
 
 .ext-toolbar {
