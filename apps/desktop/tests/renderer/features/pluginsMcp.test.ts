@@ -701,6 +701,71 @@ describe('ExtensionsView MCP tab', () => {
     expect(group('custom')?.textContent).toContain('docs');
   });
 
+  it('clears a previous MCP search filter after adding a custom MCP', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const created = entry({ name: 'docs', transport: 'http', summary: 'https://docs.example.com/mcp' });
+    let saved = false;
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (query?.sources?.includes('custom')) return saved ? [...globalEntries(), created] : globalEntries();
+      return [];
+    });
+    apiMock.saveMcpEntries.mockImplementation(async () => {
+      saved = true;
+      return [created];
+    });
+    await mountView();
+    await openMcpTab();
+
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    search.value = 'linear';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    expect(search.value).toBe('linear');
+
+    [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')]
+      .find((tab) => tab.textContent?.trim() === '市场')!
+      .click();
+    await settle();
+    host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-menu .ui-menu-item')]
+      .find((item) => item.textContent?.trim() === '添加 MCP')!
+      .click();
+    await settle();
+
+    await typeJson(serversJson(['docs']));
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('MCP');
+    expect(host.querySelector<HTMLInputElement>('.ext-search input')?.value).toBe('');
+    expect(group('custom')?.textContent).toContain('docs');
+    expect(group('custom')?.textContent).toContain('linear');
+  });
+
+  it('shows the Plugins breadcrumb for a plugin opened from the MCP list', async () => {
+    await mountView();
+    await openMcpTab();
+
+    const pluginRow = rowByTitle('tools');
+    pluginRow.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+      .find((item) => item.textContent?.trim() === '管理所属插件')!
+      .click();
+    await settle();
+
+    expect(host.querySelector('.plugin-details__back')?.textContent?.trim()).toBe('已安装');
+    const title = host.querySelector('.plugin-details__title')?.textContent?.replace(/\s+/g, ' ').trim();
+    expect(title).toBe('/ 插件 / Acme Tools');
+
+    host.querySelector<HTMLButtonElement>('.plugin-details__back')!.click();
+    await settle();
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('插件');
+  });
+
   it('shows a selectable list for multiple servers and keeps the example hint for one', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await mountView();

@@ -1778,6 +1778,53 @@ describe('ExtensionsView', () => {
     expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
   });
 
+  it('clears a previous installed plugins search filter after a custom install', async () => {
+    rowData.push(row('supa-plugin', {
+      catalogEntry: entry('supa-plugin', 'Supa Plugin'),
+      installedPlugin: installed('supa-plugin', 'marketplace', { displayName: 'Supa Plugin' }),
+      displayName: 'Supa Plugin',
+    }));
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    await setInput(search, 'supa');
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    expect(search.value).toBe('supa');
+
+    clickButton('Marketplace');
+    await settle();
+    await openAddPluginDialog();
+    await settle();
+    const input = customDialog()!.querySelector<HTMLInputElement>('input')!;
+    await setInput(input, 'https://example.test/custom.zip');
+    customDialog()!.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
+    expect(host.querySelector<HTMLInputElement>('.ext-search input')?.value).toBe('');
+    expect(host.querySelector('[data-origin="custom"]')?.textContent).toContain('Custom plugin');
+  });
+
+  it('lands on the Installed plugins sub-tab when navigation requests the installed tab', async () => {
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+    clickButton('MCP');
+    await settle();
+    clickButton('Marketplace');
+    await settle();
+
+    useExtensionsNavigation().openExtensions({ tab: 'installed' });
+    await settle();
+
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent).toContain('Installed');
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Plugins');
+  });
+
   it('asks to overwrite when a custom install matches an installed plugin and keeps the input on cancel', async () => {
     rowData.push(row('team-kit', {
       catalogEntry: entry('team-kit', 'Team Kit', { version: '1.0.0' }),

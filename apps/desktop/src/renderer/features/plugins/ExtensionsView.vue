@@ -323,7 +323,7 @@ function closeSkillDetails(): void {
 function openPluginById(pluginId: string): void {
   const row = installedRows.value.find((item) => item.installedPlugin?.id === pluginId);
   if (row === undefined) return;
-  if (topTab.value !== 'installed') topTab.value = 'installed';
+  showInstalledTab('plugins');
   selectedSkillKey.value = null;
   void openDetails(row);
 }
@@ -420,6 +420,7 @@ const {
   hasMoreSuggestions,
   commitSearch,
   clearSearch,
+  resetInstalledSearch,
   onSearchSelect,
 } = usePluginsSearch({
   topTab,
@@ -596,12 +597,15 @@ function onPluginAdded(name: string): void {
   clearDetails();
   selectTopTab('installed');
   selectInstalledTab('plugins');
+  resetInstalledSearch('plugins');
   showSuccessToast(t('plugins.installSucceeded', { name }));
 }
 
 async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
   await onMcpSaved(mode);
-  if (mode !== 'create' || topTab.value === 'installed') return;
+  if (mode !== 'create') return;
+  resetInstalledSearch('mcp');
+  if (topTab.value === 'installed') return;
   clearDetails();
   selectTopTab('installed');
   selectInstalledTab('mcp');
