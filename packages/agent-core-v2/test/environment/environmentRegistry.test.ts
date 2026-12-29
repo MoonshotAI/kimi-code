@@ -338,8 +338,19 @@ describe('EnvironmentRegistry', () => {
     registry.register(fakeEnvironment('local', 'one'));
     const lease = registry.acquire({ environmentId: 'local' });
     const exited = Promise.resolve(0);
+    let alive = true;
     lease.track(
-      { processTree: tree(4101), dispose: () => {}, forceKillSync: () => {}, wait: () => exited, signalLeftovers: (signal: NodeJS.Signals | 0) => signal === 0 },
+      {
+        processTree: tree(4101),
+        dispose: () => {},
+        forceKillSync: () => {},
+        wait: () => exited,
+        signalLeftovers: (signal: NodeJS.Signals | 0) => {
+          if (!alive) return false;
+          if (signal !== 0) alive = false;
+          return true;
+        },
+      },
       'session-1',
       { endLeftovers: true },
     );
