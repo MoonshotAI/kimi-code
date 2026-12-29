@@ -104,7 +104,6 @@ const RAW_OUTPUT_TAIL = 8 * 1024;
 const MISSING_EXIT_MARKER = 'The launcher exited without reporting the CLI exit code.';
 
 const FULL_REDRAW = process.platform === 'win32' ? '\x1b[2J\x1b[3J' : '\x1b[2J\x1b[H\x1b[3J';
-const FRAME_END = '\x1b[?2026l';
 const KITTY_KEYBOARD = /\x1b\[([<=>?])(\d*)(?:;(\d*))?u/g;
 const MODIFY_OTHER_KEYS = /\x1b\[>4(?:;(\d*))?m/g;
 const KITTY_DISAMBIGUATE = 1;
@@ -1182,8 +1181,25 @@ function showsQuestion(screen: Screen): boolean {
   return screen.input === 'question';
 }
 
-function dialogChoice(screen: Screen): string | undefined {
-  return screen.panel.map((row) => row.trim()).find((row) => DIALOG_CHOICE.test(row));
+interface DialogSpot {
+  readonly at: string;
+  readonly away: string;
+  readonly back: string;
+}
+
+function dialogSpot(screen: Screen): DialogSpot | undefined {
+  const choice = screen.panel.map((row) => row.trim()).find((row) => DIALOG_CHOICE.test(row));
+  if (choice !== undefined) return { at: choice, away: KEYS.down, back: KEYS.up };
+  const question = questionDialog(screen);
+  return question === undefined || question.singleChoice ? undefined : { at: question.rows.join('\n'), away: KEYS.right, back: KEYS.left };
+}
+
+function barriersIn(text: string | undefined): number {
+  return (text ?? '').split(INPUT_BARRIER).length - 1;
+}
+
+function showsDialog(screen: Screen): boolean {
+  return showsApproval(screen) || showsQuestion(screen);
 }
 
 function questionDialog(screen: Screen): QuestionDialog | undefined {
@@ -1887,12 +1903,9 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private screenClears = 0;
   private clearTail = '';
   private redrawTail = '';
-  private frames = 0;
-  private barrierLeft = false;
-  private frameTail = '';
+  private draftBehindDialog: string | undefined;
   private retryTail = '';
   private retryNotices: string[] = [];
-  private received = 0;
   private readonly kitty: boolean;
   private readonly fullscreen: boolean;
   private readonly floatingMenu: boolean;
@@ -1967,10 +1980,8 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       startup?.mark('first PTY output');
       cast?.output(text);
       arrive(() => {
-        this.received += text.length;
         this.output = (this.output + text).slice(-OUTPUT_TAIL);
         this.countFullRedraws(text);
-        this.countFrames(text);
         this.followNotifications(text);
         this.followRetries(text);
         if (this.kitty) this.followKeyboard(text);
@@ -4863,58 +4874,43 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async toggleDetails(label: string, shown: Screen, folding?: IsGroup): Promise<void> {
-    const idle = this.turnOver(shown);
-    if (folding && !idle && blocksOf(shown).some(folding)) {
+    if (folding && !this.turnOver(shown) && blocksOf(shown).some(folding)) {
       this.write(KEYS.toggleDetails);
       await this.wait(label, screen => toolGroupsFolded(screen, folding) ? true : undefined);
       return;
     }
-    await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'), idle);
+    await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'));
   }
 
-  private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string, idle: boolean): Promise<Screen | undefined> {
-    if (idle && composerText(shown) === '') return this.pressBeforeBarrier(key, label, shown, rowsOf);
-    const before = rowsOf(shown);
-    const frames = this.frames;
-    const received = this.received;
-    this.write(key);
-    const rendered = (): boolean => (process.platform === 'win32' ? this.received > received : this.frames > frames);
-    let quiet: string | undefined;
-    const outcome = await this.wait(label, (screen) => {
-      const rows = rowsOf(screen);
-      if (rows !== before) return { screen };
-      if (!rendered()) return undefined;
-      if (quiet === rows) return { unchanged: true } as const;
-      quiet = rows;
-      return undefined;
-    });
-    return 'screen' in outcome ? outcome.screen : undefined;
-  }
-
-  private async pressBeforeBarrier(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string): Promise<Screen | undefined> {
+  private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string): Promise<Screen | undefined> {
     const before = rowsOf(shown);
     this.write(key);
-    this.write(INPUT_BARRIER);
-    const asked = (screen: Screen): boolean => showsApproval(screen) || showsQuestion(screen);
-    const typed = await this.wait(`${label}: the input box to show the typed ${JSON.stringify(INPUT_BARRIER)} after the key`, (screen) =>
-      asked(screen) ? 'asked' : composerText(screen) === INPUT_BARRIER ? 'typed' : undefined,
-    );
-    if (typed === 'typed') this.write(KEYS.backspace);
-    const emptied = typed === 'asked' ? undefined : await this.wait(`${label}: the input box to empty again`, (screen) => (asked(screen) || composerText(screen) === '' ? screen : undefined));
-    const answered = emptied !== undefined && !asked(emptied) ? emptied : await this.passDialog(label);
+    const answered = (showsDialog(shown) ? undefined : await this.passInput(label, shown)) ?? (await this.passDialog(label));
     return rowsOf(answered) === before ? undefined : answered;
   }
 
+  private async passInput(label: string, shown: Screen): Promise<Screen | undefined> {
+    const draft = composerText(shown);
+    if (draft === undefined) throw this.failure(`The driver was waiting for ${label}, but the screen shows neither the input box nor a dialog that could confirm the key.`, shown);
+    this.write(INPUT_BARRIER);
+    const typed = await this.wait(`${label}: the input box to show the typed ${JSON.stringify(INPUT_BARRIER)} after the key`, (screen) =>
+      showsDialog(screen) || barriersIn(composerText(screen)) > barriersIn(draft) ? screen : undefined,
+    );
+    if (!showsDialog(typed)) {
+      this.write(KEYS.backspace);
+      const restored = await this.wait(`${label}: the input box to hold ${JSON.stringify(draft)} again`, (screen) => (showsDialog(screen) || composerText(screen) === draft ? screen : undefined));
+      if (!showsDialog(restored)) return restored;
+    }
+    this.draftBehindDialog = draft;
+    return undefined;
+  }
+
   private async passDialog(label: string): Promise<Screen> {
-    this.barrierLeft = true;
-    const first = await this.wait(`${label}: the dialog that opened meanwhile to point at a choice`, dialogChoice);
-    this.write(KEYS.down);
-    await this.wait(`${label}: the dialog that opened meanwhile to point at another choice after the key`, (screen) => {
-      const choice = dialogChoice(screen);
-      return choice !== undefined && choice !== first ? true : undefined;
-    });
-    this.write(KEYS.up);
-    return this.wait(`${label}: the dialog that opened meanwhile to point at ${JSON.stringify(first)} again`, (screen) => (dialogChoice(screen) === first ? screen : undefined));
+    const { at, away, back } = await this.wait(`${label}: the open dialog to show where its cursor is`, dialogSpot);
+    this.write(away);
+    await this.wait(`${label}: the cursor of the open dialog to move after the key`, (screen) => ((dialogSpot(screen)?.at ?? at) === at ? undefined : true));
+    this.write(back);
+    return this.wait(`${label}: the cursor of the open dialog to return to ${JSON.stringify(at)}`, (screen) => (dialogSpot(screen)?.at === at ? screen : undefined));
   }
 
   private async readAcrossPages(bottom: Screen, reached: (page: Screen) => boolean): Promise<Screen> {
@@ -4927,7 +4923,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     try {
       for (let top = pages[0] ?? bottom; !reached(top); top = pages[0] ?? bottom) {
         if (pages.length > MAX_SCROLLED_PAGES) throw this.failure(`The transcript did not reach what the check needs within ${MAX_SCROLLED_PAGES} pages.`, bottom);
-        const page = await this.pressAndSettle(KEYS.pageUp, 'the transcript to scroll up a page', top, (screen) => screen.transcript.join('\n'), true);
+        const page = await this.pressAndSettle(KEYS.pageUp, 'the transcript to scroll up a page', top, (screen) => screen.transcript.join('\n'));
         if (page === undefined) break;
         pages.unshift(page);
       }
@@ -5155,19 +5151,20 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
 
   private async read(): Promise<Screen> {
     const screen = await this.readScreen();
-    if (!this.barrierLeft || screen.input !== 'editor') return screen;
-    this.barrierLeft = false;
-    if (composerText(screen) !== INPUT_BARRIER) return screen;
+    const draft = this.draftBehindDialog;
+    if (draft === undefined || screen.input !== 'editor') return screen;
+    this.draftBehindDialog = undefined;
+    if (barriersIn(composerText(screen)) <= barriersIn(draft)) return screen;
     this.write(KEYS.backspace);
     const after = await until(
       `the input box to drop the ${JSON.stringify(INPUT_BARRIER)} the driver typed before a dialog opened`,
       async () => {
         const current = await this.readScreen();
-        return current.input !== 'editor' || composerText(current) === '' ? current : undefined;
+        return current.input !== 'editor' || composerText(current) === draft ? current : undefined;
       },
       { timeoutMs: TIMEOUTS.server },
     );
-    this.barrierLeft = after.input !== 'editor';
+    if (after.input !== 'editor') this.draftBehindDialog = draft;
     return after;
   }
 
@@ -5266,12 +5263,6 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const scanned = this.retryTail + text.replace(VT_CONTROL, '');
     for (const match of scanned.matchAll(TUI_RETRYING_ALL)) if (this.retryNotices.at(-1) !== match[0]) this.retryNotices.push(match[0]);
     this.retryTail = scanned.slice(-RETRY_TAIL);
-  }
-
-  private countFrames(text: string): void {
-    const scanned = this.frameTail + text;
-    this.frames += scanned.split(FRAME_END).length - 1;
-    this.frameTail = scanned.slice(-(FRAME_END.length - 1));
   }
 
   private countFullRedraws(text: string): void {

@@ -4,6 +4,11 @@ import { expect, selfTest, selfTestCase } from '../support/scenario';
 
 const QUESTION = 'Which database should we use?';
 const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] });
+const CHECKS = 'Which checks should run?';
+const ASK_SEVERAL = askUserQuestion(
+  { questions: [{ question: CHECKS, header: 'Checks', options: [{ label: 'Lint' }, { label: 'Unit tests' }, { label: 'Smoke test' }], multi_select: true }] },
+  { text: 'Some checks are optional.' },
+);
 const ONE_PROMPT_AT_A_TIME_ON_ACP = 'ACP has no way to queue a message for the next turn while one runs, so a turn there never holds more than one user message.';
 const NO_AGENT_OPENED_TURN_ON_ACP =
   'An ACP editor sees no start of a turn the agent opens on its own, only the usage_update at its end, so expectReply cannot wait for the reply of a report turn; turn/background-task-reply-reaches-acp-editor covers that delivery with waitForUsageUpdates.';
@@ -50,6 +55,35 @@ selfTest('expectReply', {
       await product.expectReply('Nothing else to do.');
       expect(model.requests('main').at(-1)?.userTextsSinceReply.join('\n'), '检查时打的字没有混进下一条消息').toMatch(/^Anything else\?$/m);
     }),
+    'finds a reply above an approval of a background agent, and leaves the approval unanswered': selfTestCase({ except: { acp: NO_AGENT_OPENED_TURN_ON_ACP } }, async ({ product, model, workspace }) => {
+      const command = 'echo counted > count.txt';
+      model.script(agent({ ...COUNT, run_in_background: true }), say('Started the count.'), say('The count is done.'));
+      model.scriptFor(COUNT.prompt, held('counting', bash({ command, description: 'Write the count' })), say('Counted 42 files.'));
+      await product.send('Count the workspace files with a helper.');
+      await product.waitIdle();
+      await model.hold('counting').reached();
+      model.hold('counting').release();
+      await product.expectApproval({ name: 'Bash', target: command, from: COUNT.description });
+      await product.expectReply('Started the count.');
+      await product.expectApproval({ name: 'Bash', target: command, from: COUNT.description });
+      await workspace.expectMissing('count.txt');
+      await product.approve();
+      await product.expectReply('The count is done.');
+      await workspace.expectFile('count.txt', 'counted\n');
+    }),
+    'finds a reply above a question that takes several answers, and leaves the question unanswered': {
+      exceptVariants: { 'bare-editor': 'An editor without forms gets a permission request, which takes a single option.' },
+      run: async ({ product, model }) => {
+        model.script(ASK_SEVERAL, say('Noted the checks.'));
+        await product.send('Help me choose the checks.');
+        await expect(product.waitIdle()).rejects.toThrow('a question is pending');
+        await product.expectReply('Some checks are optional.');
+        await product.answerSeveral(['Lint', 'Smoke test']);
+        await product.waitIdle();
+        expect(model.requests('main')[1]?.texts('tool').map((text) => JSON.parse(text) as unknown)).toEqual([{ answers: { [CHECKS]: 'Lint, Smoke test' } }]);
+        await product.expectReply('Noted the checks.');
+      },
+    },
     'finds text once in this turn even though an earlier turn said it too': {
       run: async ({ product, model }) => {
         model.script(say('Same answer as before.'), say('Same answer as before.'));
