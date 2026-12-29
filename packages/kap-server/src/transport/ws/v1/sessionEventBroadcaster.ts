@@ -796,7 +796,7 @@ export class SessionEventBroadcaster {
     }
     if (patch?.title !== undefined) session = { ...session, title: patch.title };
     if (patch?.lastPrompt !== undefined) session = { ...session, last_prompt: patch.lastPrompt };
-    if (change !== 'deleted' && session.host_id === undefined && session.visibility === undefined) {
+    if (change !== 'deleted' && session.host_id === undefined) {
       const indexed = await this.opts.core.accessor.get(ISessionIndex).get(sessionId);
       const visibility = indexed === undefined ? undefined : listedVisibility(indexed);
       if (indexed !== undefined && visibility !== undefined) {

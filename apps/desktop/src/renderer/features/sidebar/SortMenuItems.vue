@@ -2,16 +2,16 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ProjectOrder } from '../../client/stores';
-import { Icon, MenuItem, StatusDot } from '../../ui';
+import { Icon, MenuItem } from '../../ui';
 import '../lib/anchored-menu.css';
 
 const props = defineProps<{ title: string; order: ProjectOrder; withoutManual?: boolean }>();
 const emit = defineEmits<{ choose: [order: ProjectOrder] }>();
 
 const { t } = useI18n();
-const OPTIONS: readonly { id: ProjectOrder; label: string; icon?: string }[] = [
+const OPTIONS: readonly { id: ProjectOrder; label: string; icon: string }[] = [
   { id: 'recent', label: 'sidebar.sortRecent', icon: 'clock' },
-  { id: 'waiting', label: 'sidebar.sortWaiting' },
+  { id: 'waiting', label: 'sidebar.sortWaiting', icon: 'check-list' },
   { id: 'name', label: 'sidebar.sortName', icon: 'typography' },
   { id: 'created', label: 'sidebar.sortCreated', icon: 'calendar-schedule' },
   { id: 'manual', label: 'sidebar.sortManual', icon: 'grip' },
@@ -29,15 +29,10 @@ const options = computed(() => (props.withoutManual ? OPTIONS.filter((option) =>
     :data-sort="option.id"
     @click="emit('choose', option.id)"
   >
-    <Icon v-if="option.icon" :name="option.icon" size="sm" />
-    <span v-else class="sort-dot"><StatusDot status="unread" /></span>
+    <Icon :name="option.icon" size="sm" />
     {{ t(option.label) }}
     <span class="anchored-menu-check">
       <Icon v-if="order === option.id" name="check" size="sm" />
     </span>
   </MenuItem>
 </template>
-
-<style scoped>
-.sort-dot { flex: none; display: flex; align-items: center; justify-content: center; width: 16px; }
-</style>
