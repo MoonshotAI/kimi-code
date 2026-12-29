@@ -8,7 +8,7 @@ import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
 import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
-import { hostsStore, configStore, sessionShellStore, promptStore } from '../../client/stores';
+import { authStore, hostsStore, configStore, sessionShellStore, promptStore } from '../../client/stores';
 import { ErrorBoundary } from '../../features';
 import { firstPromptsFor, settleFirstPrompt } from '../../client/lib/firstPromptDrafts';
 import { useMainConversation } from '../../client/composables/useMainConversation';
@@ -51,7 +51,7 @@ import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../
 import { track } from '../../lib/track';
 import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession } from '../../client/composables';
 import { sessionRuntimeStore } from '../../client/stores';
-import { useAppDialogs } from '../../client/composables';
+import { useAppDialogs, useChatGate } from '../../client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '../../client/lib';
 import type { PanelTab } from '../../client/composables';
 import type { PanelLauncherType } from '../../client/panel';
@@ -146,7 +146,8 @@ const { config } = storeToRefs(configStore());
 const { recentSessionsForWorkspace } = useSidebarSessionLists();
 const { forkSession } = useSessionActions();
 const { respondQuestion, respondApproval } = useApprovalActions();
-const { anyOverlayOpen } = useAppDialogs();
+const { anyOverlayOpen, openLogin } = useAppDialogs();
+const { chatGateVerdict } = useChatGate();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
@@ -163,6 +164,9 @@ const interruptible = computed(
   () => props.working === true || activeSessionEnvironment.value === 'settingUp',
 );
 const turnError = computed(() => activeTurnError.value ?? null);
+const turnRelogin = computed(
+  () => turnError.value?.code === 'provider.auth_error' && chatGateVerdict.value === 'login' && authStore().loginRejected,
+);
 const turnRetry = computed(() => activeTurnRetry.value ?? null);
 const recentSessions = computed(() => recentSessionsForWorkspace(activeWorkspaceId.value));
 
@@ -1151,9 +1155,11 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :interrupted-turn-id="interruptedTurnId"
               :turn-failed="turnFailed"
               :turn-error="turnError"
+              :turn-relogin="turnRelogin"
               :turn-retry="turnRetry"
               :model-context="modelContext"
               @resume-turn="handleResumeTurn"
+              @relogin="openLogin()"
               @fork-turn="handleForkTurn"
               @open-media="emit('openMedia', $event)"
               @edit-message="handleEditMessage"

@@ -210,6 +210,10 @@ export class OAuthManager {
     return (await this.loadState()).kind === 'valid';
   }
 
+  async tokenStateKind(): Promise<TokenState['kind']> {
+    return (await this.loadState()).kind;
+  }
+
   async getCachedAccessToken(): Promise<string | undefined> {
     const state = await this.loadState();
     return state.kind === 'valid' ? state.token.accessToken : undefined;

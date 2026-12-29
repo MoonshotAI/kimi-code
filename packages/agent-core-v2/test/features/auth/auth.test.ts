@@ -96,6 +96,7 @@ interface FakeToolkit {
   readonly logout: ReturnType<typeof vi.fn>;
   readonly switchWorkspace: ReturnType<typeof vi.fn>;
   readonly getCachedAccessToken: ReturnType<typeof vi.fn>;
+  readonly getTokenStateKind: ReturnType<typeof vi.fn>;
   readonly getCachedIdentity: ReturnType<typeof vi.fn>;
   readonly ensureIdentity: ReturnType<typeof vi.fn>;
   readonly tokenProvider: ReturnType<typeof vi.fn>;
@@ -198,6 +199,7 @@ describe('OAuthService', () => {
         target: { kind: 'personal' },
       }),
       getCachedAccessToken: vi.fn().mockResolvedValue(undefined),
+      getTokenStateKind: vi.fn().mockResolvedValue('missing'),
       getCachedIdentity: vi.fn().mockResolvedValue(null),
       ensureIdentity: vi.fn().mockResolvedValue(null),
       tokenProvider: vi.fn().mockReturnValue({ getAccessToken: async () => 'access-token' }),
@@ -963,6 +965,89 @@ describe('OAuthService', () => {
       loggedIn: true,
       provider: OAUTH_PROVIDER,
     });
+  });
+
+  it('status says the stored login was rejected', async () => {
+    toolkit.getTokenStateKind.mockResolvedValue('revoked');
+
+    expect(await createService().status(OAUTH_PROVIDER)).toEqual({
+      loggedIn: false,
+      revoked: true,
+    });
+  });
+
+  it('tells clients once when a token request finds the stored login rejected', async () => {
+    const rejected = new OAuthUnauthorizedError(
+      'Stored token for "kimi-code" was rejected; re-login required.',
+      { reason: 'revoked' },
+    );
+    toolkit.tokenProvider.mockReturnValue({ getAccessToken: vi.fn().mockRejectedValue(rejected) });
+    toolkit.getTokenStateKind.mockResolvedValue('revoked');
+    const svc = createService();
+    const provider = svc.resolveTokenProvider(OAUTH_PROVIDER);
+
+    await expect(provider?.getAccessToken()).rejects.toBe(rejected);
+    await expect(provider?.getAccessToken()).rejects.toBe(rejected);
+
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: 'event.model_catalog.changed',
+        payload: { changed: [], unchanged: [OAUTH_PROVIDER], failed: [] },
+      }),
+    ]);
+  });
+
+  it('tells clients again when a new login is rejected later', async () => {
+    const rejected = new OAuthUnauthorizedError(
+      'Stored token for "kimi-code" was rejected; re-login required.',
+      { reason: 'revoked' },
+    );
+    toolkit.tokenProvider.mockReturnValue({ getAccessToken: vi.fn().mockRejectedValue(rejected) });
+    toolkit.getTokenStateKind.mockResolvedValue('revoked');
+    const svc = createService();
+    const provider = svc.resolveTokenProvider(OAUTH_PROVIDER);
+
+    await expect(provider?.getAccessToken()).rejects.toBe(rejected);
+    svc.notifyIdentityChanged({ provider: OAUTH_PROVIDER, kind: 'authenticated' });
+    await expect(provider?.getAccessToken()).rejects.toBe(rejected);
+
+    expect(events.map((event) => event.type)).toEqual([
+      'event.model_catalog.changed',
+      'event.model_catalog.changed',
+    ]);
+  });
+
+  it('leaves a revoked workspace membership to its own client flow', async () => {
+    toolkit.tokenProvider.mockReturnValue({
+      getAccessToken: vi.fn().mockRejectedValue(new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED')),
+    });
+    toolkit.getTokenStateKind.mockResolvedValue('revoked');
+    const provider = createService().resolveTokenProvider(OAUTH_PROVIDER);
+
+    await expect(provider?.getAccessToken()).rejects.toBeInstanceOf(BusinessMembershipRevokedError);
+
+    expect(events).toEqual([]);
+  });
+
+  it('stays quiet when a token request fails without a rejected login', async () => {
+    toolkit.tokenProvider.mockReturnValue({
+      getAccessToken: vi
+        .fn()
+        .mockRejectedValueOnce(
+          new OAuthUnauthorizedError('No token for "kimi-code"; login required.', {
+            reason: 'missing',
+          }),
+        )
+        .mockRejectedValueOnce(new Error('Token refresh failed (HTTP 503).')),
+    });
+    toolkit.getTokenStateKind.mockResolvedValue('missing');
+    const provider = createService().resolveTokenProvider(OAUTH_PROVIDER);
+
+    await expect(provider?.getAccessToken()).rejects.toThrow('login required');
+    toolkit.getTokenStateKind.mockResolvedValue('revoked');
+    await expect(provider?.getAccessToken()).rejects.toThrow('HTTP 503');
+
+    expect(events).toEqual([]);
   });
 
   it('resolveTokenProvider delegates to the toolkit', () => {
@@ -2768,6 +2853,16 @@ describe('AuthLegacyService', () => {
       status: 'authenticated',
     });
     expect(summary.models_ready).toBe(true);
+  });
+
+  it('reports a rejected managed login as revoked', async () => {
+    providers = {
+      [OAUTH_PROVIDER]: { type: 'kimi', oauth: { storage: 'file', key: 'oauth/kimi-code' } },
+    };
+    oauthStatus.mockResolvedValue({ loggedIn: false, revoked: true });
+    await expect(createService().get()).resolves.toMatchObject({
+      managed_provider: { name: OAUTH_PROVIDER, status: 'revoked' },
+    });
   });
 
   it('treats a throwing oauth status as unauthenticated', async () => {

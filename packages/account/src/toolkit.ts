@@ -56,6 +56,7 @@ import {
 import { OAuthManager, type LoginOptions, type OAuthManagerOptions } from './oauth-manager';
 import { FileTokenStorage, type TokenStorage } from './storage';
 import { cacheBusinessId, tokenIdentity, userIdFromAccessToken } from './token-identity';
+import type { TokenState } from './token-state';
 import type { KimiTokenIdentity, OAuthFlowConfig } from './types';
 
 const BUSINESS_ID_REQUEST_TIMEOUT_MS = 5_000;
@@ -298,6 +299,13 @@ export class KimiOAuthToolkit {
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<string | undefined> {
     return this.managerForRef(providerName, oauthRef).getCachedAccessToken();
+  }
+
+  async getTokenStateKind(
+    providerName?: string,
+    oauthRef?: KimiOAuthTokenRef,
+  ): Promise<TokenState['kind']> {
+    return this.managerForRef(providerName, oauthRef).tokenStateKind();
   }
 
   async getCachedIdentity(
