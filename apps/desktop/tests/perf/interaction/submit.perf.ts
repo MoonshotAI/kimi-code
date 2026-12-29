@@ -67,7 +67,7 @@ function verifyPrompts(model: FakeModel) {
     expect(change.break.detail).toContain('response_format');
     const from = requests[change.baseline!]!;
     const to = requests[change.request]!;
-    expect([from.lane, to.lane].sort()).toEqual(['main', 'prediction']);
+    expect([from.lane, to.lane].toSorted()).toEqual(['main', 'prediction']);
     for (const key of ['model', 'reasoning_effort', 'thinking']) {
       expect((from.body as Record<string, unknown>)[key]).toEqual((to.body as Record<string, unknown>)[key]);
     }
