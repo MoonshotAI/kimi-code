@@ -1,5 +1,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +19,20 @@ const TRAY_MISSING = '[tray] icon not found';
 const OBSERVE_MS = 5000;
 const QUIT_MS = 30_000;
 const POLL_MS = 250;
+const PAUSE_SETTLE_MS = 500;
+const PAUSE_LIMIT_MS = 250;
+const PAUSE_TITLE = `main process never stops answering for ${PAUSE_LIMIT_MS} ms in the ${OBSERVE_MS / 1000} s after ui-ready`;
+const WATCH_MAIN = `(() => {
+  const { performance } = process.getBuiltinModule('node:perf_hooks');
+  const watch = globalThis.releaseSmokeWatch = { ticks: 0, pauses: [] };
+  let last = performance.now();
+  setInterval(() => {
+    const now = performance.now();
+    watch.ticks += 1;
+    if (now - last >= 50) watch.pauses.push({ at: Math.round(last), ms: Math.round(now - last) });
+    last = now;
+  }, 10);
+})()`;
 
 export function newestCanary(releases) {
   return releases
@@ -45,11 +61,27 @@ export function installerKind(file) {
 }
 
 export function launchArgs(platform) {
-  return platform === 'linux' ? ['--no-sandbox', '--disable-gpu'] : [];
+  return ['--inspect=127.0.0.1:0', ...(platform === 'linux' ? ['--no-sandbox', '--disable-gpu'] : [])];
 }
 
 export function startupSteps(log, pid) {
   return Array.from(log.matchAll(new RegExp(`\\[m${pid}\\] \\[startup\\] (\\S+) at=`, 'g')), (match) => match[1]);
+}
+
+export function readyAt(log, pid) {
+  const match = new RegExp(`\\[m${pid}\\] \\[startup\\] ui-ready at=\\+(\\d+)ms`).exec(log);
+  return match === null ? undefined : Number(match[1]);
+}
+
+export function inspectorUrl(stderr) {
+  return /^Debugger listening on (ws:\/\/127\.0\.0\.1:\d+\/\S+)/m.exec(stderr)?.[1];
+}
+
+export function pauseCheck(watch, ready) {
+  if (!(watch?.ticks > 0) || ready === undefined) return { passed: false, note: 'cannot tell: the main process was not watched' };
+  const longest = watch.pauses.filter(({ at }) => at >= ready + PAUSE_SETTLE_MS).toSorted((left, right) => right.ms - left.ms)[0];
+  if (longest === undefined || longest.ms < PAUSE_LIMIT_MS) return { passed: true, note: '' };
+  return { passed: false, note: `it answered nothing for ${longest.ms} ms, ${longest.at - ready} ms after ui-ready, so clicks and typing waited too` };
 }
 
 export function explorerLaunch(log, isRunning) {
@@ -132,8 +164,8 @@ function launchEnv(home) {
   return env;
 }
 
-function launch(executable, work) {
-  const child = spawn(executable, launchArgs(process.platform), { env: launchEnv(join(work, 'kimi-home')), stdio: ['ignore', 'pipe', 'pipe'] });
+function launch(executable, work, args = []) {
+  const child = spawn(executable, [...launchArgs(process.platform), ...args], { env: launchEnv(join(work, 'kimi-home')), stdio: ['ignore', 'pipe', 'pipe'] });
   const app = { child, pid: child.pid, stdout: '', stderr: '', exit: null };
   for (const stream of ['stdout', 'stderr']) {
     child[stream].setEncoding('utf8');
@@ -207,17 +239,68 @@ function trayCheck(app) {
   return { passed: missing === undefined, note: missing ?? '' };
 }
 
+async function evaluateInMain(app, expression) {
+  const url = inspectorUrl(app.stderr);
+  if (url === undefined) throw new Error('the main process opened no inspector');
+  const socket = new WebSocket(url);
+  try {
+    return await new Promise((done, fail) => {
+      const timer = setTimeout(() => fail(new Error('the main process did not answer its inspector')), QUIT_MS);
+      const settle = (finish) => (value) => {
+        clearTimeout(timer);
+        finish(value);
+      };
+      socket.addEventListener('error', settle(() => fail(new Error(`cannot connect to ${url}`))));
+      socket.addEventListener('message', settle(({ data }) => {
+        const { result, error } = JSON.parse(data);
+        const problem = error?.message ?? result?.exceptionDetails?.exception?.description;
+        if (problem === undefined) done(result.result.value);
+        else fail(new Error(problem));
+      }));
+      socket.addEventListener('open', () => socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } })));
+    });
+  } finally {
+    socket.close();
+  }
+}
+
+async function reachesReady(app, log, deadline) {
+  return until(app, deadline, () => {
+    const steps = startupSteps(log(), app.pid);
+    return { ok: steps.includes('ui-ready'), note: steps.length === 0 ? 'no startup step was logged' : `the last startup step was ${steps.at(-1)}` };
+  });
+}
+
+async function watchPauses(app) {
+  await evaluateInMain(app, WATCH_MAIN).catch(() => undefined);
+}
+
+async function checkPauses(app, log) {
+  try {
+    return pauseCheck(await evaluateInMain(app, 'globalThis.releaseSmokeWatch'), readyAt(log(), app.pid));
+  } catch (error) {
+    return { passed: false, note: `cannot tell: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+async function checkPausesAgain(app, work, timeoutMs) {
+  const log = () => readText(join(work, 'kimi-home', 'logs', 'kimi-code-desktop.log'));
+  const ready = await reachesReady(app, log, Date.now() + timeoutMs);
+  if (!ready.passed) return ready;
+  await watchPauses(app);
+  await delay(OBSERVE_MS);
+  return checkPauses(app, log);
+}
+
 async function checkDesktop(app, work, timeoutMs, artifact) {
   const deadline = Date.now() + timeoutMs;
   const logs = join(work, 'kimi-home', 'logs');
   const log = () => readText(join(logs, 'kimi-code-desktop.log'));
   const checks = [];
-  const ready = await until(app, deadline, () => {
-    const steps = startupSteps(log(), app.pid);
-    return { ok: steps.includes('ui-ready'), note: steps.length === 0 ? 'no startup step was logged' : `the last startup step was ${steps.at(-1)}` };
-  });
+  const ready = await reachesReady(app, log, deadline);
   checks.push({ title: 'reaches ui-ready', ...ready });
   if (!ready.passed) return checks;
+  await watchPauses(app);
   checks.push({ title: 'embedded server answers healthz', ...await until(app, deadline, async () => {
     const port = serverPort(log(), app.pid);
     if (port === undefined) return { ok: false, note: 'the embedded server did not log its port' };
@@ -225,6 +308,7 @@ async function checkDesktop(app, work, timeoutMs, artifact) {
     return { ok: body?.data?.ok === true, note: `healthz answered ${JSON.stringify(body)}` };
   }) });
   await delay(OBSERVE_MS);
+  checks.push({ title: PAUSE_TITLE, ...await checkPauses(app, log) });
   checks.push({ title: 'tray icon is packaged', ...trayCheck(app) });
   checks.push({ title: `no renderer crash or main process exception ${OBSERVE_MS / 1000} s after ui-ready`, ...await until(app, Date.now() + OBSERVE_MS, () => {
     const record = readLaunchRecord(logs);
@@ -287,16 +371,25 @@ async function main() {
   const errors = [];
   let checks = [];
   let app;
+  let again;
   try {
     const installer = values.canary ? downloadCanary(work, values.repo ?? process.env.GITHUB_REPOSITORY, artifact) : values.installer;
     const executable = installer === undefined ? resolve(values.app) : install(resolve(installer), work);
     app = launch(executable, work);
     checks = await checkDesktop(app, work, timeoutMs, artifact);
+    const pauses = checks.find((check) => check.title === PAUSE_TITLE);
+    if (pauses?.passed === false && await stop(app)) {
+      console.log(`AGAIN ${PAUSE_TITLE}, with a new user data folder, because ${pauses.note}`);
+      again = mkdtempSync(join(homedir(), 'kimi-desktop-smoke-'));
+      app = launch(executable, again, [`--user-data-dir=${join(again, 'user-data')}`]);
+      Object.assign(pauses, await checkPausesAgain(app, again, timeoutMs));
+    }
     if (process.platform === 'win32' && await stop(app)) checks.push(await checkExplorerLaunch(executable, work, timeoutMs));
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));
   } finally {
     if (app !== undefined && !await stop(app)) errors.push(`Desktop process ${app.pid} is still running after it was killed`);
+    if (again !== undefined) await rm(again, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }).catch(() => console.log(`left ${again} behind: it is still in use`));
   }
   for (const check of checks.filter((entry) => entry.passed)) console.log(`PASS ${check.title}`);
   const results = resultsOf({ project: 'desktop-packaged', platform: process.platform, artifact, errors, checks });
