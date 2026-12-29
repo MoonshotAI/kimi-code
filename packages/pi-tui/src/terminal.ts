@@ -509,7 +509,9 @@ export class ProcessTerminal implements Terminal {
 			if (settled) return;
 			if (waitsForReply) {
 				received += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-				if (DEVICE_ATTRIBUTES_REPLY.test(received)) finish();
+				// On Windows, leaving raw mode inside this read callback starts a line read, and conhost crashes when the
+				// alternate screen closes during one: https://github.com/microsoft/terminal/issues/17515
+				if (DEVICE_ATTRIBUTES_REPLY.test(received)) setImmediate(finish);
 				return;
 			}
 			if (idleTimer !== undefined) {
@@ -521,13 +523,11 @@ export class ProcessTerminal implements Terminal {
 
 		try {
 			if (waitsForReply) process.stdout.write(DEVICE_ATTRIBUTES_QUERY);
-			if (!settled) {
-				await new Promise<void>((resolve) => {
-					resolveDrain = resolve;
-					maxTimer = setTimeout(finish, maxMs);
-					if (!waitsForReply) resetIdleTimer();
-				});
-			}
+			await new Promise<void>((resolve) => {
+				resolveDrain = resolve;
+				maxTimer = setTimeout(finish, maxMs);
+				if (!waitsForReply) resetIdleTimer();
+			});
 		} finally {
 			finish();
 			process.stdin.removeListener("data", onData);

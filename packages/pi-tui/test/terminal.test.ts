@@ -657,10 +657,11 @@ describe("ProcessTerminal drainInput", () => {
 		Object.defineProperty(process.stdin, "isTTY", { value: options.stdinTTY, configurable: true });
 		Object.defineProperty(process.stdout, "isTTY", { value: options.stdoutTTY, configurable: true });
 
-		process.stdout.write = ((chunk: string | Uint8Array) => {
-			const text = String(chunk);
-			writes.push(text);
-			options.onWrite?.(text);
+		process.stdout.write = ((chunk: string | Uint8Array, ...rest: never[]) => {
+			// The test runner reports results to its parent process as bytes, also while a test waits.
+			if (typeof chunk !== "string") return previousWrite.call(process.stdout, chunk, ...rest);
+			writes.push(chunk);
+			options.onWrite?.(chunk);
 			return true;
 		}) as typeof process.stdout.write;
 		process.stdin.on = ((event: string | symbol, listener: (...args: unknown[]) => void) => {
@@ -764,7 +765,29 @@ describe("ProcessTerminal drainInput", () => {
 		}
 	});
 
-	it("resolves immediately when the DA1 reply arrives synchronously during the query write", async () => {
+	it("ends only after the input callback with the DA1 reply and its microtasks are over", async () => {
+		const harness = setupDrain({ stdinTTY: true, stdoutTTY: true });
+		try {
+			let resolved = false;
+			const drainPromise = harness.terminal.drainInput(1000, 50).then(() => {
+				resolved = true;
+			});
+			const resolvedInCallback = new Promise<boolean>((resolve) => {
+				setImmediate(() => resolve(resolved));
+			});
+
+			harness.emitStdin("\x1b[?62;22c");
+			assert.equal(resolved, false);
+			assert.equal(await resolvedInCallback, false);
+
+			await drainPromise;
+			assert.equal(harness.hasStdinListener(), false);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("ends when the DA1 reply arrives synchronously during the query write", async () => {
 		const harness = setupDrain({
 			stdinTTY: true,
 			stdoutTTY: true,
