@@ -53,10 +53,12 @@ function openFile(): void {
     <span class="tl-name">{{ t('tools.label.read') }}</span>
     <Tooltip v-if="fileName" :text="path">
       <button class="tl-file" type="button" :data-file-path="path" @click.stop="openFile">{{ fileName }}</button>
+      <span v-if="range" class="tl-faint">{{ range }}</span>
     </Tooltip>
-    <span v-if="range" class="tl-faint">{{ range }}</span>
     <span v-if="!fileName && (path || argText)" class="tl-dim">{{ path || argText }}</span>
-    <span v-if="!hasMedia && lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
+    <template #trailing>
+      <span v-if="lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
+    </template>
     <template #body>
       <ToolPanel v-if="hasMedia" scroll>
         <MediaTool v-if="open" :tool="tool" :mobile="mobile" @open-media="emit('openMedia', $event)" />
@@ -69,3 +71,11 @@ function openFile(): void {
   </ToolDisclosure>
 </template>
 
+<style scoped>
+.read-panel {
+  gap: 0;
+}
+.read-panel :deep(.hl-body) {
+  padding: 0;
+}
+</style>

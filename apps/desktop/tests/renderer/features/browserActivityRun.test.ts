@@ -149,7 +149,7 @@ describe('browser activity runs', () => {
     expect(tools.staleB.status).toBe('error');
   });
 
-  it('puts the receipt thumbnail ahead of the timing or retry chip and opens it from plain and retried rows', async () => {
+  it('puts only the receipt thumbnail in plain row tails and receipt plus retry chip on retried rows', async () => {
     const { tools, list } = research();
     const timed: ToolCall = { ...tools.openA, timing: '1.2s' };
     const calls = list.map((tool) => (tool === tools.openA ? timed : tool));
@@ -160,8 +160,8 @@ describe('browser activity runs', () => {
     });
     await settle();
     const tailClasses = (row: Element) => [...row.querySelector(':scope > .tl-head .tl-tail')!.children].map((child) => child.className);
-    const row = [...root.querySelectorAll('.ar-body-inner > .tool-line')].find((line) => line.querySelector('.tl-tail .tl-chip')?.textContent === '1.2s')!;
-    expect(tailClasses(row)).toEqual(['ui-tip', 'tl-chip']);
+    const row = [...root.querySelectorAll<HTMLElement>('.ar-body-inner > .tool-line')].find((line) => line.querySelector('.tl-tail button.brt') && !line.classList.contains('browser-retry'))!;
+    expect(tailClasses(row)).toEqual(['ui-tip']);
     row.querySelector<HTMLButtonElement>('.tl-tail button.brt')!.click();
     const retry = root.querySelector('.browser-retry')!;
     expect(tailClasses(retry)).toEqual(['ui-tip', 'tl-pill brr-chip']);

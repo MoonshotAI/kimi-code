@@ -309,7 +309,7 @@ describe('GenericTool ReadMediaFile row', () => {
     expect(host.querySelector('.media-details')?.textContent).toBe('image/png · 1.2 MB · 1024x1024');
   });
 
-  it('renders an image returned by Read inside the Read row instead of its wrapper text or line count', async () => {
+  it('renders an image returned by Read inside the Read row and its line count in trailing', async () => {
     const tool = {
       name: 'Read',
       arg: '{"path":"assets/poster.png"}',
@@ -327,7 +327,8 @@ describe('GenericTool ReadMediaFile row', () => {
     } as ToolCall;
     mount(tool, 'zh', resolveToolRenderer(tool));
     expect(host.querySelector('.tl-file')?.textContent).toBe('poster.png');
-    expect(host.querySelector('.tl-faint')).toBeNull();
+    expect(host.querySelector('.tl-tail .tl-faint')?.textContent).toBe('1 行');
+    expect(host.querySelector('.tl-lead')?.textContent).toBe('读取poster.png');
     expect(host.querySelector('.media-tool')).toBeNull();
     host.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
     await nextTick();
@@ -400,6 +401,6 @@ describe('GrepTool result count', () => {
       arg: JSON.stringify({ pattern: 'tools\\.label\\.(read|write|edit)', path: 'apps/desktop/src/renderer/i18n/locales/zh/tools.ts' }),
       output: Array.from({ length: 51 }, (_, index) => `apps/desktop/src/renderer/i18n/locales/zh/tools.ts:${index + 1}:match`),
     }, 'zh', GrepTool);
-    expect(host.querySelector('.tl-lead > .tl-chip')?.textContent).toBe('51 结果');
+    expect(host.querySelector('.tl-tail > .tl-chip')?.textContent).toBe('51 结果');
   });
 });

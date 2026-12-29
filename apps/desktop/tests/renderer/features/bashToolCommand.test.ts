@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { HistoryStateKey } from '../../../src/renderer/core/contracts';
+import { ResolveDetachableTaskKey } from '../../../src/renderer/client/contracts';
 import type { ToolCall } from '../../../src/renderer/core/client/types';
 import BashTool from '../../../src/renderer/features/chat/tool-calls/BashTool.vue';
 
@@ -40,9 +41,16 @@ function tool(command: string, over: Partial<ToolCall> = {}): ToolCall {
   } as ToolCall;
 }
 
-function mount(target: ToolCall, locale: 'en' | 'zh' = 'en', history?: Map<string, unknown>): HTMLElement {
-  app = createApp({ render: () => h(BashTool, { tool: target }) });
-  app.use(createKimiI18n({ locale }));
+function mount(
+  target: ToolCall,
+  locale: 'en' | 'zh' = 'en',
+  history?: Map<string, unknown>,
+  options: { detachable?: boolean; onDetach?: (id: string) => void } = {},
+): HTMLElement {
+  app = createApp({ render: () => h(BashTool, { tool: target, onDetach: options.onDetach }) });
+  const i18n = createKimiI18n({ locale });
+  app.use(i18n);
+  if (options.detachable) app.provide(ResolveDetachableTaskKey, () => true);
   if (history) app.provide(HistoryStateKey, history);
   app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
   app.mount(host);
@@ -229,14 +237,35 @@ describe('bash tool command', () => {
     expect(strip.textContent).toBe(LONG_COMMAND);
   });
 
-  it('hides the truncated strip command while expanded and restores it when collapsed', async () => {
-    const root = mount(tool(LONG_COMMAND));
-    expect(root.querySelector('.tl-lead .tl-mono')).not.toBeNull();
+  it('keeps the command preview visible in both collapsed and expanded states', async () => {
+    const root = mount(tool(LONG_COMMAND, { timing: '0.4s' }));
+    expect(root.querySelector('.tl-lead .tl-mono')?.textContent).toBe(LONG_COMMAND);
+    expect(root.querySelector('.tl-tail')?.textContent ?? '').toBe('');
     await expand(root);
-    expect(root.querySelector('.tl-lead .tl-mono')).toBeNull();
-    expect(root.querySelector('.tl-lead')!.textContent).not.toContain(LONG_COMMAND);
+    expect(root.querySelector('.tl-lead .tl-mono')?.textContent).toBe(LONG_COMMAND);
     await expand(root);
-    expect(root.querySelector<HTMLElement>('.tl-lead .tl-mono')!.textContent).toBe(LONG_COMMAND);
+    expect(root.querySelector('.tl-lead .tl-mono')?.textContent).toBe(LONG_COMMAND);
+  });
+
+  it('renders program label and args preview only for long running commands and falls back to running status', async () => {
+    const root = mount(tool('pnpm test --runInBand --reporter=verbose --filter @moonshot-ai/kimi-code-desktop', { status: 'running' }));
+    expect(root.querySelector('.tl-lead .tl-name')?.textContent).toBe('Running pnpm');
+    expect(root.querySelector('.tl-lead')?.textContent?.trim()).toBe('Running pnpm');
+  });
+
+  it('falls back to the running status label when program is not parsed yet', () => {
+    const root = mount(tool('', { status: 'running', arg: '{"command":"' }), 'zh');
+    expect(root.querySelector('.tl-lead .tl-name')?.textContent).toBe('运行中');
+  });
+
+  it('renders to-background as a trailing text button that emits detach', () => {
+    const onDetach = vi.fn();
+    const root = mount(tool('pnpm dev', { status: 'running' }), 'zh', undefined, { detachable: true, onDetach });
+    const btn = root.querySelector<HTMLButtonElement>('.tl-tail button.tl-detach')!;
+    expect(btn.textContent?.trim()).toBe('转后台');
+    expect(btn.querySelector('svg')).toBeNull();
+    btn.click();
+    expect(onDetach).toHaveBeenCalledExactlyOnceWith('bash-1');
   });
 
   it('leaves the command unwrapped by default and toggles wrapping from the panel hover actions', async () => {

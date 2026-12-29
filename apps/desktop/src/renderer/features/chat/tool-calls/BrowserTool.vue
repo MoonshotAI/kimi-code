@@ -19,9 +19,6 @@ watch(() => props.tool.defaultExpanded, (expanded) => {
 
 <template>
   <BrowserToolDisclosure :tool="tool" :open="open" @toggle="open = !open" @open-media="emit('openMedia', $event)">
-    <template #trailing>
-      <span v-if="tool.timing" class="tl-chip">{{ tool.timing }}</span>
-    </template>
     <template #body="{ status }">
       <BrowserToolDetails
         v-if="open"

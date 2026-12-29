@@ -1028,7 +1028,6 @@ function pushToolCall(
     const presentation = browserToolPresentation(tool, bctx, t);
     builder.pushBlock(presentation.label);
     if (presentation.detail) builder.pushBlock(presentation.detail);
-    if (tool.timing) builder.pushBlock(tool.timing);
     if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true)) {
       const view = browserToolView(tool, bctx);
       if (view) {
@@ -1273,17 +1272,17 @@ function pushToolCall(
     const isOpen = isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand);
     if (isRunning) {
       const program = label.program;
-      builder.pushBlock(program && program !== 'shell' ? t('tools.activity.doing.bashProgram', { program }) : t('tools.activity.doing.bash'));
+      builder.pushBlock(command && program ? t('tools.agent.status.runningProgram', { program }) : t('tools.agent.status.running'));
     } else {
       builder.pushBlock(t('tools.label.bash'));
     }
-    if (command && !isOpen) {
-      builder.pushBlock(isRunning ? label.argsPreview || label.display : label.display);
+    const commandPreview = isRunning ? label.argsPreview : label.display;
+    if (commandPreview) {
+      builder.pushBlock(commandPreview);
     }
     if (tool.status === 'error' && isBenignExitOne(command, tool.output ?? [])) {
       builder.pushBlock('· exit 1');
     }
-    if (tool.timing) builder.pushBlock(tool.timing);
     if (!isOpen) return;
     if (command) {
       for (const line of splitLines(command)) builder.pushBlock(line, 'preserve');
@@ -1314,7 +1313,7 @@ function pushToolCall(
     if (fileName) builder.pushBlock(fileName);
     if (range) builder.pushBlock(range);
     if (!fileName && (path || argText)) builder.pushBlock(path || argText);
-    if (!hasMedia && lineCount > 0) builder.pushBlock(t('tools.chip.lines', { count: lineCount }));
+    if (lineCount > 0) builder.pushBlock(t('tools.chip.lines', { count: lineCount }));
     if (isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand) && !hasMedia) {
       if (parsed) {
         parsed.contents.forEach((row, index) => {
@@ -1718,7 +1717,6 @@ function pushToolCall(
 
   builder.pushBlock(label);
   if (summary) builder.pushBlock(summary);
-  if (tool.timing) builder.pushBlock(tool.timing);
 
   if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {
     for (const field of argFields) {

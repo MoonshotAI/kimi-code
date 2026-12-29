@@ -3,7 +3,7 @@ import { useHistoryState } from '../historyState';
 import { useIsMobile } from '../../../client/composables';
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Tooltip } from '../../../ui';
+import { Icon } from '../../../ui';
 import type { ToolCall } from '../../../core/client/types';
 import { ResolveDetachableTaskKey } from '../../../client/contracts';
 import { parseBashToolArgs } from './toolArgs';
@@ -32,12 +32,12 @@ const cwd = computed(() => parsedArgs.value.cwd);
 const commandLabel = computed(() => parseShellCommandLabel(command.value));
 const runningLabel = computed(() => {
   const program = commandLabel.value.program;
-  return program && program !== 'shell'
-    ? t('tools.activity.doing.bashProgram', { program })
-    : t('tools.activity.doing.bash');
+  return command.value && program
+    ? t('tools.agent.status.runningProgram', { program })
+    : t('tools.agent.status.running');
 });
-const stripCommandPreview = computed(() =>
-  isRunning.value ? commandLabel.value.argsPreview || commandLabel.value.display : commandLabel.value.display,
+const commandPreview = computed(() =>
+  isRunning.value ? commandLabel.value.argsPreview : commandLabel.value.display,
 );
 const displayCwd = computed(() => commandLabel.value.cwd || cwd.value);
 const isBenignExit = computed(() => status.value === 'error' && isBenignExitOne(command.value, props.tool.output ?? []));
@@ -94,24 +94,19 @@ watch(
 <template>
   <ToolDisclosure :status="status" :soft="isBenignExit" :open="open" :expandable="canExpand" @toggle="open = !open">
     <template v-if="isBenignExit" #status>
-      <span class="tl-status-dim" role="status" aria-label="exit 1">· exit 1</span>
+      <span class="tl-status tl-status-dim" role="status" aria-label="exit 1">· exit 1</span>
     </template>
     <template #leading><Icon name="terminal" size="sm" /></template>
     <span class="tl-name">{{ isRunning ? runningLabel : t('tools.label.bash') }}</span>
-    <span v-if="command && !open" class="tl-mono" :title="command">{{ stripCommandPreview }}</span>
+    <span v-if="commandPreview" class="tl-mono" :title="command">{{ commandPreview }}</span>
     <template #trailing>
-      <Tooltip v-if="canDetach" :text="t('tasks.toBackground')">
-        <button
-          class="tl-detach"
-          :class="{ touch: mobile }"
-          type="button"
-          :aria-label="t('tasks.toBackground')"
-          @click.stop="emit('detach', tool.id)"
-        >
-          <Icon name="pip" size="sm" aria-hidden="true" />
-        </button>
-      </Tooltip>
-      <span v-if="tool.timing" class="tl-chip">{{ tool.timing }}</span>
+      <button
+        v-if="canDetach"
+        class="tl-detach"
+        :class="{ touch: mobile }"
+        type="button"
+        @click.stop="emit('detach', tool.id)"
+      >{{ t('tasks.toBackground') }}</button>
     </template>
     <template #body>
       <div ref="boxesEl" class="bash-boxes" :class="{ 'bash-out-nowrap': !outputWrap }">
@@ -187,6 +182,7 @@ watch(
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
+  padding-right: 0;
 }
 .bash-boxes > .tp :deep(.tp-body:has(> .bash-cmd)::before) {
   content: '$';
@@ -268,12 +264,13 @@ watch(
   align-items: center;
   justify-content: center;
   align-self: center;
-  width: 16px;
-  height: 16px;
+  padding: 0;
   border: none;
-  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--tool-panel-font-size);
+  line-height: 18px;
   cursor: pointer;
   flex: none;
 }

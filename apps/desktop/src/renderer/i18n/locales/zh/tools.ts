@@ -661,6 +661,7 @@ export default {
     backgroundAgent: '后台 Agent',
     status: {
       running: '运行中',
+      runningProgram: '正在运行 {program}',
       ok: '已完成',
       error: '失败',
       cancelled: '已取消',

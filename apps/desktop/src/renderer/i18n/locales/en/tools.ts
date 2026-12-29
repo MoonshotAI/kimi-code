@@ -662,6 +662,7 @@ export default {
     backgroundAgent: 'Background Agent',
     status: {
       running: 'Running',
+      runningProgram: 'Running {program}',
       ok: 'Completed',
       error: 'Failed',
       cancelled: 'Cancelled',

@@ -35,7 +35,9 @@ function openMatch(match: GrepMatch): void {
     <span v-if="pattern" class="tl-mono">{{ pattern }}</span>
     <span v-else-if="argText" class="tl-dim">{{ argText }}</span>
     <span v-if="scope" class="tl-faint">{{ scope }}</span>
-    <span v-if="resultCount > 0" class="tl-chip">{{ t('tools.chip.results', { count: resultCount }) }}</span>
+    <template #trailing>
+      <span v-if="resultCount > 0" class="tl-chip">{{ t('tools.chip.results', { count: resultCount }) }}</span>
+    </template>
     <template #body>
       <ToolPanel scroll>
         <div v-if="isContentSearch" class="match-list">
