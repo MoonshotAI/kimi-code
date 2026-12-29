@@ -6,9 +6,6 @@ import {
   IMPORTABLE_CLIENT_KINDS,
   importSessionsBatch,
   InvalidGroupCursorError,
-  isProjectChat,
-  isVisibleToClient,
-  listedVisibility,
   visibilityClientKind,
   ISessionIndex,
   ISessionIndexMirror,
@@ -27,7 +24,7 @@ import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceCont
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { callerClientKind, isLocalDesktopRequest } from '../lib/requestClientKind';
+import { callerClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -321,7 +318,6 @@ async function listSessionsHere(
   gitResolver: GitDomainResolver,
   raw: Omit<ListSessionsQuery, 'hosts'>,
   clientKind: VisibilityClientKind | undefined,
-  localDesktop: boolean,
 ): Promise<SessionsListOutcome> {
       const text = raw.query?.trim().toLowerCase();
       const query: NormalizedQuery = {
@@ -374,7 +370,7 @@ async function listSessionsHere(
             : workspaceIds.filter((id) => visibleWorkspaceIds.has(id)),
         includeArchived: query.archived !== 'false',
         visibility: clientKind,
-        ...(query.excludeProjectChats || !localDesktop ? { excludeProjectChats: true } : {}),
+        ...(query.excludeProjectChats ? { excludeProjectChats: true } : {}),
       });
 
       const factsById = new Map<string, SessionFacts>();
@@ -393,18 +389,6 @@ async function listSessionsHere(
       };
 
       const filtered = page.items.filter((summary) => {
-        if (isProjectChat(summary)) {
-          const localEnvironment =
-            summary.environmentId === undefined || summary.environmentId === LOCAL_ENVIRONMENT_ID;
-          if (
-            !localDesktop ||
-            !localEnvironment ||
-            query.excludeProjectChats ||
-            !isVisibleToClient(listedVisibility(summary), clientKind)
-          ) {
-            return false;
-          }
-        }
         if (cwdOf(summary) === undefined) return false;
         if (query.archived === 'true' && !summary.archived) return false;
         if (query.hasPrompt !== undefined) {
@@ -638,9 +622,7 @@ export function registerSessionListAndBatchRoutes(
       const { hosts: includeHosts, ...query } = raw;
       const hostClientKind = callerClientKind(core, req.headers);
       const view = visibilityClientKind(hostClientKind);
-      const localDesktop = isLocalDesktopRequest(core, req);
-      const local = (next: Omit<ListSessionsQuery, 'hosts'>) =>
-        listSessionsHere(core, worktrees, gitResolver, next, view, localDesktop);
+      const local = (next: Omit<ListSessionsQuery, 'hosts'>) => listSessionsHere(core, worktrees, gitResolver, next, view);
       const outcome = includeHosts === 'include' && hosts !== undefined
         ? raw.view !== 'by_workspace' && raw.page_size === undefined && raw.page_token === undefined && raw.page === undefined && raw.before_id === undefined && raw.after_id === undefined
           ? await listAllSessionsAcrossHosts(query, hosts, local, hostClientKind)

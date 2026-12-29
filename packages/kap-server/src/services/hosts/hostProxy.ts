@@ -9,6 +9,7 @@ import {
   isVisibleToClient,
   parseClientKind,
   parseVisibility,
+  PROJECT_CHAT_CLIENTS,
   visibilityClientKind,
   type ClientKind,
   type VisibilityClientKind,
@@ -218,14 +219,13 @@ function shouldForwardHostEvent(
     const session = frame['session'] as
       | { id?: unknown; project_id?: unknown; client_kind?: unknown; visibility?: unknown }
       | undefined;
-    const projectChat =
+    const stored = parseVisibility(session?.visibility);
+    const visibility =
       (typeof session?.project_id === 'string' && session.project_id.length > 0) ||
-      isProjectChat({
-        clientKind: parseClientKind(session?.client_kind),
-        visibility: parseVisibility(session?.visibility),
-      });
-    if (projectChat) return false;
-    if (isVisibleToClient(parseVisibility(session?.visibility), view)) return true;
+      isProjectChat({ clientKind: parseClientKind(session?.client_kind), visibility: stored })
+        ? PROJECT_CHAT_CLIENTS
+        : stored;
+    if (isVisibleToClient(visibility, view)) return true;
     return (
       frame['change'] === 'deleted' &&
       typeof session?.id === 'string' &&

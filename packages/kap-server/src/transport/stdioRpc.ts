@@ -172,7 +172,6 @@ export function attachRpcStream(stream: Duplex, opts: RpcStreamOptions): void {
             headers: { ...frame.headers, host: '127.0.0.1' },
             payload: body,
             payloadAsStream: true,
-            remoteAddress: HOST_BRIDGE_REMOTE_ADDRESS,
           });
           const responseStream = res.stream();
           const closeResponse = (): void => {

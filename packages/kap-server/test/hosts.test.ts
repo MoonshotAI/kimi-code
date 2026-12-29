@@ -1506,7 +1506,7 @@ describe('host WebSocket backpressure', () => {
   });
 
   it.each(['desktop', 'cli', 'vscode', 'acp'] as const)(
-    'never forwards remote Tower Project session frames to a %s caller',
+    'forwards remote Tower Project session frames by listed visibility to a %s caller',
     async (callerKind) => {
       const app = Fastify();
       await app.listen({ host: '127.0.0.1', port: 0 });
@@ -1538,16 +1538,15 @@ describe('host WebSocket backpressure', () => {
       });
       try {
         await new Promise<void>((resolve) => ws.once('open', resolve));
-        push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-proj', project_id: 'atlas-1', visibility: ['desktop'] } }));
+        push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-proj', project_id: 'atlas-1', visibility: ['acp'] } }));
         push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-proj-mask', client_kind: 'desktop', visibility: ['acp'] } }));
-        push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-proj-acp-vis', project_id: 'atlas-2', visibility: ['acp'] } }));
-        push(JSON.stringify({ type: 'session', change: 'deleted', session: { id: 's-proj', project_id: 'atlas-1', visibility: ['acp'] } }));
+        push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-proj-desktop', project_id: 'atlas-2', visibility: ['desktop'] } }));
         push(JSON.stringify({ type: 'session', change: 'created', session: { id: 's-normal', visibility: ['desktop', 'cli', 'vscode', 'acp'] } }));
 
-        await vi.waitFor(() => expect(frames).toHaveLength(1));
-        expect(frames).toEqual([
-          { type: 'session', change: 'created', session: { id: 's-normal', visibility: ['desktop', 'cli', 'vscode', 'acp'] } },
-        ]);
+        const expectedIds = callerKind === 'desktop'
+          ? ['s-proj', 's-proj-mask', 's-proj-desktop', 's-normal']
+          : ['s-normal'];
+        await vi.waitFor(() => expect(frames.map((f) => (f['session'] as { id: string }).id)).toEqual(expectedIds));
       } finally {
         ws.terminate();
         await app.close();

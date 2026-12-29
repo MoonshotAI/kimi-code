@@ -12,6 +12,7 @@ import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base
 import { ILogService } from '#/_base/log/log';
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { isVisibleToClient } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IProjectService, type Project } from '#/app/project/project';
@@ -426,6 +427,10 @@ describe('FileSessionIndex (legacy)', () => {
     expect(desktopIds).toEqual(['chat', 'marked', 'gui']);
     expect((await store.get('chat'))?.visibility).toEqual(['acp']);
     expect((await store.get('marked'))?.visibility).toEqual(['acp']);
+    for (const id of ['chat', 'marked']) {
+      const stored = (await store.get(id))!;
+      expect(isVisibleToClient(stored.visibility, 'desktop')).toBe(false);
+    }
   });
 
   it('listByDirectory filters legacy candidates to un-widened top-level CLI sessions with a prompt', async () => {
@@ -1287,6 +1292,10 @@ describe('FileSessionIndex (read model)', () => {
     ]);
     expect((await store.get('chat'))?.visibility).toEqual(['acp']);
     expect((await store.get('marked'))?.visibility).toEqual(['acp']);
+    for (const id of ['chat', 'marked']) {
+      const stored = (await store.get(id))!;
+      expect(isVisibleToClient(stored.visibility, 'desktop')).toBe(false);
+    }
   });
 
   it('listByDirectory pushes candidate filters, including the prompt requirement, to SQLite and drops pending mirror widening immediately', async () => {

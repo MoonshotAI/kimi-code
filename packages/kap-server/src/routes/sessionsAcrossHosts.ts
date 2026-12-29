@@ -200,19 +200,9 @@ async function load(source: Source, context: Context, token?: string, after?: Se
       }
       throw error;
     }
-    const groups = isGroups(page);
-    const entries: Entry[] = isGroups(page) ? page.groups : page.items;
-    const queue = entries.filter((item) => {
-      let entry = item;
-      if (source.hostId !== undefined) {
-        if (entry['project_id'] !== undefined) return false;
-        if (groups) {
-          const sessions = Array.isArray(entry['sessions']) ? entry['sessions'] as Entry[] : [];
-          entry = { ...entry, sessions: sessions.filter((session) => session['project_id'] === undefined) };
-        }
-      }
-      return after === undefined || context.compare(context.position(entry), after) > 0;
-    });
+    const queue = (isGroups(page) ? page.groups : page.items).filter((entry) =>
+      after === undefined || context.compare(context.position(entry), after) > 0,
+    );
     source.total = page.total;
     if (queue.length > 0 || page.next_page_token === undefined) return { source, token, queue, next: page.next_page_token };
     if (page.next_page_token === token || seen.has(page.next_page_token)) {
