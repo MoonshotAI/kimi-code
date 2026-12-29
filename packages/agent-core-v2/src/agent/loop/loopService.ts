@@ -195,6 +195,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly queuedSteers = new Map<string, QueuedSteerState>();
   private readonly queuedSteersEmitter = this._register(new Emitter<void>());
   readonly onDidChangeQueuedSteers = this.queuedSteersEmitter.event;
+  private readonly willCancelActiveTurnEmitter = this._register(
+    new Emitter<{ readonly turnId: number; readonly reason: 'user_cancelled' | 'aborted' }>(),
+  );
+  readonly onWillCancelActiveTurn = this.willCancelActiveTurnEmitter.event;
   private taskReconciliation: Promise<void> | undefined;
   readonly loop: Loop;
   private startupGate: LoopGate | undefined;
@@ -974,11 +978,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const activeTurnId = this.loop.state.turn?.id;
     if (activeTurnId !== undefined && this.loop.state.turn?.starting !== true) {
       if (this.snapshot().turn?.ending !== true) {
+        const cancelReason = isUserCancellation(reason) ? 'user_cancelled' : 'aborted';
+        this.willCancelActiveTurnEmitter.fire({ turnId: activeTurnId, reason: cancelReason });
         void this.dispatcher.dispatch(new TurnCancel({
           agentId: this.scopeContext.agentId,
           turnId: activeTurnId,
           target: 'active',
-          reason: isUserCancellation(reason) ? 'user_cancelled' : 'aborted',
+          reason: cancelReason,
         }));
       }
       this.turnRuntime.abort(activeTurnId, reason);
@@ -1616,11 +1622,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const activeStarted = this.loop.state.turn !== undefined && !this.loop.state.turn.starting;
     const ending = this.snapshot().turn?.ending === true;
     if (activeStarted && !ending) {
+      const cancelReason = isUserCancellation(cancellation) ? 'user_cancelled' : 'aborted';
+      this.willCancelActiveTurnEmitter.fire({ turnId: activeTurnId, reason: cancelReason });
       void this.dispatcher.dispatch(new TurnCancel({
         agentId: this.scopeContext.agentId,
         turnId: activeTurnId,
         target: 'active',
-        reason: isUserCancellation(cancellation) ? 'user_cancelled' : 'aborted',
+        reason: cancelReason,
       }));
     }
     this.turnRuntime.abort(activeTurnId, cancellation);

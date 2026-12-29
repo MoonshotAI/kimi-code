@@ -55,24 +55,24 @@ describe('cutTurnUndo', () => {
       { type: 'turn.steer', input: [text('steer')], origin: { kind: 'user' }, turnId: 0 },
       append(assistant()),
     ];
-    const result = cutTurnUndo(wireLinesOf(records), new Set(), 1);
+    const result = cutTurnUndo(wireLinesOf(records), 1);
     expect(result.anchors.map((anchor) => anchor.turnId)).toEqual([0, 1]);
     expect(result.cut).toMatchObject({ index: 2, line: 2 });
   });
 
   it('skips trailing non-turn records while scanning', () => {
-    const result = cutTurnUndo(wireLinesOf([prompt(), append(assistant()), append(assistant())]), new Set(), 1);
+    const result = cutTurnUndo(wireLinesOf([prompt(), append(assistant()), append(assistant())]), 1);
     expect(result.cut?.line).toBe(0);
   });
 
   it('treats a turn prompt without origin as a real prompt', () => {
     const record: WireRecord = { type: 'turn.prompt', input: [text('legacy')], promptId: 'legacy' };
-    const result = cutTurnUndo(wireLinesOf([record, append(assistant())]), new Set(), 1);
+    const result = cutTurnUndo(wireLinesOf([record, append(assistant())]), 1);
     expect(result.cut?.line).toBe(0);
   });
 
   it('does not treat context-only user messages as turn starts', () => {
-    const result = cutTurnUndo(wireLinesOf([append(user({ kind: 'user' }))]), new Set(), 1);
+    const result = cutTurnUndo(wireLinesOf([append(user({ kind: 'user' }))]), 1);
     expect(result.anchors).toHaveLength(0);
     expect(result.cut).toBeUndefined();
   });
@@ -83,19 +83,19 @@ describe('cutTurnUndo', () => {
       { type: 'turn.prompt', input: [], origin: { kind: 'user' }, trigger: 'continue' },
       append(assistant()),
     ];
-    const result = cutTurnUndo(wireLinesOf(records), new Set(), 1);
+    const result = cutTurnUndo(wireLinesOf(records), 1);
     expect(result.anchors).toHaveLength(0);
     expect(result.cut).toBeUndefined();
   });
 
   it('does not cut when fewer turn prompts exist than requested', () => {
-    const result = cutTurnUndo(wireLinesOf([prompt('u1'), append(assistant()), prompt('u2'), append(assistant())]), new Set(), 3);
+    const result = cutTurnUndo(wireLinesOf([prompt('u1'), append(assistant()), prompt('u2'), append(assistant())]), 3);
     expect(result.anchors).toHaveLength(2);
     expect(result.cut).toBeUndefined();
   });
 
   it('stops at a compaction boundary', () => {
-    const result = cutTurnUndo(wireLinesOf([prompt(), compaction(), append(assistant())]), new Set(), 1);
+    const result = cutTurnUndo(wireLinesOf([prompt(), compaction(), append(assistant())]), 1);
     expect(result.anchors).toHaveLength(0);
     expect(result.stoppedAtCompaction).toBe(true);
     expect(result.cut).toBeUndefined();
@@ -103,11 +103,11 @@ describe('cutTurnUndo', () => {
 
   it('keeps only prompts after compaction available', () => {
     const records = [prompt('before'), compaction(), prompt('after'), append(assistant())];
-    const result = cutTurnUndo(wireLinesOf(records), new Set(), 2);
+    const result = cutTurnUndo(wireLinesOf(records), 2);
     expect(result.anchors).toHaveLength(1);
     expect(result.stoppedAtCompaction).toBe(true);
     expect(result.cut).toBeUndefined();
-    expect(cutTurnUndo(wireLinesOf(records), new Set(), 1).cut?.line).toBe(2);
+    expect(cutTurnUndo(wireLinesOf(records), 1).cut?.line).toBe(2);
   });
 
   it('undo does not cross a clear floor', () => {
@@ -126,12 +126,12 @@ describe('cutTurnUndo', () => {
       append({ ...user(), content: [text('u2')] }),
       append({ ...assistant(), content: [text('a2')] }),
     ];
-    const result = cutTurnUndo(wireLinesOf(records), new Set(), 1);
+    const result = cutTurnUndo(wireLinesOf(records), 1);
     expect(result.cut?.index).toBe(3);
     expect(records.slice(0, result.cut?.index).filter((record) => record.type === 'context.append_message').map((record) => record['message'])).toEqual([
       { role: 'user', content: [text('u1')] },
     ]);
-    expect(cutTurnUndo(wireLinesOf(records), new Set(), 2).cut).toBeUndefined();
+    expect(cutTurnUndo(wireLinesOf(records), 2).cut).toBeUndefined();
   });
 
   it('keeps undo anchors collision-free across retracted turn reuse and legacy steer expansion', () => {
@@ -146,7 +146,7 @@ describe('cutTurnUndo', () => {
       { type: 'turn.cancel', turnId: 4, target: 'queued' },
       { ...prompt('third'), turnId: 4 },
     ];
-    const result = cutTurnUndo(wireLinesOf(records), new Set(), 1);
+    const result = cutTurnUndo(wireLinesOf(records), 1);
     expect(result.anchors.map((anchor) => anchor.turnId)).toEqual([0, 1, 2, 3, 4]);
     expect(result.cut).toMatchObject({ index: 8, line: 8 });
   });

@@ -11,7 +11,6 @@ import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { turnKey, type TurnEndedEvent } from '#/agent/loop/turnOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
@@ -22,7 +21,6 @@ import {
   CompactionScheduleChanged,
   CompactionStarted,
 } from '#/features/compaction/compactionOps';
-import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
   INTERACTION_TAG_SESSION_ID,
@@ -32,6 +30,7 @@ import { interactions } from '#/human/interaction/facade';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionStateService } from '#/session/state/sessionState';
 
+import { lastRecordedTurnEnd } from './recordedTurnOutcome';
 import {
   ISessionActivityView,
   type SessionActivityCause,
@@ -342,8 +341,10 @@ function readCompacting(handle: IAgentScopeHandle): boolean {
 
 function recordedTurnReason(handle: IAgentScopeHandle): SessionTurnOutcome | undefined {
   if (handle.id !== MAIN_AGENT_ID) return undefined;
-  const states = tryGet(handle, IAgentStateService);
-  return states?.has(turnKey) === true ? mapTurnReason(states.get(turnKey).lastEnded?.reason) : undefined;
+  const loop = tryGet(handle, IAgentLoopService);
+  if (loop === undefined) return undefined;
+  const lastEnded = lastRecordedTurnEnd(loop.restoredFrames());
+  return lastEnded === undefined ? undefined : sessionOutcomeOf(lastEnded.outcome);
 }
 
 function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
@@ -376,11 +377,6 @@ function sessionOutcomeOf(outcome: TurnOutcome): SessionTurnOutcome {
     case 'blocked':
       return 'failed';
   }
-}
-
-function mapTurnReason(reason: TurnEndedEvent['reason'] | undefined): SessionTurnOutcome | undefined {
-  if (reason === undefined) return undefined;
-  return reason === 'completed' ? 'completed' : reason === 'cancelled' ? 'cancelled' : 'failed';
 }
 
 function resolvePendingInteraction(pending: readonly Interaction[]): SessionPendingInteraction {

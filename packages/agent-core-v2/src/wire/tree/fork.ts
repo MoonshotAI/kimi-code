@@ -25,10 +25,9 @@ function isContextMessage(value: unknown): value is ContextMessage {
 
 export function computeForkLine(
   chain: readonly WireLine[],
-  pairedLegacyUndoLines: ReadonlySet<number>,
   turns: number,
 ): number {
-  const result = cutTurnUndo(chain, pairedLegacyUndoLines, turns);
+  const result = cutTurnUndo(chain, turns);
   if (result.cut !== undefined) return result.cut.line;
   if (result.stoppedAtCompaction) {
     throw new ForkLineError('compaction_boundary', result.anchors.length);
