@@ -49,7 +49,7 @@ test('a model picked by hand stays when something else changed, and goes when th
   const engine = await start(open, model);
   await (await engine.loop(MAIN_AGENT_ID)).setModel('gamma');
   await changeWhileClosed(engine, { name: 'Another name' });
-  await until('the chat is open', async () => (await engine.stored()).coordinator?.roleModel === null);
+  await until('the chat is open', async () => (await engine.stored()).coordinator?.model === 'gamma');
   expect((await dataOf(engine)).modelAlias).toBe('gamma');
   await engine.reboot();
   await engine.get(IProjectStoreService).update(engine.projectId, { coordinatorModels: [{ model: 'beta' }] });
@@ -57,7 +57,7 @@ test('a model picked by hand stays when something else changed, and goes when th
   await until('the change is taken over', async () => (await dataOf(engine)).modelAlias === 'beta');
 });
 
-test('a chat that does not know its setting yet takes over only what it can tell has changed', async ({ open, model }) => {
+test('a chat that does not know its setting yet notes the setting without switching its model', async ({ open, model }) => {
   const engine = await start(open, model);
   const forget = (file: Awaited<ReturnType<ProjectEngine['stored']>>): void => {
     const { setting: _setting, ...known } = file.coordinator!;
@@ -70,5 +70,6 @@ test('a chat that does not know its setting yet takes over only what it can tell
   await engine.get(ISessionManager).close(engine.sessionId);
   await engine.get(IProjectStoreService).update(engine.projectId, { coordinatorModels: [{ model: 'gamma' }] });
   await engine.restart(forget, file);
-  await until('the change is taken over', async () => (await dataOf(engine)).modelAlias === 'gamma');
+  await until('it knows the new setting', async () => (await engine.stored()).coordinator?.setting?.models[0]?.model === 'gamma');
+  expect((await dataOf(engine)).modelAlias).toBe('alpha');
 });

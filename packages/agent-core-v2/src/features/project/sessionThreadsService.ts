@@ -63,7 +63,7 @@ import { trackPendingWrite } from '#/session/sessionMetadata/sessionMetadataServ
 import { AgentQueues, type QueuedAgentInput } from './agentQueues';
 import { ISessionMainFolderWatch } from './mainFolderWatch';
 import { newProjectMessageId, projectMessageEntry } from './projectMessages';
-import { describeConnectionFailure, isConnectionFailure, readModelFailure, type ModelFailure } from './modelFailure';
+import { describeConnectionFailure, isConnectionFailure } from './modelFailure';
 import { OfflineWaits, type OfflineAgent } from './offlineWaits';
 import { resolveProjectModel, type ProjectModelRequest, type ResolvedProjectModel } from './projectModels';
 import { ISessionProjectService, type FollowedCoordinatorSetting } from './projectSession';
@@ -91,7 +91,6 @@ import {
   type RoleLimits,
   type ThreadCompaction,
   type ThreadContext,
-  type ThreadModelSwitch,
   type ThreadPermissionMode,
   type ThreadTurnEnd,
   type ThreadUsage,
@@ -109,7 +108,7 @@ import {
 import { hasRoleFields } from './projectRoles';
 import { allowsNoChanges } from './roleAccess';
 import { NO_ACCESS } from './roleFields';
-import { fixedLevelOf, thinkingWithin, usableRoleModels, type UsableRoleModel } from './roleModelChoice';
+import { thinkingWithin, usableRoleModels, type UsableRoleModel } from './roleModelChoice';
 import { ISessionMessagingService } from './sessionMessaging';
 import {
   ISessionThreadsService,
@@ -139,19 +138,7 @@ import {
 } from './threadsFile';
 import { openQuestions, questionNote } from './threadQuestions';
 import { isParkedStatus, statusAfterTurn, threadAfterQuit, type ThreadRest } from './threadRest';
-import {
-  firstOtherReset,
-  followsRoleList,
-  isOutOfQuota,
-  modelForNewThread,
-  newModelLimit,
-  newModelPause,
-  nextRoleModel,
-  restoredModel,
-  threadModelsOf,
-  withModelSwitch,
-  withoutModel,
-} from './threadModels';
+import { threadModelsOf } from './threadModels';
 import { THREAD_ROLE_REMOVED, threadRoleBlock } from './threadTask';
 import { readUsageLimit, usageLimitBackoffMs, usageLimitFloorMs, usageLimitResetOf } from './threadUsageLimit';
 
@@ -206,7 +193,7 @@ interface StopRequest {
   readonly by: 'user' | 'coordinator' | 'app';
 }
 
-/** What the first part of a turn leaves to the part that another model does. */
+/** What a turn carries over when it continues after waiting for a connection. */
 interface CarriedTurn {
   readonly reported: boolean;
   readonly explicitStatus?: ProjectThreadStatus;
@@ -251,24 +238,16 @@ interface ThreadRuntime {
   move?: PendingMove;
   /** The turn in which the worktree was last confirmed to still belong to this thread. */
   folderTurnId?: number;
-  /** Set between the failure of a model and the turn in which the next one goes on. */
+  /** Set while a turn that waited for a connection goes on. */
   carried?: CarriedTurn;
   /** The thread wrote to the coordinator in an earlier part of this turn. */
   reportedBefore?: boolean;
-  /** When the present turn began, kept while it goes on after a failed model: its report names only the results added since. */
+  /** When the present turn began, kept while it goes on after waiting: its report names only the results added since. */
   turnStartedAt?: number;
-  /** Models that failed since a turn last came to an end. */
-  readonly triedModels: Set<string>;
-  /** Providers without a connection since a model last answered, and the model that was used before that. */
-  unreached?: { readonly providers: Set<string>; readonly before: ModelUse };
-  /** The turn whose last failure left no other model to go on with. */
-  gaveUpTurn?: number;
   /** Set while the running turn waits for a connection, and then for a free place. */
   offline?: { ready: boolean; readonly resume: () => void };
   /** The last lost connection since a model answered, and since when the agent waits for one. */
   lostConnection?: { error: unknown; readonly providers: Set<string>; since?: number };
-  /** A wait for a usage limit is being checked for another model. */
-  leavingWait?: boolean;
   /** What the role allows during the present turn. */
   roleLimits?: Promise<RoleLimits>;
   limitHits: number;
@@ -405,7 +384,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }));
     this._register(this.projectStore.onDidChangeProject((event) => {
       if (event.projectId !== this.sessionProject.projectId) return;
-      if (event.areas.includes('roles')) this.leaveWaits();
       if (event.areas.includes('meta')) void this.refreshProject();
     }));
     const constraint = permissionCoordinator.constrain?.(({ agentId }) => {
@@ -415,7 +393,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       return { allowedModes: [mode], fallbackMode: mode, reason: `The permission mode of this sub-session is ${mode}.` };
     });
     if (constraint !== undefined) this._register(constraint);
-    this._register(this.providerCatalog.onChanged(() => this.leaveWaits()));
     this._register(this.sessionProject.onDidChangeProjectBinding((projectId) => {
       if (projectId === undefined) {
         for (const threadId of this.threadsById.keys()) this.openGate(threadId);
@@ -539,7 +516,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       role === undefined ? undefined : await this.resolveCustomRole(this.sessionProject.projectId, role);
     const coordinator = this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService).data();
     const requestedThinking = normalizeOptionalString(input.thinking);
-    const { modelId, thinking, fallback, roleModel, movedThinking, modelPauses } = await this.chooseModel(
+    const { modelId, thinking, fallback, movedThinking } = await this.chooseModel(
       normalizeOptionalString(input.model),
       requestedThinking,
       resolvedRole,
@@ -561,9 +538,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       ...(disallowedTools === undefined ? {} : { disallowedTools }),
       ...(modelId === undefined ? {} : { model: modelId }),
       ...(thinking === undefined ? {} : { thinking }),
-      roleModel: roleModel ?? null,
-      ...(modelPauses === undefined ? {} : { modelPauses }),
-      ...(requestedThinking === undefined ? {} : { requestedThinking }),
       ...(autoStart ? { status: 'queued', waitReason: { kind: 'slot' } } : { status: 'idle' }),
       createdAt: now,
       updatedAt: now,
@@ -615,39 +589,27 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     };
   }
 
-  /** The first usable model of the role, or else of the project, unless one was named for this thread. */
+  /** The model of the role or project, unless one was named for this thread. It is never switched afterwards by itself. */
   private async chooseModel(
     explicit: string | undefined,
     requestedThinking: string | undefined,
     role: ResolvedRoleConfig | undefined,
     coordinatorModel: string | undefined,
-  ): Promise<
-    ResolvedProjectModel & Pick<ModelUse, 'modelPauses'> & { readonly roleModel?: string; readonly movedThinking?: MovedThinking }
-  > {
+  ): Promise<ResolvedProjectModel & { readonly movedThinking?: MovedThinking }> {
     const ofRole = (role?.models.length ?? 0) > 0;
     const entries = ofRole ? role!.models : threadModelsOf(this.project);
     const usable = await this.usableModels(entries);
-    const { chosen: listed, modelPauses } =
-      explicit === undefined ? modelForNewThread(usable, [...this.threadsById.values(), this.coordinator]) : {};
-    const setting = ofRole ? 'role_model' : this.project?.defaultThreadModels.length ? 'default_thread_model' : 'coordinator_model';
     const wanted = requestedThinking ?? (ofRole ? undefined : this.levelWithoutModel(role));
     const resolved = await resolveProjectModel(this.providerCatalog, {
-      ...(listed === undefined
-        ? threadModelOf(explicit, role?.model, this.project?.defaultThreadModel, entries[0]?.model ?? coordinatorModel)
-        : { model: listed.item.model, modelSetting: setting }),
-      thinking:
-        requestedThinking ??
-        (listed === undefined ? (role?.thinking ?? this.project?.defaultThreadThinking) : (wanted ?? fixedLevelOf(listed.entry))),
+      ...threadModelOf(explicit, role?.model, this.project?.defaultThreadModel, entries[0]?.model ?? coordinatorModel),
+      thinking: requestedThinking ?? role?.thinking ?? this.project?.defaultThreadThinking,
       thinkingIsStored: requestedThinking === undefined,
     });
-    const chosen = listed ?? usable.find(({ item }) => item.model === resolved.modelId);
+    const chosen = usable.find(({ item }) => item.model === resolved.modelId);
     const inRange = chosen === undefined ? undefined : thinkingWithin(chosen, wanted);
-    const isFirstEntry = explicit === undefined && entries.length > 0 && resolved.fallback === undefined;
     return {
       ...resolved,
       ...(inRange === undefined ? {} : { thinking: inRange.thinking }),
-      ...(listed !== undefined || isFirstEntry ? { roleModel: (listed?.entry ?? entries[0]!).model } : {}),
-      ...(modelPauses === undefined ? {} : { modelPauses }),
       ...(requestedThinking === undefined ? {} : movedThinkingOf(inRange)),
     };
   }
@@ -765,8 +727,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       title,
       ...(role === undefined ? {} : { role: role.id, roleName: role.name, roleLimits: role.limits }),
       ...(model === undefined ? {} : { model }),
-      ...(patch.model === undefined || model === existing.model ? {} : { roleModel: null, modelLimits: undefined, modelPauses: undefined, failedModels: undefined }),
-      ...(patch.thinking === undefined ? {} : { requestedThinking: patch.thinking }),
       thinking,
       rolePrompt,
       ...(disallowedTools === undefined ? {} : { disallowedTools }),
@@ -961,7 +921,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     runtime.rest = undefined;
     runtime.continueTurn = undefined;
     runtime.carried = undefined;
-    runtime.triedModels.clear();
     runtime.parked = true;
     this.closeGate(threadId);
     const turn: ThreadTurnEnd = {
@@ -1439,7 +1398,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         this.armUsageLimit(thread.id);
         if (waitsOffline(this.behindQuestion(thread))) this.waitOfflineAtRest(thread.id, true);
       }
-      this.leaveWaits();
       await this.noteReleasedWorktrees(projectId);
       this.retryDiskWaits();
       this.pump();
@@ -1470,10 +1428,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       this.project = undefined;
       return;
     }
-    const listed = JSON.stringify(threadModelsOf(this.project));
     this.project = await this.projectStore.get(projectId).catch(() => this.project);
     if (!this.open || this.disposed) return;
-    if (listed !== JSON.stringify(threadModelsOf(this.project))) this.leaveWaits();
     for (const threadId of this.threadsById.keys()) this.armUsageLimit(threadId);
     this.pump();
   }
@@ -1545,22 +1501,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     this.followModels(MAIN_AGENT_ID, main);
   }
 
-  /** Chooses the model before each turn, and goes on with another one in the same turn when it fails. */
+  /** Keeps the model of an agent as it is; a step only goes on after waiting for a lost connection. */
   private followModels(agentId: string, handle: IAgentScopeHandle): void {
     const service = handle.accessor.get(IAgentLoopService);
-    service.addLoopHook({
-      id: 'project-model',
-      point: 'turn.starting',
-      hook: async ({ trigger }) => {
-        if (this.sessionProject.projectId === undefined || this.isClosing(agentId)) return undefined;
-        // A message that comes while the chat is opened must not miss a change of the project's setting.
-        if (agentId === MAIN_AGENT_ID) await this.opening;
-        const isNewTurn = trigger !== 'continue' && this.runtimeOf(agentId).carried === undefined;
-        const changed = await this.chooseModelForTurn(agentId, isNewTurn);
-        if (changed || agentId === MAIN_AGENT_ID) service.loop.applyRequesterToTurn();
-        return undefined;
-      },
-    });
     service.addLoopHook({
       id: 'project-model:recovery',
       point: 'step.stopping',
@@ -1585,7 +1528,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (mayComeFromClosing && this.isLoopClosing(agentId)) return;
     if (event.type === 'llm.delta.part') this.noteReached(agentId);
     if (event.type === 'llm.ended' && event.outcome.type === 'done') {
-      this.forgetFailedModels(agentId);
       void this.retryOfflineSoon(agentId);
     }
     if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
@@ -1606,21 +1548,17 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     } else if (event.type === 'turn.ended') {
       this.noteActivity();
       this.offline.leave(agentId);
-      if (agentId === MAIN_AGENT_ID) this.handleCoordinatorTurnEnded(event.turnId, event.outcome);
+      if (agentId === MAIN_AGENT_ID) this.handleCoordinatorTurnEnded(event.outcome);
       else this.handleTurnEnded(agentId, event.turnId, event.outcome);
     }
   }
 
-  private handleCoordinatorTurnEnded(turnId: number, outcome: TurnOutcome): void {
+  private handleCoordinatorTurnEnded(outcome: TurnOutcome): void {
     this.addUsage(MAIN_AGENT_ID, { input: 0, output: 0, cacheRead: 0, cacheCreation: 0, turns: 1 });
     this.endCoordinatorWait();
-    if (outcome.type === 'done' && !isHandedOver(outcome)) this.noteModelWorks(MAIN_AGENT_ID);
-    const failure =
-      outcome.type === 'failed' && this.runtimeOf(MAIN_AGENT_ID).gaveUpTurn !== turnId
-        ? this.noteModelFailure(MAIN_AGENT_ID, outcome.error)
-        : undefined;
-    if (failure === undefined) this.forgetFailedModels(MAIN_AGENT_ID);
-    else void this.goOnWithNextCoordinatorModel(failure, outcome.type === 'failed' ? outcome.error : undefined);
+    if (outcome.type === 'failed' && isConnectionFailure(outcome.error)) {
+      void this.waitForCoordinatorConnectionAtRest(outcome.error);
+    }
     void this.save();
     const loop = this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
     if (loop !== undefined && loop.loop.state.held && loop.loop.state.inbox.normal.length > 0) loop.loop.start();
@@ -1689,15 +1627,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       }
     }
 
-    const failure =
-      outcome.type === 'failed' && stop === undefined && runtime.gaveUpTurn !== turnId
-        ? this.noteModelFailure(threadId, outcome.error)
-        : undefined;
-    const mayGoOn =
-      this.requireThread(threadId).roleModel !== null || (outcome.type === 'failed' && isConnectionFailure(outcome.error));
-    if (failure !== undefined && mayGoOn) {
+    if (outcome.type === 'failed' && stop === undefined && isConnectionFailure(outcome.error)) {
       runtime.phase = 'starting';
-      runtime.started = this.goOnWithNextModel(threadId, turnId, outcome, failure);
+      runtime.started = this.waitForConnectionAtRest(threadId, turnId, outcome.error);
       return;
     }
     this.concludeTurn(threadId, turnId, outcome, stop);
@@ -1707,7 +1639,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     this.addUsage(threadId, { input: 0, output: 0, cacheRead: 0, cacheCreation: 0, turns: 1 });
     this.noteContext(threadId);
     const turn = this.settleTurn(threadId, turnId, outcome, stop);
-    this.forgetFailedModels(threadId);
     this.oweTurnReport(threadId, turnId, turn, stop);
     this.pump();
     void this.save();
@@ -1735,13 +1666,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const { modelAlias: model, thinkingLevel: thinking } = this.readyLoopOf(MAIN_AGENT_ID)?.data() ?? {};
     const known = this.coordinator;
     if (model === undefined || (known.model === model && known.thinking === thinking)) return;
-    if (known.model === undefined) {
-      this.coordinator = { ...known, model, thinking };
-    } else if (known.model === model) {
-      this.coordinator = { ...known, thinking, requestedThinking: thinking };
-    } else {
-      this.coordinator = { ...known, model, thinking, roleModel: null, requestedThinking: undefined, modelPauses: undefined };
-    }
+    this.coordinator = { ...known, model, thinking };
     void this.save();
   }
 
@@ -1751,92 +1676,28 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       void this.save();
       return;
     }
-    const { entry, model, thinking } = applied;
-    this.updateModelUse(MAIN_AGENT_ID, (current) => ({
-      ...current,
-      model,
-      thinking,
-      roleModel: entry,
-      requestedThinking: undefined,
-      modelPauses: undefined,
-    }));
-  }
-
-  /** Also remembers until when the model is out of quota, and how long to stay away from it. */
-  private noteModelFailure(agentId: string, error: unknown): ModelFailure | undefined {
-    const failure = readModelFailure(error);
-    const { model } = this.modelUseOf(agentId);
-    if (failure === undefined || model === undefined) return failure;
-    const limit = readUsageLimit(error);
-    const now = Date.now();
-    this.updateModelUse(agentId, (current) => {
-      const pause = current.modelPauses?.[model];
-      const hits = agentId === MAIN_AGENT_ID ? (pause?.failures ?? 0) : this.runtimeOf(agentId).limitHits;
-      const noted = limit && newModelLimit(limit.retryAfterMs, hits + 1, now);
-      return {
-        ...current,
-        ...(noted === undefined ? {} : { modelLimits: { ...current.modelLimits, [model]: noted } }),
-        modelPauses: { ...current.modelPauses, [model]: newModelPause(pause, noted, now) },
-      };
-    });
-    return failure;
-  }
-
-  /** The model finished a turn, so its limit is over for every agent. */
-  private noteModelWorks(agentId: string): void {
-    const { model } = this.modelUseOf(agentId);
-    if (model === undefined) return;
-    for (const id of [MAIN_AGENT_ID, ...this.threadsById.keys()]) {
-      const { modelLimits, modelPauses } = id === MAIN_AGENT_ID ? this.coordinator : this.requireThread(id);
-      const paused = id === agentId && modelPauses?.[model] !== undefined;
-      if (modelLimits?.[model] === undefined && !paused) continue;
-      this.updateModelUse(id, (current) => ({
-        ...current,
-        modelLimits: withoutModel(current.modelLimits, model),
-        ...(paused ? { modelPauses: withoutModel(current.modelPauses, model) } : {}),
-      }));
-    }
-  }
-
-  /** Once a model has answered, or the turn is over, every model may be tried again. */
-  private forgetFailedModels(agentId: string): void {
-    const runtime = this.runtimeOf(agentId);
-    runtime.triedModels.clear();
-    runtime.unreached = undefined;
+    const { model, thinking } = applied;
+    this.updateModelUse(MAIN_AGENT_ID, (current) => ({ ...current, model, thinking }));
   }
 
   /**
-   * A model failed in the middle of a turn: the turn goes on with the next one, or waits when none can be reached.
-   * The model that is used then is the one of the turn from its next step on.
+   * Only a lost connection keeps the step open, waiting for the network on the same model.
+   * Every other failure is left to the loop, which ends the turn with the original error.
    */
   private async recoverStep(
     agentId: string,
     service: IAgentLoopService,
-    { turnId, draft }: StepStoppingEvent,
+    { draft }: StepStoppingEvent,
     signal: AbortSignal,
   ): Promise<StepStoppingVerdict | undefined> {
     if (draft.type !== 'failed' || signal.aborted || this.sessionProject.projectId === undefined) return undefined;
     if (this.isClosing(agentId) || (agentId !== MAIN_AGENT_ID && !this.threadsById.has(agentId))) return undefined;
     try {
-      const failure = this.noteModelFailure(agentId, draft.error);
-      if (failure === undefined) return undefined;
-      const { model } = this.modelUseOf(agentId);
-      const isOver = (): boolean =>
-        signal.aborted || this.isClosing(agentId) || this.modelUseOf(agentId).model !== model;
       await this.noteConnection(agentId, draft.error);
-      if (model !== undefined) this.runtimeOf(agentId).triedModels.add(model);
-      const next = await this.nextModelOf(agentId, this.runtimeOf(agentId).triedModels);
-      if (isOver()) return undefined;
-      if (next !== undefined) {
-        await this.useRoleModel(agentId, next, failure, () => signal.aborted || this.isClosing(agentId));
-      } else if (isConnectionFailure(draft.error)) {
-        await this.waitForConnection(agentId, signal);
-      } else {
-        this.runtimeOf(agentId).gaveUpTurn = turnId;
-        return undefined;
-      }
+      if (!isConnectionFailure(draft.error)) return undefined;
+      await this.waitForConnection(agentId, signal);
     } catch (error) {
-      this.log.warn('could not go on after a model had failed', { agentId, error: errorText(error) });
+      this.log.warn('could not wait for a connection after a model failure', { agentId, error: errorText(error) });
       return undefined;
     }
     if (signal.aborted || this.isClosing(agentId)) return undefined;
@@ -1844,23 +1705,18 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     return { type: 'continue', cause: { by: 'project', reason: 'model_failed' } };
   }
 
-  /** Remembers which providers cannot be reached, so that another model of theirs is not tried either. */
+  /** Records which provider could not be reached, so the offline waiters know it; other errors clear a lost connection. */
   private async noteConnection(agentId: string, error: unknown): Promise<void> {
     const runtime = this.runtimeOf(agentId);
     if (!isConnectionFailure(error)) {
       this.noteReached(agentId);
-      runtime.unreached = undefined;
       return;
     }
-    const { modelPauses, ...before } = this.modelUseOf(agentId);
-    const { model } = before;
-    runtime.unreached ??= { providers: new Set(), before: { ...before, modelPauses: withoutModel(modelPauses, model) } };
-    const { providers } = runtime.unreached;
-    const models = await this.providerCatalog.listModels().catch(() => []);
-    const provider = models.find((item) => item.model === model)?.provider;
-    if (provider !== undefined) providers.add(provider);
+    const { model } = this.modelUseOf(agentId);
     runtime.lostConnection ??= { error, providers: new Set() };
     runtime.lostConnection.error = error;
+    const models = await this.providerCatalog.listModels().catch(() => []);
+    const provider = models.find((item) => item.model === model)?.provider;
     if (provider !== undefined) runtime.lostConnection.providers.add(provider);
   }
 
@@ -1906,7 +1762,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   /** The turn stays open meanwhile, so nothing is reported as failed; a waiting thread gives up its place. */
   private async waitForConnection(agentId: string, signal: AbortSignal): Promise<void> {
     const runtime = this.runtimeOf(agentId);
-    await this.goBackAfterUnreached(agentId);
     if (signal.aborted) return;
     await new Promise<void>((resolve) => {
       const aborted = onAbort(signal, () => {
@@ -1942,21 +1797,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       });
       this.pump();
     });
-  }
-
-  /** Back to the model that was used before the connection was lost; then every model may be tried again. */
-  private async goBackAfterUnreached(agentId: string): Promise<void> {
-    const before = this.runtimeOf(agentId).unreached?.before;
-    this.forgetFailedModels(agentId);
-    if (before === undefined) return;
-    const loop = this.readyLoopOf(agentId);
-    const { model, thinking, roleModel, modelSwitches, modelPauses } = before;
-    if (loop !== undefined && model !== undefined && loop.data().modelAlias !== model) {
-      await loop.setModel(model);
-      if (thinking !== undefined) loop.setThinking(thinking);
-    }
-    this.updateModelUse(agentId, (current) => ({ ...current, model, thinking, roleModel, modelSwitches, modelPauses }));
-    if (agentId !== MAIN_AGENT_ID) this.noteContext(agentId);
   }
 
   private showOffline(agentId: string, retryAt: number | undefined): void {
@@ -2005,71 +1845,37 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     );
   }
 
-  /** Its turn failed outside of a step, for example while the conversation was compacted. */
-  private async goOnWithNextCoordinatorModel(failure: ModelFailure, error: unknown): Promise<void> {
-    const { triedModels } = this.runtimeOf(MAIN_AGENT_ID);
-    const { model } = this.modelUseOf(MAIN_AGENT_ID);
-    if (model !== undefined) triedModels.add(model);
+  /** Its turn failed outside of a step, for example while the conversation was compacted: wait on the same model. */
+  private async waitForCoordinatorConnectionAtRest(error: unknown): Promise<void> {
     const isOver = (): boolean => this.isClosing(MAIN_AGENT_ID) || this.sessionProject.projectId === undefined;
     try {
       await this.noteConnection(MAIN_AGENT_ID, error);
-      const next = await this.nextModelOf(MAIN_AGENT_ID, triedModels);
       const loop = this.readyLoopOf(MAIN_AGENT_ID);
-      if (loop === undefined || isOver() || this.modelUseOf(MAIN_AGENT_ID).model !== model) {
-        this.forgetFailedModels(MAIN_AGENT_ID);
-        return;
-      }
+      await loop?.loop.waitForIdle();
+      if (loop === undefined || isOver() || !loop.canDispatchImmediately()) return;
       const goOn = (): void => {
         this.endCoordinatorWait();
         if (!isOver() && loop.canDispatchImmediately()) loop.continueTurn();
       };
-      if (next !== undefined) {
-        await this.useRoleModel(MAIN_AGENT_ID, next, failure, isOver);
-        goOn();
-        return;
-      }
-      await this.goBackAfterUnreached(MAIN_AGENT_ID);
-      if (!isConnectionFailure(error) || isOver() || !loop.canDispatchImmediately()) return;
       this.waitOffline(MAIN_AGENT_ID, { show: (retryAt) => this.showOffline(MAIN_AGENT_ID, retryAt), goOn });
     } catch (caught) {
-      this.log.warn('could not go on with the next model of the coordinator', { error: errorText(caught) });
+      this.log.warn('could not wait for a connection of the coordinator', { error: errorText(caught) });
     }
   }
 
-  /**
-   * The model of a turn failed: the next one of the role goes on with the same conversation, and the thread keeps its
-   * place meanwhile. Without a next one, or when the thread was stopped or changed by hand, the turn is over.
-   */
-  private async goOnWithNextModel(
-    threadId: string,
-    turnId: number,
-    outcome: TurnOutcome,
-    failure: ModelFailure,
-  ): Promise<void> {
+  /** A thread whose turn lost its connection outside of a step waits on the same model and goes on when it is back. */
+  private async waitForConnectionAtRest(threadId: string, turnId: number, error: unknown): Promise<void> {
     const runtime = this.runtimeOf(threadId);
     const { epoch } = runtime;
-    const { model } = this.requireThread(threadId);
-    if (model !== undefined) runtime.triedModels.add(model);
     const isOver = (): boolean =>
       this.closing || this.disposed || runtime.epoch !== epoch || this.runtimes.get(threadId) !== runtime;
-    let goesOn = false;
-    let waits = false;
-    try {
-      const error = outcome.type === 'failed' ? outcome.error : undefined;
-      await this.noteConnection(threadId, error);
-      const next = await this.nextModelOf(threadId, runtime.triedModels);
-      await this.agentLifecycle.handleOf(threadId)?.accessor.get(IAgentLoopService).loop.waitForIdle();
-      if (next !== undefined && !isOver() && this.requireThread(threadId).model === model) {
-        await this.useRoleModel(threadId, next, failure, isOver);
-        goesOn = true;
-      } else if (next === undefined && !isOver() && isConnectionFailure(error)) {
-        await this.goBackAfterUnreached(threadId);
-        waits = true;
-      }
-    } catch (error) {
-      this.log.warn('could not go on with the next model of the role', { threadId, error: errorText(error) });
-    }
     const messaging = this.messagingRef.current;
+    try {
+      await this.noteConnection(threadId, error);
+      await this.agentLifecycle.handleOf(threadId)?.accessor.get(IAgentLoopService).loop.waitForIdle();
+    } catch (caught) {
+      this.log.warn('could not wait for a connection of the thread', { threadId, error: errorText(caught) });
+    }
     if (isOver()) {
       messaging?.clearTurnTracking(threadId, turnId);
       if (!this.closing && !this.disposed && this.threadsById.has(threadId) && runtime.phase === 'idle') {
@@ -2077,24 +1883,14 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       }
       return;
     }
-    if (!goesOn && !waits) {
-      runtime.phase = 'idle';
-      this.concludeTurn(threadId, turnId, outcome, undefined);
-      return;
-    }
     runtime.carried = {
       reported: runtime.reportedBefore === true || messaging?.hasSentToCoordinatorInTurn(threadId, turnId) === true,
       explicitStatus: runtime.explicitStatus,
     };
     messaging?.clearTurnTracking(threadId, turnId);
-    if (waits) {
-      runtime.phase = 'idle';
-      this.waitOfflineAtRest(threadId, false);
-      this.pump();
-      return;
-    }
-    runtime.continueTurn = 'retry';
-    this.startThread(threadId);
+    runtime.phase = 'idle';
+    this.waitOfflineAtRest(threadId, false);
+    this.pump();
   }
 
   private async roleModelsOf(thread: ProjectThreadRecord): Promise<readonly ProjectRoleModel[]> {
@@ -2104,7 +1900,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     return role?.models ?? [];
   }
 
-  /** The list that an agent follows; a role without models has that of the project. */
+  /** The models and thinking ranges a thread has configured; a role without models has those of the project. */
   private async modelEntriesOf(
     agentId: string,
     ofRole?: readonly ProjectRoleModel[],
@@ -2112,120 +1908,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (agentId === MAIN_AGENT_ID) return this.project?.coordinatorModels ?? [];
     const own = ofRole ?? (await this.roleModelsOf(this.requireThread(agentId)));
     return own.length > 0 ? own : threadModelsOf(this.project);
-  }
-
-  private async nextModelOf(agentId: string, tried: ReadonlySet<string>): Promise<UsableRoleModel | undefined> {
-    const entries = await this.modelEntriesOf(agentId);
-    const usable = await this.usableModels(entries);
-    if (agentId !== MAIN_AGENT_ID && !this.threadsById.has(agentId)) return undefined;
-    const use = this.modelUseOf(agentId);
-    const unreached = this.runtimeOf(agentId).unreached?.providers;
-    const reachable = usable.filter(({ item }) => unreached?.has(item.provider) !== true);
-    return followsRoleList(use, entries) ? nextRoleModel(entries, reachable, use, tried) : undefined;
-  }
-
-  /** Switches the model the way a user does it in a chat, so that the next one gets the conversation in its own form. */
-  private async useRoleModel(
-    agentId: string,
-    next: UsableRoleModel,
-    reason: ThreadModelSwitch['reason'],
-    isOver: () => boolean,
-  ): Promise<void> {
-    const before = this.modelUseOf(agentId);
-    const { thinking } = thinkingWithin(next, before.requestedThinking);
-    const to = next.item.model;
-    const loop = this.readyLoopOf(agentId);
-    if (loop !== undefined) {
-      await loop.setModel(to);
-      if (isOver()) return;
-      if (thinking !== undefined) loop.setThinking(thinking);
-    }
-    this.updateModelUse(agentId, (current) => ({
-      ...current,
-      model: to,
-      thinking: agentId === MAIN_AGENT_ID ? loop?.data().thinkingLevel : thinking,
-      roleModel: next.entry.model,
-      modelSwitches: withModelSwitch(current, to, reason),
-    }));
-    if (agentId !== MAIN_AGENT_ID) this.noteContext(agentId);
-  }
-
-  /** Returns whether the model changed. */
-  private async chooseModelForTurn(agentId: string, isNewTurn: boolean): Promise<boolean> {
-    const { epoch } = this.runtimeOf(agentId);
-    if (await this.leaveUnusableModel(agentId, epoch)) return true;
-    return isNewTurn && (await this.returnToEarlierModel(agentId, epoch));
-  }
-
-  /** Before a turn: a model that was removed, signed out or is known to be out of quota is not even tried. */
-  private async leaveUnusableModel(agentId: string, epoch: number): Promise<boolean> {
-    const isOver = (): boolean => this.runtimeOf(agentId).epoch !== epoch || this.closing || this.disposed;
-    try {
-      const { model, roleModel, modelLimits } = this.modelUseOf(agentId);
-      if (model === undefined || roleModel === null) return false;
-      const isThere = (await usableRoleModels(this.providerCatalog, [{ model }])).length > 0;
-      if (isThere && !isOutOfQuota(modelLimits, model)) return false;
-      const next = await this.nextModelOf(agentId, new Set());
-      if (next === undefined || isOver()) return false;
-      await this.useRoleModel(agentId, next, isThere ? 'quota' : 'unavailable', isOver);
-      return true;
-    } catch (error) {
-      this.log.warn('could not check the model of a project agent', { agentId, error: errorText(error) });
-      return false;
-    }
-  }
-
-  /** Between two turns an agent goes back to the first model of its list that can be used again. */
-  private async returnToEarlierModel(agentId: string, epoch: number): Promise<boolean> {
-    const isOver = (): boolean => this.runtimeOf(agentId).epoch !== epoch || this.closing || this.disposed;
-    try {
-      const { roleModel, modelPauses, modelSwitches } = this.modelUseOf(agentId);
-      if (roleModel === null || (modelPauses === undefined && modelSwitches === undefined)) return false;
-      const entries = await this.modelEntriesOf(agentId);
-      const usable = await this.usableModels(entries);
-      if (isOver()) return false;
-      const earlier = restoredModel(entries, usable, this.modelUseOf(agentId));
-      if (earlier === undefined) return false;
-      await this.useRoleModel(agentId, earlier, 'restored', isOver);
-      return true;
-    } catch (error) {
-      this.log.warn('could not go back to an earlier model', { agentId, error: errorText(error) });
-      return false;
-    }
-  }
-
-  /** A thread need not wait for a usage limit when its role has another model by now. */
-  private leaveWaits(): void {
-    if (!this.open || this.closing || this.disposed) return;
-    for (const threadId of this.threadsById.keys()) void this.leaveWait(threadId);
-  }
-
-  private async leaveWait(threadId: string): Promise<void> {
-    const runtime = this.runtimeOf(threadId);
-    const { epoch } = runtime;
-    const isOver = (): boolean =>
-      this.closing || this.disposed || this.deleting.has(threadId) || runtime.epoch !== epoch;
-    const waits = (): boolean => {
-      const thread = this.threadsById.get(threadId);
-      if (thread === undefined || isOver() || runtime.phase !== 'idle') return false;
-      return waitsForUsageLimit(this.behindQuestion(thread));
-    };
-    if (runtime.leavingWait === true || !waits()) return;
-    runtime.leavingWait = true;
-    try {
-      const { model, failedModels = [] } = this.requireThread(threadId);
-      const next = await this.nextModelOf(threadId, new Set(failedModels));
-      if (next === undefined || !waits() || this.requireThread(threadId).model !== model) return;
-      await this.useRoleModel(threadId, next, 'quota', isOver);
-      if (!waits()) return;
-      this.goOn(threadId, 'retry');
-      this.pump();
-      await this.save();
-    } catch (error) {
-      this.log.warn('could not leave the wait for a usage limit', { threadId, error: errorText(error) });
-    } finally {
-      runtime.leavingWait = undefined;
-    }
   }
 
   /** Reads the role again for each turn, so that a change of it applies from the next turn on. */
@@ -2308,22 +1990,18 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       status = runtime.explicitStatus ?? 'idle';
       turn = { outcome: 'completed', turnNumber: turnId, at };
       runtime.limitHits = 0;
-      this.noteModelWorks(threadId);
     } else if (outcome.type === 'failed') {
       turn = { outcome: 'failed', reason: errorText(outcome.error ?? 'Unknown error'), ...steps, at };
       const limit = readUsageLimit(outcome.error);
-      const waitsForOther = readModelFailure(outcome.error) !== undefined && firstOtherReset(thread, at, false) !== undefined;
-      status = limit === undefined && !waitsForOther ? 'failed' : 'queued';
-      if (status === 'queued') {
+      status = limit === undefined ? 'failed' : 'queued';
+      if (limit !== undefined) {
         runtime.limitHits += 1;
         runtime.continueTurn = 'retry';
         const wait =
-          limit?.retryAfterMs === undefined
-            ? limit && this.backoffWhenContinuing(runtime)
+          limit.retryAfterMs === undefined
+            ? this.backoffWhenContinuing(runtime)
             : Math.max(limit.retryAfterMs, usageLimitFloorMs(runtime.limitHits));
-        const other = firstOtherReset(thread, at, this.project?.continueAfterLimitReset !== true);
-        const resets = [wait === undefined ? undefined : at + wait, other].filter((time) => time !== undefined);
-        waitReason = { kind: 'usage_limit', ...(resets.length === 0 ? {} : { resumeAt: Math.min(...resets) }) };
+        waitReason = { kind: 'usage_limit', ...(wait === undefined ? {} : { resumeAt: at + wait }) };
       }
     } else if (outcome.type === 'aborted') {
       const byUser = isUserCancellation(outcome.reason);
@@ -2343,7 +2021,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       ...current,
       status,
       waitReason,
-      failedModels: waitReason === undefined || runtime.triedModels.size === 0 ? undefined : [...runtime.triedModels],
       lastTurn: turn,
       turnProgress: undefined,
       turnIntro: undefined,
@@ -2859,8 +2536,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   private async runThread(threadId: string, epoch: number): Promise<void> {
     const runtime = this.runtimeOf(threadId);
-    await this.leaveUnusableModel(threadId, epoch);
-    if (runtime.epoch !== epoch) return;
     const reason = await this.prepareThread(threadId, epoch);
     if (runtime.epoch !== epoch) return;
     if (reason !== undefined) {
@@ -3463,7 +3138,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private runtimeOf(threadId: string): ThreadRuntime {
     let runtime = this.runtimes.get(threadId);
     if (runtime === undefined) {
-      runtime = { phase: 'idle', epoch: 0, notes: [], triedModels: new Set(), limitHits: 0 };
+      runtime = { phase: 'idle', epoch: 0, notes: [], limitHits: 0 };
       this.runtimes.set(threadId, runtime);
     }
     return runtime;

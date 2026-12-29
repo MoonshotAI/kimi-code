@@ -198,7 +198,7 @@ export interface ProjectRoleEntry {
   readonly color?: ProjectColor;
   readonly tools?: readonly string[];
   readonly disallowedTools?: readonly string[];
-  /** Tried in order; empty means the same model as the project. */
+  /** First entry is the model of the role; empty means the same model as the project. Never switched automatically. */
   readonly models: readonly ProjectRoleModel[];
   /** The first entry of `models`. */
   readonly model?: string;
@@ -235,7 +235,7 @@ export interface KimiProjectMeta {
   readonly workspaceId?: string;
   readonly workspacePath?: string;
   readonly coordinatorSessionId?: string;
-  /** Tried in order, like those of a role; empty means the app's default model. */
+  /** First entry is the model of the coordinator; empty means the app's default model. Never switched automatically. */
   readonly coordinatorModels: readonly ProjectRoleModel[];
   /** The first entry of `coordinatorModels`. */
   readonly coordinatorModel?: string;
@@ -479,52 +479,23 @@ export interface ThreadWrapUp {
   readonly updatedAt: number;
 }
 
-/** A model that is out of quota. */
-export interface ModelLimit {
-  readonly until: number;
-  /** When the limit was hit. */
-  readonly at: number;
-  /** The provider named the time; otherwise the app chose it. */
-  readonly named?: true;
-}
-
-/** A model that was left because it failed. */
-export interface ModelPause {
-  /** Before that it is not tried again on the way back to the top of the list. */
-  readonly until: number;
-  /** How often it failed since it last finished a turn. */
-  readonly failures: number;
-}
-
-/** A thread or the coordinator went on with another model of its list; `restored`: back with an earlier one. */
+/** Record of an earlier automatic model switch; kept for compatibility with stored history, never added any more. */
 export interface ThreadModelSwitch {
   readonly from: string;
   readonly to: string;
   readonly reason: 'quota' | 'unavailable' | 'failed' | 'restored';
   readonly at: number;
-  /** When the first model may be used again, if its provider said so. */
   readonly resetsAt?: number;
 }
 
 export type ThreadPermissionMode = 'yolo' | 'auto';
 
-/** Which model an agent uses and how it got it. */
+/** Which model an agent uses. */
 export interface ModelUse {
   readonly model?: string;
   readonly thinking?: string;
-  /** Newest last, at most 20. */
+  /** Only from earlier versions, newest last; models no longer switch automatically. */
   readonly modelSwitches?: readonly ThreadModelSwitch[];
-
-  // The rest is only for the engine and not sent to clients.
-
-  /** The entry of the list that gave the model; null: the model was chosen otherwise. Absent in older files. */
-  readonly roleModel?: string | null;
-  /** The level that was asked for; another model of the list gets it too, if it has it. */
-  readonly requestedThinking?: string;
-  /** By model id. */
-  readonly modelLimits?: Readonly<Record<string, ModelLimit>>;
-  /** By model id: those that were left and when they may be tried again. */
-  readonly modelPauses?: Readonly<Record<string, ModelPause>>;
 }
 
 /** What the project says about the models of its coordinator. */
@@ -585,8 +556,6 @@ export interface ProjectThreadRecord extends ModelUse {
 
   // The rest is only for the engine and not sent to clients.
 
-  /** While the thread waits for a usage limit: the models that failed in the turn it waits to go on with. */
-  readonly failedModels?: readonly string[];
   /** What the role allowed at the last turn; stays when the role is deleted. */
   readonly roleLimits?: RoleLimits;
   readonly createdAt: number;

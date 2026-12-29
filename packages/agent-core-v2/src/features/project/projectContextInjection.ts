@@ -19,7 +19,6 @@ import { formatCoordinatorState, formatThreadState } from './projectStateText';
 import { IProjectWorktreeService } from './projectWorktrees';
 import { describeRoleAccess } from './roleFields';
 import { ISessionThreadsService } from './sessionThreads';
-import { threadModelsOf } from './threadModels';
 import { missingThreadTask } from './threadTask';
 import { sortByAttention } from './threadOverview';
 import {
@@ -231,8 +230,6 @@ export class AgentProjectContextInjectionService
     return formatCoordinatorState({
       mode: snapshot.meta.worktree?.mode ?? DEFAULT_WORKTREE_SETTINGS.mode,
       canUseWorktrees: repo?.isRepo === true && repo.unavailableReason === undefined,
-      firstModelOf: (role) =>
-        (snapshot.roles.find(({ id }) => id === role)?.models[0] ?? threadModelsOf(snapshot.meta)[0])?.model,
       continuesAfterLimit: snapshot.meta.continueAfterLimitReset === true,
       threads,
       ...(merge === undefined ? {} : { merge }),
@@ -384,7 +381,7 @@ function formatRoleLine(role: ProjectRoleEntry): string {
     if (from === to) return from === undefined ? model : `${model}, thinking ${from}`;
     return `${model}, thinking ${from ?? 'lowest'} to ${to ?? 'highest'}`;
   });
-  const model = models.length === 0 ? '' : ` [${models.length === 1 ? 'model' : 'models, in this order'}: ${models.join('; ')}]`;
+  const model = models.length === 0 ? '' : ` [${models.length === 1 ? 'model' : 'models, first one used'}: ${models.join('; ')}]`;
   const lists = [
     role.tools === undefined ? undefined : `only these tools: ${role.tools.join(', ')}`,
     role.disallowedTools === undefined ? undefined : `without these tools: ${role.disallowedTools.join(', ')}`,

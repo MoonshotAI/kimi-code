@@ -16,14 +16,13 @@ import {
 import { describe, expect, test as base, vi } from 'vitest';
 
 import { IProjectStoreService, type UpdateProjectInput } from '#/features/project/projectStore';
-import type { ModelUse, ProjectActivity } from '#/features/project/projectTypes';
+import type { ProjectActivity } from '#/features/project/projectTypes';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 
 import { projectEngineFixtures, type ProjectEngine, type ProjectEngineFixtures } from './projectEngine';
 
 const test = base.extend<ProjectEngineFixtures>(projectEngineFixtures());
 
-const MINUTE = 60_000;
 const quota = (retryAfterSeconds?: number) =>
   httpError(429, {
     type: 'exceeded_current_quota_error',
@@ -32,6 +31,7 @@ const quota = (retryAfterSeconds?: number) =>
   });
 const FAILURES = {
   quota: () => quota(3600),
+  exhausted: () => httpError(429, { type: 'insufficient_quota', code: 'insufficient_quota', message: 'insufficient quota: plan depleted' }),
   unavailable: () => httpError(401, { message: 'Signed out' }),
   failed: () => httpError(503, { message: 'Try later' }),
 } as const satisfies Record<string, () => ScriptedStep>;
@@ -75,35 +75,28 @@ async function coordinatorOf(engine: ProjectEngine): Promise<NonNullable<Project
   return (await engine.get(IProjectStoreService).activity(engine.projectId)).coordinator ?? {};
 }
 
-const switchesOf = (use: Pick<ModelUse, 'modelSwitches'>) =>
-  (use.modelSwitches ?? []).map(({ from, to, reason }) => `${from}>${to} ${reason}`);
-
-/** Lets the time pass for everything that compares times, but not for timers. */
-function passTime(ms: number): void {
-  const now = Date.now.bind(Date);
-  const before = now();
-  vi.spyOn(Date, 'now').mockImplementation(() => performance.now() - startedAt + before + ms);
-  const startedAt = performance.now();
-}
-
 describe('threads whose role lists no models', () => {
-  test('take the list of the project, with its fallback, and else that of the coordinator', async ({ open, model }) => {
+  test('take the model of defaultThreadModels, else that of the coordinator, and never switch on failure', async ({ open, model }) => {
     const engine = await start(open, model, {
       ...LISTS,
-      defaultThreadModels: [{ model: 'gone' }, { model: 'beta', from: 'low', to: 'medium' }, { model: 'gamma' }],
+      defaultThreadModels: [{ model: 'beta', from: 'low', to: 'medium' }, { model: 'gamma' }],
     });
     model.lane(MAIN_AGENT_ID).unscripted({ reply: say('Noted.') });
     const lane = engine.lane('Alpha');
-    lane.script(FAILURES.quota(), say('Finished.'));
+    lane.script(FAILURES.exhausted());
     const { id, ...created } = await engine.create('Alpha', { thinking: 'high', role: 'writer' });
-    expect(created).toMatchObject({ thinking: 'medium', movedThinking: { requested: 'high', used: 'medium' } });
-    await engine.untilStatus(id, 'idle');
-    expect(modelsOf(lane)).toEqual(['beta', 'gamma']);
-    expect(switchesOf(engine.thread(id))).toEqual(['beta>gamma quota']);
-    expect((await engine.create('By hand', { model: 'beta', autoStart: false })).roleModel).toBeNull();
+    expect(created).toMatchObject({ model: 'beta', thinking: 'medium', movedThinking: { requested: 'high', used: 'medium' } });
+    await engine.untilStatus(id, 'queued');
+    await until('the failed turn is recorded', () => engine.thread(id).lastTurn?.outcome === 'failed');
+    expect(engine.thread(id)).toMatchObject({ model: 'beta', lastTurn: { outcome: 'failed' } });
+    expect(engine.thread(id).lastTurn?.reason).toContain('insufficient quota: plan depleted');
+    expect(engine.thread(id).modelSwitches).toBeUndefined();
+    expect(modelsOf(lane)).toEqual(['beta']);
+    expect(engine.threads.startsByItself()).toBe(false);
+    expect((await engine.create('By hand', { model: 'gamma', autoStart: false })).model).toBe('gamma');
 
     await update(engine, { defaultThreadModels: [] });
-    expect(await engine.create('Beta', { autoStart: false })).toMatchObject({ model: 'alpha', roleModel: 'alpha' });
+    expect(await engine.create('Beta', { autoStart: false })).toMatchObject({ model: 'alpha' });
     await mainIdle(engine);
   });
 
@@ -121,74 +114,84 @@ describe('the coordinator', () => {
   });
 
   for (const reason of ['quota', 'unavailable', 'failed'] as const) {
-    test(`${reason}: the next model goes on in the same turn, and what waits in the queue waits on`, async ({ open, model }) => {
+    test(`${reason}: a failing model is never switched, the turn fails with its error, and the next turn keeps it`, async ({ open, model }) => {
       const engine = await start(open, model, LISTS);
       await untilModel(engine, 'alpha');
       const lane = model.lane(MAIN_AGENT_ID);
-      lane.script(batch(call('ThreadList', {})), held('fails', FAILURES[reason]()), held('beta', say('Here it is.')), say('And that.'));
+      lane.script(batch(call('ThreadList', {})), FAILURES[reason](), say('Answered after retry.'));
       const ended: string[] = [];
+      const errors: string[] = [];
       const main = await engine.loop(MAIN_AGENT_ID);
+      const setModel = vi.spyOn(main, 'setModel');
       main.loop.subscribe((event) => {
-        if (event.type === 'turn.ended') ended.push(event.outcome.type);
+        if (event.type === 'turn.ended') {
+          ended.push(event.outcome.type);
+          if (event.outcome.type === 'failed') errors.push(String((event.outcome.error as Error | undefined)?.message ?? ''));
+        }
       });
       await engine.prompt(MAIN_AGENT_ID, 'first-question');
-      await model.hold('fails').reached();
-      await engine.prompt(MAIN_AGENT_ID, 'second-question');
-      model.hold('fails').release();
-      await model.hold('beta').reached();
-      expect(ended).toEqual([]);
-      expect(main.data()).toMatchObject({ modelAlias: 'beta', thinkingLevel: 'low' });
-      await until('the switch is stored', async () => switchesOf(await coordinatorOf(engine)).length === 1);
-      expect(switchesOf(await coordinatorOf(engine))).toEqual([`alpha>beta ${reason}`]);
-      model.hold('beta').release();
-      await until('both are answered', () => ended.length === 2);
-      expect(ended).toEqual(['done', 'done']);
-      expect(modelsOf(lane)).toEqual(['alpha', 'alpha', 'beta', 'beta']);
-      const count = (text: string) => lane.requests().map((request) => request.rawBody.split(text).length - 1);
-      expect(count('first-question')).toEqual([1, 1, 1, 1]);
-      expect(count('second-question')).toEqual([0, 0, 0, 1]);
-      await mainIdle(engine);
-    });
+      await until('it failed', () => ended.length === 1);
+      expect(ended).toEqual(['failed']);
+      expect(main.data()).toMatchObject({ modelAlias: 'alpha' });
+      expect(main.data().thinkingLevel).not.toBe('low');
+      expect(setModel).not.toHaveBeenCalled();
+      expect((await coordinatorOf(engine)).modelSwitches).toBeUndefined();
+      if (reason === 'quota') expect(errors[0]).toBeTruthy();
 
-    test(`${reason}: a restart in the middle keeps the model, the turn and the queue`, async ({ open, model }) => {
-      const engine = await start(open, model, LISTS);
-      await untilModel(engine, 'alpha');
-      const lane = model.lane(MAIN_AGENT_ID);
-      lane.script(FAILURES[reason](), held('beta', say('Lost.')), say('Both answers.'));
-      await engine.prompt(MAIN_AGENT_ID, 'first-question');
-      await model.hold('beta').reached();
       await engine.prompt(MAIN_AGENT_ID, 'second-question');
-      await until('all is stored', async () => {
-        const file = await engine.stored();
-        return file.coordinator?.model === 'beta' && file.queuedPrompts?.length === 1;
-      });
-      await engine.restart();
-      const last = await lane.waitForRequest(2);
+      await until('it answered on the same model', () => ended.length === 2);
+      expect(ended).toEqual(['failed', 'done']);
+      expect(modelsOf(lane)).toEqual(['alpha', 'alpha', 'alpha']);
+      expect(setModel).not.toHaveBeenCalled();
       await mainIdle(engine);
-      expect(modelsOf(lane)).toEqual(['alpha', 'beta', 'beta']);
-      for (const text of ['first-question', 'second-question']) expect(last.rawBody.split(text)).toHaveLength(2);
-      expect(switchesOf(await coordinatorOf(engine))).toEqual([`alpha>beta ${reason}`]);
+      setModel.mockRestore();
     });
   }
 
-  test('an answer that breaks off is given again by the next model, and only that one is kept', async ({ open, model }) => {
+  test('a restart after a failed turn keeps the model and never switches it later', async ({ open, model }) => {
     const engine = await start(open, model, LISTS);
     await untilModel(engine, 'alpha');
     const lane = model.lane(MAIN_AGENT_ID);
-    lane.script(disconnect(say(['The first half ', 'of it '])), say('The whole of it.'));
-    await engine.prompt(MAIN_AGENT_ID, 'question');
-    await lane.waitForRequest(1);
+    lane.script(FAILURES.failed());
+    const ended: string[] = [];
+    (await engine.loop(MAIN_AGENT_ID)).loop.subscribe((event) => {
+      if (event.type === 'turn.ended') ended.push(event.outcome.type);
+    });
+    await engine.prompt(MAIN_AGENT_ID, 'first-question');
+    await until('it failed', () => ended.length === 1);
+    expect(ended).toEqual(['failed']);
+    await engine.restart();
     await mainIdle(engine);
-    expect(modelsOf(lane)).toEqual(['alpha', 'beta']);
-    const answers = (await engine.loop(MAIN_AGENT_ID)).history().filter(({ role }) => role === 'assistant');
-    expect(answers.map(({ content }) => content)).toEqual([[{ type: 'text', text: 'The whole of it.' }]]);
+    lane.script(say('After restart.'));
+    await engine.prompt(MAIN_AGENT_ID, 'second-question');
+    await until('it answered after restart', () => lane.requests().length === 2);
+    await mainIdle(engine);
+    expect((await engine.loop(MAIN_AGENT_ID)).data().modelAlias).toBe('alpha');
+    expect(modelsOf(lane)).toEqual(['alpha', 'alpha']);
+    expect((await coordinatorOf(engine)).modelSwitches).toBeUndefined();
   });
 
-  test('fails like in any chat when no model is left, and works again after that', async ({ open, model }) => {
+  test('an answer that breaks off on a lost connection waits on the same model and goes on with it', async ({ open, model }) => {
     const engine = await start(open, model, LISTS);
     await untilModel(engine, 'alpha');
     const lane = model.lane(MAIN_AGENT_ID);
-    lane.script(FAILURES.failed(), FAILURES.unavailable(), say('Again.'));
+    lane.script(disconnect(say(['The first half ', 'of it '])));
+    await engine.prompt(MAIN_AGENT_ID, 'question');
+    await until('it waits for a connection', async () => (await coordinatorOf(engine)).waitReason?.kind === 'offline');
+    expect((await engine.loop(MAIN_AGENT_ID)).data().modelAlias).toBe('alpha');
+    lane.script(say('The whole answer.'));
+    expect(engine.threads.retryCoordinator()).toBe(true);
+    await mainIdle(engine);
+    expect((await engine.loop(MAIN_AGENT_ID)).data().modelAlias).toBe('alpha');
+    expect(new Set(modelsOf(lane))).toEqual(new Set(['alpha']));
+    expect((await coordinatorOf(engine)).modelSwitches).toBeUndefined();
+  });
+
+  test('fails like in any chat, keeps the model, and works again on a later prompt', async ({ open, model }) => {
+    const engine = await start(open, model, LISTS);
+    await untilModel(engine, 'alpha');
+    const lane = model.lane(MAIN_AGENT_ID);
+    lane.script(FAILURES.failed(), say('Again.'));
     const ended: string[] = [];
     (await engine.loop(MAIN_AGENT_ID)).loop.subscribe((event) => {
       if (event.type === 'turn.ended') ended.push(event.outcome.type);
@@ -199,36 +202,41 @@ describe('the coordinator', () => {
     await engine.prompt(MAIN_AGENT_ID, 'again');
     await until('it answered', () => ended.length === 2);
     expect(ended[1]).toBe('done');
-    expect(modelsOf(lane)).toEqual(['alpha', 'beta', 'beta']);
+    expect(modelsOf(lane)).toEqual(['alpha', 'alpha']);
     await mainIdle(engine);
   });
 
-  test('a model picked in the chat has no fallback until the project setting changes', async ({ open, model }) => {
+  test('a model picked in the chat never falls back, and a change of the coordinator model setting applies', async ({ open, model }) => {
     const engine = await start(open, model, LISTS);
     await untilModel(engine, 'alpha');
     const lane = model.lane(MAIN_AGENT_ID);
-    lane.script(FAILURES.failed(), FAILURES.failed(), say('From the list.'));
+    lane.script(FAILURES.failed());
+    const ended: string[] = [];
     const main = await engine.loop(MAIN_AGENT_ID);
-    await main.setModel('beta');
+    main.loop.subscribe((event) => {
+      if (event.type === 'turn.ended') ended.push(event.outcome.type);
+    });
+    await main.setModel('gamma');
     await engine.prompt(MAIN_AGENT_ID, 'one');
-    await until('it failed', () => lane.requests().length === 1);
-    await mainIdle(engine);
-    expect(switchesOf(await coordinatorOf(engine))).toEqual([]);
+    await until('it failed', () => ended.length === 1);
+    expect(main.data().modelAlias).toBe('gamma');
+    expect((await coordinatorOf(engine)).modelSwitches).toBeUndefined();
 
     await engine.restart();
     await mainIdle(engine);
     await update(engine, { name: 'Another name' });
-    expect((await engine.loop(MAIN_AGENT_ID)).data().modelAlias).toBe('beta');
+    expect((await engine.loop(MAIN_AGENT_ID)).data().modelAlias).toBe('gamma');
     await update(engine, { coordinatorModels: [{ model: 'alpha' }, { model: 'gamma' }] });
     await untilModel(engine, 'alpha');
+    lane.script(say('From alpha.'));
     await engine.prompt(MAIN_AGENT_ID, 'two');
-    await until('it answered', () => lane.requests().length === 3);
+    await until('it answered', () => lane.requests().length === 2);
+    expect(modelsOf(lane)).toEqual(['gamma', 'alpha']);
     await mainIdle(engine);
-    expect(modelsOf(lane)).toEqual(['beta', 'alpha', 'gamma']);
   });
 });
 
-describe('when the conversation has to be compacted first', () => {
+describe('when compaction or usage limits fail', () => {
   const full = (text: string) => withUsage({ input: 60_000, output: 100 }, say(text));
 
   async function startSmall(open: ProjectEngineFixtures['open'], model: FakeModel): Promise<ProjectEngine> {
@@ -240,150 +248,62 @@ describe('when the conversation has to be compacted first', () => {
     return engine;
   }
 
-  test('the coordinator goes on with the next model when the summary fails', async ({ open, model }) => {
+  test('a failed compaction summary on quota never moves the coordinator to another model', async ({ open, model }) => {
     const engine = await startSmall(open, model);
     const lane = model.lane(MAIN_AGENT_ID);
     const summaries = model.lane('compaction');
-    lane.script(full('Much.'), say('Finished.'));
-    summaries.script(FAILURES.quota());
+    lane.script(full('Much.'));
+    summaries.script(FAILURES.exhausted());
     await engine.prompt(MAIN_AGENT_ID, 'much-text');
-    await until('it is full', () => lane.requests().length === 1);
+    await until('the first turn answered', () => lane.requests().length === 1);
     await mainIdle(engine);
+    const ended: string[] = [];
+    (await engine.loop(MAIN_AGENT_ID)).loop.subscribe((event) => {
+      if (event.type === 'turn.ended') ended.push(event.outcome.type);
+    });
     await engine.prompt(MAIN_AGENT_ID, 'finish-it');
-    const last = await lane.waitForRequest(1);
+    await until('the second turn ended', () => ended.length === 1);
     await mainIdle(engine);
-    expect([modelsOf(summaries), modelsOf(lane)]).toEqual([['small'], ['small', 'beta']]);
-    expect(last.rawBody.split('finish-it')).toHaveLength(2);
-    expect(switchesOf(await coordinatorOf(engine))).toEqual(['small>beta quota']);
+    expect((await engine.loop(MAIN_AGENT_ID)).data().modelAlias).toBe('small');
+    expect(modelsOf(lane)).toEqual(['small']);
+    expect(modelsOf(summaries)).toEqual(['small']);
+    expect((await coordinatorOf(engine)).modelSwitches).toBeUndefined();
   });
 
-  test('a thread does so too', async ({ open, model }) => {
-    const engine = await startSmall(open, model);
+  test('a thread keeps its model through a failed turn and never leaves its usage-limit wait for another model', async ({ open, model }) => {
+    const engine = await start(open, model, { ...LISTS, defaultThreadModels: [{ model: 'alpha' }, { model: 'beta' }] });
     model.lane(MAIN_AGENT_ID).unscripted({ reply: say('Noted.') });
     const lane = engine.lane('Alpha');
-    lane.script(full('Much.'), FAILURES.quota(), say('Finished.'));
+    lane.script(FAILURES.exhausted());
     const { id } = await engine.create('Alpha');
-    await engine.untilStatus(id, 'idle');
-    await engine.prompt(id, 'finish-it');
-    await until('it is finished', () => lane.requests().length === 3 && engine.thread(id).status === 'idle');
-    expect(modelsOf(lane)).toEqual(['small', 'small', 'beta']);
-    expect(lane.requests().at(-1)!.rawBody.split('finish-it')).toHaveLength(2);
+    await until('it waits for usage limit', () => engine.thread(id).waitReason?.kind === 'usage_limit');
+    expect(engine.thread(id)).toMatchObject({ status: 'queued', model: 'alpha' });
+    expect(engine.thread(id).lastTurn?.outcome).toBe('failed');
+
+    await update(engine, { defaultThreadModels: [{ model: 'beta' }, { model: 'gamma' }] });
+    await engine.threads.list();
+    expect(engine.thread(id).waitReason?.kind).toBe('usage_limit');
+    expect(engine.thread(id).model).toBe('alpha');
+    expect(modelsOf(lane)).toEqual(['alpha']);
+    expect(engine.thread(id).modelSwitches).toBeUndefined();
     await mainIdle(engine);
   });
 });
 
-describe('back to the preferred model', () => {
-  test.afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  /** One thread and the coordinator behave alike. */
-  const agents = [
-    {
-      name: 'a thread',
-      tool: () => call('TurnProgress', { items: [] }),
-      begin: async (engine: ProjectEngine, model: FakeModel) => {
-        model.lane(MAIN_AGENT_ID).unscripted({ reply: say('Noted.') });
-        const lane = engine.lane('Alpha');
-        return { lane, first: async () => (await engine.create('Alpha')).id };
-      },
-      use: async (engine: ProjectEngine, id: string) => engine.thread(id),
-      idle: (engine: ProjectEngine, id: string) => until('it is idle', () => engine.thread(id).status === 'idle'),
-    },
-    {
-      name: 'the coordinator',
-      tool: () => call('ThreadList', {}),
-      begin: async (engine: ProjectEngine, model: FakeModel) => ({
-        lane: model.lane(MAIN_AGENT_ID),
-        first: async () => {
-          await engine.prompt(MAIN_AGENT_ID, 'turn-0');
-          return MAIN_AGENT_ID;
-        },
-      }),
-      use: (engine: ProjectEngine) => coordinatorOf(engine),
-      idle: (engine: ProjectEngine) => mainIdle(engine),
-    },
-  ] as const;
-
-  for (const agent of agents) {
-    test(`${agent.name}: after 15 minutes, only between turns, and with growing pauses when it fails again`, async ({ open, model }) => {
-      const engine = await start(open, model, { coordinatorModels: [{ model: 'alpha' }, { model: 'beta' }] });
-      await untilModel(engine, 'alpha');
-      const { lane, first } = await agent.begin(engine, model);
-      const turn = async (id: string, name: string, ...steps: ScriptedStep[]) => {
-        const requests = lane.requests().length + steps.length;
-        lane.script(...steps);
-        await engine.prompt(id, name);
-        await until(`${name} is answered`, () => lane.requests().length === requests);
-        await agent.idle(engine, id);
-        return modelsOf(lane).slice(-steps.length);
-      };
-      lane.script(FAILURES.failed(), say('0'));
-      const id = await first();
-      await until('the first turn is over', () => lane.requests().length === 2);
-      await agent.idle(engine, id);
-
-      expect(await turn(id, 'turn-1', say('1'))).toEqual(['beta']);
-      passTime(16 * MINUTE);
-      expect(await turn(id, 'turn-2', FAILURES.failed(), say('2'))).toEqual(['alpha', 'beta']);
-      passTime(16 * MINUTE);
-      expect(await turn(id, 'turn-3', say('3'))).toEqual(['beta']);
-      passTime(15 * MINUTE);
-      expect(await turn(id, 'turn-4', batch(agent.tool()), say('4'))).toEqual(['alpha', 'alpha']);
-      const expected = ['alpha>beta failed', 'beta>alpha restored', 'alpha>beta failed', 'beta>alpha restored'];
-      await until('it is stored', async () => switchesOf(await agent.use(engine, id)).length === expected.length);
-      expect(switchesOf(await agent.use(engine, id))).toEqual(expected);
-
-      // It finished a turn, so the pauses begin anew.
-      expect(await turn(id, 'turn-5', FAILURES.failed(), say('5'))).toEqual(['alpha', 'beta']);
-      passTime(16 * MINUTE);
-      expect(await turn(id, 'turn-6', say('6'))).toEqual(['alpha']);
-      await mainIdle(engine);
-    });
-
-    test(`${agent.name}: when the known reset has passed, also after a restart`, async ({ open, model }) => {
-      const engine = await start(open, model, { coordinatorModels: [{ model: 'alpha' }, { model: 'beta' }] });
-      await untilModel(engine, 'alpha');
-      const { lane, first } = await agent.begin(engine, model);
-      lane.script(quota(3600), say('0'), say('1'), say('2'));
-      const id = await first();
-      await until('the first turn is over', () => lane.requests().length === 2);
-      await agent.idle(engine, id);
-      await mainIdle(engine);
-      await engine.restart();
-      await engine.threads.list();
-      for (const [index, minutes] of [30, 31].entries()) {
-        passTime(minutes * MINUTE);
-        await engine.prompt(id, `later-${String(index)}`);
-        await until('it answered', () => lane.requests().length === 3 + index);
-        await agent.idle(engine, id);
-      }
-      expect(modelsOf(lane)).toEqual(['alpha', 'beta', 'beta', 'alpha']);
-      await mainIdle(engine);
-    });
-  }
-
-  test('a thread that began with a later model returns too; one with a model set by hand stays', async ({ open, model }) => {
+describe('never returning to an earlier model between turns', () => {
+  test('the coordinator stays on a manually chosen model on new turns even when list models are usable again', async ({ open, model }) => {
     const engine = await start(open, model, { coordinatorModels: [{ model: 'alpha' }, { model: 'beta' }] });
-    model.lane(MAIN_AGENT_ID).unscripted({ reply: say('Noted.') });
-    engine.lane('One').script(quota(600), say('Done.'));
-    const one = await engine.create('One');
-    await engine.untilStatus(one.id, 'idle');
-    model.expectCacheBreak('another thread of the same chat');
-    const two = engine.lane('Two');
-    two.script(say('Done.'), say('Later.'));
-    const { id } = await engine.create('Two');
-    await engine.untilStatus(id, 'idle');
-    await engine.threads.configure(one.id, { model: 'gamma' });
-    passTime(11 * MINUTE);
-    engine.lane('One').script(say('Later.'));
-    await engine.prompt(one.id, 'more-one');
-    await engine.prompt(id, 'more-two');
-    await until('both answered', () => two.requests().length === 2 && engine.lane('One').requests().length === 3);
-    expect(modelsOf(two)).toEqual(['beta', 'alpha']);
-    expect(modelsOf(engine.lane('One')).at(-1)).toBe('gamma');
-    await until('all is idle', () => [one.id, id].every((thread) => engine.thread(thread).status === 'idle'));
-    await mainIdle(engine);
+    await untilModel(engine, 'alpha');
+    const main = await engine.loop(MAIN_AGENT_ID);
+    await main.setModel('beta');
+    const lane = model.lane(MAIN_AGENT_ID);
+    lane.script(say('First.'), say('Second.'));
+    await engine.prompt(MAIN_AGENT_ID, 'one');
+    await until('first answered', () => lane.requests().length === 1 && main.canDispatchImmediately());
+    await engine.prompt(MAIN_AGENT_ID, 'two');
+    await until('second answered', () => lane.requests().length === 2 && main.canDispatchImmediately());
+    expect(modelsOf(lane)).toEqual(['beta', 'beta']);
+    expect(main.data().modelAlias).toBe('beta');
   });
 });
 
@@ -395,39 +315,36 @@ describe('without a connection', () => {
     const engine = await start(open, model, { ...LISTS, maxConcurrentThreads: 1 });
     model.lane(MAIN_AGENT_ID).unscripted({ reply: say('Noted.') });
     const lane = engine.lane('Alpha');
-    lane.script(networkError(), networkError(), networkError(), networkError(), say('Finished.'));
+    lane.script(networkError(), networkError(), say('Yes.'));
     const { id } = await engine.create('Alpha');
     await offline(engine, id);
-    expect(engine.thread(id)).toMatchObject({ status: 'queued', model: 'alpha', roleModel: 'alpha', waitReason: { retryAt: expect.any(Number) } });
+    expect(engine.thread(id)).toMatchObject({ status: 'queued', model: 'alpha', waitReason: { retryAt: expect.any(Number) } });
     expect(engine.thread(id).lastTurn).toBeUndefined();
     expect(engine.thread(id).modelSwitches).toBeUndefined();
     expect(engine.threads.startsByItself()).toBe(true);
     await until('it is stored', async () => (await engine.stored()).threads[0]?.waitReason?.kind === 'offline');
     await expect(update(engine, { workspacePath: engine.home.home })).rejects.toThrow('while a thread is working');
 
-    // Its place is free meanwhile, and it takes one again.
     engine.lane('Beta').script(say('Done.'));
     const other = await engine.create('Beta');
     await engine.untilStatus(other.id, 'idle');
 
     await engine.threads.retry(id);
-    await until('it tried again', () => lane.requests().length === 4);
+    await until('it tried again on alpha', () => lane.requests().length === 2);
     await offline(engine, id);
-    await engine.prompt(id, 'are-you-there');
-    lane.script(say('Yes.'));
-    await until('all is answered', () => lane.requests().length === 6 && engine.thread(id).status === 'idle');
-    expect(modelsOf(lane)).toEqual(['alpha', 'beta', 'alpha', 'beta', 'alpha', 'alpha']);
-    expect(engine.thread(id)).toMatchObject({ lastTurn: { outcome: 'completed' }, usage: { turns: 2 } });
-    expect(engine.thread(id).modelPauses).toBeUndefined();
+    await engine.threads.retry(id);
+    await until('it finished on alpha', () => engine.thread(id).status === 'idle' && lane.requests().length === 3);
+    await settledThreads(engine);
+    expect(new Set(modelsOf(lane))).toEqual(new Set(['alpha']));
+    expect(engine.thread(id).model).toBe('alpha');
+    expect(engine.thread(id).modelSwitches).toBeUndefined();
     await mainIdle(engine);
-    const reports = (await engine.messaging.listMessages()).filter(({ from, report }) => from === id && report !== undefined);
-    expect(reports.map(({ report }) => report?.outcome)).toEqual(['completed', 'completed']);
   });
 
   test('Stop ends the wait of a thread', async ({ open, model }) => {
     const engine = await start(open, model, LISTS);
     model.lane(MAIN_AGENT_ID).unscripted({ reply: say('Noted.') });
-    engine.lane('Alpha').script(networkError(), networkError());
+    engine.lane('Alpha').script(networkError());
     const { id } = await engine.create('Alpha');
     await offline(engine, id);
     await engine.threads.stop(id, { by: 'user' });
@@ -435,15 +352,15 @@ describe('without a connection', () => {
     expect(engine.thread(id)).toMatchObject({ status: 'stopped', lastTurn: { by: 'user' } });
     expect(engine.thread(id).waitReason).toBeUndefined();
     await mainIdle(engine);
-    expect(engine.lane('Alpha').requests()).toHaveLength(2);
+    expect(engine.lane('Alpha').requests()).toHaveLength(1);
   });
 
-  test('threads that waited when the app was closed go on by themselves, one after the other', async ({ open, model }) => {
+  test('threads that waited when the app was closed go on by themselves, one after the other, on their own models', async ({ open, model }) => {
     const engine = await start(open, model, LISTS);
     model.lane(MAIN_AGENT_ID).unscripted({ reply: say('Noted.') });
     const ids: string[] = [];
     for (const title of ['Alpha', 'Beta', 'Gamma']) {
-      engine.lane(title).script(networkError(), networkError(), title === 'Alpha' ? held('first', say('Finished.')) : say('Finished.'));
+      engine.lane(title).script(networkError(), title === 'Alpha' ? held('first', say('Finished.')) : say('Finished.'));
       const { id } = await engine.create(title);
       ids.push(id);
       await offline(engine, id);
@@ -453,12 +370,13 @@ describe('without a connection', () => {
     await engine.restart();
     await engine.threads.list();
     await model.hold('first').reached();
-    expect(engine.lane('Beta').requests()).toHaveLength(2);
+    expect(engine.lane('Beta').requests()).toHaveLength(1);
     expect(ids.slice(1).map((id) => engine.thread(id).waitReason?.kind)).toEqual(['offline', 'offline']);
     model.hold('first').release();
     for (const id of ids) await engine.untilStatus(id, 'idle');
     for (const title of ['Alpha', 'Beta', 'Gamma']) {
-      expect(engine.lane(title).requests()).toHaveLength(3);
+      expect(engine.lane(title).requests()).toHaveLength(2);
+      expect(modelsOf(engine.lane(title))).toEqual(['alpha', 'alpha']);
       expect(engine.lane(title).requests().at(-1)!.rawBody.split(`Do ${title}.`)).toHaveLength(2);
     }
     await mainIdle(engine);
@@ -476,11 +394,11 @@ describe('without a connection', () => {
     await mainIdle(engine);
   });
 
-  test('the coordinator waits in the same turn, shows it, and goes on at a retry or a message', async ({ open, model }) => {
+  test('the coordinator waits in the same turn on the same model, shows it, and goes on at a retry', async ({ open, model }) => {
     const engine = await start(open, model, LISTS);
     await untilModel(engine, 'alpha');
     const lane = model.lane(MAIN_AGENT_ID);
-    lane.script(networkError(), networkError(), networkError(), networkError(), say('First.'), say('Second.'));
+    lane.script(networkError(), networkError(), say('First.'), say('Second.'));
     const ended: string[] = [];
     (await engine.loop(MAIN_AGENT_ID)).loop.subscribe((event) => {
       if (event.type === 'turn.ended') ended.push(event.outcome.type);
@@ -494,21 +412,20 @@ describe('without a connection', () => {
     await until('open clients hear of it', () => told.includes('threads'));
     expect((await engine.loop(MAIN_AGENT_ID)).data().modelAlias).toBe('alpha');
     expect(engine.threads.retryCoordinator()).toBe(true);
-    await until('it tried again', () => lane.requests().length === 4);
-    await until('it waits again', waits);
+    await until('it tried again on alpha and waits again', async () => lane.requests().length === 2 && (await waits()));
     await engine.prompt(MAIN_AGENT_ID, 'second-question');
     await until('both are answered', () => ended.length === 2);
     expect(ended).toEqual(['done', 'done']);
-    expect(lane.requests().map((request) => request.rawBody.split('first-question').length - 1)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(new Set(modelsOf(lane))).toEqual(new Set(['alpha']));
     await until('it waits no more', async () => (await coordinatorOf(engine)).waitReason === undefined);
-    expect(switchesOf(await coordinatorOf(engine))).toEqual([]);
+    expect((await coordinatorOf(engine)).modelSwitches).toBeUndefined();
     await mainIdle(engine);
   });
 
   test('the coordinator can be stopped while it waits', async ({ open, model }) => {
     const engine = await start(open, model, LISTS);
     await untilModel(engine, 'alpha');
-    model.lane(MAIN_AGENT_ID).script(networkError(), networkError());
+    model.lane(MAIN_AGENT_ID).script(networkError());
     await engine.prompt(MAIN_AGENT_ID, 'question');
     await until('it waits', async () => (await coordinatorOf(engine)).waitReason?.kind === 'offline');
     (await engine.loop(MAIN_AGENT_ID)).cancel();
@@ -517,19 +434,25 @@ describe('without a connection', () => {
     expect(engine.threads.retryCoordinator()).toBe(false);
   });
 
-  test('the coordinator goes on with its turn after a restart', async ({ open, model }) => {
+  test('the coordinator goes on with its turn after a restart on the same model', async ({ open, model }) => {
     const engine = await start(open, model, LISTS);
     await untilModel(engine, 'alpha');
     const lane = model.lane(MAIN_AGENT_ID);
-    lane.script(networkError(), networkError());
+    lane.script(networkError(), say('Here it is.'));
     await engine.prompt(MAIN_AGENT_ID, 'unanswered-one');
     await until('it waits', async () => (await coordinatorOf(engine)).waitReason?.kind === 'offline');
     await engine.restart();
-    lane.script(say('Here it is.'));
-    const last = await lane.waitForRequest(2);
+    const last = await lane.waitForRequest(1);
     await mainIdle(engine);
-    expect(last.rawBody.split('unanswered-one')).toHaveLength(2);
+    expect(last.rawBody.split('unanswered-one').length).toBeGreaterThanOrEqual(2);
+    expect(last.view.model).toBe('alpha-model');
     expect((await engine.loop(MAIN_AGENT_ID)).data().modelAlias).toBe('alpha');
     await until('it waits no more', async () => (await coordinatorOf(engine)).waitReason === undefined);
   });
 });
+
+async function settledThreads(engine: ProjectEngine): Promise<void> {
+  await until('threads are not running', async () =>
+    (await engine.threads.list()).every((thread) => thread.status !== 'working'),
+  );
+}

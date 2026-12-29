@@ -33,7 +33,7 @@ export const RoleWriteInputSchema = z.object({
     )
     .max(MAX_ROLE_MODELS)
     .optional()
-    .describe('Models in the order they are tried: a thread takes the first one it can use and moves to the next when a model is out of quota, not available or does not answer. Replaces the whole list. Call ListModels first. An empty list returns to the project default.'),
+    .describe('Models of the role: threads use the first entry and its thinking range and never switch models automatically. Extra entries only keep thinking ranges for those models. Replaces the whole list. Call ListModels first. An empty list returns to the project default.'),
   model: z.string().optional().describe('Short for `models` with one entry. An empty string returns to the project default.'),
   thinking: z.string().optional().describe('The one thinking effort for `model`. An empty string returns to the default.'),
   tools: z

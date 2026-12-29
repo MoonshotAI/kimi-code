@@ -326,7 +326,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
     await this.takeOver(projectId, known, this.coordinatorSetting);
   }
 
-  async catchUpWithCoordinatorSetting({ setting: known, roleModel }: CoordinatorRecord): Promise<void> {
+  async catchUpWithCoordinatorSetting({ setting: known }: CoordinatorRecord): Promise<void> {
     const projectId = this.projectId;
     const meta = projectId === undefined ? undefined : await this.store.get(projectId).catch(() => undefined);
     if (projectId === undefined || meta === undefined || meta.coordinatorSessionId !== this.metadataSessionId()) return;
@@ -336,10 +336,8 @@ export class SessionProjectService extends Disposable implements ISessionProject
       await this.takeOver(projectId, known, setting);
       return;
     }
-    // Chats of an earlier version do not know the setting they took over, but perhaps the entry they follow.
-    const isGone = typeof roleModel === 'string' && !setting.models.some(({ model }) => model === roleModel);
-    if (isGone && setting.models.length > 0) await this.applyCoordinatorModels(projectId, setting);
-    else this._onDidFollowCoordinatorSetting.fire({ setting });
+    // Chats of an earlier version do not know the setting they took over; note it without switching their model.
+    this._onDidFollowCoordinatorSetting.fire({ setting });
   }
 
   private async takeOver(projectId: string, known: CoordinatorSetting, setting: CoordinatorSetting): Promise<void> {

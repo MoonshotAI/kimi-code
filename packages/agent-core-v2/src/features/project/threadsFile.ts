@@ -82,6 +82,27 @@ export interface LoadedThreadsFile {
   readonly formerlyReadOnly: readonly string[];
 }
 
+/** Fields left in files by the removed automatic model switching; dropped when read and never written again. */
+interface FormerSwitchFields {
+  readonly roleModel?: unknown;
+  readonly modelLimits?: unknown;
+  readonly modelPauses?: unknown;
+  readonly requestedThinking?: unknown;
+  readonly failedModels?: unknown;
+}
+
+function withoutSwitchState<T extends FormerSwitchFields>(record: T): Omit<T, keyof FormerSwitchFields> {
+  const {
+    roleModel: _roleModel,
+    modelLimits: _limits,
+    modelPauses: _pauses,
+    requestedThinking: _thinking,
+    failedModels: _failed,
+    ...rest
+  } = record;
+  return rest;
+}
+
 /** Fields of the read-only setting of earlier versions; such threads load as ordinary ones. */
 interface FormerReadOnlyFields {
   readonly readOnly?: unknown;
@@ -135,23 +156,34 @@ export function parseThreadsFile(parsed: unknown): LoadedThreadsFile {
     );
   }
   const file = parsed as Partial<StoredThreadsFile>;
-  const stored = listOf(file.threads, (entry) => typeof entry['id'] === 'string' && typeof entry['title'] === 'string') as readonly (ProjectThreadRecord & FormerReadOnlyFields)[];
-  const threads = stored.map(({ readOnly: _readOnly, readOnlyByRole: _byRole, readOnlyViolation, ...entry }): ProjectThreadRecord => ({
-    ...entry,
-    ...(version < 2 && entry.role !== undefined
-      ? { role: kebabRole(entry.role), roleName: entry.role }
-      : {}),
-    // Changes of the main folder by a thread in a worktree are still worth telling; the rest went with the setting.
-    ...(readOnlyViolation !== undefined && entry.mainFolderChanges === undefined && entry.workspace?.kind === 'worktree'
-      ? { mainFolderChanges: readOnlyViolation }
-      : {}),
-    status: entry.status ?? 'idle',
-  }));
+  type StoredThread = ProjectThreadRecord & FormerSwitchFields & FormerReadOnlyFields;
+  const stored = listOf(
+    file.threads,
+    (entry) => typeof entry['id'] === 'string' && typeof entry['title'] === 'string',
+  ) as readonly StoredThread[];
+  const threads = stored.map((storedThread): ProjectThreadRecord => {
+    const { readOnly: _readOnly, readOnlyByRole: _byRole, readOnlyViolation, ...withLegacy } = storedThread;
+    const entry = withoutSwitchState(withLegacy);
+    return {
+      ...entry,
+      ...(version < 2 && entry.role !== undefined
+        ? { role: kebabRole(entry.role), roleName: entry.role }
+        : {}),
+      // Changes of the main folder by a thread in a worktree are still worth telling; the rest went with the setting.
+      ...(readOnlyViolation !== undefined && entry.mainFolderChanges === undefined && entry.workspace?.kind === 'worktree'
+        ? { mainFolderChanges: readOnlyViolation }
+        : {}),
+      status: entry.status ?? 'idle',
+    };
+  });
+  const coordinator = isRecord(file.coordinator)
+    ? withoutSwitchState(file.coordinator as CoordinatorRecord & FormerSwitchFields)
+    : {};
   return {
     sessionId: typeof file.sessionId === 'string' ? file.sessionId : undefined,
     threads,
     coordinatorUsage: isRecord(file.coordinatorUsage) ? file.coordinatorUsage : undefined,
-    coordinator: isRecord(file.coordinator) ? file.coordinator : {},
+    coordinator,
     pendingMessages: (listOf(file.pendingMessages, (entry) => typeof entry['id'] === 'string' && typeof entry['to'] === 'string') as readonly PendingProjectMessage[]),
     queuedPrompts: (listOf(file.queuedPrompts, (entry) => typeof entry['promptId'] === 'string' && typeof entry['agentId'] === 'string') as readonly PersistedQueuedPrompt[]),
     queueOrder: isRecord(file.queueOrder) ? file.queueOrder : {},

@@ -91,7 +91,7 @@ describe('with the real HTTP client', () => {
     await until('the coordinator is told', async () => (await waitReasonOf(engine))?.kind === 'offline');
   });
 
-  test('one model is out of quota and the other cannot be reached: it waits; when another one answers it switches', async ({ open, model }) => {
+  test('a model out of quota never switches to another model in the list', async ({ open, model }) => {
     await model.listen();
     const config = [
       fakeModelConfig(model, { alias: 'tired', modelName: 'tired-model', type: 'openai' }),
@@ -105,16 +105,17 @@ describe('with the real HTTP client', () => {
     await until('it uses the first', () => main.data().modelAlias === 'tired');
     const lane = model.lane(MAIN_AGENT_ID);
     lane.script(httpError(429, { type: 'exceeded_current_quota_error', message: 'You reached your usage limit', retryAfterSeconds: 3600 }));
+    const ended: string[] = [];
+    main.loop.subscribe((event) => {
+      if (event.type === 'turn.ended') ended.push(event.outcome.type);
+    });
     await engine.prompt(MAIN_AGENT_ID, 'question');
-    await until('it waits', async () => (await waitReasonOf(engine))?.kind === 'offline');
-    expect(main.data().modelAlias).toBe('spare');
-
-    lane.script(say('Here it is.'));
-    await store.update(engine.projectId, { coordinatorModels: [{ model: 'spare' }, { model: 'testkit' }] });
-    await until('the setting is taken over', () => main.data().modelAlias === 'spare');
-    expect(engine.threads.retryCoordinator()).toBe(true);
-    await until('it is idle', () => main.canDispatchImmediately());
-    expect(main.data().modelAlias).toBe('testkit');
+    await until('it failed', () => ended.length === 1);
+    expect(ended).toEqual(['failed']);
+    await until('it is idle after failing', () => main.canDispatchImmediately());
+    expect(main.data().modelAlias).toBe('tired');
+    expect(lane.requests()).toHaveLength(1);
     expect(await waitReasonOf(engine)).toBeUndefined();
+    expect((await store.activity(engine.projectId)).coordinator?.modelSwitches).toBeUndefined();
   });
 });

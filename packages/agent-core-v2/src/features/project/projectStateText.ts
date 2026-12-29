@@ -1,4 +1,4 @@
-import { ownFolderOf, type ProjectThreadRecord, type ProjectWorktreeMode, type ThreadModelSwitch, type ThreadWaitReason } from './projectTypes';
+import { ownFolderOf, type ProjectThreadRecord, type ProjectWorktreeMode, type ThreadWaitReason } from './projectTypes';
 import { describeRoleLimits } from './roleAccess';
 import type { ProjectMergePreview } from './projectWorktrees';
 import { changesNothing, percentFull, shorten } from './threadOverview';
@@ -7,8 +7,6 @@ export interface CoordinatorState {
   readonly mode: ProjectWorktreeMode;
   readonly canUseWorktrees: boolean;
   readonly continuesAfterLimit?: boolean;
-  /** The first model of the list that threads with this role follow. */
-  readonly firstModelOf?: (role: string | undefined) => string | undefined;
   readonly threads: readonly ProjectThreadRecord[];
   /** What is not in its target branch yet. Only finished work is told, and what is about to be merged. */
   readonly merge?: ProjectMergePreview;
@@ -55,10 +53,6 @@ export function formatCoordinatorState(state: CoordinatorState): string {
   ];
   if (unfinished.length > 0) {
     lines.push('Threads that did not finish or wait:', ...newest(unfinished, '- '));
-  }
-  const elsewhere = threads.flatMap((thread) => otherModelText(thread, state.firstModelOf));
-  if (elsewhere.length > 0) {
-    lines.push('Threads that use another model than the first of their list:', ...newest(elsewhere, '- '));
   }
   lines.push(...nearlyFullLines(threads));
   lines.push(...finishedWorkLines(state.merge), '</project_state>');
@@ -167,26 +161,6 @@ function unfinishedText(thread: ProjectThreadRecord, continuesAfterLimit: boolea
     case 'done':
       return undefined;
   }
-}
-
-const SWITCH_TEXT: Readonly<Record<ThreadModelSwitch['reason'], string | undefined>> = {
-  quota: 'is out of quota',
-  unavailable: 'is not available',
-  failed: 'did not answer',
-  restored: undefined,
-};
-
-function otherModelText(
-  thread: ProjectThreadRecord,
-  firstModelOf: CoordinatorState['firstModelOf'],
-): readonly string[] {
-  const { model, roleModel, role, status } = thread;
-  const first = firstModelOf?.(role);
-  if (status === 'done' || typeof roleModel !== 'string' || first === undefined || roleModel === first) return [];
-  const last = thread.modelSwitches?.at(-1);
-  const reason = last?.to === model ? SWITCH_TEXT[last!.reason] : undefined;
-  const why = reason === undefined ? '' : ` (${last!.from} ${reason})`;
-  return [`- ${nameOf(thread)}: ${model ?? roleModel}${why}`];
 }
 
 /** In steps, so that the text does not change with every turn. */

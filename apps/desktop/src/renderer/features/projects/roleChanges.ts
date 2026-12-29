@@ -52,11 +52,10 @@ export function modelChangeLines(
   const now = new Set(after.map((entry) => entry.model));
   const lines: RoleChangeLine[] = [];
   for (const entry of before) if (!now.has(entry.model)) lines.push({ key: key('removed'), name: nameOf(entry) });
-  after.forEach((entry, index) => {
+  after.forEach((entry) => {
     const known = old.get(entry.model);
     if (known === undefined) {
-      const last = index > 0 && index === after.length - 1;
-      lines.push({ key: key(last ? 'addedLast' : 'added'), name: nameOf(entry) });
+      lines.push({ key: key('added'), name: nameOf(entry) });
     } else if (known.from !== entry.from || known.to !== entry.to) {
       lines.push({ key: key('range'), name: nameOf(entry), detail: rangeText(t, entry, findModel(entry.model, models)) });
     }

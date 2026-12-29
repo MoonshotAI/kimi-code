@@ -40,9 +40,9 @@ export default {
   },
   models: {
     coordinator: '协调者的模型',
-    coordinatorHint: '从上往下依次尝试。',
+    coordinatorHint: '协调者使用第一个模型，不会自动切换模型。',
     threads: '子会话的模型',
-    threadsHint: '从上往下依次尝试。如果模板有自己的模型，则使用模板的模型。',
+    threadsHint: '子会话使用第一个模型，不会自动切换模型。如果模板有自己的模型，则使用模板的模型。',
     appDefault: '应用的默认模型',
     sameAsCoordinator: '与协调者相同',
     off: '关闭',

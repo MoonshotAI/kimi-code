@@ -676,7 +676,7 @@ describe('what the coordinator did', () => {
     await nextTick();
     expect(host.querySelector('.role-change')).toBeNull();
     expect([...host.querySelectorAll('.role-lists > span, .role-lists p')].map(words)).toEqual([
-      'Models', 'Removed flash', 'k2: Always High', 'Added claude-sonnet-5-6, tried last',
+      'Models', 'Removed flash', 'k2: Always High', 'Added claude-sonnet-5-6',
       'Tools', 'Turned on Built-in browser', 'Turned off WebSearch', 'Turned off FetchURL', 'github: no tools', 'my_server: 1 tool',
     ]);
   });

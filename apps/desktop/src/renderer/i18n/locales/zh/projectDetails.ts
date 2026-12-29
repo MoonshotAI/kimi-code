@@ -141,7 +141,7 @@ export default {
   },
   roleModels: {
     title: '模型',
-    hint: '从上往下依次尝试。思考强度由协调者在范围内选择。',
+    hint: '子会话使用第一个模型，不会自动切换模型。思考强度由协调者在范围内选择。',
     sameAsProject: '与项目相同',
     usedNow: '目前是 {model}',
     removeLevel: '使用默认的思考强度',

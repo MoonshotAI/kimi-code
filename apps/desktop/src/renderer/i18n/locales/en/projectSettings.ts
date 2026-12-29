@@ -41,9 +41,9 @@ export default {
   },
   models: {
     coordinator: 'Models of the coordinator',
-    coordinatorHint: 'Tried in order, from the top.',
+    coordinatorHint: 'The coordinator uses the first model and never switches models automatically.',
     threads: 'Models of the sub-sessions',
-    threadsHint: 'Tried in order, from the top. A template with models of its own uses those.',
+    threadsHint: 'Sub-sessions use the first model and never switch models automatically. A template with models of its own uses those.',
     appDefault: 'The app’s default model',
     sameAsCoordinator: 'Same as the coordinator',
     off: 'Off',

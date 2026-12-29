@@ -214,31 +214,18 @@ describe('thread view', () => {
     expect(words(view(threadOf('tests', { status: 'stopped', browser: undefined, lastTurn: { outcome: 'stopped', by: 'user', at: '' } })).host.querySelector('.thread-view-line'))).toBe('You stopped this sub-session');
   });
 
-  it('says in the thread when another model went on, at the turn where it happened', async () => {
+  it('shows an earlier model switch as plain history without promising to switch back', () => {
     const turns = threadTurns();
     const first = turns.find((turn) => turn.createdAt !== undefined)!;
     const { host } = view(threadOf('tests', {
       browser: undefined,
-      modelSwitches: [{ from: 'kimi-k2.5', to: 'deepseek-v4.1-flash', reason: 'quota', at: first.createdAt! }],
+      modelSwitches: [{ from: 'kimi-k2.5', to: 'deepseek-v4.1-flash', reason: 'quota', at: first.createdAt!, resetsAt: first.createdAt! + 60_000 }],
     }), { turns });
     const line = host.querySelector<HTMLElement>('[data-kind="model"]')!;
     expect(words(line)).toBe('Continued with deepseek-v4.1-flash · kimi-k2.5 is out of quota');
     expect(host.querySelectorAll('[data-kind="model"]')).toHaveLength(1);
-    line.querySelector<HTMLElement>('.act-toggle')!.click();
-    await nextTick();
-    expect(words(line.querySelector('.act-body'))).toBe('The next turn starts with the first model of the list that can be used again.');
-  });
-
-  it('says when the model that ran out is back', async () => {
-    const turns = threadTurns();
-    const resetsAt = new Date(new Date().setHours(23, 58, 0, 0)).toISOString();
-    const { host } = view(threadOf('tests', {
-      modelSwitches: [{ from: 'kimi-k2.5', to: 'flash', reason: 'quota', at: turns.at(-1)!.createdAt ?? '2026-12-24T10:00:00.000Z', resetsAt }],
-    }), { turns });
-    const line = host.querySelector<HTMLElement>('[data-kind="model"]')!;
-    line.querySelector<HTMLElement>('.act-toggle')!.click();
-    await nextTick();
-    expect(words(line.querySelector('.act-body'))).toMatch(/^kimi-k2\.5 is back at 23:58\. The next turn starts/);
+    expect(line.querySelector('.act-toggle')).toBeNull();
+    expect(line.querySelector('.act-body')).toBeNull();
   });
 
   it('says in one plain line that the preferred model is used again', () => {

@@ -41,19 +41,20 @@ async function secondTurnAfter(
   return engine.lane('Alpha').requests().at(-1)!.texts('tool').at(-1);
 }
 
-test('changing only the thinking level, as the message box of a thread sends it, keeps the fallback', async ({ open, model }) => {
+test('changing only the thinking level, as the message box of a thread sends it, keeps the model without switching', async ({ open, model }) => {
   await model.listen();
   const engine = await open({ config: config(model) });
   await engine.get(IProjectStoreService).writeRole(engine.projectId, 'writer', { models: [{ model: 'alpha' }, { model: 'beta' }] });
   model.lane(MAIN_AGENT_ID).unscripted({ reply: say('Noted.') });
-  engine.lane('Alpha').script(say('Ready.'), httpError(503, { message: 'Try later' }), say('Finished.'));
+  engine.lane('Alpha').script(say('Ready.'), httpError(503, { message: 'Try later' }));
   const { id } = await engine.create('Alpha', { role: 'writer' });
   await engine.untilStatus(id, 'idle');
   await engine.threads.configure(id, { model: 'alpha', thinking: 'high' });
   await engine.prompt(id, 'more');
-  await until('the turn is over', () => engine.lane('Alpha').requests().length >= 2 && ['idle', 'failed'].includes(engine.thread(id).status));
+  await engine.untilStatus(id, 'failed');
   await idle(engine);
-  expect(engine.thread(id)).toMatchObject({ model: 'beta', thinking: 'high' });
+  expect(engine.thread(id)).toMatchObject({ model: 'alpha', thinking: 'high', status: 'failed' });
+  expect(engine.lane('Alpha').requests().every((request) => request.view.model === 'alpha-model')).toBe(true);
 });
 
 test('a role file that was emptied or lost its first line does not allow everything', async ({ open, model }) => {

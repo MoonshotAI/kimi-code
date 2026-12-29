@@ -141,7 +141,7 @@ export default {
   },
   roleModels: {
     title: 'Models',
-    hint: 'Tried in order, from the top. The coordinator chooses how hard to think, within each range.',
+    hint: 'Sub-sessions use the first model and never switch models automatically. The coordinator chooses how hard to think, within each range.',
     sameAsProject: 'Same as the project',
     usedNow: 'Now {model}',
     removeLevel: 'Use the default thinking level',
