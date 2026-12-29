@@ -1127,6 +1127,11 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
 
     expect(runtime.id).toBe(sessionId);
     await expect(runtime.session.getContext()).resolves.toEqual({ history: [], tokenCount: 0 });
+
+    await rig.runtime.detachView("view-1");
+    const reopened = await openRuntimeSession(rig, sessionId);
+    expect(reopened.id).toBe(sessionId);
+    expect((await reopened.session.getContext()).history).toEqual([]);
   });
 
   it("applies the composer-submitted model before the turn starts", async () => {
