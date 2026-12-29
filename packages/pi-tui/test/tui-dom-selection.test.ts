@@ -2458,11 +2458,103 @@ describe("TuiDomScreen text selection", () => {
 			mid.before("[");
 			mid.after("]");
 			await screen.tui.draw();
-			assert.strictEqual(await screen.copy(), "[world");
-			assert.deepStrictEqual(screen.highlighted()[0], "[world");
+			assert.strictEqual(await screen.copy(), "world");
+			assert.deepStrictEqual(screen.highlighted()[0], "world");
 
 			mid.remove();
-			assert.strictEqual(await screen.copy(), "[");
+			assert.strictEqual(await screen.copy(), undefined);
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps the selected characters selected through edits beside them and between them, as Chrome does", async () => {
+		const edits: {
+			text: readonly (string | { span: string })[];
+			select: string;
+			edit: (line: TextBlock, span: Span) => void;
+			selected: string;
+		}[] = [
+			{ text: ["hello world"], select: "world", edit: (line) => line.append(" again"), selected: "world" },
+			{ text: ["hello world"], select: "hello", edit: (line) => line.prepend("oh, "), selected: "hello" },
+			{ text: ["say ", { span: "hello" }], select: "hello", edit: (_, span) => span.before("loud "), selected: "hello" },
+			{ text: ["say hello", { span: " now" }], select: "hello", edit: (_, span) => span.before("!"), selected: "hello" },
+			{ text: ["hell", { span: "o" }], select: "hello", edit: (_, span) => span.before("X"), selected: "hellXo" },
+			{ text: ["hel", { span: "l" }, "o"], select: "hello", edit: (_, span) => span.remove(), selected: "helo" },
+			{
+				text: ["we ", { span: "really " }, "ate"],
+				select: "we really a",
+				edit: (_, span) => span.remove(),
+				selected: "we a",
+			},
+		];
+		for (const { text, select, edit, selected } of edits) {
+			const screen = new Screen(40, 2);
+			try {
+				const span = new Span();
+				const line = block(
+					...text.map((part) => {
+						if (typeof part === "string") return part;
+						span.textContent = part.span;
+						return span;
+					}),
+				);
+				await screen.show(line);
+				const start = line.textContent.indexOf(select);
+				assert.strictEqual(await screen.select([start, 0], [start + select.length - 1, 0]), select);
+				edit(line, span);
+				await screen.tui.draw();
+				assert.strictEqual(await screen.copy(), selected);
+				assert.strictEqual(screen.highlighted()[0], selected);
+			} finally {
+				screen.stop();
+			}
+		}
+	});
+
+	it("ends a selection whose text is replaced, whatever the new text has in common with it, as Chrome does", async () => {
+		const replacements: [text: string, select: string, next: string][] = [
+			["hello world", "world", "hello brave world"],
+			["delete the file", "the file", "keep the file"],
+			["Copied 3 files", "Copied", "Copied nothing"],
+			["hello", "hello", "hello!"],
+		];
+		for (const inSpan of [false, true]) {
+			for (const [text, select, next] of replacements) {
+				const screen = new Screen(40, 2);
+				try {
+					const target = inSpan ? new Span(text) : new TextBlock(text);
+					await screen.show(target instanceof Span ? block(target) : target);
+					const start = text.indexOf(select);
+					assert.strictEqual(await screen.select([start, 0], [start + select.length - 1, 0]), select);
+					target.textContent = next;
+					assert.strictEqual(screen.tui.host.hasActiveSelection(), false, `${text} -> ${next}`);
+					assert.strictEqual((await screen.tui.draw())[0], next);
+					assert.strictEqual(await screen.copy(), undefined, `${text} -> ${next}`);
+					assert.strictEqual(screen.highlighted()[0], "");
+				} finally {
+					screen.stop();
+				}
+			}
+		}
+	});
+
+	it("moves the end of a selection whose text is replaced to the start of the replacement, and leaves the other end", async () => {
+		const screen = new Screen(40, 2);
+		try {
+			const span = new Span("world");
+			await screen.show(block("hello ", span, " again"));
+			assert.strictEqual(await screen.select([0, 0], [8, 0]), "hello wor");
+			span.textContent = "there";
+			await screen.tui.draw();
+			assert.strictEqual(await screen.copy(), "hello ");
+
+			assert.strictEqual(await screen.select([8, 0], [16, 0]), "ere again");
+			span.textContent = "you";
+			await screen.tui.draw();
+			assert.strictEqual(await screen.copy(), "you again");
+			assert.strictEqual(screen.highlighted()[0], "you again");
 		} finally {
 			screen.stop();
 		}
@@ -2488,6 +2580,50 @@ describe("TuiDomScreen text selection", () => {
 			assert.strictEqual(screen.tui.screen()[0], "Hello world");
 			assert.strictEqual(screen.tui.cell(6, 0).bold, true);
 			assert.strictEqual(selectionChanges, 0);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps text selected in streamed Markdown while more of its block is written after it", async () => {
+		const streams: [text: string, select: string, next: readonly string[]][] = [
+			["Hello wor", "wor", ["Hello world", "Hello world, and", "Hello world, and **mo", "Hello world, and **more**", "Hello world, and **more**\n\nNext"]],
+			["See **bold** te", "bold", ["See **bold** text", "See **bold** text and `co", "See **bold** text and `code`"]],
+			["- one\n- tw", "tw", ["- one\n- two", "- one\n- two **th", "- one\n- two **three**", "- one\n- two **three**\n- four"]],
+			["> quo", "quo", ["> quoted", "> quoted text", "> quoted text\n\nafter"]],
+			["| a | b |\n| --- | --- |\n| on", "on", ["| a | b |\n| --- | --- |\n| one", "| a | b |\n| --- | --- |\n| one | tw"]],
+			["```\nconst x", "const x", ["```\nconst x = 1;", "```\nconst x = 1;\nconst y", "```\nconst x = 1;\nconst y = 2;\n```"]],
+		];
+		for (const [text, select, next] of streams) {
+			const screen = new Screen(40, 12);
+			try {
+				const markdown = new Markdown(text, 0, 0, defaultMarkdownTheme);
+				const rows = await screen.show(markdown[DOM_ELEMENT]());
+				const y = rows.findIndex((row) => row.includes(select));
+				const x = rows[y]!.indexOf(select);
+				assert.strictEqual(await screen.select([x, y], [x + select.length - 1, y]), select);
+				for (const more of next) {
+					markdown.setText(more);
+					await screen.tui.draw();
+					assert.strictEqual(await screen.copy(), select, more);
+					assert.strictEqual(screen.highlighted().join(""), select, more);
+				}
+			} finally {
+				screen.stop();
+			}
+		}
+	});
+
+	it("ends a selection in Markdown whose text becomes another one with the same end", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			const markdown = new Markdown("delete the file", 0, 0, defaultMarkdownTheme);
+			await screen.show(markdown[DOM_ELEMENT]());
+			assert.strictEqual(await screen.select([7, 0], [14, 0]), "the file");
+			markdown.setText("keep the file");
+			assert.strictEqual((await screen.tui.draw())[0], "keep the file");
+			assert.strictEqual(await screen.copy(), undefined);
+			assert.strictEqual(screen.highlighted()[0], "");
 		} finally {
 			screen.stop();
 		}

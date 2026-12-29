@@ -17,6 +17,7 @@ import {
 	type BoxStyle,
 	boxAround,
 	type CanvasHooks,
+	changingTree,
 	type CharStyle,
 	type Cursor,
 	dropLostFocus,
@@ -477,28 +478,12 @@ function isHighSurrogate(code: number): boolean {
 	return code >= 0xd800 && code <= 0xdbff;
 }
 
-function isLowSurrogate(code: number): boolean {
-	return code >= 0xdc00 && code <= 0xdfff;
-}
-
-function notifyTextDiff(observer: TextChangeObserver, block: TextBlock, oldText: string, newText: string): void {
-	if (oldText === newText) return;
-	const minLen = Math.min(oldText.length, newText.length);
-	let prefix = 0;
-	while (prefix < minLen && oldText.charCodeAt(prefix) === newText.charCodeAt(prefix)) prefix++;
-	if (prefix > 0 && isHighSurrogate(oldText.charCodeAt(prefix - 1))) prefix--;
-	const maxSuffix = minLen - prefix;
-	let suffix = 0;
-	while (
-		suffix < maxSuffix &&
-		oldText.charCodeAt(oldText.length - 1 - suffix) === newText.charCodeAt(newText.length - 1 - suffix)
-	) {
-		suffix++;
-	}
-	if (suffix > 0 && isLowSurrogate(oldText.charCodeAt(oldText.length - suffix))) suffix--;
-	const deleted = oldText.length - prefix - suffix;
-	const inserted = newText.length - prefix - suffix;
-	if (deleted > 0 || inserted > 0) observer[textReplacedSymbol]!(block, prefix, deleted, inserted);
+/** How many characters the texts have in common from their start, without half of a surrogate pair. */
+function commonStart(a: string, b: string): number {
+	const length = Math.min(a.length, b.length);
+	let common = 0;
+	while (common < length && a.charCodeAt(common) === b.charCodeAt(common)) common++;
+	return common > 0 && isHighSurrogate(a.charCodeAt(common - 1)) ? common - 1 : common;
 }
 
 function dedupeInlineNodes(nodes: readonly InlineNode[]): InlineNode[] {
@@ -560,6 +545,13 @@ function detachSpan(span: Span, relayout: boolean, mergeStrings = true): void {
 	if (wasConnected) notifyDisconnected(span);
 }
 
+/** Takes the spans among the nodes out of where they are, in the order they were given, as a browser does to move them. */
+function detachSpans(nodes: readonly InlineNode[], mergeStrings = true): void {
+	for (const node of nodes) {
+		if (typeof node !== "string") detachSpan(node, true, mergeStrings);
+	}
+}
+
 function attachNodesInto(container: TextBlock | Span, index: number, nodes: readonly InlineNode[]): Span[] {
 	const content = container[contentSymbol];
 	const list = content.nodes;
@@ -607,19 +599,18 @@ function insertInlineNodes(
 	atStart: boolean,
 ): void {
 	assertCanContain(container, nodes);
-	const normalized = dedupeInlineNodes(nodes);
-	for (const node of normalized) {
-		if (typeof node !== "string") detachSpan(node, true);
-	}
-	const block = blockAround(container);
-	const observer = block ? textObserverOf(block) : undefined;
-	const where = observer ? renderedStartOf(container) : undefined;
-	const list = container[contentSymbol].nodes;
-	const insertAt = atStart ? 0 : list.length;
-	const edit = where
-		? { block: where.block, start: where.start + (atStart ? 0 : renderedLengthOfList(list)), deleted: 0 }
-		: undefined;
-	finishInlineInsert(container, insertAt, normalized, edit, observer);
+	changingTree(() => {
+		detachSpans(nodes);
+		const block = blockAround(container);
+		const observer = block ? textObserverOf(block) : undefined;
+		const where = observer ? renderedStartOf(container) : undefined;
+		const list = container[contentSymbol].nodes;
+		const insertAt = atStart ? 0 : list.length;
+		const edit = where
+			? { block: where.block, start: where.start + (atStart ? 0 : renderedLengthOfList(list)), deleted: 0 }
+			: undefined;
+		finishInlineInsert(container, insertAt, dedupeInlineNodes(nodes), edit, observer);
+	});
 }
 
 function clearInlineNodes(container: TextBlock | Span): Span[] {
@@ -650,21 +641,27 @@ function prepend(container: TextBlock | Span, nodes: readonly InlineNode[]): voi
 
 function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
 	assertCanContain(container, nodes);
-	const normalized = dedupeInlineNodes(nodes);
-	const block = blockAround(container);
-	const observer = block ? textObserverOf(block) : undefined;
-	const where = observer ? renderedStartOf(container) : undefined;
-	const deleted = where ? renderedLengthOfList(container[contentSymbol].nodes) : 0;
-	const wasConnected = container.isConnected;
-	const removed = clearInlineNodes(container);
-	if (wasConnected) {
-		for (const span of removed) notifyDisconnected(span);
-	}
-	for (const node of normalized) {
-		if (typeof node !== "string") detachSpan(node, true);
-	}
-	const edit = where ? { block: where.block, start: where.start, deleted } : undefined;
-	finishInlineInsert(container, 0, normalized, edit, observer);
+	changingTree(() => {
+		const [first] = nodes;
+		// Several nodes leave the places they have before the old children do, and a single one after them, as in a browser.
+		if (nodes.length === 1 && first instanceof Span && first.parentElement) {
+			replaceChildren(container, []);
+			append(container, nodes);
+			return;
+		}
+		detachSpans(nodes);
+		const block = blockAround(container);
+		const observer = block ? textObserverOf(block) : undefined;
+		const where = observer ? renderedStartOf(container) : undefined;
+		const deleted = where ? renderedLengthOfList(container[contentSymbol].nodes) : 0;
+		const wasConnected = container.isConnected;
+		const removed = clearInlineNodes(container);
+		if (wasConnected) {
+			for (const span of removed) notifyDisconnected(span);
+		}
+		const edit = where ? { block: where.block, start: where.start, deleted } : undefined;
+		finishInlineInsert(container, 0, dedupeInlineNodes(nodes), edit, observer);
+	});
 }
 
 function insertionIndexFor(
@@ -693,12 +690,6 @@ function insertionIndexFor(
 	return insertIdx;
 }
 
-function detachMovedSpans(nodes: readonly InlineNode[]): void {
-	for (const node of nodes) {
-		if (typeof node !== "string") detachSpan(node, true, false);
-	}
-}
-
 function mutateAroundSpan(
 	target: Span,
 	rawNodes: readonly InlineNode[],
@@ -707,9 +698,8 @@ function mutateAroundSpan(
 	const parent = target.parentElement;
 	if (!(parent instanceof TextBlock || parent instanceof Span)) return;
 	assertCanContain(parent, rawNodes);
-	const normalized = dedupeInlineNodes(rawNodes);
 	const spanSet = new Set<Span>();
-	for (const node of normalized) {
+	for (const node of rawNodes) {
 		if (typeof node !== "string") spanSet.add(node);
 	}
 	const list = parent[contentSymbol].nodes;
@@ -717,35 +707,24 @@ function mutateAroundSpan(
 	if (targetIdx < 0) return;
 
 	const insertIdx = insertionIndexFor(list, target, targetIdx, spanSet, mode);
-	const targetBlock = blockAround(parent);
-	const observer = targetBlock ? textObserverOf(targetBlock) : undefined;
-	const sameBlockMove =
-		targetBlock !== undefined &&
-		[...spanSet].some((span) => span !== target && blockAround(span) === targetBlock);
-
-	if (mode === "replaceWith" && !spanSet.has(target) && !sameBlockMove) {
-		const where = observer ? renderedStartOf(target) : undefined;
-		const deleted = where ? renderedLengthOf(target) : 0;
-		const wasConnected = parent.isConnected;
-		list.splice(targetIdx, 1);
-		target[layoutSymbol].parent = null;
-		syncChildren(parent);
-		if (wasConnected) notifyDisconnected(target);
-		detachMovedSpans(normalized);
-		const edit = where ? { block: where.block, start: where.start, deleted } : undefined;
-		finishInlineInsert(parent, insertIdx, normalized, edit, observer);
-		return;
-	}
-
-	if (mode === "replaceWith" && !spanSet.has(target)) {
-		detachSpan(target, true, false);
-	}
-	detachMovedSpans(normalized);
-	const where = observer ? renderedStartOf(parent) : undefined;
-	const edit = where
-		? { block: where.block, start: where.start + renderedLengthOfList(list, 0, insertIdx), deleted: 0 }
-		: undefined;
-	finishInlineInsert(parent, insertIdx, normalized, edit, observer);
+	changingTree(() => {
+		detachSpans(rawNodes, false);
+		const block = blockAround(parent);
+		const observer = block ? textObserverOf(block) : undefined;
+		const where = observer ? renderedStartOf(parent) : undefined;
+		const start = where ? where.start + renderedLengthOfList(list, 0, insertIdx) : 0;
+		let deleted = 0;
+		// The target is one of the nodes that moved, or else still at the index they go to.
+		if (mode === "replaceWith" && target.parentElement === parent) {
+			if (where) deleted = renderedLengthOf(target);
+			list.splice(insertIdx, 1);
+			target[layoutSymbol].parent = null;
+			syncChildren(parent);
+			if (parent.isConnected) notifyDisconnected(target);
+		}
+		const edit = where ? { block: where.block, start, deleted } : undefined;
+		finishInlineInsert(parent, insertIdx, dedupeInlineNodes(rawNodes), edit, observer);
+	});
 }
 
 function sameSpanStyle(a: object, b: object): boolean {
@@ -846,7 +825,8 @@ function reconcileInlineNodes(container: TextBlock | Span, nextNodes: InlineNode
 
 /**
  * Incrementally reconciles `target`'s inline nodes to match `nodes` without asking the document for a frame, keeping
- * unchanged prefix nodes in place and notifying any active selection of the exact rendered text diff.
+ * unchanged prefix nodes in place. A selection stays on the text `nodes` start with as the block does, and loses what it
+ * has of the text after that.
  */
 export function reconcileTextWhileLayingOut(target: TextBlock, nodes: readonly InlineNode[]): void {
 	assertCanContain(target, nodes);
@@ -857,7 +837,9 @@ export function reconcileTextWhileLayingOut(target: TextBlock, nodes: readonly I
 	changed(target[contentSymbol]);
 	invalidateLayout(target);
 	if (observer && oldText !== undefined) {
-		notifyTextDiff(observer, target, oldText, renderedTextOfNodes(target[contentSymbol].nodes));
+		const text = renderedTextOfNodes(target[contentSymbol].nodes);
+		const start = commonStart(oldText, text);
+		observer[textReplacedSymbol]!(target, start, oldText.length - start, text.length - start);
 	}
 }
 
@@ -869,18 +851,6 @@ export function moveTextWhileLayingOut(from: TextBlock, to: TextBlock): void {
 function setTextContent(container: TextBlock | Span, text: string): void {
 	const list = container[contentSymbol].nodes;
 	if (text === "" ? list.length === 0 : list.length === 1 && list[0] === text) return;
-	if (container.children.length === 0) {
-		const block = blockAround(container);
-		const observer = block ? textObserverOf(block) : undefined;
-		const oldText = observer && block ? renderedTextOfBlock(block) : undefined;
-		list.length = 0;
-		if (text !== "") list.push(text);
-		relayoutText(container);
-		if (observer && block && oldText !== undefined) {
-			notifyTextDiff(observer, block, oldText, renderedTextOfBlock(block));
-		}
-		return;
-	}
 	replaceChildren(container, text === "" ? [] : [text]);
 }
 

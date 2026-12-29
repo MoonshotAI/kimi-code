@@ -379,7 +379,7 @@ describe('status messages as elements', () => {
     message.dispose();
   });
 
-  it('keep a selection in the progress title when entering the worktree removes the steps', async () => {
+  it('end a selection in the progress title when entering the worktree replaces the title', async () => {
     const message = progress(RUNNING);
     await withMessages([message], async (screen) => {
       const rows = screen.vt.getViewport();
@@ -394,11 +394,12 @@ describe('status messages as elements', () => {
       screen.state.ui.requestRender();
       await settle(screen);
       expect(textRows(screen).filter((row) => row.includes(SOURCE) || row.includes(PATH))).toEqual([]);
-      expect(highlighted(screen, top, 3)).toEqual(['Entered worktree fix-login']);
+      expect(textRows(screen)[top]).toContain('Entered worktree fix-login');
+      expect(highlighted(screen, top, 3)).toEqual([]);
 
       screen.vt.sendInput(`\u001B[<0;${end}m`);
-      for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
-      expect(copies).toEqual(['Entered worktree fix-login']);
+      await settle(screen);
+      expect(copies).toEqual([]);
     }, { width: 100 });
     message.dispose();
   });

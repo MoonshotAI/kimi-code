@@ -1039,7 +1039,12 @@ describe("TextBlock and Span mutations, lifecycle, and geometry", () => {
 		events.length = 0;
 
 		block.append(s3);
-		assert.deepStrictEqual(events, ["-s3:false", "+s3:true"]);
+		// Both reactions run once the span is in its new place.
+		assert.deepStrictEqual(events, ["-s3:true", "+s3:true"]);
+		events.length = 0;
+
+		block.prepend(s3, s1);
+		assert.deepStrictEqual(events, ["-s3:true", "+s3:true", "-s1:true", "+s1:true", "-child:true", "+child:true"]);
 		events.length = 0;
 
 		s1.remove();

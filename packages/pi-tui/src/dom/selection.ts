@@ -66,6 +66,9 @@ export interface TextPoint {
 	readonly leaf: TextBlock;
 	readonly offset: number;
 	readonly boundary: boolean;
+	/** Where the text the point belongs to starts and ends: its grapheme, or for a boundary what is on one side of it. */
+	readonly heldStart: number;
+	readonly heldEnd: number;
 }
 
 export interface RowPoint {
@@ -343,12 +346,18 @@ function rowColumns(line: string, row: number, start: RowPoint | undefined, end:
 	return selectionColumns(row, { start, end }, visibleWidth(line), (column) => getGraphemeCellRange(line, column));
 }
 
-function textBoundary(scope: Box, leaf: TextBlock, offset: number): TextPoint {
-	return { kind: "text", scope, leaf, offset, boundary: true };
+/** The boundary before the text that starts at the offset, which it moves with. */
+function boundaryBefore(scope: Box, leaf: TextBlock, offset: number): TextPoint {
+	return { kind: "text", scope, leaf, offset, boundary: true, heldStart: offset, heldEnd: offset + 1 };
 }
 
-function textGrapheme(scope: Box, leaf: TextBlock, offset: number): TextPoint {
-	return { kind: "text", scope, leaf, offset, boundary: false };
+/** The boundary after the text that ends at the offset, which it moves with. */
+function boundaryAfter(scope: Box, leaf: TextBlock, offset: number): TextPoint {
+	return { kind: "text", scope, leaf, offset, boundary: true, heldStart: offset - 1, heldEnd: offset };
+}
+
+function textGrapheme(scope: Box, leaf: TextBlock, offset: number, end: number): TextPoint {
+	return { kind: "text", scope, leaf, offset, boundary: false, heldStart: offset, heldEnd: end };
 }
 
 function rowBoundary(scope: Box, leaf: AnsiComponentElement, row: number, col: number): RowPoint {
@@ -398,8 +407,8 @@ function segmentOf({ element, rect, selectable }: VisibleLeaf, y: number, scope:
 		return {
 			left: rect.x + span.left,
 			right: rect.x + Math.min(span.right, rect.width),
-			start: textBoundary(scope, element, span.start),
-			end: textBoundary(scope, element, span.end),
+			start: boundaryBefore(scope, element, span.start),
+			end: boundaryAfter(scope, element, span.end),
 		};
 	}
 	if (!(element instanceof AnsiComponentElement) || !selectableBy(element[layoutSymbol].style.userSelect, selectable)) {
@@ -424,7 +433,7 @@ function leafStart({ element, rect, clip, selectable }: VisibleLeaf, scope: Box)
 		const text = selectableText(element, selectable);
 		for (let line = first; line < Math.min(end, text.rows); line++) {
 			const span = lineSpan(text, line);
-			if (span) return textBoundary(scope, element, span.start);
+			if (span) return boundaryBefore(scope, element, span.start);
 		}
 		return undefined;
 	}
@@ -443,7 +452,7 @@ function leafEnd({ element, rect, clip, selectable }: VisibleLeaf, scope: Box): 
 		const text = selectableText(element, selectable);
 		for (let line = Math.min(end, text.rows) - 1; line >= first; line--) {
 			const span = lineSpan(text, line);
-			if (span) return textBoundary(scope, element, span.end);
+			if (span) return boundaryAfter(scope, element, span.end);
 		}
 		return undefined;
 	}
@@ -525,9 +534,12 @@ function textPointAt(block: TextBlock, rect: Rect, x: number, y: number, selecta
 	const text = selectableText(block, selectable);
 	const start = graphemeAt(text, rect, x, y);
 	if (start === undefined) return undefined;
-	if (isSelectable(text.ranges, start)) return textGrapheme(scope, block, start);
+	if (isSelectable(text.ranges, start)) {
+		return textGrapheme(scope, block, start, text.layout.graphemeEnd(text.layout.graphemeIndexAt(start)));
+	}
 	const caret = nearestSelectable(text.ranges, start);
-	return caret === undefined ? undefined : textBoundary(scope, block, caret);
+	if (caret === undefined) return undefined;
+	return caret === text.ranges.at(-1) ? boundaryAfter(scope, block, caret) : boundaryBefore(scope, block, caret);
 }
 
 function startsSelection({ element, rect, selectable }: Hit, x: number, y: number): boolean {
@@ -647,7 +659,7 @@ function textEdgeIn(element: Element, selectable: boolean, scope: Box, atEnd: bo
 	if (element instanceof TextBlock) {
 		const { ranges } = selectableText(element, selectable);
 		if (ranges.length === 0) return undefined;
-		return textBoundary(scope, element, atEnd ? ranges.at(-1)! : ranges[0]!);
+		return atEnd ? boundaryAfter(scope, element, ranges.at(-1)!) : boundaryBefore(scope, element, ranges[0]!);
 	}
 	if (!(element instanceof AnsiComponentElement) || !selectableBy(element[layoutSymbol].style.userSelect, selectable)) {
 		return undefined;
@@ -755,18 +767,16 @@ function bridgeRemovalPoints(
 	return points;
 }
 
-function shiftTextPoint(
-	point: TextPoint,
-	block: TextBlock,
-	start: number,
-	deleted: number,
-	inserted: number,
-): TextPoint {
-	if (point.leaf !== block) return point;
-	const { offset, boundary } = point;
-	if (offset < start || (offset === start && (boundary || deleted === 0))) return point;
-	if (offset > start + deleted) return { ...point, offset: offset + inserted - deleted };
-	return { ...point, offset: start, boundary: true };
+/**
+ * Where a point goes when `inserted` characters take the place of the `deleted` ones at `start`, as a browser moves the
+ * boundary points of a live range: with the text it belongs to, or to `start` once that text is deleted.
+ */
+function shiftTextPoint(point: TextPoint, start: number, deleted: number, inserted: number): TextPoint {
+	const { scope, leaf, offset, heldStart, heldEnd } = point;
+	if (heldEnd <= start) return point;
+	if (heldStart < start + deleted) return boundaryAfter(scope, leaf, start);
+	const shift = inserted - deleted;
+	return { ...point, offset: offset + shift, heldStart: heldStart + shift, heldEnd: heldEnd + shift };
 }
 
 function samePoint(a: ElementPoint, b: ElementPoint): boolean {
@@ -1031,8 +1041,8 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		const word = wordAround(text.slice(line.start, line.end), point.offset - line.start, (segment) => segment.length);
 		return (
 			word && {
-				start: textBoundary(scope, point.leaf, line.start + word.start),
-				end: textBoundary(scope, point.leaf, line.start + word.end),
+				start: boundaryBefore(scope, point.leaf, line.start + word.start),
+				end: boundaryAfter(scope, point.leaf, line.start + word.end),
 			}
 		);
 	}
@@ -1047,7 +1057,7 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 			};
 		}
 		const line = logicalLine(this.inFrame(() => selectableText(point.leaf, true)).layout.text, point.offset);
-		return { start: textBoundary(scope, point.leaf, line.start), end: textBoundary(scope, point.leaf, line.end) };
+		return { start: boundaryBefore(scope, point.leaf, line.start), end: boundaryAfter(scope, point.leaf, line.end) };
 	}
 
 	textOf({ start, end }: SelectionRange<ElementPoint>): string | undefined {
@@ -1354,7 +1364,9 @@ export class PageSelection extends TextSelection<ElementPoint> implements Select
 	}
 
 	[textReplacedSymbol](block: TextBlock, start: number, deleted: number, inserted: number): void {
-		this.movePoints((point) => (point.kind === "text" ? shiftTextPoint(point, block, start, deleted, inserted) : point));
+		this.movePoints((point) =>
+			point.kind === "text" && point.leaf === block ? shiftTextPoint(point, start, deleted, inserted) : point,
+		);
 		if (!this.pressing && this.range() === undefined) {
 			this.clear();
 			return;
