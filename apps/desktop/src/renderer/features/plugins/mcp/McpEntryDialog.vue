@@ -285,7 +285,7 @@ async function copyConfig(): Promise<void> {
   if (text.value === '') return;
   const ok = await copyTextToClipboard(text.value);
   if (ok) {
-    toast({ layout: 'bar', mode: 'replace', variant: 'success', title: t('plugins.copied'), duration: 2_000 });
+    toast({ layout: 'bar', mode: 'replace', tone: 'success', title: t('plugins.copied'), duration: 2_000 });
   }
 }
 
@@ -528,7 +528,7 @@ async function copyTestError(): Promise<void> {
 .mcp-form__example {
   position: absolute;
   top: 12px;
-  right: 14px;
+  right: 16px;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   line-height: 18px;

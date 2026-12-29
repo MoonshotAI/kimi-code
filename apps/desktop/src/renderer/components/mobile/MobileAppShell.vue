@@ -412,7 +412,7 @@ async function copyProjectPath(): Promise<void> {
   if (!root) return;
   const ok = await copyTextToClipboard(root);
   closeProjectMenu();
-  if (ok) toast({ variant: 'success', title: t('remoteControl.copied') });
+  if (ok) toast({ tone: 'success', title: t('remoteControl.copied') });
 }
 
 function removeProject(): void {

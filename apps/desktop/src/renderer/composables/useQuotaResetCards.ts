@@ -175,7 +175,7 @@ export function useQuotaResetCards(options: UseQuotaResetCardsOptions): QuotaRes
         toast({
           layout: 'bar',
           mode: 'replace',
-          variant: 'danger',
+          tone: 'danger',
           title:
             isQuotaResetBusinessErrorCode(res.errorCode) && res.message
               ? res.message
@@ -219,7 +219,7 @@ export function useQuotaResetCards(options: UseQuotaResetCardsOptions): QuotaRes
         toast({
           layout: 'bar',
           mode: 'replace',
-          variant: 'danger',
+          tone: 'danger',
           title:
             isQuotaResetBusinessErrorCode(res.errorCode) && res.message
               ? res.message
@@ -250,7 +250,7 @@ export function useQuotaResetCards(options: UseQuotaResetCardsOptions): QuotaRes
       toast({
         layout: 'bar',
         mode: 'replace',
-        variant: 'danger',
+        tone: 'danger',
         title: options.t('settings.quotaReset.toastUnavailable'),
       });
       if (res.reason === 'card_expired' || res.reason === 'card_used') {
@@ -285,7 +285,7 @@ export function useQuotaResetCards(options: UseQuotaResetCardsOptions): QuotaRes
         toast({
           layout: 'bar',
           mode: 'replace',
-          variant: 'danger',
+          tone: 'danger',
           title:
             isQuotaResetBusinessErrorCode(res.errorCode) && res.message
               ? res.message
@@ -305,7 +305,7 @@ export function useQuotaResetCards(options: UseQuotaResetCardsOptions): QuotaRes
       toast({
         layout: 'bar',
         mode: 'replace',
-        variant: 'success',
+        tone: 'success',
         title: options.t(
           res.quotaRefreshed
             ? 'settings.quotaReset.toastQuotaRefreshed'
@@ -319,7 +319,7 @@ export function useQuotaResetCards(options: UseQuotaResetCardsOptions): QuotaRes
         toast({
           layout: 'bar',
           mode: 'replace',
-          variant: 'danger',
+          tone: 'danger',
           title: options.t('settings.quotaReset.toastFailed'),
         });
       }

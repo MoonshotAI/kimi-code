@@ -1,5 +1,6 @@
 <script lang="ts">
-export type SettingsRowVariant = 'one-line' | 'two-line' | 'notice' | 'two-line-warning' | 'two-line-error';
+export type SettingsRowLines = 'one' | 'two';
+export type SettingsRowTone = 'neutral' | 'warning' | 'danger';
 </script>
 
 <script setup lang="ts">
@@ -8,22 +9,24 @@ import { Icon } from '../../../ui';
 
 const props = withDefaults(
   defineProps<{
-    variant?: SettingsRowVariant;
+    lines?: SettingsRowLines;
+    tone?: SettingsRowTone;
     label?: string;
     description?: string;
     interactive?: boolean;
     disabled?: boolean;
   }>(),
   {
-    variant: 'one-line',
+    lines: 'one',
+    tone: 'neutral',
     interactive: false,
     disabled: false,
   },
 );
 
 const hintIcon = computed(() => {
-  if (props.variant === 'two-line-error') return 'exclamation';
-  if (props.variant === 'two-line-warning' || props.variant === 'notice') return 'alert-triangle';
+  if (props.tone === 'danger') return 'exclamation';
+  if (props.tone === 'warning') return 'alert-triangle';
   return null;
 });
 const clickable = computed(() => props.interactive && !props.disabled);
@@ -39,7 +42,7 @@ function onKeydown(event: KeyboardEvent): void {
 <template>
   <div
     class="settings-row"
-    :class="[`settings-row--${variant}`, { 'is-interactive': interactive, 'is-disabled': disabled }]"
+    :class="[`settings-row--${lines === 'two' ? 'two-line' : 'one-line'}`, `settings-row--${tone}`, { 'is-interactive': interactive, 'settings-row-hover': interactive, 'is-disabled': disabled }]"
     :role="clickable ? 'button' : undefined"
     :tabindex="clickable ? 0 : undefined"
     :aria-disabled="interactive && disabled ? true : undefined"
@@ -49,7 +52,7 @@ function onKeydown(event: KeyboardEvent): void {
       <span v-if="$slots.lead" class="settings-row__lead"><slot name="lead" /></span>
       <div class="settings-row__label">
         <slot>
-          <div v-if="variant !== 'notice' && label" class="settings-row__title">{{ label }}</div>
+          <div v-if="label" class="settings-row__title">{{ label }}</div>
           <div v-if="description" class="settings-row__hint">
             <span v-if="hintIcon" class="settings-row__hint-icon" aria-hidden="true">
               <Icon :name="hintIcon" size="md" />
@@ -63,6 +66,8 @@ function onKeydown(event: KeyboardEvent): void {
   </div>
 </template>
 
+<style scoped src="../row-hover.css"></style>
+
 <style scoped>
 .settings-row {
   display: flex;
@@ -70,20 +75,16 @@ function onKeydown(event: KeyboardEvent): void {
   gap: var(--space-6);
   font-family: var(--font-ui);
 }
-.settings-row--one-line { min-height: 42px; padding: 11px 0; }
-.settings-row--notice { min-height: 42px; padding: var(--space-3) 0; }
-.settings-row--two-line,
-.settings-row--two-line-warning,
-.settings-row--two-line-error { min-height: 62px; padding: var(--space-3) 0; }
+.settings-row--one-line { min-height: calc(42px * var(--ui-density)); padding: calc(11px * var(--ui-density)) 0; }
+.settings-row--two-line { min-height: calc(62px * var(--ui-density)); padding: var(--space-3) 0; }
 
 .settings-row.is-interactive { cursor: pointer; }
-.settings-row.is-interactive:hover:not(.is-disabled) { background: var(--color-hover); }
 .settings-row.is-disabled { cursor: default; }
 
 .settings-row__main {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: calc(10px * var(--ui-density));
   flex: 1;
   min-width: 0;
 }
@@ -100,7 +101,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 .settings-row__title {
   font-size: var(--text-base);
-  line-height: 20px;
+  line-height: var(--leading-settings-body);
   color: var(--color-text);
 }
 .settings-row__hint {
@@ -108,22 +109,21 @@ function onKeydown(event: KeyboardEvent): void {
   align-items: flex-start;
   gap: var(--space-1);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: var(--leading-settings-caption);
   color: var(--color-text-faint);
 }
 .settings-row__hint-icon {
   display: inline-flex;
   align-items: center;
-  height: 18px;
+  height: calc(18px * var(--ui-density));
   flex: none;
 }
 .settings-row__hint-text {
   flex: 1;
   min-width: 0;
 }
-.settings-row--notice .settings-row__hint,
-.settings-row--two-line-warning .settings-row__hint { color: var(--color-warning); }
-.settings-row--two-line-error .settings-row__hint { color: var(--color-danger); }
+.settings-row--warning .settings-row__hint { color: var(--color-warning); }
+.settings-row--danger .settings-row__hint { color: var(--color-danger); }
 
 .settings-row.is-disabled .settings-row__title,
 .settings-row.is-disabled .settings-row__hint { color: var(--color-text-quaternary); }
@@ -133,5 +133,9 @@ function onKeydown(event: KeyboardEvent): void {
   align-items: center;
   gap: var(--space-2);
   flex: none;
+}
+.settings-row__trail :deep(.ui-select) {
+  width: auto;
+  max-width: min(320px, 50vw);
 }
 </style>

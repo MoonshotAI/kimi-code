@@ -87,7 +87,7 @@ const ui = useLiveUi({
 });
 
 interface ShownToast {
-  variant?: string;
+  tone?: string;
   position?: string;
   title?: string;
   message?: string;
@@ -187,8 +187,8 @@ beforeEach(async () => {
   toasts = [];
   stopToasts = onToast((event) => {
     if (event.type === 'show' && event.options !== undefined) {
-      const { variant, position, title, message } = event.options;
-      toasts.push({ variant, position, title, ...(message === undefined ? {} : { message }) } as ShownToast);
+      const { tone, position, title, message } = event.options;
+      toasts.push({ tone, position, title, ...(message === undefined ? {} : { message }) } as ShownToast);
     }
   });
   serveUser(baseUserInfo);
@@ -361,7 +361,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     await vi.waitFor(() => { expect(toasts).toHaveLength(1); });
 
     expect(toasts).toEqual([{
-      variant: 'success',
+      tone: 'success',
       position: 'bottom-right',
       title: '当前身份已切换为「Acme Studio」，后续用量计入对应空间',
     }]);
@@ -412,7 +412,7 @@ describe('UserMenu enterprise workspace behavior', () => {
       await vi.waitFor(() => { expect(toasts).toHaveLength(1); });
 
       expect(ui.sent('switchManagedWorkspace')).toEqual([[{ kind: 'business', businessId: 'biz_blank' }]]);
-      expect(toasts).toEqual([{ variant: 'success', position: 'bottom-right', title: toastTitle }]);
+      expect(toasts).toEqual([{ tone: 'success', position: 'bottom-right', title: toastTitle }]);
     },
   );
 
@@ -528,7 +528,7 @@ describe('UserMenu enterprise workspace behavior', () => {
 
       expect(ui.sent('switchManagedWorkspace')).toEqual([[{ kind: 'business', businessId: 'biz_acme_991' }]]);
       expect(toasts).toEqual([{
-        variant: 'success',
+        tone: 'success',
         position: 'bottom-right',
         title: '当前身份已切换为「Acme Studio」，后续用量计入对应空间',
       }]);
@@ -565,7 +565,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     await vi.waitFor(() => { expect(toasts).toHaveLength(1); });
 
     expect(toasts[0]).toEqual({
-      variant: 'danger',
+      tone: 'danger',
       position: 'bottom-right',
       title: '企业空间已停用',
       message: '请联系企业管理员恢复使用',
@@ -577,7 +577,7 @@ describe('UserMenu enterprise workspace behavior', () => {
     await vi.waitFor(() => { expect(toasts).toHaveLength(2); });
 
     expect(toasts[1]).toEqual({
-      variant: 'danger',
+      tone: 'danger',
       position: 'bottom-right',
       title: '切换工作空间失败',
       message: 'Workspace service temporarily unavailable',

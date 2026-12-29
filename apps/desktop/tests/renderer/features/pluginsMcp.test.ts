@@ -151,7 +151,7 @@ async function mountView(): Promise<void> {
 }
 
 async function openMcpTab(): Promise<void> {
-  [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')]
+  [...host.querySelectorAll<HTMLButtonElement>('.ui-page-tabs__tab')]
     .find((tab) => tab.textContent?.trim() === '已安装')!
     .click();
   await settle();
@@ -469,7 +469,7 @@ describe('ExtensionsView MCP tab', () => {
       actions: { label: string; onClick: (ctx: { dismiss: () => void }) => void }[];
     };
     expect(failureToast).toMatchObject({
-      variant: 'danger',
+      tone: 'danger',
       title: '停用失败，请稍后重试',
       actions: [expect.objectContaining({ label: '重试' })],
     });
@@ -586,8 +586,8 @@ describe('ExtensionsView MCP tab', () => {
       actions: [expect.objectContaining({ label: '重试' })],
     }));
     expect(fakes.toast.mock.calls[0]![0]).not.toHaveProperty('message');
-    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toContain('Invalid JSON in /work/broken/.mcp.json');
-    expect(host.querySelector('.ext-load-error__copy')).not.toBeNull();
+    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toContain('Invalid JSON in /work/broken/.mcp.json');
+    expect(host.querySelector('.ext-load-error__raw .ui-log-block__copy')).not.toBeNull();
   });
 
   it('shows scope-specific empty states for global and project custom servers', async () => {
@@ -624,7 +624,7 @@ describe('ExtensionsView MCP tab', () => {
       .click();
     await settle();
 
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
   });
 
   it('stays on the marketplace with the search intact after installing a plugin that provides MCP servers', async () => {
@@ -670,10 +670,10 @@ describe('ExtensionsView MCP tab', () => {
     supabaseRow().querySelector<HTMLButtonElement>('.plugin-actions__quick-install')!.click();
     await settle();
 
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
     expect(host.querySelector<HTMLInputElement>('.ext-search input')?.value).toBe('supa');
     expect(supabaseRow().querySelector('.plugin-actions__installed')?.getAttribute('aria-label')).toBe('已安装');
-    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已安装 Supabase' }));
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: 'success', title: '已安装 Supabase' }));
   });
 
   it('jumps to the installed MCP tab after adding a custom MCP from the marketplace', async () => {
@@ -690,7 +690,7 @@ describe('ExtensionsView MCP tab', () => {
     });
     await mountView();
 
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
     host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
     await settle();
     [...document.body.querySelectorAll<HTMLElement>('.ext-menu .ui-menu-item')]
@@ -703,7 +703,7 @@ describe('ExtensionsView MCP tab', () => {
     await vi.advanceTimersByTimeAsync(10);
     await settle();
 
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('已安装');
+    expect(host.querySelector('.ui-page-tabs__tab[aria-selected="true"]')?.textContent?.trim()).toBe('已安装');
     expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('MCP');
     expect(group('custom')?.textContent).toContain('docs');
   });
@@ -730,7 +730,7 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
     expect(search.value).toBe('linear');
 
-    [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')]
+    [...host.querySelectorAll<HTMLButtonElement>('.ui-page-tabs__tab')]
       .find((tab) => tab.textContent?.trim() === '市场')!
       .click();
     await settle();
@@ -1187,7 +1187,7 @@ describe('ExtensionsView MCP tab', () => {
       undefined,
     );
     expect(dialog()).toBeNull();
-    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: 'success', title: '已保存' }));
     expect(fakes.track).toHaveBeenCalledWith('extension_manage_custom_add_submit', { object_type: 'mcp', source_type: 'stdio' });
     expect(fakes.track).toHaveBeenCalledWith('extension_manage_custom_add_finished', { object_type: 'mcp', source_type: 'stdio', outcome: 'ok' });
   });
@@ -1211,7 +1211,7 @@ describe('ExtensionsView MCP tab', () => {
       undefined,
     );
     expect(dialog()).toBeNull();
-    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: 'success', title: '已保存' }));
   });
 
   it('closes without reporting success when cancelled while saving', async () => {
@@ -1309,7 +1309,7 @@ describe('ExtensionsView MCP tab', () => {
     );
     expect(confirm()).toBeUndefined();
     expect(dialog()).toBeNull();
-    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: 'success', title: '已保存' }));
   });
 
   it('opens the edit dialog with the current entry, blocks renaming, and updates the project file', async () => {
@@ -1428,7 +1428,7 @@ describe('ExtensionsView MCP tab', () => {
 
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '刷新失败' }));
     expect(host.querySelector('.ext-item__name')).toBeNull();
-    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toContain('Invalid JSON in /work/kimi-code/.mcp.json');
+    expect(host.querySelector('.ext-load-error__raw .ui-log-block__content')?.textContent).toContain('Invalid JSON in /work/kimi-code/.mcp.json');
   });
 
   it('keeps OAuth state and flows separate for same-named servers in global and project scopes', async () => {
@@ -1529,7 +1529,7 @@ describe('ExtensionsView MCP tab', () => {
 
     expect(rowByTitle('tools').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
-      variant: 'danger',
+      tone: 'danger',
       title: '授权失败，请检查 MCP 配置中的认证信息',
       actions: [expect.objectContaining({ label: '复制错误详情' })],
     }));
@@ -1563,7 +1563,7 @@ describe('ExtensionsView MCP tab', () => {
     expect(rowByTitle('linear').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
     expect([...rowByTitle('linear').querySelectorAll('button')].some((item) => item.textContent?.trim() === '授权')).toBe(true);
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
-      variant: 'danger',
+      tone: 'danger',
       title: '授权失败，请稍后重试',
       actions: [expect.objectContaining({ label: '复制错误详情' })],
     }));
@@ -1806,7 +1806,7 @@ describe('ExtensionsView MCP tab', () => {
       [{ name: 'docs', entry: { command: 'npx', args: ['-y', 'docs'] } }],
       undefined,
     );
-    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: 'success', title: '已保存' }));
   });
 
   it('checks same-name conflicts against the active project while the list is filtered to another project', async () => {
@@ -1843,7 +1843,7 @@ describe('ExtensionsView MCP tab', () => {
         [{ name: 'beta-only', entry: { url: 'https://beta-only.example.com/mcp' } }],
         undefined,
       );
-      expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+      expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: 'success', title: '已保存' }));
 
       await chooseProjectScope(1);
       await openAddMcpDialog();
@@ -1886,7 +1886,7 @@ describe('ExtensionsView MCP tab', () => {
       [{ name: 'docs', entry: { command: 'last' } }],
       undefined,
     );
-    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: 'success', title: '已保存' }));
   });
 
   it('shows an info hint on a global server shadowed by the current project and keeps its switch usable', async () => {

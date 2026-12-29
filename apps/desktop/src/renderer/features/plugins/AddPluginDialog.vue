@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon, IconButton, Input } from '../../ui';
+import { Button, Dialog, DropOverlay, Icon, IconButton, Input, useFileDrop } from '../../ui';
 import {
   canPickLocalPluginDirectory,
   CUSTOM_INSTALL_ROW_ID,
@@ -70,7 +70,6 @@ interface PendingPermissionConfirm {
 }
 
 const source = ref('');
-const dragOver = ref(false);
 const pendingOverwrite = ref<{ source: string; conflict: PluginInstallConflict; grant: InstallGrant } | null>(null);
 const pendingConfirm = ref<PendingPermissionConfirm | null>(null);
 const previewPending = ref(false);
@@ -80,7 +79,30 @@ let preExistingIds: ReadonlySet<string> = new Set();
 let lastSourceType: PluginSourceType = 'local_path';
 const canDrop = canDropWorkspaceFolders();
 const busy = computed(() => state.busy[busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true);
-const dropOverlayVisible = computed(() => canDrop && !busy.value && dragOver.value);
+const {
+  isDragging: dragOver,
+  reset: resetFileDrop,
+  onDragEnter: onFileDragEnter,
+  onDragOver: onFileDragOver,
+  onDragLeave: onFileDragLeave,
+  onDrop: onFileDrop,
+} = useFileDrop({
+  enabled: () => canDrop && !busy.value,
+  onDrop: (event) => {
+    if (busy.value || !canDrop) return;
+    const { folderPaths, files } = partitionDroppedItems(event);
+    const folder = folderPaths[0];
+    if (folder !== undefined) {
+      source.value = folder;
+      return;
+    }
+    const file = files[0];
+    if (file !== undefined && file.name.toLowerCase().endsWith('.zip')) {
+      const path = resolveFilePath(file);
+      if (path) source.value = path;
+    }
+  },
+});
 const overwriteComparison = computed(() =>
   pendingOverwrite.value === null
     ? undefined
@@ -111,7 +133,7 @@ watch(
       });
     }
     source.value = '';
-    dragOver.value = false;
+    resetFileDrop();
     pendingOverwrite.value = null;
     pendingConfirm.value = null;
     state.rowErrors[CUSTOM_INSTALL_ROW_ID] = undefined;
@@ -273,22 +295,6 @@ async function browseLocalFolder(): Promise<void> {
   const picked = await pickLocalPluginDirectory(t('settings.plugins.customInstall'));
   if (picked) source.value = picked;
 }
-
-function onDrop(event: DragEvent): void {
-  dragOver.value = false;
-  if (busy.value || !canDrop) return;
-  const { folderPaths, files } = partitionDroppedItems(event);
-  const folder = folderPaths[0];
-  if (folder !== undefined) {
-    source.value = folder;
-    return;
-  }
-  const file = files[0];
-  if (file !== undefined && file.name.toLowerCase().endsWith('.zip')) {
-    const path = resolveFilePath(file);
-    if (path) source.value = path;
-  }
-}
 </script>
 
 <template>
@@ -308,9 +314,10 @@ function onDrop(event: DragEvent): void {
       id="plugin-custom-install-form"
       class="pp-custom-form"
       @submit.prevent="submit"
-      @dragover.prevent="canDrop && !busy && (dragOver = true)"
-      @dragleave.prevent="dragOver = false"
-      @drop.prevent="onDrop"
+      @dragenter="onFileDragEnter"
+      @dragover.prevent="onFileDragOver"
+      @dragleave.prevent="onFileDragLeave"
+      @drop.prevent="onFileDrop"
     >
       <label class="pp-custom-label" for="plugin-custom-source">{{ t('plugins.addPluginSourceLabel') }}</label>
       <div class="pp-input-row">
@@ -338,13 +345,8 @@ function onDrop(event: DragEvent): void {
       </div>
       <p v-if="failure" class="pp-error" role="alert">{{ failure }}</p>
       <p v-else class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
+      <DropOverlay :active="dragOver" icon="folder" :label="t('settings.plugins.dropToInstall')" />
     </form>
-    <div v-if="canDrop" class="drop-overlay pp-drop-overlay" :class="{ show: dropOverlayVisible }" aria-hidden="true">
-      <div class="drop-card">
-        <Icon name="folder" size="lg" />
-        <span>{{ t('settings.plugins.dropToInstall') }}</span>
-      </div>
-    </div>
     <template #foot>
       <Button variant="secondary" :disabled="busy" @click="emit('close')">
         {{ t('common.cancel') }}
@@ -383,6 +385,7 @@ function onDrop(event: DragEvent): void {
 
 <style scoped>
 .pp-custom-form {
+  position: relative;
   display: flex;
   flex-direction: column;
 }
@@ -404,32 +407,6 @@ function onDrop(event: DragEvent): void {
 .pp-input-row > :first-child {
   flex: 1;
   min-width: 0;
-}
-
-.pp-input-row :deep(.ui-input) {
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: var(--color-fill-1);
-  box-shadow: none;
-  font-size: var(--text-base);
-}
-
-.pp-input-row :deep(.ui-input:hover:not(:disabled):not(:focus)) {
-  border-color: transparent;
-}
-
-.pp-input-row :deep(.ui-input:focus) {
-  border-color: var(--color-accent);
-  box-shadow: none;
-}
-
-.pp-input-row :deep(.ui-input.has-error) {
-  border-color: var(--color-danger);
-}
-
-.pp-input-row :deep(.ui-input.has-error:focus) {
-  box-shadow: none;
 }
 
 .pp-input-row .pp-browse-btn {
@@ -460,22 +437,7 @@ function onDrop(event: DragEvent): void {
 .pp-error {
   color: var(--color-danger);
 }
-
-.pp-drop-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  padding: var(--space-4);
-  box-sizing: border-box;
-  border-radius: var(--radius-2xl);
-}
-
-.pp-drop-overlay .drop-card {
-  padding: var(--space-4) var(--space-6);
-}
 </style>
-
-<style scoped src="../lib/drop-card.css"></style>
 
 <style>
 .ui-dialog.pp-custom-dialog {
