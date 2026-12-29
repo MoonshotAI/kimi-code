@@ -440,6 +440,11 @@ function onLogoClick(): void {
           <span>{{ t('sidebar.newChat') }}</span>
           <Kbd :keys="newChatKeys" />
         </button>
+        <button class="search" type="button" @click="onSearchButtonClick">
+          <Icon class="search-icon" name="search" />
+          <span class="search-input">{{ t('sidebar.search') }}</span>
+          <Kbd :keys="sessionSearchKeys" />
+        </button>
         <button
           class="search extensions-entry"
           :class="{ 'is-active': mainView === 'extensions' }"
@@ -449,11 +454,6 @@ function onLogoClick(): void {
         >
           <Icon class="search-icon" name="layout-grid" />
           <span class="search-input">{{ t('sidebar.extensions') }}</span>
-        </button>
-        <button class="search" type="button" @click="onSearchButtonClick">
-          <Icon class="search-icon" name="search" />
-          <span class="search-input">{{ t('sidebar.search') }}</span>
-          <Kbd :keys="sessionSearchKeys" />
         </button>
         <div
           v-for="page in pluginPages"
