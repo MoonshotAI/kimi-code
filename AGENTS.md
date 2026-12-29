@@ -13,7 +13,3 @@ Kimi Code 的 CLI、桌面端、Web 和 VS Code 扩展都在这个仓库。
 ## 约定
 
 - 提交不加共同作者署名。
-
-## 容易弄错的地方
-
-- `kimi web` 的界面代码在 `apps/desktop/src/renderer`，CLI 带的是构建好的副本。改完界面要运行 `pnpm sync:web`，`kimi web` 才会更新。
