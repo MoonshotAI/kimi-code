@@ -43,6 +43,7 @@
     {"id": "paste-text", "name": "粘贴长文本", "stage": "compose", "features": ["20", "T74"]},
     {"id": "quote", "name": "引用回答片段", "stage": "compose", "features": ["25"]},
     {"id": "history", "name": "草稿和输入历史", "stage": "compose", "features": ["26", "T51"]},
+    {"id": "prompt-prediction", "name": "提示词预测", "stage": "compose", "features": ["28"]},
     {"id": "slash", "name": "斜杠菜单", "stage": "compose", "features": ["27"]},
     {"id": "rate", "name": "给回复打分", "stage": "compose", "features": ["112"]},
     {"id": "read", "name": "读文件和图片", "stage": "work", "features": ["L01", "L14", "G14", "G22"]},

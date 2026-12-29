@@ -4,6 +4,7 @@ import type { AppSession } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
+import './clientModulesLoaded';
 
 const clientApiMock: Record<string, unknown> = {};
 

@@ -62,7 +62,7 @@ describe('additional directories of a session', () => {
     await writeFile(join(docs, 'only-in-docs.txt'), 'x');
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+    await writeKimiConfig(homeDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo', promptPrediction: { enabled: false } });
     startApp();
   });
 

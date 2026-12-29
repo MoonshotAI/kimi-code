@@ -46,7 +46,7 @@ async function reopened(editor: Awaited<ReturnType<EditorFixtures['openEditor']>
   return session.updates().slice(before);
 }
 
-test('keeps the diff of an edit when the edit completes and when the session is loaded again', T, async ({ openEditor, model, testHome }) => {
+test('keeps edit results and diffs live and on reload before and after compaction', T, async ({ openEditor, model, testHome }) => {
   const editor = await openEditor(YOLO);
   const session = await editor.openSession();
   const path = join(testHome.workspace, 'notes.txt');
@@ -70,6 +70,17 @@ test('keeps the diff of an edit when the edit completes and when the session is 
   ];
   expect(diffs(session.updates())).toEqual(expected);
   expect(diffs(await reopened(editor, session, testHome.workspace))).toEqual(expected);
+
+  model.lane('compaction').script(say('We are editing the notes.'));
+  await session.prompt('/compact');
+  expect(session.shownTexts().at(-1)).toMatch(/^Compaction completed\./);
+
+  const replay = toolUpdates(await reopened(editor, session, testHome.workspace));
+  expect(diffs(replay)).toEqual(expected);
+  const callIds = replay.filter((update) => update.sessionUpdate === 'tool_call').map((call) => call.toolCallId);
+  const results = replay.filter((update) => update.status === 'completed' || update.status === 'failed');
+  expect(new Set(callIds).size).toBe(expected.length);
+  expect(results.map((update) => update.toolCallId)).toEqual(callIds);
 });
 
 function projectOnlyFiles(editor: Awaited<ReturnType<EditorFixtures['openEditor']>>, project: string): string[] {

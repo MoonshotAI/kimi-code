@@ -409,6 +409,7 @@ export function githubClient({ token, repo, apiUrl = 'https://api.github.com', f
     run: runId => get(`repos/${repo}/actions/runs/${runId}`),
     jobs: async (runId, attempt) => (await get(`repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`)).jobs,
     recentRuns: options => recentRuns({ get, repo, ...options }),
+    mainHead: async () => (await get(`repos/${repo}/git/ref/heads/main`)).object.sha,
     commitsBetween: (base, head) => commitsBetween({ get, repo, base, head }),
     newestMainArtifactRun: name => newestMainArtifactRun({ get, repo, name }),
     rerunFailedJobs: async runId => {

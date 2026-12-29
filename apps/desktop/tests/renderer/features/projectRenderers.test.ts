@@ -295,6 +295,43 @@ describe('messages in the project chat', () => {
     expect([...host.querySelectorAll('.pm-dir')].map(words).slice(0, 2)).toEqual(['来自', '发给']);
     expect(lines(host)[0]).toBe('已启动 3 个子会话');
   });
+
+  function streamSend(locale: 'en' | 'zh', threadId?: string) {
+    const turns = ref<ChatTurn[]>([]);
+    const { host } = mount(defineComponent({
+      setup: () => () => h(ChatPane, { turns: turns.value, sessionId: 's1', ...(threadId === undefined ? {} : { threadId }) }),
+    }), {}, locale);
+    return async (arg: string): Promise<string> => {
+      turns.value = [assistant([{ id: 'stream-send', name: 'SendMessage', arg, status: 'running' }], { daemonTurnState: 'in_progress' })];
+      await nextTick();
+      return spaced(host.querySelector('.pm-head'));
+    };
+  }
+
+  it('names a neutral state while SendMessage arguments stream, then the confirmed receiver', async () => {
+    const step = streamSend('en');
+    expect(await step('')).toBe('Preparing message');
+    expect(await step('{"to":')).toBe('Preparing message');
+    expect(await step('{"to":"')).toBe('Preparing message');
+    expect(await step('{"to":"te')).toBe('Preparing message');
+    expect(await step('{"to":"tests"')).toBe('To Fix checkout tests');
+    expect(await step('{"to":["tests","no')).toBe('Preparing message');
+    expect(await step('{"to":["tests","node"]')).toBe('To 2 sub-sessions');
+  });
+
+  it('says preparing to send in Chinese before the receiver is complete', async () => {
+    const step = streamSend('zh');
+    expect(await step('')).toBe('准备发送消息');
+    expect(await step('{"to":"co')).toBe('准备发送消息');
+    expect(await step('{"to":"main"')).toBe('发给 协调者');
+  });
+
+  it('keeps the coordinator label once a thread receiver is known to be the coordinator', async () => {
+    const step = streamSend('en', 'tests');
+    expect(await step('')).toBe('Preparing message');
+    expect(await step('{"to":"coord')).toBe('Preparing message');
+    expect(await step('{"to":"coordinator","summary":"Hi","content":"S')).toMatch(/^To Coordinator\b/);
+  });
 });
 
 describe('telling messages from steps at a glance', () => {
@@ -676,7 +713,7 @@ describe('what the coordinator did', () => {
     await nextTick();
     expect(host.querySelector('.role-change')).toBeNull();
     expect([...host.querySelectorAll('.role-lists > span, .role-lists p')].map(words)).toEqual([
-      'Models', 'Removed flash', 'k2: Always High', 'Added claude-sonnet-5-6',
+      'Models', 'Removed flash', 'k2 (Low–High → High)', 'Added claude-sonnet-5-6',
       'Tools', 'Turned on Built-in browser', 'Turned off WebSearch', 'Turned off FetchURL', 'github: no tools', 'my_server: 1 tool',
     ]);
   });

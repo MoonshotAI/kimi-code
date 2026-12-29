@@ -600,6 +600,9 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
 
       expect(copyEvent.defaultPrevented).toBe(true);
       expect(writes).toHaveLength(1);
+      const lines = writes[0]!.split('\n');
+      expect(lines[0]).toBe(pinnedStart.textContent);
+      expect(lines.at(-1)).toBe(farEnd.textContent);
       expect(writes[0]!).toContain('old_0_b');
       expect(writes[0]!).toContain('new_15_b');
       expect(writes[0]!).toContain('new_20_b');
@@ -666,6 +669,9 @@ describe('ChangesPanel virtualization and lazy worker highlighting', () => {
 
       expect(copyEvent.defaultPrevented).toBe(true);
       expect(writes).toHaveLength(1);
+      const lines = writes[0]!.split('\n');
+      expect(lines[0]).toBe(pinnedStart!.textContent);
+      expect(lines.at(-1)).toBe(endCode!.textContent);
       expect(writes[0]!).toContain('src_mod_01_ts');
       expect(writes[0]!).toContain('src_mod_03_ts');
       expect(writes[0]!).toContain('src_mod_04_ts');

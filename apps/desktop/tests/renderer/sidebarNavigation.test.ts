@@ -80,6 +80,27 @@ describe('searching sessions and projects', () => {
     return option[0]!.textContent!;
   }
 
+  it('opens the highlighted conversation after filtering a project search to sessions', async () => {
+    const { docs, ...rest } = scene();
+    const { emitted } = await openSidebar(rest);
+    const field = await openSearch();
+    typeInto(field, 'api');
+    await settle();
+    expect(hits()).toEqual(['api', 'Add cache', 'Write guide']);
+
+    await typeKey('ArrowDown');
+    expect(selected()).toContain('Add cache');
+    await typeKey('Tab', { shiftKey: true });
+    expect(hits()).toEqual(['Add cache', 'Write guide']);
+    expect(selected()).toContain('Add cache');
+    await typeKey('ArrowDown');
+    expect(selected()).toContain('Write guide');
+    await typeKey('Enter');
+
+    expect(emitted).toEqual([['select', { sessionId: docs.id, source: 'search' }]]);
+    await eventually(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('finds sessions by name or last message and opens the one chosen with the arrow keys', async () => {
     const { login, cache, ...rest } = scene();
     const { emitted, listSessions } = await openSidebar(rest);
@@ -119,6 +140,38 @@ describe('searching sessions and projects', () => {
     expect(login.id).not.toBe(cache.id);
   });
 
+  it('lists the four most recently used projects first even when the sidebar is sorted by hand', async () => {
+    const names = ['p1', 'p2', 'p3', 'p4', 'p5'];
+    const workspaces = names.map((name) => project(name));
+    const sessions = workspaces.map((workspace) => chat(`Chat in ${workspace.name}`, workspace));
+    await openSidebar({ workspaces, sessions, sort: 'manual', projectOrder: workspaces.map((w) => w.id).toReversed() });
+    await openSearch();
+
+    const rows = within(screen.getByRole('dialog')).getAllByRole('option').map((option) => option.textContent!.trim());
+    expect(rows.slice(0, 5).map((row) => names.find((name) => row.startsWith(name)) ?? 'session')).toEqual(['p1', 'p2', 'p3', 'p4', 'session']);
+  });
+
+  it('offers clear while there is text and close once it is empty', async () => {
+    await openSidebar(scene());
+    const field = await openSearch();
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.queryAllByLabel('Clear search')).toEqual([]);
+
+    typeInto(field, 'login');
+    await settle();
+    expect(dialog.queryAllByLabel('Close')).toEqual([]);
+    dialog.getByLabel('Clear search').click();
+    await settle();
+    expect(field.value).toBe('');
+    expect(document.activeElement).toBe(field);
+
+    dialog.getByLabel('Close').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    await settle();
+    expect(screen.queryByRole('dialog')).not.toBeNull();
+    dialog.getByLabel('Close').click();
+    await eventually(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('says when nothing matches and starts over when the text is cleared', async () => {
     const { emitted } = await openSidebar(scene());
     const field = await openSearch();
@@ -126,7 +179,7 @@ describe('searching sessions and projects', () => {
     typeInto(field, 'nothing like this');
     await settle();
     expect(hits()).toEqual([]);
-    expect(titled('No matching sessions or projects')).toBeTruthy();
+    expect(titled('No results for “nothing like this”')).toBeTruthy();
     await typeKey('ArrowDown');
     await typeKey('Enter');
     expect(emitted).toEqual([]);
@@ -854,7 +907,7 @@ describe('dropping folders on the sidebar', () => {
   };
 
   function highlighted(): boolean {
-    return document.querySelector('.folder-drop-overlay')!.classList.contains('show');
+    return document.querySelector('.ui-drop-overlay')!.classList.contains('ui-drop-overlay--active');
   }
 
   it('is offered only while a folder is held over the sidebar and never reaches the prompt', async () => {
@@ -878,7 +931,7 @@ describe('dropping folders on the sidebar', () => {
     const folders = new DragPayload([item('docs', true)]);
     await drag('dragenter', outer, folders);
     expect(highlighted()).toBe(true);
-    expect(document.querySelector('.folder-drop-overlay')!.textContent!.trim()).toBe(msg('sidebar.dropToAddWorkspace'));
+    expect(document.querySelector('.ui-drop-overlay')!.textContent!.trim()).toBe(msg('sidebar.dropToAddWorkspace'));
     await drag('dragenter', inner, folders);
     await drag('dragleave', outer, folders);
     expect(highlighted()).toBe(true);

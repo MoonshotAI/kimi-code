@@ -1,9 +1,8 @@
-import { onTestFinished, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TUI } from '@moonshot-ai/pi-tui';
 import type { Session, TurnEndedEvent } from '@moonshot-ai/kimi-code-sdk';
 
 import { CustomEditor } from '#/tui/components/editor/custom-editor';
-import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
 import { PromptPredictionController } from '#/tui/controllers/prompt-prediction';
 import type { TUIState } from '#/tui/tui-state';
 
@@ -13,8 +12,6 @@ function turnEnded(turnId: number): TurnEndedEvent {
 
 describe('PromptPredictionController', () => {
   it('accepts and submits ghost text while never cancelling requests', async () => {
-    setExperimentalFeatures([{ id: 'prompt_prediction', enabled: true }]);
-    onTestFinished(() => setExperimentalFeatures([]));
     const editor = new CustomEditor({ requestRender: vi.fn(), terminal: { rows: 40, cols: 80 } } as unknown as TUI);
     const state = {
       editor,
@@ -53,7 +50,6 @@ describe('PromptPredictionController', () => {
     await vi.waitFor(() => expect(session.predictNextPrompt).toHaveBeenCalledTimes(1));
     expect(session.predictNextPrompt).toHaveBeenCalledWith({
       predictionId: expect.any(String),
-      expectedTurnId: 7,
     });
     editor.setText('');
     expect(editor.render(80).join('\n')).not.toContain('Tab to predict');
@@ -181,8 +177,6 @@ describe('PromptPredictionController', () => {
   });
 
   it('starts the prediction when the loop turns idle after a waiting turn end', async () => {
-    setExperimentalFeatures([{ id: 'prompt_prediction', enabled: true }]);
-    onTestFinished(() => setExperimentalFeatures([]));
     const editor = new CustomEditor({ requestRender: vi.fn(), terminal: { rows: 40, cols: 80 } } as unknown as TUI);
     const state = {
       editor,
@@ -219,7 +213,6 @@ describe('PromptPredictionController', () => {
     await vi.waitFor(() => expect(session.predictNextPrompt).toHaveBeenCalledTimes(1));
     expect(session.predictNextPrompt).toHaveBeenCalledWith({
       predictionId: expect.any(String),
-      expectedTurnId: 3,
     });
     await vi.waitFor(() => expect(editor.getPromptPrediction()).toBe('add a regression test'));
 

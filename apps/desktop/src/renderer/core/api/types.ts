@@ -240,6 +240,8 @@ export interface AppWorktreeSessionRef {
   busy: boolean;
 }
 
+export type AppWorktreeSizeStatus = 'pending' | 'measuring' | 'ready' | 'failed';
+
 export interface AppWorktree {
   path: string;
   name: string;
@@ -249,6 +251,7 @@ export interface AppWorktree {
   branch?: string;
   origin: 'product' | 'external';
   sizeBytes?: number;
+  sizeStatus?: AppWorktreeSizeStatus;
   sessions: AppWorktreeSessionRef[];
   project?: AppWorktreeProject;
 }
@@ -1478,6 +1481,9 @@ export interface AppConfig {
     effort?: string;
     timeoutMs?: number;
   };
+  promptPrediction?: {
+    enabled?: boolean;
+  };
   models?: Record<string, unknown>;
   thinking?: { enabled?: boolean; effort?: string };
   planMode?: boolean;
@@ -2386,7 +2392,7 @@ export interface KimiWebApi {
   forkSession(sessionId: string, input?: { title?: string; turnIndex?: number }): Promise<AppSession>;
   startBtw(sessionId: string): Promise<{ agentId: string }>;
   closeAgent(sessionId: string, agentId: string): Promise<{ closed: true }>;
-  predictNextPrompt(sessionId: string, input: { predictionId: string; expectedTurnId: number }): Promise<string | null>;
+  predictNextPrompt(sessionId: string, input: { predictionId: string; expectedTurnId?: number }): Promise<string | null>;
   cancelPromptPrediction(sessionId: string, predictionId: string, reason?: PromptPredictionCancelReason): Promise<boolean>;
   respondApproval(sessionId: string, approvalId: string, response: ApprovalResponse): Promise<InteractionRespondResult>;
   respondQuestion(sessionId: string, questionId: string, response: QuestionResponse): Promise<InteractionRespondResult>;

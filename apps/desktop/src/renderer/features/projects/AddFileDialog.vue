@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useBackStep, useIsMobile } from '../../client/composables';
-import { Button, Dialog, Field, Input, Textarea, isImeKeyEvent } from '../../ui';
+import { Button, Dialog, FormField, Input, Textarea, isImeKeyEvent } from '../../ui';
 import { useDiscardQuestion } from './useDiscardQuestion';
 import { webLink, type AddAnswer, type AddRequest } from './useFileAdding';
 
@@ -50,9 +50,9 @@ function onEnter(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <Dialog :open="request !== undefined" :title="title" initial-focus=".add-file-first" @close="leave">
+  <Dialog :open="request !== undefined" :title="title" initial-focus=".add-file-first input" @close="leave">
     <div class="add-file">
-      <Field
+      <FormField
         v-if="form === 'link'"
         :label="t('projectDetails.files.add.address')"
         :error="badLink ? t('projectDetails.files.add.invalidLink') : undefined"
@@ -64,8 +64,8 @@ function onEnter(event: KeyboardEvent): void {
           placeholder="https://"
           @keydown.enter="onEnter"
         />
-      </Field>
-      <Field v-if="form === 'link' || form === 'text'" :label="t('projectDetails.files.add.name')">
+      </FormField>
+      <FormField v-if="form === 'link' || form === 'text'" :label="t('projectDetails.files.add.name')">
         <Input
           v-model="name"
           :class="{ 'add-file-first': form === 'text' }"
@@ -73,8 +73,8 @@ function onEnter(event: KeyboardEvent): void {
           :placeholder="t('projectDetails.files.add.optional')"
           @keydown.enter="onEnter"
         />
-      </Field>
-      <Field v-if="form === 'text'" :label="t('projectDetails.files.add.text')">
+      </FormField>
+      <FormField v-if="form === 'text'" :label="t('projectDetails.files.add.text')">
         <Textarea
           v-model="value"
           :aria-label="t('projectDetails.files.add.text')"
@@ -82,8 +82,8 @@ function onEnter(event: KeyboardEvent): void {
           :resize="false"
           :placeholder="t('projectDetails.files.add.textPlaceholder')"
         />
-      </Field>
-      <Field v-if="form === 'file' || form === 'folder' || form === 'locate'" :label="t('projectDetails.files.add.path')">
+      </FormField>
+      <FormField v-if="form === 'file' || form === 'folder' || form === 'locate'" :label="t('projectDetails.files.add.path')">
         <Input
           v-model="value"
           class="add-file-first"
@@ -91,7 +91,7 @@ function onEnter(event: KeyboardEvent): void {
           :placeholder="t(isMobile ? 'projectDetails.files.add.computerPath' : 'projectDetails.files.add.pathPlaceholder')"
           @keydown.enter="onEnter"
         />
-      </Field>
+      </FormField>
     </div>
     <template #foot>
       <Button variant="secondary" @click="emit('close')">{{ t('projectDetails.files.add.cancel') }}</Button>

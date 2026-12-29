@@ -242,7 +242,7 @@ let configTomlSeq = 0;
 async function writeConfigToml(dir: string, content: string): Promise<void> {
   configTomlSeq += 1;
   const tmpPath = join(dir, `config.toml.${process.pid}.${configTomlSeq}.tmp`);
-  await writeFile(tmpPath, content, 'utf-8');
+  await writeFile(tmpPath, (content + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
   await replaceFile(tmpPath, join(dir, 'config.toml'));
 }
 
@@ -330,7 +330,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const model = await startFakeModel();
     await model.listen();
     model.script(held('first-turn', say('first answer')), say('second answer'));
-    await writeKimiConfig(home as string, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+    await writeKimiConfig(home as string, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo', promptPrediction: { enabled: false } });
     await writeMcpConfig(join(home as string, 'mcp.json'), { slow: { transport: 'http', url: mcp.url } });
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
 
@@ -443,7 +443,7 @@ describe('server-v2 /api/v1 prompts', () => {
     const model = await startFakeModel();
     await model.listen();
     model.script(held('first-turn', say('first done')), say('second done'));
-    await writeKimiConfig(home as string, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+    await writeKimiConfig(home as string, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo', promptPrediction: { enabled: false } });
     await writeMcpConfig(join(home as string, 'mcp.json'), { slow: { transport: 'http', url: mcp.url } });
     await (server as RunningServer).core.accessor.get(IConfigService).reload();
 

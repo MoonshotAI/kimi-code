@@ -146,6 +146,7 @@ export default {
   message: {
     from: '来自',
     to: '发给',
+    preparing: '准备发送消息',
     coordinator: '协调者',
     threads: '{n} 个子会话',
     forwardedTo: '已转发给 {name}',
@@ -252,10 +253,12 @@ export default {
       tools: '工具',
     },
     roleModel: {
-      added: '添加了 {name}',
+      added: '添加了 {name}{detail}',
       removed: '移除了 {name}',
       order: '模型顺序：{name}',
-      range: '{name}：{detail}',
+      range: '{name}{detail}',
+      thinkingChange: '{detail}',
+      withDetail: '（{detail}）',
       sameAsProject: '与项目相同',
     },
     roleTool: {
@@ -290,7 +293,48 @@ export default {
     browserTookOver: '你接管了浏览器',
     browserUsed: '使用了浏览器',
     openPage: '在标签页中打开页面',
-    configured: '修改了 {name} 的设置',
+    configure: {
+      separator: '、',
+      line: '{actions} · {name}',
+      more: '{action}，另改 {n} 项',
+      failed: '修改失败：{actions}',
+      status: {
+        ok: '标为{status}',
+        running: '正在标为{status}',
+      },
+      model: {
+        ok: '换用 {model}',
+        running: '正在换用 {model}',
+      },
+      thinking: {
+        ok: '思考强度调为 {level}',
+        running: '正在把思考强度调为 {level}',
+        off: {
+          ok: '关闭思考',
+          running: '正在关闭思考',
+        },
+      },
+      role: {
+        ok: '改用 {role} 模板',
+        running: '正在改用 {role} 模板',
+      },
+      rolePrompt: {
+        ok: '更新专长说明',
+        running: '正在更新专长说明',
+      },
+      tools: {
+        ok: '调整工具权限',
+        running: '正在调整工具权限',
+      },
+      title: {
+        ok: '重命名',
+        running: '正在重命名',
+      },
+      fallback: {
+        ok: '修改设置',
+        running: '正在修改设置',
+      },
+    },
     listed: '查看了子会话',
     listedModels: '查看了模型',
   },

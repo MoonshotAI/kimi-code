@@ -304,10 +304,13 @@ describe('choices for this Mac', () => {
 
   it('changes the Dock icon with the mouse and the arrow keys', async () => {
     await open();
-    const group = screen.getByRole('radiogroup', { name: msg('settings.appIcon') });
-    const icon = (key: string) => screen.getByRole('radio', { name: msg(key) });
+    const group = screen.getByRole('tablist', { name: msg('settings.appIcon') });
+    const icon = (key: string) => screen.getByRole('tab', { name: msg(key) });
     const chosen = () =>
-      screen.getAllByRole('radio').filter((item) => group.contains(item) && item.getAttribute('aria-checked') === 'true').map((item) => item.getAttribute('aria-label'));
+      screen
+        .getAllByRole('tab')
+        .filter((item) => group.contains(item) && item.getAttribute('aria-selected') === 'true')
+        .map((item) => item.textContent?.trim());
     expect(chosen()).toEqual([msg('settings.appIconDefault')]);
     icon('settings.appIconBlack').click();
     await settle();
@@ -359,6 +362,15 @@ describe('choices for this Mac', () => {
     expect(on.setNotifySound.mock.calls).toEqual([[true]]);
     expect(on.updateConfig.mock.calls).toEqual([[{ disableFeedbackSurvey: false }]]);
   });
+
+  it('moves the blocked notification permission into the row and disables its switch', async () => {
+    await open({ notifyPermission: 'denied' });
+    const notice = screen.getByText(msg('settings.notifyDenied'));
+    expect(notice.closest('[role="status"]')?.querySelector('svg')?.getAttribute('data-icon')).toBe('alert-triangle');
+    expect(toggle('settings.notifyEnabled').matches(':disabled')).toBe(true);
+    await flip('settings.notifyEnabled');
+    expect(on.setNotify).not.toHaveBeenCalled();
+  });
 });
 
 describe('checking for updates', () => {
@@ -400,6 +412,18 @@ describe('checking for updates', () => {
     await click(msg('settings.checkUpdateBtn'));
     screen.getByText(message);
     expect(desktop.checkForUpdates).toHaveBeenCalledOnce();
+  });
+
+  it('marks a failed check with an error icon and leaves other results without one', async () => {
+    desktop.checkForUpdates.mockResolvedValueOnce({ outcome: 'error', message: 'x' });
+    await click(msg('settings.checkUpdateBtn'));
+    const failed = screen.getByText(msg('settings.updateCheckFailed'));
+    expect(failed.closest('.settings-row')?.querySelector('svg[data-icon="exclamation"]')).not.toBeNull();
+
+    desktop.checkForUpdates.mockResolvedValueOnce({ outcome: 'latest' });
+    await click(msg('settings.checkUpdateBtn'));
+    const latest = screen.getByText(msg('settings.updateCheckLatest'));
+    expect(latest.closest('.settings-row')?.querySelector('svg[data-icon="exclamation"]')).toBeNull();
   });
 
   it('asks once while a check runs and points to the dialog when downloads are manual', async () => {
@@ -467,6 +491,7 @@ describe('switching to a test environment', () => {
       desktop.saveRuntimeEnvironment.mockResolvedValueOnce(result);
       await click(msg('settings.runtimeEnvironmentEnable'));
       expect(textOf(screen.getByRole('alert'))).toBe(message);
+      expect(screen.getByRole('alert').querySelector('svg[data-icon="exclamation"]')).toBeNull();
     };
     await write('{');
     expect(enable().disabled).toBe(false);
@@ -555,6 +580,7 @@ describe('switching to a test environment', () => {
     await reveal(10);
     expect(editor().value).toBe('{"KIMI');
     expect(textOf(screen.getByRole('alert'))).toBe(msg('settings.runtimeEnvironmentLoadFailed', { error: 'Unexpected end' }));
+    expect(screen.getByRole('alert').querySelector('svg[data-icon="exclamation"]')).not.toBeNull();
     desktop.saveRuntimeEnvironment.mockResolvedValueOnce({ status: 'cancelled' });
     editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
     await settle(8);

@@ -1,6 +1,7 @@
 import { chromium } from '@playwright/test';
 import { expect, it } from 'vitest';
 
+import { measureAction } from './action';
 import { switchTo } from './browser';
 import { codingVisible } from './coding-view';
 import { compare, orders } from './compare';
@@ -137,6 +138,72 @@ it('does not time a hidden first message or a different command as ready for rev
     expect(await page.evaluate(codingVisible, { command })).toBe(false);
     await page.locator('button').evaluate(el => { (el as HTMLButtonElement).disabled = false; });
     expect(await page.evaluate(codingVisible, { command })).toBe(true);
+  } finally {
+    await browser.close();
+  }
+});
+
+it('keeps focus delay, key feedback and a late driver acknowledgement separate', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`
+      <button>Resume</button>
+      <div class="chat-scroll"><div role="listitem">Receipt ready</div></div>
+      <div role="combobox" aria-label="Message input" contenteditable>cost</div>
+    `);
+    const target = { session: 'receipts', message: 'Receipt ready', draft: 'cost' };
+    await page.evaluate(() => { location.hash = 'plan'; });
+    expect(await page.evaluate(codingVisible, target)).toBe(false);
+    await page.evaluate(() => { location.hash = 'receipts'; });
+    expect(await page.evaluate(codingVisible, { ...target, draft: 'other' })).toBe(false);
+    expect(await page.evaluate(codingVisible, { ...target, focused: true })).toBe(false);
+    const editor = page.getByRole('combobox');
+    await editor.evaluate(field => {
+      document.querySelector('button')!.onclick = () => {
+        setTimeout(() => field.focus(), 320);
+      };
+      field.addEventListener('input', () => {
+        field.style.opacity = '0';
+        setTimeout(() => {
+          field.style.opacity = '1';
+          requestAnimationFrame(() => {
+            setTimeout(() => { field.dataset['saved'] = 'true'; }, 400);
+          });
+        }, 350);
+      });
+    });
+    const sample = await measureAction(page, { key: '.' }, { ...target, draft: 'cost.', focused: true }, async () => {
+      await page.getByRole('button', { name: 'Resume' }).click();
+      await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'combobox');
+      await page.keyboard.press('End');
+      await page.keyboard.press('.');
+      await page.locator('[data-saved="true"]').waitFor();
+    });
+    expect(sample.before).toBeGreaterThanOrEqual(300);
+    expect(sample.feedback).toBeGreaterThanOrEqual(340);
+    expect(sample.after).toBeGreaterThanOrEqual(300);
+  } finally {
+    await browser.close();
+  }
+});
+
+it('requires the selected file and readable content in the same panel', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const target = { path: 'total.ts', line: 'export const total = 51;' };
+    const row = '<button data-file-path="total.ts" class="is-selected">total.ts</button>';
+    const line = '<div data-panel-content><div data-line="1"><span class="hl-text">export const total = 51;</span></div></div>';
+    await page.setContent(`<div class="files-panel">${row}</div><div class="files-panel">${line}</div>`);
+    expect(await page.evaluate(codingVisible, target)).toBe(false);
+    await page.setContent(`<div class="files-panel">${row}${line}</div><div id="cover" style="position:fixed;inset:0"></div>`);
+    expect(await page.evaluate(codingVisible, target)).toBe(false);
+    await page.locator('#cover').evaluate(el => el.remove());
+    expect(await page.evaluate(codingVisible, { ...target, line: 'old text' })).toBe(false);
+    expect(await page.evaluate(codingVisible, target)).toBeGreaterThan(0);
+    await page.locator('button').evaluate(el => el.classList.remove('is-selected'));
+    expect(await page.evaluate(codingVisible, target)).toBe(false);
   } finally {
     await browser.close();
   }

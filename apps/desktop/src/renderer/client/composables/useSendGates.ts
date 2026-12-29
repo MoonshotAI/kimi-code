@@ -22,7 +22,7 @@ export interface SendGatesDeps {
 export function createSendGates({ host, drafts, chatGate, gateSubmitForTrust }: SendGatesDeps) {
   const { activeSessionId } = useActiveSession();
   const { activeWorkspaceId } = useWorkspaceViews();
-  const { signedIn } = storeToRefs(authStore());
+  const { signedIn, loginRejected, loginRejectedNotice } = storeToRefs(authStore());
   const { confirm, isConfirmOpen } = useConfirmDialog();
   const { ensureChatReady, sendFailureVerdict, dismissSendFailureVerdict } = chatGate;
 
@@ -30,7 +30,9 @@ export function createSendGates({ host, drafts, chatGate, gateSubmitForTrust }: 
     if (verdict === 'ok') return;
     const copy =
       verdict === 'login'
-        ? { title: t('login.requiredTitle'), message: t('login.requiredMessage'), confirmLabel: t('login.goToLogin') }
+        ? loginRejected.value
+          ? { title: t('login.rejectedTitle'), message: t('login.rejectedMessage'), confirmLabel: t('login.relogin') }
+          : { title: t('login.requiredTitle'), message: t('login.requiredMessage'), confirmLabel: t('login.goToLogin') }
         : verdict === 'upgrade'
           ? { title: t('login.upgradeRequiredTitle'), message: t('login.upgradeRequiredMessage'), confirmLabel: t('login.upgradeNow') }
           : verdict === 'pick-model'
@@ -56,6 +58,24 @@ export function createSendGates({ host, drafts, chatGate, gateSubmitForTrust }: 
       dismissSendFailureVerdict();
       void actOnGateVerdict(payload.verdict, undefined, payload.sessionId);
     });
+  }
+
+  function watchLoginRejected(): void {
+    watch(
+      [loginRejectedNotice, isConfirmOpen],
+      async ([pending, confirmOpen]) => {
+        if (!pending || confirmOpen) return;
+        authStore().dismissLoginRejectedNotice();
+        const confirmed = await confirm({
+          title: t('login.rejectedTitle'),
+          message: t('login.rejectedMessage'),
+          confirmLabel: t('login.relogin'),
+          variant: 'primary',
+        });
+        if (confirmed) host().openLogin();
+      },
+      { immediate: true },
+    );
   }
 
   async function passChatGate(): Promise<boolean> {
@@ -110,7 +130,7 @@ export function createSendGates({ host, drafts, chatGate, gateSubmitForTrust }: 
     return true;
   }
 
-  return { watchSendFailures, passChatGate, passAuthGate, passCommandGates, confirmAddWorkspace };
+  return { watchSendFailures, watchLoginRejected, passChatGate, passAuthGate, passCommandGates, confirmAddWorkspace };
 }
 
 export type SendGates = ReturnType<typeof createSendGates>;

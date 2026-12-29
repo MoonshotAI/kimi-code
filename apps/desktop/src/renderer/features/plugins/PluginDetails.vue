@@ -86,7 +86,6 @@ const {
           <Badge
             v-if="!row.installedPlugin?.managed"
             size="sm"
-            variant="neutral"
             class="plugin-details__origin-badge"
             :class="{ 'plugin-details__badge--official': officialBadge }"
           >
@@ -96,7 +95,6 @@ const {
           <Badge
             v-if="updateVersionLabel"
             size="sm"
-            variant="neutral"
             class="plugin-details__origin-badge plugin-details__version"
           >
             {{ updateVersionLabel }}
@@ -104,7 +102,6 @@ const {
           <Badge
             v-if="row.installedPlugin?.managed"
             size="sm"
-            variant="neutral"
             class="plugin-details__origin-badge"
             :title="t('settings.plugins.managedReadonly')"
           >

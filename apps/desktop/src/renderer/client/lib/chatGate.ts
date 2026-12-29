@@ -8,6 +8,7 @@ export interface ChatGateInput {
   modelsReady: boolean;
   hasModels: boolean;
   signedIn: boolean;
+  loginRejected: boolean;
   isFree: boolean;
 }
 
@@ -30,6 +31,7 @@ export function resolveChatModel(
 
 export function computeGateVerdict(input: ChatGateInput): ChatGateVerdict {
   if (input.chatModel !== null) {
+    if (input.chatModelManaged && input.loginRejected) return 'login';
     return input.isFree && input.chatModelManaged ? 'upgrade' : 'ok';
   }
   if (input.modelsReady) return 'ok';

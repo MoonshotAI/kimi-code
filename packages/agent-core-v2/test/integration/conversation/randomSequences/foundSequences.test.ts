@@ -420,6 +420,53 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       ],
     },
   },
+  {
+    finding: 'compaction that preserves the final reply leaves relocated tool media inside the summarized prefix',
+    sequence: {
+      config: { provider: 'openai', images: true, thinking: true, smallWindow: false, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['textAndImage+emptyNote', 'text+noNote']], thinking: false, answers: [] }, kind: 'skill' } },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'rejected manual compaction shrinks the summary prefix when an unloaded dynamic tool call rules out preserving the latest step',
+    sequence: {
+      config: { provider: 'anthropic', images: false, thinking: false, smallWindow: false, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['text+noNote', 'timed:text+noNote', 'denied', 'mcp'], ['mcp', 'todo']], thinking: false, answers: ['approve', 'reject with feedback', 'approve', 'stop'] }, kind: 'prompt' } },
+        { type: 'CompactCommand', fields: { rejected: true } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction that preserves a step after an undo declares the break at the preserved step rather than the undone prompt',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: false, smallWindow: false, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'ShellCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'skill' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction that preserves a queued turn after an undo breaks history at the preserved step',
+    sequence: {
+      config: { provider: 'google-genai', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'queue behind a notice', step: 0, partial: false } } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
 ];
 
 describe('sequences that nightly exploration found keep the prompt cache', () => {

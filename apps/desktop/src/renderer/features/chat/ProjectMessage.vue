@@ -74,6 +74,8 @@ const HOLD_MS = 400;
 const peer = computed(() => props.message.peer);
 const peerName = computed(() => {
   switch (peer.value.kind) {
+    case 'unknown':
+      return t('projects.message.preparing');
     case 'coordinator':
       return t('projects.message.coordinator');
     case 'thread':
@@ -166,7 +168,7 @@ function openPeer(): void {
   >
     <div ref="headEl" class="pm-head" :class="{ 'is-still': !expandable }" @click="toggle">
       <PeerIcon :agent="peerId" :icon="isGroup ? 'tower-report-landed' : 'tower-message-to-several'" tile />
-      <span class="pm-dir">{{ directionLabel }}</span>
+      <span v-if="peer.kind !== 'unknown'" class="pm-dir">{{ directionLabel }}</span>
       <button v-if="canOpenPeer" type="button" class="pm-name" :data-hint="peerName" @click.stop="openPeer">{{ peerName }}</button>
       <span v-else class="pm-name" :data-hint="peerName">{{ peerName }}</span>
       <span v-if="message.withYourMessage" class="pm-with">{{ t('projects.message.withYourMessage') }}</span>

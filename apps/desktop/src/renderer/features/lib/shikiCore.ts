@@ -1,12 +1,13 @@
 import type { BundledLanguage } from 'shiki';
 import {
   createHighlighterCore,
+  guessEmbeddedLanguages,
   type HighlighterCore,
   type LanguageRegistration,
   type ThemeRegistrationAny,
 } from 'shiki/core';
 import { createOnigurumaEngine } from 'shiki/engine/oniguruma';
-import type { ShikiTheme } from './shikiTokens';
+import type { HighlightBlockInput, ShikiTheme } from './shikiTokens';
 
 type ThemeLoader = () => Promise<{ default: ThemeRegistrationAny }>;
 type LangLoader = () => Promise<{ default: LanguageRegistration[] }>;
@@ -77,9 +78,85 @@ const LANG_LOADERS: Readonly<Partial<Record<BundledLanguage, LangLoader>>> = {
   dockerfile: () => import('shiki/langs/dockerfile.mjs'),
 };
 
+const EMBEDDED_LOADERS: Readonly<Record<string, LangLoader>> = {
+  perl: () => import('shiki/langs/perl.mjs'),
+  vb: () => import('shiki/langs/vb.mjs'),
+  xsl: () => import('shiki/langs/xsl.mjs'),
+  clojure: () => import('shiki/langs/clojure.mjs'),
+  coffee: () => import('shiki/langs/coffee.mjs'),
+  'git-commit': () => import('shiki/langs/git-commit.mjs'),
+  'git-rebase': () => import('shiki/langs/git-rebase.mjs'),
+  groovy: () => import('shiki/langs/groovy.mjs'),
+  pug: () => import('shiki/langs/pug.mjs'),
+  jsonl: () => import('shiki/langs/jsonl.mjs'),
+  'objective-c': () => import('shiki/langs/objective-c.mjs'),
+  raku: () => import('shiki/langs/raku.mjs'),
+  julia: () => import('shiki/langs/julia.mjs'),
+  regexp: () => import('shiki/langs/regexp.mjs'),
+  fsharp: () => import('shiki/langs/fsharp.mjs'),
+  handlebars: () => import('shiki/langs/handlebars.mjs'),
+  log: () => import('shiki/langs/log.mjs'),
+  erlang: () => import('shiki/langs/erlang.mjs'),
+  elixir: () => import('shiki/langs/elixir.mjs'),
+  latex: () => import('shiki/langs/latex.mjs'),
+  bibtex: () => import('shiki/langs/bibtex.mjs'),
+  abap: () => import('shiki/langs/abap.mjs'),
+  rst: () => import('shiki/langs/rst.mjs'),
+  elm: () => import('shiki/langs/elm.mjs'),
+  haskell: () => import('shiki/langs/haskell.mjs'),
+  shellsession: () => import('shiki/langs/shellsession.mjs'),
+  stylus: () => import('shiki/langs/stylus.mjs'),
+};
+
+const EMBEDDED_ALIASES: Readonly<Record<string, string>> = {
+  typescript: 'ts',
+  cts: 'ts',
+  mts: 'ts',
+  javascript: 'js',
+  mjs: 'js',
+  cjs: 'js',
+  python: 'py',
+  ruby: 'rb',
+  rust: 'rs',
+  kotlin: 'kt',
+  csharp: 'cs',
+  shell: 'sh',
+  shellscript: 'sh',
+  powershell: 'ps1',
+  ps: 'ps1',
+  batch: 'bat',
+  docker: 'dockerfile',
+  make: 'makefile',
+  gql: 'graphql',
+  properties: 'ini',
+  cmd: 'vb',
+  clj: 'clojure',
+  coffeescript: 'coffee',
+  jade: 'pug',
+  objc: 'objective-c',
+  perl6: 'raku',
+  jl: 'julia',
+  regex: 'regexp',
+  fs: 'fsharp',
+  hbs: 'handlebars',
+  erl: 'erlang',
+  hs: 'haskell',
+  console: 'shellsession',
+  styl: 'stylus',
+};
+
+function embeddedLoader(name: string): LangLoader | undefined {
+  const lang = EMBEDDED_ALIASES[name] ?? name;
+  return LANG_LOADERS[lang as BundledLanguage] ?? EMBEDDED_LOADERS[lang];
+}
+
+interface LoadedLang {
+  readonly embedsOnDemand: boolean;
+}
+
 let corePromise: Promise<HighlighterCore> | null = null;
 const loadedThemes = new Map<ShikiTheme, Promise<void>>();
-const loadedLangs = new Map<LangLoader, Promise<void>>();
+const loadedLangs = new Map<LangLoader, Promise<LoadedLang>>();
 
 function getCore(): Promise<HighlighterCore> {
   if (corePromise === null) {
@@ -95,9 +172,42 @@ function getCore(): Promise<HighlighterCore> {
   return corePromise;
 }
 
+function loadLang(highlighter: HighlighterCore, loader: LangLoader): Promise<LoadedLang> {
+  let ready = loadedLangs.get(loader);
+  if (ready === undefined) {
+    ready = loader()
+      .then(async (mod) => {
+        await highlighter.loadLanguage(...mod.default);
+        return { embedsOnDemand: (mod.default.at(-1)?.embeddedLangsLazy?.length ?? 0) > 0 };
+      })
+      .catch((error: unknown) => {
+        loadedLangs.delete(loader);
+        throw error;
+      });
+    loadedLangs.set(loader, ready);
+  }
+  return ready;
+}
+
+async function loadEmbeddedLangs(
+  highlighter: HighlighterCore,
+  lang: BundledLanguage,
+  blocks: readonly HighlightBlockInput[],
+): Promise<void> {
+  const loaders = new Set<LangLoader>();
+  for (const block of blocks) {
+    for (const name of guessEmbeddedLanguages(block.lines.join('\n'), lang)) {
+      const loader = embeddedLoader(name);
+      if (loader !== undefined) loaders.add(loader);
+    }
+  }
+  await Promise.allSettled([...loaders].map((loader) => loadLang(highlighter, loader)));
+}
+
 export async function ensureCoreHighlighter(
   lang: BundledLanguage,
   theme: ShikiTheme,
+  blocks: readonly HighlightBlockInput[],
 ): Promise<HighlighterCore | null> {
   const langLoader = LANG_LOADERS[lang];
   const themeLoader = THEME_LOADERS[theme];
@@ -116,18 +226,8 @@ export async function ensureCoreHighlighter(
     loadedThemes.set(theme, themeReady);
   }
 
-  let langReady = loadedLangs.get(langLoader);
-  if (langReady === undefined) {
-    langReady = langLoader()
-      .then((mod) => highlighter.loadLanguage(...mod.default))
-      .catch((error: unknown) => {
-        loadedLangs.delete(langLoader);
-        throw error;
-      });
-    loadedLangs.set(langLoader, langReady);
-  }
-
-  await Promise.all([themeReady, langReady]);
+  const [, { embedsOnDemand }] = await Promise.all([themeReady, loadLang(highlighter, langLoader)]);
+  if (embedsOnDemand) await loadEmbeddedLangs(highlighter, lang, blocks);
   return highlighter;
 }
 

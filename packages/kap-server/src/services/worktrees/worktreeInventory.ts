@@ -1,10 +1,13 @@
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 
 import {
   ErrorCodes,
   IAgentLifecycleService,
   IAgentLoopService,
+  IEventService,
+  IHostFileSystem,
   ISessionActivityView,
   ISessionAdmission,
   ISessionIndex,
@@ -12,15 +15,27 @@ import {
   IProjectStoreService,
   ITelemetryService,
   IWorktreeService,
+  ProjectCreated,
+  ProjectDeleted,
+  ProjectUpdated,
+  SessionArchived,
+  SessionCreated,
+  SessionDeleted,
+  SessionRestored,
   getLiveSessionById,
   isError2,
   unpushedCommitsBucket,
+  type IDisposable,
   type Scope,
   type VisibilityClientKind,
   type WorktreeRemoveFinishedEvent,
   type WorktreeRemovalCheck,
+  type WorktreeListing,
 } from '@moonshot-ai/agent-core-v2';
+import { sameDir, toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { findGitWorkTree, locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
 import type { Project } from '@moonshot-ai/agent-core-v2/app/project/project';
+import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 
 import { ErrorCode } from '../../protocol/error-codes';
 import type {
@@ -30,7 +45,7 @@ import type {
   RemoveWorktreeResponse,
   WorktreeRemoveFailedDetails,
 } from '../../protocol/rest-worktree';
-import type { Worktree, WorktreeSessionRef } from '../../protocol/worktree';
+import type { Worktree, WorktreeSessionRef, WorktreeSizeStatus } from '../../protocol/worktree';
 import { runCommand } from './command';
 import { headBranch } from './gitRefs';
 import { ProjectWorktreeOwners } from './projectWorktreeOwners';
@@ -53,20 +68,52 @@ interface KnownWorktree {
   readonly exists: boolean;
 }
 
-interface SessionDirectoryEntry {
+interface VisibleProjects {
+  readonly list: readonly Project[];
+  readonly projectById: ReadonlyMap<string, Project>;
+  readonly fallbackByRoot: ReadonlyMap<string, Project>;
+}
+
+interface KnownSnapshot {
+  readonly worktrees: readonly KnownWorktree[];
+  readonly projects: VisibleProjects;
+}
+
+interface RepoTarget {
   readonly key: string;
+  readonly listDir: string;
+  readonly controlDir: string;
+}
+
+interface SizeRecord {
+  readonly status: 'ready' | 'failed';
+  readonly bytes?: number;
+}
+
+interface IndexedSession {
+  readonly id: string;
   readonly workspaceId: string;
+  readonly title: string;
   readonly archived: boolean;
-  readonly ref: WorktreeSessionRef;
+  readonly settingUp: boolean;
+}
+
+interface SessionIndexSnapshot {
+  readonly byDir: ReadonlyMap<string, readonly IndexedSession[]>;
 }
 
 interface SessionsByDirectory {
   under(directory: string): WorktreeSessionRef[];
-  entriesUnder(directory: string): readonly SessionDirectoryEntry[];
+  entriesUnder(directory: string): readonly IndexedSession[];
+}
+
+interface CacheEntry<T> {
+  readonly expiresAt: number;
+  readonly value: Promise<T>;
 }
 
 function resolveSessionProject(
-  entries: readonly SessionDirectoryEntry[],
+  entries: readonly IndexedSession[],
   projectById: ReadonlyMap<string, Project>,
 ): Project | undefined {
   let archivedManaged: Project | undefined;
@@ -89,6 +136,25 @@ function resolveSessionProject(
 
 const IN_USE_OUTPUT = /resource busy|being used by another process|permission denied|directory not empty/i;
 const DU_TIMEOUT_MS = 10 * 60_000;
+const INVENTORY_CACHE_TTL_MS = 2_000;
+const REALPATH_CONCURRENCY = 16;
+const WALK_YIELD_INTERVAL = 256;
+
+export const WORKTREE_SIZE_CONCURRENCY = 3;
+
+const SESSION_SNAPSHOT_EVENT_TYPES: ReadonlySet<string> = new Set([
+  SessionCreated.type,
+  SessionArchived.type,
+  SessionRestored.type,
+  SessionDeleted.type,
+  SessionMetaUpdated.type,
+]);
+
+const PROJECT_SNAPSHOT_EVENT_TYPES: ReadonlySet<string> = new Set([
+  ProjectCreated.type,
+  ProjectUpdated.type,
+  ProjectDeleted.type,
+]);
 
 function sessionActive(core: Scope, sessionId: string): boolean {
   const live = getLiveSessionById(core.accessor, sessionId);
@@ -113,63 +179,234 @@ async function isDirectory(path: string): Promise<boolean> {
   );
 }
 
-async function walkSize(directory: string): Promise<number> {
-  let total = 0;
-  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      total += await walkSize(path);
-      continue;
+async function mapConcurrent<T, R>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = Array.from({ length: items.length });
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await run(items[index]!);
     }
-    const info = await lstat(path).catch(() => undefined);
-    if (info !== undefined) total += info.blocks > 0 ? info.blocks * 512 : info.size;
   }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+function isGoneError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+async function statStamp(path: string): Promise<string> {
+  const info = await lstat(path).catch(() => undefined);
+  return info === undefined ? '-' : `${info.ino}:${info.mtimeMs}:${info.size}`;
+}
+
+function workspaceFilterKey(filter?: WorktreeVisibilityFilter): string {
+  if (filter?.visibleWorkspaceIds === undefined) return '*';
+  return [...filter.visibleWorkspaceIds].toSorted().join('\0');
+}
+
+function sessionFilterKey(filter?: WorktreeVisibilityFilter): string {
+  return `${filter?.clientKind ?? ''}|${workspaceFilterKey(filter)}`;
+}
+
+async function walkSize(directory: string, signal: AbortSignal): Promise<number> {
+  let total = 0;
+  let visited = 0;
+  async function walk(dir: string): Promise<void> {
+    if (signal.aborted) return;
+    const entries = await readdir(dir, { withFileTypes: true }).catch((error: unknown) => {
+      if (!isGoneError(error)) throw error;
+      return [];
+    });
+    for (const entry of entries) {
+      if (signal.aborted) return;
+      visited += 1;
+      if (visited % WALK_YIELD_INTERVAL === 0) await yieldToEventLoop();
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(path);
+        continue;
+      }
+      const info = await lstat(path).catch((error: unknown) => {
+        if (!isGoneError(error)) throw error;
+        return undefined;
+      });
+      if (info !== undefined) total += info.blocks > 0 ? info.blocks * 512 : info.size;
+    }
+  }
+  await walk(directory);
   return total;
 }
 
-async function directorySize(directory: string): Promise<number> {
+async function directorySize(directory: string, signal: AbortSignal): Promise<number> {
   if (process.platform !== 'win32') {
-    const du = await runCommand('du', ['-sk', directory], { cwd: directory, timeoutMs: DU_TIMEOUT_MS });
+    const du = await runCommand('du', ['-sk', directory], { cwd: directory, timeoutMs: DU_TIMEOUT_MS, signal });
+    if (du.spawnError !== undefined) return walkSize(directory, signal);
+    if (du.exitCode !== 0) throw new Error(du.output.trim() || `du exited with ${String(du.exitCode)}`);
     const kilobytes = Number.parseInt(du.stdout, 10);
-    if (Number.isFinite(kilobytes)) return kilobytes * 1024;
+    if (!Number.isFinite(kilobytes)) throw new Error(`unexpected du output: ${du.stdout}`);
+    return kilobytes * 1024;
   }
-  return walkSize(directory);
+  return walkSize(directory, signal);
 }
 
 export class WorktreeInventory {
-  private readonly sizes = new Map<string, number>();
+  private readonly sizes = new Map<string, SizeRecord>();
   private readonly sizing = new Map<string, Promise<void>>();
+  private readonly sizingActive = new Set<Promise<void>>();
+  private readonly sizeAborts = new Map<string, AbortController>();
+  private readonly queued = new Set<string>();
+  private sizeQueue: { path: string; key: string }[] = [];
+  private activeSizeWorkers = 0;
+  private readonly sizeAbort = new AbortController();
+  private closed = false;
   private readonly removing = new Set<string>();
+  private readonly repoListings = new Map<string, { readonly stamp: string; readonly listing: WorktreeListing }>();
+  private readonly repoFlights = new Map<string, Promise<WorktreeListing | undefined>>();
+  private readonly knownCaches = new Map<string, CacheEntry<KnownSnapshot>>();
+  private readonly sessionCaches = new Map<string, CacheEntry<SessionIndexSnapshot>>();
+  private readonly subscription: IDisposable;
 
   constructor(
     private readonly core: Scope,
     private readonly settingUp: (key: string) => Promise<boolean>,
-  ) {}
+  ) {
+    this.subscription = core.accessor.get(IEventService).subscribe((event) => {
+      if (SESSION_SNAPSHOT_EVENT_TYPES.has(event.type)) this.invalidateSessions();
+      if (PROJECT_SNAPSHOT_EVENT_TYPES.has(event.type)) this.invalidate();
+    });
+  }
+
+  private get fs(): IHostFileSystem {
+    return this.core.accessor.get(IHostFileSystem);
+  }
+
+  invalidateSessions(): void {
+    this.sessionCaches.clear();
+  }
+
+  invalidate(): void {
+    this.knownCaches.clear();
+    this.repoListings.clear();
+    this.invalidateSessions();
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.subscription.dispose();
+    this.sizeQueue.length = 0;
+    this.queued.clear();
+    this.sizeAbort.abort();
+    await Promise.allSettled(this.sizingActive);
+  }
 
   async isRemoving(path: string): Promise<boolean> {
     return this.removing.has(await canonical(path));
   }
 
-  private async known(filter?: WorktreeVisibilityFilter): Promise<readonly KnownWorktree[]> {
+  private cached<T>(caches: Map<string, CacheEntry<T>>, key: string, force: boolean, build: () => Promise<T>): Promise<T> {
+    const hit = caches.get(key);
+    if (!force && hit !== undefined && hit.expiresAt > Date.now()) return hit.value;
+    const entry: CacheEntry<T> = { expiresAt: Date.now() + INVENTORY_CACHE_TTL_MS, value: build() };
+    caches.set(key, entry);
+    void entry.value.catch(() => {
+      if (caches.get(key) === entry) caches.delete(key);
+    });
+    return entry.value;
+  }
+
+  private async visibleProjects(filter?: WorktreeVisibilityFilter): Promise<VisibleProjects> {
     const projects = await this.core.accessor.get(IProjectService).list();
-    const roots = new Set<string>();
-    for (const project of projects) {
-      if (filter?.visibleWorkspaceIds !== undefined && !filter.visibleWorkspaceIds.has(project.id)) continue;
-      roots.add(await canonical(project.root));
-    }
-    const service = this.core.accessor.get(IWorktreeService);
-    const listings = await Promise.all(
-      [...roots].map((root) => service.list(root).catch(() => undefined)),
+    const list = projects.filter(
+      (project) => filter?.visibleWorkspaceIds === undefined || filter.visibleWorkspaceIds.has(project.id),
     );
+    const projectById = new Map(list.map((project) => [project.id, project]));
+    const roots = await mapConcurrent(list, REALPATH_CONCURRENCY, (project) => canonical(project.root));
+    const fallbackByRoot = new Map<string, Project>();
+    for (const [index, key] of roots.entries()) {
+      const project = list[index]!;
+      const existing = fallbackByRoot.get(key);
+      if (existing === undefined || (existing.kind !== 'implicit' && project.kind === 'implicit')) {
+        fallbackByRoot.set(key, project);
+      }
+    }
+    return { list, projectById, fallbackByRoot };
+  }
+
+  private async resolveRepo(root: string): Promise<RepoTarget | undefined> {
+    const absolute = toAbsoluteDir(root);
+    if (absolute === undefined) return undefined;
+    const located = await locateCheckout(this.fs, absolute).catch(() => undefined);
+    if (located?.kind !== 'grouped') return undefined;
+    const git = await findGitWorkTree(this.fs, located.mainDir).catch(() => null);
+    const controlDir = git !== null && sameDir(git.root, located.mainDir) ? git.controlDirPath : located.mainDir;
+    return { key: located.canonicalMainDir, listDir: located.checkoutRoot, controlDir };
+  }
+
+  private async repoStamp(controlDir: string): Promise<string> {
+    const worktreesDir = join(controlDir, 'worktrees');
+    const [head, refs, packed, names] = await Promise.all([
+      statStamp(join(controlDir, 'HEAD')),
+      statStamp(join(controlDir, 'refs', 'heads')),
+      statStamp(join(controlDir, 'packed-refs')),
+      readdir(worktreesDir).catch(() => [] as string[]),
+    ]);
+    const entries = await mapConcurrent(names.toSorted(), REALPATH_CONCURRENCY, async (name) => {
+      const dir = join(worktreesDir, name);
+      const [entryHead, gitdir] = await Promise.all([statStamp(join(dir, 'HEAD')), statStamp(join(dir, 'gitdir'))]);
+      return `${name}:${entryHead}:${gitdir}`;
+    });
+    return [head, refs, packed, ...entries].join('|');
+  }
+
+  private async repoListing(target: RepoTarget): Promise<WorktreeListing | undefined> {
+    const stamp = await this.repoStamp(target.controlDir);
+    const cached = this.repoListings.get(target.key);
+    if (cached !== undefined && cached.stamp === stamp) return cached.listing;
+    const inFlight = this.repoFlights.get(target.key);
+    if (inFlight !== undefined) return inFlight;
+    const flight = this.core.accessor
+      .get(IWorktreeService)
+      .list(target.listDir)
+      .then((listing) => {
+        this.repoListings.set(target.key, { stamp, listing });
+        return listing;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.repoFlights.get(target.key) === flight) this.repoFlights.delete(target.key);
+      });
+    this.repoFlights.set(target.key, flight);
+    return flight;
+  }
+
+  private known(force: boolean, filter?: WorktreeVisibilityFilter): Promise<KnownSnapshot> {
+    return this.cached(this.knownCaches, workspaceFilterKey(filter), force, () => this.scanKnown(filter));
+  }
+
+  private async scanKnown(filter?: WorktreeVisibilityFilter): Promise<KnownSnapshot> {
+    const projects = await this.visibleProjects(filter);
+    const roots = await mapConcurrent(projects.list, REALPATH_CONCURRENCY, (project) => canonical(project.root));
+    const resolved = await mapConcurrent(roots, REALPATH_CONCURRENCY, (root) => this.resolveRepo(root));
+    const targets = new Map<string, RepoTarget>();
+    for (const target of resolved) {
+      if (target !== undefined && !targets.has(target.key)) targets.set(target.key, target);
+    }
+    const listings = await Promise.all([...targets.values()].map((target) => this.repoListing(target)));
     const found = new Map<string, KnownWorktree>();
-    const scanned = new Set<string>();
     for (const listing of listings) {
-      if (listing === undefined || scanned.has(listing.repoRoot)) continue;
-      scanned.add(listing.repoRoot);
+      if (listing === undefined) continue;
       const repoKey = await canonical(listing.repoRoot);
-      for (const worktree of listing.worktrees) {
-        const key = await canonical(worktree.path);
+      const keys = await mapConcurrent(listing.worktrees, REALPATH_CONCURRENCY, (worktree) => canonical(worktree.path));
+      for (const [index, worktree] of listing.worktrees.entries()) {
+        const key = keys[index]!;
         found.set(key, {
           path: worktree.path,
           key,
@@ -181,7 +418,7 @@ export class WorktreeInventory {
         });
       }
     }
-    return [...found.values()];
+    return { worktrees: [...found.values()], projects };
   }
 
   private owners(): Promise<ProjectWorktreeOwners> {
@@ -190,92 +427,149 @@ export class WorktreeInventory {
 
   private async find(path: string): Promise<KnownWorktree> {
     const key = await canonical(path);
-    const found = (await this.known()).find((worktree) => worktree.key === key);
+    const found = (await this.known(true)).worktrees.find((worktree) => worktree.key === key);
     if (found === undefined) {
       throw new WorktreeError(ErrorCode.WORKTREE_NOT_FOUND, `${path} is not a known worktree`);
     }
     return found;
   }
 
-  private async sessionsByDirectory(filter?: WorktreeVisibilityFilter): Promise<SessionsByDirectory> {
+  private sessionSnapshot(force: boolean, filter?: WorktreeVisibilityFilter): Promise<SessionIndexSnapshot> {
+    return this.cached(this.sessionCaches, sessionFilterKey(filter), force, () => this.buildSessionSnapshot(filter));
+  }
+
+  private async buildSessionSnapshot(filter?: WorktreeVisibilityFilter): Promise<SessionIndexSnapshot> {
     const page = await this.core.accessor.get(ISessionIndex).listRecent({
       includeArchived: true,
       projectIds: filter?.visibleWorkspaceIds === undefined ? undefined : [...filter.visibleWorkspaceIds],
       visibility: filter?.clientKind,
     });
-    const entries: SessionDirectoryEntry[] = [];
-    const canonicalByCwd = new Map<string, string>();
-    for (const summary of page.items) {
-      if (summary.cwd === undefined) continue;
-      let key = canonicalByCwd.get(summary.cwd);
-      if (key === undefined) {
-        key = await canonical(summary.cwd);
-        canonicalByCwd.set(summary.cwd, key);
-      }
-      entries.push({
-        key,
+    const summaries = page.items.filter((summary) => summary.cwd !== undefined);
+    const cwds = [...new Set(summaries.map((summary) => summary.cwd!))];
+    const resolved = await mapConcurrent(cwds, REALPATH_CONCURRENCY, (cwd) => canonical(cwd));
+    const canonicalByCwd = new Map(cwds.map((cwd, index) => [cwd, resolved[index]!]));
+    const byDir = new Map<string, IndexedSession[]>();
+    for (const summary of summaries) {
+      const entry: IndexedSession = {
+        id: summary.id,
         workspaceId: summary.projectId,
+        title: summary.title ?? '',
         archived: summary.archived,
-        ref: {
-          id: summary.id,
-          title: summary.title ?? '',
-          archived: summary.archived,
-          busy:
-            sessionActive(this.core, summary.id) ||
-            storedSessionWorktree(summary.custom)?.setup.status === 'running',
-        },
+        settingUp: storedSessionWorktree(summary.custom)?.setup.status === 'running',
+      };
+      for (let dir = canonicalByCwd.get(summary.cwd!)!; ; dir = dirname(dir)) {
+        const bucket = byDir.get(dir);
+        if (bucket === undefined) byDir.set(dir, [entry]);
+        else bucket.push(entry);
+        if (dirname(dir) === dir) break;
+      }
+    }
+    return { byDir };
+  }
+
+  private async sessionsByDirectory(force: boolean, filter?: WorktreeVisibilityFilter): Promise<SessionsByDirectory> {
+    const snapshot = await this.sessionSnapshot(force, filter);
+    return {
+      under: (directory) =>
+        (snapshot.byDir.get(directory) ?? []).map((entry) => ({
+          id: entry.id,
+          title: entry.title,
+          archived: entry.archived,
+          busy: entry.settingUp || sessionActive(this.core, entry.id),
+        })),
+      entriesUnder: (directory) => snapshot.byDir.get(directory) ?? [],
+    };
+  }
+
+  private enqueueSize(path: string, key: string, force: boolean): void {
+    if (this.closed || this.queued.has(key) || this.sizing.has(key)) return;
+    const settled = this.sizes.get(key)?.status;
+    if (!force && (settled === 'ready' || settled === 'failed')) return;
+    this.queued.add(key);
+    this.sizeQueue.push({ path, key });
+    this.pumpSizes();
+  }
+
+  private measureLegacy(path: string, key: string, force: boolean): void {
+    if (this.closed || this.sizing.has(key)) return;
+    if (!force && this.sizes.get(key)?.status === 'ready') return;
+    if (this.queued.delete(key)) {
+      this.sizeQueue = this.sizeQueue.filter((entry) => entry.key !== key);
+    }
+    void this.runSizeMeasurement(path, key);
+  }
+
+  private dropSize(key: string): void {
+    this.sizes.delete(key);
+    if (this.queued.delete(key)) {
+      this.sizeQueue = this.sizeQueue.filter((entry) => entry.key !== key);
+    }
+    this.sizeAborts.get(key)?.abort();
+  }
+
+  private runSizeMeasurement(path: string, key: string): Promise<void> {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([this.sizeAbort.signal, controller.signal]);
+    this.sizeAborts.set(key, controller);
+    const run: Promise<void> = directorySize(path, signal)
+      .then((bytes) => {
+        if (!signal.aborted) this.sizes.set(key, { status: 'ready', bytes });
+      })
+      .catch(() => {
+        if (!signal.aborted) this.sizes.set(key, { status: 'failed' });
+      })
+      .finally(() => {
+        this.sizingActive.delete(run);
+        if (this.sizing.get(key) === run) {
+          this.sizing.delete(key);
+          this.sizeAborts.delete(key);
+        }
+      });
+    this.sizingActive.add(run);
+    this.sizing.set(key, run);
+    return run;
+  }
+
+  private pumpSizes(): void {
+    while (!this.closed && this.activeSizeWorkers < WORKTREE_SIZE_CONCURRENCY && this.sizeQueue.length > 0) {
+      const next = this.sizeQueue.shift()!;
+      if (!this.queued.delete(next.key) || this.sizing.has(next.key)) continue;
+      this.activeSizeWorkers += 1;
+      void this.runSizeMeasurement(next.path, next.key).finally(() => {
+        this.activeSizeWorkers -= 1;
+        this.pumpSizes();
       });
     }
-    const entriesUnder = (directory: string): readonly SessionDirectoryEntry[] => {
-      const prefix = directory.endsWith(sep) ? directory : `${directory}${sep}`;
-      return entries.filter(({ key }) => key === directory || key.startsWith(prefix));
-    };
-    return {
-      under: (directory) => entriesUnder(directory).map(({ ref }) => ref),
-      entriesUnder,
-    };
   }
 
-  private measure(worktree: KnownWorktree): Promise<void> {
-    let pending = this.sizing.get(worktree.key);
-    if (pending === undefined) {
-      pending = directorySize(worktree.path)
-        .then((bytes) => {
-          this.sizes.set(worktree.key, bytes);
-        })
-        .catch(() => undefined)
-        .finally(() => this.sizing.delete(worktree.key));
-      this.sizing.set(worktree.key, pending);
-    }
-    return pending;
+  private sizeStatusOf(key: string): WorktreeSizeStatus {
+    if (this.sizing.has(key)) return 'measuring';
+    if (this.queued.has(key)) return 'pending';
+    return this.sizes.get(key)?.status ?? 'pending';
   }
 
-  async list(refreshSizes: boolean, filter?: WorktreeVisibilityFilter): Promise<ListWorktreesResponse> {
-    const [known, sessions, projects] = await Promise.all([
-      this.known(filter),
-      this.sessionsByDirectory(filter),
-      this.core.accessor.get(IProjectService).list(),
+  private async waitForSizes(keys: readonly string[]): Promise<void> {
+    const runs = keys.map((key) => this.sizing.get(key)).filter((run) => run !== undefined);
+    await Promise.all(runs);
+  }
+
+  async list(
+    refreshSizes: boolean,
+    filter?: WorktreeVisibilityFilter,
+    sizeStatus = false,
+  ): Promise<ListWorktreesResponse> {
+    const [snapshot, sessions] = await Promise.all([
+      this.known(refreshSizes, filter),
+      this.sessionsByDirectory(refreshSizes, filter),
     ]);
-    const visibleProjects = projects.filter(
-      (project) => filter?.visibleWorkspaceIds === undefined || filter.visibleWorkspaceIds.has(project.id),
-    );
-    const projectById = new Map(visibleProjects.map((project) => [project.id, project]));
-    const projectKeys = await Promise.all(visibleProjects.map((project) => canonical(project.root)));
-    const fallbackByRoot = new Map<string, Project>();
-    for (const [index, key] of projectKeys.entries()) {
-      const project = visibleProjects[index]!;
-      const existing = fallbackByRoot.get(key);
-      if (existing === undefined || (existing.kind !== 'implicit' && project.kind === 'implicit')) {
-        fallbackByRoot.set(key, project);
-      }
+    const present = snapshot.worktrees.filter((worktree) => worktree.exists);
+    const legacyWarmRead = !sizeStatus && !refreshSizes;
+    for (const worktree of present) {
+      if (sizeStatus) this.enqueueSize(worktree.path, worktree.key, refreshSizes);
+      else this.measureLegacy(worktree.path, worktree.key, refreshSizes);
     }
-    const present = known.filter((worktree) => worktree.exists);
-    if (refreshSizes) {
-      await Promise.all(present.map((worktree) => this.measure(worktree)));
-    } else {
-      for (const worktree of present) {
-        if (!this.sizes.has(worktree.key)) void this.measure(worktree);
-      }
+    if (!sizeStatus && refreshSizes) {
+      await this.waitForSizes(present.map((worktree) => worktree.key));
     }
     const owners = await this.owners();
     const ownerByKey = new Map(
@@ -284,8 +578,11 @@ export class WorktreeInventory {
     const items: Worktree[] = present
       .map((worktree) => {
         const workspace =
-          resolveSessionProject(sessions.entriesUnder(worktree.key), projectById) ??
-          fallbackByRoot.get(worktree.repoKey);
+          resolveSessionProject(sessions.entriesUnder(worktree.key), snapshot.projects.projectById) ??
+          snapshot.projects.fallbackByRoot.get(worktree.repoKey);
+        const status = this.sizeStatusOf(worktree.key);
+        const record = this.sizes.get(worktree.key);
+        const warmed = record?.status === 'ready' ? record.bytes : undefined;
         return {
           path: worktree.path,
           name: basename(worktree.path),
@@ -294,30 +591,35 @@ export class WorktreeInventory {
           workspace_name: workspace?.name,
           branch: worktree.branch,
           origin: worktree.origin,
-          size_bytes: this.sizes.get(worktree.key),
+          size_bytes: status === 'ready' ? record?.bytes : legacyWarmRead ? warmed : undefined,
+          size_status: sizeStatus ? status : undefined,
           sessions: sessions.under(worktree.key),
           project: ownerByKey.get(worktree.key),
         };
       })
       .toSorted((a, b) => a.path.localeCompare(b.path));
-    const sized = items.every((item) => item.size_bytes !== undefined);
+    const exact = legacyWarmRead
+      ? items.every((item) => item.size_bytes !== undefined)
+      : present.every(
+          (worktree) => this.sizeStatusOf(worktree.key) === 'ready' && this.sizes.get(worktree.key)?.bytes !== undefined,
+        );
     return {
       items,
-      total_size_bytes: sized
-        ? items.reduce((total, item) => total + (item.size_bytes ?? 0), 0)
-        : undefined,
+      total_size_bytes: exact ? items.reduce((total, item) => total + (item.size_bytes ?? 0), 0) : undefined,
     };
   }
 
   async inspect(paths: readonly string[], filter?: WorktreeVisibilityFilter): Promise<InspectWorktreesResponse> {
-    const [known, sessions] = await Promise.all([this.known(), this.sessionsByDirectory(filter)]);
+    const [known, sessions] = await Promise.all([this.known(true, filter), this.sessionsByDirectory(true, filter)]);
+    const byKey = new Map(known.worktrees.map((worktree) => [worktree.key, worktree]));
     const items: InspectWorktreesResponse['items'] = [];
     const errors: InspectWorktreesResponse['errors'] = {};
-    const requested: { path: string; worktree: (typeof known)[number] }[] = [];
+    const requested: { path: string; worktree: KnownWorktree }[] = [];
     const owners = await this.owners();
-    for (const path of new Set(paths)) {
-      const key = await canonical(path);
-      const worktree = known.find((candidate) => candidate.key === key);
+    const unique = [...new Set(paths)];
+    const keys = await mapConcurrent(unique, REALPATH_CONCURRENCY, (path) => canonical(path));
+    for (const [index, path] of unique.entries()) {
+      const worktree = byKey.get(keys[index]!);
       if (worktree === undefined || !worktree.exists) {
         errors[path] = {
           code: ErrorCode.WORKTREE_NOT_FOUND,
@@ -374,7 +676,7 @@ export class WorktreeInventory {
       if (await this.settingUp(worktree.key)) {
         throw removeFailed(path, 'session_busy', 'a session is still setting up this worktree');
       }
-      const sessions = (await this.sessionsByDirectory()).under(worktree.key);
+      const sessions = (await this.sessionsByDirectory(true)).under(worktree.key);
       const sessionIds = sessions.map((session) => session.id);
       const suspension = this.core.accessor
         .get(ISessionAdmission)
@@ -474,7 +776,8 @@ export class WorktreeInventory {
       .catch((error: unknown) => {
         throw removalError(worktree.path, error);
       });
-    this.sizes.delete(worktree.key);
+    this.dropSize(worktree.key);
+    this.invalidate();
     forgetWorktreeFacts({ repo_root: worktree.repoRoot, path: worktree.path, branch: worktree.branch });
     return { branchDeleted: deleteBranch && worktree.branch !== undefined, check };
   }
@@ -485,9 +788,9 @@ export class WorktreeInventory {
   ): Promise<DeleteSessionWorktreeOutcome | undefined> {
     const startedAt = Date.now();
     const key = await canonical(directory);
-    const worktree = (await this.known()).find((candidate) => candidate.key === key);
+    const worktree = (await this.known(true)).worktrees.find((candidate) => candidate.key === key);
     if (worktree === undefined) return undefined;
-    let others = (await this.sessionsByDirectory()).under(key).length;
+    let others = (await this.sessionsByDirectory(true)).under(key).length;
     if (others === 0 && (await this.settingUp(key))) others = 1;
     if (others === 0 && (await (await this.owners()).liveOwnerOf(worktree)) !== undefined) others = 1;
     if (others > 0) {
@@ -550,9 +853,10 @@ export class WorktreeInventory {
     const key = await canonical(path);
     const repoRoot = await canonical(checkout.repoRoot);
     const workspaces = await this.core.accessor.get(IProjectService).list();
+    const roots = await mapConcurrent(workspaces, REALPATH_CONCURRENCY, (candidate) => canonical(candidate.root));
     let workspace: Project | undefined;
-    for (const candidate of workspaces) {
-      if ((await canonical(candidate.root)) === repoRoot) {
+    for (const [index, candidate] of workspaces.entries()) {
+      if (roots[index] === repoRoot) {
         workspace = candidate;
         break;
       }
@@ -561,7 +865,7 @@ export class WorktreeInventory {
       repoRoot,
       branch: await headBranch(path),
       workspace,
-      sessionCount: (await this.sessionsByDirectory()).under(key).length,
+      sessionCount: (await this.sessionsByDirectory(true)).under(key).length,
     };
   }
 

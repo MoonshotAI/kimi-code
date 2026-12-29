@@ -1,7 +1,7 @@
 import type { AppModel, AppProjectRoleAccess, AppProjectRoleModel } from '../../core/api';
 import { fullAccess, isToolOn, ROLE_TOOLS, serverAccess, TOOL_GROUPS, withToolsOff, type RoleTool } from './roleAccess';
-import { findModel, rangeText, roleModelName } from './roleModels';
-import type { Translate } from './settings/format';
+import { roleModelName } from './roleModels';
+import { levelText, type Translate } from './settings/format';
 
 export interface RoleChangeLine {
   key: string;
@@ -39,6 +39,14 @@ export function readRoleAccess(text: string | undefined): AppProjectRoleAccess {
   return withToolsOff(access, access.off, access.offTools ?? []);
 }
 
+export function effortRangeText(t: Translate, entry: AppProjectRoleModel): string {
+  const from = entry.from ?? entry.to;
+  const to = entry.to ?? entry.from;
+  if (from === undefined || to === undefined) return '';
+  const fromLabel = levelText(t, from);
+  return from === to ? fromLabel : `${fromLabel}–${levelText(t, to)}`;
+}
+
 export function modelChangeLines(
   t: Translate,
   before: readonly AppProjectRoleModel[],
@@ -47,6 +55,7 @@ export function modelChangeLines(
 ): RoleChangeLine[] {
   const key = (name: string) => `projects.activity.roleModel.${name}`;
   const nameOf = (entry: AppProjectRoleModel) => roleModelName(entry.model, models);
+  const wrapped = (text: string): string => (text === '' ? '' : t(key('withDetail'), { detail: text }));
   if (after.length === 0) return before.length === 0 ? [] : [{ key: key('sameAsProject') }];
   const old = new Map(before.map((entry) => [entry.model, entry]));
   const now = new Set(after.map((entry) => entry.model));
@@ -55,9 +64,10 @@ export function modelChangeLines(
   after.forEach((entry) => {
     const known = old.get(entry.model);
     if (known === undefined) {
-      lines.push({ key: key('added'), name: nameOf(entry) });
+      lines.push({ key: key('added'), name: nameOf(entry), detail: wrapped(effortRangeText(t, entry)) });
     } else if (known.from !== entry.from || known.to !== entry.to) {
-      lines.push({ key: key('range'), name: nameOf(entry), detail: rangeText(t, entry, findModel(entry.model, models)) });
+      const change = `${effortRangeText(t, known) || '—'} → ${effortRangeText(t, entry) || '—'}`;
+      lines.push({ key: key('range'), name: nameOf(entry), detail: wrapped(change) });
     }
   });
   const kept = before.filter((entry) => now.has(entry.model)).map((entry) => entry.model);

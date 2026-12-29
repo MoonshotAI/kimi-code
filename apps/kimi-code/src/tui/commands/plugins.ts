@@ -73,14 +73,8 @@ interface ShowPluginsPickerOptions {
   readonly marketplaceSource?: string;
 }
 
-interface PluginMcpServerHint {
-  readonly server: string;
-  readonly text: string;
-}
-
 interface ShowPluginMcpPickerOptions {
   readonly selectedServer?: string;
-  readonly serverHint?: PluginMcpServerHint;
 }
 
 type PluginApi = Pick<
@@ -195,11 +189,11 @@ export async function handlePluginsCommand(host: SlashCommandHost, rawArgs: stri
       await session.setPluginMcpServerEnabled(id, server, action === 'enable');
       host.showStatus(
         t({
-          en: `${action === 'enable' ? 'Enabled' : 'Disabled'} MCP server ${server} for ${id}. Run /reload or /new to apply.`,
+          en: `${action === 'enable' ? 'Enabled' : 'Disabled'} MCP server ${server} for ${id}.`,
           zh:
             action === 'enable'
-              ? `已启用 ${id} 的 MCP 服务器 ${server}。运行 /reload 或 /new 后生效。`
-              : `已停用 ${id} 的 MCP 服务器 ${server}。运行 /reload 或 /new 后生效。`,
+              ? `已启用 ${id} 的 MCP 服务器 ${server}。`
+              : `已停用 ${id} 的 MCP 服务器 ${server}。`,
         }),
       );
       return;
@@ -422,7 +416,6 @@ async function showPluginMcpPicker(
     new PluginMcpSelectorComponent({
       info,
       selectedServer: options?.selectedServer,
-      serverHint: options?.serverHint,
       onSelect: (selection) => {
         void handlePluginMcpSelection(host, selection).catch((error: unknown) => {
           host.showError(
@@ -689,7 +682,6 @@ async function installCapabilityFromPanel(
         }),
       );
     }
-    host.showStatus(t(PLUGIN_RELOAD_HINT), 'warning');
     return;
   }
   if (capabilityId === 'kimi-webbridge') {
@@ -705,7 +697,6 @@ async function installCapabilityFromPanel(
     return;
   }
   host.showStatus(t({ en: `${label} is installed.`, zh: `已安装 ${label}。` }));
-  host.showStatus(t(PLUGIN_RELOAD_HINT), 'warning');
 }
 
 async function installFromPanel(
@@ -817,7 +808,7 @@ async function applyPluginEnabled(
   id: string,
   enabled: boolean,
   showStatus = true,
-): Promise<string> {
+): Promise<string | undefined> {
   const session = await resolvePluginApi(host);
   await session.setPluginEnabled(id, enabled);
   let info: PluginInfo | undefined;
@@ -826,24 +817,25 @@ async function applyPluginEnabled(
   } catch {
     info = undefined;
   }
-  const mcpHint =
-    enabled && info !== undefined && info.mcpServerCount > info.enabledMcpServerCount
-      ? t({
-          en: ` Some MCP servers are disabled; re-enable with /plugins mcp enable ${id} <server>.`,
-          zh: `部分 MCP 服务器已停用，运行 /plugins mcp enable ${id} <server> 重新启用。`,
-        })
-      : '';
+  const hasDisabledMcp =
+    enabled && info !== undefined && info.mcpServerCount > info.enabledMcpServerCount;
+  const mcpHint = hasDisabledMcp
+    ? t({
+        en: ` Some MCP servers are disabled; re-enable with /plugins mcp enable ${id} <server>.`,
+        zh: `部分 MCP 服务器已停用，运行 /plugins mcp enable ${id} <server> 重新启用。`,
+      })
+    : '';
   if (showStatus) {
     host.showStatus(
       t({
-        en: `${enabled ? 'Enabled' : 'Disabled'} ${id}. Run /reload or /new to apply.${mcpHint}`,
-        zh: `${enabled ? '已启用' : '已停用'} ${id}。运行 /reload 或 /new 后生效。${mcpHint}`,
+        en: `${enabled ? 'Enabled' : 'Disabled'} ${id}.${mcpHint}`,
+        zh: `${enabled ? '已启用' : '已停用'} ${id}。${mcpHint}`,
       }),
     );
   }
-  const inlineMcpHint =
-    mcpHint.length > 0 ? t({ en: ' · MCP servers disabled', zh: ' · 部分 MCP 服务器已停用' }) : '';
-  return `${pluginInlineChangeHint()}${inlineMcpHint}`;
+  return hasDisabledMcp
+    ? t({ en: 'MCP servers disabled', zh: '部分 MCP 服务器已停用' })
+    : undefined;
 }
 
 async function handlePluginsPanelSelection(
@@ -859,7 +851,7 @@ async function handlePluginsPanelSelection(
       await showPluginsPicker(host, {
         initialTab: 'installed',
         selectedId: selection.id,
-        pluginHint: { id: selection.id, text: hint },
+        ...(hint === undefined ? {} : { pluginHint: { id: selection.id, text: hint } }),
       });
       return;
     }
@@ -917,10 +909,6 @@ async function handlePluginMcpSelection(
       ).setPluginMcpServerEnabled(selection.pluginId, selection.server, selection.enabled);
       await showPluginMcpPicker(host, selection.pluginId, {
         selectedServer: selection.server,
-        serverHint: {
-          server: selection.server,
-          text: pluginInlineChangeHint(),
-        },
       });
       return;
     case 'back':
@@ -939,9 +927,7 @@ async function removePlugin(host: SlashCommandHost, id: string): Promise<void> {
         zh: '注意：插件的程序文件仍然保留，但新会话不再使用这个插件。要重新安装，先重启 Kimi Code，再到「官方」标签页安装。',
       }),
     );
-    return;
   }
-  host.showStatus(t(PLUGIN_RELOAD_HINT), 'warning');
 }
 
 async function renderPluginsList(
@@ -1010,23 +996,15 @@ async function installPluginFromMarketplace(
   showPluginInstallResult(host, beforeList, summary, isMembershipCreditPluginEntry(entry));
 }
 
-const PLUGIN_RELOAD_HINT: LocalizedText = {
-  en: 'Run /new or /reload to apply plugin changes.',
-  zh: '运行 /new 或 /reload 后，插件更改生效。',
-};
-
 const webbridgePostInstallMarkdown = (): string => [
   t({
-    en: '*Two steps left to use Kimi Browser Extension:*',
-    zh: '*还差两步就能使用 Kimi Browser Extension：*',
+    en: '*One step left to use Kimi Browser Extension: install the browser extension.*',
+    zh: '*还差一步就能使用 Kimi Browser Extension：安装浏览器扩展。*',
   }),
-  t({ en: '1. Install the browser extension', zh: '1. 安装浏览器扩展' }),
   '',
-  '   - [Chrome Web Store](https://chromewebstore.google.com/detail/kimi-webbridge/fldmhceldgbpfpkbgopacenieobmligc)',
-  '   - [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/kimi-webbridge/bnlffdbcfnanfbknnlaflhlhkocccckg)',
-  `   - [${t({ en: 'Manual installation guide', zh: '手动安装指南' })}](https://www.kimi.com/code/docs/kimi-code-cli/customization/plugins.html#install-the-browser-extension)`,
-  '',
-  t({ en: '2. Run `/reload` or `/new` to apply it.', zh: '2. 运行 `/reload` 或 `/new`，使它生效。' }),
+  '- [Chrome Web Store](https://chromewebstore.google.com/detail/kimi-webbridge/fldmhceldgbpfpkbgopacenieobmligc)',
+  '- [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/kimi-webbridge/bnlffdbcfnanfbknnlaflhlhkocccckg)',
+  `- [${t({ en: 'Manual installation guide', zh: '手动安装指南' })}](https://www.kimi.com/code/docs/kimi-code-cli/customization/plugins.html#install-the-browser-extension)`,
 ].join('\n');
 
 const PLUGIN_QUOTA_NOTE: LocalizedText = {
@@ -1050,7 +1028,6 @@ function showPluginInstallResult(
         })
       : '';
   host.showStatus(`${describeInstall(previous, summary)}${mcpHint}`);
-  host.showStatus(t(PLUGIN_RELOAD_HINT), 'warning');
   if (
     (consumesMembershipCredits || QUOTA_CONSUMING_PLUGIN_IDS.includes(summary.id)) &&
     isOfficialPluginInstall(summary)
@@ -1123,8 +1100,4 @@ function resolvePluginInstallSource(source: string, workDir: string): string {
   const inHome = homeRelativePath(trimmed, osHomedir());
   if (inHome !== undefined) return join(osHomedir(), inHome);
   return isAbsolute(trimmed) ? trimmed : resolve(workDir, trimmed);
-}
-
-function pluginInlineChangeHint(): string {
-  return t({ en: 'run /reload or /new to apply', zh: '运行 /reload 或 /new 后生效' });
 }

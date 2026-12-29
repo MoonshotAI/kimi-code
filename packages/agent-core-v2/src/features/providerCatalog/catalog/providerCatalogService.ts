@@ -50,6 +50,7 @@ import {
   type LlmRequester,
   type LlmRequestPart,
 } from '@moonshot-ai/core/llm/requester';
+import { SyntaxRequestFormatError } from '@moonshot-ai/core/llm/protocol/errors';
 import { createLlmHeadersTimeoutFetch } from '@moonshot-ai/core/llm/transport/headers-timeout';
 import {
   createLlmRequesterExecution,
@@ -1431,10 +1432,8 @@ function createGuardedPluginHttpFetch(
 
     for (let hop = 0; hop <= 10; hop += 1) {
       if (!isRuntimeRedirectUrlAllowed(currentUrl, getAllowedOrigins())) {
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
+        throw new SyntaxRequestFormatError(
           `HOST_NOT_ALLOWED: HTTP provider target "${currentUrl}" is not in approved permissions.network`,
-          { details: { code: 'HOST_NOT_ALLOWED', url: currentUrl } },
         );
       }
       const reqInit: RequestInit = {
@@ -1453,23 +1452,19 @@ function createGuardedPluginHttpFetch(
       if (!location) return res;
       await res.body?.cancel().catch(() => undefined);
       if (hop === 10) {
-        throw new Error2(ErrorCodes.VALIDATION_FAILED, 'Too many HTTP redirects from plugin provider');
+        throw new SyntaxRequestFormatError('Too many HTTP redirects from plugin provider');
       }
       let nextUrl: string;
       try {
         nextUrl = new URL(location, currentUrl).toString();
       } catch {
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
+        throw new SyntaxRequestFormatError(
           `HOST_NOT_ALLOWED: Invalid redirect location "${location}"`,
-          { details: { code: 'HOST_NOT_ALLOWED', url: location } },
         );
       }
       if (!isRuntimeRedirectUrlAllowed(nextUrl, getAllowedOrigins())) {
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
+        throw new SyntaxRequestFormatError(
           `HOST_NOT_ALLOWED: Redirect target "${nextUrl}" is not in approved permissions.network`,
-          { details: { code: 'HOST_NOT_ALLOWED', url: nextUrl } },
         );
       }
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
@@ -1480,7 +1475,7 @@ function createGuardedPluginHttpFetch(
       }
       currentUrl = nextUrl;
     }
-    throw new Error2(ErrorCodes.VALIDATION_FAILED, 'Too many HTTP redirects from plugin provider');
+    throw new SyntaxRequestFormatError('Too many HTTP redirects from plugin provider');
   };
 }
 

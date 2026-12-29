@@ -157,6 +157,18 @@ function recipients(value: unknown): string[] {
   return typeof value === 'string' && value !== '' ? [value] : [];
 }
 
+const COMPLETE_TO = /[{,]\s*"to"\s*:\s*(?:"(?:[^"\\]|\\.)*"|\[\s*"(?:[^"\\]|\\.)*"(?:\s*,\s*"(?:[^"\\]|\\.)*")*\s*\])/;
+
+export function sentRecipients(tool: ToolCall): string[] | undefined {
+  const args = parseArgRecord(tool.arg);
+  if (args !== null && COMPLETE_TO.test(tool.arg)) {
+    const to = recipients(args.to);
+    if (to.length > 0) return to;
+  }
+  const fromResult = recipients(projectToolResult(tool).to);
+  return fromResult.length > 0 ? fromResult : undefined;
+}
+
 export function sentMessage(tool: ToolCall): SentMessage {
   const args = parseArgRecord(tool.arg) ?? {};
   const result = projectToolResult(tool);

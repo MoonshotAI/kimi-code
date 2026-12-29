@@ -2,8 +2,9 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
-import { estimateContextUsagePrefixTokens, estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
+import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
+import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
   createFakeModel,
@@ -31,13 +32,21 @@ import { RESUMED_AGENT_COMPACTED } from '../../../harness/resume-twin';
 import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/toolResultShapes';
 import type { RecordedEventEntry } from '../../../snapshot/events';
 import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
+import {
+  findLatestCommittedAssistantIndex,
+  projectCompactionBoundaryMessages,
+} from '#/features/compaction/compactionBoundary';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import {
-  planCompactionCut,
   type CompactionCut,
+  fullCompactionObservedMaxContextTokensByModelKey,
+  planCompactionCut,
   shrinkCompactionHistoryAfterOverflow,
 } from '#/features/compaction/fullCompactionService';
 import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
+import { protocolKeepsUnsignedThinking } from '#/features/providerCatalog/catalog/protocol/protocol-base';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
+import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -78,7 +87,6 @@ export const REWRITTEN_SHAPE = 'parts+noNote';
 
 const ANSWERED_QUESTION = 'Which shape should I check next?';
 const DISMISSED_QUESTION = 'Should I check another shape?';
-export const SMALL_WINDOW = 16_000;
 export const SKILL = 'shapes';
 const SHELL_OUTPUT = 'circle.txt\nsquare.txt\n';
 export const BACKGROUND_COMMAND = 'count-shapes';
@@ -567,6 +575,16 @@ function firstLine(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
 }
 
+function isToolImageMessage(sent: ModelRequest['view']['messages'][number] | undefined, results: readonly Message[]): boolean {
+  if (sent?.role !== 'user' || sent.text !== 'Attached media from tool result:') return false;
+  const images = results.flatMap(message => message.role === 'tool'
+    ? message.content.flatMap(part => part.type === 'image_url' ? [part.imageUrl.url] : [])
+    : []);
+  const attached = sent.parts.slice(1);
+  return images.length > 0 && sent.parts[0]?.type === 'text' && attached.length === images.length &&
+    attached.every((part, index) => part.type === 'image' && part.url === images[index]);
+}
+
 export class Conversation {
   readonly log: string[] = [];
   readonly steps: string[] = [];
@@ -630,7 +648,7 @@ export class Conversation {
       thinking: config.thinking,
       tool_use: true,
       dynamically_loaded_tools: config.toolLoading,
-      ...(config.smallWindow ? { maxContextSize: SMALL_WINDOW } : {}),
+      ...(config.smallWindow ? { maxContextSize: smallWindowSize(config.provider) } : {}),
     };
     const models = sequenceModels(config);
     const provider = { ...MOCK_PROVIDER, type: config.provider, model: models.main };
@@ -818,10 +836,10 @@ export class Conversation {
     const dropsOldest =
       rejected &&
       prefix.length > 1 &&
-      shrinkCompactionHistoryAfterOverflow(prefix, 1, estimate).length > 0;
+      shrinkCompactionHistoryAfterOverflow(prefix, estimate).length > 0;
     const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
-    if (!cannotComplete) this.declarePendingBreaks({ prefix, dropsOldest });
+    if (!cannotComplete) this.declarePendingBreaks({ prefix, preserveLatestStep: cut.preserveLatestStep, dropsOldest });
     const finished = this.agent.onceAny(['compaction.completed', 'compaction.cancelled', 'compaction.blocked', 'error']);
     this.ledger.act();
     const historyLength = this.loop().history().length;
@@ -1034,7 +1052,7 @@ export class Conversation {
     await Promise.all([...this.planFiles].map((file) => rm(file, { force: true })));
   }
 
-  private declarePendingBreaks(compaction?: { readonly prefix: readonly Message[]; readonly dropsOldest: boolean }): void {
+  private declarePendingBreaks(compaction?: { readonly prefix: readonly Message[]; readonly preserveLatestStep: boolean; readonly dropsOldest: boolean }): void {
     const dropsOldest = compaction?.dropsOldest ?? false;
     const model = this.loop().getModel();
     const baseline = this.lastMainRequest(model);
@@ -1058,7 +1076,7 @@ export class Conversation {
     const firstDue = due.find(({ pending }) => pending.part === 'header') ?? due.toSorted((left, right) => left.position - right.position)[0];
     const earliest = firstDue?.pending;
     const cutoff = compaction !== undefined && !dropsOldest && baseline !== undefined
-      ? this.compactionCutoff(baseline, compaction.prefix)
+      ? this.compactionCutoff(baseline, compaction.prefix, compaction.preserveLatestStep)
       : undefined;
     if (thinkingBreak !== undefined) {
       this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${thinkingBreak}`, { at: 'header' });
@@ -1089,13 +1107,53 @@ export class Conversation {
 
   private planCut(): CompactionCut {
     const loop = this.loop();
-    const { systemPrompt, tools, messages } = loop.previewRequestContent();
-    const overhead = estimateContextUsagePrefixTokens({ systemPrompt, tools: tools.filter(tool => !tool.deferred) });
-    const strategy = new RuntimeCompactionStrategy(() => loop.resolveModelContext());
-    return planCompactionCut([...messages, ...loop.loop.state.inbox.remind], {
-      keepThinking: shouldKeepUnsignedThinking(loop),
-      postCompactionBudget: strategy.postCompactionMessageBudget(overhead),
+    const toolSelect = this.agent.get(IAgentToolSelectService);
+    const tokenCounting = this.agent.get(ISessionTokenCountingService);
+    const strategy = new RuntimeCompactionStrategy(() => {
+      const resolved = loop.resolveModelContext();
+      const model = resolved.model;
+      const configured = model.maxInputSize ?? model.maxContextSize ?? 0;
+      const modelAlias = loop.data().modelAlias;
+      const observed =
+        modelAlias === undefined
+          ? undefined
+          : this.agent.get(IAgentStateService).get(fullCompactionObservedMaxContextTokensByModelKey).get(modelAlias);
+      const effectiveMax =
+        observed === undefined ? configured : configured <= 0 ? observed : Math.min(configured, observed);
+      return { ...resolved, model: { ...model, maxContextSize: effectiveMax, maxInputSize: effectiveMax } };
     });
+    const history = projectCompactionBoundaryMessages([...loop.previewRequestContent().messages]);
+    const requester = loop.loop.baseRequester;
+    const contents = requester === undefined ? undefined : contentsOf(requester);
+    const requiresSignedToolThinking =
+      contents?.protocol?.name === 'anthropic' &&
+      !protocolKeepsUnsignedThinking('anthropic', contents.model?.spec?.name ?? '');
+    const dangling = loop.loop.state.danglingToolCallIds;
+    const stepIndex = findLatestCommittedAssistantIndex(loop.rawHistory());
+    const step = dangling.size === 0 ? undefined : loop.rawHistory()[stepIndex];
+    const hasDanglingToolCalls =
+      dangling.size > 0 &&
+      step?.role === 'assistant' &&
+      step.toolCalls.some((call) => dangling.has(call.id));
+    const requestOverhead = tokenCounting.requestSize({
+      systemPrompt: loop.getSystemPrompt(),
+      tools: toolSelect.defaultTools().filter((tool) => tool.deferred !== true),
+      messages: [],
+    });
+    const preview = loop.previewRequestContent();
+    const previewOverhead = tokenCounting.requestSize({
+      systemPrompt: preview.systemPrompt,
+      tools: preview.tools.filter((tool) => tool.deferred !== true),
+      messages: [],
+    });
+    return planCompactionCut(history, {
+      postCompactionBudget: strategy.postCompactionMessageBudget(Math.max(requestOverhead, previewOverhead)),
+      keepThinking: shouldKeepUnsignedThinking(loop),
+      requiresSignedToolThinking,
+      hasUnloadedDynamicToolCall:
+        toolSelect.enabled() && toolSelect.hasUnloadedDynamicToolCall(history, findLatestCommittedAssistantIndex(history)),
+      hasDanglingToolCalls,
+    } satisfies Required<NonNullable<Parameters<typeof planCompactionCut>[1]>>);
   }
 
   private observeAutomaticCompaction(): void {
@@ -1104,7 +1162,7 @@ export class Conversation {
       const baseline = this.lastMainRequest(this.loop().getModel());
       if (baseline === undefined) return;
       const cut = this.planCut();
-      const kept = this.compactionCutoff(baseline, cut.summaryPrefix)?.kept;
+      const kept = this.compactionCutoff(baseline, cut.summaryPrefix, cut.preserveLatestStep)?.kept;
       const capture = capturedTools(this.loop().previewRequestContent().messages, baseline.lane, cut);
       const first = this.model.requests().length;
       void task.promise.then(() => {
@@ -1118,38 +1176,49 @@ export class Conversation {
     });
   }
 
-  private compactionCutoff(baseline: ModelRequest, prefix: readonly Message[]): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
+  private compactionCutoff(baseline: ModelRequest, prefix: readonly Message[], preserveLatestStep = false): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
     const last = prefix.at(-1);
     if (last === undefined) return undefined;
     const messages = baseline.view.messages;
+    const assistants = messages.filter((message) => message.role === 'assistant');
     const replies = prefix.filter((message) => message.role === 'assistant');
     const anchor = replies.at(-1);
-    const sent = anchor === undefined ? undefined : messages.filter((message) => message.role === 'assistant')[replies.length - 1];
+    const sent = anchor === undefined ? undefined : assistants[replies.length - 1];
     if (anchor === undefined || sent === undefined) return undefined;
-    let position = messages.indexOf(sent) + 1;
-    const anchorPos = prefix.lastIndexOf(anchor);
+    const ids = new Set(anchor.toolCalls.map((call) => call.rawId ?? call.id));
     if (anchor.toolCalls.length === 0) {
       const text = anchor.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
       if (text === '' || sent.text !== text || sent.calls.length !== 0) return undefined;
+    } else if (sent.calls.length !== ids.size || !sent.calls.every((call) => ids.has(call.id))) {
+      return undefined;
+    }
+    let position: number;
+    if (preserveLatestStep) {
+      const nextAssistant = assistants[replies.length];
+      if (nextAssistant === undefined) return undefined;
+      position = messages.indexOf(nextAssistant);
     } else {
-      const ids = new Set(anchor.toolCalls.map((call) => call.rawId ?? call.id));
-      if (sent.calls.length !== ids.size || !sent.calls.every((call) => ids.has(call.id))) return undefined;
-      if (prefix[anchorPos + 1]?.role === 'tool') {
+      position = messages.indexOf(sent) + 1;
+      const anchorPos = prefix.lastIndexOf(anchor);
+      if (anchor.toolCalls.length > 0 && prefix[anchorPos + 1]?.role === 'tool') {
         while (ids.size > 0) {
           const result = messages[position++];
           if (result?.role !== 'tool' || result.callId === undefined || !ids.delete(result.callId)) return undefined;
         }
+        if (baseline.protocol === 'openai' && isToolImageMessage(messages[position], prefix.slice(anchorPos + 1))) {
+          position += 1;
+        }
       }
-    }
-    const trailingUsers = prefix.slice(anchorPos + 1).filter((message) => message.role !== 'tool');
-    for (const user of trailingUsers) {
-      const text = user.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
-      if (text === '') continue;
-      while (position < messages.length && messages[position]?.role === 'user' && !messages[position]!.text.includes(text)) {
+      const trailingUsers = prefix.slice(anchorPos + 1).filter((message) => message.role !== 'tool');
+      for (const user of trailingUsers) {
+        const text = user.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+        if (text === '') continue;
+        while (position < messages.length && messages[position]?.role === 'user' && !messages[position]!.text.includes(text)) {
+          position += 1;
+        }
+        if (messages[position]?.role !== 'user' || !messages[position]!.text.includes(text)) return undefined;
         position += 1;
       }
-      if (messages[position]?.role !== 'user' || !messages[position]!.text.includes(text)) return undefined;
-      position += 1;
     }
     const omitted = messages[position];
     if (omitted === undefined) return undefined;
@@ -1344,8 +1413,12 @@ function approvalResponse(answer: Exclude<ApprovalAnswer, 'stop'>): { decision: 
   }
 }
 
+function smallWindowSize(provider: SequenceProvider): number {
+  return provider === 'openai_responses' ? 32_768 : 16_000;
+}
+
 function describeConfig(config: SequenceConfig): string {
-  const window = config.smallWindow ? `a ${String(SMALL_WINDOW)}-token context window` : 'the default context window';
+  const window = config.smallWindow ? `a ${String(smallWindowSize(config.provider))}-token context window` : 'the default context window';
   const on = (enabled: boolean): string => (enabled ? 'on' : 'off');
   return `start on ${config.provider} with image input ${on(config.images)}, thinking ${on(config.thinking)}, on-demand tool loading ${on(config.toolLoading)}, hooks ${on(config.hooks)} and ${window}`;
 }

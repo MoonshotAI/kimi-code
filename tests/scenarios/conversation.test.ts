@@ -383,7 +383,7 @@ describe('conversation over KAP', () => {
     ]);
   });
 
-  test('cancels a turn while the model request is in flight and has nothing to cancel once idle', async ({ kap, model }) => {
+  test('reports the interruption on the first wait after cancelling an in-flight request and has nothing to cancel once idle', async ({ kap, model }) => {
     model.script(held('slow', say('never sent')));
     const socket = await kap.connect();
     const session = await kap.createSession();
@@ -395,8 +395,14 @@ describe('conversation over KAP', () => {
     const started = await socket.waitFor((frame) => frame.type === 'turn.started' && frame['session_id'] === session.id);
     const turnId = turnOf(started)?.turn_id;
     await expect(kap.cancel(session.id)).resolves.toEqual({ cancelled: true });
+    const firstWait = await kap.wait(session.id, TIMEOUTS.wait);
     const idle = await kap.waitIdle(session.id);
 
+    expect(firstWait).toMatchObject({
+      timed_out: false,
+      pending_interactions: [],
+      session: { id: session.id, activity: 'idle', last_turn_outcome: 'interrupted' },
+    });
     expect(idle.last_turn_outcome).toBe('interrupted');
     await expect.poll(() => model.request(0).state).toBe('aborted');
     await socket.waitFor((frame) => isMainTurnEnd(frame, session.id) && turnOf(frame)?.turn_id === turnId);
@@ -1254,7 +1260,7 @@ describe('conversation over KAP', () => {
   });
 
   test('starts a side agent in the permission mode the main agent is using rather than the configured default', async ({ kap, model }) => {
-    await kap.writeConfig({ ...fakeModelConfig(model), defaultPermissionMode: 'manual' });
+    await kap.writeConfig( { ...{ ...fakeModelConfig(model), defaultPermissionMode: 'manual' }, promptPrediction: { enabled: false } });
     await kap.restart();
     const session = await kap.createSession();
     await kap.rest.post(`/api/v1/sessions/${session.id}/profile`, { agent_config: { permission_mode: 'yolo' } });
@@ -1280,11 +1286,11 @@ describe('conversation over KAP', () => {
     onTestFinished(() => preview.close());
     await writeMcpConfig(join(kap.home.dataDir, 'mcp.json'), { preview: { transport: 'http', url: preview.url, deferred: false } });
     const text = fakeModelConfig(model, { modelName: 'text-model', capabilities: ['tool_use'] });
-    await kap.writeConfig({
+    await kap.writeConfig( { ...{
       ...text,
       defaultPermissionMode: 'yolo',
       models: { ...text.models, vision: { provider: 'testkit', model: 'vision-model', maxContextSize: 262_144, capabilities: ['tool_use', 'image_in'] } },
-    });
+    }, promptPrediction: { enabled: false } });
     await kap.restart();
 
     const { id } = await kap.createSession();

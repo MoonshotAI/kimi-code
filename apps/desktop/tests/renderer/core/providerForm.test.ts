@@ -153,8 +153,10 @@ describe('providerIdFromName', () => {
     expect(providerIdFromName('  ', none)).toBe('');
   });
 
-  it('adds a numeric suffix until the id is free', () => {
-    expect(providerIdFromName('openai', new Set(['openai', 'openai-2']))).toBe('openai-3');
+  it('appends a random suffix when the id is already taken', () => {
+    const id = providerIdFromName('openai', new Set(['openai']));
+    expect(id).toMatch(/^openai-[\da-f]{8}$/);
+    expect(providerIdFromName('openai', new Set(['openai', id]))).not.toBe(id);
   });
 });
 
