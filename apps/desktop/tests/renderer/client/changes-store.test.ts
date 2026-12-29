@@ -159,6 +159,24 @@ describe('changesStore and useChanges', () => {
     expect(background).toEqual([true, true, true]);
   });
 
+  it('preserves the priority of a pending open when a turn ends, without promoting later refreshes', async () => {
+    const key = changesViewKey('s1', '/repo');
+    const pending = deferred<GitStatusEntry>();
+    const reads: boolean[] = [];
+    apiMock.getGitStatus.mockImplementation((_sid, _input, options) => {
+      reads.push(options?.background ?? true);
+      return reads.length === 1 ? pending.promise : Promise.resolve(baseStatus({ branch: 'latest' }));
+    });
+
+    const opened = useChanges().loadChanges('s1', { root: '/repo' });
+    refreshChangesForSession('s1');
+    pending.resolve(baseStatus({ branch: 'stale' }));
+    expect(await opened).toBe(false);
+    expect(changesStore().viewOf(key).status?.branch).toBe('latest');
+    refreshChangesForSession('s1');
+    expect(reads).toEqual([false, false, true]);
+  });
+
   it('loads detailed git status and derives uncommitted, staged and unstaged file lists', async () => {
     apiMock.getGitStatus.mockResolvedValue(baseStatus());
     const { loadChanges, changeFilesOf } = useChanges();

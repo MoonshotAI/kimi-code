@@ -31,7 +31,7 @@ const FS_PATH_NOT_FOUND_CODE = 40409;
 
 export type BaseCheck = 'found' | 'missing' | 'failed';
 
-const viewControllers = new Map<string, AbortController>();
+const viewLoads = new Map<string, { controller: AbortController; background: boolean }>();
 const diffControllers = new Map<string, AbortController>();
 const summaryMemo = new Map<string, Map<string, ChangeFileSummary>>();
 const fileEtags = new Map<string, string>();
@@ -306,11 +306,13 @@ export function useChanges() {
     let scope = shownChangesScope(view);
     let commitSha = view.commitSha;
     const seq = store.beginViewLoad(key, opts?.refresh === true);
-    viewControllers.get(key)?.abort();
+    const previous = viewLoads.get(key);
+    previous?.controller.abort();
     const controller = new AbortController();
-    viewControllers.set(key, controller);
+    const background = opts?.background === true && previous?.background !== false;
+    viewLoads.set(key, { controller, background });
     const signal = controller.signal;
-    const statusOptions = { signal, background: opts?.background ?? false };
+    const statusOptions = { signal, background };
     let errorSource: 'status' | 'content' = scope === 'turn' ? 'content' : 'status';
 
     try {
@@ -378,6 +380,8 @@ export function useChanges() {
       logWarn('[useChanges] loadChanges failed', error);
       store.failViewLoad(key, seq, errorMessage(error), errorSource, isGitMissingError(error));
       return false;
+    } finally {
+      if (viewLoads.get(key)?.controller === controller) viewLoads.delete(key);
     }
   }
 
@@ -637,10 +641,10 @@ export function useChanges() {
 
   function disposeSession(sessionId: string): void {
     const prefix = `${sessionId}\0`;
-    for (const [key, controller] of viewControllers) {
+    for (const [key, { controller }] of viewLoads) {
       if (key === sessionId || key.startsWith(prefix)) {
         controller.abort();
-        viewControllers.delete(key);
+        viewLoads.delete(key);
       }
     }
     for (const [key, controller] of diffControllers) {
