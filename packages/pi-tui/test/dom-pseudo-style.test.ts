@@ -540,6 +540,47 @@ describe("a value that a style does not take", () => {
 		lineClamp: 3,
 	};
 
+	const SIZES = [
+		"width",
+		"height",
+		"minWidth",
+		"minHeight",
+		"maxWidth",
+		"maxHeight",
+		"flexBasis",
+		"paddingTop",
+		"paddingRight",
+		"paddingBottom",
+		"paddingLeft",
+		"gap",
+		"rowGap",
+		"columnGap",
+	] as const;
+
+	it("is a negative size, but not a negative position or opacity, as in Chrome 159", () => {
+		for (const [keys, taken] of [
+			[SIZES, false],
+			[["top", "right", "bottom", "left", "opacity"] as const, true],
+		] as const) {
+			for (const key of keys) {
+				const { document, render, move } = createPage();
+				const target = box({ [key]: 2 });
+				const hovered = box({ "&:hover": { [key]: 2 } });
+				target.append(new TextBlock("text"));
+				hovered.append(target);
+				document.root.append(hovered);
+				render();
+				move(0, 0);
+				for (const value of [-5, Number.NEGATIVE_INFINITY]) {
+					Object.assign(target.style, { [key]: value });
+					Object.assign(hovered.style["&:hover"]!, { [key]: value });
+					const expected = { [key]: taken ? value : 2 };
+					assert.deepStrictEqual([{ ...used(target) }, { ...used(hovered) }], [expected, expected]);
+				}
+			}
+		}
+	});
+
 	it("leaves the style as it was, also in the styles of a state", () => {
 		for (const states of [{}, { "&:hover": { ...valid } }]) {
 			const { document, render, move, takeRequests } = createPage();
@@ -566,16 +607,20 @@ describe("a value that a style does not take", () => {
 	});
 
 	it("does not take the rest of the page away", () => {
-		const { document, render } = createPage();
-		const target = box();
-		const text = new TextBlock("middle");
-		target.append(text);
-		document.root.append(new TextBlock("before"), target, new TextBlock("after"));
-		Object.assign(document.root.style, INVALID);
-		Object.assign(target.style, INVALID);
-		Object.assign(text.style, INVALID);
-		const buffer = render();
-		assert.deepStrictEqual([0, 1, 2].map((row) => buffer.rowText(row).trim()), ["before", "middle", "after"]);
+		for (const invalid of [INVALID, ...SIZES.map((size) => ({ [size]: -5 }))]) {
+			const { document, render } = createPage();
+			const target = box();
+			const text = new TextBlock("middle");
+			target.append(text);
+			document.root.append(new TextBlock("before"), target, new TextBlock("after"));
+			for (const { style } of [document.root, target, text]) Object.assign(style, invalid);
+			const buffer = render();
+			assert.deepStrictEqual(
+				[0, 1, 2].map((row) => buffer.rowText(row).trim()),
+				["before", "middle", "after"],
+				Object.keys(invalid).join(),
+			);
+		}
 	});
 
 	it("is not undefined, which unsets the style", () => {

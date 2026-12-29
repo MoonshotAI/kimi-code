@@ -391,7 +391,7 @@ describe("renderElementToAnsiLines", () => {
 		assert.deepStrictEqual(sized({ flexBasis: 2 }), ["1", "2"]);
 		assert.deepStrictEqual(sized({ flexBasis: 2, minHeight: 3 }), ["1", "2", "3"]);
 		assert.deepStrictEqual(sized({ minHeight: 6 }), ["1", "2", "3", "4", "", ""]);
-		assert.deepStrictEqual(sized({ height: -2 }), []);
+		assert.deepStrictEqual(sized({ height: -2 }), ["1", "2", "3", "4"]);
 	});
 
 	it("lays the element out at the width rounded down to whole columns", () => {

@@ -1417,9 +1417,27 @@ export function sameStyleValue(prev: unknown, next: unknown): boolean {
 	return isStyleColor(prev) && isStyleColor(next) && sameStyleColor(prev, next);
 }
 
+/** The styles that take no negative number, as in a browser. */
+const NOT_NEGATIVE: ReadonlySet<PropertyKey> = new Set<keyof BaseBoxStyle>([
+	"width",
+	"height",
+	"minWidth",
+	"minHeight",
+	"maxWidth",
+	"maxHeight",
+	"flexBasis",
+	"paddingTop",
+	"paddingRight",
+	"paddingBottom",
+	"paddingLeft",
+	"gap",
+	"rowGap",
+	"columnGap",
+]);
+
 /** Whether a style ignores the value and keeps the one it has, as in a browser. Undefined is valid and unsets it. */
 function isInvalidStyle(key: PropertyKey, value: unknown): boolean {
-	if (Number.isNaN(value)) return true;
+	if (Number.isNaN(value) || (typeof value === "number" && value < 0 && NOT_NEGATIVE.has(key))) return true;
 	const takesColor = typeof key === "string" && (key === "color" || key.endsWith("Color"));
 	return takesColor && value !== undefined && !isStyleColor(value);
 }
