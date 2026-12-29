@@ -549,6 +549,7 @@ interface EffortPicker {
 }
 
 interface Block {
+  readonly row: number;
   readonly mark: (typeof TRANSCRIPT_MARKS)[number];
   readonly head: string;
   readonly text: string;
@@ -979,7 +980,7 @@ function failureNoticeEnd(rows: readonly string[], start: number): number | unde
 }
 
 function blocksOf(screen: Screen): Block[] {
-  const blocks: { mark: Block['mark']; head: string; text: string }[] = [];
+  const blocks: { row: number; mark: Block['mark']; head: string; text: string }[] = [];
   let open: (typeof blocks)[number] | undefined;
   let notice: number | undefined;
   for (const [index, row] of screen.transcript.entries()) {
@@ -990,7 +991,7 @@ function blocksOf(screen: Screen): Block[] {
       open = undefined;
     } else if (mark !== undefined) {
       const head = line.slice(mark.length).trim();
-      open = { mark, head, text: head };
+      open = { row: index, mark, head, text: head };
       blocks.push(open);
     } else if (line !== '' && open !== undefined) {
       open.text = `${open.text}\n${line}`;
@@ -1258,6 +1259,11 @@ function approvalPanel(screen: Screen): ApprovalPanel | undefined {
   const title = head.slice(APPROVAL_TITLE.length).trim();
   const header = Object.keys(APPROVAL_HEADERS).find((candidate) => title === candidate || title.startsWith(`${candidate} `));
   return { title, tool: header === undefined ? undefined : APPROVAL_HEADERS[header], rows };
+}
+
+export function approvalRecords(screen: Screen, recorded: string, otherMessages: readonly string[]): number {
+  const start = blocksOf(screen).findLast((block) => startsTurn(block, otherMessages))?.row ?? -1;
+  return statusLines({ ...screen, transcript: screen.transcript.slice(start + 1) }, recorded);
 }
 
 function showsSameApproval(before: Screen, now: Screen): boolean {
@@ -1601,10 +1607,13 @@ function matchesTaskOutput(lines: readonly string[], expectation: WaitExpectatio
   return status !== undefined && WAIT_OUTCOMES[status] === waitOutcome(expectation);
 }
 
+function startsTurn(block: Block, steered: readonly string[]): boolean {
+  return block.mark === USER_MARK && !steered.some((text) => squash(block.text) === squash(text));
+}
+
 function turnWithSteered(screen: Screen, steered: readonly string[]): Block[] {
   const blocks = blocksOf(screen);
-  const start = blocks.findLastIndex((block) => block.mark === USER_MARK && !steered.some((text) => squash(block.text) === squash(text)));
-  return blocks.slice(start + 1);
+  return blocks.slice(blocks.findLastIndex((block) => startsTurn(block, steered)) + 1);
 }
 
 function showsTaskOutput(screen: Screen, expectation: WaitExpectation, steered: readonly string[]): boolean {
@@ -1808,9 +1817,7 @@ export function acrossPages(pages: readonly Screen[]): readonly string[] {
 }
 
 function showsTurnStart(screen: Screen, steered: readonly string[]): boolean {
-  return blocksOf({ ...screen, transcript: screen.transcript.slice(1) }).some(
-    (block) => block.mark === USER_MARK && !steered.some((text) => squash(block.text) === squash(text)),
-  );
+  return blocksOf({ ...screen, transcript: screen.transcript.slice(1) }).some((block) => startsTurn(block, steered));
 }
 
 function showsConversationStart(screen: Screen): boolean {
@@ -4963,7 +4970,8 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async findApprovalRecord(asked: Screen, recorded: string): Promise<void> {
-    const records = (shown: Screen): number => statusLines(shown, recorded);
+    const otherMessages = [...this.steered, ...this.unsentQueued(asked)];
+    const records = (shown: Screen): number => approvalRecords(shown, recorded, otherMessages);
     let previous: string | undefined;
     let searched: string | undefined;
     for (;;) {
@@ -4975,7 +4983,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         return this.fullscreen && still && rows !== searched && !showsSameApproval(asked, current) ? current : undefined;
       });
       if (this.appeared(asked, shown, records)) return;
-      const whole = await this.readAcrossPages(shown, (page) => records({ ...page, transcript: scrolledTranscript(page) }) > 0);
+      const whole = await this.readAcrossPages(shown, (page) => showsTurnStart(page, otherMessages) || records({ ...page, transcript: scrolledTranscript(page) }) > 0);
       if (this.appeared(asked, whole, records)) return;
       searched = scrolledTranscript(shown).join('\n');
     }
