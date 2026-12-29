@@ -55,6 +55,7 @@ function statusLabel(card: QuotaResetCard): string {
         : {
             parentTitle: t('settings.tabs.account'),
             title: t('settings.quotaReset.historyTitle'),
+            dense: true,
           }
     "
     @back="emit('back')"

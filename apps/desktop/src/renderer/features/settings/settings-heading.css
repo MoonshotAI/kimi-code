@@ -27,9 +27,7 @@
 .settings-subpage-headline {
   display: flex;
   align-items: center;
-  box-sizing: border-box;
-  min-height: var(--space-8);
-  padding-bottom: calc(var(--space-8) - 26px * var(--ui-density));
+  min-height: calc(26px * var(--ui-density));
 }
 .settings-subpage-head-sticky {
   position: sticky;

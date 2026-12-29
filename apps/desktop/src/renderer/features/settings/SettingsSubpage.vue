@@ -5,7 +5,13 @@ import { isImeKeyEvent } from '../../ui';
 import { BackLink } from './ui';
 import { SettingsSubpageDepthKey, SettingsSubpageHostKey } from './useSettingsSubpage';
 
-const props = defineProps<{ parentTitle: string; title: string; description?: string; fit?: boolean }>();
+const props = defineProps<{
+  parentTitle: string;
+  title: string;
+  description?: string;
+  fit?: boolean;
+  dense?: boolean;
+}>();
 const emit = defineEmits<{ back: [] }>();
 
 const { t } = useI18n();
@@ -31,7 +37,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="settings-subpage" :aria-label="title" @keydown="onKeydown">
+  <section
+    class="settings-subpage"
+    :class="{ 'settings-subpage--dense': dense }"
+    :aria-label="title"
+    @keydown="onKeydown"
+  >
     <header class="settings-subpage-head settings-subpage-head-sticky">
       <div class="settings-subpage-headline">
         <BackLink
@@ -63,6 +74,9 @@ onBeforeUnmount(() => {
 }
 .settings-subpage-head {
   margin-bottom: var(--space-4);
+}
+.settings-subpage--dense .settings-subpage-head {
+  margin-bottom: var(--space-1);
 }
 .settings-subpage-back {
   flex: none;

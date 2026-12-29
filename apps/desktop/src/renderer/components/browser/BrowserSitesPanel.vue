@@ -102,6 +102,7 @@ onMounted(() => void refresh());
       v-if="selected"
       :parent-title="t('browser.sites.title')"
       :title="selected.origin"
+      dense
       @back="backToList"
     >
       <SettingsSection>
