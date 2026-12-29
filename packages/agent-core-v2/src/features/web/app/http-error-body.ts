@@ -1,4 +1,13 @@
-import { parseHTML } from 'linkedom';
+import { parseHTML as rawParseHTML } from 'linkedom';
+
+interface ErrorDocument {
+  readonly body?: { readonly textContent: string | null } | null;
+  readonly textContent: string | null;
+  querySelector(selector: string): { readonly textContent: string | null } | null;
+  querySelectorAll(selector: string): Iterable<{ remove(): void }>;
+}
+
+const parseHTML = rawParseHTML as unknown as (html: string) => { document: ErrorDocument };
 
 export const ERROR_BODY_MAX_BYTES = 64 * 1024;
 export const INLINE_ERROR_TEXT_MAX_CHARS = 2_000;
@@ -28,11 +37,11 @@ export async function readBoundedResponseText(
   let readFailed = false;
   try {
     while (bytesRead <= maxBytes) {
-      const result = await reader.read().catch(() => {
+      const result = await readChunk(reader).catch(() => {
         readFailed = true;
         return undefined;
       });
-      if (result === undefined || result.done) break;
+      if (result === undefined || result.done || result.value === undefined) break;
       const remaining = maxBytes - bytesRead;
       chunks.push(result.value.subarray(0, remaining));
       bytesRead += Math.min(remaining, result.value.byteLength);
@@ -54,6 +63,13 @@ export async function readBoundedResponseText(
   let text = decoder.decode(Buffer.concat(chunks, bytesRead));
   if (truncated && text.endsWith('\uFFFD')) text = text.slice(0, -1);
   return { text, bytesRead, truncated: truncated || readFailed };
+}
+
+async function readChunk(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<{
+  done: boolean;
+  value?: Uint8Array;
+}> {
+  return reader.read();
 }
 
 export async function readHttpErrorBody(
