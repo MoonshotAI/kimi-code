@@ -87,7 +87,7 @@ export interface TextControlEventMap extends ElementEventMap {
 	 * assigning scrollTop sends none, and an Input sends none. Does not bubble.
 	 */
 	scroll: TuiEvent<TextControl, TextControl>;
-	/** Sent when selectionStart, selectionEnd, or selectionDirection changes. Does not bubble. */
+	/** Sent when the caret or an end of the selection moves. Bubbles. */
 	selectionchange: TuiEvent<TextControl, TextControl>;
 }
 
@@ -1805,7 +1805,7 @@ export abstract class TextControl extends Element {
 		if (anchor === this.notifiedAnchor && focus === this.notifiedFocus) return;
 		this.notifiedAnchor = anchor;
 		this.notifiedFocus = focus;
-		dispatchEvent(this, new TuiEvent("selectionchange"));
+		dispatchEvent(this, new TuiEvent("selectionchange", { bubbles: true }));
 	}
 
 	/**

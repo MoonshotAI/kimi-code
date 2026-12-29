@@ -1821,7 +1821,7 @@ describe("TextControl scrollbarGutter, geometry invariants, selectionchange, and
 		assert.deepStrictEqual([input.clientWidth, input.scrollWidth], [12, 20]);
 	});
 
-	it("dispatches non-bubbling selectionchange on Input and TextArea only when selectionStart, selectionEnd, or selectionDirection changes", () => {
+	it("dispatches bubbling selectionchange on Input and TextArea only when selectionStart, selectionEnd, or selectionDirection changes", () => {
 		const env = createTestEnv(30, 5);
 		const parent = new Box();
 		const input = new Input();
@@ -1843,7 +1843,7 @@ describe("TextControl scrollbarGutter, geometry invariants, selectionchange, and
 		});
 
 		input.value = "hello";
-		assert.deepStrictEqual(events, [{ start: 5, end: 5, dir: "none", bubbles: false }]);
+		assert.deepStrictEqual(events, [{ start: 5, end: 5, dir: "none", bubbles: true }]);
 
 		input.value = "world";
 		assert.strictEqual(events.length, 1);
@@ -1852,19 +1852,19 @@ describe("TextControl scrollbarGutter, geometry invariants, selectionchange, and
 		assert.strictEqual(events.length, 1);
 
 		env.sendKey(input, "\x1b[D");
-		assert.deepStrictEqual(events.at(-1), { start: 4, end: 4, dir: "none", bubbles: false });
+		assert.deepStrictEqual(events.at(-1), { start: 4, end: 4, dir: "none", bubbles: true });
 
 		input.select();
-		assert.deepStrictEqual(events.at(-1), { start: 0, end: 5, dir: "forward", bubbles: false });
+		assert.deepStrictEqual(events.at(-1), { start: 0, end: 5, dir: "forward", bubbles: true });
 
 		input.setSelectionRange(0, 5, "forward");
 		assert.strictEqual(events.length, 3);
 
 		input.setSelectionRange(0, 5, "backward");
-		assert.deepStrictEqual(events.at(-1), { start: 0, end: 5, dir: "backward", bubbles: false });
+		assert.deepStrictEqual(events.at(-1), { start: 0, end: 5, dir: "backward", bubbles: true });
 
 		input.setRangeText("!", 5, 5, "end");
-		assert.deepStrictEqual(events.at(-1), { start: 6, end: 6, dir: "none", bubbles: false });
+		assert.deepStrictEqual(events.at(-1), { start: 6, end: 6, dir: "none", bubbles: true });
 
 		const order: string[] = [];
 		input.addEventListener("input", () => order.push("input"), { once: true });
@@ -1876,15 +1876,19 @@ describe("TextControl scrollbarGutter, geometry invariants, selectionchange, and
 		const beforeClick = events.length;
 		env.pointer.handle(ptr("press", 2, 0), false);
 		assert.strictEqual(events.length, beforeClick + 1);
-		assert.deepStrictEqual(events.at(-1), { start: 2, end: 2, dir: "none", bubbles: false });
+		assert.deepStrictEqual(events.at(-1), { start: 2, end: 2, dir: "none", bubbles: true });
 		env.pointer.handle(ptr("drag", 2, 0), false);
 		assert.strictEqual(events.length, beforeClick + 1);
 		env.pointer.handle(ptr("drag", 4, 0), false);
 		assert.strictEqual(events.length, beforeClick + 2);
-		assert.deepStrictEqual(events.at(-1), { start: 2, end: 5, dir: "forward", bubbles: false });
+		assert.deepStrictEqual(events.at(-1), { start: 2, end: 5, dir: "forward", bubbles: true });
 		env.pointer.handle(ptr("release", 4, 0), false);
 
-		assert.strictEqual(bubbled, 0);
+		assert.strictEqual(bubbled, events.length);
+		const area = new TextArea();
+		parent.append(area);
+		area.value = "x";
+		assert.strictEqual(bubbled, events.length + 1);
 	});
 
 	it("dispatches bubbling change on blur (and Enter in Input) only when user-edited value differs from committedValue", () => {

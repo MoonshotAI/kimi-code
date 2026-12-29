@@ -321,7 +321,7 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 		tui.stop();
 	});
 
-	it("fires bubbling change on Enter/blur and non-bubbling selectionchange on TuiDomScreen", async () => {
+	it("fires bubbling change on Enter/blur and bubbling selectionchange on TuiDomScreen", async () => {
 		const { tui, dialog, first, second, send } = await openDialog();
 		const changes: string[] = [];
 		const selectionChanges: string[] = [];
@@ -329,7 +329,7 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 			changes.push(`${event.target === first ? "first" : "second"}:${(event.target as Input | TextArea).value}`);
 		});
 		dialog.addEventListener("selectionchange" as never, () => {
-			selectionChanges.push("bubbled");
+			selectionChanges.push("dialog");
 		});
 		first.addEventListener("selectionchange", () => {
 			selectionChanges.push(`first:${first.selectionStart}-${first.selectionEnd}`);
@@ -337,7 +337,7 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 
 		await send("hi");
 		assert.deepStrictEqual(changes, []);
-		assert.deepStrictEqual(selectionChanges, ["first:1-1", "first:2-2"]);
+		assert.deepStrictEqual(selectionChanges, ["first:1-1", "dialog", "first:2-2", "dialog"]);
 
 		await send("\r");
 		assert.deepStrictEqual(changes, ["first:hi"]);
