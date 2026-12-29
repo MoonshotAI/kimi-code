@@ -62,8 +62,10 @@ onBeforeUnmount(() => {
 <template>
   <div class="rc-share">
     <div v-if="qrDataUrl" class="rc-share__qr">
-      <img class="rc-share__qr-image" :src="qrDataUrl" :alt="t('remoteControl.qrAlt')" />
-      <span class="rc-share__qr-caption">{{ t('remoteControl.qrCaption') }}</span>
+      <div class="rc-share__qr-body">
+        <img class="rc-share__qr-image" :src="qrDataUrl" :alt="t('remoteControl.qrAlt')" />
+        <span class="rc-share__qr-caption">{{ t('remoteControl.qrCaption') }}</span>
+      </div>
     </div>
     <div class="rc-share__actions">
       <Button
@@ -92,25 +94,27 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .rc-share__qr {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: calc(10px * var(--ui-density));
-  padding: var(--space-3) var(--space-3) calc(10px * var(--ui-density));
+  padding: var(--space-3);
   border: var(--p-hairline) solid var(--color-separator);
   border-radius: var(--radius-lg);
   background: #ffffff;
   color: rgba(0, 0, 0, 0.45);
 }
+.rc-share__qr-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+}
 .rc-share__qr-image {
+  display: block;
   width: 126px;
   height: 126px;
   image-rendering: pixelated;
 }
 .rc-share__qr-caption {
+  margin-top: calc(14px * var(--ui-density));
   font-size: var(--text-xs);
-  line-height: var(--leading-settings-caption);
 }
 .rc-share__actions {
   display: flex;
