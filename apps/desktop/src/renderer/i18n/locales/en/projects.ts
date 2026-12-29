@@ -291,7 +291,50 @@ export default {
     browserTookOver: 'You took over the browser',
     browserUsed: 'Used the browser',
     openPage: 'Open the page in a tab',
-    configured: 'Changed the settings of {name}',
+    configure: {
+      separator: ', ',
+      line: '{actions} · {name}',
+      status: {
+        ok: 'Set to {status}',
+        running: 'Setting to {status}',
+        failed: 'Couldn’t set to {status}',
+      },
+      model: {
+        ok: 'Switched model to {model}',
+        running: 'Switching model to {model}',
+        failed: 'Couldn’t switch model to {model}',
+      },
+      thinking: {
+        ok: 'Set effort to {level}',
+        running: 'Setting effort to {level}',
+        failed: 'Couldn’t set effort to {level}',
+      },
+      role: {
+        ok: 'Changed template to {role}',
+        running: 'Changing template to {role}',
+        failed: 'Couldn’t change template to {role}',
+      },
+      rolePrompt: {
+        ok: 'Updated role note',
+        running: 'Updating role note',
+        failed: 'Couldn’t update role note',
+      },
+      tools: {
+        ok: 'Updated tool permissions',
+        running: 'Updating tool permissions',
+        failed: 'Couldn’t update tool permissions',
+      },
+      title: {
+        ok: 'Renamed thread',
+        running: 'Renaming thread',
+        failed: 'Couldn’t rename thread',
+      },
+      fallback: {
+        ok: 'Updated settings',
+        running: 'Updating settings',
+        failed: 'Couldn’t update settings',
+      },
+    },
     listed: 'Checked the sub-sessions',
     listedModels: 'Checked the models',
   },

@@ -291,7 +291,50 @@ export default {
     browserTookOver: '你接管了浏览器',
     browserUsed: '使用了浏览器',
     openPage: '在标签页中打开页面',
-    configured: '修改了 {name} 的设置',
+    configure: {
+      separator: '、',
+      line: '{actions} · {name}',
+      status: {
+        ok: '标为{status}',
+        running: '正在标为{status}',
+        failed: '未能标为{status}',
+      },
+      model: {
+        ok: '换用 {model}',
+        running: '正在换用 {model}',
+        failed: '未能换用 {model}',
+      },
+      thinking: {
+        ok: '思考强度调为 {level}',
+        running: '正在把思考强度调为 {level}',
+        failed: '未能把思考强度调为 {level}',
+      },
+      role: {
+        ok: '改用 {role} 模板',
+        running: '正在改用 {role} 模板',
+        failed: '未能改用 {role} 模板',
+      },
+      rolePrompt: {
+        ok: '更新专长说明',
+        running: '正在更新专长说明',
+        failed: '未能更新专长说明',
+      },
+      tools: {
+        ok: '调整工具权限',
+        running: '正在调整工具权限',
+        failed: '未能调整工具权限',
+      },
+      title: {
+        ok: '重命名',
+        running: '正在重命名',
+        failed: '未能重命名',
+      },
+      fallback: {
+        ok: '修改设置',
+        running: '正在修改设置',
+        failed: '未能修改设置',
+      },
+    },
     listed: '查看了子会话',
     listedModels: '查看了模型',
   },
