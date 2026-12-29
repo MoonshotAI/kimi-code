@@ -802,7 +802,10 @@ it('uses the server compaction start time across session switches and cold opens
   }
 });
 
-it.each(['queue', 'compact'] as const)('keeps a mid-turn request out of the running state until the server decides to %s', async (acceptedAs) => {
+it.each([
+  { acceptedAs: 'queue', expected: { running: null, pending: { promptId: 'p_compact', instruction: 'keep decisions' } } },
+  { acceptedAs: 'compact', expected: { running: { status: 'running' }, pending: undefined } },
+] as const)('keeps a mid-turn request out of the running state until the server decides to $acceptedAs', async ({ acceptedAs, expected }) => {
   const h = await setup();
   const reply = deferred<{ acceptedAs: 'queue' | 'compact'; promptId: string }>();
   const api = h.api as typeof h.api & { compactSession: ReturnType<typeof vi.fn> };
@@ -823,13 +826,7 @@ it.each(['queue', 'compact'] as const)('keeps a mid-turn request out of the runn
   if (acceptedAs === 'compact') h.agent('a', agentState('idle'));
   expect(compaction.value).toBeNull();
   reply.resolve({ acceptedAs, promptId: 'p_compact' });
-  if (acceptedAs === 'queue') {
-    await vi.waitFor(() => expect(pendingCompaction.value).toEqual({ promptId: 'p_compact', instruction: 'keep decisions' }));
-    expect(compaction.value).toBeNull();
-  } else {
-    await vi.waitFor(() => expect(compaction.value?.status).toBe('running'));
-    expect(pendingCompaction.value).toBeUndefined();
-  }
+  await vi.waitFor(() => expect({ running: compaction.value, pending: pendingCompaction.value }).toEqual(expected));
 
   h.compaction('a', 'started');
   expect(compaction.value?.status).toBe('running');
