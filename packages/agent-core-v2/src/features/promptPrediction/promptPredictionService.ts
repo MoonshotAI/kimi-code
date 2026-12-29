@@ -1,11 +1,17 @@
-import { Disposable } from '#/_base/di/lifecycle';
+import { randomUUID } from 'node:crypto';
+
+import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { abortable, abortError, createDeadlineAbortSignal, type DeadlineAbortSignal } from '#/_base/utils/abort';
+import { ContextClear, ContextUndo } from '#/agent/contextMemory/contextEvents';
+import { onCoreLoopEvent, type CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type LoopSnapshot } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';
 import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentStateService } from '#/agent/state/agentState';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import type { PredictionGeneratedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -16,7 +22,6 @@ import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
   ISessionActivityView,
-  type SessionActivityCause,
   type SessionActivityState,
 } from '#/session/sessionActivity/sessionActivity';
 
@@ -43,21 +48,18 @@ type PredictionOutcome =
   | 'stale'
   | 'error';
 
-const ACTIVITY_CANCEL_REASONS = {
-  turn_started: 'activity_turn_started',
-  turn_ended: 'activity_turn_ended',
-  background: 'activity_background',
-  interaction: 'activity_interaction',
-  agent_lifecycle: 'activity_agent_lifecycle',
-} as const satisfies Record<SessionActivityCause, PromptPredictionCancelReason>;
-
-interface ActivePrediction {
+interface PredictionSlot {
+  readonly turnId: number;
   readonly predictionId: string;
-  readonly expectedTurnId: number;
+  readonly endedAt: number;
+  readonly startedAt: number;
+  readonly handle: IAgentScopeHandle;
   readonly controller: AbortController;
   readonly deadline: DeadlineAbortSignal;
-  readonly startedAt: number;
+  readonly callerIds: Set<string>;
+  promise: Promise<string | null>;
   requested: boolean;
+  settled: boolean;
   outcome: PredictionOutcome;
   predictionChars?: number;
   usage?: TokenUsage;
@@ -77,65 +79,149 @@ interface PredictionScope {
 export class SessionPromptPredictionService extends Disposable implements ISessionPromptPredictionService {
   declare readonly _serviceBrand: undefined;
 
-  private readonly attemptedTurnIds = new Set<number>();
-  private active: ActivePrediction | undefined;
+  private slot: PredictionSlot | undefined;
+  private mainBus: DisposableStore | undefined;
+  private mainHandle: IAgentScopeHandle | undefined;
 
   constructor(
     @IAgentLifecycleService private readonly agents: IAgentLifecycleService,
     @ISessionActivityView private readonly activity: ISessionActivityView,
     @IFlagService private readonly flags: IFlagService,
     @ILogService private readonly log: ILogService,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
   ) {
     super();
+    const existing = this.agents.handleOf(MAIN_AGENT_ID);
+    if (existing !== undefined) this.attachMainAgent(existing);
     this._register(this.activity.onDidChange((event) => {
-      this.abortActive(ACTIVITY_CANCEL_REASONS[event.cause]);
+      if (event.state.pendingInteraction !== 'none') this.abortActive('activity_interaction');
+    }));
+    this._register(this.flags.onDidChangeFlags(() => {
+      if (!this.flags.enabled(PROMPT_PREDICTION_FLAG_ID)) this.invalidate('unspecified');
     }));
     this._register(this.agents.onWillClose((agent) => {
-      if (agent.agentId === MAIN_AGENT_ID) this.abortActive('agent_will_close');
+      if (agent.agentId === MAIN_AGENT_ID) this.invalidate('agent_will_close');
     }));
     this._register(this.agents.onDidCreateScope(({ handle }) => {
-      if (handle.id === MAIN_AGENT_ID && handle !== this.activeHandle) {
-        this.abortActive('agent_replaced');
-      }
+      if (handle.id !== MAIN_AGENT_ID || handle === this.mainHandle) return;
+      this.invalidate('agent_replaced');
+      this.attachMainAgent(handle);
     }));
     this._register(this.agents.onDidClose((agent) => {
-      if (agent.agentId === MAIN_AGENT_ID) this.abortActive('agent_closed');
+      if (agent.agentId !== MAIN_AGENT_ID) return;
+      this.invalidate('agent_closed');
+      this.detachMainAgent();
     }));
+    this._register({
+      dispose: () => {
+        this.slot?.deadline.clear();
+        this.detachMainAgent();
+      },
+    });
   }
 
-  private activeHandle: IAgentScopeHandle | undefined;
+  predict(input: PromptPredictionInput): Promise<string | null> {
+    const slot = this.slot;
+    if (slot === undefined || !this.flags.enabled(PROMPT_PREDICTION_FLAG_ID)) return Promise.resolve(null);
+    if (input.expectedTurnId !== undefined && input.expectedTurnId !== slot.turnId) return Promise.resolve(null);
+    if (this.agents.handleOf(MAIN_AGENT_ID) !== slot.handle) return Promise.resolve(null);
+    if (Date.now() - slot.endedAt > PROMPT_PREDICTION_MAX_TURN_AGE_MS) {
+      this.invalidate('unspecified');
+      return Promise.resolve(null);
+    }
+    slot.callerIds.add(input.predictionId);
+    return slot.promise;
+  }
 
-  async predict(input: PromptPredictionInput): Promise<string | null> {
-    if (!this.flags.enabled(PROMPT_PREDICTION_FLAG_ID) || this.active !== undefined) return null;
+  cancel(predictionId: string, reason: PromptPredictionCancelReason = 'unspecified'): boolean {
+    const slot = this.slot;
+    if (slot === undefined || slot.settled || slot.controller.signal.aborted) return false;
+    if (predictionId !== slot.predictionId && !slot.callerIds.has(predictionId)) return false;
+    this.abortActive(reason);
+    return true;
+  }
+
+  override dispose(): void {
+    this.invalidate('disposed');
+    super.dispose();
+  }
+
+  private attachMainAgent(handle: IAgentScopeHandle): void {
+    this.detachMainAgent();
+    let bus: IEventBus;
+    try {
+      bus = handle.accessor.get(IEventBus);
+    } catch {
+      return;
+    }
+    const subscriptions = new DisposableStore();
+    subscriptions.add(onCoreLoopEvent(bus, 'turn.started', (_event, envelope) => {
+      if (envelope.agentId !== MAIN_AGENT_ID) return;
+      this.invalidate('activity_turn_started');
+    }));
+    subscriptions.add(onCoreLoopEvent(bus, 'turn.resumed', (_event, envelope) => {
+      if (envelope.agentId !== MAIN_AGENT_ID) return;
+      this.invalidate('activity_turn_started');
+    }));
+    subscriptions.add(onCoreLoopEvent(bus, 'turn.ended', (_event, envelope) => {
+      if (envelope.agentId !== MAIN_AGENT_ID) return;
+      this.onTurnEnded(envelope);
+    }));
+    subscriptions.add(bus.subscribe(ContextUndo, () => this.invalidate('session')));
+    subscriptions.add(bus.subscribe(ContextClear, () => this.invalidate('session')));
+    this.mainBus = subscriptions;
+    this.mainHandle = handle;
+  }
+
+  private detachMainAgent(): void {
+    this.mainBus?.dispose();
+    this.mainBus = undefined;
+    this.mainHandle = undefined;
+  }
+
+  private onTurnEnded(envelope: CoreLoopEvent): void {
+    const committed = envelope.committed;
+    if (committed === undefined) return;
+    if (!this.flags.enabled(PROMPT_PREDICTION_FLAG_ID)) return;
+    if (this.bootstrap.args.nonInteractive === true) return;
+    if (committed.reason !== 'completed' || committed.promptIds !== undefined) return;
+    if (committed.continuation === 'turn') return;
     const scope = this.resolveScope();
-    if (scope === undefined || !this.sourceTurnMatches(scope, input.expectedTurnId)) return null;
-    if (this.attemptedTurnIds.has(input.expectedTurnId)) return null;
-    if (!this.idle(scope.loop.snapshot(), this.activity.state())) return null;
+    if (scope === undefined || !this.idle(scope.loop.snapshot(), this.activity.state())) return;
 
-    const contextSnapshot = scope.loop.rawHistory();
-    this.attemptedTurnIds.add(input.expectedTurnId);
+    this.invalidate('new_turn');
     const controller = new AbortController();
-    const active: ActivePrediction = {
-      predictionId: input.predictionId,
-      expectedTurnId: input.expectedTurnId,
+    const slot: PredictionSlot = {
+      turnId: committed.turnId,
+      predictionId: randomUUID(),
+      endedAt: envelope.time,
+      startedAt: Date.now(),
+      handle: scope.handle,
       controller,
       deadline: createDeadlineAbortSignal(controller.signal, PROMPT_PREDICTION_TIMEOUT_MS),
-      startedAt: Date.now(),
+      callerIds: new Set<string>(),
+      promise: Promise.resolve(null),
       requested: false,
+      settled: false,
       outcome: 'error',
     };
-    this.active = active;
-    this.activeHandle = scope.handle;
+    this.slot = slot;
+    slot.promise = this.run(slot, scope);
+  }
+
+  private async run(slot: PredictionSlot, scope: PredictionScope): Promise<string | null> {
+    const contextSnapshot = scope.loop.rawHistory();
+    let result: string | null = null;
     try {
-      const plan = await abortable(scope.plan.status(), active.deadline.signal);
-      if (plan !== null || !this.stillCurrent(active, scope, contextSnapshot)) {
-        active.outcome = 'stale';
+      const plan = await abortable(scope.plan.status(), slot.deadline.signal);
+      if (plan !== null || !this.stillCurrent(slot, scope, contextSnapshot)) {
+        slot.outcome = 'stale';
         return null;
       }
-      active.requested = true;
+      slot.requested = true;
       scope.telemetry.track2('prediction_requested', {
-        prediction_id: active.predictionId,
-        turn_id: active.expectedTurnId,
+        prediction_id: slot.predictionId,
+        turn_id: slot.turnId,
       });
       let requestId: string | undefined;
       const outcome = await abortable(scope.loop.requester.with({
@@ -146,124 +232,113 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
         content: {
           messages: [...contextSnapshot, createUserMessage(PROMPT_PREDICTION_INSTRUCTION)],
         },
-        attributes: { kind: 'prediction', turnId: active.expectedTurnId },
+        attributes: { kind: 'prediction', turnId: slot.turnId },
         policy: { retry: { maxAttemptsPerStep: 1 } },
       }).generate(
         {},
         {
-          signal: active.deadline.signal,
+          signal: slot.deadline.signal,
           onEvent: (event) => {
             if (event.type === 'llm.delta.request_id') requestId = event.requestId;
           },
         },
-      ), active.deadline.signal);
+      ), slot.deadline.signal);
       if (outcome.type === 'failed') throw errorFromLlmMessage(outcome.error, outcome.diagnostics);
       if (outcome.type === 'aborted') {
         const message = outcome.reason instanceof Error ? outcome.reason.message : 'The operation was aborted.';
         throw new DOMException(message, 'AbortError');
       }
-      active.usage = outcome.usage;
-      active.requestId = outcome.requestId ?? requestId;
-      active.timing = outcome.timing;
+      slot.usage = outcome.usage;
+      slot.requestId = outcome.requestId ?? requestId;
+      slot.timing = outcome.timing;
       const prediction = parsePrediction(outcome);
       if (prediction.text === null) {
-        active.outcome = outcome.message.toolCalls.length > 0
+        slot.outcome = outcome.message.toolCalls.length > 0
           ? 'tool_call'
           : prediction.empty ? 'empty' : 'invalid';
         return null;
       }
-      active.predictionChars = prediction.text.length;
-      if ((await abortable(scope.plan.status(), active.deadline.signal)) !== null) {
-        active.outcome = 'stale';
+      slot.predictionChars = prediction.text.length;
+      if ((await abortable(scope.plan.status(), slot.deadline.signal)) !== null) {
+        slot.outcome = 'stale';
         return null;
       }
-      if (!this.stillCurrent(active, scope, contextSnapshot)) {
-        active.outcome = 'stale';
+      if (!this.stillCurrent(slot, scope, contextSnapshot)) {
+        slot.outcome = 'stale';
         return null;
       }
-      active.outcome = 'generated';
-      return prediction.text;
+      slot.outcome = 'generated';
+      result = prediction.text;
+      return result;
     } catch {
-      active.outcome = active.deadline.timedOut()
+      slot.outcome = slot.deadline.timedOut()
         ? 'timeout'
-        : active.deadline.signal.aborted
+        : slot.deadline.signal.aborted
           ? 'cancelled'
           : 'error';
       return null;
     } finally {
-      if (active.requested) {
-        if (active.outcome === 'error' && active.deadline.signal.aborted) {
-          active.outcome = active.deadline.timedOut() ? 'timeout' : 'cancelled';
-        }
-        const inputTokens = active.usage === undefined
-          ? undefined
-          : active.usage.inputOther +
-            (active.usage.inputCacheRead ?? 0) +
-            active.usage.inputCacheCreation;
-        const cacheReadPct = inputTokens === undefined || inputTokens === 0
-          ? undefined
-          : Math.round(((active.usage?.inputCacheRead ?? 0) / inputTokens) * 10_000) / 100;
-        const properties: PredictionGeneratedEvent = {
-          prediction_id: active.predictionId,
-          turn_id: active.expectedTurnId,
-          status: active.outcome,
-          reason: active.outcome === 'cancelled'
-            ? active.cancelReason ?? 'unspecified'
-            : undefined,
-          duration_ms: Date.now() - active.startedAt,
-          prediction_chars: active.predictionChars,
-          input_tokens: inputTokens,
-          input_other: active.usage?.inputOther,
-          output_tokens: active.usage?.output,
-          input_cache_read: active.usage?.inputCacheRead,
-          input_cache_creation: active.usage?.inputCacheCreation,
-          cache_read_pct: cacheReadPct,
-          ttft_ms: active.timing?.firstTokenLatencyMs,
-          stream_duration_ms: active.timing?.streamDurationMs,
-          request_build_ms: active.timing?.requestBuildMs,
-          server_first_token_ms: active.timing?.serverFirstTokenMs,
-          server_decode_ms: active.timing?.serverDecodeMs,
-          client_consume_ms: active.timing?.clientConsumeMs,
-          client_blocked_ms: active.timing?.clientBlockedMs,
-          request_id: active.requestId,
-        };
-        this.log.info('prompt prediction finished', properties);
-        scope.telemetry.track2('prediction_generated', properties);
-      }
-      active.deadline.clear();
-      if (this.active === active) {
-        this.active = undefined;
-        this.activeHandle = undefined;
-      }
+      slot.settled = true;
+      this.reportFinished(slot, scope);
+      slot.deadline.clear();
+      if (result === null && this.slot === slot) this.slot = undefined;
     }
   }
 
-  cancel(predictionId: string, reason: PromptPredictionCancelReason = 'unspecified'): boolean {
-    const active = this.active;
-    if (
-      active === undefined ||
-      active.predictionId !== predictionId ||
-      active.controller.signal.aborted
-    ) {
-      return false;
+  private reportFinished(slot: PredictionSlot, scope: PredictionScope): void {
+    if (!slot.requested) return;
+    if (slot.outcome === 'error' && slot.deadline.signal.aborted) {
+      slot.outcome = slot.deadline.timedOut() ? 'timeout' : 'cancelled';
     }
-    active.outcome = 'cancelled';
-    active.cancelReason = reason;
-    active.controller.abort(abortError(`Prompt prediction cancelled: ${reason}`));
-    return true;
-  }
-
-  override dispose(): void {
-    this.abortActive('disposed');
-    super.dispose();
+    const inputTokens = slot.usage === undefined
+      ? undefined
+      : slot.usage.inputOther +
+        (slot.usage.inputCacheRead ?? 0) +
+        slot.usage.inputCacheCreation;
+    const cacheReadPct = inputTokens === undefined || inputTokens === 0
+      ? undefined
+      : Math.round(((slot.usage?.inputCacheRead ?? 0) / inputTokens) * 10_000) / 100;
+    const properties: PredictionGeneratedEvent = {
+      prediction_id: slot.predictionId,
+      turn_id: slot.turnId,
+      status: slot.outcome,
+      reason: slot.outcome === 'cancelled'
+        ? slot.cancelReason ?? 'unspecified'
+        : undefined,
+      duration_ms: Date.now() - slot.startedAt,
+      prediction_chars: slot.predictionChars,
+      input_tokens: inputTokens,
+      input_other: slot.usage?.inputOther,
+      output_tokens: slot.usage?.output,
+      input_cache_read: slot.usage?.inputCacheRead,
+      input_cache_creation: slot.usage?.inputCacheCreation,
+      cache_read_pct: cacheReadPct,
+      ttft_ms: slot.timing?.firstTokenLatencyMs,
+      stream_duration_ms: slot.timing?.streamDurationMs,
+      request_build_ms: slot.timing?.requestBuildMs,
+      server_first_token_ms: slot.timing?.serverFirstTokenMs,
+      server_decode_ms: slot.timing?.serverDecodeMs,
+      client_consume_ms: slot.timing?.clientConsumeMs,
+      client_blocked_ms: slot.timing?.clientBlockedMs,
+      request_id: slot.requestId,
+    };
+    this.log.info('prompt prediction finished', properties);
+    scope.telemetry.track2('prediction_generated', properties);
   }
 
   private abortActive(reason: PromptPredictionCancelReason): void {
-    const active = this.active;
-    if (active === undefined || active.controller.signal.aborted) return;
-    if (active.outcome !== 'generated') active.outcome = 'cancelled';
-    active.cancelReason = reason;
-    active.controller.abort(abortError(`Prompt prediction cancelled: ${reason}`));
+    const slot = this.slot;
+    if (slot === undefined || slot.controller.signal.aborted) return;
+    if (slot.outcome !== 'generated') slot.outcome = 'cancelled';
+    slot.cancelReason = reason;
+    slot.controller.abort(abortError(`Prompt prediction cancelled: ${reason}`));
+  }
+
+  private invalidate(reason: PromptPredictionCancelReason): void {
+    const slot = this.slot;
+    if (slot === undefined) return;
+    this.abortActive(reason);
+    this.slot = undefined;
   }
 
   private resolveScope(): PredictionScope | undefined {
@@ -282,29 +357,18 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
     }
   }
 
-  private sourceTurnMatches(scope: PredictionScope, expectedTurnId: number): boolean {
-    const lastEnded = scope.states.get(turnKey).lastEnded;
-    return (
-      lastEnded?.turnId === expectedTurnId &&
-      lastEnded.reason === 'completed' &&
-      (lastEnded.endedAt === undefined || Date.now() - lastEnded.endedAt <= PROMPT_PREDICTION_MAX_TURN_AGE_MS) &&
-      this.activity.state().lastTurnReason === 'completed'
-    );
-  }
-
   private stillCurrent(
-    active: ActivePrediction,
+    slot: PredictionSlot,
     scope: PredictionScope,
     contextSnapshot: readonly Message[],
   ): boolean {
     return (
-      this.active === active &&
-      this.activeHandle === scope.handle &&
-      !active.deadline.signal.aborted &&
+      this.slot === slot &&
+      !slot.deadline.signal.aborted &&
       this.flags.enabled(PROMPT_PREDICTION_FLAG_ID) &&
-      this.agents.handleOf(MAIN_AGENT_ID) === scope.handle &&
+      this.agents.handleOf(MAIN_AGENT_ID) === slot.handle &&
       scope.loop.rawHistory() === contextSnapshot &&
-      this.sourceTurnMatches(scope, active.expectedTurnId) &&
+      scope.states.get(turnKey).lastEnded?.turnId === slot.turnId &&
       this.idle(scope.loop.snapshot(), this.activity.state())
     );
   }
@@ -318,7 +382,6 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
       loop.notificationCount === 0 &&
       !loop.hasPendingRequests &&
       !loop.paused &&
-      !activity.busy &&
       !activity.mainTurnActive &&
       activity.pendingInteraction === 'none'
     );
