@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useHistoryState } from '../historyState';
 import { computed, inject, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../ui';
@@ -19,6 +18,7 @@ import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
 import { CronToolContextKey } from './cronToolContext';
+import { useToolOpenState } from './useToolCard';
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 
@@ -91,7 +91,7 @@ const showArgs = computed(
 const canExpand = computed(
   () => details.value.length > 0 || list.value !== null || showArgs.value || (!parsed.value && hasOutput.value),
 );
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
+const open = useToolOpenState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
 
 watch(
   () => [props.tool.defaultExpanded, props.tool.output?.length, props.tool.status] as const,

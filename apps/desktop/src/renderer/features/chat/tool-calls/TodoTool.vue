@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useHistoryState } from '../historyState';
 import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../ui';
@@ -9,6 +8,7 @@ import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
 import StatusGlyph, { type StatusGlyphStatus } from '../StatusGlyph.vue';
+import { useToolOpenState } from './useToolCard';
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 
@@ -24,7 +24,7 @@ const current = computed(() => todos.value.find((td) => td.status === 'in_progre
 const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
 
 const canExpand = computed(() => total.value > 0 || hasOutput.value);
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
+const open = useToolOpenState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
 
 watch(
   () => [props.tool.defaultExpanded, props.tool.status] as const,

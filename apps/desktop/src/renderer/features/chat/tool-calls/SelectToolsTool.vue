@@ -3,11 +3,11 @@ import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../ui';
 import type { ToolCall } from '../../../core/client/types';
-import { useHistoryState } from '../historyState';
 import { parseSelectToolsNames, parseSelectToolsResult } from './selectToolsTool';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
+import { useToolOpenState } from './useToolCard';
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 
@@ -77,7 +77,7 @@ const rawLines = computed(() => {
   return text.length > 0 ? text.split('\n') : [];
 });
 const canExpand = computed(() => details.value.length > 0 || rawLines.value.length > 0);
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
+const open = useToolOpenState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
 
 watch(
   () => [

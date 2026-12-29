@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
 import type { OpenMediaRequest, ToolCall } from '../../../core/client/types';
-import { useHistoryState } from '../historyState';
 import { useBrowserToolContext } from './browserToolContext';
 import { browserToolView } from './browserToolView';
 import BrowserToolDetails from './browser/BrowserToolDetails.vue';
 import BrowserToolDisclosure from './browser/BrowserToolDisclosure.vue';
+import { useToolOpenState } from './useToolCard';
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 const emit = defineEmits<{ openMedia: [payload: OpenMediaRequest] }>();
 const context = useBrowserToolContext(() => props.tool);
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true);
+const open = useToolOpenState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true);
 const view = computed(() => open.value ? browserToolView(props.tool, context.value) : undefined);
 watch(() => props.tool.defaultExpanded, (expanded) => {
   if (expanded) open.value = true;

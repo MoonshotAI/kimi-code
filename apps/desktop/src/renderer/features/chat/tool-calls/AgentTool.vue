@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useHistoryState } from '../historyState';
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Spinner } from '../../../ui';
@@ -10,6 +9,7 @@ import { toolLabel } from '../../lib/toolMeta';
 import { parseAgentToolInput } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
+import { useToolOpenState } from './useToolCard';
 
 const { t } = useI18n();
 
@@ -58,7 +58,7 @@ const headline = computed(() =>
 );
 const doneCount = computed(() => (displayStatus.value === 'ok' ? 1 : 0));
 
-const expanded = useHistoryState(`tool:${props.tool.id}:expanded`, false);
+const expanded = useToolOpenState(`tool:${props.tool.id}:expanded`, false);
 
 const resolveDetachableTask = inject(ResolveDetachableTaskKey, undefined);
 const canDetach = computed(

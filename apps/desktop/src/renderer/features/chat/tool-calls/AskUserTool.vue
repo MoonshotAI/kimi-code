@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useHistoryState } from '../historyState';
 import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../ui';
@@ -18,6 +17,7 @@ import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 import OutputPanel from './OutputPanel.vue';
 import AskAnswerReceipt from '../AskAnswerReceipt.vue';
+import { useToolOpenState } from './useToolCard';
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 
@@ -107,7 +107,7 @@ const canExpand = computed(() =>
     ? questions.value.length > 0 || hasOutput.value
     : (recognized.value && (questions.value.length > 0 || isDismissed.value)) || hasOutput.value,
 );
-const open = useHistoryState(`tool:${props.tool.id}:open`, !backgroundLaunch.value && canExpand.value);
+const open = useToolOpenState(`tool:${props.tool.id}:open`, !backgroundLaunch.value && canExpand.value);
 
 const label = computed(() => toolLabel(t, props.tool.name));
 

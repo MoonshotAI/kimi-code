@@ -20,6 +20,7 @@ import {
 } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
+import { useToolOpenState } from './useToolCard';
 
 const { t } = useI18n();
 
@@ -67,7 +68,7 @@ const counts = computed<PhaseCounts>(() => {
 const total = computed(() => Math.max(rows.value.length, input.value.itemCount ?? 0));
 const done = computed(() => counts.value.completed + counts.value.failed + counts.value.cancelled);
 
-const open = useHistoryState(`tool:${props.tool.id}:open`, true);
+const open = useToolOpenState(`tool:${props.tool.id}:open`, true);
 function toggle(): void {
   open.value = !open.value;
 }

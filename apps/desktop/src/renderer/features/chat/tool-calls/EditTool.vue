@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useHistoryState } from '../historyState';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../../ui';
@@ -10,7 +9,7 @@ import ToolPanel from './ToolPanel.vue';
 import ToolPanelHoverActions from './ToolPanelHoverActions.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 import OutputPanel from './OutputPanel.vue';
-import { useToolCard, type ToolCardProps } from './useToolCard';
+import { useToolCard, type ToolCardProps, useToolOpenState } from './useToolCard';
 
 const props = withDefaults(defineProps<ToolCardProps>(), { mobile: false });
 const { t } = useI18n();
@@ -32,7 +31,7 @@ const hasOutput = computed(() => !!props.tool.output && props.tool.output.length
 const showDiff = computed(() => view.value.showDiff);
 const showContent = computed(() => view.value.showContent);
 const canExpand = computed(() => showDiff.value || showContent.value || hasOutput.value);
-const open = useHistoryState(`tool:${props.tool.id}:open`, false);
+const open = useToolOpenState(`tool:${props.tool.id}:open`, false);
 
 const everOpened = ref(open.value);
 watch(open, (v) => {

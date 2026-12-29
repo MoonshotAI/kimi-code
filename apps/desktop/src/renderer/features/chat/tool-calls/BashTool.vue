@@ -15,6 +15,7 @@ import ToolPanel from './ToolPanel.vue';
 import ToolPanelHoverActions from './ToolPanelHoverActions.vue';
 import OutputPanel from './OutputPanel.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
+import { useToolOpenState } from './useToolCard';
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), { mobile: false });
 
@@ -45,7 +46,7 @@ const isRunning = computed(() => props.tool.status === 'running');
 const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
 const outputText = computed(() => (props.tool.output ?? []).join('\n'));
 const canExpand = computed(() => hasOutput.value || isRunning.value || command.value.length > 0);
-const open = useHistoryState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
+const open = useToolOpenState(`tool:${props.tool.id}:open`, props.tool.defaultExpanded === true && canExpand.value);
 
 const isMobile = useIsMobile();
 const commandWrap = useHistoryState(`tool:${props.tool.id}:commandWrap`, isMobile.value || props.mobile);
