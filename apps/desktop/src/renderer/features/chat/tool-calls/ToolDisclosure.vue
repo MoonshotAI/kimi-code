@@ -5,7 +5,7 @@ import { Icon, StatusDot, Tooltip } from '../../../ui';
 import { track } from '../../../client/contracts';
 import { PinScrollKey } from '../../../core/contracts';
 import { useToolMotionPaused, useToolRowHoverIntent } from './useToolRowHoverIntent';
-import { RecoveredToolKey } from './toolStatusContext';
+import { GroupChildToggleKey, RecoveredToolKey } from './toolStatusContext';
 import './toolPanel.css';
 
 const props = withDefaults(
@@ -31,13 +31,16 @@ const { hoverIntent, hoverSkip, onPointerEnter, onPointerLeave } = useToolRowHov
 );
 const motionPaused = useToolMotionPaused(headEl, () => props.status === 'running');
 const recoveredTool = inject(RecoveredToolKey, undefined);
+const groupChildToggle = inject(GroupChildToggleKey, undefined);
 const softState = computed(() => props.soft || (props.status === 'error' && recoveredTool?.() === true));
 
 function toggle(): void {
   if (!props.expandable) return;
-  track('ui_element_toggled', { element: 'tool_call', expanded: !props.open, sample_rate: 1 });
+  const opening = !props.open;
+  track('ui_element_toggled', { element: 'tool_call', expanded: opening, sample_rate: 1 });
   emit('toggle');
   const el = headEl.value;
+  if (el && groupChildToggle?.(el, opening)) return;
   if (el) nextTick(() => pinScroll(el));
 }
 

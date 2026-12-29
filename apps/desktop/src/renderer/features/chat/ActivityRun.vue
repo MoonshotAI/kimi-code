@@ -14,6 +14,7 @@ import { useAnimatedFoldBody } from './useAnimatedFoldBody';
 import { useScrollFade } from './useScrollFade';
 import { useMaxHeightFold } from './useMaxHeightFold';
 import { useTextTruncation } from './useTextTruncation';
+import { animateInnerScroll, computeInnerRevealBottomGap, computeInnerRevealScrollTop } from './activityInnerReveal';
 import './scrollFade.css';
 import './foldChevron.css';
 import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
@@ -21,7 +22,7 @@ import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
 import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { provideToolRowHoverIntentGroup } from './tool-calls/useToolRowHoverIntent';
-import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
+import { GroupChildToggleKey, SoleItemOpenKey } from './tool-calls/toolStatusContext';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
 import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
@@ -97,19 +98,189 @@ const limitBodyHeightMode = computed(() => activityRunFolding.value && !props.fo
 const limitBodyHeight = computed(() => bodyOpen.value && limitBodyHeightMode.value);
 
 const bodyInnerEl = ref<HTMLElement | null>(null);
+let cancelInnerReveal: (() => void) | null = null;
+
+function openBodyRenderedHeight(row: HTMLElement): number {
+  const bodyEl = row.querySelector<HTMLElement>(':scope > .tl-body, :scope > .think-body');
+  return bodyEl ? bodyEl.getBoundingClientRect().height : 0;
+}
+
+function openBodyNaturalHeight(row: HTMLElement): number {
+  const toolBody = row.querySelector<HTMLElement>(':scope > .tl-body');
+  if (toolBody) {
+    const inner = toolBody.firstElementChild as HTMLElement | null;
+    return (inner ? inner.scrollHeight : 0) || toolBody.getBoundingClientRect().height;
+  }
+  const thinkBody = row.querySelector<HTMLElement>(':scope > .think-body');
+  if (thinkBody) {
+    const inner = thinkBody.firstElementChild as HTMLElement | null;
+    return (inner ? inner.offsetHeight || inner.scrollHeight : 0) || thinkBody.getBoundingClientRect().height;
+  }
+  return 0;
+}
+
+function sumExtra(heights: Iterable<number>): number {
+  let extra = 0;
+  for (const h of heights) {
+    if (h > 0) extra += Math.min(h, 260) + 6;
+  }
+  return Math.min(Math.round(extra), 320);
+}
 
 function updateExtraHeight(el: HTMLElement): void {
-  let extra = 0;
-  el.querySelectorAll('.tool-line.open > .tl-body, .think.open > .think-body').forEach((node) => {
-    const h = node.getBoundingClientRect().height;
-    if (h > 0) extra += Math.min(h, 260) + 6;
+  const heights: number[] = [];
+  el.querySelectorAll<HTMLElement>('.tool-line.open, .think.open').forEach((row) => {
+    heights.push(openBodyRenderedHeight(row));
   });
-  const value = `${Math.min(Math.round(extra), 320)}px`;
+  const value = `${sumExtra(heights)}px`;
   if (el.style.getPropertyValue('--ar-extra') !== value) el.style.setProperty('--ar-extra', value);
 }
 
-const { fade, scrollable, followToEnd, resetToStart } = useScrollFade(bodyInnerEl, limitBodyHeight, updateExtraHeight);
+const { fade, scrollable, followToEnd, resetToStart, measure } = useScrollFade(bodyInnerEl, limitBodyHeight, updateExtraHeight);
 const foldStyle = useMaxHeightFold(effectiveOpen, bodyInnerEl);
+
+function findBottomDockInfo(container: HTMLElement): { dockTop: number; veilPx: number } | null {
+  let host = container.parentElement;
+  while (host) {
+    const dock = host.querySelector<HTMLElement>('.chat-dock');
+    if (dock) {
+      const rect = dock.getBoundingClientRect();
+      if (rect.height > 0) {
+        const pseudoTop = parseFloat(getComputedStyle(dock, '::before').top);
+        const veilPx = Number.isFinite(pseudoTop) && pseudoTop < 0 ? -pseudoTop : 48;
+        return { dockTop: rect.top, veilPx };
+      }
+    }
+    host = host.parentElement;
+  }
+  return null;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function handleGroupChildToggle(childHeadEl: HTMLElement, opening: boolean): boolean {
+  if (!opening) {
+    cancelInnerReveal?.();
+    return false;
+  }
+  if (!effectiveOpen.value || !limitBodyHeightMode.value) return false;
+  const container = bodyInnerEl.value;
+  if (!container || !container.contains(childHeadEl)) return false;
+  const row = childHeadEl.closest<HTMLElement>('.tool-line, .think');
+  if (!row) return false;
+  void nextTick(() => {
+    if (!container.isConnected || !effectiveOpen.value || !limitBodyHeightMode.value || !row.classList.contains('open')) return;
+    cancelInnerReveal?.();
+    const currentViewHeight = container.clientHeight;
+    if (currentViewHeight <= 0) return;
+    const currentScrollTop = container.scrollTop;
+    const rowHead = row.querySelector<HTMLElement>(':scope > .tl-head, :scope > .think-head') ?? childHeadEl;
+    const headHeight = rowHead.offsetHeight || rowHead.getBoundingClientRect().height;
+    const naturalBodyHeight = openBodyNaturalHeight(row);
+    const naturalHeights: number[] = [];
+    container.querySelectorAll<HTMLElement>('.tool-line.open, .think.open').forEach((openRow) => {
+      naturalHeights.push(openBodyNaturalHeight(openRow));
+    });
+    const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+    const baseCap = Math.min(18 * rootFontSize, viewportHeight * 0.5);
+    const finalExtra = sumExtra(naturalHeights);
+    const naturalBodyGain = Math.max(0, naturalBodyHeight - openBodyRenderedHeight(row));
+    const finalViewHeight = Math.max(
+      currentViewHeight,
+      Math.min(baseCap + finalExtra, container.scrollHeight + naturalBodyGain),
+    );
+    const containerRect = container.getBoundingClientRect();
+    const headContentTop = rowHead.getBoundingClientRect().top - containerRect.top + currentScrollTop;
+    const dockInfo = findBottomDockInfo(container);
+    const dockVeilTopOffset = dockInfo ? dockInfo.dockTop - dockInfo.veilPx - containerRect.top : null;
+    const groupFadeHeight = parseFloat(getComputedStyle(container).getPropertyValue('--space-6')) || 24;
+    const bottomGap = computeInnerRevealBottomGap({
+      viewHeight: finalViewHeight,
+      groupFadeHeight,
+      dockVeilTopOffset,
+    });
+    const targetScrollTop = computeInnerRevealScrollTop({
+      headContentTop,
+      rowHeight: headHeight + naturalBodyHeight,
+      viewHeight: finalViewHeight,
+      currentScrollTop,
+      bottomGap,
+    });
+    updateExtraHeight(container);
+    const groupHead = headEl.value;
+    if (groupHead) pinScroll(groupHead, 500);
+    cancelInnerReveal = animateInnerScroll(container, targetScrollTop, {
+      durationMs: 160,
+      reducedMotion: prefersReducedMotion(),
+      beforeFrame: () => updateExtraHeight(container),
+      onDone: () => {
+        cancelInnerReveal = null;
+        updateExtraHeight(container);
+        measure();
+      },
+    });
+  });
+  return true;
+}
+
+provide(GroupChildToggleKey, handleGroupChildToggle);
+
+watch(effectiveOpen, (next) => {
+  if (!next) cancelInnerReveal?.();
+});
+
+watch(
+  bodyInnerEl,
+  (el, _prev, onCleanup) => {
+    if (!el || typeof MutationObserver === 'undefined') return;
+    let openContentObserver: ResizeObserver | null = null;
+    const syncOpenContentObserver = (): void => {
+      if (typeof ResizeObserver === 'undefined') return;
+      openContentObserver ??= new ResizeObserver(() => measure());
+      openContentObserver.disconnect();
+      el.querySelectorAll<HTMLElement>('.tool-line.open > .tl-body, .think.open > .think-body')
+        .forEach((node) => openContentObserver?.observe(node));
+    };
+    const mutationObserver = new MutationObserver((records) => {
+      let relevant = false;
+      for (const record of records) {
+        if (record.type === 'childList') {
+          relevant = true;
+          break;
+        }
+        if (record.target instanceof HTMLElement && record.target.matches('.tool-line, .think')) {
+          const hadOpen = (record.oldValue ?? '').split(/\s+/).includes('open');
+          if (hadOpen !== record.target.classList.contains('open')) {
+            relevant = true;
+            break;
+          }
+        }
+      }
+      if (!relevant) return;
+      syncOpenContentObserver();
+      measure();
+    });
+    mutationObserver.observe(el, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['class'],
+      attributeOldValue: true,
+    });
+    syncOpenContentObserver();
+    onCleanup(() => {
+      mutationObserver.disconnect();
+      openContentObserver?.disconnect();
+      cancelInnerReveal?.();
+    });
+  },
+  { immediate: true, flush: 'post' },
+);
 
 watch(effectiveOpen, (next) => {
   if (next) nextTick(() => (runStatus.value === 'running' ? followToEnd(true) : resetToStart()));

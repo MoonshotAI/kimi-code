@@ -8,7 +8,7 @@ import { PinScrollKey } from '../../core/contracts';
 import { useToolRowHoverIntent } from './tool-calls/useToolRowHoverIntent';
 import { useScrollFade } from './useScrollFade';
 import { useMaxHeightFold } from './useMaxHeightFold';
-import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
+import { GroupChildToggleKey, SoleItemOpenKey } from './tool-calls/toolStatusContext';
 import './scrollFade.css';
 
 const props = withDefaults(
@@ -44,6 +44,7 @@ watch(
 );
 
 const pinScroll = inject(PinScrollKey, () => {});
+const groupChildToggle = inject(GroupChildToggleKey, undefined);
 const headEl = ref<HTMLElement | null>(null);
 const bodyInnerEl = ref<HTMLElement | null>(null);
 
@@ -61,16 +62,18 @@ watch(() => props.text, () => {
 const instant = ref(false);
 
 function onHeadClick(): void {
-  if (!open.value) {
+  const opening = !open.value;
+  if (opening) {
     const tall =
       (bodyInnerEl.value?.scrollHeight ?? 0) >
       (typeof window !== 'undefined' ? window.innerHeight : 0);
     instant.value = props.instantReveal || (props.streaming && tall);
   }
-  open.value = !open.value;
+  open.value = opening;
   track('ui_element_toggled', { element: 'thinking_block', expanded: open.value, sample_rate: 1 });
   if (props.streaming) return;
   const el = headEl.value;
+  if (el && groupChildToggle?.(el, opening)) return;
   if (el) nextTick(() => pinScroll(el));
 }
 </script>
