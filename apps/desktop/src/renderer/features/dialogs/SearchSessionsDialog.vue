@@ -42,7 +42,7 @@ interface WorkspaceHit {
 
 interface SectionHead {
   label: string;
-  count: number;
+  count?: number;
 }
 
 type Item =
@@ -133,11 +133,15 @@ const items = computed<Item[]>(() => {
     });
     if (sessions.length >= RESULT_CAP) break;
   }
-  // Group labels only when a query matches both kinds; the default
-  // "recent" view is one continuous list (projects first, then sessions).
-  if (q.length > 0 && workspaces.length > 0 && sessions.length > 0) {
-    workspaces[0]!.section = { label: t('sidebar.workspaces'), count: workspaces.length };
-    sessions[0]!.section = { label: t('sidebar.sessionsHeader'), count: sessions.length };
+  // Group labels only when both kinds are listed. The default view lists just a
+  // few recent projects, so it shows no counts.
+  if (workspaces.length > 0 && sessions.length > 0) {
+    workspaces[0]!.section = q.length > 0
+      ? { label: filterLabels.value.workspace, count: workspaces.length }
+      : { label: t('sidebar.searchRecentWorkspaces') };
+    sessions[0]!.section = q.length > 0
+      ? { label: filterLabels.value.session, count: sessions.length }
+      : { label: t('sidebar.searchRecentSessions') };
   }
   return [...workspaces, ...sessions];
 });
@@ -159,6 +163,8 @@ async function scrollSelectedIntoView(): Promise<void> {
   await nextTick();
   const el = listRef.value?.querySelector<HTMLElement>('[aria-selected="true"]');
   el?.scrollIntoView({ block: 'nearest' });
+  // The first row sits under a group label, so bring that back into view too.
+  if (selectedIndex.value === 0 && listRef.value) listRef.value.scrollTop = 0;
 }
 
 function move(delta: number): void {
@@ -179,6 +185,12 @@ function openWorkspaceHit(id: string): void {
 function clearQuery(): void {
   query.value = '';
   inputRef.value?.focus();
+}
+
+/** Close takes the place of clear, so the second click of a double-click on clear must not close the dialog. */
+function onCloseClick(event: MouseEvent): void {
+  if (event.detail > 1) return;
+  closeDialog();
 }
 
 function closeDialog(): void {
@@ -299,11 +311,12 @@ onMounted(() => {
             <Icon name="close-filled" />
           </IconButton>
           <IconButton
+            v-else
             class="sd-close"
             size="sm"
             :label="t('common.close')"
             :tooltip="t('common.close')"
-            @click="closeDialog"
+            @click="onCloseClick"
           >
             <Icon name="close" />
           </IconButton>
@@ -335,7 +348,7 @@ onMounted(() => {
           <template v-for="(item, i) in items" :key="item.key">
             <div v-if="item.section" class="sd-section" aria-hidden="true">
               <span class="sd-section-label">{{ item.section.label }}</span>
-              <span class="sd-section-count">{{ item.section.count }}</span>
+              <span v-if="item.section.count !== undefined" class="sd-section-count">{{ item.section.count }}</span>
             </div>
             <button
               v-if="item.kind === 'workspace'"

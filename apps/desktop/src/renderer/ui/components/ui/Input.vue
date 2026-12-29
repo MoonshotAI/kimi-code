@@ -70,7 +70,7 @@ defineExpose({ focus, select, el });
 .ui-input--md { height: 38px; }
 .ui-input--xs { height: var(--space-6); padding-inline: var(--space-2); font-size: var(--text-sm); border-radius: var(--radius-sm); }
 .ui-input--sm { height: 32px; font-size: var(--text-sm); border-radius: var(--radius-sm); }
-.ui-input.is-embedded { border: none; background: transparent; box-shadow: none; padding-inline: 0; }
+.ui-input.is-embedded { border: none; border-radius: 0; background: transparent; box-shadow: none; padding-inline: 0; }
 .ui-input.is-embedded:focus { box-shadow: none; }
 .ui-input::placeholder { color: var(--color-text-faint); }
 .ui-input:hover:not(:disabled):not(:focus) { border-color: var(--color-line-strong); }

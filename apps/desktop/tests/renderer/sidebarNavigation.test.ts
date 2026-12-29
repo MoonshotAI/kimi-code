@@ -129,6 +129,27 @@ describe('searching sessions and projects', () => {
     expect(rows.slice(0, 5).map((row) => names.find((name) => row.startsWith(name)) ?? 'session')).toEqual(['p1', 'p2', 'p3', 'p4', 'session']);
   });
 
+  it('offers clear while there is text and close once it is empty', async () => {
+    await openSidebar(scene());
+    const field = await openSearch();
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.queryAllByLabel('Clear search')).toEqual([]);
+
+    typeInto(field, 'login');
+    await settle();
+    expect(dialog.queryAllByLabel('Close')).toEqual([]);
+    dialog.getByLabel('Clear search').click();
+    await settle();
+    expect(field.value).toBe('');
+    expect(document.activeElement).toBe(field);
+
+    dialog.getByLabel('Close').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    await settle();
+    expect(screen.queryByRole('dialog')).not.toBeNull();
+    dialog.getByLabel('Close').click();
+    await eventually(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('says when nothing matches and starts over when the text is cleared', async () => {
     const { emitted } = await openSidebar(scene());
     const field = await openSearch();

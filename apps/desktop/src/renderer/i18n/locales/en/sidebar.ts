@@ -109,6 +109,8 @@ export default {
   searchFilterAll: 'All',
   searchFilterWorkspaces: 'Projects',
   searchFilterSessions: 'Sessions',
+  searchRecentWorkspaces: 'Recent projects',
+  searchRecentSessions: 'Recent sessions',
   searchHintSwitchType: 'Switch type',
   searchResultCount: '{count} results',
   searchEmpty: 'No sessions yet',

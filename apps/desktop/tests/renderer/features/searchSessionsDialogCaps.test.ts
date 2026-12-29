@@ -122,6 +122,18 @@ describe('SearchSessionsDialog type filter', () => {
     expect(document.querySelectorAll('.sd-row:not(.sd-row-ws)').length).toBe(4);
   });
 
+  it('labels both groups before and after a query, with counts only for results', async () => {
+    const labels = () => [...document.querySelectorAll('.sd-section')].map((el) => [...el.children].map((child) => child.textContent));
+    await mountDialog(5, 5);
+    expect(labels()).toEqual([['Recent projects'], ['Recent sessions']]);
+    key('ArrowRight');
+    await nextTick();
+    expect(labels()).toEqual([]);
+    key('ArrowLeft');
+    await search('project-1');
+    expect(labels()).toEqual([['Projects', '1'], ['Sessions', '1']]);
+  });
+
   it('uses Tab to switch type once a query is typed and shows the result count', async () => {
     await mountDialog(5, 5);
     await search('project-1');

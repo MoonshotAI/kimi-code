@@ -108,6 +108,8 @@ export default {
   searchFilterAll: '全部',
   searchFilterWorkspaces: '项目',
   searchFilterSessions: '会话',
+  searchRecentWorkspaces: '最近项目',
+  searchRecentSessions: '最近会话',
   searchHintSwitchType: '切换类型',
   searchResultCount: '{count} 个结果',
   searchEmpty: '暂无会话',
