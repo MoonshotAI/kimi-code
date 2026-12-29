@@ -1,4 +1,6 @@
-import { writeFile } from 'node:fs/promises';
+import { cpus } from 'node:os';
+import { createHash } from 'node:crypto';
+import { mkdir, open, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { held, say, withoutReminders, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
@@ -10,7 +12,7 @@ import { input, waitForFeedback, withRenderer } from './browser';
 import { codingVisible } from './coding-view';
 import { seed, withSession } from './fixture';
 import { screenshot } from './images';
-import { paired } from './paired';
+import { current } from './fixture';
 import { syncClock } from './sampling';
 
 type Mode = 'pending' | 'settled' | 'off' | 'image';
@@ -79,6 +81,39 @@ function bytes(rows: readonly ModelRequest[]) {
   return rows.reduce((sum, r) => sum + Buffer.byteLength(r.rawBody), 0);
 }
 
+
+const out=process.env['PERF_SAMPLES_DIR']!;
+const flavor=process.env['STUDY']??'drive';
+const absolute=()=>performance.timeOrigin+performance.now();
+const check=async(path:string)=>{
+  const t=absolute();
+  const h=await open(path,'w');
+  const opened=absolute();
+  try{
+    await h.writeFile(Buffer.alloc(4096));
+    const written=absolute();await h.sync();
+    const flushed=absolute();
+    return [t,opened-t,written-opened,flushed-written];
+  } finally{await h.close();}
+};
+async function heartbeat(home:string){
+  const drive:number[][]=[];
+  const gaps:number[][]=[];
+  const path=join(home,'control.bin');
+  let last=absolute();
+  const sample=flavor==='plain'?null:await check(path);
+  const timer=setInterval(()=>{const t=absolute();if(t-last>45)gaps.push([last,t-last]);last=t;},10);
+  let busy:Promise<void>|undefined;
+  const disk=flavor==='drive'?setInterval(()=>{
+     if(!busy)busy=check(path).then(v=>{drive.push(v);}).finally(()=>{busy=undefined;});
+  },125):undefined;
+  return async()=>{
+    clearInterval(timer);clearInterval(disk);
+    await busy;
+    return {sample,drive,gaps,after:flavor==='plain'?null:await check(path)};
+  };
+}
+
 async function measure(entry: string, mode: Mode, png: Buffer) {
   const enabled = mode !== 'off';
   const pending = mode === 'pending' || mode === 'image';
@@ -98,6 +133,25 @@ async function measure(entry: string, mode: Mode, png: Buffer) {
       const socket = await server.connect();
       await socket.subscribe(id);
       const field = input(page);
+      const network:Record<string,number[]>={file:[],submit:[]};
+      const route=(method:string,url:string)=>{
+        const path=new URL(url).pathname;
+        return method==='POST'&&path.endsWith('/files')?'file':method==='PUT'&&path.includes('/prompts/')?'submit':null;
+      };
+      page.on('request',r=>{const k=route(r.method(),r.url()); if(k)network[k]!.push(performance.now());});
+      page.on('response',r=>{const k=route(r.request().method(),r.url()); if(k)network[k]!.push(performance.now());});
+      const clock=await syncClock(page);
+      const raf=await page.evaluateHandle(()=>{
+        const gaps:number[][]=[];
+        const long:number[][]=[];
+        const tasks=new PerformanceObserver(entries=>{for(const e of entries.getEntries())long.push([e.startTime,e.duration]);});
+        tasks.observe({type:'longtask'});
+        let t=performance.now();
+        function frame(){const n=performance.now();if(n-t>45)gaps.push([t,n-t]);t=n;token=requestAnimationFrame(frame);}
+        let token=requestAnimationFrame(frame);
+        return ()=>{cancelAnimationFrame(token);tasks.disconnect();return {gaps,long};};
+      });
+      const finishBeat=await heartbeat(home.root);
       const first = model.hold('review');
       const forecast = model.hold('prediction');
       model.script(held('review', say(reply)), say(answer));
@@ -105,8 +159,10 @@ async function measure(entry: string, mode: Mode, png: Buffer) {
         const attachment = mode === 'image' ? await attach(page, path) : undefined;
         await field.click();
         await page.keyboard.insertText(question);
+        const turn=socket.waitFor(f=>f.type==='turn.started'&&f['session_id']===id&&f['agent_id']==='main',{after:socket.frames.length}).then(()=>performance.now());
         const ask = await send(page, id, question);
         const request = await first.reached();
+        const begin=await turn;
         await page.getByRole('button', { name: 'Interrupt', exact: true }).waitFor();
         const ended = socket.waitFor(f => f.type === 'turn.ended' && f['session_id'] === id && f['agent_id'] === 'main',
           { after: socket.frames.length }).then(() => performance.now());
@@ -156,7 +212,10 @@ async function measure(entry: string, mode: Mode, png: Buffer) {
           expect(images(request)).toEqual([`ms://${upload.id}`]);
         } else expect(images(request)).toHaveLength(0);
         for (const r of model.requests().filter(row => row.index > request.index)) expect(images(r)).toEqual(images(request));
+        const paint=await raf.evaluate(f=>f());
+        const clockEnd=await syncClock(page);
         return {
+          network,paint,clock,clockEnd,begin,upload:(uploads[0] as unknown as {observedAt:number}|undefined)?.observedAt,
           attachment, ask, follow, typed, done,
           first: request.receivedAt - ask.sent,
           dispatch: received.receivedAt - follow.sent,
@@ -167,38 +226,47 @@ async function measure(entry: string, mode: Mode, png: Buffer) {
           predictionEnd: prediction && prediction.settledAt! - follow.sent,
         };
       } finally {
+        try{lastBeat=await finishBeat();}finally{await raf.dispose();}
         for (const gate of [first, forecast]) if (gate.isReached && !gate.isSettled) gate.release();
       }
     });
   }, { capabilities: ['image_in'], ...(enabled && { prediction: 'default' as const }) });
 }
 
-it('submits a screenshot and follows up while next-prompt prediction is still pending', async () => {
-  const png = screenshot(1);
-  const dispatch = { extraMs: 100, ratio: 1.5 };
-  const feedback = { extraMs: 150, ratio: 1.5 };
-  const full = { extraMs: 250, ratio: 1.5 };
-  await paired('submit', {
-    text: dispatch, preview: feedback, image_echo: feedback, image_dispatch: full, image_total: full,
-    input: feedback, echo: feedback, dispatch, total: full, settled: dispatch, off: dispatch, after_image: dispatch,
-  }, async (entry, _side, pair) => {
-    const order: Mode[] = ['pending', 'image', 'settled', 'off'];
-    if (pair % 2) order.reverse();
-    const samples = new Map<Mode, Awaited<ReturnType<typeof measure>>>();
-    for (const mode of order) samples.set(mode, await measure(entry, mode, png));
-    const text = samples.get('pending')!;
-    const image = samples.get('image')!;
-    const settled = samples.get('settled')!;
-    const off = samples.get('off')!;
-    return {
-      durations: {
-        text: text.first, preview: image.attachment!.preview, image_echo: image.ask.echo.feedback,
-        image_dispatch: image.first, image_total: image.ask.sent - image.attachment!.picked + image.first,
-        input: text.typed.shownAt - text.done, echo: text.follow.echo.feedback, dispatch: text.dispatch,
-        total: text.total, settled: settled.dispatch, off: off.dispatch, after_image: image.dispatch,
-      },
-      counters: { main_bytes: text.mainBytes, prediction_bytes: text.predictionBytes, uploaded_bytes: png.length },
-      details: { text, image, settled, off },
-    };
-  });
+let lastBeat:Awaited<ReturnType<Awaited<ReturnType<typeof heartbeat>>>>|undefined;
+it('checks interleaved fresh text and image flows',async()=>{
+  await mkdir(out,{recursive:true});
+  const png=screenshot(1);
+  const build=createHash('sha256').update(await readFile(join(current,'../app.mjs'))).digest('hex');
+  const failures:string[]=[];
+  const n=process.env['CI']?12:1;
+  for(let pair=0;pair<n;pair++){
+    const modes:Mode[]=['image','pending'];
+    if(pair%2)modes.reverse();
+    for(const mode of modes){
+      const label=pair+'-'+mode;
+      const path=join(out,label+'.json');
+      const write=(v:object)=>writeFile(path,JSON.stringify({label,build,flavor,node:process.version,pid:process.pid,platform:process.platform,cores:cpus().length,origin:performance.timeOrigin,sha:process.env['GITHUB_SHA'],run:process.env['GITHUB_RUN_ID'],attempt:process.env['GITHUB_RUN_ATTEMPT'],...v}));
+      await write({status:'started'});
+      if(flavor!=='plain')process.env['TRACE_53_OUT']=join(out,label+'-fs.json');
+      try{
+        const sample=await measure(current,mode,png);
+        if(flavor!=='plain'){
+          const fs=JSON.parse(await readFile(join(out,label+'-fs.json'),'utf8')) as unknown[][];
+          expect(fs.some(e=>e[0]==='http'&&e[1]==='prompt')).toBe(true);
+          expect(fs.some(e=>e[0]==='sync'||e[0]==='fsync')).toBe(true);
+        }
+        expect(sample.network['submit']!.length).toBe(4);
+        expect(sample.network['file']!.length).toBe(mode==='image'?2:0);
+        if(mode==='image')expect(sample.upload).toBeGreaterThan(sample.ask.sent);
+        await write({status:'measured',sample,control:lastBeat});
+        console.log(label,JSON.stringify({preview:sample.attachment?.preview,dispatch:sample.first,total:sample.attachment?sample.ask.sent-sample.attachment.picked+sample.first:null,follow:sample.dispatch}));
+      }catch(error){
+        console.error(label,String(error).slice(0,320));
+        failures.push(label);
+        if(!process.env['CI']||failures.length===2)throw error;
+      }
+    }
+  }
+  expect(failures).toEqual([]);
 });

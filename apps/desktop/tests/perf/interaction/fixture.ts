@@ -53,7 +53,10 @@ export async function withSession<T>(entry: string, run: (session: Session) => P
         KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined,
         ...(process.env['PERF_SURFACE'] === 'desktop' ? { KIMI_CODE_CORS_ORIGINS: 'app://renderer' } : {}),
       },
-      command: { entry },
+      command: { entry, ...(process.env['TRACE_53_OUT'] && {
+        imports:[new URL('./watch-files.mjs',import.meta.url).href],
+        env:{TRACE_53_OUT:process.env['TRACE_53_OUT']},
+      }) },
       fetchStubs: offlineStubs(),
     });
     try {
