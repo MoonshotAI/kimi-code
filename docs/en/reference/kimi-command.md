@@ -198,7 +198,7 @@ kimi -S "$SID" -p "Run the unit tests and fix any failures"
 
 ## Subcommands
 
-`kimi` provides the following subcommands: `login` (non-interactive login), `acp` (ACP IDE mode), `web` (run the local REST/WebSocket/web service in the foreground and open the web UI), `doctor` (validate configuration files), `export` (export a session), `migrate` (migrate legacy data), `import-sessions` (import Claude Code and Codex sessions), `upgrade` (check for updates), and `provider` (manage providers).
+`kimi` provides the following subcommands: `login` (non-interactive login), `acp` (ACP IDE mode), `web` (run the local REST/WebSocket/web service in the foreground and open the web UI), `doctor` (validate configuration files), `config` (inspect or edit configuration with secrets masked from the model), `export` (export a session), `migrate` (migrate legacy data), `import-sessions` (import Claude Code and Codex sessions), `upgrade` (check for updates), and `provider` (manage providers).
 
 ### `kimi login`
 
@@ -312,6 +312,52 @@ For [global npm installs on macOS and Linux](../guides/getting-started.md#check-
 The recovery command in Getting Started passes the Bash or Zsh lookup results for `kimi` and `kimi-legacy` to `doctor path --fix`. It saves one standard user-wide Python launcher as `kimi-legacy` only if the shell and PATH agree, this global installation is next and the backup name is free. It checks both names again after switching. Conflicts leave existing files in place.
 
 `kimi upgrade` and background npm updates check the destination before installing and verify the version and command afterward. On macOS and Linux, neither moves Python launchers.
+
+### `kimi config`
+
+Inspect and edit `config.toml` and `tui.toml` with secret values masked before text reaches the model. This is the CLI helper behind the `/update-config` command and runs without starting the TUI. Default paths follow a non-empty `KIMI_CODE_HOME` (otherwise `~/.kimi-code`), matching `kimi doctor` for both files.
+
+`draft` replaces secret values with numbered placeholder tokens such as `"__KIMI_SECRET_a1b2c3_1__"`: `api_key` values, secret headers (`Authorization`, `X-Api-Key`, and `*Auth*` / `*Key*` names inside header tables), secret `env` values (`password`/`passwd`/`pwd`/`pass`, `secret`, `token`, `apikey` names), URL passwords and secret query or fragment parameters, and common token, private-key, and `Bearer` patterns. It also masks repeats of already-detected secret values in other strings and comments. Non-secret settings, `api_key_env` (environment variable name), `oauth` references, and non-secret headers stay visible. Detection is rule-based: unrelated custom strings that match none of these key or value patterns are not guaranteed to be recognized.
+
+| Command | Description |
+| --- | --- |
+| `kimi config draft [target]` | Write a masked candidate TOML file (`0600`) and non-secret local metadata next to it, leaving the source untouched |
+| `kimi config draft [target] --print` | Print valid masked TOML with leading `#` comment preview hints to stdout, writing no files |
+| `kimi config apply [target]` | Restore placeholders locally in memory, validate, back up, and atomically update the source file |
+
+`[target]` is `config` (default) or `tui`. `config` covers model, provider, permission, hooks, and runtime settings; `tui` covers theme, language, editor, notifications, and auto-update.
+
+| Option | Subcommand | Description |
+| --- | --- | --- |
+| `--path <path>` | `draft`, `apply` | Alternate source TOML path with the same user schema (`config.toml` or `tui.toml`). Relative paths and `~/` expand; defaults resolve to absolute paths |
+| `--candidate <path>` | `draft`, `apply` | Candidate TOML path; defaults to `<name>-new.toml` next to the source |
+| `--print` | `draft` | Read-only stdout view with preview comments; writes no files |
+
+`--path` checks the same user schema as `kimi doctor config [path]` or `kimi doctor tui [path]`. It is not for project `.kimi-code/local.toml` (different schema — see [Config files](../configuration/config-files.md)), `mcp.json` (use `/mcp-config`), or managed policy files (`policy.toml`, `config.d/*.toml`, which are read-only admin policy). Enterprise managed policy still overrides written values at runtime.
+
+To edit manually from the shell:
+
+1. Run `kimi config draft config` (or `kimi config draft tui`). `draft` prints `Masked draft:` and `Source:` absolute paths, non-secret preview lines like `sk-...wxyz` (`********` for short secrets) to identify keys, and exact `Validate:` and `Apply:` command lines carrying the current executable prefix and quoted absolute paths.
+2. Edit only the candidate file and run the printed `Validate:` line (`doctor` on the candidate). Keep `__KIMI_SECRET_...__` tokens unchanged where you want to preserve a secret, reuse a token to share a key within this draft, or replace a token with a new value to rotate it. Never write preview text (`sk-...wxyz`) into the file, invent token numbers, or mix tokens from an older draft.
+3. Run the printed `Apply:` line. `apply` prints a key-path-only change summary (`+`, `-`, `~` without values), the backup path, a `Restore from backup:` `cp` command for local recovery, and `/reload` (for `config`) or `/reload-tui` (for `tui`) instructions.
+
+Safety behavior:
+
+- `draft` refuses a source file that fails TOML parsing without modifying it. It also refuses to overwrite an existing candidate file unless that file has valid `draft` metadata for the same target and source, refuses symbolic-link candidate paths, and refuses a candidate path equal or symlink/alias-equal to the source or active `config.toml`/`tui.toml`. Pass a fresh `--candidate` path if refused.
+- `apply` requires the `.mask.json` metadata from `draft` and rejects unknown tokens, tokens from older drafts, tokens left in comments, invalid TOML, or schema-invalid restored values before touching the source. Error messages are scrubbed of known secret values.
+- Source hashes are checked when `apply` starts and rechecked right before replacing the file. If the source changed meanwhile, `apply` exits with `1` without overwriting the external edit and keeps the candidate for reference (re-running `draft` starts a fresh candidate from current source, so re-apply non-secret edits on it rather than reusing old placeholders).
+- Backups use exclusive creation (`config.toml.YYYYMMDD-HHMMSS.bak`, then `.bak.1` on collision) and never overwrite old backups. Original file modes are preserved (`0600` for new files). If the source path is a symbolic link, `apply` updates the link's target atomically and keeps the link itself.
+- Cleanup of the candidate and `.mask.json` after success is best effort: if removal fails, `apply` prints a `Cleanup warning` and `stderr` message listing leftover paths instead of hiding them. If you need to undo an applied edit (for example an unintended deletion reported in the summary), run the printed `Restore from backup:` `cp` command locally — it copies file bytes without printing secrets.
+
+CLI helper reachability and `/update-config`: `/update-config` needs a `kimi` CLI binary with `kimi config` reachable from the session's Bash environment (on `PATH` or at `$HOME/.kimi-code/bin/kimi`). Some embedded hosts (such as VS Code or ACP shells without `kimi` on `PATH`) or remote shells may not have it. In that case `/update-config` stops without reading raw `config.toml`, offers interactive commands or manual instructions, and does not fall back to reading plaintext keys. In a remote environment, shell commands run on the remote host; `/update-config` confirms with you which host's configuration you mean.
+
+```sh
+# Read-only view: masked TOML plus # preview comments, no files written
+kimi config draft --print
+
+# Guided flow that resolves the CLI helper and keeps secrets masked end to end:
+# run /update-config inside a session, then follow its instructions and /reload
+```
 
 ### `kimi export`
 

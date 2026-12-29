@@ -7,6 +7,7 @@ import { EXEC_SERVER_COMMAND } from './exec-server';
 import type { CLIOptions } from './options';
 import type { InstallIntent, UpdateChannel } from './update/types';
 import { registerAcpCommand } from './sub/acp';
+import { registerConfigCommand } from './sub/config';
 import { registerDoctorCommand } from './sub/doctor';
 import { registerExportCommand } from './sub/export';
 import { registerForkCommand } from './sub/fork';
@@ -158,6 +159,7 @@ export function createProgram(
   registerWebCommand(program);
   registerLoginCommand(program);
   registerDoctorCommand(program);
+  registerConfigCommand(program);
   registerVisCommand(program);
   registerInstallDesktopCommand(program);
   registerAppCommand(program);

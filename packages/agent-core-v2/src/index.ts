@@ -175,6 +175,15 @@ export * from '#/app/config/configEvents';
 export type { ConfigChangedEvent } from '#/app/config/configEvents';
 export * from '#/app/config/configService';
 export * from '#/app/config/configSectionContributions';
+export {
+  formatConfigTomlParseError,
+  formatSecretPreview,
+  maskConfigSecrets,
+  type MaskedConfigSecrets,
+  redactSecretValues,
+  type RestoreConfigSecretsResult,
+  restoreConfigSecrets,
+} from '#/app/config/secretMask';
 import '#/features/providerCatalog/config/configSection';
 export * from '#/features/providerCatalog/catalog/provider/provider';
 export * from '#/features/providerCatalog/catalog/provider/provider-definition';

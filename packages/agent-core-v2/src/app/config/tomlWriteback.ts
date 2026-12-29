@@ -131,7 +131,7 @@ function isArrayOfTablesValue(value: unknown): boolean {
   return Array.isArray(value) && value.length > 0 && value.every((entry) => isTableRecord(entry));
 }
 
-function enclosingKeyPath(node: AST.TOMLNode): Path {
+export function enclosingKeyPath(node: AST.TOMLNode): Path {
   if (node.type === 'TOMLKeyValue') {
     return [...enclosingKeyPath(node.parent), ...keySegments(node.key)];
   }
