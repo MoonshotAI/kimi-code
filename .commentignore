@@ -32,3 +32,6 @@ packages/core/src/loop/contract/emitted.ts
 
 # User-requested request event timing documentation.
 packages/core/src/llm/response.ts
+
+# User-requested merge behavior example on mergeConsecutiveUsers.
+packages/core/src/llm/protocol/patterns.ts
