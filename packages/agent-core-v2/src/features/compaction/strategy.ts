@@ -6,8 +6,6 @@ import type { ProfileModelContext } from '#/agent/profile/profile';
 
 export const DEFAULT_COMPACTION_CONFIG = {
   triggerRatio: 0.85,
-  blockRatio: 0.85,
-  reservedContextSize: 50_000,
   maxOverflowCompactionAttempts: 3,
 } as const;
 
@@ -17,20 +15,12 @@ type CompactionContext = {
   readonly reservedContextSize?: number;
 };
 
-function thresholds(context: CompactionContext) {
+function compactionThreshold(context: CompactionContext): number {
   const window = context.model.maxInputSize ?? context.model.maxContextSize ?? 0;
-  const reserve = context.reservedContextSize ?? DEFAULT_COMPACTION_CONFIG.reservedContextSize;
-  const triggerRatio = context.compactionTriggerRatio ?? DEFAULT_COMPACTION_CONFIG.triggerRatio;
-  const blockRatio = Math.max(triggerRatio, DEFAULT_COMPACTION_CONFIG.blockRatio);
-  const threshold = (ratio: number): number => {
-    if (!Number.isFinite(window) || window <= 0) return Infinity;
-    return reserve > 0 && reserve < window ? Math.min(window * ratio, window - reserve) : window * ratio;
-  };
-  return {
-    trigger: threshold(triggerRatio),
-    block: threshold(blockRatio),
-    checkAfterStep: triggerRatio !== blockRatio,
-  };
+  if (!Number.isFinite(window) || window <= 0) return Infinity;
+  const reserve = context.reservedContextSize ?? 0;
+  const trigger = window * (context.compactionTriggerRatio ?? DEFAULT_COMPACTION_CONFIG.triggerRatio);
+  return reserve > 0 && reserve < window ? Math.min(trigger, window - reserve) : trigger;
 }
 
 export class RuntimeCompactionStrategy {
@@ -40,19 +30,16 @@ export class RuntimeCompactionStrategy {
   ) {}
 
   shouldCompact(usedSize: number): boolean {
-    return usedSize >= thresholds(this.context()).trigger;
-  }
-
-  shouldBlock(usedSize: number): boolean {
-    return usedSize >= thresholds(this.context()).block;
+    return usedSize >= compactionThreshold(this.context());
   }
 
   postCompactionMessageBudget(baseOverheadTokens: number): number {
-    const { trigger } = thresholds(this.context());
+    const trigger = compactionThreshold(this.context());
     return Math.max(0, Math.floor(trigger - Math.max(0, baseOverheadTokens)));
   }
 
   get checkAfterStep(): boolean {
-    return thresholds(this.context()).checkAfterStep;
+    const ratio = this.context().compactionTriggerRatio;
+    return ratio !== undefined && ratio < DEFAULT_COMPACTION_CONFIG.triggerRatio;
   }
 }

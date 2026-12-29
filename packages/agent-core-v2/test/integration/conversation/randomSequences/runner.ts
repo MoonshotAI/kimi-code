@@ -836,7 +836,7 @@ export class Conversation {
     const dropsOldest =
       rejected &&
       prefix.length > 1 &&
-      shrinkCompactionHistoryAfterOverflow(prefix, 1, estimate).length > 0;
+      shrinkCompactionHistoryAfterOverflow(prefix, estimate).length > 0;
     const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
     if (!cannotComplete) this.declarePendingBreaks({ prefix, preserveLatestStep: cut.preserveLatestStep, dropsOldest });

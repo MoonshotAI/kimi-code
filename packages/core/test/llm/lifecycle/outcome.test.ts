@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { googleGenAIProtocol } from '#/llm/builtin/protocol/google-genai/index';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
+import { openAIResponsesProtocol } from '#/llm/builtin/protocol/openai-responses/index';
 import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import { createAssistantMessage } from '#/llm/message';
 import { emptyResponseError } from '#/llm/policy/settle';
@@ -24,6 +25,24 @@ import {
 
 describe('LLM final outcomes', () => {
   const server = useAimockServer();
+
+  it.each([
+    { maxInputSize: undefined, maxInputTokens: 1008 },
+    { maxInputSize: 900, maxInputTokens: 900 },
+  ])('reports the input budget for a Responses retry with input limit $maxInputSize', async ({ maxInputSize, maxInputTokens }) => {
+    const spec = { ...TEST_MODEL.spec, maxContextSize: 1024, maxInputSize };
+    const result = await runGenerate(openAIResponsesProtocol, {
+      module: testModule({ model: { spec, maxOutputTokens: 128 }, usedTokens: 1025 }),
+      endpoint: aimockEndpoint(server().url),
+    });
+
+    expect(failedOutcome(result.outcome).error).toMatchObject({
+      kind: 'syntax',
+      code: 'insufficient_output_budget',
+      maxInputTokens,
+    });
+    expect(server().llm.getRequests()).toHaveLength(0);
+  });
 
   it('as a user, I want empty and thinking-only responses to be distinguished from visible output', () => {
     const model: LlmModelSpec = { provider: 'test', name: 'test-model' };

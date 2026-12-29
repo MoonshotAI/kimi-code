@@ -67,21 +67,20 @@ function legalOutputCap(module: LlmModule, legality: ModelLegality): number | un
   const requested = explicit ?? legality.fillMaxOutputTokens?.(spec, usedTokens);
   if (requested === undefined) return undefined;
   const window = spec.maxContextSize;
-  const room =
-    legality.clampToRemainingWindow === false || window === undefined || window <= 0 || usedTokens === undefined
-      ? requested
-      : window - usedTokens;
   const minimum = legality.minOutputTokens;
-  if (minimum !== undefined) {
-    if (requested < minimum) {
-      throw new SyntaxRequestFormatError(`The output token limit must be at least ${minimum}, got ${requested}.`);
-    }
-    if (room < minimum) {
+  if (minimum !== undefined && requested < minimum) {
+    throw new SyntaxRequestFormatError(`The output token limit must be at least ${minimum}, got ${requested}.`);
+  }
+  let cap = requested;
+  if (legality.clampToRemainingWindow !== false && window !== undefined && window > 0 && usedTokens !== undefined) {
+    const room = window - usedTokens;
+    if (minimum !== undefined && room < minimum) {
       throw new InsufficientOutputBudgetError(
         `This request needs at least ${minimum} output tokens, but only ${room} tokens remain in the context window.`,
+        Math.min(window - minimum, spec.maxInputSize ?? window),
       );
     }
+    cap = Math.max(1, Math.min(requested, room));
   }
-  const cap = Math.max(1, Math.min(requested, room));
   return legality.clampMaxOutputTokens?.(cap, spec) ?? cap;
 }
