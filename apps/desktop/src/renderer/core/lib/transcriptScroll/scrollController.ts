@@ -664,20 +664,23 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     const start = options.now();
     const progressAt = (): number => (options.animationMs > 0 ? Math.min(1, (options.now() - start) / options.animationMs) : 1);
     const position = (live: number, progress: number): number => (progress >= 1 ? live : along(live, easeOutCubic(progress)));
+    let frameProgress = 0;
     const run: Animation = {
       frame: 0,
       apply: () => {
         const live = target();
-        if (live !== null) write(position(live, progressAt()), 'animate');
+        if (live === null) return;
+        const progress = state.mode.kind === 'navigating' ? frameProgress : progressAt();
+        write(position(live, progress), 'animate');
       },
     };
     const tick = (): void => {
       if (animation !== run || disposed) return;
-      const progress = progressAt();
+      frameProgress = progressAt();
       const live = target();
-      if (live !== null) write(position(live, progress), 'animate');
+      if (live !== null) write(position(live, frameProgress), 'animate');
       noteTail();
-      if (live === null || progress >= 1) {
+      if (live === null || frameProgress >= 1) {
         animation = null;
         done();
         updateIndicators();
