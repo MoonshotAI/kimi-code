@@ -46,6 +46,14 @@ const { t } = useI18n();
   cursor: pointer;
 }
 
+.ext-toggle-row:focus-within::before {
+  opacity: 0;
+}
+
+.ext-toggle-row:hover::before {
+  opacity: 1;
+}
+
 .ext-toggle-row:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
