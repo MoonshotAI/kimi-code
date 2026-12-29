@@ -206,6 +206,7 @@ const CLICK_AGAIN_MS = 400;
 const WHEEL_UP = 64;
 const WHEEL_DOWN = 65;
 const APPROVAL_CHOICE = /^(▶ )?\d+\. (.+)$/;
+const APPROVAL_POINTER = '▶';
 const APPROVE_ONCE_CHOICE = 'Approve once';
 const APPROVE_FOR_SESSION_CHOICE = 'Approve for this session';
 const APPROVAL_RULE = /^─+$/;
@@ -1261,6 +1262,11 @@ function approvalPanel(screen: Screen): ApprovalPanel | undefined {
   const title = head.slice(APPROVAL_TITLE.length).trim();
   const header = Object.keys(APPROVAL_HEADERS).find((candidate) => title === candidate || title.startsWith(`${candidate} `));
   return { title, tool: header === undefined ? undefined : APPROVAL_HEADERS[header], rows };
+}
+
+function showsSameApproval(before: Screen, now: Screen): boolean {
+  const asked = (screen: Screen): string => screen.panel.map((row) => row.replace(APPROVAL_POINTER, ' ').trimEnd()).join('\n');
+  return showsApproval(now) && asked(now) === asked(before);
 }
 
 function panelSubagent(panel: ApprovalPanel): string | undefined {
@@ -4957,9 +4963,26 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       await this.pointAtApprovalChoice(verb, choice, screen);
       this.write(KEYS.enter);
     }
-    await this.wait(`the transcript to record "${recorded.trim()}"`, (current) =>
-      this.appeared(screen, current, (shown) => statusLines(shown, recorded)) ? true : undefined,
-    );
+    await this.findApprovalRecord(screen, recorded);
+  }
+
+  private async findApprovalRecord(asked: Screen, recorded: string): Promise<void> {
+    const records = (shown: Screen): number => statusLines(shown, recorded);
+    let previous: string | undefined;
+    let searched: string | undefined;
+    for (;;) {
+      const shown = await this.wait(`the transcript to record "${recorded.trim()}"`, (current) => {
+        if (this.appeared(asked, current, records)) return current;
+        const rows = scrolledTranscript(current).join('\n');
+        const still = rows === previous;
+        previous = rows;
+        return this.fullscreen && still && rows !== searched && !showsSameApproval(asked, current) ? current : undefined;
+      });
+      if (this.appeared(asked, shown, records)) return;
+      const whole = await this.readAcrossPages(shown, (page) => records({ ...page, transcript: scrolledTranscript(page) }) > 0);
+      if (this.appeared(asked, whole, records)) return;
+      searched = scrolledTranscript(shown).join('\n');
+    }
   }
 
   private async pointAtApprovalChoice(verb: string, choice: string, screen: Screen): Promise<void> {
