@@ -147,12 +147,10 @@ watch(
 <style scoped src="./settings.css"></style>
 <style scoped>
 /* The rows of Details, sized like the other rows of settings. */
-.templates :deep(.dt-row) { width: 100%; height: 44px; margin: 0; padding: 0 var(--space-4); gap: 10px; border-radius: 0; }
+.templates :deep(.dt-row) { width: 100%; height: 44px; margin: 0; padding: 0 var(--space-4); gap: 10px; border-radius: 0; cursor: pointer; }
 .templates :deep(.dt-row:first-child) { border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
 .templates :deep(.dt-row:last-child) { border-radius: 0 0 var(--radius-xl) var(--radius-xl); }
 .templates :deep(.dt-row:only-child) { border-radius: var(--radius-xl); }
-@media (hover: hover) {
-  .templates :deep(.dt-acts) { right: var(--space-3); }
-}
+.templates :deep(.dt-row:hover) { background: var(--color-fill-2); }
 .first { margin-top: 4px; }
 </style>

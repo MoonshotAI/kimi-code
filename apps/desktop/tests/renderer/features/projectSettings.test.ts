@@ -316,15 +316,54 @@ describe('sub-session templates', () => {
     await settle(8);
   }
 
-  it('lists the templates on their own page, and asks the coordinator for a new one or a change', async () => {
+  async function openRowMenu(target: HTMLElement): Promise<HTMLElement> {
+    target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 120 }));
+    await vi.waitFor(() => expect(document.querySelector('.role-row-menu')).not.toBeNull());
+    return field('.role-row-menu');
+  }
+
+  async function pickFromRow(name: string, item: string): Promise<void> {
+    within(await openRowMenu(row(name))).getByText(item).click();
+    await vi.waitFor(() => expect(document.querySelector('.role-row-menu')).toBeNull());
+    await settle(8);
+  }
+
+  it('lists the templates on their own page without a row menu button, and asks the coordinator for a new one or a change', async () => {
     const asked = vi.fn();
     start();
     await open({ tab: 'subSessions', onRolePrompt: asked });
     expect(textOf(field('[data-tab="subSessions"]'))).toBe('Sub-sessions');
     expect(textOf(row('Review'))).toContain('kimi-k2.5');
+    expect(row('Review').querySelector('.dt-acts')).toBeNull();
+    expect(within(row('Review')).queryByRole('button', { name: 'More' })).toBeNull();
     await pick(screen.getByRole('button', { name: 'Add a template' }), 'Have the coordinator create it');
-    await pick(within(row('Review')).getByRole('button', { name: 'More' }), 'Change with a prompt');
+    await pickFromRow('Review', 'Change with a prompt');
     expect(asked.mock.calls).toEqual([[{ mode: 'describe' }], [{ roleId: 'reviewer', mode: 'change' }]]);
+  });
+
+  it('opens a template from its model area too, and opens its actions menu from the keyboard', async () => {
+    start();
+    await open({ tab: 'subSessions' });
+    row('Review').querySelector<HTMLElement>('.dt-meta')!.click();
+    await settle(8);
+    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!.value).toBe('Review');
+    press(roleDialog()!.querySelector('.role-name-input')!, 'Escape');
+    await settle(8);
+    expect(roleDialog()).toBeNull();
+
+    const main = row('Review').querySelector<HTMLElement>('.dt-main')!;
+    main.focus();
+    main.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    const menu = field('.role-row-menu');
+    expect(textOf(menu)).toContain('Change with a prompt');
+    press(menu, 'Escape');
+    await vi.waitFor(() => expect(document.querySelector('.role-row-menu')).toBeNull());
+    expect(document.activeElement).toBe(main);
+
+    row('Review').querySelector<HTMLElement>('.dt-name')!.click();
+    await settle(8);
+    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!.value).toBe('Review');
   });
 
   it('adds a template with the form', async () => {
@@ -344,12 +383,12 @@ describe('sub-session templates', () => {
     start();
     await open({ tab: 'subSessions' });
     const { current, settle: answer } = useConfirmDialog();
-    await pick(within(row('Writing')).getByRole('button', { name: 'More' }), 'Delete');
+    await pickFromRow('Writing', 'Delete');
     expect(current.value?.title).toBe('Delete the template “Writing”?');
     answer(false);
     await settle(8);
     expect(row('Writing')).toBeTruthy();
-    await pick(within(row('Writing')).getByRole('button', { name: 'More' }), 'Delete');
+    await pickFromRow('Writing', 'Delete');
     answer(true);
     await settle(12);
     expect(document.querySelector('.templates .dt-row[data-hint^="Writing"]')).toBeNull();
