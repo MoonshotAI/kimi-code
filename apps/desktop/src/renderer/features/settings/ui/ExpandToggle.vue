@@ -43,7 +43,7 @@ const icon = computed(() => (props.expanded ? 'chevron-up' : 'chevron-down'));
   color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: var(--leading-settings-caption);
   white-space: nowrap;
   cursor: pointer;
   transition: color var(--duration-base) var(--ease-out);

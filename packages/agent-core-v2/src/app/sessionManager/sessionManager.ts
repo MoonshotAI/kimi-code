@@ -4,6 +4,7 @@ import type { Event, IWaitUntil } from '#/_base/event';
 import type { SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import type {
+  CloseSessionOptions,
   CreateChildSessionOptions,
   CreateSessionOptions,
   ForkSessionOptions,
@@ -56,7 +57,7 @@ export interface ISessionManager {
     work: (unguarded: UnguardedSessionLifecycle) => Promise<T>,
   ): Promise<T>;
   list(): readonly ISessionScopeHandle[];
-  close(sessionId: string): Promise<void>;
+  close(sessionId: string, options?: CloseSessionOptions): Promise<void>;
   closeIfIdle(sessionId: string, idleTimeoutMs: number): Promise<boolean>;
   archive(sessionId: string): Promise<void>;
   restore(sessionId: string, options?: ResumeSessionOptions): Promise<ISessionScopeHandle | undefined>;

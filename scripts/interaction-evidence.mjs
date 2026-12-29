@@ -1,15 +1,16 @@
 const groups = {
-  daily: ['stream', 'terminal', 'continuation', 'worktree', 'coding', 'first'],
+  daily: ['stream', 'terminal', 'continuation', 'worktree', 'coding', 'first', 'handoff'],
   web: ['history', 'reading', 'background', 'recovery', 'instrument'],
-  desktop: ['history', 'stream', 'reading', 'background', 'recovery', 'continuation', 'worktree', 'coding', 'first'],
+  desktop: ['history', 'stream', 'reading', 'background', 'recovery', 'continuation', 'worktree', 'coding', 'first', 'handoff'],
   sessions: ['long', 'editor'],
-  windows: ['cost', 'stream', 'continuation', 'first'],
+  windows: ['cost', 'stream', 'continuation', 'first', 'handoff'],
   macos: ['terminal', 'history', 'worktree'],
 };
 
 const worktreeLimits = { echo: 500, dispatch: 1000 };
 
 export const indicators = {
+  handoff: ['open', 'start_typing', 'input', 'tree', 'preview', 'next', 'back', 'restore', 'continue_typing', 'resume'],
   first: ['echo', 'editable', 'draft', 'dispatch'],
   coding: ['compose', 'mention', 'sent', 'dispatch', 'review', 'approve', 'changes', 'diff', 'resume', 'total'],
   continuation: ['echo', 'dispatch'],
@@ -26,7 +27,7 @@ export const indicators = {
   output: ['panel', 'feedback'],
 };
 
-const casesPerFile = { background: 3, instrument: 5 };
+const casesPerFile = { background: 3, instrument: 7 };
 
 const reference = 'fba05fe11870560d3235453eb4bd5e4d0d66ae06';
 const windowsReference = '885e1d565921212b10caebe41b8043c803e9d0e0';

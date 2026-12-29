@@ -211,3 +211,48 @@ describe('SessionEventHandler business membership revoked errors', () => {
     );
   });
 });
+
+describe('SessionEventHandler rejected login errors', () => {
+  const rejected = {
+    type: 'error',
+    sessionId: 's1',
+    agentId: 'main',
+    code: 'provider.auth_error',
+    message: 'Stored token for "kimi-code" was rejected; re-login required.',
+    details: { statusCode: 401 },
+  };
+
+  function makeModelHost(provider: string) {
+    const made = makeHost(null);
+    made.host.state.appState.availableModels = {
+      'kimi-model': { provider, model: 'kimi-for-coding', maxContextSize: 262_144 },
+    };
+    return made;
+  }
+
+  it('asks the user to sign in again when the Kimi login is no longer accepted', () => {
+    const { host, setAuthRequired } = makeModelHost('managed:kimi-code');
+
+    new SessionEventHandler(host).handleEvent(rejected as any, vi.fn());
+
+    expect(setAuthRequired).toHaveBeenCalledWith(true);
+    expect(host.showError).toHaveBeenCalledTimes(1);
+    expect(host.showError).toHaveBeenCalledWith('OAuth login expired. Send /login to login.');
+    expect(host.showStatus).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another provider rejects its key', 'custom-openai', 401],
+    ['the Kimi service forbids the request', 'managed:kimi-code', 403],
+  ])('keeps the original error when %s', (_case, provider, statusCode) => {
+    const { host, setAuthRequired } = makeModelHost(provider);
+
+    new SessionEventHandler(host).handleEvent(
+      { ...rejected, message: 'Upstream refused', details: { statusCode } } as any,
+      vi.fn(),
+    );
+
+    expect(setAuthRequired).not.toHaveBeenCalled();
+    expect(host.showError).toHaveBeenCalledWith('[provider.auth_error] Upstream refused');
+  });
+});

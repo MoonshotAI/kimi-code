@@ -359,4 +359,10 @@ describe('agent feed frames', () => {
     });
     expect(toAppConfig({ providers: {} } as never).autoReview).toBeUndefined();
   });
+
+  it('maps prompt_prediction enabled state and defaults to undefined when absent', () => {
+    expect(toAppConfig({ providers: {} } as never).promptPrediction).toBeUndefined();
+    expect(toAppConfig({ providers: {}, prompt_prediction: { enabled: false } } as never).promptPrediction).toEqual({ enabled: false });
+    expect(toAppConfig({ providers: {}, prompt_prediction: { enabled: true } } as never).promptPrediction).toEqual({ enabled: true });
+  });
 });

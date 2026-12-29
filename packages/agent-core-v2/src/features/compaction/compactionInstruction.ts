@@ -1,6 +1,6 @@
 import { renderPrompt } from '#/_base/utils/render-prompt';
 
-import compactionInstructionTemplate from './compaction-instruction.md?raw';
+import compactionInstructionTemplate from './compact.md?raw';
 
 export interface CompactionInstructionInput {
   readonly customInstruction?: string;

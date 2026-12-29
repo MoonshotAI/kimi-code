@@ -87,7 +87,7 @@ describe('when a provider registry removes a model', () => {
   }
 
   async function writeConfig(config: Partial<KimiConfig>): Promise<void> {
-    await writeKimiConfig(homeDir, {
+    await writeKimiConfig(homeDir,{ ...{
       defaultModel: REMOVED,
       providers: registryProvider(),
       models: registryModels(),
@@ -96,7 +96,7 @@ describe('when a provider registry removes a model', () => {
         model_catalog: { refresh_on_start: false },
       },
       ...config,
-    });
+    }, promptPrediction: { enabled: false } });
   }
 
   async function connect(clientCapabilities: object = {}): Promise<TestClient> {

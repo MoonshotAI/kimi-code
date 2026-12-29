@@ -1,49 +1,33 @@
-import { describe, expect, it, vi } from 'vitest';
-
-const electron = vi.hoisted(() => ({ version: '1.2.3', isPackaged: true }));
-
-vi.mock('electron', () => ({
-  app: {
-    getVersion: () => electron.version,
-    get isPackaged() {
-      return electron.isPackaged;
-    },
-  },
-}));
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveEngineProcessMode } from '../../../src/main/server/engine-mode';
 
 describe('resolveEngineProcessMode', () => {
-  it.each([
-    ['stable', 'inline'],
-    ['canary', 'utility'],
-    ['preview', 'utility'],
-    ['dev', 'utility'],
-  ] as const)('defaults %s builds to %s', (channel, mode) => {
-    expect(resolveEngineProcessMode({}, channel)).toBe(mode);
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('runs the engine in a utility process when the variable is not set', () => {
+    expect(resolveEngineProcessMode({})).toBe('utility');
   });
 
   it.each([
-    ['utility', 'stable', 'utility'],
-    [' Utility ', 'stable', 'utility'],
-    ['inline', 'canary', 'inline'],
-    ['INLINE', 'dev', 'inline'],
-    ['', 'stable', 'inline'],
-    ['', 'canary', 'utility'],
-    ['separate', 'stable', 'inline'],
-    ['separate', 'canary', 'utility'],
-  ] as const)('reads KIMI_DESKTOP_ENGINE_PROCESS=%j on %s builds as %s', (value, channel, mode) => {
-    expect(resolveEngineProcessMode({ KIMI_DESKTOP_ENGINE_PROCESS: value }, channel)).toBe(mode);
+    ['inline', 'inline'],
+    ['INLINE', 'inline'],
+    [' Inline ', 'inline'],
+    ['utility', 'utility'],
+    [' Utility ', 'utility'],
+    ['', 'utility'],
+    ['separate', 'utility'],
+    ['0', 'utility'],
+  ] as const)('reads KIMI_DESKTOP_ENGINE_PROCESS=%j as %s', (value, mode) => {
+    expect(resolveEngineProcessMode({ KIMI_DESKTOP_ENGINE_PROCESS: value })).toBe(mode);
   });
 
-  it.each([
-    ['1.2.3', true, 'inline'],
-    ['1.3.0-canary.20261221', true, 'utility'],
-    ['1.3.0-preview.2', true, 'utility'],
-    ['1.2.3', false, 'utility'],
-  ] as const)('reads the channel of version %s (packaged: %s) from the running app as %s', (version, isPackaged, mode) => {
-    electron.version = version;
-    electron.isPackaged = isPackaged;
-    expect(resolveEngineProcessMode({})).toBe(mode);
+  it('reads the variable from the environment of the running app', () => {
+    vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', '');
+    expect(resolveEngineProcessMode()).toBe('utility');
+    vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', 'inline');
+    expect(resolveEngineProcessMode()).toBe('inline');
   });
 });

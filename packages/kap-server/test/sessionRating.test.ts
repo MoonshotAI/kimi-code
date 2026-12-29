@@ -309,7 +309,7 @@ describe('session rating lifecycle', () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-rating-'));
     cloud = await startKimiServices();
     cloud.clientConfig('survey_popup', OPEN_RIGHT_AWAY_SURVEY_POPUP);
-    await writeFile(join(home, 'config.toml'), MANAGED_MODEL_CONFIG, 'utf8');
+    await writeFile(join(home, 'config.toml'), (MANAGED_MODEL_CONFIG + '\n[prompt_prediction]\nenabled = false\n'), 'utf8');
     server = await startRatingServer();
     client = new RatingClient(server);
     await warmUpConfig(client);

@@ -3125,7 +3125,7 @@ function configStateSnapshot(ctx: AgentTestContext): ResumeStateSnapshot['config
 }
 
 function emptyConfig(): KimiConfig {
-  return configWithProvider({ providers: {} }, MOCK_PROVIDER, undefined);
+  return configWithProvider({ providers: {}, promptPrediction: { enabled: false } }, MOCK_PROVIDER, undefined);
 }
 
 function applyTestAgentOptionsToConfig(config: KimiConfig, options: TestAgentOptions): KimiConfig {
@@ -3159,7 +3159,7 @@ function configService(readConfig: () => KimiConfig): IConfigService {
     const base = memory.has(domain)
       ? memory.get(domain)
       : ((effectiveConfig() as Record<string, unknown>)[domain] ??
-        contribution(domain)?.options.defaultValue);
+        (domain === 'promptPrediction' ? { enabled: false } : contribution(domain)?.options.defaultValue));
     const env = contribution(domain)?.options.env;
     if (env === undefined) return base;
     return applySectionEnv(base, env, (name) => process.env[name]);
@@ -3332,6 +3332,7 @@ function configWithProvider(
         model: provider.model,
         maxContextSize:
           maxContextSize === undefined || maxContextSize <= 0 ? 1_000_000 : maxContextSize,
+        maxInputSize: modelCapabilities?.maxInputSize,
         capabilities: capabilityNames(modelCapabilities),
       },
     },

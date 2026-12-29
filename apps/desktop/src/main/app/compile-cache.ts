@@ -1,12 +1,11 @@
-import { readdirSync, rmSync, statSync } from 'node:fs';
+import { readdir, rm, stat } from 'node:fs/promises';
 import * as nodeModule from 'node:module';
 import { join } from 'node:path';
 
 const CACHE_DIR_NAME = 'main-compile-cache';
-const FLUSH_DELAY_MS = 3000;
 const MAX_CACHE_BYTES = 96 * 1024 * 1024;
 
-type CompileCacheApi = Pick<typeof nodeModule, 'enableCompileCache' | 'flushCompileCache' | 'constants'>;
+type CompileCacheApi = Pick<typeof nodeModule, 'enableCompileCache' | 'constants'>;
 
 interface CompileCacheLogger {
   info(message: string): void;
@@ -23,34 +22,33 @@ export interface CompileCacheOptions {
 
 export interface MainCompileCache {
   readonly dir: string;
-  flushSoonAfter(onStartupStep: (listener: (entry: { step: string }) => void) => () => void): void;
-  flush(): void;
+  pruneAfterStartup(onStartupStep: (listener: (entry: { step: string }) => void) => () => void): void;
 }
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function sizeOf(dir: string): number {
-  let total = 0;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    total += entry.isDirectory() ? sizeOf(path) : statSync(path).size;
-  }
-  return total;
-}
-
-export function pruneCompileCache(root: string, version: string, maxBytes = MAX_CACHE_BYTES): string[] {
+export async function pruneCompileCache(root: string, version: string, maxBytes = MAX_CACHE_BYTES): Promise<string[]> {
   const removed: string[] = [];
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
+  const entries = await readdir(root, { withFileTypes: true });
+  for (const entry of entries) {
     if (entry.name === version) continue;
-    rmSync(join(root, entry.name), { recursive: true, force: true });
+    await rm(join(root, entry.name), { recursive: true, force: true });
     removed.push(entry.name);
   }
-  const current = join(root, version);
-  if (sizeOf(current) > maxBytes) {
-    rmSync(current, { recursive: true, force: true });
+  if (!entries.some((entry) => entry.name === version && entry.isDirectory())) return removed;
+
+  const files = (await readdir(join(root, version), { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name));
+  let total = 0;
+  for (const file of files) {
+    total += (await stat(file)).size;
+    if (total <= maxBytes) continue;
+    for (const path of files) await rm(path, { force: true });
     removed.push(version);
+    break;
   }
   return removed;
 }
@@ -72,24 +70,22 @@ export function enableMainCompileCache(options: CompileCacheOptions): MainCompil
     return undefined;
   }
 
-  const flush = (): void => {
+  const prune = async (): Promise<void> => {
     try {
-      api.flushCompileCache();
-      const removed = pruneCompileCache(root, version);
+      const removed = await pruneCompileCache(root, version);
       if (removed.length > 0) log.info(`[compile-cache] removed ${removed.join(', ')}`);
     } catch (error) {
-      log.warn(`[compile-cache] flush failed: ${messageOf(error)}`);
+      log.warn(`[compile-cache] prune failed: ${messageOf(error)}`);
     }
   };
 
   return {
     dir,
-    flush,
-    flushSoonAfter(onStartupStep) {
+    pruneAfterStartup(onStartupStep) {
       const stop = onStartupStep((entry) => {
         if (entry.step !== 'ui-ready') return;
         stop();
-        setTimeout(flush, FLUSH_DELAY_MS).unref();
+        void prune();
       });
     },
   };

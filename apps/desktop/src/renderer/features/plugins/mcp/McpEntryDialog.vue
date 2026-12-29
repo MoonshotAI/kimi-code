@@ -14,6 +14,8 @@ import {
   classifyMcpSourceType,
   trackExtensionManageCustomAddFinished,
   trackExtensionManageCustomAddSubmit,
+  trackExtensionManageMcpTestFinished,
+  trackExtensionManageOverwriteDialog,
   type McpSourceType,
   useDeleteConfirm,
 } from '../../../client/composables';
@@ -226,11 +228,64 @@ async function onSubmit(): Promise<void> {
   await submit();
 }
 
+async function onTestConnections(): Promise<void> {
+  if (!canTest.value || testing.value) return;
+  const startedAt = Date.now();
+  await testConnections();
+  const result = testResult.value;
+  if (result === null) return;
+  trackExtensionManageMcpTestFinished({
+    mode: props.entry === null ? 'create' : 'edit',
+    sourceType: classifyMcpSourceType(text.value),
+    outcome: result.failures.length === 0 ? 'ok' : 'error',
+    serverCount: result.successCount + result.failures.length,
+    durationMs: Date.now() - startedAt,
+  });
+}
+
+watch(
+  () => props.open && showOverwrite.value,
+  (visible, previous) => {
+    if (visible && !previous) trackExtensionManageOverwriteDialog({ targetType: 'mcp', action: 'view' });
+  },
+);
+
+watch(
+  () => props.open && showProjectConflict.value,
+  (visible, previous) => {
+    if (visible && !previous) trackExtensionManageOverwriteDialog({ targetType: 'projectConflict', action: 'view' });
+  },
+);
+
+function onOverwriteConfirm(): void {
+  if (!showOverwrite.value || submitting.value) return;
+  trackExtensionManageOverwriteDialog({ targetType: 'mcp', action: 'confirm' });
+  void confirmOverwrite();
+}
+
+function onOverwriteCancel(): void {
+  if (!showOverwrite.value) return;
+  trackExtensionManageOverwriteDialog({ targetType: 'mcp', action: 'cancel' });
+  dismissOverwrite();
+}
+
+function onProjectConflictConfirm(): void {
+  if (!showProjectConflict.value || submitting.value) return;
+  trackExtensionManageOverwriteDialog({ targetType: 'projectConflict', action: 'confirm' });
+  void confirmProjectConflict();
+}
+
+function onProjectConflictCancel(): void {
+  if (!showProjectConflict.value) return;
+  trackExtensionManageOverwriteDialog({ targetType: 'projectConflict', action: 'cancel' });
+  dismissProjectConflict();
+}
+
 async function copyConfig(): Promise<void> {
   if (text.value === '') return;
   const ok = await copyTextToClipboard(text.value);
   if (ok) {
-    toast({ layout: 'bar', mode: 'replace', variant: 'success', title: t('plugins.copied'), duration: 2_000 });
+    toast({ layout: 'bar', mode: 'replace', tone: 'success', title: t('plugins.copied'), duration: 2_000 });
   }
 }
 
@@ -378,7 +433,7 @@ async function copyTestError(): Promise<void> {
         class="mcp-form__test-button"
         :class="{ 'is-testing': testing }"
         :disabled="!canTest"
-        @click="testConnections"
+        @click="onTestConnections"
       >
         <Spinner v-if="testing" size="md" />
         <Icon v-else name="link" size="md" class="mcp-form__test-button-icon" />
@@ -416,8 +471,8 @@ async function copyTestError(): Promise<void> {
     :items="overwriteItems"
     :busy="submitting"
     variant="danger"
-    @confirm="confirmOverwrite"
-    @cancel="dismissOverwrite"
+    @confirm="onOverwriteConfirm"
+    @cancel="onOverwriteCancel"
   />
   <SameNameConfirmDialog
     :open="open && showProjectConflict"
@@ -426,8 +481,8 @@ async function copyTestError(): Promise<void> {
     :confirm-label="t('plugins.mcp.projectConflictAction')"
     :busy="submitting"
     variant="primary"
-    @confirm="confirmProjectConflict"
-    @cancel="dismissProjectConflict"
+    @confirm="onProjectConflictConfirm"
+    @cancel="onProjectConflictCancel"
   />
   <McpDeleteDialog
     :entry="deleteTarget"
@@ -473,7 +528,7 @@ async function copyTestError(): Promise<void> {
 .mcp-form__example {
   position: absolute;
   top: 12px;
-  right: 14px;
+  right: 16px;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   line-height: 18px;

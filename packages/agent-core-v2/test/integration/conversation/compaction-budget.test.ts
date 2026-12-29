@@ -1,14 +1,17 @@
+import { nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
 import { finishWith, say, withUsage } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { makeHookRunner } from '../../features/externalHooks/runner-stub';
 import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
+const projectRules = 'project rules '.repeat(140);
+
 const test = base.extend<TestkitAgentFixtures>(testkitAgentFixtures({
   hookEngine: makeHookRunner([{
     event: 'UserPromptSubmit',
     matcher: '.*',
-    command: 'node -e \'process.stdout.write("project rules ".repeat(140))\'',
+    command: nodeShellCommand(`process.stdout.write(${JSON.stringify(projectRules)})`),
     timeout: 5,
   }]),
 }));
@@ -66,27 +69,57 @@ test.for([
   await agent.expectResumeMatches();
 });
 
-test('keeps the original history if the summary would silently discard pending input', async ({ agent, model }) => {
+function seedLongConversation(agent: TestkitAgentFixtures['agent']) {
   agent.configure(config);
   agent.kimiConfig = { ...agent.kimiConfig, loopControl: { reservedContextSize: 262_144 - 40_000 } };
   agent.appendExchange(1, 'initial request', 'first reply', 100_000);
   const latest = `latest reply ${'r'.repeat(65_000)}`;
   agent.appendExchange(2, 'read a file', latest, 220_000);
+  return latest;
+}
+
+const pendingInstruction = 'Do not edit any files. Only list the affected APIs.';
+
+test('sends the pending instruction with the project rules when the summary leaves room', async ({ agent, model }) => {
+  seedLongConversation(agent);
+  const summary = 'Read a file and reported the findings.';
+  model.lane('compaction').script(say(summary));
+  model.script(say('Only the public API changed.'));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: pendingInstruction }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(expect.objectContaining({
+    event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }),
+  }));
+  expect(model.requests('compaction')).toHaveLength(1);
+  const requests = model.requests('main');
+  expect(requests).toHaveLength(1);
+  const userText = requests[0]!.texts('user').join('\n');
+  expect(userText).toContain(summary);
+  expect(userText).toContain(projectRules.trim());
+  expect(userText).toContain(pendingInstruction);
+});
+
+test('keeps the original history if the summary would silently discard pending input', async ({ agent, model }) => {
+  const latest = seedLongConversation(agent);
   model.lane('compaction').script(say('s'.repeat(65_000)));
-  const pending = 'Do not edit any files. Only list the affected APIs.';
-  await agent.rpc.prompt({ input: [{ type: 'text', text: pending }] });
+  await agent.rpc.prompt({ input: [{ type: 'text', text: pendingInstruction }] });
   const events = await agent.untilTurnEnd();
   expect(events).toContainEqual(expect.objectContaining({
-    event: 'turn.ended', args: expect.objectContaining({ reason: 'failed' }),
+    event: 'turn.ended',
+    args: expect.objectContaining({
+      reason: 'failed',
+      error: expect.objectContaining({ code: 'compaction.failed' }),
+    }),
   }));
   expect(model.requests('compaction')).toHaveLength(1);
   expect(model.requests('main')).toHaveLength(0);
   expect(agent.compactHistory().map(entry => entry.text)).toContain(latest);
-  expect(agent.compactHistory().at(-1)?.text).toContain(pending);
+  expect(agent.compactHistory().at(-1)?.text).toContain(projectRules.trim());
+  expect(agent.compactHistory().at(-1)?.text).toContain(pendingInstruction);
 });
 
 test('keeps the first user request when the latest reply competes for space and the summary input shrinks', async ({ agent, model }) => {
   agent.configure({ ...config, tools: ['Read'] });
+  agent.kimiConfig = { ...agent.kimiConfig, loopControl: { reservedContextSize: 50_000 } };
   const first = `Only inspect these files. ${'q'.repeat(540_000)}`;
   const latest = `Latest findings ${'r'.repeat(64_000)}`;
   agent.appendExchange(1, first, 'started', 191_000);

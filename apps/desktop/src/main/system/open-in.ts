@@ -193,9 +193,12 @@ export async function listAvailableOpenInApps(deps: OpenInDetectDeps = {}): Prom
       );
       return results.filter((info): info is OpenInAppInfo => info !== null);
     };
-    const base = await detect(WINDOWS_APP_SPECS, false);
+    const [base, typora] = await Promise.all([
+      detect(WINDOWS_APP_SPECS, false),
+      detect([WINDOWS_TYPORA_SPEC], false),
+    ]);
     const ext = fileExtension(deps.filePath);
-    const markdownApps = MARKDOWN_FILE_EXTS.has(ext) ? await detect([WINDOWS_TYPORA_SPEC], false) : [];
+    const markdownApps = MARKDOWN_FILE_EXTS.has(ext) ? typora : [];
     if (!WIN_BROWSER_FILE_EXTS.has(ext)) return [...markdownApps, ...base];
     const browsers = await detect(WINDOWS_BROWSER_SPECS, true);
     return [...browsers, ...markdownApps, ...dropEditorsForPdf(ext, base)];
