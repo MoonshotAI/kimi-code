@@ -272,6 +272,7 @@ export class OAuthManager {
     }
     return new OAuthUnauthorizedError(
       `Stored token for "${this.config.name}" was rejected; re-login required.`,
+      { reason: 'revoked' },
     );
   }
 
@@ -283,6 +284,7 @@ export class OAuthManager {
         case 'missing':
           throw new OAuthUnauthorizedError(
             `No token for "${this.config.name}". Run /login to authenticate.`,
+            { reason: 'missing' },
           );
         case 'revoked':
           throw this.revokedStateError(state.reasonCode);
@@ -292,6 +294,7 @@ export class OAuthManager {
       if (state.token.refreshToken.length === 0) {
         throw new OAuthUnauthorizedError(
           `Token for "${this.config.name}" has no refresh_token; re-login required.`,
+          { reason: 'no_refresh_token' },
         );
       }
       const switched = await this.switchImpl(this.config, state.token.refreshToken, target);
@@ -321,6 +324,7 @@ export class OAuthManager {
       case 'missing':
         throw new OAuthUnauthorizedError(
           `No token for "${this.config.name}". Run /login to authenticate.`,
+          { reason: 'missing' },
         );
       case 'revoked':
         throw this.revokedStateError(initial.reasonCode);
@@ -367,6 +371,7 @@ export class OAuthManager {
       if (activeToken.refreshToken.length === 0) {
         throw new OAuthUnauthorizedError(
           `Token for "${this.config.name}" has no refresh_token; re-login required.`,
+          { reason: 'no_refresh_token' },
         );
       }
 

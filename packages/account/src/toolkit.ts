@@ -467,7 +467,9 @@ export class KimiOAuthToolkit {
       };
       const supersededResult = async (): Promise<KimiOAuthWorkspaceSwitchResult> => {
         if (!(await manager.hasToken())) {
-          throw new OAuthUnauthorizedError(`No token for "${name}". Run /login to authenticate.`);
+          throw new OAuthUnauthorizedError(`No token for "${name}". Run /login to authenticate.`, {
+            reason: 'missing',
+          });
         }
         return { providerName: name, ok: true, target };
       };

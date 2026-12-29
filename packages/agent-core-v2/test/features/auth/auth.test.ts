@@ -9,6 +9,7 @@ import {
   BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
   BUSINESS_WORKSPACE_DISABLED_MESSAGE,
   BusinessMembershipRevokedError,
+  OAuthUnauthorizedError,
   OAuthWorkspaceSwitchError,
   resolveKimiCodeOAuthKey,
   resolveKimiCodeRuntimeAuth,
@@ -2839,6 +2840,31 @@ describe('AuthLegacyService', () => {
         statusCode: 401,
         providerErrorCode: 'REASON_BUSINESS_MEMBER_REMOVED',
       },
+    });
+  });
+
+  it('reports a rejected stored token from ModelOAuthTokenAdapter as a non-retryable auth error', async () => {
+    const rejected = new OAuthUnauthorizedError(
+      'Stored token for "kimi-code" was rejected; re-login required.',
+      { reason: 'revoked' },
+    );
+    const adapter = new ModelOAuthTokenAdapter({
+      getCachedAccessToken: vi.fn(),
+      resolveTokenProvider: vi.fn(() => ({
+        getAccessToken: vi.fn().mockRejectedValue(rejected),
+      })),
+    } as unknown as IOAuthService);
+
+    const caught = await adapter
+      .getAccessToken('managed:kimi-code', { storage: 'file', key: 'oauth/kimi-code' })
+      .catch((error: unknown) => error);
+
+    expect(caught).toMatchObject({ statusCode: 401, retryable: false, cause: rejected });
+    expect(toErrorPayload(caught)).toMatchObject({
+      code: 'provider.auth_error',
+      message: 'Stored token for "kimi-code" was rejected; re-login required.',
+      retryable: false,
+      details: { statusCode: 401 },
     });
   });
 });
