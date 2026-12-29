@@ -144,7 +144,7 @@ watch(
 
 <template>
   <aside class="session-info" :class="`is-${mode}`" role="complementary" :aria-label="t('header.sessionInfo')">
-    <div class="si-body">
+    <div v-if="sessionId" class="si-body">
       <div v-if="showFolders" class="si-folders">
         <SessionInfoFolder
           v-for="row in rows"
@@ -160,12 +160,11 @@ watch(
         />
       </div>
       <SessionInfoContext
-        v-if="sessionId"
         :state="contextState"
         :ctx-used="ctxUsed"
         :ctx-max="ctxMax"
         :loop-control="loopControl"
-        :can-compact="Boolean(sessionId) && hasMessages"
+        :can-compact="hasMessages"
         :compact-phase="compactPhase"
         @compact="emit('compact')"
         @cancel-compact="emit('cancelCompact')"

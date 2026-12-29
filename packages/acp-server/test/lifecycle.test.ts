@@ -286,7 +286,7 @@ describe('acp-server session lifecycle', () => {
       homeDir = await mkdtemp(join(tmpdir(), 'acp-fork-'));
       model = createFakeModel();
       await model.listen();
-      await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+      await writeKimiConfig(homeDir,{ ...fakeModelConfig(model, { type: 'openai' }), promptPrediction: { enabled: false } });
       client = await createTestClient({ homeDir });
       const c = client;
       await c.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
@@ -716,7 +716,7 @@ describe('acp-server session lifecycle', () => {
       const extra = join(homeDir, 'extra');
       await createGitRepository(cwd, { files: { 'README.md': 'hello\n' } });
       await mkdir(extra);
-      await writeKimiConfig(homeDir, { ...fakeModelConfig(model), defaultPermissionMode: 'manual' });
+      await writeKimiConfig(homeDir,{ ...{ ...fakeModelConfig(model), defaultPermissionMode: 'manual' }, promptPrediction: { enabled: false } });
       client = await createTestClient({ homeDir });
       const c = client;
       let asked = 0;
@@ -853,8 +853,7 @@ describe('acp-server session lifecycle', () => {
     async () => {
       homeDir = await mkdtemp(join(tmpdir(), 'acp-apikey-gate-'));
       await writeKimiConfig(
-        homeDir,
-        fakeModelConfig({ origin: 'http://localhost', baseUrl: 'http://localhost/v1' }, { type: 'openai' }),
+        homeDir,{ ...fakeModelConfig({ origin: 'http://localhost', baseUrl: 'http://localhost/v1' }, { type: 'openai' }), promptPrediction: { enabled: false } },
       );
       client = await createTestClient({ homeDir, disableAuth: false });
       const c = client;

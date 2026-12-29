@@ -275,15 +275,19 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     if (event.type === 'llm.delta.response_header') return;
     if (event.type !== 'llm.retry') return;
     if (event.reason === 'backoff') {
-      if (infiniteRetry) {
-        this.log.warn('llm request failed; retrying indefinitely (KIMI_CODE_INFINITE_RETRY)', {
+      this.log.warn(
+        infiniteRetry
+          ? 'llm request failed; retrying indefinitely (KIMI_CODE_INFINITE_RETRY)'
+          : 'llm request failed; retrying',
+        {
           model: request.model.spec.name,
           ...request.logFields,
           attempt: event.failedAttempt,
+          ...(infiniteRetry ? {} : { maxAttempts: event.maxAttempts }),
           delayMs: event.delayMs,
           ...retryErrorFields(event.error),
-        });
-      }
+        },
+      );
       return;
     }
     if (event.reason !== 'recovery') return;

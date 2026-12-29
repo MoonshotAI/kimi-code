@@ -7816,6 +7816,33 @@ describe('KimiTUI start-up from the first frame to the prompt', () => {
     };
   }
 
+  it('asks for a new sign-in instead of printing the refresh failure when the Kimi login was rejected', async () => {
+    const harness = makeHarness(makeSession(), {
+      refreshProviderModels: vi.fn(async () => ({
+        changed: [],
+        unchanged: [],
+        failed: [
+          {
+            provider: 'managed:kimi-code',
+            reason: 'Stored token for "kimi-code" was rejected; re-login required.',
+          },
+          { provider: 'team-gateway', reason: 'HTTP 503' },
+        ],
+      })),
+    });
+    harness.auth.status.mockResolvedValue({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: false, revoked: true }],
+    } as never);
+    const { started, screen } = launch(harness, makeStartupInput());
+    await started;
+
+    await vi.waitFor(() => {
+      expect(screen()).toContain('OAuth login expired. Send /login to login.');
+      expect(screen()).toContain('Skipped refreshing team-gateway: HTTP 503');
+    });
+    expect(screen()).not.toContain('Stored token');
+  });
+
   it('opens a new session for --continue in a folder without any, and lists what needs attention', async () => {
     const session = makeSession({
       getSessionWarnings: vi.fn(async () => [

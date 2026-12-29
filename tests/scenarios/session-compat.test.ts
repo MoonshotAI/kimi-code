@@ -57,11 +57,11 @@ async function bootCorpus(
     await writeFile(join(testHome.workspace, 'pixel.png'), Buffer.from(ONE_PIXEL_PNG_BASE64, 'base64'));
   }
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, {
+  await writeKimiConfig(testHome.dataDir, { ...{
     ...fakeModelConfig(model, { type: 'openai', capabilities: ['thinking', 'image_in'] }),
     defaultPermissionMode: 'yolo',
     ...(options.toolsDisabled === undefined ? {} : { extra: { tools: { disabled: [...options.toolsDisabled] } } }),
-  });
+  }, promptPrediction: { enabled: false } });
   const server = await startTrackedServer(testHome, servers);
   return { server, wirePath: installedCorpusPath(corpus, wireFileOf(corpus), testHome) };
 }

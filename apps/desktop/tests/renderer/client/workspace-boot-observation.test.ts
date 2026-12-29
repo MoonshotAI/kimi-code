@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { appSession, appWorkspace } from '../../../src/renderer/client/testing/worktreeFixtures';
 import type { AppSkill, ReadRequestOptions, SessionGroupsPage } from '../../../src/renderer/core/api';
+import './clientModulesLoaded';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

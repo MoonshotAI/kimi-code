@@ -128,7 +128,7 @@ describe('shikiTokens', () => {
       '  return tpl + "!";',
       '}',
     ];
-    const highlighter = (await ensureCoreHighlighter('ts', 'github-dark'))!;
+    const highlighter = (await ensureCoreHighlighter('ts', 'github-dark', []))!;
     const singleShot = compactTokenLines(
       highlighter.codeToTokens(sampleLines.join('\n'), { lang: 'ts', theme: 'github-dark' }).tokens,
       true,
@@ -172,12 +172,37 @@ describe('shikiTokens', () => {
       ['proto', 'syntax = "proto3";'],
       ['bat', '@echo off'],
     ] as const) {
-      const hl = await ensureCoreHighlighter(lang, 'github-light');
+      const hl = await ensureCoreHighlighter(lang, 'github-light', []);
       expect(hl).not.toBeNull();
       const res = hl!.codeToTokens(sample, { lang, theme: 'github-light' });
       expect(res.tokens.length).toBeGreaterThan(0);
     }
   }, 30_000);
+
+  it.each([
+    ['md', ['```ts', 'const a: number = 1;', '```']],
+    ['md', ['~~~python', 'def f(): return 1', '~~~']],
+    ['md', ['```bash', 'echo "$HOME" | grep x', '```']],
+    ['markdown', ['```json', '{"a": 1}', '```']],
+    ['mdx', ['```typescript', 'const a: number = 1;', '```']],
+    ['md', ['```clj', '(defn f [x] (+ x 1))', '```']],
+    ['vue', ['<style lang="scss">', '$gap: 4px;', '</style>']],
+    ['svelte', ['<style lang="scss">', '$gap: 4px;', '</style>']],
+  ] as const)('colors the code inside a %s file: %j', async (lang, lines) => {
+    const blocks = [{ key: 'plain', lines }];
+    const highlighter = (await ensureCoreHighlighter(lang, 'github-light', blocks))!;
+    const { tokens } = highlighter.codeToTokens(lines.join('\n'), { lang, theme: 'github-light' });
+    const colors = new Set(tokens[1]!.map((token) => token.color));
+    expect(colors.size).toBeGreaterThan(1);
+  }, 15_000);
+
+  it('keeps highlighting a Markdown file whose code block names an unknown language', async () => {
+    const lines = ['# Title', '', '```not-a-language', 'const a = 1;', '```'];
+    const highlighter = (await ensureCoreHighlighter('md', 'github-light', [{ key: 'plain', lines }]))!;
+    const { tokens } = highlighter.codeToTokens(lines.join('\n'), { lang: 'md', theme: 'github-light' });
+    expect(tokens).toHaveLength(5);
+    expect(tokens[0]![0]!.color).not.toBe(tokens[3]![0]!.color);
+  }, 15_000);
 
   it('maintains 1:1 exhaustiveness between codeLanguage.ts mappings and shikiCore.ts LANG_LOADERS', () => {
     const here = dirname(fileURLToPath(import.meta.url));

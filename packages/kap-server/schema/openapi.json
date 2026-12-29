@@ -3040,6 +3040,15 @@
               "plan_mode": {
                 "type": "boolean"
               },
+              "prompt_prediction": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
               "providers": {
                 "additionalProperties": {
                   "additionalProperties": false,
@@ -8919,6 +8928,14 @@
                   "permission": {},
                   "plan_mode": {
                     "type": "boolean"
+                  },
+                  "prompt_prediction": {
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
                   },
                   "providers": {
                     "additionalProperties": {},

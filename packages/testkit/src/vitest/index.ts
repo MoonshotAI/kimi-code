@@ -112,6 +112,10 @@ export function kapFixtures<O extends KapLaunchOptions, S extends KapRunningServ
       });
       const kap = await startKap({
         ...kapOptions,
+        config: {
+          ...kapOptions.config,
+          promptPrediction: kapOptions.config?.promptPrediction ?? { enabled: false },
+        },
         model,
         startServer: (launch: O) => kapOptions.startServer(logger === undefined ? launch : { ...launch, logger }),
         onFrame(frame) {

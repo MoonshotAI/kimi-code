@@ -23,6 +23,7 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/cl
 import { heldPromptFixture, sessionWorktree } from '../../../src/renderer/client/testing/worktreeFixtures';
 import { agentState } from './agentFrames';
 import { networkError } from './daemonErrors';
+import './clientModulesLoaded';
 
 const clientApiMock: Record<string, unknown> = {};
 
@@ -168,10 +169,10 @@ async function boot(
       capabilities: {},
       openInApps: [],
       dangerousBypassAuth: false,
-      experimentalFlags: opts.promptPrediction === true ? { prompt_prediction: true } : {},
+      experimentalFlags: {},
       backend: 'v2' as const,
     })),
-    getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'model-1' })),
+    getConfig: vi.fn(async () => ({ providers: {}, defaultModel: 'model-1', promptPrediction: { enabled: opts.promptPrediction === true } })),
     listModels: vi.fn(async () => []),
     listProviders: vi.fn(async () => []),
     listWorkspaces: vi.fn(async () => [{ id: 'workspace-1', root: '/workspace', name: 'Workspace', sessionCount: sessions.length }]),

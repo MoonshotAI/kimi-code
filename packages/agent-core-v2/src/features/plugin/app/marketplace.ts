@@ -13,10 +13,7 @@ import { homeRelativePath } from '#/_base/utils/paths';
 import { isRemoteOrGitPluginSource } from './source';
 
 export function isMissingMarketplaceTokenError(error: unknown): boolean {
-  return (
-    error instanceof OAuthUnauthorizedError &&
-    /^No token for ".+"\. Run \/login to authenticate\.$/.test(error.message)
-  );
+  return error instanceof OAuthUnauthorizedError;
 }
 
 export class MarketplaceHttpError extends Error {

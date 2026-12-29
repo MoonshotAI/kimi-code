@@ -178,6 +178,7 @@ interface MessageDriver {
   state: TUIState & { editor: CustomEditor };
   btwPanelController: KimiTUI['btwPanelController'];
   surveyController: SurveyController;
+  isPromptPredictionEnabled: KimiTUI['isPromptPredictionEnabled'];
   streamingUI: StreamingUIController;
   sessionReplay: SessionReplayRenderer;
   pluginCommandMap: Map<string, string>;
@@ -273,6 +274,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
     model: 'k2',
     summary: { title: null },
     prompt: vi.fn(async (_input: unknown) => {}),
+    predictNextPrompt: vi.fn(async () => null as string | null),
     compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'compact' as const })),
     steer: vi.fn(async () => {}),
     init: vi.fn(async () => {}),
@@ -384,6 +386,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
       models: {
         k2: { model: 'moonshot-v1', maxContextSize: 100 },
       },
+      promptPrediction: { enabled: false },
     })),
     setConfig: vi.fn(async () => ({ providers: {} })),
     resolveSessionEnvironment: vi.fn(async (options: { environmentId?: string; environmentCwd?: string }) => ({ environmentId: options.environmentId ?? 'local', cwd: options.environmentCwd })),
@@ -3404,7 +3407,7 @@ command = "vim"
     expect(harness.track).toHaveBeenCalledWith('input_command', { command: 'reload-tui' });
   });
 
-  it('dispatches /reload through session reload and applies tui.toml', async () => {
+  it('dispatches /reload through session reload without applying tui.toml', async () => {
     const homeDir = await makeTempHome();
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
     await writeFile(join(homeDir, 'tui.toml'), 'theme = "light"\n', 'utf-8');
@@ -3419,17 +3422,15 @@ command = "vim"
     await vi.waitFor(() => {
       expect(harness.reloadSession).toHaveBeenCalledWith({
         id: session.id,
-        forcePluginSessionStartReminder: true,
       });
     });
     await vi.waitFor(() => {
-      expect(driver.state.appState.theme).toBe('light');
+      expect(stripSgr(renderTranscript(driver))).toContain('Session reloaded.');
     });
+    expect(driver.state.appState.theme).toBe('dark');
     expect(session.reloadSession).not.toHaveBeenCalled();
     expect(harness.track).toHaveBeenCalledWith('input_command', { command: 'reload' });
-    const transcript = stripSgr(renderTranscript(driver));
-    expect(transcript).toContain('hello before reload');
-    expect(transcript).toContain('Session reloaded.');
+    expect(stripSgr(renderTranscript(driver))).toContain('hello before reload');
   });
 
   it('runs a skill and a custom command that were added before /reload', async () => {
@@ -9526,6 +9527,9 @@ provider = "stub"
 model = "stub"
 max_context_size = 262144
 capabilities = ["image_in", "video_in"]
+
+[prompt_prediction]
+enabled = false
 `,
       'utf-8',
     );
@@ -9621,6 +9625,9 @@ api_key = "test-key"
 provider = "stub"
 model = "stub"
 max_context_size = 262144
+
+[prompt_prediction]
+enabled = false
 `,
       'utf-8',
     );
@@ -14769,7 +14776,7 @@ max_context_size = 262144
 
     await vi.waitFor(() => {
       const transcript = stripSgr(renderTranscript(driver));
-      expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
+      expect(transcript).not.toContain('/reload');
       expect(transcript).toContain('Note: This plugin consumes membership credits based on usage.');
     });
   });
@@ -14880,7 +14887,7 @@ max_context_size = 262144
     await vi.waitFor(() => {
       const transcript = stripSgr(renderTranscript(driver));
       expect(transcript).toContain('Installed Demo');
-      expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
+      expect(transcript).not.toContain('/reload');
       expect(transcript).not.toContain('Note: This plugin consumes membership credits based on usage.');
     });
     await vi.waitFor(() => {
@@ -15202,11 +15209,10 @@ max_context_size = 262144
     });
     await vi.waitFor(() => {
       const refreshed = stripSgr(driver.state.editorContainer.children[0]!.render(120).join('\n'));
-      expect(refreshed).toContain('❯ Demo  disabled  run /reload or /new to apply');
+      expect(refreshed).toContain('❯ Demo  disabled');
+      expect(refreshed).not.toContain('/reload');
     });
-    expect(stripSgr(renderTranscript(driver))).not.toContain(
-      'Disabled demo. Run /reload or /new to apply.',
-    );
+    expect(stripSgr(renderTranscript(driver))).not.toContain('/reload');
   });
 
   it('toggles plugin MCP servers from the overview MCP picker', async () => {
@@ -15295,10 +15301,9 @@ max_context_size = 262144
       expect(driver.state.editorContainer.children[0]).toBeInstanceOf(PluginMcpSelectorComponent);
     });
     const out = stripSgr(driver.state.editorContainer.children[0]!.render(120).join('\n'));
-    expect(out).toContain('❯ data  disabled  run /reload or /new to apply');
-    expect(stripSgr(renderTranscript(driver))).not.toContain(
-      'Disabled MCP server data for kimi-datasource. Run /reload or /new to apply.',
-    );
+    expect(out).toContain('❯ data  disabled');
+    expect(out).not.toContain('/reload');
+    expect(stripSgr(renderTranscript(driver))).not.toContain('/reload');
   });
 
   it('requires confirmation before /plugins remove removes a plugin', async () => {
@@ -16014,6 +16019,38 @@ max_context_size = 262144
     });
     expect(refreshOAuthProviderModels).toHaveBeenCalledOnce();
     expect(refreshProviderModels).not.toHaveBeenCalled();
+  });
+
+  it('tells a removed workspace member apart from an expired login when /model refreshes', async () => {
+    const { driver } = await makeDriver(makeSession(), {
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: { provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 100 },
+        },
+      })),
+    });
+    const tui = driver as unknown as KimiTUI;
+    const revoked = vi
+      .spyOn(tui.authFlow, 'handleBusinessMembershipRevoked')
+      .mockResolvedValue(undefined);
+    vi.spyOn(tui.authFlow, 'noteManagedLoginRejected').mockResolvedValue(true);
+    vi.spyOn(tui.authFlow, 'refreshOAuthProviderModels').mockResolvedValue({
+      changed: [],
+      unchanged: [],
+      failed: [{ provider: 'managed:kimi-code', reason: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE }],
+    });
+
+    driver.handleUserInput('/model');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain(
+        'Run /login to sign in to another workspace',
+      );
+    });
+    expect(revoked).toHaveBeenCalledOnce();
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).not.toContain('OAuth login expired');
+    expect(transcript).not.toContain('Skipped refreshing');
   });
 
   it('opens /model picker after 2s when OAuth refresh is still pending', async () => {
@@ -18733,18 +18770,18 @@ describe('KimiTUI session rating survey', () => {
 
   it('refreshes experimental feature snapshot when the experimental config section changes', async () => {
     let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
-    let promptPredictionEnabled = false;
+    let notifyUserEnabled = false;
     const getExperimentalFeatures = vi.fn(async () => [
       {
-        id: 'prompt_prediction',
-        title: 'Prompt prediction',
-        description: 'Predict the next prompt.',
+        id: 'notify_user',
+        title: 'Notify user',
+        description: 'Notify the user.',
         stage: 'experimental' as const,
-        effectTiming: 'immediate' as const,
-        env: 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION',
-        enabled: promptPredictionEnabled,
-        active: promptPredictionEnabled,
-        source: promptPredictionEnabled ? ('config' as const) : ('default' as const),
+        effectTiming: 'next-session' as const,
+        env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+        enabled: notifyUserEnabled,
+        active: notifyUserEnabled,
+        source: notifyUserEnabled ? ('config' as const) : ('default' as const),
       },
     ]);
     try {
@@ -18757,18 +18794,41 @@ describe('KimiTUI session rating survey', () => {
           },
         ),
       });
-      expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false);
+      expect(isExperimentalFlagEnabled('notify_user')).toBe(false);
 
-      promptPredictionEnabled = true;
-      listener?.({ domain: 'experimental', value: { prompt_prediction: true } });
-      await vi.waitFor(() => expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(true));
+      notifyUserEnabled = true;
+      listener?.({ domain: 'experimental', value: { notify_user: true } });
+      await vi.waitFor(() => expect(isExperimentalFlagEnabled('notify_user')).toBe(true));
 
-      promptPredictionEnabled = false;
-      listener?.({ domain: 'experimental', value: { prompt_prediction: false } });
-      await vi.waitFor(() => expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false));
+      notifyUserEnabled = false;
+      listener?.({ domain: 'experimental', value: { notify_user: false } });
+      await vi.waitFor(() => expect(isExperimentalFlagEnabled('notify_user')).toBe(false));
     } finally {
       setExperimentalFeatures([]);
     }
+  });
+
+  it('tracks promptPrediction config enabled state and section change events', async () => {
+    let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
+    const { driver } = await makeDriver(makeSession(), {
+      getConfig: vi.fn(async () => ({ providers: {}, promptPrediction: { enabled: false } })),
+      onConfigSectionChanged: vi.fn(
+        (fn: (change: { domain: string; value: unknown }) => void) => {
+          listener = fn;
+          return vi.fn();
+        },
+      ),
+    });
+    await vi.waitFor(() => expect(driver.isPromptPredictionEnabled()).toBe(false));
+
+    listener?.({ domain: 'promptPrediction', value: { enabled: true } });
+    expect(driver.isPromptPredictionEnabled()).toBe(true);
+
+    listener?.({ domain: 'promptPrediction', value: { enabled: false } });
+    expect(driver.isPromptPredictionEnabled()).toBe(false);
+
+    listener?.({ domain: 'promptPrediction', value: {} });
+    expect(driver.isPromptPredictionEnabled()).toBe(true);
   });
 });
 
