@@ -20,8 +20,6 @@ import {
 import { interactions } from '@moonshot-ai/agent-core-v2/human/interaction/facade';
 import { IAgentLoopService, type LoopNotifyMessage, type PromptPayload } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
-import { subscribeLegacyTurnEvents } from '@moonshot-ai/agent-core-v2/agent/loop/legacyTurnEventProjector';
-import { ISessionRequestAttributionService } from '@moonshot-ai/agent-core-v2/session/requestAttribution/requestAttribution';
 import type { LlmRequestContent, LlmRequestModel, LlmRequestProfile } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
@@ -115,6 +113,14 @@ function cloneAsJson(input: unknown, key: string): unknown {
   for (const [name, member] of Object.entries(value)) {
     const cloned = cloneAsJson(member, name);
     if (cloned !== undefined) entries.push([name, cloned]);
+  }
+  if (value instanceof Error) {
+    if (!entries.some(([name]) => name === 'name')) entries.unshift(['name', value.name]);
+    if (!entries.some(([name]) => name === 'message')) entries.push(['message', value.message]);
+    if (value.cause !== undefined && !entries.some(([name]) => name === 'cause')) {
+      const cause = cloneAsJson(value.cause, 'cause');
+      if (cause !== undefined) entries.push(['cause', cause]);
+    }
   }
   return Object.fromEntries(entries);
 }
@@ -506,27 +512,20 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     if (resolved.kind === 'agent' && name === 'events') {
       const agent = resolved.handle as IAgentScopeHandle;
       const bus = agent.accessor.get(IEventBus);
-      const loop = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
-      const attribution = agent.accessor.get(ISessionRequestAttributionService) as ISessionRequestAttributionService | undefined;
-      const legacy = subscribeLegacyTurnEvents(bus, {
-        agentId: agent.id,
-        isTurnEnding: () => loop?.snapshot().turn?.ending === true,
-        snapshot: () => loop?.snapshot(),
-        turnSummary: (turnId) => attribution?.turnSummary(agent.id, turnId),
-        onEvent: (event) => {
-          handler(wireClone(event));
-        },
-      });
-      const subscription = bus.subscribe((event) => {
-        if (event.type === AgentLoopEvent.type) return;
+      return bus.subscribe((event) => {
+        if (event instanceof AgentLoopEvent || event.type === AgentLoopEvent.type) {
+          const loopEvent = event as AgentLoopEvent;
+          handler(wireClone({
+            type: AgentLoopEvent.type,
+            agentId: loopEvent.agentId,
+            time: loopEvent.time,
+            event: loopEvent.event,
+            ...(loopEvent.turn === undefined ? {} : { turn: loopEvent.turn }),
+          }));
+          return;
+        }
         handler(wireClone(projectAgentEvent(event)));
       });
-      return {
-        dispose: () => {
-          legacy.dispose();
-          subscription.dispose();
-        },
-      };
     }
     throw new RPCError(REQUEST_INVALID, `unknown event stream: ${name} (${resolved.kind})`);
   }

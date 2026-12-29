@@ -6,6 +6,7 @@ import {
   createPrintTurnEndings,
   formatTrustGatedMcpWarning,
   PrintSteeredTurnFailedError,
+  shouldRecordPrintTurnEnding,
   type PrintBackgroundPolicyInput,
   type PrintTurnEnding,
   type PrintTurnEndings,
@@ -633,5 +634,36 @@ describe('formatTrustGatedMcpWarning', () => {
     ]);
     expect(text).toContain('skipped 2 project-level MCP servers:');
     expect(text).toContain('api (http: https://example.com/mcp), fs (stdio: node server.js)');
+  });
+});
+
+describe('shouldRecordPrintTurnEnding', () => {
+  const baseTurn = {
+    id: 2,
+    kind: 'prompt' as const,
+    trigger: 'normal' as const,
+    step: 0,
+    bypassMaxSteps: false,
+    promptOnly: false,
+    pending: [],
+    starting: false,
+    promptIds: ['p2'],
+  };
+
+  it('ignores un-gated pre-gate turn.ended events while recording startBlocked and gatePassed endings', () => {
+    const endedEvent = { type: 'turn.ended' as const, turnId: 2, outcome: { type: 'aborted' as const, reason: 'user_cancelled' } };
+    expect(shouldRecordPrintTurnEnding({
+      event: endedEvent,
+      turn: { ...baseTurn, startBlocked: false, gatePassed: false },
+    })).toBe(false);
+    expect(shouldRecordPrintTurnEnding({
+      event: endedEvent,
+      turn: { ...baseTurn, startBlocked: true, gatePassed: false },
+    })).toBe(true);
+    expect(shouldRecordPrintTurnEnding({
+      event: endedEvent,
+      turn: { ...baseTurn, startBlocked: false, gatePassed: true },
+    })).toBe(true);
+    expect(shouldRecordPrintTurnEnding({ event: endedEvent })).toBe(true);
   });
 });

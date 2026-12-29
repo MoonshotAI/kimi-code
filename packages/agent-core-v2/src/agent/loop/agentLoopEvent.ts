@@ -6,7 +6,7 @@ import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentEvent2 } from '#/app/event/event2';
 import type { IEventBus } from '#/app/event/eventBus';
-import { turnPromptText } from './turnEvents';
+import { turnPromptText } from './turnPromptSummary';
 
 export interface AgentLoopEventPayload {
   readonly agentId: string;

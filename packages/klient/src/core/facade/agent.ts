@@ -1,4 +1,3 @@
-import { toLegacyContextMessage } from '@moonshot-ai/agent-core-v2';
 import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
 import type { IAgentMcpService } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcp';
 import type { IAgentEnvironmentBindingService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBinding';
@@ -11,15 +10,10 @@ import type { IAgentShellCommandService } from '@moonshot-ai/agent-core-v2/agent
 import type { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/skill/skillService';
 import type { IAgentTaskService } from '@moonshot-ai/agent-core-v2/features/task/agent/task';
 import type { ISessionUsageService } from '@moonshot-ai/agent-core-v2/features/usage/session/sessionUsage';
-import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/message';
-import type { Message as CoreMessage } from '@moonshot-ai/core/llm/message';
-import type { Message as LegacyMessage } from '@moonshot-ai/agent-core-v2/wire/message';
-import type {
-  ContextMessageTiming,
-  PromptOrigin,
-} from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
+import { fromCoreMessage, type ContentPart, type Role, type ToolCall } from '@moonshot-ai/agent-core-v2/human/message';
+import type { Message as CoreMessage, PromptOrigin, ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
-import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { toPublicUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
 
 import type { ScopeRef } from '../channel.js';
@@ -47,7 +41,18 @@ export type ShellCommandResult = Awaited<ReturnType<IAgentShellCommandService['r
 export type SetModelResult = Awaited<ReturnType<IAgentLoopService['setModel']>>;
 export type ThinkingLevel = ReturnType<IAgentLoopService['getEffectiveThinkingLevel']>;
 export type UsageStatus = Awaited<ReturnType<ISessionUsageService['status']>>;
-type AgentContextMessage = LegacyMessage & {
+export interface ContextMessageTiming {
+  readonly llmFirstTokenLatencyMs?: number;
+  readonly llmStreamDurationMs?: number;
+}
+type AgentContextMessage = {
+  readonly role: Role;
+  readonly name?: string;
+  readonly content: ContentPart[];
+  readonly toolCalls: ToolCall[];
+  readonly toolCallId?: string;
+  readonly partial?: boolean;
+  readonly tools?: readonly ToolDescription[];
   readonly id?: string;
   readonly providerMessageId?: string;
   readonly origin?: PromptOrigin;
@@ -58,6 +63,37 @@ type AgentContextMessage = LegacyMessage & {
   readonly llmTiming?: ContextMessageTiming;
   readonly durationMs?: number;
 };
+
+function toFacadeContextMessage(entry: CoreMessage): AgentContextMessage {
+  const base = fromCoreMessage(entry);
+  const attributes = entry.attributes as {
+    readonly promptId?: string;
+    readonly messageId?: string;
+    readonly origin?: PromptOrigin;
+    readonly usage?: TokenUsage;
+    readonly isError?: boolean;
+    readonly partial?: boolean;
+    readonly llmTiming?: ContextMessageTiming;
+    readonly note?: string;
+    readonly durationMs?: number;
+  } | undefined;
+  return Object.fromEntries(
+    Object.entries({
+      ...base,
+      toolCalls: base.role === 'assistant' ? base.toolCalls : [],
+      ...(entry.role === 'system' && entry.tools !== undefined ? { tools: [...entry.tools] } : {}),
+      id: attributes?.promptId,
+      providerMessageId: attributes?.messageId,
+      origin: attributes?.origin,
+      usage: attributes?.usage === undefined ? undefined : toPublicUsage(attributes.usage),
+      isError: attributes?.isError,
+      partial: attributes?.partial,
+      llmTiming: attributes?.llmTiming,
+      note: attributes?.note,
+      durationMs: attributes?.durationMs,
+    }).filter(([, value]) => value !== undefined),
+  ) as unknown as AgentContextMessage;
+}
 export type AgentContextData = {
   history: readonly AgentContextMessage[];
   tokenCount: ReturnType<ISessionTokenCountingService['statusSize']>;
@@ -151,7 +187,7 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
         call(scope, 'agentContextMemoryService', 'get', []),
         call(scope, 'agentTokenCountingService', 'statusSize', []),
       ]);
-      const legacyHistory = (history as readonly CoreMessage[]).map(toLegacyContextMessage);
+      const legacyHistory = (history as readonly CoreMessage[]).map(toFacadeContextMessage);
       return { history: legacyHistory, tokenCount: tokenCount as AgentContextData['tokenCount'] };
     },
     listCommands: () =>
