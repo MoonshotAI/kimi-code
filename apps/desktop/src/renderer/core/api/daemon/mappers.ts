@@ -1132,6 +1132,16 @@ export function toAppPluginCapabilities(
     ...(target !== undefined ? { target } : {}),
     skills: wire.skills.map(toAppPluginSkillInfo),
     mcpServers: wire.mcp_servers.map(toAppPluginMcpServerInfo),
+    ...(wire.hooks !== undefined
+      ? {
+          hooks: wire.hooks.map((h) => ({
+            event: h.event,
+            ...(h.matcher !== undefined ? { matcher: h.matcher } : {}),
+            command: h.command,
+            ...(h.timeout !== undefined ? { timeout: h.timeout } : {}),
+          })),
+        }
+      : {}),
     ...(wire.backend !== undefined ? { backend: toAppPluginBackendInfo(wire.backend) } : {}),
     ...(wire.static_agents !== undefined
       ? {
@@ -1417,6 +1427,7 @@ export function toAppModel(wire: WireModel): AppModel {
     capabilities: wire.capabilities,
     supportEfforts: wire.support_efforts,
     defaultEffort: wire.default_effort,
+    fold: wire.fold,
     upgrade:
       wire.upgrade === undefined
         ? undefined

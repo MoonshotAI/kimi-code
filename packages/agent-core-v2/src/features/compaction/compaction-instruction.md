@@ -11,8 +11,11 @@ in the same language the conversation has been using — do not switch to Englis
 just because these instructions happen to be in English.
 
 Make the summary self-sufficient: the next turn will see only the preserved
-messages and this summary — every other assistant message, tool call, and tool
-result above will be gone. In your own words, preserve:
+messages (earlier user inputs and, when it fits, the most recent assistant step
+with its tool results kept verbatim after your summary) and this summary — every
+other assistant message, tool call, and tool result above will be gone. Summarize
+only what you see above. Any step kept verbatim has been left out of this
+request. Treat omitted tool results as unknown. In your own words, preserve:
 
 - What the latest request is actually asking for: your reading of its intent and
   any ambiguity you have already resolved — not a re-transcription, since what

@@ -2,7 +2,11 @@ import { computed, onUnmounted } from 'vue';
 import { getKimiWebApi } from '../api';
 import { useUpdateStatus } from '../client/composables';
 import { configStore } from '../client/stores';
-import { createForcedUpgradeController, resolveForcedUpgradeChannel } from '../lib/forcedUpgrade';
+import {
+  CLIENT_UPGRADE_POLICY_CONFIG_NAME,
+  createForcedUpgradeController,
+  resolveForcedUpgradeChannel,
+} from '../lib/forcedUpgrade';
 
 export function useForcedUpgrade() {
   const update = useUpdateStatus();
@@ -19,7 +23,7 @@ export function useForcedUpgrade() {
     ready,
     status: update.status,
     channel,
-    fetchPolicy: () => getKimiWebApi().getClientConfig('client_upgrade_policy', { background: false }),
+    fetchPolicy: () => getKimiWebApi().getClientConfig(CLIENT_UPGRADE_POLICY_CONFIG_NAME, { background: false }),
     check: update.check,
     download: update.download,
     install: update.install,

@@ -38,11 +38,6 @@ export default {
           encrypted_content: 'resp-1-0',
         },
         {
-          type: 'reasoning',
-          summary: [{ type: 'summary_text', text: 'legacy summary' }],
-          encrypted_content: undefined,
-        },
-        {
           type: 'message',
           role: 'assistant',
           content: [{ type: 'output_text', text: 'Answer', annotations: [] }],

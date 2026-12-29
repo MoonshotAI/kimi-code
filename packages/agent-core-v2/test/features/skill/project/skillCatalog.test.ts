@@ -227,6 +227,7 @@ function workspaceDirsStub(
     ready,
     primary: '/workspace',
     additionalDirs,
+    skippedDirs: [],
     primaryByWorkspace: {},
     onDidChange: () => ({ dispose: () => {} }),
     addDir: async () => {

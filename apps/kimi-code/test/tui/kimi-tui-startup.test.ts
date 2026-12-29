@@ -56,6 +56,7 @@ import type { FooterGitBinding } from '#/tui/components/chrome/footer';
 import { EarlyInput } from '#/early-input/early-input';
 import { QUIET_MS } from '#/early-input/quiet-gate';
 import { setEarlyInput } from '#/early-input/slot';
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
 import { maybeShowModelMigrationPrompt } from '#/tui/controllers/model-migration';
 import type { ApprovalPanelData, QuestionPanelData } from '#/tui/reverse-rpc/types';
@@ -7840,6 +7841,50 @@ describe('KimiTUI start-up from the first frame to the prompt', () => {
     expect(screen()).toContain('Warning: AGENTS.md is too long');
     expect(harness.createSession).toHaveBeenCalledOnce();
     expect(harness.resumeSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      language: 'zh',
+      title: '警告：已跳过无法访问的附加目录',
+      project: '项目配置（local.toml）：',
+      session: '当前会话：',
+      both: '项目配置和当前会话：',
+      recovery: '重新加载项目并恢复会话',
+    },
+    {
+      language: 'en',
+      title: 'Warning: Skipped unavailable additional directories',
+      project: 'Project (local.toml): ',
+      session: 'Current session: ',
+      both: 'Project and session: ',
+      recovery: 'reload the project and resume the session',
+    },
+  ] as const)('shows unavailable additional directories once with their sources and recovery steps in $language', async (expected) => {
+    setLocale(expected.language);
+    onTestFinished(() => setLocale(DEFAULT_LOCALE));
+    const shared = '/tmp/研究, 归档';
+    const session = makeSession({
+      getSessionWarnings: vi.fn(async () => [{
+        code: 'additional-dirs-missing',
+        severity: 'warning',
+        message: 'Unavailable directories',
+        details: { project_paths: ['/data/archive', shared], session_paths: [shared, '/data/tools'] },
+      }]),
+    });
+    const { started, screen } = launch(
+      makeHarness(session),
+      makeStartupInput({ continue: true }, { language: expected.language }),
+    );
+    await started;
+
+    const text = screen();
+    expect(text).toContain(expected.title);
+    expect(text).toContain(`${expected.project}/data/archive`);
+    expect(text).toContain(`${expected.session}/data/tools`);
+    expect(text).toContain(`${expected.both}${shared}`);
+    expect(text.split(shared)).toHaveLength(2);
+    expect(text).toContain(expected.recovery);
   });
 
   it('says that --plan was refused on --continue and does not pretend to be in plan mode', async () => {

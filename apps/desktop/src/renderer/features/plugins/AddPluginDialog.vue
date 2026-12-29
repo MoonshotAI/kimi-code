@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Input } from '../../ui';
+import { Button, Dialog, Icon, IconButton, Input } from '../../ui';
 import {
   canPickLocalPluginDirectory,
   CUSTOM_INSTALL_ROW_ID,
@@ -80,6 +80,7 @@ let preExistingIds: ReadonlySet<string> = new Set();
 let lastSourceType: PluginSourceType = 'local_path';
 const canDrop = canDropWorkspaceFolders();
 const busy = computed(() => state.busy[busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true);
+const dropOverlayVisible = computed(() => canDrop && !busy.value && dragOver.value);
 const overwriteComparison = computed(() =>
   pendingOverwrite.value === null
     ? undefined
@@ -296,7 +297,7 @@ function onDrop(event: DragEvent): void {
     :open="true"
     :title="t('settings.plugins.customInstall')"
     size="md"
-    :panel-style="{ width: 'min(560px, 100%)' }"
+    panel-class="pp-custom-dialog"
     initial-focus="input"
     :close-on-overlay="!busy"
     :close-on-esc="!busy"
@@ -306,9 +307,8 @@ function onDrop(event: DragEvent): void {
     <form
       id="plugin-custom-install-form"
       class="pp-custom-form"
-      :class="{ 'pp-custom-form--drag': dragOver }"
       @submit.prevent="submit"
-      @dragover.prevent="canDrop && (dragOver = true)"
+      @dragover.prevent="canDrop && !busy && (dragOver = true)"
       @dragleave.prevent="dragOver = false"
       @drop.prevent="onDrop"
     >
@@ -317,26 +317,34 @@ function onDrop(event: DragEvent): void {
         <Input
           id="plugin-custom-source"
           v-model="source"
+          size="sm"
           :disabled="busy"
           :error="failure !== undefined"
           :placeholder="t('settings.plugins.customInstallPlaceholder')"
           :aria-label="t('settings.plugins.customInstall')"
         />
-        <Button
+        <IconButton
           v-if="canBrowseFolder"
-          type="button"
-          variant="secondary"
-          size="sm"
+          size="md"
           class="pp-browse-btn"
+          :label="t('settings.plugins.browseFolder')"
+          :tooltip="t('settings.plugins.browseFolder')"
+          tooltip-arrow
           :disabled="busy || previewPending"
           @click="browseLocalFolder"
         >
-          {{ t('settings.plugins.browseFolder') }}
-        </Button>
+          <Icon name="folder-jump" />
+        </IconButton>
       </div>
       <p v-if="failure" class="pp-error" role="alert">{{ failure }}</p>
       <p v-else class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
     </form>
+    <div v-if="canDrop" class="drop-overlay pp-drop-overlay" :class="{ show: dropOverlayVisible }" aria-hidden="true">
+      <div class="drop-card">
+        <Icon name="folder" size="lg" />
+        <span>{{ t('settings.plugins.dropToInstall') }}</span>
+      </div>
+    </div>
     <template #foot>
       <Button variant="secondary" :disabled="busy" @click="emit('close')">
         {{ t('common.cancel') }}
@@ -377,12 +385,6 @@ function onDrop(event: DragEvent): void {
 .pp-custom-form {
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-md);
-}
-
-.pp-custom-form--drag {
-  outline: 2px dashed var(--color-accent);
-  outline-offset: 6px;
 }
 
 .pp-custom-label {
@@ -404,13 +406,49 @@ function onDrop(event: DragEvent): void {
   min-width: 0;
 }
 
-.pp-browse-btn {
-  flex: none;
+.pp-input-row :deep(.ui-input) {
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--color-fill-1);
+  box-shadow: none;
+  font-size: var(--text-base);
+}
+
+.pp-input-row :deep(.ui-input:hover:not(:disabled):not(:focus)) {
+  border-color: transparent;
+}
+
+.pp-input-row :deep(.ui-input:focus) {
+  border-color: var(--color-accent);
+  box-shadow: none;
+}
+
+.pp-input-row :deep(.ui-input.has-error) {
+  border-color: var(--color-danger);
+}
+
+.pp-input-row :deep(.ui-input.has-error:focus) {
+  box-shadow: none;
+}
+
+.pp-input-row .pp-browse-btn {
+  color: var(--color-text);
+}
+
+.pp-input-row .pp-browse-btn:disabled {
+  opacity: 1;
+  color: var(--color-text-quaternary);
+}
+
+.pp-input-row .pp-browse-btn :deep(svg) {
+  width: 18px;
+  height: 18px;
 }
 
 .pp-custom-hint,
 .pp-error {
-  margin: 6px 0 0;
+  margin: var(--space-4) 0 0;
   font-size: var(--text-xs);
   line-height: 18px;
 }
@@ -421,5 +459,48 @@ function onDrop(event: DragEvent): void {
 
 .pp-error {
   color: var(--color-danger);
+}
+
+.pp-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: var(--space-4);
+  box-sizing: border-box;
+  border-radius: var(--radius-2xl);
+}
+
+.pp-drop-overlay .drop-card {
+  padding: var(--space-4) var(--space-6);
+}
+</style>
+
+<style scoped src="../lib/drop-card.css"></style>
+
+<style>
+.ui-dialog.pp-custom-dialog {
+  --dialog-pad-x: var(--space-4);
+  position: relative;
+  border-radius: var(--radius-2xl);
+}
+
+.ui-dialog.pp-custom-dialog .ui-dialog__head {
+  padding-top: var(--space-4);
+  padding-bottom: var(--space-3);
+}
+
+.ui-dialog.pp-custom-dialog .ui-dialog__body {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.ui-dialog.pp-custom-dialog .ui-dialog__foot {
+  padding-top: var(--space-4);
+}
+
+@media (max-width: 640px) {
+  .ui-dialog.pp-custom-dialog {
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
 }
 </style>

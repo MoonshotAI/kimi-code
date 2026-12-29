@@ -52,13 +52,17 @@ scenario(
       const rebuilt = main[2 * index + 2]!;
       expect(rebuilt.totalTokens - rebuilt.reusedTokens, '重建后未复用的输入应小于刚读入文件增量的一半').toBeLessThan(added / 2);
     }
-    for (const request of requests.slice(2, 4)) expectSummary(request, first, ['Start of east manifest', 'End of east manifest', 'East checked.']);
+    for (const request of requests.slice(2, 4)) {
+      expectSummary(request, first, ['Start of east manifest', 'End of east manifest']);
+      expect(request.texts('assistant'), '第一次手动压缩在摘要后保留最近一步回答').toContain('East checked.');
+    }
     for (const request of requests.slice(4)) {
-      expectSummary(request, second, [first, 'Start of west manifest', 'End of west manifest', 'West checked.']);
+      expectSummary(request, second, [first, 'Start of west manifest', 'End of west manifest', 'East checked.']);
+      expect(request.texts('assistant'), '第二次手动压缩在摘要后保留最近一步回答').toContain('West checked.');
       expect(request.texts('tool'), '第二次手动压缩后不再携带任一文件结果').toHaveLength(0);
     }
     const last = main[5]!;
     expect(last.totalTokens - last.reusedTokens, '重启追问增量小于第二份文件增量的一半').toBeLessThan((main[3]!.totalTokens - main[2]!.totalTokens) / 2);
-    expect(requests[5]!.texts('assistant').filter(Boolean), '重启后只恢复最后一次压缩后的答复').toEqual(['Dispatch complete.']);
+    expect(requests[5]!.texts('assistant').filter(Boolean), '重启后恢复保留的压缩前末步回答与压缩后的新答复').toEqual(['West checked.', 'Dispatch complete.']);
   },
 );
