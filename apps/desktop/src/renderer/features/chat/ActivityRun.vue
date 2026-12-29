@@ -11,7 +11,8 @@ import ToolCall from './ToolCall.vue';
 import ContextCueRow from './ContextCueRow.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
-import { useFoldScrollReady, useScrollFade } from './useScrollFade';
+import { useScrollFade } from './useScrollFade';
+import { useMaxHeightFold } from './useMaxHeightFold';
 import { useTextTruncation } from './useTextTruncation';
 import './scrollFade.css';
 import './foldChevron.css';
@@ -92,11 +93,10 @@ const { activityRunFolding } = useActivityRunFolding();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 const effectiveOpen = computed(() => props.forceOpen || !activityRunFolding.value || open.value);
 const { bodyMounted, bodyOpen, bodyStyle, foldOnCompletion } = useAnimatedFoldBody(effectiveOpen, open);
-const limitBodyHeight = computed(() => bodyOpen.value && activityRunFolding.value && !props.forceOpen);
+const limitBodyHeightMode = computed(() => activityRunFolding.value && !props.forceOpen);
+const limitBodyHeight = computed(() => bodyOpen.value && limitBodyHeightMode.value);
 
-const bodyEl = ref<HTMLElement | null>(null);
 const bodyInnerEl = ref<HTMLElement | null>(null);
-const scrollReady = useFoldScrollReady(limitBodyHeight, bodyEl);
 
 function updateExtraHeight(el: HTMLElement): void {
   let extra = 0;
@@ -108,7 +108,8 @@ function updateExtraHeight(el: HTMLElement): void {
   if (el.style.getPropertyValue('--ar-extra') !== value) el.style.setProperty('--ar-extra', value);
 }
 
-const { fade, scrollable, followToEnd, resetToStart } = useScrollFade(bodyInnerEl, scrollReady, updateExtraHeight);
+const { fade, scrollable, followToEnd, resetToStart } = useScrollFade(bodyInnerEl, limitBodyHeight, updateExtraHeight);
+const foldStyle = useMaxHeightFold(effectiveOpen, bodyInnerEl);
 
 watch(effectiveOpen, (next) => {
   if (next) nextTick(() => (runStatus.value === 'running' ? followToEnd(true) : resetToStart()));
@@ -233,11 +234,11 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
       </Tooltip>
       <BrowserLiveEntry v-if="showLive" :items="items" />
     </div>
-    <div v-if="!historyState || bodyMounted" ref="bodyEl" class="ar-body" :class="{ open: bodyOpen }" :style="bodyStyle" :inert="!effectiveOpen">
+    <div v-if="!historyState || bodyMounted" class="ar-body" :class="{ open: bodyOpen }" :style="[bodyStyle, foldStyle]" :inert="!effectiveOpen">
       <div
         ref="bodyInnerEl"
         class="ar-body-inner"
-        :class="{ 'scroll-fade-region': scrollReady, 'is-capped': limitBodyHeight, 'can-scroll': scrollReady && limitBodyHeight, 'no-head': !showHead && !showLive }"
+        :class="{ 'scroll-fade-region': limitBodyHeightMode, 'is-capped': limitBodyHeightMode, 'no-head': !showHead && !showLive }"
         :data-fade="fade || undefined"
         :tabindex="scrollable ? 0 : undefined"
         :role="scrollable ? 'region' : undefined"
@@ -340,43 +341,35 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
   color: var(--color-text-faint);
 }
 .ar-body {
-  display: grid;
-  grid-template-rows: minmax(0, 0fr);
+  max-height: 0;
   overflow: hidden;
   margin-right: calc(-1 * var(--space-1-5));
-  transition: grid-template-rows var(--duration-base) var(--ease-out);
+  transition: max-height var(--duration-base) var(--ease-out);
 }
-.ar-body.open {
-  grid-template-rows: minmax(0, 1fr);
-}
-.ar-body > .ar-body-inner {
+.ar-body-inner {
   opacity: 0;
   transition: opacity var(--duration-base) var(--ease-out);
 }
-.ar-body.open > .ar-body-inner {
+.ar-body.open .ar-body-inner {
   opacity: 1;
-}
-.ar-body.open > .ar-body-inner.is-capped {
-  max-height: calc(min(18rem, 50dvh) + var(--ar-extra, 0px));
-  overflow-x: hidden;
-}
-.ar-body.open > .ar-body-inner.can-scroll {
-  overflow-y: auto;
 }
 @media (prefers-reduced-motion: reduce) {
   .ar-body,
-  .ar-body > .ar-body-inner {
+  .ar-body-inner {
     transition: none;
   }
 }
 .ar-body-inner {
-  min-height: 0;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   padding-top: 6px;
   padding-right: var(--space-1-5);
+}
+.ar-body-inner.is-capped {
+  max-height: calc(min(18rem, 50dvh) + var(--ar-extra, 0px));
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .ar-body-inner.no-head {
   padding-top: 0;

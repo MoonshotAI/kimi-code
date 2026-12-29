@@ -6,7 +6,8 @@ import { Icon } from '../../ui';
 import { track } from '../../client/contracts';
 import { PinScrollKey } from '../../core/contracts';
 import { useToolRowHoverIntent } from './tool-calls/useToolRowHoverIntent';
-import { useFoldScrollReady, useScrollFade } from './useScrollFade';
+import { useScrollFade } from './useScrollFade';
+import { useMaxHeightFold } from './useMaxHeightFold';
 import { SoleItemOpenKey } from './tool-calls/toolStatusContext';
 import './scrollFade.css';
 
@@ -44,7 +45,6 @@ watch(
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
-const bodyEl = ref<HTMLElement | null>(null);
 const bodyInnerEl = ref<HTMLElement | null>(null);
 
 const { hoverIntent, hoverSkip, onPointerEnter, onPointerLeave } = useToolRowHoverIntent(
@@ -52,8 +52,8 @@ const { hoverIntent, hoverSkip, onPointerEnter, onPointerLeave } = useToolRowHov
   () => props.nested && !props.streaming && !open.value,
 );
 
-const scrollReady = useFoldScrollReady(open, bodyEl);
-const { fade, scrollable, followToEnd, measure } = useScrollFade(bodyInnerEl, scrollReady);
+const { fade, scrollable, followToEnd, measure } = useScrollFade(bodyInnerEl, open);
+const foldStyle = useMaxHeightFold(open, bodyInnerEl);
 watch(() => props.text, () => {
   if (open.value) nextTick(() => (props.streaming ? followToEnd() : measure()));
 });
@@ -99,11 +99,10 @@ function onHeadClick(): void {
       <span class="think-title">{{ streaming ? t('thinking.streaming') : nested ? t('thinking.contentTitle') : t('thinking.panelTitle') }}</span>
       <Icon v-if="!nested" class="think-car" name="chevron-right" size="sm" />
     </button>
-    <div ref="bodyEl" class="think-body" :class="{ open, instant }" :inert="!open">
+    <div class="think-body" :class="{ open, instant }" :inert="!open" :style="foldStyle">
       <div
         ref="bodyInnerEl"
-        class="think-body-inner"
-        :class="{ 'scroll-fade-region': scrollReady, 'can-scroll': scrollReady }"
+        class="think-body-inner scroll-fade-region"
         :data-fade="fade || undefined"
         :tabindex="scrollable ? 0 : undefined"
         :role="scrollable ? 'region' : undefined"
@@ -235,7 +234,8 @@ function onHeadClick(): void {
   animation: ui-breathe 1.6s var(--ease-in-out) infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .think {
+  .think,
+  .think-body {
     transition: none;
   }
   .think.streaming .think-title {
@@ -255,28 +255,18 @@ function onHeadClick(): void {
 }
 
 .think-body {
-  display: grid;
-  grid-template-rows: minmax(0, 0fr);
+  max-height: 0;
   overflow: hidden;
-  transition: grid-template-rows var(--duration-base) var(--ease-out);
+  transition: max-height var(--duration-base) var(--ease-out);
 }
 .think-body.instant {
   transition: none;
 }
-.think-body.open {
-  grid-template-rows: minmax(0, 1fr);
-}
-.think-body.open > .think-body-inner {
-  max-height: min(18rem, 50dvh);
-  overflow-x: hidden;
-}
-.think-body.open > .think-body-inner.can-scroll {
-  overflow-y: auto;
-}
 .think-body-inner {
   position: relative;
-  min-height: 0;
-  overflow: hidden;
+  max-height: min(18rem, 50dvh);
+  overflow-y: auto;
+  overflow-x: hidden;
   padding-left: calc(var(--think-gutter) + var(--think-gap));
 }
 
