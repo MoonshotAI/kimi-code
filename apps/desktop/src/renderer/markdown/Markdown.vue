@@ -24,10 +24,12 @@ import { markdownRenderPlan } from './lib/markdownPerformance';
 import { splitDiffFences } from './lib/codeFences';
 import { imagePlacements, type ImagePlacement } from './lib/imagePlacement';
 import { imageSources, rewriteImageSources } from './lib/imageSources';
+import { codeHighlightPool } from './lib/codeHighlightWorker';
 import { MARKDOWN_CODE_THEME, MARKDOWN_CODE_THEME_DARK } from './lib/codeTheme';
 import { isMarkdownCodeHeader, markdownFenceSources } from './lib/codePreview';
 import { listMarkerWidth } from './lib/listMarkerWidth';
-import { HistoryImageCacheKey } from './lib/historyImages';
+import { HistoryImageCacheKey, imageResolverToken } from './lib/historyImages';
+import { acquireLocalImage, displayImageUrl, invalidateLocalImageBlobUrl, isDirectImage, isRevokedLocalImageBlobUrl, materializeLocalImage } from './lib/localImageUrls';
 import { createMarkdownImageSizes, MarkdownImageSizesKey, pendingImageIndex, pendingImageSrc, type ImageSize } from './lib/imageSizes';
 import { copyCodeBlockFallback, copyTextToClipboard } from './lib/clipboard';
 import { markdownTableSources } from './lib/tableSource';
@@ -37,9 +39,9 @@ import { ensureCodeTooltip, hideCodeTooltipIfAnchorGone, hideCodeTooltipIfAnchor
 import { ensureLinkTooltip, syncLinkTooltipWithAnchor, hideLinkTooltipIfAnchorWithin } from './lib/linkTooltip';
 import {
   destroyTableWideToggles,
-  ensureTableWideToggle,
-  positionTableActions,
+  ensureTableWideToggles,
   pruneTableWideToggles,
+  scheduleTableActionsPosition,
   TABLE_TOGGLE_EVENT,
   tableWidthTransitionMs,
   toggleTableWide,
@@ -118,7 +120,7 @@ let savedTables: boolean[] = retained?.tables ?? [];
 let savedDetails: boolean[] = retained?.details ?? [];
 let savedScroll: { top: number; left: number }[] = retained?.scroll ?? [];
 let restoredElements = new WeakSet<Element>();
-let restoredScroll = new WeakSet<Element>();
+let restoredScroll = new Map<number, HTMLElement>();
 
 function historyNodes<T extends Element>(root: HTMLElement, selector: string): T[] {
   return Array.from(root.querySelectorAll<T>(selector)).filter(node => !node.closest('.markdown-code-preview'));
@@ -142,8 +144,11 @@ function saveWindowState(): void {
   savedDetails = Array.from(historyNodes<HTMLDetailsElement>(root, 'details'), (el) => el.open);
   savedScroll = scrollSurfaces().map((el) => ({ top: el?.scrollTop ?? 0, left: el?.scrollLeft ?? 0 }));
   restoredElements = new WeakSet();
-  restoredScroll = new WeakSet();
+  restoredScroll = new Map();
 }
+
+let scannedFileLinkText = new WeakMap<Text, string>();
+let processedPunctuation = new WeakMap<HTMLElement, { content: string; isRun: boolean }>();
 
 watch(() => props.text, () => {
   pendingPreviews.clear();
@@ -152,36 +157,63 @@ watch(() => props.text, () => {
   savedTables = [];
   savedDetails = [];
   savedScroll = [];
+  restoredScroll = new Map();
+  scannedFileLinkText = new WeakMap();
+  processedPunctuation = new WeakMap();
 });
 
 function restoreWindowState(): void {
   const root = mdRef.value;
   if (!root || !historyState) return;
-  historyNodes<HTMLElement>(root, '.code-block-container').forEach((el, index) => {
-    const saved = savedCode[index];
-    if (!saved || restoredElements.has(el)) return;
-    el.classList.toggle('md-code-wrap', saved.wrap);
-    el.classList.toggle('md-code-nums', saved.nums);
-    ensureCodeBlockToggles(el, codeBlockToggleLabels());
-    restoredElements.add(el);
-  });
-  historyNodes<HTMLElement>(root, '.table-node-wrapper').forEach((el, index) => {
-    if (savedTables[index] === undefined || restoredElements.has(el)) return;
-    if (savedTables[index] !== el.classList.contains('md-table-wide')) toggleTableWide(el, tableWideLabels());
-    restoredElements.add(el);
-  });
-  historyNodes<HTMLDetailsElement>(root, 'details').forEach((el, index) => {
-    if (savedDetails[index] === undefined || restoredElements.has(el)) return;
-    el.open = savedDetails[index]!;
-    restoredElements.add(el);
-  });
-  scrollSurfaces().forEach((el, index) => {
-    const saved = savedScroll[index];
-    if (!saved || !el || restoredScroll.has(el)) return;
-    el.scrollTop = saved.top;
-    el.scrollLeft = saved.left;
-    if (Math.abs(el.scrollTop - saved.top) < 1 && Math.abs(el.scrollLeft - saved.left) < 1) restoredScroll.add(el);
-  });
+  if (savedCode.length > 0 && (isMobileDevice || savedCode.some((c) => c.wrap || c.nums))) {
+    historyNodes<HTMLElement>(root, '.code-block-container').forEach((el, index) => {
+      const saved = savedCode[index];
+      if (!saved || restoredElements.has(el)) return;
+      el.classList.toggle('md-code-wrap', saved.wrap);
+      el.classList.toggle('md-code-nums', saved.nums);
+      ensureCodeBlockToggles(el, codeBlockToggleLabels());
+      restoredElements.add(el);
+    });
+  }
+  if (savedTables.some(Boolean)) {
+    historyNodes<HTMLElement>(root, '.table-node-wrapper').forEach((el, index) => {
+      if (savedTables[index] === undefined || restoredElements.has(el)) return;
+      if (savedTables[index] !== el.classList.contains('md-table-wide')) toggleTableWide(el, tableWideLabels());
+      restoredElements.add(el);
+    });
+  }
+  if (savedDetails.length > 0) {
+    historyNodes<HTMLDetailsElement>(root, 'details').forEach((el, index) => {
+      if (savedDetails[index] === undefined || restoredElements.has(el)) return;
+      el.open = savedDetails[index]!;
+      restoredElements.add(el);
+    });
+  }
+  if (savedScroll.some((s) => s.top !== 0 || s.left !== 0)) {
+    scrollSurfaces().forEach((el, index) => {
+      const saved = savedScroll[index];
+      if (!saved || !el) return;
+      const prevEl = restoredScroll.get(index);
+      if (prevEl === el) return;
+      if (saved.top === 0 && saved.left === 0) {
+        restoredScroll.set(index, el);
+        return;
+      }
+      if (prevEl !== undefined && (el.scrollTop !== 0 || el.scrollLeft !== 0)) {
+        restoredScroll.set(index, el);
+        return;
+      }
+      const prevTop = prevEl !== undefined && prevEl.isConnected ? prevEl.scrollTop : 0;
+      const prevLeft = prevEl !== undefined && prevEl.isConnected ? prevEl.scrollLeft : 0;
+      const targetTop = prevTop || saved.top;
+      const targetLeft = prevLeft || saved.left;
+      el.scrollTop = targetTop;
+      el.scrollLeft = targetLeft;
+      if (Math.abs(el.scrollTop - targetTop) < 1 && Math.abs(el.scrollLeft - targetLeft) < 1) {
+        restoredScroll.set(index, el);
+      }
+    });
+  }
 }
 
 const final = computed(() => !props.streaming);
@@ -197,29 +229,191 @@ const isDark = useIsDark();
 
 const allowBatchRender = computed(() => !props.streaming && !historyState);
 
-const resolvedImages = reactive(new Map<string, string>(imageKey ? imageCache?.get(imageKey, props.text) : undefined));
+let disposed = false;
+let imageResolutionEpoch = 0;
+
+const MAX_BLOB_EVICTION_RETRIES = 2;
+const resolveImageToken = computed(() => imageResolverToken(props.resolveImage ?? injectedResolveImage));
+const cacheGeneration = imageCache?.generation?.();
+const brokenImagesKey = `${historyKey}:broken-images`;
+const savedBrokenImages = historyState?.get(brokenImagesKey) as
+  | { text: string; resolver: unknown; generation: number | undefined; sources: Set<string> }
+  | undefined;
+const brokenBlobImages = new Set<string>(
+  savedBrokenImages &&
+  savedBrokenImages.text === props.text &&
+  savedBrokenImages.resolver === resolveImageToken.value &&
+  savedBrokenImages.generation === cacheGeneration
+    ? savedBrokenImages.sources
+    : undefined,
+);
+
+const ownedImages = new Map<string, () => void>();
+const resolvedImages = reactive(new Map<string, string>());
+for (const src of brokenBlobImages) resolvedImages.set(src, '');
+const cachedImages = imageKey ? imageCache?.get(imageKey, props.text, resolveImageToken.value) : undefined;
+if (cachedImages) {
+  for (const [src, url] of cachedImages) {
+    if (brokenBlobImages.has(src)) continue;
+    if (url.startsWith('blob:')) {
+      const release = retainImageObjectUrl(url);
+      if (!release) continue;
+      ownedImages.set(src, release);
+    }
+    resolvedImages.set(src, url);
+  }
+}
 const pendingImages = new Set<string>();
 const staleImages = new Set<string>();
+const retriedBlobImages = new Set<string>();
+const blobEvictionRetries = new Map<string, number>();
+const unconvertibleImages = new Set<string>();
+let syncedCacheText: string | undefined = cachedImages ? props.text : undefined;
 
 const images = computed(() => imageSources(markdownBody.value));
 const placements = computed(() => imagePlacements(markdownBody.value, images.value));
 
-function isDirectImage(url: string): boolean {
-  return url.startsWith('blob:') || /^data:image\/(?:png|gif|jpe?g|webp|avif|bmp);base64,/i.test(url);
+function releaseOwnedImage(src: string): void {
+  const release = ownedImages.get(src);
+  if (!release) return;
+  ownedImages.delete(src);
+  release();
 }
 
-function directImage(token: string): { url: string; path?: string } | undefined {
+function setResolvedImage(src: string, url: string, release?: () => void): void {
+  const previous = ownedImages.get(src);
+  if (release) ownedImages.set(src, release);
+  else ownedImages.delete(src);
+  resolvedImages.set(src, url);
+  previous?.();
+}
+
+function cacheGenerationCurrent(): boolean {
+  return cacheGeneration === undefined || imageCache?.generation?.() === cacheGeneration;
+}
+
+function syncBrokenBlobImages(): void {
+  if (!historyState) return;
+  if (brokenBlobImages.size > 0 && cacheGenerationCurrent()) {
+    historyState.set(brokenImagesKey, {
+      text: props.text,
+      resolver: resolveImageToken.value,
+      generation: cacheGeneration,
+      sources: new Set(brokenBlobImages),
+    });
+  } else {
+    historyState.delete(brokenImagesKey);
+  }
+}
+
+function syncHistoryImageCache(): void {
+  if (!imageKey || !imageCache || !cacheGenerationCurrent()) return;
+  const cacheable = staleImages.size === 0
+    ? resolvedImages
+    : new Map([...resolvedImages].filter(([src]) => !staleImages.has(src)));
+  if (cacheable.size > 0) {
+    imageCache.set(imageKey, props.text, cacheable, resolveImageToken.value);
+    syncedCacheText = props.text;
+  } else {
+    imageCache.delete?.(imageKey);
+    syncedCacheText = undefined;
+  }
+}
+
+function isActiveImage(src: string): boolean {
+  for (const [index, entry] of images.value.entries()) {
+    if (entry.src === src && placements.value[index] !== 'code' && isLocalImageSrc(src)) return true;
+  }
+  return false;
+}
+
+function hasTextPlacement(src: string): boolean {
+  for (const [index, entry] of images.value.entries()) {
+    if (entry.src === src && placements.value[index] === 'text') return true;
+  }
+  return false;
+}
+
+function pruneUnusedImages(): void {
+  const active = new Set<string>();
+  for (const [index, { src }] of images.value.entries()) {
+    if (src && placements.value[index] !== 'code' && isLocalImageSrc(src)) active.add(src);
+  }
+  let removed = false;
+  for (const src of resolvedImages.keys()) {
+    if (active.has(src)) continue;
+    resolvedImages.delete(src);
+    staleImages.delete(src);
+    retriedBlobImages.delete(src);
+    blobEvictionRetries.delete(src);
+    unconvertibleImages.delete(src);
+    releaseOwnedImage(src);
+    removed = true;
+  }
+  let brokenChanged = false;
+  for (const src of brokenBlobImages) {
+    if (active.has(src)) continue;
+    brokenBlobImages.delete(src);
+    retriedBlobImages.delete(src);
+    blobEvictionRetries.delete(src);
+    brokenChanged = true;
+  }
+  if (brokenChanged || brokenBlobImages.size > 0) syncBrokenBlobImages();
+  if (removed) syncHistoryImageCache();
+}
+
+function upgradeMaterializedImages(): void {
+  let upgraded = false;
+  for (const [src, url] of resolvedImages) {
+    if (!url || url.startsWith('blob:') || staleImages.has(src) || unconvertibleImages.has(src) || !hasTextPlacement(src)) continue;
+    const materialized = materializeLocalImage(url);
+    if (materialized.url === url) {
+      unconvertibleImages.add(src);
+      continue;
+    }
+    setResolvedImage(src, materialized.url, materialized.release);
+    upgraded = true;
+  }
+  if (upgraded) syncHistoryImageCache();
+}
+
+function recoverBrokenImage(src: string, failedUrl: string): void {
+  if (disposed || resolvedImages.get(src) !== failedUrl) return;
+  invalidateLocalImageBlobUrl(failedUrl);
+  if (retriedBlobImages.has(src)) {
+    brokenBlobImages.add(src);
+    setResolvedImage(src, '');
+    syncBrokenBlobImages();
+    syncHistoryImageCache();
+    return;
+  }
+  retriedBlobImages.add(src);
+  blobEvictionRetries.delete(src);
+  resolvedImages.delete(src);
+  releaseOwnedImage(src);
+  syncHistoryImageCache();
+  queueImageResolution();
+}
+
+function directImage(token: string): { url: string; path?: string; convert?: boolean; onError?: () => void } | undefined {
   const index = pendingImageIndex(token);
   if (index === null) return;
   const original = images.value[index]?.src;
   if (!original || !isLocalImageSrc(original)) return;
   const url = resolvedImages.get(original);
-  if (url && isDirectImage(url)) return { url, path: localImagePath(original) };
+  if (url && isDirectImage(url)) {
+    return {
+      url,
+      path: localImagePath(original),
+      convert: !unconvertibleImages.has(original),
+      onError: url.startsWith('blob:') ? () => recoverBrokenImage(original, url) : undefined,
+    };
+  }
 }
 
 provide(MarkdownImageUrlsKey, directImage);
 
-const htmlImages = new Map<HTMLImageElement, { token: string; url: string; release?: () => void }>();
+const htmlImages = new Map<HTMLImageElement, { token: string; source: string; url: string; release?: () => void }>();
 
 function processHtmlImages(): void {
   if (!mdRef.value) return;
@@ -228,11 +422,23 @@ function processHtmlImages(): void {
     const src = img.getAttribute('src') ?? '';
     const shown = htmlImages.get(img);
     const token = shown?.url === src ? shown.token : src;
-    const url = directImage(token)?.url;
-    if (url === src) continue;
-    if (url !== undefined) {
-      htmlImages.set(img, { token, url, release: retainImageObjectUrl(url) });
-      img.setAttribute('src', url);
+    const resolved = directImage(token);
+    const source = resolved?.url;
+    if (shown && shown.url === src && shown.source === source) continue;
+    if (source !== undefined) {
+      const display = acquireLocalImage(source, { convert: resolved?.convert });
+      let release = display.release;
+      if (display.url.startsWith('blob:') && resolved?.onError) {
+        const handleError = () => resolved.onError?.();
+        img.addEventListener('error', handleError, { once: true });
+        const prevRelease = release;
+        release = () => {
+          img.removeEventListener('error', handleError);
+          prevRelease?.();
+        };
+      }
+      htmlImages.set(img, { token, source, url: display.url, release });
+      img.setAttribute('src', display.url);
     } else if (shown !== undefined) {
       htmlImages.delete(img);
       if (token !== src) img.setAttribute('src', token);
@@ -264,36 +470,77 @@ function queueImageResolution(): void {
   const epoch = imageResolutionEpoch;
   for (const [index, { src }] of images.value.entries()) {
     if (!src || placements.value[index] === 'code' || !isLocalImageSrc(src)) continue;
+    if (brokenBlobImages.has(src)) continue;
     if (resolvedImages.has(src) && !staleImages.has(src)) continue;
     if (pendingImages.has(src)) continue;
     pendingImages.add(src);
+    let retry = false;
     resolveImage(src)
       .then((url) => {
-        if (epoch !== imageResolutionEpoch) return;
+        if (disposed || epoch !== imageResolutionEpoch || !isActiveImage(src)) return;
         const resolved = url !== src ? url : '';
+        if (!resolved) {
+          staleImages.delete(src);
+          blobEvictionRetries.delete(src);
+          setResolvedImage(src, '');
+          syncHistoryImageCache();
+          return;
+        }
+        const textPlaced = hasTextPlacement(src);
+        const materialized = textPlaced
+          ? materializeLocalImage(resolved)
+          : { url: resolved, release: retainImageObjectUrl(resolved) };
+        if (resolved.startsWith('blob:') && !materialized.release) {
+          const attempts = blobEvictionRetries.get(src) ?? 0;
+          if (attempts < MAX_BLOB_EVICTION_RETRIES) {
+            blobEvictionRetries.set(src, attempts + 1);
+            staleImages.add(src);
+            retry = true;
+            return;
+          }
+          if (isRevokedLocalImageBlobUrl(resolved)) {
+            staleImages.delete(src);
+            blobEvictionRetries.delete(src);
+            setResolvedImage(src, '');
+            syncHistoryImageCache();
+            return;
+          }
+        }
         staleImages.delete(src);
-        resolvedImages.set(src, resolved);
-        if (resolved && imageKey) imageCache?.set(imageKey, props.text, resolvedImages);
+        blobEvictionRetries.delete(src);
+        if (textPlaced && materialized.url === resolved && !resolved.startsWith('blob:')) unconvertibleImages.add(src);
+        else unconvertibleImages.delete(src);
+        setResolvedImage(src, materialized.url, materialized.release);
+        syncHistoryImageCache();
       })
       .catch(() => {
-        if (epoch !== imageResolutionEpoch) return;
+        if (disposed || epoch !== imageResolutionEpoch || !isActiveImage(src)) return;
         staleImages.delete(src);
-        resolvedImages.set(src, '');
+        blobEvictionRetries.delete(src);
+        setResolvedImage(src, '');
+        syncHistoryImageCache();
       })
       .finally(() => {
         if (epoch === imageResolutionEpoch) pendingImages.delete(src);
+        if (retry && !disposed && epoch === imageResolutionEpoch && isActiveImage(src)) queueImageResolution();
       });
   }
 }
 
-let imageResolutionEpoch = 0;
-
 watch(resolveImageFn, () => {
   imageResolutionEpoch += 1;
+  syncedCacheText = undefined;
+  retriedBlobImages.clear();
+  blobEvictionRetries.clear();
+  if (brokenBlobImages.size > 0) {
+    brokenBlobImages.clear();
+    syncBrokenBlobImages();
+  }
+  unconvertibleImages.clear();
   for (const src of resolvedImages.keys()) staleImages.add(src);
   pendingImages.clear();
   queueImageResolution();
-})
+});
 
 function rewriteImageSrcs(text: string, shown: readonly ImagePlacement[]): string {
   const resolveImage = resolveImageFn.value;
@@ -310,7 +557,11 @@ function rewriteImageSrcs(text: string, shown: readonly ImagePlacement[]): strin
 
 watch(
   markdownBody,
-  () => queueImageResolution(),
+  () => {
+    pruneUnusedImages();
+    upgradeMaterializedImages();
+    queueImageResolution();
+  },
   { immediate: true },
 );
 
@@ -322,10 +573,10 @@ function imageSourceOf(src: string): { key: string; pending: boolean } {
   const index = pendingImageIndex(src);
   if (index !== null) {
     const key = images.value[index]?.src ?? src;
-    return { key, pending: !resolvedImages.has(key) };
+    return { key, pending: !resolvedImages.has(key) && !brokenBlobImages.has(key) };
   }
   for (const [original, resolved] of resolvedImages) {
-    if (resolved === src) return { key: original, pending: false };
+    if (resolved === src || displayImageUrl(resolved) === src) return { key: original, pending: false };
   }
   return { key: src, pending: false };
 }
@@ -385,32 +636,50 @@ function refreshFileLinkResolutions(): void {
   }
 }
 
+function isExcludedFileLinkAncestor(el: Element): boolean {
+  const tag = el.localName;
+  if (tag === 'a' || tag === 'pre' || tag === 'svg') return true;
+  return el.classList.contains('md-file-link') || el.classList.contains('md-frontmatter');
+}
+
 function processFileLinks(): void {
   if (!mdRef.value || !props.openFile || props.streaming) return;
-  const walker = document.createTreeWalker(mdRef.value, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(
+    mdRef.value,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          return isExcludedFileLinkAncestor(node as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+        }
+        const text = node as Text;
+        if (scannedFileLinkText.get(text) === text.data) return NodeFilter.FILTER_SKIP;
+        return text.data.trim().length > 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
+    },
+  );
   const textNodes: Text[] = [];
   let node = walker.nextNode();
   while (node) {
-    const text = node as Text;
-    const parent = text.parentElement;
-    if (
-      parent &&
-      !parent.closest('a, pre, .md-file-link, .md-frontmatter, svg') &&
-      text.data.trim().length > 0
-    ) {
-      textNodes.push(text);
-    }
+    textNodes.push(node as Text);
     node = walker.nextNode();
   }
 
+  const aliases = filePathAliases.value;
   for (const text of textNodes) {
-    const matches = findFilePathLinks(text.data, { aliases: filePathAliases.value });
-    if (matches.length === 0 || !text.parentNode) continue;
+    const data = text.data;
+    const matches = findFilePathLinks(data, { aliases });
+    if (matches.length === 0 || !text.parentNode) {
+      scannedFileLinkText.set(text, data);
+      continue;
+    }
     const frag = document.createDocumentFragment();
     let cursor = 0;
     for (const match of matches) {
       if (match.start > cursor) {
-        frag.append(document.createTextNode(text.data.slice(cursor, match.start)));
+        const plain = document.createTextNode(data.slice(cursor, match.start));
+        scannedFileLinkText.set(plain, plain.data);
+        frag.append(plain);
       }
       const resolved = resolveCandidate(match.path);
       const link = document.createElement('span');
@@ -444,8 +713,10 @@ function processFileLinks(): void {
       frag.append(link);
       cursor = match.end;
     }
-    if (cursor < text.data.length) {
-      frag.append(document.createTextNode(text.data.slice(cursor)));
+    if (cursor < data.length) {
+      const plain = document.createTextNode(data.slice(cursor));
+      scannedFileLinkText.set(plain, plain.data);
+      frag.append(plain);
     }
     text.parentNode.replaceChild(frag, text);
   }
@@ -621,10 +892,9 @@ function resolveTableCopy(wrapper: HTMLElement): string | null {
 function processTableWideToggles(): void {
   if (!mdRef.value || props.streaming) return;
   pruneTableWideToggles(mdRef.value);
-  const labels = tableWideLabels();
-  for (const wrapper of mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper')) {
-    ensureTableWideToggle(wrapper, labels, wrapper.closest('.markdown-code-preview') ? undefined : resolveTableCopy);
-  }
+  const wrappers = mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper');
+  if (wrappers.length === 0) return;
+  ensureTableWideToggles(wrappers, tableWideLabels(), (wrapper) => (wrapper.closest('.markdown-code-preview') ? undefined : resolveTableCopy));
 }
 
 function processTableSelections(): void {
@@ -731,10 +1001,21 @@ function setCodePreview(entry: CodePreview, value: string): void {
   entry.container.classList.toggle('markdown-preview-active', value === 'preview');
 }
 
+const PUNCTUATION_RUN_RE = /^[ \t]*[、。，；：！？（）「」『』【】《》〈〉〔〕［］｛｝]+[ \t]*$/u;
+
 function processInlinePunctuation(): void {
   for (const node of mdRef.value?.querySelectorAll<HTMLElement>('.text-node') ?? []) {
-    if (node.closest('pre, code, svg, .md-frontmatter')) continue;
-    node.classList.toggle('md-punctuation-run', /^[ \t]*[、。，；：！？（）「」『』【】《》〈〉〔〕［］｛｝]+[ \t]*$/u.test(node.textContent ?? ''));
+    const content = node.textContent ?? '';
+    const cached = processedPunctuation.get(node);
+    const isRun = cached !== undefined && cached.content === content
+      ? cached.isRun
+      : !node.closest('pre, code, svg, .md-frontmatter') && PUNCTUATION_RUN_RE.test(content);
+    if (cached === undefined || cached.content !== content) {
+      processedPunctuation.set(node, { content, isRun });
+    }
+    if (node.classList.contains('md-punctuation-run') !== isRun) {
+      node.classList.toggle('md-punctuation-run', isRun);
+    }
   }
 }
 
@@ -749,12 +1030,11 @@ function processOrderedListMarkers(): void {
 
 function positionAllTableActions(): void {
   if (!mdRef.value || props.streaming) return;
-  for (const wrapper of mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper')) {
-    positionTableActions(wrapper);
-  }
+  const wrappers = mdRef.value.querySelectorAll<HTMLElement>('.table-node-wrapper');
+  if (wrappers.length === 0) return;
+  scheduleTableActionsPosition(wrappers, { refreshAncestors: true });
 }
 
-let disposed = false;
 let fileLinkProcessingPending = false;
 
 function scheduleFileLinkProcessing(): void {
@@ -779,6 +1059,7 @@ function scheduleFileLinkProcessing(): void {
     processCodeBlockToggles();
     codeScrollbars?.sync();
     restoreWindowState();
+    observer?.takeRecords();
   });
 }
 
@@ -847,6 +1128,9 @@ onBeforeUnmount(() => {
     saveWindowState();
     historyState.set(historyKey, { text: props.text, code: savedCode, tables: savedTables, details: savedDetails, scroll: savedScroll, wraps: [...wrappedDiffs], numbers: [...numberedDiffs], previews: [...new Set([...pendingPreviews, ...codePreviews.value.filter(entry => previewedCode.has(entry.sourceIndex)).map(entry => entry.sourceIndex)])] });
   }
+  if (resolvedImages.size > 0 && syncedCacheText !== props.text) syncHistoryImageCache();
+  for (const release of ownedImages.values()) release();
+  ownedImages.clear();
   codeScrollbars?.destroy();
   codeScrollbars = null;
   if (mdRef.value) {
@@ -875,6 +1159,7 @@ const codeBlockOptions = {
   fontFamily: 'var(--markdown-code-font-family)',
   unsafeCSS: CODE_BLOCK_UNSAFE_CSS,
   overflow: 'scroll' as const,
+  workerManager: props.streaming ? undefined : codeHighlightPool(renderPlan.value.codeChars),
 };
 
 const codeBlockProps = {
@@ -1042,6 +1327,7 @@ watch([() => numberedDiffs.size, segments], async () => {
             custom-id="kimi-markdown"
             :content="entry.code"
             :render-code-blocks-as-pre="entry.plan.renderCodeBlocksAsPre"
+            mode="chat"
             @copy="copyCodeBlockFallback"
             :custom-markdown-it="configureMarkdownIt"
             :is-dark="isDark"
@@ -1052,6 +1338,9 @@ watch([() => numberedDiffs.size, segments], async () => {
             :themes="CODE_THEMES"
             :node-virtual="false"
             :final="true"
+            :batch-rendering="allowBatchRender"
+            :defer-nodes-until-visible="false"
+            :viewport-priority="!historyState"
             :show-tooltips="false"
           />
         </div>
@@ -1062,6 +1351,11 @@ watch([() => numberedDiffs.size, segments], async () => {
 
 <style scoped>
 .md,
+.md :deep(.markdown-renderer),
+.md :deep(._mermaid) {
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
+}
 .md :deep(.markdown-renderer) {
   font: var(--markdown-font-weight-regular) var(--markdown-body-font-size)/var(--markdown-body-line-height) var(--markdown-font-family);
   color: var(--markdown-text-color);

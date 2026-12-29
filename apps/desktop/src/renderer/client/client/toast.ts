@@ -66,6 +66,10 @@ export function toast(options: ToastOptions, key?: number): void {
   emit({ type: 'show', options, key });
 }
 
+export function showBarToast(options: Omit<ToastOptions, 'layout'>, key?: number): void {
+  toast({ mode: 'replace', ...options, layout: 'bar' }, key);
+}
+
 export function dismissToastByKey(key: number): void {
   emit({ type: 'dismiss', key });
 }

@@ -103,7 +103,7 @@ const RECENT_INPUTS = 12;
 const RAW_OUTPUT_TAIL = 8 * 1024;
 const MISSING_EXIT_MARKER = 'The launcher exited without reporting the CLI exit code.';
 
-const FULL_REDRAW = '\x1b[2J\x1b[H\x1b[3J';
+const FULL_REDRAW = process.platform === 'win32' ? '\x1b[2J\x1b[3J' : '\x1b[2J\x1b[H\x1b[3J';
 const FRAME_END = '\x1b[?2026l';
 const KITTY_KEYBOARD = /\x1b\[([<=>?])(\d*)(?:;(\d*))?u/g;
 const MODIFY_OTHER_KEYS = /\x1b\[>4(?:;(\d*))?m/g;
@@ -174,6 +174,7 @@ const KEYS = {
   deleteWorktree: '\x18',
   confirmDelete: 'y',
   pasteImage: '\x16',
+  pasteWindowsImage: '\x1bv',
   sessionOnly: '\x1bs',
   nextTab: '\t',
   togglePlugin: ' ',
@@ -315,6 +316,7 @@ const ASKED_ANSWER = '→';
 const DISMISSED_NOTE = 'User dismissed the question without answering.';
 const NEW_SESSION_COMMAND = '/new';
 const COMPACT_COMMAND = '/compact';
+const COMPACTION_SCHEDULED = 'Scheduled /compact after current turn';
 const TASKS_COMMAND = '/tasks';
 const TASK_BROWSER = 'TASK BROWSER';
 const TASK_PREVIEW = '─ Preview Output ─';
@@ -328,6 +330,7 @@ const NOT_MOVED = ['No foreground task running.', 'Task already finished.', 'Com
 const COMPACTION_DONE = 'Compaction complete';
 const COMPACTION_CANCELLED = 'Compaction cancelled';
 const COMPACTION_RUNNING = 'Compacting…';
+const COMPACT_WHILE_COMPACTING = 'Cannot /compact while compacting';
 const NEW_SESSION_NOTICE = 'Started a new session (';
 const SESSIONS_COMMAND = '/sessions';
 const FORK_COMMAND = '/fork';
@@ -385,6 +388,7 @@ const MODAL_IDLE = '   ';
 const MODAL_CURRENT = '  ● current';
 const MODAL_PROVIDER_COLUMN = /^(.+) {2,}(\S(?: ?\S)*)$/;
 const MODEL_SWITCHED = 'Switched to ';
+const FROM_THE_NEXT_TURN = '. Takes effect from the next turn.';
 const EFFORT_COMMAND = '/effort';
 const EFFORT_PICKER = 'Select thinking effort';
 const EFFORT_ACTIVE = /\[ [^\]]+ \]/;
@@ -1553,6 +1557,10 @@ function queuedMessages(screen: Screen): string[] {
   return screen.status.filter((line) => line.startsWith(QUEUED_ITEM)).map((line) => line.slice(QUEUED_ITEM.length));
 }
 
+function scheduledCompaction(screen: Screen): string | undefined {
+  return screen.status.find((line) => line === COMPACTION_SCHEDULED || line.startsWith(`${COMPACTION_SCHEDULED}: `));
+}
+
 function queuedCutShort(screen: Screen, text: string): boolean {
   return queuedMessages(screen).some((line) => line.endsWith(CUT_SHORT) && text.startsWith(line.slice(0, -CUT_SHORT.length)));
 }
@@ -2133,6 +2141,32 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (outcome === 'cancelled') throw this.failure('compact() saw the compaction cancelled.', await this.read());
   }
 
+  async compactDuringTurn(instruction?: string): Promise<void> {
+    const verb = 'compactDuringTurn()';
+    const screen = await this.read();
+    this.assertTurnRunning(verb, screen);
+    this.assertEmptyInput(verb, screen);
+    const earlier = scheduledCompaction(screen);
+    if (earlier !== undefined) throw this.failure(`${verb} found a compaction scheduled already: ${JSON.stringify(earlier)}.`, screen);
+    if (screen.status.some((line) => ACTIVITY.test(line) && line.includes(COMPACTION_RUNNING))) {
+      throw this.failure(`${verb} cannot schedule a compaction while a compaction is running.`, screen);
+    }
+    const alreadyRunningBefore = screen.viewport.filter((line) => line.includes(COMPACT_WHILE_COMPACTING)).length;
+    await this.command(instruction === undefined ? COMPACT_COMMAND : `${COMPACT_COMMAND} ${instruction}`);
+    const wanted = instruction === undefined ? COMPACTION_SCHEDULED : `${COMPACTION_SCHEDULED}: ${instruction}`;
+    const settled = await this.settle(`${JSON.stringify(wanted)} above the input box`, (current) => {
+      const scheduled = scheduledCompaction(current);
+      if (scheduled !== undefined) return { kind: 'scheduled' as const, found: scheduled };
+      if (current.viewport.filter((line) => line.includes(COMPACT_WHILE_COMPACTING)).length > alreadyRunningBefore) {
+        return { kind: 'compacting' as const };
+      }
+      return undefined;
+    });
+    if ('over' in settled) throw this.failure(`${verb} did not see the compaction scheduled before the turn ended.`, settled.over);
+    if (settled.found.kind === 'compacting') throw this.failure(`${verb} cannot schedule a compaction while a compaction is running.`, await this.read());
+    if (settled.found.found !== wanted) throw this.failure(`${verb} wanted ${JSON.stringify(wanted)} above the input box, but it shows ${JSON.stringify(settled.found.found)}.`, await this.read());
+  }
+
   async fork(): Promise<void> {
     const before = await this.idleForSessions('fork()');
     if (conversationBlocks(before).length === 0) throw this.failure('fork() needs a session with messages, but the conversation is empty.', before);
@@ -2684,8 +2718,6 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (drawn === undefined) throw this.failure('resize() needs the input box or a panel on screen to tell when the CLI has redrawn.', screen);
     const clears = (): number => (this.fullscreen ? this.screenClears : this.fullRedraws);
     const before = clears();
-    const received = this.received;
-    const redrawn = (): boolean => (process.platform === 'win32' ? this.received > received : clears() > before);
     this.terminal.resize(to.columns, to.rows);
     this.pty.resize(to.columns, to.rows);
     this.cast?.resize(to.columns, to.rows);
@@ -2693,7 +2725,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const wanted = drawn - from.columns + to.columns;
     let previous: string | undefined;
     await this.wait(`the CLI to redraw its input box or panel ${wanted} columns wide after the resize and stay put`, (current) => {
-      if (!redrawn() || drawnWidth(current) !== wanted) {
+      if (clears() <= before || drawnWidth(current) !== wanted) {
         previous = undefined;
         return undefined;
       }
@@ -2990,7 +3022,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput('pasteWindowsImage()', screen);
     this.write(paste(`${text} `));
     await this.wait('the question before Alt+V', current => composerText(current) === text ? true : undefined);
-    this.write('\x1bv');
+    this.write(KEYS.pasteWindowsImage);
     const held = await this.wait('a pasted Windows image in the input', current => {
       const now = composerText(current) ?? '';
       return now.startsWith(`${text} `) && IMAGE_PLACEHOLDER.test(now.slice(text.length + 1)) ? now : undefined;
@@ -3006,23 +3038,27 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure('pasteImage() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('pasteImage()', screen);
-    if (this.clipboard === undefined) throw this.failure(`pasteImage() has no stand-in clipboard on ${process.platform}.`, screen);
+    await this.enter(await this.pasteBesideText('pasteImage()', path, text, screen), screen);
+    this.steered = [];
+  }
+
+  private async pasteBesideText(verb: string, path: string, text: string, screen: Screen): Promise<string> {
+    const clipboard = this.clipboard;
+    if (clipboard === undefined && process.platform !== 'win32') throw this.failure(`${verb} has no stand-in clipboard on ${process.platform}.`, screen);
     const file = join(this.workspace, ...path.split('/'));
-    if (!existsSync(file)) throw this.failure(`pasteImage() found no ${JSON.stringify(path)} to copy: the workspace has no such file.`, screen);
-    await writeFile(this.clipboard, process.platform === 'darwin' ? file : pathToFileURL(file).href);
+    if (!existsSync(file)) throw this.failure(`${verb} found no ${JSON.stringify(path)} to copy: the workspace has no such file.`, screen);
+    if (clipboard !== undefined) await writeFile(clipboard, process.platform === 'darwin' ? file : pathToFileURL(file).href);
     try {
       this.write(paste(`${text} `));
       await this.wait(`the input box to hold ${JSON.stringify(text)}`, (current) => (composerText(current) === text ? true : undefined));
-      this.write(KEYS.pasteImage);
-      const held = await this.wait('the input box to show the pasted image', (current) => {
+      this.write(clipboard === undefined ? KEYS.pasteWindowsImage : KEYS.pasteImage);
+      return await this.wait('the input box to show the pasted image', (current) => {
         const now = composerText(current) ?? '';
         return now.startsWith(`${text} `) && IMAGE_PLACEHOLDER.test(now.slice(text.length + 1)) ? now : undefined;
       });
-      await this.enter(held, screen);
     } finally {
-      await writeFile(this.clipboard, '');
+      if (clipboard !== undefined) await writeFile(clipboard, '');
     }
-    this.steered = [];
   }
 
   async submit(text: string): Promise<void> {
@@ -3559,13 +3595,36 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       );
     }
     await this.type(text);
+    await this.steerTyped('steer()', text, screen);
+  }
+
+  async steerImage(path: string, text: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('steerImage()', screen);
+    this.assertEmptyInput('steerImage()', screen);
+    if (queuedMessages(screen).length > 0) throw this.failure('steerImage() needs an empty queue: Ctrl+S steers the queued messages along with this one.', screen);
+    await this.steerTyped('steerImage()', await this.pasteBesideText('steerImage()', path, text, screen), screen);
+  }
+
+  async queueImage(path: string, text: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('queueImage()', screen);
+    this.assertEmptyInput('queueImage()', screen);
+    const held = await this.pasteBesideText('queueImage()', path, text, screen);
+    this.write(KEYS.enter);
+    const settled = await this.settle(`the message ${JSON.stringify(held)} to wait in the queue`, (current) => (queuedMessages(current).includes(held) ? true : undefined));
+    if ('over' in settled) throw this.failure(`queueImage() did not see ${JSON.stringify(held)} in the queue before the turn ended.`, settled.over);
+    this.queued.push({ text: held, since: screen });
+  }
+
+  private async steerTyped(verb: string, text: string, screen: Screen): Promise<void> {
     this.write(KEYS.steer);
     this.steered.push(text);
     const settled = await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, (current) =>
       this.sentMessage(screen, current, text) && !queuedMessages(current).includes(text) ? true : undefined,
     );
     if ('over' in settled) {
-      throw this.failure(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
+      throw this.failure(`${verb} did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
     }
   }
 
@@ -3987,15 +4046,22 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async switchModel(name: string): Promise<void> {
-    await this.pickModel('switchModel()', name, KEYS.enter, '.');
+    await this.pickModel('switchModel()', name, KEYS.enter, '.', await this.idleScreen('switchModel()'));
   }
 
   async switchModelForSession(name: string): Promise<void> {
-    await this.pickModel('switchModelForSession()', name, KEYS.sessionOnly, ' for this session only.');
+    await this.pickModel('switchModelForSession()', name, KEYS.sessionOnly, ' for this session only.', await this.idleScreen('switchModelForSession()'));
   }
 
-  private async pickModel(verb: string, name: string, confirm: string, ending: string): Promise<void> {
-    const screen = await this.idleScreen(verb);
+  async switchModelDuringTurn(name: string): Promise<void> {
+    const verb = 'switchModelDuringTurn()';
+    const screen = await this.read();
+    this.assertTurnRunning(verb, screen);
+    this.assertEmptyInput(verb, screen);
+    await this.pickModel(verb, name, KEYS.enter, FROM_THE_NEXT_TURN, screen);
+  }
+
+  private async pickModel(verb: string, name: string, confirm: string, ending: string, screen: Screen): Promise<void> {
     await this.command(MODEL_COMMAND);
     let picker = await this.wait('the model picker to open', (current) => modelPicker(current));
     if (picker.current === name || !picker.names.includes(name)) {
@@ -4432,7 +4498,17 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (!this.turnOver(screen)) {
       throw this.failure('btw() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
-    this.assertEmptyInput('btw()', screen);
+    await this.askSideQuestion('btw()', question, reply, screen);
+  }
+
+  async btwDuringTurn(question: string, reply: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('btwDuringTurn()', screen);
+    await this.askSideQuestion('btwDuringTurn()', question, reply, screen);
+  }
+
+  private async askSideQuestion(verb: string, question: string, reply: string, screen: Screen): Promise<void> {
+    this.assertEmptyInput(verb, screen);
     await this.command(`${BTW_COMMAND} ${question}`);
     let outcome: SideOutcome;
     try {
@@ -4448,11 +4524,11 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       if (sidePanel(await this.read()) !== undefined) await this.closeSidePanel();
       throw error;
     }
-    if (!outcome.opened) throw this.failure('btw() typed /btw, but the terminal UI could not start the side question.', await this.read());
+    if (!outcome.opened) throw this.failure(`${verb} typed /btw, but the terminal UI could not start the side question.`, await this.read());
     await this.closeSidePanel();
     if (!outcome.answered) {
       throw this.failure(
-        `btw() asked ${JSON.stringify(question)}, but the side answer ended without ${JSON.stringify(reply)}. The side panel showed:\n${outcome.shown}`,
+        `${verb} asked ${JSON.stringify(question)}, but the side answer ended without ${JSON.stringify(reply)}. The side panel showed:\n${outcome.shown}`,
         await this.read(),
       );
     }
@@ -4981,7 +5057,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
 
   private turnOver(screen: Screen): boolean {
     this.trackQueued(screen);
-    if (screen.input !== 'editor' || showsActivity(screen) || queuedMessages(screen).length > 0) return false;
+    if (screen.input !== 'editor' || showsActivity(screen) || queuedMessages(screen).length > 0 || scheduledCompaction(screen) !== undefined) return false;
     if (this.queued.length > 0) return false;
     if (this.turn === undefined) return true;
     const { since } = this.turn;
@@ -5295,6 +5371,10 @@ async function standInClipboard(root: string): Promise<StandInClipboard | undefi
   await mkdir(bin, { recursive: true });
   await writeFile(file, '');
   await writeFile(join(bin, reader.command), reader.script(file), { mode: 0o755 });
+  const { spawn } = await loadNodePty();
+  await new Promise<void>((resolve) => {
+    spawn(join(bin, reader.command), ['NSPasteboard'], { cwd: root }).onExit(() => resolve());
+  });
   return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
 }
 

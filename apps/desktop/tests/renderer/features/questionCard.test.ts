@@ -43,6 +43,10 @@ function question(options: { label: string; description?: string }[], multiSelec
   };
 }
 
+function checkedLabels(card: HTMLElement): string[] {
+  return [...card.querySelectorAll('.qopt.selected .qopt-label')].map((el) => el.textContent ?? '');
+}
+
 async function selectedLabels(input: UIQuestion): Promise<string[]> {
   host = document.createElement('div');
   document.body.append(host);
@@ -51,7 +55,7 @@ async function selectedLabels(input: UIQuestion): Promise<string[]> {
   app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
   app.mount(host);
   await nextTick();
-  return [...host.querySelectorAll('.qopt.selected .qopt-label')].map((el) => el.textContent ?? '');
+  return checkedLabels(host);
 }
 
 describe('QuestionCard recommended options', () => {
@@ -115,6 +119,8 @@ describe('QuestionCard multi-select answers', () => {
     await nextTick();
     const card = host;
     return {
+      onAnswer,
+      selected: () => checkedLabels(card),
       async toggle(label: string) {
         const row = [...card.querySelectorAll<HTMLElement>('.qopt')].find((el) => el.querySelector('.qopt-label')?.textContent === label);
         if (row === undefined) throw new Error(`No option ${label} on the card`);
@@ -136,6 +142,25 @@ describe('QuestionCard multi-select answers', () => {
       },
     };
   }
+
+  it('submits only the options left checked after moving with arrows and toggling with Space', async () => {
+    const card = await mountMulti();
+    async function press(key: string) {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      await nextTick();
+    }
+
+    for (const key of [' ', 'ArrowDown', ' ', 'ArrowDown', ' ']) await press(key);
+    expect.soft(card.selected()).toEqual(['Lint', 'Typecheck', 'Tests']);
+    await press('ArrowUp');
+    await press(' ');
+    expect.soft(card.selected()).toEqual(['Lint', 'Tests']);
+    expect(card.onAnswer).not.toHaveBeenCalled();
+    await press('Enter');
+    expect(card.onAnswer).toHaveBeenCalledExactlyOnceWith('q-1', expect.objectContaining({
+      answers: { q_0: { kind: 'multi', optionIds: ['opt_0_0', 'opt_0_2'] } },
+    }));
+  });
 
   it('sends the typed answer together with options ticked after it', async () => {
     const card = await mountMulti();

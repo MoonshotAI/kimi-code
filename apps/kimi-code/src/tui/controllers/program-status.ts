@@ -8,14 +8,16 @@ import type {
   TurnStartedEvent,
 } from '@moonshot-ai/kimi-code-sdk';
 
+import { t } from '#/tui/i18n';
+
 import { PRODUCT_NAME } from '../constant/kimi-tui';
 import type { AppState } from '../types';
 
 const MAX_CHILD_RECORDS = 63;
-const AUTH_BLOCKED: ProgramStatusBlocked = {
+const authBlocked = (): ProgramStatusBlocked => ({
   kind: 'auth',
-  message: 'Sign in to Kimi Code',
-};
+  message: t({ en: 'Sign in to Kimi Code', zh: '登录 Kimi Code' }),
+});
 
 export interface ProgramStatusTerminal {
   setProgramStatus(status: ProgramStatus): void;
@@ -148,13 +150,15 @@ export class ProgramStatusController implements ProgramStatusInteractionTracker 
       case 'failed':
         this.outcome = {
           state: 'error',
-          message: firstLine(event.error?.message) ?? 'Turn failed',
+          message: firstLine(event.error?.message) ?? t({ en: 'Turn failed', zh: '本轮运行失败' }),
         };
         break;
       case 'blocked':
         this.outcome = {
           state: 'error',
-          message: firstLine(event.error?.message) ?? 'Turn blocked by a prompt hook',
+          message:
+            firstLine(event.error?.message) ??
+            t({ en: 'Turn blocked by a prompt hook', zh: '本轮被提示词 Hook 拦截' }),
         };
         break;
     }
@@ -182,7 +186,10 @@ export class ProgramStatusController implements ProgramStatusInteractionTracker 
   }
 
   failRequest(message: string): void {
-    this.outcome = { state: 'error', message: firstLine(message) ?? 'Request failed' };
+    this.outcome = {
+      state: 'error',
+      message: firstLine(message) ?? t({ en: 'Request failed', zh: '请求失败' }),
+    };
     this.refresh();
   }
 
@@ -204,7 +211,12 @@ export class ProgramStatusController implements ProgramStatusInteractionTracker 
   }
 
   failSubagent(agentId: string, message: string): void {
-    this.settleSubagent(agentId, 'error', undefined, firstLine(message) ?? 'Subagent failed');
+    this.settleSubagent(
+      agentId,
+      'error',
+      undefined,
+      firstLine(message) ?? t({ en: 'Subagent failed', zh: '子智能体运行失败' }),
+    );
   }
 
   cancelSubagent(agentId: string): void {
@@ -250,10 +262,10 @@ export class ProgramStatusController implements ProgramStatusInteractionTracker 
         const message =
           firstLine(info.stopReason) ??
           (info.status === 'failed'
-            ? 'Background agent failed'
+            ? t({ en: 'Background agent failed', zh: '后台智能体失败' })
             : info.status === 'timed_out'
-              ? 'Background agent timed out'
-              : 'Background agent was lost');
+              ? t({ en: 'Background agent timed out', zh: '后台智能体超时' })
+              : t({ en: 'Background agent was lost', zh: '后台智能体已丢失' }));
         this.settleSubagent(agentId, 'error', base, message);
         return;
       }
@@ -312,7 +324,7 @@ export class ProgramStatusController implements ProgramStatusInteractionTracker 
 
   private rootStatus(): ProgramStatus {
     if (this.authRequired || this.authBlocks.size > 0) {
-      return { state: 'blocked', app: 'kimi-code', ...AUTH_BLOCKED };
+      return { state: 'blocked', app: 'kimi-code', ...authBlocked() };
     }
     const blocked =
       this.interactionOfKind('permission') ?? this.interactionOfKind('question');
@@ -417,7 +429,7 @@ export class ProgramStatusController implements ProgramStatusInteractionTracker 
       this.children.set(agentId, {
         ...current,
         status,
-        message: message ?? 'Subagent failed',
+        message: message ?? t({ en: 'Subagent failed', zh: '子智能体运行失败' }),
         lastActive,
       });
     }
@@ -460,7 +472,7 @@ function childBase(
       nonEmpty(info.description) ??
       previous?.title ??
       nonEmpty(info.subagentType) ??
-      'Subagent',
+      t({ en: 'Subagent', zh: '子智能体' }),
     lastActive: previous?.lastActive ?? 0,
   };
 }
@@ -482,7 +494,9 @@ function childRank(child: ChildWork, blocked: boolean): number {
 }
 
 function defaultInteractionMessage(kind: 'permission' | 'question'): string {
-  return kind === 'permission' ? 'Approval required' : 'Answer required';
+  return kind === 'permission'
+    ? t({ en: 'Approval required', zh: '需要审批' })
+    : t({ en: 'Answer required', zh: '需要回答' });
 }
 
 function recordId(agentId: string): string {

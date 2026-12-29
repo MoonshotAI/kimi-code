@@ -1,13 +1,16 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { WORKING_TIPS } from '#/tui/components/chrome/working-tips';
 import { AgentSwarmProgressComponent } from '#/tui/components/messages/agent-swarm-progress';
 import type { SessionEventHandler } from '#/tui/controllers/session-event-handler';
+import { DEFAULT_LOCALE, setLocale } from '#/tui/i18n';
 import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
 
 interface ActivityDriver {
   state: TUIState;
   sessionEventHandler: SessionEventHandler;
   updateActivityPane(): void;
+  applyLanguage: KimiTUI['applyLanguage'];
 }
 
 function strip(text: string): string {
@@ -85,6 +88,10 @@ function startSwarmProgress(driver: ActivityDriver, state: TUIState): AgentSwarm
   if (progress === undefined) throw new Error('expected AgentSwarm progress');
   return progress;
 }
+
+afterEach(() => {
+  setLocale(DEFAULT_LOCALE);
+});
 
 describe('updateActivityPane terminal progress', () => {
   it('toggles terminal progress when the activity pane enters and leaves work mode', () => {
@@ -281,6 +288,27 @@ describe('updateActivityPane terminal progress', () => {
 
       state.activitySpinner?.instance.stop();
       driver.sessionEventHandler.clearAgentSwarmProgress();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('applyLanguage', () => {
+  it('shows the tip of a running turn in the new language', () => {
+    vi.useFakeTimers();
+    try {
+      const { driver, state } = makeDriverWithTerminalProgress();
+      const activity = (): string => strip(state.activityContainer.render(200).join('\n'));
+      state.livePane = { ...state.livePane, mode: 'waiting' };
+      driver.updateActivityPane();
+      const tip = WORKING_TIPS.find(({ text }) => activity().includes(text.en));
+
+      driver.applyLanguage('zh');
+
+      expect(tip).toBeDefined();
+      expect(activity()).toContain(tip!.text.zh);
+      state.activitySpinner?.instance.stop();
     } finally {
       vi.useRealTimers();
     }

@@ -20,6 +20,7 @@ import { IAgentCronService } from '#/features/cron/cronService';
 import { ISessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
+import { ISessionAdditionalDirs } from '#/session/additionalDirs/additionalDirs';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
@@ -137,6 +138,33 @@ describe('moving and copying a session', () => {
     expect(moved.accessor.get(ISessionMcpService).callerServers).toEqual(server('second'));
   });
 
+  it('resumes the conversation after a local directory disappears without carrying it to another checkout', async () => {
+    const config = join(worktree, '.kimi-code/local.toml');
+    const text = '[workspace]\nadditional_dir = ["shared"]\n';
+    const shared = join(worktree, 'shared');
+    await mkdir(join(worktree, '.kimi-code'));
+    await mkdir(shared);
+    await writeFile(config, text);
+    await createSession();
+    const moved = await sessions().move({ sessionId: SESSION_ID, workDir: worktree });
+    await ask(moved, 'Remember 42.', say('Noted.'));
+    await stopApp();
+    await removeDirectory(shared);
+    startApp();
+
+    const resumed = (await sessions().resume(SESSION_ID))!;
+    expect(resumed.accessor.get(ISessionAdditionalDirs).missingWarning?.details).toEqual({
+      project_paths: [shared], session_paths: [],
+    });
+    await ask(resumed, 'Which number?', say('42.'));
+    expect(model.requests('main').at(-1)!.view.messages.map((message) => message.text))
+      .toEqual(expect.arrayContaining(['Remember 42.', 'Noted.', 'Which number?']));
+    expect(await readFile(config, 'utf8')).toBe(text);
+
+    const back = await sessions().move({ sessionId: SESSION_ID, workDir: main });
+    expect((await storedMeta(back)).additionalDirs ?? []).toEqual([]);
+  });
+
   it.each(['still open', 'closed'])('returns a session that was %s to its checkout when the new one has a broken local config, and moves it once that is fixed', async (state) => {
     const session = await createSession();
     model.lane('subagent').script(say('Seen.'), bash('pwd'), say('Seen again.'), bash('pwd'), say('Seen from the worktree.'));
@@ -145,11 +173,11 @@ describe('moving and copying a session', () => {
     if (state === 'closed') await sessions().close(SESSION_ID);
     const localConfig = join(worktree, '.kimi-code/local.toml');
     await mkdir(join(worktree, '.kimi-code'));
-    await writeFile(localConfig, '[workspace]\nadditional_dir = ["../shared"]\n');
+    await writeFile(localConfig, '[workspace]\nadditional_dir = 1\n');
 
     await expect(sessions().move({ sessionId: SESSION_ID, workDir: worktree })).rejects.toMatchObject({
       code: 'config.invalid',
-      message: `workspace.additional_dir must exist and be a directory: ${join(root, 'worktrees/shared')}`,
+      message: 'workspace.additional_dir must be an array of strings',
     });
 
     const back = await expectAt(main);
@@ -216,6 +244,35 @@ describe('moving and copying a session', () => {
     await ask(await expectAt(main), 'And back home?', say('Ici.'));
     const userTexts = model.requests('main').at(-1)!.texts('user');
     expect(userTexts.some((text) => text.includes(join(main, 'AGENTS.md')) && text.includes('Answer in French'))).toBe(true);
+  });
+
+  it('tells the model which AGENTS.md to read and which to disregard on returning to the main checkout', async () => {
+    const mainFile = join(main, 'AGENTS.md');
+    const worktreeFile = join(worktree, 'AGENTS.md');
+    await writeFile(mainFile, 'Answer in French.\n');
+    await writeFile(worktreeFile, 'Answer in French.\n');
+    await ask(await createSession(), 'Hello.', say('Bonjour.'));
+    const moved = await sessions().move({ sessionId: SESSION_ID, workDir: worktree });
+    await ask(moved, 'Continue here.', say('Bien.'));
+
+    await sessions().close(SESSION_ID);
+    await writeFile(worktreeFile, 'Answer in German.\n');
+    await ask((await sessions().resume(SESSION_ID))!, 'Continue after the edit.', say('Gut.'));
+    const instructionUpdates = () => model.requests('main').at(-1)!.remindersSinceReply
+      .flatMap((text) => text.split('\n\n'))
+      .map((section) => section.split('\n'))
+      .filter(([heading]) => heading?.includes('AGENTS.md'));
+    expect(instructionUpdates()).toEqual([[expect.stringMatching(/changed.*Read/), `- ${worktreeFile}`]]);
+
+    const back = await sessions().move({ sessionId: SESSION_ID, workDir: main });
+    await ask(back, 'Back home?', say('Oui.'));
+    const returned = instructionUpdates();
+    expect(returned).toHaveLength(2);
+    expect(returned).toContainEqual([expect.stringMatching(/now apply.*Read/), `- ${mainFile}`]);
+    expect(returned).toContainEqual([expect.stringContaining('no longer applicable'), `- ${worktreeFile}`]);
+
+    await ask(back, 'Anything else?', say('Non.'));
+    expect(instructionUpdates()).toEqual([]);
   });
 
   it('keeps the session where it is while a scheduled task or a compaction still belongs to the old checkout', async () => {

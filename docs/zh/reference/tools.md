@@ -164,11 +164,13 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 
 **`TaskList`** 返回后台任务列表，包含 `task_id`、状态、描述、可读的 `Wall time`（已耗时）、ISO 格式的 `started_at`（结束后含 `ended_at`）以及 `output_size_bytes`。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100；超出时会附总数提示）。
 
-**`TaskOutput`** 立即读取后台任务的增量输出，或把当前轮次挂起，直到任务结束、超时或收到 steer 消息。`timeout` 以秒为单位，范围为 0–1500（最多 25 分钟），默认值为 `0`。省略 `timeout` 或传 `0` 时，必须指定 `task_id`，调用会立即返回。仍在运行的任务返回非阻塞快照（`output_status: snapshot`）。
+**`TaskOutput`** 立即读取后台任务的输出，或等待任务结束、超时或收到 steer 消息。`timeout` 以秒为单位，范围为 0–1500（最多 25 分钟）。省略 `timeout` 或传 `0` 时必须指定 `task_id`。任务仍在运行时会立即返回快照（`output_status: snapshot`）。
 
-指定 `task_id` 时，首次读取会在 `[new_output]` 中返回日志末尾最多 32 KiB 的内容。后续读取只把新增内容放入这一段，最多 32 KiB，并可在 `[old_output]` 中附上最多 20 行已读内容。等待超时或被打断时也会返回最新增量。要查看省略的内容，请用 `Read` 分页读取 `output_path` 指向的完整日志。
+指定 `task_id` 后，首次预览在 `[new_output]` 中显示日志末尾最多 32 KiB 的内容，还可能在 `[earlier_context]` 中附上紧邻这段内容的前几行。后续读取在 `[new_output]` 中显示新增内容的末尾最多 32 KiB，并可能在 `[old_output]` 中重复显示已读的内容。两种上下文各自最多 20 行、4 KiB。
 
-不传 `task_id` 且 `timeout` 为正数时，调用时刻运行中的任意一个后台任务结束即返回。如果没有运行中的任务，立即返回。超时不会报错，结果会列出仍在运行的任务。
+超时不会报错，结果会列出仍在运行的任务。等待超时或被打断时，仍会返回指定任务的最新输出。要查看省略的内容，请用 `Read` 分页读取 `output_path` 指向的完整日志。再次调用 `TaskOutput` 不会补发省略的内容。
+
+不传 `task_id` 且 `timeout` 为正数时，调用时正在运行的任意一个任务结束就会返回。如果当前没有运行中的任务，调用会立即返回。
 
 **`TaskStop`** 接受 `task_id` 和可选的 `reason`（默认 `Stopped by TaskStop`），返回任务状态。对已结束的任务也能安全调用。停止后台子代理后，用同一个 `task_id` 调用 `TaskOutput`，可查看子代理已经写出的文字。此时的文字会标注为未完成。如果用户要求继续这项工作，把 `Agent` 启动时返回的 `agent_id` 传给 `Agent` 的 `resume` 参数。
 

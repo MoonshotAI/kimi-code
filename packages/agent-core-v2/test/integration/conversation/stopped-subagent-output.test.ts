@@ -38,6 +38,7 @@ async function stopInvestigation(model: ModelFixtures['model'], background: bool
   );
   let parent = '';
   let persisted = '';
+  let reopened = '';
   await fixtures.agent({ model }, async (agent) => {
     try {
       await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
@@ -72,6 +73,10 @@ async function stopInvestigation(model: ModelFixtures['model'], background: bool
         const resumed = await agent.resumeFromWire();
         try {
           persisted = await resumed.rpc.getTaskOutput({ taskId: task.taskId });
+          model.script(taskOutput(task.taskId), say('Checked again.'));
+          await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Read the saved investigation.' }] });
+          await resumed.untilTurnEnd();
+          reopened = model.requests('main').at(-1)!.texts('tool').at(-1)!;
         } finally {
           await resumed.dispose();
         }
@@ -81,7 +86,7 @@ async function stopInvestigation(model: ModelFixtures['model'], background: bool
       exit.resolve(143);
     }
   });
-  return { parent, persisted };
+  return { parent, persisted, reopened };
 }
 
 test('a stopped subagent hands its unfinished finding and ID to the parent even while its command is exiting', async ({ model }) => {
@@ -100,14 +105,23 @@ test('a stopped background subagent keeps its finding in TaskOutput and after re
   expect(persisted.split(finding)).toHaveLength(2);
 });
 
-test('the parent sees that a long excerpt from a stopped background subagent is unverified', async ({ model }) => {
-  const text = '检查日志中的文件引用。\n'.repeat(1200) + finding;
-  const { parent, persisted } = await stopInvestigation(model, true, text);
+test.for([
+  { cut: 'inside the notice', chars: 10_890, keepsFinding: true },
+  { cut: 'after the finding', chars: 11_400, keepsFinding: true },
+  { cut: 'beyond the context window', chars: 16_000, keepsFinding: false },
+])('a stopped investigation is marked incomplete once when the preview starts $cut', async ({ chars, keepsFinding }, { model }) => {
+  const last = 'Checking the fallback.';
+  const text = finding + '\n' + '查'.repeat(chars) + '\n' + last;
+  const { parent, persisted, reopened } = await stopInvestigation(model, true, text);
+
   expect(persisted).toContain(text);
-  expect(parent).toContain('bytes omitted');
-  expect(parent).toContain('output_path:');
-  expect(parent).toContain(finding);
-  expect(parent).toContain('[partial output]');
-  expect(parent).toContain('incomplete and unverified');
-  expect(parent).not.toContain('[old_output]');
+  for (const output of [parent, reopened]) {
+    expect(output.split('[partial output]')).toHaveLength(2);
+    expect(output.match(/incomplete and unverified/g)).toHaveLength(1);
+    expect(output).toContain(last);
+    expect(output.includes(finding)).toBe(keepsFinding);
+    expect(output.includes('bytes omitted')).toBe(!keepsFinding);
+    expect(output).not.toContain('already seen');
+    expect(output).not.toContain('\uFFFD');
+  }
 });

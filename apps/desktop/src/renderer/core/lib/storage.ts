@@ -79,7 +79,6 @@ export const STORAGE_KEYS = {
   sessionInfoPanel: 'kimi-web.session-info-panel',
   sessionInfoBesidePanel: 'kimi-web.session-info-beside-panel',
   sessionInfoLayout: 'kimi-web.session-info-layout',
-  contextInspector: 'kimi-web.context-inspector',
   browserTabTitle: 'kimi-web.browser-tab-title',
   worktreeSourceByWorkspace: 'kimi-web.worktree-source-by-workspace',
   worktreeUseRemoteByWorkspace: 'kimi-web.worktree-use-remote-by-workspace',

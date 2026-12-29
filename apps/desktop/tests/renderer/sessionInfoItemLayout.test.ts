@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
-import { useContextInspector } from '../../src/renderer/core/composables';
 import { useSessionInfoItemLayout } from '../../src/renderer/core/composables/useSessionInfoItemLayout';
 import {
   canMoveSessionInfoItem,
@@ -14,7 +13,6 @@ import {
 } from '../../src/renderer/core/lib/sessionInfoLayout';
 import {
   loadSessionInfoLayout,
-  safeRemove,
   saveSessionInfoLayout,
   STORAGE_KEYS,
 } from '../../src/renderer/core/lib/storage';
@@ -22,8 +20,6 @@ import { initClientApi, resetClientApi } from '../../src/renderer/client/client/
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';
 import { appSession } from '../../src/renderer/client/testing/worktreeFixtures';
 import { sessionsStore } from '../../src/renderer/client/stores/sessions';
-import { configStore } from '../../src/renderer/client/stores';
-import type { AppConfig, AppConfigPatch, ServerExperimentalFeature, ServerMeta } from '../../src/renderer/core/api';
 import { clientPinia } from '../../src/renderer/client/stores/pinia';
 import {
   __resetUiPluginHostForTests,
@@ -55,53 +51,6 @@ let app: App | undefined;
 let host: HTMLDivElement | undefined;
 const portsToClose: MessagePort[] = [];
 let rpcSeq = 0;
-let metaContextFeature: ServerExperimentalFeature = {
-  id: 'context_inspector',
-  title: 'Context usage',
-  description: 'Context inspector',
-  env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
-  stage: 'beta',
-  effectTiming: 'immediate',
-  enabled: false,
-  active: false,
-  source: 'default',
-  configValue: false,
-};
-
-function buildServerMeta(): ServerMeta {
-  return {
-    protocolVersion: '1',
-    serverVersion: '1.0.0',
-    serverId: 'srv-test',
-    startedAt: '2026-12-26T00:00:00.000Z',
-    homeDir: '/home/dev',
-    capabilities: {},
-    openInApps: [],
-    dangerousBypassAuth: false,
-    experimentalFlags: { context_inspector: metaContextFeature.enabled },
-    experimentalBeta: { profile: 'desktop', enabled: false, source: 'default', env: 'KIMI_CODE_EXPERIMENTAL_FLAG' },
-    experimentalFeatures: [metaContextFeature],
-    backend: 'v2',
-    webTitle: 'Kimi Code',
-  };
-}
-
-const setConfigMock = vi.fn(async (patch: AppConfigPatch): Promise<AppConfig> => {
-  const desktopExp = (patch.experimental as Record<string, Record<string, boolean>> | undefined)?.desktop;
-  if (desktopExp && typeof desktopExp['context_inspector'] === 'boolean') {
-    const on = desktopExp['context_inspector'];
-    metaContextFeature = { ...metaContextFeature, enabled: on, active: on, source: 'config', configValue: on };
-  }
-  return { providers: {} } as AppConfig;
-});
-
-const getMetaMock = vi.fn(async (): Promise<ServerMeta> => buildServerMeta());
-
-async function flushAsync(): Promise<void> {
-  for (let i = 0; i < 24; i++) await Promise.resolve();
-  await nextTick();
-}
-
 function cleanLayout(): void {
   useSessionInfoItemLayout().reloadLayoutFromStorage();
 }
@@ -109,24 +58,6 @@ function cleanLayout(): void {
 beforeEach(() => {
   localStorage.clear();
   cleanLayout();
-  configStore().resetConfig();
-  metaContextFeature = {
-    id: 'context_inspector',
-    title: 'Context usage',
-    description: 'Context inspector',
-    env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
-    stage: 'beta',
-    effectTiming: 'immediate',
-    enabled: false,
-    active: false,
-    source: 'default',
-    configValue: false,
-  };
-  configStore().experimentalBeta = { profile: 'desktop', enabled: false, source: 'default', env: 'KIMI_CODE_EXPERIMENTAL_FLAG' };
-  configStore().experimentalFeatures = [metaContextFeature];
-  setConfigMock.mockClear();
-  getMetaMock.mockClear();
-  useContextInspector().setContextInspectorEnabled(false);
   sessionsStore().setSessions([
     appSession({ id: 's1', title: 'Checkout flow', cwd: ROOT, model: 'Kimi K2.5' }),
   ]);
@@ -163,8 +94,6 @@ beforeEach(() => {
         { role: 'user', count: 3, tokens: 24000 },
       ],
     }),
-    setConfig: setConfigMock,
-    getMeta: getMetaMock,
   }));
 });
 
@@ -178,8 +107,6 @@ afterEach(() => {
   resetClientApi();
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
-  useContextInspector().setContextInspectorEnabled(false);
-  configStore().resetConfig();
   vi.restoreAllMocks();
   document.body.innerHTML = '';
   localStorage.clear();
@@ -384,7 +311,7 @@ describe('session info layout order and storage rules', () => {
     }));
     expect(loadSessionInfoLayout()).toEqual({
       order: ['folders', 'context'],
-      hidden: ['opened-tabs'],
+      hidden: ['context', 'opened-tabs'],
     });
     expect(normalizeSessionInfoLayout('nope')).toEqual({ order: [], hidden: [] });
   });
@@ -418,17 +345,29 @@ describe('session info layout order and storage rules', () => {
     expect(itemLayout.isItemHidden('folders')).toBe(false);
   });
 
-  it('keeps context out of the hidden list even if persisted data or callers ask for it', () => {
-    saveSessionInfoLayout({ order: [], hidden: ['context', 'folders'] });
-    expect(loadSessionInfoLayout().hidden).toEqual(['folders']);
+  it('persists and reloads context in the hidden list like other builtin items', () => {
     const itemLayout = useSessionInfoItemLayout();
-    itemLayout.setItemHidden('context', true);
     expect(itemLayout.isItemHidden('context')).toBe(false);
+
+    itemLayout.setItemHidden('context', true);
+    expect(itemLayout.isItemHidden('context')).toBe(true);
     expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout) ?? '{}')).toEqual({
       order: [],
-      hidden: [],
+      hidden: ['context'],
     });
-    safeRemove(STORAGE_KEYS.sessionInfoLayout);
+
+    itemLayout.setItemHidden('context', false);
+    cleanLayout();
+    expect(itemLayout.isItemHidden('context')).toBe(false);
+
+    saveSessionInfoLayout({ order: [], hidden: ['context', 'folders'] });
+    cleanLayout();
+    expect(loadSessionInfoLayout().hidden).toEqual(['context', 'folders']);
+    expect(itemLayout.isItemHidden('context')).toBe(true);
+
+    itemLayout.resetLayout();
+    expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
+    expect(itemLayout.isItemHidden('context')).toBe(false);
   });
 });
 
@@ -439,6 +378,7 @@ describe('session info layout menu and panel behavior', () => {
     await vi.waitFor(() => {
       expect(panelItemKeys(root)).toEqual([
         'folders',
+        'context',
         'card:sched-demo:tasks',
         'card:ship-check:checks',
         'opened-tabs',
@@ -461,7 +401,7 @@ describe('session info layout menu and panel behavior', () => {
       'available-tabs',
     ]);
     expect(rowEl('context').querySelector('.sil-row-name')?.textContent).toBe('上下文');
-    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('false');
+    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('true');
     expect(rowEl('card:sched-demo:tasks').querySelector('.sil-row-name')?.textContent).toBe('定时任务');
     expect(rowEl('card:ship-check:checks').querySelector('.sil-row-name')?.textContent).toBe('发布检查');
     expect(rowEl('folders').querySelector<HTMLButtonElement>('.sil-move-up')?.disabled).toBe(true);
@@ -494,7 +434,7 @@ describe('session info layout menu and panel behavior', () => {
     ];
     expect(Array.from(menu.querySelectorAll('.sil-row')).map(n => n.getAttribute('data-session-info-key')))
       .toEqual(expected);
-    expect(panelItemKeys(root)).toEqual(expected.filter(key => key !== 'context'));
+    expect(panelItemKeys(root)).toEqual(expected);
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout) ?? '{}') as { order: string[] };
     expect(saved.order.slice(0, 6)).toEqual(expected);
   });
@@ -502,7 +442,7 @@ describe('session info layout menu and panel behavior', () => {
   it('hides and restores items from switches and labels without closing the menu, and keeps other card DOM intact', async () => {
     await seedPluginCards();
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(5));
+    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(6));
 
     await openFromContextMenu();
     const firstCardBefore = root.querySelector('[data-plugin-card="sched-demo:tasks"]')!;
@@ -511,7 +451,7 @@ describe('session info layout menu and panel behavior', () => {
     rowSwitch('card:ship-check:checks').click();
     await nextTick();
     expect(menuEl()).not.toBeNull();
-    expect(panelItemKeys(root)).toEqual(['folders', 'card:sched-demo:tasks', 'opened-tabs']);
+    expect(panelItemKeys(root)).toEqual(['folders', 'context', 'card:sched-demo:tasks', 'opened-tabs']);
     expect(rowSwitch('available-tabs').getAttribute('aria-checked')).toBe('false');
     expect(rowSwitch('card:ship-check:checks').getAttribute('aria-checked')).toBe('false');
     expect(root.querySelector('[data-plugin-card="sched-demo:tasks"]')).toBe(firstCardBefore);
@@ -521,6 +461,7 @@ describe('session info layout menu and panel behavior', () => {
     await nextTick();
     expect(panelItemKeys(root)).toEqual([
       'folders',
+      'context',
       'card:sched-demo:tasks',
       'card:ship-check:checks',
       'opened-tabs',
@@ -540,14 +481,14 @@ describe('session info layout menu and panel behavior', () => {
 
   it('moves opened-tabs and available-tabs independently and renders one inner section per tabs block', async () => {
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(3));
+    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(4));
     await openFromContextMenu();
 
     for (let i = 0; i < 3; i += 1) {
       clickMove('available-tabs', 'up');
       await nextTick();
     }
-    expect(panelItemKeys(root)).toEqual(['available-tabs', 'folders', 'opened-tabs']);
+    expect(panelItemKeys(root)).toEqual(['available-tabs', 'folders', 'context', 'opened-tabs']);
     const tabBlocks = root.querySelectorAll('.si-body > .sit');
     expect(tabBlocks).toHaveLength(2);
     for (const block of tabBlocks) {
@@ -556,97 +497,56 @@ describe('session info layout menu and panel behavior', () => {
     expect(root.querySelectorAll('.sit-section + .sit-section')).toHaveLength(0);
   });
 
-  it('persists context Switch and row label through setExperimentalFlag without legacy storage writes', async () => {
+  it('toggles context via Switch and row label, writes layout storage and keeps state after reload', async () => {
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']));
-    const legacySetItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']));
+    expect(root.querySelector('.si-context')).not.toBeNull();
     await openFromContextMenu();
     expect(rowSwitch('context').disabled).toBe(false);
+    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('true');
 
     rowSwitch('context').click();
-    await flushAsync();
-    expect(setConfigMock).toHaveBeenCalled();
-    const firstPatch = setConfigMock.mock.calls[0]?.[0] as { experimental?: { desktop?: { context_inspector?: boolean } } };
-    expect(firstPatch.experimental?.desktop?.context_inspector).toBe(true);
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
-    expect(metaContextFeature.enabled).toBe(true);
-    expect(root.querySelector('.si-context')).not.toBeNull();
-    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('true');
+    await nextTick();
+    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('false');
+    expect(rowEl('context').classList.contains('is-hidden-item')).toBe(true);
+    expect(root.querySelector('.si-context')).toBeNull();
+    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
+    const savedHidden = JSON.parse(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout) ?? '{}') as { hidden?: string[] };
+    expect(savedHidden.hidden).toEqual(['context']);
+    expect(menuEl()).not.toBeNull();
 
-    await configStore().refreshServerMeta();
-    await flushAsync();
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
-    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('true');
+    cleanLayout();
+    await nextTick();
+    expect(useSessionInfoItemLayout().isItemHidden('context')).toBe(true);
+    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
 
     rowEl('context').querySelector<HTMLButtonElement>('.sil-row-main')!.click();
-    await flushAsync();
-    const lastPatch = setConfigMock.mock.calls.at(-1)?.[0] as { experimental?: { desktop?: { context_inspector?: boolean } } };
-    expect(lastPatch.experimental?.desktop?.context_inspector).toBe(false);
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
-    expect(root.querySelector('.si-context')).toBeNull();
-    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('false');
-
-    const legacyWrites = legacySetItemSpy.mock.calls.filter(([key]) => key === STORAGE_KEYS.contextInspector);
-    expect(legacyWrites).toHaveLength(0);
-    expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout) ?? '{}') as { hidden?: string[] };
-    expect(saved.hidden ?? []).not.toContain('context');
+    await nextTick();
+    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('true');
+    expect(root.querySelector('.si-context')).not.toBeNull();
+    expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
+    const savedAfterShow = JSON.parse(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout) ?? '{}') as { hidden?: string[] };
+    expect(savedAfterShow.hidden ?? []).not.toContain('context');
     expect(menuEl()).not.toBeNull();
   });
 
-  it('disables context Switch under env lock and blocks row label from bypassing lock', async () => {
-    useContextInspector().setContextInspectorEnabled(true);
-    metaContextFeature = { ...metaContextFeature, enabled: true, active: true, source: 'env', configValue: undefined };
-    configStore().experimentalFeatures = [metaContextFeature];
-    const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toContain('context'));
-    await openFromContextMenu();
-    await nextTick();
-
-    expect(rowSwitch('context').disabled).toBe(true);
-    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('true');
-    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
-
-    rowSwitch('context').click();
-    rowEl('context').querySelector<HTMLButtonElement>('.sil-row-main')!.click();
-    await flushAsync();
-    expect(setConfigMock).not.toHaveBeenCalled();
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
-    expect(root.querySelector('.si-context')).not.toBeNull();
-    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('true');
-    expect(setItemSpy.mock.calls.filter(([key]) => key === STORAGE_KEYS.contextInspector)).toHaveLength(0);
-
-    metaContextFeature = { ...metaContextFeature, source: 'default' };
-    configStore().experimentalFeatures = [metaContextFeature];
-    configStore().experimentalBeta = { profile: 'desktop', enabled: false, source: 'env', env: 'KIMI_CODE_EXPERIMENTAL_FLAG' };
-    await nextTick();
-    expect(rowSwitch('context').disabled).toBe(true);
-    rowEl('context').querySelector<HTMLButtonElement>('.sil-row-main')!.click();
-    await flushAsync();
-    expect(setConfigMock).not.toHaveBeenCalled();
-
-    configStore().experimentalBeta = { profile: 'desktop', enabled: false, source: 'default', env: 'KIMI_CODE_EXPERIMENTAL_FLAG' };
-    await nextTick();
-    expect(rowSwitch('context').disabled).toBe(false);
-    rowEl('context').querySelector<HTMLButtonElement>('.sil-row-main')!.click();
-    await flushAsync();
-    expect(setConfigMock).toHaveBeenCalledTimes(1);
-  });
-
-  it('restores default order and hidden items on reset while keeping the context toggle state unchanged', async () => {
+  it('restores default order and all hidden items including context on reset', async () => {
     await seedPluginCards();
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(5));
+    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(6));
     await openFromContextMenu();
     rowSwitch('context').click();
-    await flushAsync();
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+    await nextTick();
+    expect(root.querySelector('.si-context')).toBeNull();
+    clickMove('folders', 'down');
     clickMove('folders', 'down');
     clickMove('folders', 'down');
     rowSwitch('available-tabs').click();
     rowSwitch('card:sched-demo:tasks').click();
     await nextTick();
-    expect(panelItemKeys(root)[0]).not.toBe('folders');
+    expect(panelItemKeys(root)).toEqual(['card:ship-check:checks', 'folders', 'opened-tabs']);
+    const savedBeforeReset = JSON.parse(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout) ?? '{}') as { hidden?: string[] };
+    expect(savedBeforeReset.hidden).toContain('context');
 
     const resetBtn = document.querySelector<HTMLButtonElement>('[data-testid="session-info-reset-layout"]')!;
     resetBtn.click();
@@ -660,7 +560,8 @@ describe('session info layout menu and panel behavior', () => {
       'opened-tabs',
       'available-tabs',
     ]);
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
+    expect(root.querySelector('.si-context')).not.toBeNull();
+    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('true');
     expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
 
     resetBtn.click();
@@ -670,7 +571,7 @@ describe('session info layout menu and panel behavior', () => {
 
   it('closes on Escape restoring trigger focus and on outside mousedown, and reopens with persisted state', async () => {
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(3));
+    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(4));
 
     const sessionInfoBtn = document.querySelector<HTMLButtonElement>('.ch-session-info')!;
     await openFromContextMenu();
@@ -684,7 +585,7 @@ describe('session info layout menu and panel behavior', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(menuEl()).toBeNull());
     expect(document.activeElement).toBe(sessionInfoBtn);
-    expect(panelItemKeys(root)).toEqual(['opened-tabs', 'folders']);
+    expect(panelItemKeys(root)).toEqual(['opened-tabs', 'folders', 'context']);
 
     await openFromKebab();
     expect(rowSwitch('available-tabs').getAttribute('aria-checked')).toBe('false');
@@ -698,16 +599,12 @@ describe('session info layout menu and panel behavior', () => {
 
   it('renders only real adjacent visible blocks so generic sibling rules draw single hairlines', async () => {
     await seedPluginCards();
-    metaContextFeature = { ...metaContextFeature, enabled: true, active: true };
-    configStore().experimentalFeatures = [metaContextFeature];
-    useContextInspector().setContextInspectorEnabled(true);
     const root = mountIntegratedPanel();
     await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(6));
 
     await openFromContextMenu();
     rowSwitch('context').click();
     rowSwitch('card:sched-demo:tasks').click();
-    await flushAsync();
     await nextTick();
 
     const body = root.querySelector('.si-body')!;
@@ -894,7 +791,7 @@ describe('session info layout drag interactions', () => {
 
   it('requires moving past 4px and ignores plain grip clicks without touching storage or visibility', async () => {
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']));
+    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']));
     await openFromContextMenu();
     installPointerEnv();
 
@@ -905,7 +802,7 @@ describe('session info layout drag interactions', () => {
     upAt(start.x, start.y + 3);
     await nextTick();
     expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
-    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
+    expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
 
     rowEl('folders').querySelector<HTMLButtonElement>('.sil-grip')!.click();
     await nextTick();
@@ -917,7 +814,7 @@ describe('session info layout drag interactions', () => {
   it('commits drop once on release with hidden rows in order and reorders panel without rebuilding other cards', async () => {
     await seedPluginCards();
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(5));
+    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(6));
     await openFromContextMenu();
     rowSwitch('card:sched-demo:tasks').click();
     await nextTick();
@@ -936,7 +833,7 @@ describe('session info layout drag interactions', () => {
     await nextTick();
     expect(document.querySelector('[data-testid="session-info-drop-indicator"]')).not.toBeNull();
     expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBe(storageBeforeDrag);
-    expect(panelItemKeys(root)).toEqual(['folders', 'card:ship-check:checks', 'opened-tabs', 'available-tabs']);
+    expect(panelItemKeys(root)).toEqual(['folders', 'context', 'card:ship-check:checks', 'opened-tabs', 'available-tabs']);
 
     const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
     upAt(start.x, 104);
@@ -950,7 +847,7 @@ describe('session info layout drag interactions', () => {
     ]);
     expect(saved.hidden).toEqual(['card:sched-demo:tasks']);
     expect(saved.hidden).not.toContain('context');
-    expect(panelItemKeys(root)).toEqual(['opened-tabs', 'folders', 'card:ship-check:checks', 'available-tabs']);
+    expect(panelItemKeys(root)).toEqual(['opened-tabs', 'folders', 'context', 'card:ship-check:checks', 'available-tabs']);
     expect(menuRowKeys()).toEqual(saved.order);
     expect(menuEl()).not.toBeNull();
     expect(document.querySelector('[data-testid="session-info-drag-ghost"]')).toBeNull();
@@ -960,7 +857,7 @@ describe('session info layout drag interactions', () => {
 
   it('skips storage writes for in-place drops and cancels on Escape without closing popover', async () => {
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']));
+    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']));
     await openFromContextMenu();
     installPointerEnv();
 
@@ -984,7 +881,7 @@ describe('session info layout drag interactions', () => {
     expect(menuEl()!.querySelector('.is-drag-source')).toBeNull();
     expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
     expect(menuRowKeys()).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
-    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
+    expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
     expect(menuEl()).not.toBeNull();
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -993,7 +890,7 @@ describe('session info layout drag interactions', () => {
 
   it('cancels drops outside list bounds and blocks outside mousedown from closing popover mid-drag', async () => {
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']));
+    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']));
     await openFromContextMenu();
     installPointerEnv();
 
@@ -1013,13 +910,13 @@ describe('session info layout drag interactions', () => {
     await nextTick();
     expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
     expect(menuRowKeys()).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
-    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
+    expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
     expect(menuEl()).not.toBeNull();
   });
 
-  it('drags a hidden row to a new position and unhides it there without storing context in hidden', async () => {
+  it('drags a hidden row to a new position and unhides it there', async () => {
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']));
+    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']));
     await openFromContextMenu();
     rowSwitch('available-tabs').click();
     await nextTick();
@@ -1036,12 +933,12 @@ describe('session info layout drag interactions', () => {
     expect(saved.order).toEqual(['available-tabs', 'folders', 'context', 'opened-tabs']);
     expect(saved.hidden).toEqual(['available-tabs']);
     expect(saved.hidden).not.toContain('context');
-    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs']);
+    expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs']);
     expect(rowSwitch('available-tabs').getAttribute('aria-checked')).toBe('false');
 
     rowSwitch('available-tabs').click();
     await nextTick();
-    expect(panelItemKeys(root)).toEqual(['available-tabs', 'folders', 'opened-tabs']);
+    expect(panelItemKeys(root)).toEqual(['available-tabs', 'folders', 'context', 'opened-tabs']);
     expect(menuEl()).not.toBeNull();
   });
 
@@ -1066,7 +963,7 @@ describe('session info layout drag interactions', () => {
 
   it('cancels drop when released left or right of list while y stays inside, and commits when x is inside', async () => {
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']));
+    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']));
     await openFromContextMenu();
     installPointerEnv();
 
@@ -1077,7 +974,7 @@ describe('session info layout drag interactions', () => {
     upAt(760, 230);
     await nextTick();
     expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
-    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
+    expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
 
     downOnGrip('opened-tabs');
     moveTo(1120, 230);
@@ -1086,7 +983,7 @@ describe('session info layout drag interactions', () => {
     upAt(1120, 230);
     await nextTick();
     expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
-    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
+    expect(panelItemKeys(root)).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
 
     downOnGrip('opened-tabs');
     moveTo(900, 104);
@@ -1120,7 +1017,7 @@ describe('session info CSS order visual layout stability', () => {
   it('reorders visual blocks via CSS order without moving existing DOM elements or their order', async () => {
     await seedPluginCards();
     const root = mountIntegratedPanel();
-    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(5));
+    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(6));
     const domBefore = panelDomKeys(root);
     const refsBefore = new Map(domBefore.map(key => [key, root.querySelector(`[data-session-info-item="${key}"]`)]));
 
@@ -1130,7 +1027,7 @@ describe('session info CSS order visual layout stability', () => {
     itemLayout.setItemHidden('available-tabs', true);
     await nextTick();
 
-    expect(panelItemKeys(root)).toEqual(['opened-tabs', 'folders', 'card:sched-demo:tasks', 'card:ship-check:checks']);
+    expect(panelItemKeys(root)).toEqual(['opened-tabs', 'folders', 'context', 'card:sched-demo:tasks', 'card:ship-check:checks']);
     expect(panelDomKeys(root)).toEqual(domBefore.filter(key => key !== 'available-tabs'));
     for (const key of panelDomKeys(root)) {
       expect(root.querySelector(`[data-session-info-item="${key}"]`)).toBe(refsBefore.get(key));
@@ -1139,7 +1036,7 @@ describe('session info CSS order visual layout stability', () => {
     itemLayout.setItemHidden('available-tabs', false);
     await nextTick();
     expect(panelItemKeys(root)).toEqual([
-      'opened-tabs', 'folders', 'card:sched-demo:tasks', 'card:ship-check:checks', 'available-tabs',
+      'opened-tabs', 'folders', 'context', 'card:sched-demo:tasks', 'card:ship-check:checks', 'available-tabs',
     ]);
     for (const key of panelDomKeys(root)) {
       if (key === 'available-tabs') continue;

@@ -366,6 +366,24 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     expect(first!.newOutput).toContain('TAIL\n');
   });
 
+  it('keeps the first line of an unfinished agent result when the saved log has no notice', async () => {
+    const taskId = 'agent-saved001';
+    const finding = 'checkout.ts:73: total mismatch';
+    const restored = restoredTaskService(fixture.channel, [{
+      taskId, kind: 'agent', status: 'lost', description: 'Investigate checkout', startedAt: 0, endedAt: 1,
+    }]);
+    await persistence.appendTaskOutput(taskId, finding + 'x'.repeat(32 * 1024));
+    const tool = new TaskOutputTool(
+      fixture.channel.toolExecutor, restored.manager,
+      { track2: () => {} } as never,
+      { getGoal: () => ({ goal: null }) } as never,
+      { agentId: 'main' } as never,
+    );
+    const output = outputString(await runNativeTool(tool, toolContext('saved_agent', { task_id: taskId })));
+    expect(output).toContain(finding);
+    expect(output).toContain('[partial output]');
+  });
+
   it('counts the omitted bytes up to the first complete character of a new preview', async () => {
     const prefix = 'build started\n错';
     const tail = '误\n' + 'x'.repeat(32 * 1024 - 6) + '\n';

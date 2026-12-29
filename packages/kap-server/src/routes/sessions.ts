@@ -41,6 +41,7 @@ import {
   type IAgentScopeHandle,
   type IDisposable,
   type ISessionScopeHandle,
+  type PromptOrigin,
   type Scope,
   type SessionSummary,
   sessionWarnings,
@@ -51,7 +52,7 @@ import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionT
 import { collectDetachedTaskRefs } from '@moonshot-ai/agent-core-v2/features/task/agent/detachedTasks';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
-import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
+import { createUserMessage } from '@moonshot-ai/core/llm/message';
 import { wrapSystemReminder } from '@moonshot-ai/agent-core-v2/features/reminder/systemReminder';
 import {
   legacySessionMetaScopeOf,
@@ -62,7 +63,7 @@ import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMe
 import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
 import { ErrorCode } from '../protocol/error-codes';
 import { listPendingInteractions } from '../services/conversation/interactionWire';
-import { watchSessionStopPoint } from '../services/sessionWait/sessionStopPoint';
+import { watchSessionStopPoint, type SessionStopPoint } from '../services/sessionWait/sessionStopPoint';
 import type { PendingInteraction } from '../protocol/interaction';
 import type { ConversationService } from '../services/conversation/conversationService';
 import { deleteSessionRequestSchema } from '../protocol/rest-worktree';
@@ -687,13 +688,14 @@ const sessionActions: ActionTable<SessionAction, SessionActionExtra> = {
 async function readWaitSnapshot(
   core: Scope,
   id: string,
+  stopPoint: SessionStopPoint | undefined,
 ): Promise<{
   session: Session;
   pendingInteractions: PendingInteraction[];
+  settled: boolean;
   live: ISessionScopeHandle | undefined;
 }> {
   const live = getLiveSessionById(core.accessor, id);
-  const pendingInteractions = listPendingInteractions(id);
   let baseSession: Session;
   if (live !== undefined) {
     baseSession = await toLiveWireSession(core, live);
@@ -712,11 +714,15 @@ async function readWaitSnapshot(
       resolveSessionFacts(core, id),
     );
   }
-  const session =
-    pendingInteractions.length > 0 && baseSession.pending_interaction === 'none'
-      ? { ...baseSession, pending_interaction: pendingInteractions[0]!.kind }
-      : baseSession;
-  return { session, pendingInteractions, live };
+  const pendingInteractions = listPendingInteractions(id);
+  const session: Session = {
+    ...baseSession,
+    pending_interaction: pendingInteractions.some(item => item.kind === 'approval')
+      ? 'approval'
+      : pendingInteractions[0]?.kind ?? 'none',
+  };
+  const settled = stopPoint?.reached(pendingInteractions) ?? true;
+  return { session, pendingInteractions, settled, live };
 }
 
 async function persistSessionWrites(live: ISessionScopeHandle | undefined): Promise<void> {
@@ -738,11 +744,9 @@ async function waitSessionAction(
   const stopPoint = watchedSession === undefined
     ? undefined
     : watchSessionStopPoint(watchedSession, id, () => onStopPoint());
-  const atStopPoint = (pendingInteractions: readonly PendingInteraction[]): boolean =>
-    stopPoint === undefined || stopPoint.reached() || pendingInteractions.length > 0;
   try {
-    const initial = await readWaitSnapshot(core, id);
-    if (atStopPoint(initial.pendingInteractions)) {
+    const initial = await readWaitSnapshot(core, id, stopPoint);
+    if (initial.settled) {
       await persistSessionWrites(initial.live);
       reply.send(
         okEnvelope(
@@ -818,15 +822,15 @@ async function waitSessionAction(
       const timer = setTimeout(() => finish('timeout'), timeoutMs);
       disposables.push(toDisposable(() => clearTimeout(timer)));
 
-      if (atStopPoint(listPendingInteractions(id))) finish('settled');
+      if (stopPoint?.reached() ?? true) finish('settled');
     });
 
     if (outcome === 'aborted') {
       return;
     }
 
-    const after = await readWaitSnapshot(core, id);
-    const settled = outcome === 'settled' || atStopPoint(after.pendingInteractions);
+    const after = await readWaitSnapshot(core, id, stopPoint);
+    const settled = outcome === 'settled' || after.settled;
     if (settled) await persistSessionWrites(after.live);
     reply.send(
       okEnvelope(
@@ -1090,14 +1094,12 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
     }
 
     loop.continueTurn([
-      historyEntryFromContext({
-        role: 'user',
-        content: [{ type: 'text', text: wrapSystemReminder(CONTINUE_INTERRUPTED_REMINDER) }],
+      createUserMessage(wrapSystemReminder(CONTINUE_INTERRUPTED_REMINDER), {
         origin: {
           kind: 'injection',
           variant: 'turn_continue',
-          ownerPromptId: finalState.ownerPromptId,
-        },
+          ...(finalState.ownerPromptId === undefined ? {} : { ownerPromptId: finalState.ownerPromptId }),
+        } as PromptOrigin,
       }),
     ]);
     requestLog(req)?.info({ session_id: id, action: 'continue' }, 'session action completed');
@@ -1133,23 +1135,13 @@ async function predictPromptAction(
     return;
   }
   const disconnected = (): boolean => req.raw?.aborted === true || reply.raw?.destroyed === true;
-  const onAborted = (): void => {
-    service.cancel(body.prediction_id, 'disconnect');
-  };
-  req.raw?.once('aborted', onAborted);
-  reply.raw?.once('close', onAborted);
-  try {
-    if (disconnected()) return;
-    const prediction = await service.predict({
-      predictionId: body.prediction_id,
-      expectedTurnId: body.expected_turn_id,
-    });
-    if (!disconnected()) {
-      reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction }), req.id));
-    }
-  } finally {
-    req.raw?.off('aborted', onAborted);
-    reply.raw?.off('close', onAborted);
+  if (disconnected()) return;
+  const prediction = await service.predict({
+    predictionId: body.prediction_id,
+    ...(body.expected_turn_id === undefined ? {} : { expectedTurnId: body.expected_turn_id }),
+  });
+  if (!disconnected()) {
+    reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction }), req.id));
   }
 }
 

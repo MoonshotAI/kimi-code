@@ -172,7 +172,6 @@ kimi
 | `KIMI_CODE_REPEAT_BREAKER` | 同一工具调用连续重复多次时，是否注入提醒并最终强制停止该轮。未设置时保持开启 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off`；其他值忽略 |
 | `KIMI_CODE_SESSION_LOCK` | 本进程是否使用跨进程会话锁，防止两个 Kimi Code 进程同时写同一会话。未设置时保持开启；锁记录的 hostname 与当前环境不一致时会自动回收该锁。跨机器或容器共享同一会话目录时，应保证只有一个实例写入，或关闭此开关；关闭后回到加锁前的行为，多个进程同时写入时会话历史可能交错 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off`；其他值忽略 |
 | `KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW` | 在 "Ask When Needed" 和 "Never Ask" 模式下启用实验性工具审批复核，审查 "Always Ask" 模式下会请你审批的 `Bash` 和 MCP 工具调用（持久配置等价于在 `config.toml` 的 `[experimental.cli]` 或 `[experimental.desktop]` 下设置 `auto_review = true`），详见 [`auto_review` 配置](./config-files.md#auto-review) | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
-| `KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR` | 在桌面端和 Web UI 中启用 Beta 阶段的上下文用量圆环与组成查看（持久配置等价于在 `config.toml` 的 `[experimental.desktop]` 或 `[experimental.cli]` 下设置 `context_inspector = true`；桌面端不会读取登录 Shell 启动脚本中导出的 `KIMI_CODE_EXPERIMENTAL_*`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_NOTIFY_USER` | 在 TUI `Updates` 面板、桌面端和 Web UI 中启用实验性的 `NotifyUser` 进展更新（持久配置等价于在 `config.toml` 的 `[experimental.cli]`（`kimi` / `kimi web`）或 `[experimental.desktop]`（桌面端）下设置 `notify_user = true`，对新建会话生效） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION` | 在 TUI、桌面端和 Web UI 中启用 Beta 阶段的下一条提示词预测，在轮次正常完成后显示建议（持久配置等价于在 `config.toml` 的 `[experimental.cli]` 或 `[experimental.desktop]` 下设置 `prompt_prediction = true`），详见[提示词预测](../guides/interaction.md#提示词预测（beta）) | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_SESSION_MENTIONS` | 在桌面端和 Web UI 中启用实验性的 `@` 引用会话功能（持久配置等价于在 `config.toml` 的 `[experimental.desktop]` 或 `[experimental.cli]` 下设置 `session_mentions = true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
@@ -188,7 +187,7 @@ kimi
 | `KIMI_MCP_MAX_STDIO_MESSAGE_BYTES` | stdio MCP server 单条消息的最大字节数；优先级高于 `[mcp] max_stdio_message_bytes`（默认 `33554432`，即 32 MiB） | `1` 到 `536870888` 的整数；非法值被忽略 |
 | `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` | workspace 级 MCP server 首次连接失败或意外断连后，首次自动重连前的等待时间（毫秒）；优先级高于配置文件 | `1` 到 `2147483647` 的整数；非法值被忽略 |
 | `KIMI_MCP_RECONNECT_MAX_DELAY_MS` | workspace 级 MCP server 自动重连退避等待的上限（毫秒）；优先级高于配置文件 | `1` 到 `2147483647` 的整数；非法值被忽略 |
-| `KIMI_CODE_TRUST_WORKSPACE` | 将当前项目标记为受信任，等效于在交互式信任提示中选择 "Trust and continue"；按进程生效，不写入持久化的信任记录。该变量与 [`[workspace] require_trust`](./config-files.md#workspace-trust) 相互独立；后者为 `false` 时，假值不会重新启用信任机制 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
+| `KIMI_CODE_TRUST_WORKSPACE` | 将当前工作区标记为受信任，等效于在交互式信任提示中选择 "Trust and continue"；按进程生效，不写入持久化的信任记录。该变量与 [`[workspace] require_trust`](./config-files.md#workspace-trust) 相互独立；后者为 `false` 时，假值不会重新启用信任机制 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_LOOP_MAX_STEPS_PER_TURN` | Agent 单轮最大步数，优先级高于 `config.toml` 的 `[loop_control] max_steps_per_turn`；`0` 表示无上限 | 非负整数；非法值被忽略 |
 | `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP` | 单步失败后的最大总尝试次数（含首次尝试），优先级高于 `config.toml` 的 `[loop_control] max_attempts_per_step` | 非负整数；非法值被忽略 |
 | `KIMI_LOOP_COMPACTION_TRIGGER_RATIO` | 触发上下文自动压缩的用量比例，优先级高于 `config.toml` 的 `[loop_control] compaction_trigger_ratio` | `0.5` 到 `0.99`（含边界）的数字；非法值被忽略 |
@@ -208,7 +207,7 @@ kimi
 | `KIMI_MODEL_THINKING_KEEP` | 保留思考透传；`kimi` 以 `thinking.keep` 发送，`anthropic` 以 `clear_thinking_20251015` 编辑发送；覆盖 `[thinking] keep` | API 接受的值，如 `all`；传入关值（`false`/`0`/`no`/`off`/`none`/`null`）可禁用 |
 | `KIMI_CODE_MODEL_STREAM` | 当前活跃模型的 LLM 请求是否使用流式；设为假值时改用非流式（每次请求一次性返回完整回复），全局生效（不依赖 `KIMI_MODEL_NAME`），按字段优先于 `config.toml` 的 `[model_overrides] stream`，不写回配置文件 | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off`；空白视为未设置，非法值报错 |
 | `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS` | `openai` / `openai-responses` / `anthropic` 协议的 LLM 请求等待响应头（首字节）的最长时间（毫秒），替代 HTTP 客户端默认的 300 秒响应头超时——长时间非流式 thinking 可调大；未设置保持默认；SDK 自身的总请求超时（默认 10 分钟）仍对单次尝试生效；`google-genai` 不支持（其 SDK 没有 dispatcher 配置项）；SOCKS 代理下不生效（请求仍走代理） | 正整数，不超过 2147483647；非法值会使请求失败 |
-| `KIMI_CODE_NO_AUTO_UPDATE` | 完全禁用更新预检：不检查、不后台安装、不提示。同时兼容旧名 `KIMI_CLI_NO_AUTO_UPDATE` | 真值：`1`/`true`/`yes`/`on` |
+| `KIMI_CODE_NO_AUTO_UPDATE` | 关闭常规更新检查、提示和后台安装。启动交互式会话时，CLI 仍可能联网检查最低版本要求。如果看到 `Kimi Code Upgrade Required`，可在 10 秒倒计时结束后选择 `Skip for this run` 继续使用当前版本。下次启动时可能再次提示。旧名 `KIMI_CLI_NO_AUTO_UPDATE` 仍然有效。 | 真值：`1`/`true`/`yes`/`on` |
 | `KIMI_CODE_CLIPBOARD_OSC52` | 复制时同时交给终端（OSC 52），远程连接下复制不生效时可以试试。tmux 中还需设置 `set -g set-clipboard on` | `1` 表示启用 |
 | `KIMI_CODE_TUI_ANIMATION_FPS` | 终端界面中进行中标题扫光的帧率 | `1` 到 `60` 的整数；非法值被忽略，并在启动时提示 |
 | `KIMI_CODE_TUI_FULL_SCREEN` | 在当前进程中覆盖 `tui.toml` 的 `tui_mode` | 真值（`1`/`true`/`yes`/`on`）为 `fullscreen`，假值（`0`/`false`/`no`/`off`）为 `regular` |

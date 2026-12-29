@@ -128,15 +128,20 @@ export class Session {
     return this.resumeState;
   }
 
+  /** @internal */
+  useSummary(summary: ResumedSessionSummary): void {
+    this._workDir = summary.workDir;
+    this.summary = summary;
+    this.resumeState = resumeStateFromSummary(summary);
+  }
+
   async reloadSession(options?: ReloadSessionOptions): Promise<ResumedSessionSummary> {
     this.ensureOpen();
     const summary = await this.rpc.reloadSession({
       sessionId: this.id,
       forcePluginSessionStartReminder: options?.forcePluginSessionStartReminder,
     });
-    this._workDir = summary.workDir;
-    this.summary = summary;
-    this.resumeState = resumeStateFromSummary(summary);
+    this.useSummary(summary);
     return summary;
   }
 
@@ -146,9 +151,7 @@ export class Session {
       sessionId: this.id,
       workDir,
     });
-    this._workDir = summary.workDir;
-    this.summary = summary;
-    this.resumeState = resumeStateFromSummary(summary);
+    this.useSummary(summary);
     return summary;
   }
 
@@ -181,9 +184,7 @@ export class Session {
     this.ensureOpen();
     this.staleReloadHandler = handler;
     this.rpc.setStaleReloadHandler(this.id, async (summary) => {
-      this._workDir = summary.workDir;
-      this.summary = summary;
-      this.resumeState = resumeStateFromSummary(summary);
+      this.useSummary(summary);
       await this.staleReloadHandler?.();
     });
   }
@@ -302,7 +303,7 @@ export class Session {
 
   async predictNextPrompt(input: {
     predictionId: string;
-    expectedTurnId: number;
+    expectedTurnId?: number;
   }): Promise<string | null> {
     this.ensureOpen();
     return this.rpc.predictNextPrompt({ sessionId: this.id, ...input });

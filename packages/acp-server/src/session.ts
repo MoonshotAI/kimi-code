@@ -13,7 +13,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HookResult, onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type TodoItem } from '@moonshot-ai/agent-core-v2';
+import { HookResult, McpServerStatusChanged, onCoreLoopEvent, promptDisplayTextFromContentParts, toKimiErrorPayload, type ContextMessage, type IEventBus, type ISessionMediaStore, type PermissionMode, type SentPrompt, type TodoItem } from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -25,6 +25,7 @@ import {
   type ContentPart,
   type IDisposable,
   type Klient,
+  type McpServerEntry,
   type SessionEventPayloads,
   type SessionHandle,
   type SkillSummary,
@@ -45,11 +46,13 @@ import {
   ACP_BUILTIN_SLASH_COMMANDS,
   type AcpBuiltinSlashCommandName,
   runBuiltinSlashCommand,
+  type TakenBack,
 } from './builtin-commands';
 import { buildSessionConfigOptions } from './config-options';
 import { acpBlocksToContentParts, displayBlockToDiff, imageUrls, materializePromptImageParts, unreadableAttachments } from './convert';
 import {
   acpToolCallId,
+  answerForCoreTurnOutcome,
   answerForTurnEnd,
   assistantDeltaToSessionUpdate,
   availableCommandsUpdateNotification,
@@ -80,15 +83,25 @@ import { AcpInteractionBridge } from './interaction-bridge';
 import { LiveToolArgs } from './live-args';
 import { LiveToolOutput } from './live-output';
 import { log } from './log';
+import { mcpFailureMessage } from './mcp-failures';
 import { projectModelCatalog } from './model-catalog';
 import { ACP_MODES, type AcpModeId, acpModeToToggles, DEFAULT_MODE_ID } from './modes';
-import { projectHistoryToSessionUpdates, readImages, readShownImages } from './replay';
+import { projectHistoryToSessionUpdates, readImages, readShownImages, sentTexts } from './replay';
 import { buildAcpSkillSlashCommands, detectSlashIntent } from './slash';
+
+const MCP_START_WAIT_MS = 1000;
+const MCP_RECONNECT_WAIT_MS = 10_000;
+const MCP_PENDING_POLL_MS = 2000;
 
 function leadingText(blocks: readonly ContentBlock[]): string | undefined {
   const first = blocks[0];
   if (first !== undefined && first.type === 'text') return first.text;
   return undefined;
+}
+
+/** The text and the names of the files that follow a command, as the user reads them. */
+function attachedText(blocks: readonly ContentBlock[]): string {
+  return promptDisplayTextFromContentParts(acpBlocksToContentParts(blocks).filter(({ type }) => type === 'text')).trim();
 }
 
 function busy(): RequestError {
@@ -99,6 +112,7 @@ function isBlankText(block: ContentBlock): boolean {
   return block.type === 'text' && block.text.trim().length === 0;
 }
 
+const CONTENT_REJECTION = /\brequest was rejected because it was considered high risk\b/i;
 const MISSING_MODEL_FAILURE = /Model (not set|".*" is not configured)/;
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
@@ -227,6 +241,11 @@ export class AcpSession {
   private currentModelName = '';
   private replacedModel: ReplacedModel | undefined;
   private disposed = false;
+  private readonly mcpFailures = new Map<string, NodeJS.Timeout | undefined>();
+  private readonly connectedMcpServers = new Set<string>();
+  private readonly shownMcpFailures = new Set<string>();
+  private mcpWarningsHeld = false;
+  private pendingMcpPoll: NodeJS.Timeout | undefined;
   private configWarnings: readonly string[] = [];
   private shownConfigWarnings: ReadonlySet<string> = new Set();
   private reportedUnavailableModelId: string | undefined;
@@ -282,6 +301,8 @@ export class AcpSession {
     private readonly notices = false,
     private readonly resolveTranscript?: (sessionId: string) => Promise<readonly ContextMessage[] | undefined>,
     private readonly choices?: EngineChoices,
+    private readonly sentPrompts: (sessionId: string) => readonly SentPrompt[] = () => [],
+    private readonly undoTurns?: (sessionId: string, turns: number) => Promise<readonly TodoItem[] | undefined>,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
@@ -381,6 +402,10 @@ export class AcpSession {
         if (blocked !== true && failed !== true) return;
         const title = `${hookEvent} hook ${blocked === true ? 'blocked' : 'failed'}`;
         this.emitWarning(title, content, blocked === true ? `${title}: ${content}` : undefined);
+      }),
+      bus.subscribe(McpServerStatusChanged, ({ server }) => {
+        this.noteMcpServer(server);
+        this.reportWarnings();
       }),
       onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -504,11 +529,21 @@ export class AcpSession {
   }
 
   adoptAgentStartedTurns(previous: AcpSession): void {
+    for (const name of previous.connectedMcpServers) this.connectedMcpServers.add(name);
     this.replacedModel = previous.replacedModel;
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
     for (const [key, result] of previous.finishedCalls) this.finishedCalls.set(key, result);
     for (const key of previous.detachedCalls) this.detachedCalls.add(key);
     for (const [key, { card }] of previous.openCards) this.openCards.set(key, { card: withoutTerminals(card), shown: false });
+  }
+
+  holdMcpWarnings(hold: boolean): void {
+    this.mcpWarningsHeld = hold;
+    if (!hold) this.reportWarnings();
+  }
+
+  adoptReportedMcpServers(previous: AcpSession): void {
+    for (const name of previous.shownMcpFailures) this.shownMcpFailures.add(name);
   }
 
   adoptCards(previous: AcpSession): void {
@@ -519,6 +554,8 @@ export class AcpSession {
 
   dispose(): void {
     this.disposed = true;
+    for (const wait of this.mcpFailures.values()) clearTimeout(wait);
+    clearTimeout(this.pendingMcpPoll);
     this.cancelPrompt();
     const driver = this.driver;
     if (driver !== undefined) {
@@ -652,6 +689,7 @@ export class AcpSession {
     await this.emitAvailableCommandsUpdate();
     for (const warning of policyWarnings) this.emitWarning('Managed policy', warning);
     await this.readConfigWarnings();
+    await this.readMcpFailures();
     if (this.modelCatalogStale) await this.modelCatalogChanged();
     this.reportWarnings();
   }
@@ -678,10 +716,11 @@ export class AcpSession {
 
   private reportWarnings(): void {
     if (this.disposed || !this.knownToClient) return;
-    if (!this.notices && this.driver !== undefined && !this.driver.settled) return;
+    if (!this.notices && (this.hasRunningTurn() || this.compacting || this.compactionPrompts.size > 0)) return;
     this.reportReplacedModel();
     this.reportUnavailableModel();
     this.reportConfigWarnings();
+    this.reportMcpFailures();
   }
 
   private async readConfigWarnings(): Promise<void> {
@@ -693,6 +732,55 @@ export class AcpSession {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  private async readMcpFailures(): Promise<void> {
+    if (!this.knownToClient) return;
+    try {
+      for (const server of await this.agent.getMcpServers()) this.noteMcpServer(server);
+    } catch (error) {
+      if (!this.knownToClient) return;
+      log.warn('acp: could not read the MCP server status', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private noteMcpServer({ name, status }: Pick<McpServerEntry, 'name' | 'status'>): void {
+    if (this.disposed) return;
+    if (status === 'pending') {
+      if (!this.shownMcpFailures.has(name)) this.pollPendingMcpServers();
+      return;
+    }
+    if (status === 'connected') this.connectedMcpServers.add(name);
+    if (status !== 'failed') {
+      clearTimeout(this.mcpFailures.get(name));
+      this.mcpFailures.delete(name);
+      return;
+    }
+    if (this.mcpFailures.has(name)) return;
+    const wait = this.connectedMcpServers.has(name) ? MCP_RECONNECT_WAIT_MS : MCP_START_WAIT_MS;
+    this.mcpFailures.set(name, setTimeout(() => {
+      this.mcpFailures.set(name, undefined);
+      this.reportWarnings();
+    }, wait));
+  }
+
+  private pollPendingMcpServers(): void {
+    this.pendingMcpPoll ??= setTimeout(() => {
+      this.pendingMcpPoll = undefined;
+      void this.readMcpFailures();
+    }, MCP_PENDING_POLL_MS);
+  }
+
+  private reportMcpFailures(): void {
+    if (this.mcpWarningsHeld) return;
+    const unseen = [...this.mcpFailures].filter(([name]) => !this.shownMcpFailures.has(name));
+    if (unseen.every(([, wait]) => wait !== undefined)) return;
+    const names = unseen.filter(([name, wait]) => wait === undefined || !this.connectedMcpServers.has(name)).map(([name]) => name);
+    for (const name of names) this.shownMcpFailures.add(name);
+    this.emitWarning('MCP server not connected', mcpFailureMessage(names));
   }
 
   private reportConfigWarnings(): void {
@@ -757,8 +845,8 @@ export class AcpSession {
       const intent = detectSlashIntent(text, commands.skillCommandMap);
       if (intent.kind === 'builtin') {
         return intent.name === 'compact'
-          ? this.driveCompaction(intent.args)
-          : this.driveBuiltinCommand(intent.name, commands.commands);
+          ? this.driveCompaction([intent.args, attachedText(blocks.slice(1))].filter((part) => part !== '').join(' '))
+          : this.driveBuiltinCommand(intent.name, commands.commands, intent.args);
       }
       if (intent.kind === 'skill') {
         const attached = await this.preparePromptContent(blocks.slice(1).filter((block) => !isBlankText(block)));
@@ -882,6 +970,7 @@ export class AcpSession {
   private async driveBuiltinCommand(
     name: Exclude<AcpBuiltinSlashCommandName, 'compact'>,
     availableCommands: readonly AvailableCommand[],
+    args: string,
   ): Promise<PromptResponse> {
     let text: string;
     try {
@@ -896,6 +985,8 @@ export class AcpSession {
           thinkingEnabled: this.currentThinkingLevel !== 'off',
           modeId: this.currentModeId,
           availableCommands,
+          args,
+          takeBack: (count) => this.takeBack(count),
         },
       );
     } catch (error) {
@@ -908,6 +999,40 @@ export class AcpSession {
     }
     await this.conn.sessionUpdate(this.localMessage(text));
     return { stopReason: 'end_turn' };
+  }
+
+  private async takeBack(count: number): Promise<TakenBack> {
+    if (this.undoTurns === undefined) throw new Error('This host cannot take back messages.');
+    const messages = this.sentPrompts(this.sessionId);
+    const turns = count - messages.slice(-count).filter(({ outcome }) => outcome === 'blocked').length;
+    if (turns === 0) {
+      const reached = messages.findLastIndex(({ outcome }) => outcome !== 'blocked');
+      return { enough: reached < 0 ? undefined : messages.length - reached };
+    }
+    const { skillCommandMap } = this.resolveCommands();
+    const sent = async (): Promise<string[]> => {
+      const { history } = await this.agent.getContext();
+      return sentTexts(history.map((message) => ({ ...toCoreMessage(toLlmMessage(message)), origin: message.origin })), skillCommandMap);
+    };
+    const before = await sent();
+    const modeBefore = this.currentModeId;
+    const todos = await this.undoTurns(this.sessionId, turns);
+    if (todos !== undefined) this.emit(todoListToSessionUpdate(this.sessionId, todos));
+    const mode = this.readMode?.();
+    if (mode === 'plan' && modeBefore !== 'plan') await this.setMode('plan');
+    else if (mode !== undefined && mode !== this.currentModeId) await this.publishMode(mode);
+    void this.emitUsageUpdate();
+    return { first: before[(await sent()).length] ?? '' };
+  }
+
+  private adviceOnRejection(message: string): string {
+    if (!CONTENT_REJECTION.test(message)) return message;
+    const sent = this.sentPrompts(this.sessionId);
+    const accepted = sent.findLastIndex(({ outcome, error }) => outcome === 'ended' || (outcome === 'failed' && !CONTENT_REJECTION.test(error ?? '')));
+    const count = sent.length - 1 - accepted;
+    const kept = `${message.replace(/\.?\s*$/, '')}. The rejected content stays in this session, so later messages can be rejected too.`;
+    if (count === 0) return `${kept} Start a new session to go on.`;
+    return `${kept} Send ${count > 1 ? `/undo ${count}` : '/undo'} to go back to before it. If messages are still rejected after that, ${accepted < 0 ? '' : `take back more with /undo ${count + 1}, or `}start a new session.`;
   }
 
   private async driveCompaction(instruction: string): Promise<PromptResponse> {
@@ -932,6 +1057,7 @@ export class AcpSession {
       if (!compaction.cancelRequested) this.emitLocalChunk(builtinCommandFailure('compact', error));
     } finally {
       this.compactionPrompts.delete(compaction);
+      this.reportWarnings();
     }
     return { stopReason: compaction.cancelRequested ? 'cancelled' : 'end_turn' };
   }
@@ -1025,13 +1151,12 @@ export class AcpSession {
       this.settleAbandonedSteerDriver(driver);
       return;
     }
-    const reason = turnOutcomeReason(event.outcome);
     const error = event.outcome.type === 'failed' && event.outcome.error !== undefined
       ? toKimiErrorPayload(event.outcome.error)
       : undefined;
     const answer: TurnEndAnswer = driver.cancelRequested === true
       ? { stopReason: 'cancelled' }
-      : answerForTurnEnd(reason, error);
+      : answerForCoreTurnOutcome(event.outcome, error);
     this.finishDriverTurn(driver, answer, error);
   }
 
@@ -1454,6 +1579,7 @@ export class AcpSession {
     this.compacting = false;
     this.emitLocalChunk(formatCompactionCompleted(event.result));
     void this.emitUsageUpdate();
+    this.reportWarnings();
   }
 
   private onCompactionStopped(): void {
@@ -1474,6 +1600,7 @@ export class AcpSession {
     if (this.stoppedCompaction === undefined) return;
     this.stoppedCompaction = undefined;
     this.emitLocalChunk('Compaction cancelled.');
+    this.reportWarnings();
   }
 
   private hasRunningTurn(): boolean {
@@ -1500,6 +1627,7 @@ export class AcpSession {
     this.driver?.pendingSteeredTurnIds.delete(event.turnId);
     if (this.agentStartedTurnIds.delete(event.turnId)) {
       void this.emitUsageUpdate();
+      this.reportWarnings();
       return;
     }
     const driver = this.driverFor(event.turnId);
@@ -1555,7 +1683,7 @@ export class AcpSession {
     this.settleDriver(driver, () => {
       if ('error' in answer) {
         const { code, message, data } = answer.error;
-        driver.reject(new RequestError(code, this.explainFailure(message), data));
+        driver.reject(new RequestError(code, this.adviceOnRejection(this.explainFailure(message)), data));
         return;
       }
       driver.resolve({ stopReason: answer.stopReason });
@@ -1631,6 +1759,11 @@ export class AcpSession {
     if (driver?.turnId !== undefined) await this.promptAnswered;
   }
 
+  stopWork(): void {
+    this.ending = true;
+    this.cancel();
+  }
+
   async prepareToEnd(): Promise<void> {
     this.ending = true;
     this.abortPendingPrompts();
@@ -1664,6 +1797,8 @@ export class AcpSession {
     }
     const driver = this.driver;
     if (driver === undefined || driver.settled) return;
+    const alreadyStopping = this.ending && driver.cancelRequested;
+    if (alreadyStopping) return;
     driver.cancelRequested = true;
     for (const promptId of driver.steeredPromptIds) {
       void this.agent.cancel({ promptId }).catch(() => {});

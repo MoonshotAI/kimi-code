@@ -88,6 +88,7 @@ describe('createInteractiveTui', () => {
       ...(tuiDom ? ['colorMode'] : []),
       'copyOnSelect',
       'copySelection',
+      'labels',
       'onRightClickPaste',
       'openUrl',
       'refocusMouseGuardMs',

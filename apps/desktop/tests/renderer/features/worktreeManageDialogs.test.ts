@@ -214,6 +214,9 @@ describe('deletion progress and result', () => {
       entry('kimi/a', 'worktreeManage.stateDeleted'),
       entry('kimi/b', 'worktreeManage.stateDeleted'),
     ]);
+    const [failedItem, ...deletedItems] = within(dialog()).getAllByRole('listitem');
+    expect(failedItem!.querySelector('[data-icon="exclamation"]')).not.toBeNull();
+    expect(deletedItems.map((item) => item.querySelector('[data-icon="exclamation"]'))).toEqual([null, null]);
     expect(dialogText()).not.toContain('Directory not empty');
     expect(worktreesStore().removals.map((entry) => [entry.path, entry.state, entry.reason, entry.output])).toEqual([
       ['/wt/c', 'failed', 'in_use', 'Directory not empty'],

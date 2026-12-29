@@ -14,7 +14,7 @@ import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/conte
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
-import type { Message as LoopMessage } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type Message as LoopMessage } from '@moonshot-ai/core/llm/message';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
 import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, removeDirectory, slashPathOf, until } from '@moonshot-ai/testkit/fixtures';
@@ -22,6 +22,7 @@ import type { KapFrame, KapHarness, KapItem } from '@moonshot-ai/testkit/kap';
 import { startKimiServices } from '@moonshot-ai/testkit/services';
 import {
   agent,
+  askUserQuestion,
   bash,
   fakeModelConfig,
   held,
@@ -96,7 +97,6 @@ import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvi
 import { TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
-import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import type { ConversationItem, ConversationTurnsPage } from '../src/protocol/conversation';
 import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
 import { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
@@ -114,10 +114,6 @@ import { PRODUCT_DEFAULT_READ_MODEL, settleSessionIndexReadModel } from './helpe
 import { ensureMainAgent } from '../src/transport/mainAgent';
 import { readAgentState, readContextState, readGoalState } from '../src/transport/ws/v1/agentState';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
-
-function historyEntries(messages: readonly ContextMessage[]) {
-  return messages.map(historyEntryFromContext);
-}
 
 interface Envelope<T> {
   code: number;
@@ -2876,7 +2872,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('rejects unsupported actions and serves prediction actions with disconnect cancellation', async () => {
+  it('rejects unsupported actions and serves prediction actions without disconnect cancellation', async () => {
     const { body } = await postJson<null>('/api/v1/sessions/sess_missing:delete');
     expect(body.code).toBe(40401);
 
@@ -2934,13 +2930,13 @@ describe('server-v2 /api/v1/sessions', () => {
     } as never).catch(() => undefined);
     await vi.waitFor(() => expect(predict).toHaveBeenCalledOnce());
     abortController.abort();
-    await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith('disconnect-me', 'disconnect'));
     releasePrediction();
     await request;
     await predictionSettled;
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
+    expect(cancel).not.toHaveBeenCalledWith('disconnect-me', 'disconnect');
 
     const coldCreated = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const coldId = coldCreated.body.data.id;
@@ -3281,14 +3277,10 @@ describe('server-v2 /api/v1/sessions', () => {
     await session!.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
     const main = session!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
     const loop = main.accessor.get(IAgentLoopService);
-    await loop.initializeHistory(historyEntries([
+    await loop.initializeHistory([
       ...loop.history(),
-      {
-        role: 'user',
-        content: [{ type: 'text', text: 'selected through REST' }],
-        origin: { kind: 'user' },
-      },
-    ]));
+      createUserMessage('selected through REST', { origin: { kind: 'user' } }),
+    ]);
     await main.accessor.get(IWireService).flush();
     const cron = main.accessor.get(IAgentCronService);
     const task = cron.addTask({ cron: '0 9 * * *', prompt: 'fork me', recurring: true });
@@ -3897,6 +3889,25 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(body.code).toBe(0);
     expect(body.data).toEqual({ warnings: [] });
     expect(sessionWarningsResponseSchema.parse(body.data)).toEqual({ warnings: [] });
+  });
+
+  it('returns the paths of unavailable session directories for localized warnings', async () => {
+    const cwd = home as string;
+    const extra = join(cwd, 'notes, 归档');
+    await mkdir(extra);
+    const { id } = (await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } })).body.data;
+    const core = (server as RunningServer).core.accessor;
+    await resumeSessionById(core, id, { additionalDirs: [extra] });
+    await closeSessionById(core, id);
+    await rm(extra, { recursive: true });
+
+    const { body } = await getJson<unknown>(`/api/v1/sessions/${id}/warnings`);
+    expect(sessionWarningsResponseSchema.parse(body.data).warnings).toContainEqual({
+      code: 'additional-dirs-missing',
+      severity: 'warning',
+      message: expect.stringContaining(slashPathOf(extra)),
+      details: { project_paths: [], session_paths: [slashPathOf(extra)] },
+    });
   });
 
   it('returns 40401 for warnings of a missing session', async () => {
@@ -5424,6 +5435,67 @@ const kapTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
     modelFrames.push(frame);
   },
 }));
+
+async function waitDuringSessionRead(kap: KapHarness<RunningServer>, id: string, timeoutMs: number, change: () => Promise<void>) {
+  const session = getLiveSessionById(kap.server.core.accessor, id)!;
+  const metadata = session.accessor.get(ISessionMetadata);
+  const read = metadata.read.bind(metadata);
+  const paused = vi.spyOn(metadata, 'read').mockImplementationOnce(async () => {
+    const snapshot = await read();
+    await change();
+    return snapshot;
+  });
+  try {
+    return await kap.wait(id, timeoutMs);
+  } finally {
+    paused.mockRestore();
+  }
+}
+
+for (const kind of ['approval', 'question'] as const) {
+  kapTest(`:wait includes the ${kind} that arrives while reading the session`, async ({ kap, model }) => {
+    const tool = kind === 'approval'
+      ? bash('printf report')
+      : askUserQuestion({ questions: [{ question: 'Which report?', options: [{ label: 'Daily' }, { label: 'Weekly' }] }] });
+    model.script(held('tool', tool), say('The report is ready.'));
+    const { id } = await kap.createSession();
+    await kap.prompt(id, 'Prepare a report.', { permissionMode: 'manual' });
+    const toolCall = model.hold('tool');
+    await toolCall.reached();
+    const result = await waitDuringSessionRead(kap, id, 10_000, async () => {
+      toolCall.release();
+      await until(`the ${kind} to appear`, async () => (await kap.interactions(id)).length > 0);
+    });
+    const [pending] = await kap.interactions(id);
+    expect(pending?.kind).toBe(kind);
+    await kap.answer(id, pending!.interaction_id, kind === 'approval'
+      ? { kind, decision: 'approved' }
+      : { kind, dismissed: true });
+    await kap.waitIdle(id);
+    expect(result.timed_out).toBe(false);
+    expect(result.session).toMatchObject({ activity: 'turn', pending_interaction: kind });
+    expect(result.pending_interactions).toEqual([pending]);
+  });
+}
+
+kapTest(':wait omits an approval another client answered while reading the session', async ({ kap, model }) => {
+  model.script(bash('printf ready'), held('reply', say('Ready.')));
+  const { id } = await kap.createSession();
+  await kap.prompt(id, 'Check the report.', { permissionMode: 'manual' });
+  const approval = await kap.waitForInteraction(id);
+  expect(approval.kind).toBe('approval');
+  const reply = model.hold('reply');
+  const result = await waitDuringSessionRead(kap, id, 0, async () => {
+    await kap.answer(id, approval.interaction_id, { kind: 'approval', decision: 'approved' });
+    await reply.reached();
+  });
+  reply.release();
+  await kap.waitIdle(id);
+  expect(result.timed_out).toBe(true);
+  expect(result.session).toMatchObject({ activity: 'turn', pending_interaction: 'none' });
+  expect(result.pending_interactions).toEqual([]);
+});
+
 const SLOW_WRITE_MS = 1_000;
 
 kapTest(':wait reports a finished turn only after the session wrote it to disk, even when the disk is slow', { timeout: 30_000 }, async ({ kap, model }) => {

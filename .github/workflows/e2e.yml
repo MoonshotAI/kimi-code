@@ -120,11 +120,11 @@ name: E2E
 # so queueing across midnight cannot split the sample. Each selected case
 # runs three times on Linux: TUI and ACP in one job, Desktop and Web in one
 # each. It looks for cases that pass or fail by timing, which a single run
-# rarely shows. The Desktop jobs run an unpackaged build, which keeps the
-# engine in its own utility process like the Canary build. One more Desktop
-# job runs the same cases with the engine in the main process
-# (E2E_DESKTOP_ENGINE_PROCESS=inline), as the stable build does, so the whole
-# Desktop suite runs in that mode once a week. A case fails the job when any of its three runs fails; the
+# rarely shows. The Desktop jobs keep the engine in its own utility process,
+# as every build does by default. One more Desktop job runs the same cases
+# with the engine in the main process (E2E_DESKTOP_ENGINE_PROCESS=inline),
+# which a user can still choose with KIMI_DESKTOP_ENGINE_PROCESS=inline, so the
+# whole Desktop suite runs in that mode once a week. A case fails the job when any of its three runs fails; the
 # run summary lists those cases in a part of their own, without the commits since
 # the job last passed, because the files differ from night to night. It has
 # no reruns.
@@ -972,7 +972,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }} ${{ matrix.surface == 'web' && '--workers=1' || '' }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ (needs.gate.outputs.self_tests == 'false' || matrix.scenariosOnly) && '1' || '' }}

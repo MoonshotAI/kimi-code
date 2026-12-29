@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useContextInspector } from '../../core/composables';
 import { useSessionInfoItemLayout } from '../../core/composables/useSessionInfoItemLayout';
 import { sessionInfoCardItemKey, sessionInfoCardKeyFromItem } from '../../core/lib/sessionInfoLayout';
 import { setSessionInfoPanelOpen, useUiPlugins } from '../../client/plugins';
@@ -47,7 +46,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const { contextInspectorEnabled } = useContextInspector();
 const { sessionCards, panels: pluginPanels } = useUiPlugins();
 const sessionInfoItemLayout = useSessionInfoItemLayout();
 const cardKeys = computed(() => sessionCards.value.map(card => card.key));
@@ -77,7 +75,7 @@ const hasAvailableTabs = computed(() =>
 function isItemRendered(key: string): boolean {
   if (sessionInfoItemLayout.isItemHidden(key)) return false;
   if (key === 'folders') return showFolders.value;
-  if (key === 'context') return Boolean(props.sessionId) && contextInspectorEnabled.value;
+  if (key === 'context') return Boolean(props.sessionId);
   if (key === 'opened-tabs') return props.tabs.length > 0;
   if (key === 'available-tabs') return hasAvailableTabs.value;
   const cardKey = sessionInfoCardKeyFromItem(key);
@@ -171,9 +169,9 @@ watch(
 );
 
 watch(
-  [() => props.sessionId, contextInspectorEnabled],
-  ([sessionId, enabled], _previous, onCleanup) => {
-    if (!sessionId || !enabled) return;
+  () => props.sessionId,
+  (sessionId, _previous, onCleanup) => {
+    if (!sessionId) return;
     void observeContext(sessionId);
     onCleanup(() => unobserveContext(sessionId));
   },
@@ -183,7 +181,7 @@ watch(
 watch(
   () => [props.ctxUsed, props.ctxMax, props.modelId, props.running, props.compactPhase] as const,
   ([used, max, model, running, phase], [prevUsed, prevMax, prevModel, prevRunning, prevPhase]) => {
-    if (!props.sessionId || !contextInspectorEnabled.value) return;
+    if (!props.sessionId) return;
     const contextChanged = used !== prevUsed || max !== prevMax || model !== prevModel;
     const settled = (prevRunning === true && !running) || (prevPhase === 'compacting' && phase !== 'compacting');
     if (contextChanged || settled) {

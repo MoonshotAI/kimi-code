@@ -37,6 +37,7 @@ import { CardOnly } from '#/tui/components/messages/tool-renderers/types';
 import { TruncatedHeaderLine } from '#/tui/components/messages/truncated-header-line';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
+import { setLocale } from '#/tui/i18n';
 import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme } from '#/tui/theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
@@ -267,6 +268,7 @@ describe('native span links and group rows on the DOM host', () => {
     currentTheme.setTerminalBackground(undefined);
     setExperimentalFeatures([]);
     vi.mocked(openUrl).mockClear();
+    setLocale('en');
   });
 
   it('opens a native Span link on click without folding the item, while plain text beside it folds and expands', async () => {
@@ -881,6 +883,42 @@ describe('native span links and group rows on the DOM host', () => {
     expect(agentCopied).toContain('Checked token alpha.\nChecked token beta.');
 
     subagent.dispose();
+    screen.stop();
+  });
+
+  it('lights the hidden-changes hint of an Edit card on hover in Chinese', async () => {
+    setLocale('zh');
+    const { state, vt, screen } = await mount();
+    await reportDarkBackground(vt);
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'ungrouped',
+      thinking: 'ungrouped',
+    });
+    state.transcriptContainer.addChild(new Swatches());
+    const lines = Array.from({ length: 12 }, (_, index) => `line-${String(index + 1)}`);
+    state.transcriptContainer.addChild(
+      new ToolCallComponent(
+        {
+          id: 'tc-edit',
+          name: 'Edit',
+          args: {
+            path: 'edit.txt',
+            old_string: lines.join('\n'),
+            new_string: lines.map((line) => `${line} updated`).join('\n'),
+          },
+        },
+        { tool_call_id: 'tc-edit', output: 'Replaced 1 occurrence in edit.txt', is_error: false },
+      ),
+    );
+    screen.renderNow();
+    await vt.flush();
+
+    const hint = rowOf(vt, 'ctrl+o 展开');
+    await pointer(vt, 35, 'M', [CHROME_GUTTER + 4, hint]);
+    expect(backgroundAt(vt, [CHROME_GUTTER + 4, hint])).toBe(
+      backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]),
+    );
     screen.stop();
   });
 

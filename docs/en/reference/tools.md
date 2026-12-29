@@ -164,11 +164,13 @@ Background task tools manage tasks started via `Bash`, `Agent`, or `AskUserQuest
 
 **`TaskList`** returns the list of background tasks with `task_id`, status, description, human-readable `Wall time`, ISO `started_at` (and `ended_at` once finished), and `output_size_bytes`. Optional parameters: `active_only` (defaults to true; lists only running tasks) and `limit` (defaults to 20; range 1–100, with a note when more tasks exist).
 
-**`TaskOutput`** reads a background task's incremental output immediately, or suspends the current turn until a background task finishes, the timeout elapses, or a steer message arrives. The optional `timeout` is in seconds, from 0 to 1500 (25 minutes). If you omit `timeout` or set it to `0` (the default), you must specify `task_id`. The call returns immediately, with a non-blocking snapshot (`output_status: snapshot`) for a running task.
+**`TaskOutput`** reads a background task's output immediately or waits until a task finishes, the timeout expires, or a steer message arrives. The `timeout` parameter is in seconds, from 0 to 1500 (25 minutes). With the default `timeout` of `0`, you must specify `task_id`. A running task returns a non-blocking snapshot (`output_status: snapshot`).
 
-When you specify a `task_id`, the first read returns up to the last 32 KiB of the log in `[new_output]`. Later reads show only new content in that section, up to 32 KiB, and can include up to 20 previously read lines in `[old_output]`. A timed-out or interrupted wait also returns the latest incremental output. To see omitted content, use `Read` to page through the full log at `output_path`.
+With `task_id`, the first preview shows up to the last 32 KiB of the log in `[new_output]`. It can include the preceding lines in `[earlier_context]`. Later reads show up to the last 32 KiB of new output and can repeat previously seen lines in `[old_output]`. Both context sections are limited to 20 lines and 4 KiB each.
 
-With a positive `timeout` and no `task_id`, the call returns when any task running at the time of the call finishes, or immediately if none are running. A timeout lists the tasks still running without raising an error.
+A timeout is not an error. The result lists the tasks still running. If the wait times out or is interrupted, you still get the latest output for the specified task. To see omitted text, use `Read` to page through the full log at `output_path`. Calling `TaskOutput` again won't retrieve the skipped text.
+
+Without `task_id`, a positive `timeout` waits for any task running at the time of the call to finish. If none are running, the call returns immediately.
 
 **`TaskStop`** accepts a `task_id` and an optional `reason` (defaults to `Stopped by TaskStop`) and returns the task status. It's safe to call on a task that has already ended. After stopping a background subagent, call `TaskOutput` with the same `task_id` to read any text the subagent wrote, marked as incomplete. If the user asks to continue the work, call `Agent` with `resume` set to the `agent_id` from the original `Agent` response.
 

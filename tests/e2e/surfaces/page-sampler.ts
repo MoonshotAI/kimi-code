@@ -3,6 +3,7 @@
 export interface SampledText {
   readonly element: number;
   readonly slot: string;
+  readonly notice?: { readonly card: number; readonly part: 'title' | 'message' };
   readonly text: string;
   readonly opacity: number;
 }
@@ -115,8 +116,11 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   ];
   const deliver = (window as unknown as Record<string, ((sample: PageReport) => Promise<void>) | undefined>)[report];
   if (deliver === undefined) return;
+  const documentId = performance.timeOrigin;
   const channel = new MessageChannel();
-  let touched = true;
+  let changedAfterLayout = true;
+  let layoutTime: CSSNumberish | null = null;
+  let picture: PageSample | undefined;
   let stale = true;
   let shape = '';
   let paintedTop = 0;
@@ -142,6 +146,17 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     elements.set(element, number);
     return number;
   };
+  const notices = new WeakMap<Element, number>();
+  let noticeId = 0;
+  const connectionPart = (element: Element, text: string): SampledText['notice'] => {
+    const title = text === 'Realtime connection error' && element.matches('.ui-toast__title');
+    if (!title && !element.matches('.ui-toast__msg')) return undefined;
+    const root = element.closest('.ui-toast[role="status"]');
+    if (!root) return undefined;
+    if (title && !notices.has(root)) notices.set(root, ++noticeId);
+    const card = notices.get(root);
+    return card === undefined ? undefined : { card, part: title ? 'title' : 'message' };
+  };
   const readings = new Map<Element, readonly SampledText[]>();
   const sent = new Map<string, readonly SampledText[]>();
   const forget = (changes: readonly MutationRecord[]): void => {
@@ -151,7 +166,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   };
   const mutations = new MutationObserver((changes) => {
     forget(changes);
-    touched = true;
+    if (document.timeline.currentTime === layoutTime) changedAfterLayout = true;
     stale = true;
   });
   mutations.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
@@ -249,6 +264,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const readTexts = (root: Element): readonly SampledText[] => {
     const texts: SampledText[] = [];
     const area = areaOf(root);
+    const topRight = area === 'toast' && root.getAttribute('data-position') === 'top-right';
     const nested = AREAS.filter(([name]) => name !== area).map(([, selector]) => selector).join(', ');
     const pulsing = new Set(document.getAnimations().filter((animation) => endless(animation) && onElement(animation)).map(targetOf));
     const starting = new Map(fading().filter((animation) => startsNow(animation)).map((animation) => [targetOf(animation), waiting.get(animation)!.opacity]));
@@ -263,7 +279,11 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
         if (box.width <= 1 || box.height <= 1) return;
       }
       const own = squash([...element.childNodes].map((node) => (node.nodeType === Node.TEXT_NODE ? node.nodeValue : '')).join(' '));
-      if (own !== '' && style.visibility === 'visible') texts.push({ element: numberOf(element), slot, text: own, opacity: Math.round(opacity * 100) / 100 });
+      if (own !== '' && style.visibility === 'visible') {
+        const text = { element: numberOf(element), slot, text: own, opacity: Math.round(opacity * 100) / 100 };
+        const notice = topRight ? connectionPart(element, own) : undefined;
+        texts.push(notice ? { ...text, notice } : text);
+      }
       for (const child of element.children) if (!child.matches(PASSING) && (area === 'conversation' || !child.matches(nested))) walk(child, opacity, child.getAttribute('data-session-id') ?? (child.matches(CHANGES) ? 'changes' : child.matches(CHANGES_STATE) ? 'changes-state' : child.matches(CHANGES_FILES) ? 'changes-files' : slot));
     };
     let above = 1;
@@ -331,11 +351,11 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       }
     }
     return {
-      document: Math.round(performance.timeOrigin),
+      document: documentId,
       at: Math.round(performance.now()),
       settled,
       placed,
-      restless: unsettledFrames >= RESTLESS_FRAMES,
+      restless: !settled && unsettledFrames >= RESTLESS_FRAMES,
       path: location.pathname,
       composer: composer === null || !visible(composer) ? undefined : squash(composer instanceof HTMLTextAreaElement ? composer.value : composer.textContent),
       composerTop: Math.round(composer?.getBoundingClientRect().top ?? 0),
@@ -393,21 +413,28 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     animated = running;
   };
 
-  channel.port1.addEventListener('message', () => {
-    if (document.visibilityState !== 'visible' || document.body === null) return;
-    frames += 1;
-    const late = mutations.takeRecords();
-    forget(late);
+  const capture = (settled: boolean): PageSample | undefined => {
     followAnimations();
-    const settled = !touched && late.length === 0 && (scroller()?.scrollTop ?? 0) === paintedTop;
-    unsettledFrames = settled ? 0 : unsettledFrames + 1;
     const measured = measure();
     const now = Math.floor(performance.now() / HEARTBEAT_MS);
     if (settled && !stale && measured === shape && now === beat) return;
     beat = now;
     stale = !settled;
     shape = measured;
-    const sample = describe(settled, settled || placement() === painted);
+    return describe(settled, settled || placement() === painted);
+  };
+
+  let reported = 0;
+  const reportFrame = (): void => {
+    if (frames === reported) return;
+    reported = frames;
+    if (document.visibilityState !== 'visible' || document.body === null) return;
+    const late = mutations.takeRecords();
+    forget(late);
+    const settled = !changedAfterLayout && late.length === 0 && (scroller()?.scrollTop ?? 0) === paintedTop;
+    unsettledFrames = settled ? 0 : unsettledFrames + 1;
+    const sample = settled ? picture : capture(false);
+    if (sample === undefined) return;
     const report: PageReport = {
       ...sample,
       rows: sample.rows.map(({ texts, ...row }) => ({ ...row, ...unsent(`row ${row.key}`, texts) })),
@@ -418,22 +445,49 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     if (text === last) return;
     last = text;
     void deliver(report).catch(() => undefined);
+  };
+
+  window.addEventListener('beforeinput', (event) => {
+    if (event.isTrusted) reportFrame();
+  }, { capture: true, passive: true });
+
+  let messagePending = false;
+  const queueReport = (): void => {
+    if (messagePending) return;
+    messagePending = true;
+    channel.port2.postMessage(null);
+  };
+  channel.port1.addEventListener('message', () => {
+    messagePending = false;
+    reportFrame();
   });
   channel.port1.start();
 
+  let pendingLayout: ResizeObserver | undefined;
+  const captureLayout: ResizeObserverCallback = (_, observer) => {
+    observer.disconnect();
+    pendingLayout = undefined;
+    frames += 1;
+    const changes = mutations.takeRecords();
+    forget(changes);
+    if (changes.length > 0) stale = true;
+    noteWaiting();
+    layoutTime = document.timeline.currentTime;
+    changedAfterLayout = false;
+    paintedTop = scroller()?.scrollTop ?? 0;
+    painted = placement();
+    picture = document.visibilityState === 'visible' && document.body !== null ? capture(true) : undefined;
+    queueReport();
+  };
+
   const frame = (): void => {
-    const layout = new ResizeObserver(() => {
-      layout.disconnect();
-      const changes = mutations.takeRecords();
-      forget(changes);
-      if (changes.length > 0) stale = true;
-      noteWaiting();
-      touched = false;
-      paintedTop = scroller()?.scrollTop ?? 0;
-      painted = placement();
-    });
-    if (document.documentElement !== null) layout.observe(document.documentElement);
-    channel.port2.postMessage(null);
+    reportFrame();
+    pendingLayout?.disconnect();
+    if (document.documentElement !== null) {
+      pendingLayout = new ResizeObserver(captureLayout);
+      pendingLayout.observe(document.documentElement);
+      queueReport();
+    }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);

@@ -12,6 +12,7 @@ import type { FrameLocator, Locator, Page } from '@playwright/test';
 import { describeUsage, figureMatches, usageMismatch, type ShownUsage } from '../support/context-usage';
 import { mostlyColored } from '../support/pasted-image';
 import { clockTime, sentAtMatches, showsClockTime } from '../support/sent-time';
+import type { FirstSendObserver } from '../support/first-send';
 import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
@@ -281,17 +282,20 @@ const DETAIL_PANEL_DIVIDER = 'Resize preview panel width';
 const EXPAND_DETAIL_PANEL = 'Expand panel';
 const COLLAPSE_DETAIL_PANEL = 'Restore panel';
 const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: 'A', modified: 'M', deleted: 'D' };
-const ARCHIVED_TITLE = 'Archived sessions';
+const ARCHIVED_TITLE = 'Archived Sessions';
 const ARCHIVED_ROW = '.archive-row';
 const ARCHIVED_NAME = '.archive-name';
 const ARCHIVED_LOADING = 'Loading all archived sessions…';
 const RESTORE = 'Restore';
 const SEARCH = /^Search\b/;
 const SEARCH_DIALOG = 'Search sessions and projects';
+const SEARCH_INPUT = 'Search';
 const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
 const COMPACTING = 'Compacting context…';
+const COMPACTION_ALREADY_RUNNING = 'Compaction is already running — wait for it to finish';
+const COMPACTION_SCHEDULED = 'Will compact context after this turn';
 const COMPACTION_FAILED = 'Context compaction failed';
 const RELOAD_COMMAND = '/reload';
 const RELOAD_LABEL = 'reload';
@@ -316,6 +320,7 @@ const MESSAGE_TIME = '.msg-time';
 const DEFAULT_WINDOW = FAKE_PROVIDER_DEFAULTS.maxContextSize;
 const QUEUE_REMOVE = 'Remove';
 const QUEUE_COUNT = /(\d+) waiting to send$/;
+const LONGEST_TYPED_MESSAGE = 300;
 const COMPACTION_FIGURES = /^(\S+) → (\S+) tokens$/;
 const CONTEXT_USAGE = /Used (\S+) (?:\/ (\S+) tokens|· \S+ left of (\S+)) \((\d+)%\)$/;
 const STEER_RECEIPT = '.u-steer-receipt';
@@ -411,6 +416,7 @@ const PROVIDERS_SETTINGS = 'Model Providers';
 const CUSTOM_PROVIDERS = 'Custom providers';
 const ADD_PROVIDER = 'Add provider';
 const CUSTOM_PROVIDER = 'Custom';
+const PROVIDER_SOURCE = 'Source';
 const PROVIDER_FORM = '.pf';
 const PROVIDER_ROW = '.pp-row';
 const PROVIDER_ROW_NAME = '.pp-id';
@@ -449,6 +455,7 @@ const FEEDBACK_CONVERSATION = 'Submit this conversation';
 const FEEDBACK_DIAGNOSTICS = 'Submit diagnostics (logs and crash reports)';
 const ADD_FEEDBACK_MEDIA = 'Add media';
 const SUBMIT_FEEDBACK = 'Submit';
+const FEEDBACK_SUBMITTED = 'Feedback submitted';
 const FEEDBACK_RECEIPT = /Feedback submitted · ID \d+/g;
 const RATE_UP = 'Good response';
 const RATE_DOWN = 'Poor response';
@@ -958,7 +965,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async pastePlainText(verb: string, text: string, copiedId?: string): Promise<void> {
     await this.press(verb, 'Search', this.sidebar().getByRole('button', { name: SEARCH }));
     const dialog = this.page.getByRole('dialog', { name: SEARCH_DIALOG, exact: true });
-    const input = dialog.getByPlaceholder(SEARCH_DIALOG, { exact: true });
+    const input = dialog.getByPlaceholder(SEARCH_INPUT, { exact: true });
     await this.fill(verb, 'the plain-text search field', input, text);
     if (copiedId) {
       await input.press('End');
@@ -1032,16 +1039,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.showOpenedSession(verb, title, target.id);
   }
 
-  async send(text: string): Promise<void> {
+  async send(text: string, first?: FirstSendObserver): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`send() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
     await this.assertEmptyInput('send()');
     const before = await this.conversationSize();
     await this.typeMessage('send()', text);
+    first?.readyToSend();
     this.retriesFrom = this.workingLabels().length;
     const sentFrom = Date.now();
-    await this.enter(text, before);
+    await this.enter(text, before, first);
     await this.expectSentTime(text, before, sentFrom);
     this.steered = [];
   }
@@ -1146,17 +1154,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  private async pressSend(): Promise<void> {
+  private async pressSend(first?: FirstSendObserver): Promise<void> {
     const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
     await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
+    first?.pressingEnter(this.page);
     await this.page.keyboard.press('Enter');
     this.recalled = undefined;
   }
 
-  private async enter(text: string, before: number): Promise<void> {
+  private async enter(text: string, before: number, first?: FirstSendObserver): Promise<void> {
     const worktree = before === 0 && await this.page.getByRole('button', { name: WORKTREE_DRAFT, exact: true }).isVisible();
-    await this.pressSend();
+    await this.pressSend(first);
     const position = await this.wait(`the user message ${JSON.stringify(text)} to appear in the conversation`, () => this.messageAfter(before, text));
+    first?.sawMessage();
     if (worktree) await this.waitForWorktreeSetup(position);
   }
 
@@ -1198,7 +1208,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`queue() found ${JSON.stringify(text)} already in the queue; queue each message once.\n${await this.describe()}`);
     }
     await this.press('queue()', 'the message input', this.composer());
-    await this.page.keyboard.type(text);
+    if (text.length > LONGEST_TYPED_MESSAGE) await this.page.keyboard.insertText(text);
+    else await this.page.keyboard.type(text);
     await this.page.keyboard.press('ControlOrMeta+Enter');
     if (evidence) evidence.input = 'queue-key';
     if ((await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, async () => (await this.queuedMessage(text).and(this.page.locator(':not([aria-busy="true"] *)')).count()) > 0)) === 'over') {
@@ -2442,24 +2453,34 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async switchModel(name: string): Promise<void> {
-    const shown = await this.shownModel('switchModel()');
+    await this.pickModel('switchModel()', name, await this.shownModel('switchModel()'));
+  }
+
+  async switchModelDuringTurn(name: string): Promise<void> {
+    const verb = 'switchModelDuringTurn()';
+    await this.assertTurnRunning(verb);
+    await this.pickModel(verb, name, await this.wait('the model button to show the current model', () => this.modelName()));
+    if (await this.idle()) throw new Error(`${verb} needs a running turn, but it ended before the model changed.\n${await this.describe()}`);
+  }
+
+  private async pickModel(verb: string, name: string, shown: string): Promise<void> {
     if (shown === name || shown.startsWith(`${name}${MODEL_SUFFIX}`)) {
-      throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but that is already the model.\n${await this.describe()}`);
+      throw new Error(`${verb} asked for ${JSON.stringify(name)}, but that is already the model.\n${await this.describe()}`);
     }
-    const menu = await this.openModelMenu('switchModel()');
+    const menu = await this.openModelMenu(verb);
     const choice = menu.getByRole('menuitemradio', { name, exact: true });
     if ((await choice.count()) === 0) {
       const offered = (await menu.getByRole('menuitemradio').allTextContents()).map(squashed);
       const tried = await this.showModelOfAnotherProvider(menu, choice);
       if ((await choice.count()) === 0) {
-        await this.closeModelMenu('switchModel()', this.thinkingRow(menu));
+        await this.closeModelMenu(verb, this.thinkingRow(menu));
         const elsewhere = tried.length === 0 ? '' : `, and none of the other providers (${JSON.stringify(tried)}) lists it`;
-        throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but the model menu offers only ${JSON.stringify(offered)}${elsewhere}.\n${await this.describe()}`);
+        throw new Error(`${verb} asked for ${JSON.stringify(name)}, but the model menu offers only ${JSON.stringify(offered)}${elsewhere}.\n${await this.describe()}`);
       }
     }
-    await this.press('switchModel()', name, choice);
+    await this.press(verb, name, choice);
     await this.wait(`the model menu to mark ${name} as chosen`, async () => ((await choice.getAttribute('aria-checked')) === 'true' ? true : undefined));
-    await this.closeModelMenu('switchModel()', choice);
+    await this.closeModelMenu(verb, choice);
     await this.wait(`the model button to show ${name}`, async () => {
       const now = await this.modelName();
       return now === name || now?.startsWith(`${name}${MODEL_SUFFIX}`) === true ? true : undefined;
@@ -2513,7 +2534,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const models = this.page.getByRole('listbox', { name: SUBAGENT_MODELS, exact: true });
     const options = models.getByRole('option');
     const selected = models.getByRole('option', { selected: true });
-    const candidates = options.and(this.page.locator(':not(.sm-picker__option--all)')).filter({ hasNotText: /^Follow current session$/ });
+    const follow = options.filter({ hasText: /^Follow main model$/ });
+    const providerWide = options.filter({ hasText: /^All models\b/ });
+    const candidates = options.filter({ hasNotText: /^(Follow main model$|All models\b)/ });
     const choice = candidates.and(models.getByRole('option', { name, exact: true }));
     await this.wait('the subagent model picker to list candidates', async () => (await candidates.count()) > 0 || undefined);
 
@@ -2527,15 +2550,27 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`${verb} asked for ${JSON.stringify(name)}, but ${problem}.\n${await this.describe()}`);
     }
 
-    for (const option of await options.all()) {
+    for (const row of await providerWide.all()) {
+      if ((await row.and(selected).count()) === 0) continue;
+      await this.press(verb, 'a provider-wide subagent model selection', row);
+      await this.wait('the provider-wide selection to be cleared', async () => (await row.getAttribute('aria-selected')) === 'false' || undefined);
+    }
+    if ((await choice.and(selected).count()) === 0) {
+      await this.press(verb, JSON.stringify(name), choice);
+      await this.wait(`${JSON.stringify(name)} to be selected`, async () => (await choice.getAttribute('aria-selected')) === 'true' || undefined);
+    }
+    if ((await follow.and(selected).count()) > 0) {
+      await this.press(verb, 'the follow-main-model selection', follow);
+      await this.wait('follow main model to be deselected', async () => (await follow.getAttribute('aria-selected')) === 'false' || undefined);
+    }
+    for (const option of await candidates.all()) {
       if ((await option.and(choice).count()) !== 0 || (await option.and(selected).count()) === 0) continue;
       await this.press(verb, 'a previous subagent model selection', option);
       await this.wait('the previous candidate to be deselected', async () => (await option.getAttribute('aria-selected')) === 'false' || undefined);
     }
-    if ((await choice.and(selected).count()) === 0) await this.press(verb, JSON.stringify(name), choice);
     await this.wait(`only ${JSON.stringify(name)} to be selected`, async () => (await exclusive()) || undefined);
-    await this.press(verb, 'the open subagent model picker', picker);
-    await this.wait('the picker to close with the chosen model', async () => (!(await models.isVisible()) && squashed(await picker.textContent()) === name) || undefined);
+    await this.page.keyboard.press('Escape');
+    await this.wait('the picker to close with the chosen model', async () => (!(await models.isVisible()) && squashed(await picker.textContent()) === '1 model selected') || undefined);
     await this.closeSettings(verb, settings);
   }
 
@@ -3053,6 +3088,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (await this.questionShown()) return false;
     if (await this.interruptButton().isVisible()) return false;
     if (await this.queueShown()) return false;
+    if (await this.scheduledCompaction().isVisible()) return false;
     if (await this.turnAwaitsWorktree()) return false;
     return this.composer().isVisible();
   }
@@ -3086,6 +3122,53 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (outcome !== 'running') throw new Error(`startCompaction() found the compaction already ${outcome}; hold the reply of the compaction lane so it is still running.\n${await this.describe()}`);
   }
 
+  private scheduledCompaction(): Locator {
+    return this.page.getByRole('status').filter({ hasText: COMPACTION_SCHEDULED });
+  }
+
+  async compactDuringTurn(instruction?: string): Promise<void> {
+    const verb = 'compactDuringTurn()';
+    await this.assertTurnRunning(verb);
+    await this.assertEmptyInput(verb);
+    const scheduled = this.scheduledCompaction();
+    if (await scheduled.isVisible()) throw new Error(`${verb} found a compaction scheduled already.\n${await this.describe()}`);
+    if (await this.page.getByRole('status').filter({ hasText: COMPACTING }).isVisible()) {
+      throw new Error(`${verb} cannot schedule a compaction while a compaction is running.\n${await this.describe()}`);
+    }
+    const alreadyRunning = this.page.getByText(COMPACTION_ALREADY_RUNNING);
+    const alreadyRunningBefore = await alreadyRunning.count();
+    let outcome: 'scheduled' | 'compacting' | undefined;
+    await this.typeCompact(verb, instruction);
+    const settled = await this.settle(`the conversation to show ${JSON.stringify(COMPACTION_SCHEDULED)}`, async () => {
+      if (await scheduled.isVisible()) {
+        outcome = 'scheduled';
+        return true;
+      }
+      if ((await alreadyRunning.count()) > alreadyRunningBefore) {
+        outcome = 'compacting';
+        return true;
+      }
+      return false;
+    });
+    if (settled === 'over') {
+      throw new Error(`${verb} did not see the compaction scheduled before the turn ended.\n${await this.describe()}`);
+    }
+    if (outcome === 'compacting') {
+      throw new Error(`${verb} cannot schedule a compaction while a compaction is running.\n${await this.describe()}`);
+    }
+    const shown = squashed((await scheduled.textContent({ timeout: TIMEOUTS.wait })) ?? '');
+    const wanted = instruction === undefined ? COMPACTION_SCHEDULED : `${COMPACTION_SCHEDULED} · ${instruction}`;
+    if (shown !== wanted) throw new Error(`${verb} wanted the conversation to show ${JSON.stringify(wanted)}, but it shows ${JSON.stringify(shown)}.\n${await this.describe()}`);
+  }
+
+  private async typeCompact(verb: string, instruction?: string): Promise<void> {
+    await this.press(verb, 'the message input', this.composer());
+    await this.page.keyboard.type(COMPACT_COMMAND);
+    await this.page.keyboard.press('Enter');
+    if (instruction !== undefined) await this.page.keyboard.type(instruction);
+    await this.page.keyboard.press('Enter');
+  }
+
   private async submitCompact(verb: string, instruction?: string): Promise<{ readonly ended: () => Promise<'failed' | 'compacted' | undefined> }> {
     if (!(await this.idle())) {
       throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
@@ -3094,11 +3177,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const before = await compacted.count();
     const failed = this.conversation().getByText(COMPACTION_FAILED);
     const failedBefore = await failed.count();
-    await this.press(verb, 'the message input', this.composer());
-    await this.page.keyboard.type(COMPACT_COMMAND);
-    await this.page.keyboard.press('Enter');
-    if (instruction !== undefined) await this.page.keyboard.type(instruction);
-    await this.page.keyboard.press('Enter');
+    await this.typeCompact(verb, instruction);
     return {
       ended: async () => {
         if ((await failed.count()) > failedBefore) return 'failed';
@@ -3467,8 +3546,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!(await this.idle())) {
       throw new Error(`btw() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
-    await this.assertEmptyInput('btw()');
-    await this.press('btw()', 'the message input', this.composer());
+    await this.askSideQuestion('btw()', question, reply);
+  }
+
+  async btwDuringTurn(question: string, reply: string): Promise<void> {
+    await this.assertTurnRunning('btwDuringTurn()');
+    await this.askSideQuestion('btwDuringTurn()', question, reply);
+  }
+
+  private async askSideQuestion(verb: string, question: string, reply: string): Promise<void> {
+    await this.assertEmptyInput(verb);
+    await this.press(verb, 'the message input', this.composer());
     await this.page.keyboard.type(`${BTW_COMMAND} ${question}`);
     const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
     await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
@@ -3493,9 +3581,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       return settled ? ('over' as const) : undefined;
     });
     const shown = await this.cardLines(panel);
-    await this.closeSideChat(panel, tab);
+    await this.closeSideChat(verb, panel, tab);
     if (outcome === 'over') {
-      throw new Error(`btw() asked ${JSON.stringify(question)}, but the side chat ended without ${JSON.stringify(reply)}. The side chat showed:\n${shown}\n${await this.describe()}`);
+      throw new Error(`${verb} asked ${JSON.stringify(question)}, but the side chat ended without ${JSON.stringify(reply)}. The side chat showed:\n${shown}\n${await this.describe()}`);
     }
   }
 
@@ -3608,7 +3696,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         if (await row.count() !== 1 || !(await row.getByRole('button', { name: 'Open Session', exact: true }).isVisible())) {
           throw new Error(`${verb} needs one linked checkout for ${JSON.stringify(title)}, saw ${JSON.stringify(listed)}.`);
         }
-        const shown = await row.locator('.manage-row__details').innerText({ timeout: TIMEOUTS.wait });
+        const shown = await row.locator('.manage-row__size').innerText({ timeout: TIMEOUTS.wait });
         if (shown.trim() !== `${size} MB`) throw new Error(`${verb} expected ${size} MB for ${JSON.stringify(title)}, saw ${shown}.`);
       }
       if (!(await settings.getByText(`Total: ${total} MB.`, { exact: true }).isVisible())) {
@@ -4176,7 +4264,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const dialog = this.page.getByRole('dialog', { name: SEARCH_DIALOG, exact: true });
     const results = dialog.getByRole('option').filter({ has: this.page.locator(SEARCH_RESULT_TITLE) });
     try {
-      await this.fill('searchSession()', 'the search box', dialog.getByPlaceholder(SEARCH_DIALOG, { exact: true }), query);
+      await this.fill('searchSession()', 'the search box', dialog.getByPlaceholder(SEARCH_INPUT, { exact: true }), query);
       let previous: string | undefined;
       const found = await this.wait(`the search for ${JSON.stringify(query)} to list its sessions`, async () => {
         const titles = (await results.locator(SEARCH_RESULT_TITLE).allTextContents()).map((text) => text.trim());
@@ -4230,6 +4318,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       }
     }
     this.recalled = undefined;
+  }
+
+  async setAgentDownloadLimit(limit: string): Promise<void> {
+    const verb = 'setAgentDownloadLimit()';
+    const settings = await this.openSettings(verb, BROWSER_SETTINGS);
+    const control = settings.getByRole('combobox', { name: 'Agent download size limit', exact: true });
+    const selected = async () => (await control.innerText({ timeout: TIMEOUTS.wait })).trim() === limit;
+    if (await selected()) {
+      await this.closeSettings(verb, settings);
+      throw new Error(`${verb} the agent download limit is already ${limit}.`);
+    }
+    await this.press(verb, 'the agent download size limit', control);
+    await this.press(verb, `the ${limit} option`, this.page.getByRole('option', { name: limit, exact: true }));
+    await this.wait(`the agent download limit to show ${limit}`, async () => (await selected()) || undefined);
+    await this.closeSettings(verb, settings);
   }
 
   async setBrowserControl(enabled: boolean): Promise<void> {
@@ -4584,7 +4687,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`addProvider() asked to add ${JSON.stringify(provider.name)}, but the provider list already has it.\n${await this.describe()}`);
     }
     await this.press('addProvider()', `the ${JSON.stringify(ADD_PROVIDER)} button`, settings.getByRole('button', { name: ADD_PROVIDER, exact: true }));
-    await this.press('addProvider()', `the ${JSON.stringify(CUSTOM_PROVIDER)} choice`, settings.getByRole('button', { name: CUSTOM_PROVIDER, exact: true }));
+    await this.press('addProvider()', `the ${JSON.stringify(PROVIDER_SOURCE)} source picker`, settings.getByRole('combobox', { name: PROVIDER_SOURCE, exact: true }));
+    await this.press('addProvider()', `the ${JSON.stringify(CUSTOM_PROVIDER)} choice`, this.page.getByRole('option', { name: CUSTOM_PROVIDER, exact: true }));
     const form = settings.locator(PROVIDER_FORM).filter({ visible: true });
     await this.fill('addProvider()', 'the provider name', form.getByPlaceholder(PROVIDER_NAME_BOX, { exact: true }), provider.name);
     await this.fill('addProvider()', 'the API key', form.getByPlaceholder(PROVIDER_KEY_BOX, { exact: true }), provider.apiKey);
@@ -4598,7 +4702,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       }
     }
     await this.press('addProvider()', `the ${JSON.stringify(SAVE_PROVIDER)} button`, form.getByRole('button', { name: SAVE_PROVIDER, exact: true }));
-    const refusal = form.getByRole('status');
+    const refusal = form.getByRole('alert');
     const outcome = await this.wait(`the provider list to show ${JSON.stringify(provider.name)} or the form to refuse it`, async () => {
       if ((await row.count()) > 0) return 'listed';
       return (await refusal.first().isVisible()) ? 'refused' : undefined;
@@ -4608,7 +4712,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.closeSettings('addProvider()', settings);
       throw new Error(`addProvider() could not save ${JSON.stringify(provider.name)}: the form says ${JSON.stringify(reason)}.\n${await this.describe()}`);
     }
-    const expected = `${provider.name} ${CUSTOM_PROTOCOL} ${provider.models.length} models`;
+    const count = provider.models.length;
+    const expected = `${provider.name} ${CUSTOM_PROTOCOL} ${count} ${count === 1 ? 'model' : 'models'}`;
     const matching = row.and(settings.getByRole('button', { name: new RegExp(`${containing(expected).source}$`) }));
     const listed = (await matching.count()) > 0 ? undefined : await row.first().ariaSnapshot({ timeout: TIMEOUTS.wait });
     await this.closeSettings('addProvider()', settings);
@@ -4651,7 +4756,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async deleteProvider(name: string): Promise<void> {
     const { settings, row, form } = await this.providerForEdit('deleteProvider()', name);
     await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER)} button`, form.getByRole('button', { name: DELETE_PROVIDER, exact: true }));
-    await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER_YES)} confirmation`, form.getByRole('button', { name: DELETE_PROVIDER_YES, exact: true }));
+    const confirm = this.page.getByRole('dialog', { name: DELETE_PROVIDER, exact: true });
+    await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER_YES)} confirmation`, confirm.getByRole('button', { name: DELETE_PROVIDER_YES, exact: true }));
     await this.wait(`the provider list to come back without ${JSON.stringify(name)}`, async () =>
       (await settings.getByRole('button', { name: ADD_PROVIDER, exact: true }).isVisible()) && (await row.count()) === 0 ? true : undefined,
     );
@@ -4915,6 +5021,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     await this.assertEmptyInput('sendFeedback()');
     const earlier = await this.feedbackReceipts();
+    if (options.closeEarlierReceipts === true) await this.closeNotices('the receipts of earlier feedback', this.notices(FEEDBACK_SUBMITTED));
     await this.pickCommand('sendFeedback()', FEEDBACK_COMMAND, FEEDBACK_LABEL);
     const dialog = this.page.getByRole('dialog', { name: FEEDBACK_DIALOG, exact: true });
     const signIn = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
@@ -5053,6 +5160,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.wait(`${JSON.stringify(REPLY_FEEDBACK_CONVERSATION)} to be ticked`, async () => ((await conversation.isChecked()) ? true : undefined));
     }
     const earlier = await this.feedbackReceipts();
+    if (feedback?.closeEarlierReceipts === true) await this.closeNotices('the receipts of earlier feedback', this.notices(FEEDBACK_SUBMITTED));
     const failures = this.notices(REPLY_FEEDBACK_FAILED);
     await this.press(verb, `the ${JSON.stringify(SUBMIT_FEEDBACK)} button`, dialog.getByRole('button', { name: SUBMIT_FEEDBACK, exact: true }));
     const outcome = await this.wait('the feedback dialog to close and a receipt with the feedback ID to show', async () => {
@@ -5329,15 +5437,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return tab.locator('xpath=ancestor::*').filter({ has: closeTab }).last().getByRole('button', { name: CLOSE_TAB, exact: true });
   }
 
-  private async closeSideChat(panel: Locator, tab: Locator): Promise<void> {
-    await this.press('btw()', CLOSE_TAB, this.panelTabClose(tab));
+  private async closeSideChat(verb: string, panel: Locator, tab: Locator): Promise<void> {
+    await this.press(verb, CLOSE_TAB, this.panelTabClose(tab));
     const confirm = this.page.getByRole('dialog', { name: CLOSE_SIDE_CHAT_DIALOG, exact: true }).getByRole('button', { name: CLOSE_SIDE_CHAT, exact: true });
     const sideChats = panel.getByRole('tab', { name: SIDE_CHAT });
     const closed = await this.wait('the side chat to ask before closing, or to close', async () => {
       if ((await sideChats.count()) === 0) return true;
       return (await confirm.isVisible()) ? false : undefined;
     });
-    if (!closed) await this.press('btw()', CLOSE_SIDE_CHAT, confirm);
+    if (!closed) await this.press(verb, CLOSE_SIDE_CHAT, confirm);
     await this.wait('the side chat to close and leave one message input', async () =>
       (await sideChats.count()) === 0 && (await this.page.getByRole('combobox', { name: 'Message input' }).count()) === 1 ? true : undefined,
     );

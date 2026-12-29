@@ -1,3 +1,5 @@
+import { flushCompileCache } from 'node:module';
+
 import {
   configureDiagnosticLogs,
   createKimiHarness,
@@ -23,6 +25,7 @@ import { takeProgramResumeToken } from '@moonshot-ai/pi-tui';
 
 import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '#/constant/app';
 import { runHeadlessMigrate, type MigrateCommandOptions } from '#/migration/index';
+import { pruneUnusedCompileCaches } from '#/native/compile-cache';
 import { installNativeModuleHook } from '#/native/module-hook';
 import { cleanupStaleNativeCacheForCurrent, pruneOtherVersionCachesForCurrent } from '#/native/native-assets';
 import { runNativeAssetSmokeIfRequested } from '#/native/smoke';
@@ -34,7 +37,6 @@ import { finalizeHeadlessRun } from './headless-exit';
 import type { CLIOptions } from './options';
 import { OptionConflictError, validateOptions } from './options';
 import { resolvePromptInput, runPrompt } from './run-prompt';
-import { runShell } from './run-shell';
 import { formatStartupError } from './startup-error';
 import { runPluginNodeEntry } from './sub/plugin-run-node';
 import { runUpdateDownloadCommand } from './sub/update-download';
@@ -102,6 +104,7 @@ export async function handleMainCommand(
     return { headlessCompleted: true };
   }
 
+  const { runShell } = await import('./run-shell');
   startupTrace('runShell:begin');
   if (programResumeToken === undefined) {
     await runShell(validated.options, version);
@@ -124,6 +127,7 @@ async function handleMigrateCommand(
     process.exitCode = await runHeadlessMigrate({ configOnly: options.configOnly });
     return;
   }
+  const { runShell } = await import('./run-shell');
   await runShell(MIGRATE_CLI_OPTIONS, version, { migrateOnly: true });
 }
 
@@ -208,6 +212,8 @@ function bootstrap(): void {
   });
   setTimeout(() => {
     void pruneOtherVersionCachesForCurrent().catch(() => {});
+    flushCompileCache();
+    void pruneUnusedCompileCaches(getVersion()).catch(() => {});
   }, OTHER_VERSION_CACHE_PRUNE_DELAY_MS).unref();
 
   const version = getVersion();

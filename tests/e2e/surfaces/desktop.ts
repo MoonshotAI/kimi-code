@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
@@ -267,6 +268,10 @@ class DesktopDriver extends PageDriver {
     return this.switchBrowserControl(state === 'on');
   }
 
+  setAgentDownloadLimit(limit: string): Promise<void> {
+    return this.window().setAgentDownloadLimit(limit);
+  }
+
   takeOverBrowser(): Promise<void> {
     return this.window().takeOverBrowser(() => this.app.windows());
   }
@@ -458,7 +463,11 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
   }
   const appFolder = releaseChannel === undefined ? desktop : await desktopRelease(home, releaseChannel);
   const launch = reopen?.launch ?? 1;
-  await mkdir(join(home.home, 'Downloads'), { recursive: true });
+  const downloads = {
+    directory: join(home.home, 'Downloads'),
+    receipt: join(home.root, `desktop-downloads-${randomUUID()}.txt`),
+  };
+  await mkdir(downloads.directory, { recursive: true });
   const networkLog = join(home.root, `desktop-network-${launch}.log`);
   const workspace = reopen === undefined ? [`--workspace=${home.workspace}`] : [];
   const softwareRendering = process.platform === 'linux' && process.env['E2E_DESKTOP_SOFTWARE_RENDERING'] === '1' ? ['--disable-gpu'] : [];
@@ -479,7 +488,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
       }),
       ...networkGuardEnv(networkLog, offlineStubs()),
       ...stallWatchEnv(home.root, 'desktop'),
-      ...systemBrowserEnv(browserLogOf(home.root)),
+      ...systemBrowserEnv(browserLogOf(home.root), downloads),
     },
     timeout: TIMEOUTS.server,
     ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `desktop-${launch}-video`) } } : {}),
@@ -488,6 +497,8 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
   const driver = new DesktopDriver(app, home, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount, serverFolderTaken: serverFolderTaken === true, external });
   try {
     await driver.ready();
+    const effective = await readFile(downloads.receipt, 'utf8');
+    if (effective !== downloads.directory) throw new Error('Electron did not use the isolated Downloads directory.');
   } catch (error) {
     throw await driver.startupFailure(error);
   }

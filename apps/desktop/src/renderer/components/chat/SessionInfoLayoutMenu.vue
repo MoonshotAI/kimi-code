@@ -2,15 +2,12 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Menu, MenuItem, Switch } from '../../ui';
-import { useContextInspector } from '../../core/composables';
 import { useSessionInfoItemLayout } from '../../core/composables/useSessionInfoItemLayout';
 import {
   resolveDropIndex,
   sessionInfoCardKeyFromItem,
   type SessionInfoListSlot,
 } from '../../core/lib/sessionInfoLayout';
-import { hasDesktopBridge } from '../../core/lib';
-import { configStore } from '../../client/stores';
 import { useUiPlugins } from '../../client/plugins';
 import { usePointerDragSession, type PointerDragStart } from '../../client/composables/usePointerDragSession';
 import { useAnchoredMenu } from '../../features';
@@ -19,7 +16,6 @@ interface LayoutMenuRow {
   key: string;
   label: string;
   shown: boolean;
-  switchDisabled: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
 }
@@ -33,22 +29,8 @@ const AUTO_SCROLL_EDGE = 28;
 const AUTO_SCROLL_MAX_STEP = 10;
 
 const { t } = useI18n();
-const { contextInspectorEnabled } = useContextInspector();
 const { sessionCards } = useUiPlugins();
 const itemLayout = useSessionInfoItemLayout();
-
-const desktopBridge = hasDesktopBridge();
-const contextInspectorFeature = computed(() =>
-  configStore().experimentalFeatures.find(feature => feature.id === 'context_inspector'),
-);
-const contextInspectorLocked = computed(() => {
-  const beta = configStore().experimentalBeta;
-  return (
-    contextInspectorFeature.value?.source === 'env' ||
-    beta?.source === 'env' ||
-    (!desktopBridge && beta === null)
-  );
-});
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const listRef = ref<HTMLElement | null>(null);
@@ -90,9 +72,7 @@ function rowLabel(key: string): string {
 }
 
 function rowShown(key: string): boolean {
-  return key === 'context'
-    ? (contextInspectorFeature.value?.enabled ?? contextInspectorEnabled.value)
-    : !itemLayout.isItemHidden(key);
+  return !itemLayout.isItemHidden(key);
 }
 
 const rows = computed<LayoutMenuRow[]>(() =>
@@ -100,28 +80,17 @@ const rows = computed<LayoutMenuRow[]>(() =>
     key,
     label: rowLabel(key),
     shown: rowShown(key),
-    switchDisabled: key === 'context' && contextInspectorLocked.value,
     canMoveUp: index > 0,
     canMoveDown: index < orderedKeys.value.length - 1,
   })),
 );
 
-async function setContextShown(shown: boolean): Promise<void> {
-  if (contextInspectorLocked.value) return;
-  await configStore().setExperimentalFlag('context_inspector', shown);
-}
-
-async function setRowShown(key: string, shown: boolean): Promise<void> {
-  if (key === 'context') {
-    await setContextShown(shown);
-    return;
-  }
+function setRowShown(key: string, shown: boolean): void {
   itemLayout.setItemHidden(key, !shown);
 }
 
 function toggleRow(key: string): void {
-  if (key === 'context' && contextInspectorLocked.value) return;
-  void setRowShown(key, !rowShown(key));
+  setRowShown(key, !rowShown(key));
 }
 
 function rowElementForKey(key: string, selector = ''): HTMLElement | null {
@@ -452,7 +421,6 @@ defineExpose({ openMenu, closeMenu, isOpen: open });
                 class="sil-row-switch"
                 :model-value="row.shown"
                 :label="row.label"
-                :disabled="row.switchDisabled"
                 @update:model-value="setRowShown(row.key, $event)"
                 @click.stop
               />

@@ -1,12 +1,11 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 
 import { NPM_PATH_REPAIR } from '../../apps/kimi-code/scripts/postinstall/takeover.mjs';
-import { globalBinDir, installedBin, installedPackageDir, PACKAGE } from './cli.mjs';
+import { globalBinDir, installedBin, installedPackageDir, PACKAGE, programDigest } from './cli.mjs';
 
 export const legacyCommand = '#!/usr/bin/python3\nimport sys\nfrom kimi_cli.__main__ import main\nsys.exit(main())\n';
 const exec = promisify(execFile);
@@ -69,10 +68,6 @@ export function legacyBackup(fixture) {
   return true;
 }
 
-function digest(file) {
-  return createHash('sha256').update(readFileSync(file)).digest('hex');
-}
-
 async function printByName(home, fixture) {
   const { createFakeModel, fakeModelConfig, say } = await import('../../packages/testkit/src/model/index.ts');
   const { writeKimiConfig, kimiServiceStubs, KIMI_SERVICE_URL, networkGuardEnv, NETWORK_GUARD_PRELOAD, readNetworkViolations } =
@@ -132,7 +127,7 @@ async function observe(row, npm, spec, reference, policy, documented) {
       if (resolveCommand(fixture) !== 'installed' || versionOf('kimi', fixture) !== reference.previous) {
         throw new Error('The old CLI was not reachable before upgrading');
       }
-      row.previousBundle = digest(join(installedPackageDir(prefix, 'global'), 'dist', 'main.mjs'));
+      row.previousBundle = programDigest(join(installedPackageDir(prefix, 'global'), 'dist', 'main.mjs'));
     }
     if (row.migration) writeFileSync(old, legacyCommand, { mode: 0o755, flag: 'wx' });
     row.before = resolveCommand(fixture);
@@ -144,7 +139,7 @@ async function observe(row, npm, spec, reference, policy, documented) {
     else await exec(process.execPath, [npm, 'install', '--global', '--prefix', prefix, '--no-fund', '--no-audit', ...flags, spec], { cwd, env, timeout: 90000 });
     row.stage = 'direct';
     const entry = join(installedPackageDir(prefix, 'global'), 'dist', 'main.mjs');
-    if (realpathSync(installedBin(prefix, 'global')) !== entry || digest(entry) !== reference.bundle) {
+    if (realpathSync(installedBin(prefix, 'global')) !== entry || programDigest(entry) !== reference.bundle) {
       throw new Error('Direct CLI does not match the previously installed reference');
     }
     row.direct = versionOf(installedBin(prefix, 'global'), fixture);
@@ -191,7 +186,7 @@ async function main() {
   const spec = values.registry ? `${PACKAGE}@${pkg.version}` : realpathSync(values.tarball);
   const rows = [];
   const report = {
-    version: pkg.version, previous: values.previous, bundle: digest(entry), source: values.registry ? 'registry' : 'tarball',
+    version: pkg.version, previous: values.previous, bundle: programDigest(entry), source: values.registry ? 'registry' : 'tarball',
     policy: values.policy, platform: process.platform, arch: process.arch, node: process.version,
     run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, sha: process.env.GITHUB_SHA,
     npm: JSON.parse(readFileSync(join(dirname(npm), '..', 'package.json'), 'utf8')).version, rows,

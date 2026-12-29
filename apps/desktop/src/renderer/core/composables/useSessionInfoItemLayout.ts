@@ -23,7 +23,7 @@ export function useSessionInfoItemLayout() {
   }
 
   function isItemHidden(key: string): boolean {
-    return key !== 'context' && storedLayout.value.hidden.includes(key);
+    return storedLayout.value.hidden.includes(key);
   }
 
   function moveItem(key: string, direction: 'up' | 'down', cardKeys: readonly string[]): void {

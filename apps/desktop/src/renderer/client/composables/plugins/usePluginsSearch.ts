@@ -175,6 +175,11 @@ export function usePluginsSearch(options: {
     else installedSearches[installedTab.value].value = '';
   }
 
+  function resetInstalledSearch(kind: InstalledKindTab): void {
+    installedSearches[kind].value = '';
+    installedDrafts[kind].value = '';
+  }
+
   function onSearchSelect(key: string): void {
     if (topTab.value === 'installed' && installedTab.value === 'skills') {
       const entry = skillEntries.value.find((item) => skillEntryKey(item) === key);
@@ -204,6 +209,7 @@ export function usePluginsSearch(options: {
     hasMoreSuggestions,
     commitSearch,
     clearSearch,
+    resetInstalledSearch,
     onSearchSelect,
   };
 }

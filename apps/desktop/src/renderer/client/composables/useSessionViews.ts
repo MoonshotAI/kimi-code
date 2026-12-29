@@ -142,6 +142,7 @@ function createSessionViews() {
           ...baseRow(s),
           ...placedRow(s, workspaceById.value, workspaceIdForSession),
           lastPrompt: s.lastPrompt,
+          pullRequest: s.pullRequest,
         })),
     );
   });

@@ -6,6 +6,8 @@ import {
   KimiError,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 
+import { t } from '#/tui/i18n';
+
 const GOAL_QUEUE_FILE = 'upcoming-goals.json';
 const GOAL_QUEUE_VERSION = 1;
 const MAX_GOAL_OBJECTIVE_LENGTH = 4000;
@@ -154,7 +156,10 @@ async function readQueueFile(session: GoalQueueSession): Promise<GoalQueueFile> 
   } catch (error) {
     throw new KimiError(
       ErrorCodes.CONFIG_INVALID,
-      `Invalid JSON in goal queue: ${describeError(error)}`,
+      t({
+        en: `Invalid JSON in goal queue: ${describeError(error)}`,
+        zh: `后续目标文件不是有效的 JSON：${describeError(error)}`,
+      }),
     );
   }
 
@@ -205,12 +210,18 @@ function toSnapshot(file: GoalQueueFile): GoalQueueSnapshot {
 function normalizeObjective(value: string): string {
   const objective = value.trim();
   if (objective.length === 0) {
-    throw new KimiError(ErrorCodes.GOAL_OBJECTIVE_EMPTY, 'Goal objective cannot be empty');
+    throw new KimiError(
+      ErrorCodes.GOAL_OBJECTIVE_EMPTY,
+      t({ en: 'Goal objective cannot be empty', zh: '目标内容不能为空' }),
+    );
   }
   if (objective.length > MAX_GOAL_OBJECTIVE_LENGTH) {
     throw new KimiError(
       ErrorCodes.GOAL_OBJECTIVE_TOO_LONG,
-      `Goal objective cannot exceed ${MAX_GOAL_OBJECTIVE_LENGTH} characters. Put long content in a file and reference the file path.`,
+      t({
+        en: `Goal objective cannot exceed ${MAX_GOAL_OBJECTIVE_LENGTH} characters. Put long content in a file and reference the file path.`,
+        zh: `目标内容不能超过 ${MAX_GOAL_OBJECTIVE_LENGTH} 个字符。把长内容放进文件，再引用文件路径。`,
+      }),
     );
   }
   return objective;
@@ -219,7 +230,10 @@ function normalizeObjective(value: string): string {
 function findGoalIndex(file: GoalQueueFile, goalId: string): number {
   const index = file.goals.findIndex((goal) => goal.id === goalId);
   if (index === -1) {
-    throw new KimiError(ErrorCodes.GOAL_NOT_FOUND, 'No queued goal found');
+    throw new KimiError(
+      ErrorCodes.GOAL_NOT_FOUND,
+      t({ en: 'No queued goal found', zh: '没有找到这个后续目标' }),
+    );
   }
   return index;
 }

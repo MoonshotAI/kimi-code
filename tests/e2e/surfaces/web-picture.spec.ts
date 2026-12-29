@@ -1,6 +1,7 @@
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { expect, test, type Page } from '@playwright/test';
 
+import { connectionNotices } from './connection-notices';
 import { PageObserver } from './page-observer';
 import { pictureProblems, type PictureEvent } from './page-rules';
 import type { PageSample, SampledArea, SampledRow, SampledText } from './page-sampler';
@@ -41,6 +42,8 @@ const asksAgain = (acts: number, wait: number): PageSample => asks(acts, wait, {
 const answers = (acts: number, wait: number): PageSample => asks(acts, wait, { answering: true });
 const leaves = (acts: number, wait: number): PageSample => asks(acts, wait, { areas: [area('dock', [], acts)] });
 const without = (name: string): readonly SampledArea[] => page.filter((item) => item.name !== name);
+const toolCard = [asked[0]!, row(2, 'assistant', 80, 80, { texts: written('Running a command', 'Thinking', 'Run') })];
+const startingCard = [asked[0]!, row(2, 'assistant', 80, 30, { texts: [] })];
 const half = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('First half.', 'Second half.') })];
 const scrolledUp = (by: number, more: Partial<PageSample> = {}): PageSample => frame({ rows: lower(asked, by), scrollTop: 1500 - by, scrollRange: 1500, ...more });
 const clickedInput = (by: number, more: Partial<PageSample> = {}): PageSample => scrolledUp(by, { acted: 1, sends: 1, areas: [area('input', [], 1)], ...more });
@@ -227,6 +230,13 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a new conversation that has no session info until its first message': [frame({ rows: [], areas: [...page, area('info', written('Tokens'))] }), frame({ rows: [], areas: without('header') }), frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] })],
   'a message a slow computer puts in the queue after two seconds': [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, at: clock + 2000 }), frame({ rows: asked, working: 'Working…', sends: 1, queued: ['next'], at: clock + 2100 })],
   'a running reply that comes back the same after the page said it was retrying': [frame({ rows: half, working: 'Working…' }), frame({ rows: [asked[0]!], working: 'Retrying (1/10) · 2s' }), frame({ rows: [asked[0]!], working: 'Requesting…' }), frame({ rows: half, working: 'Working…' })],
+  'a retry that drops a command and draws the same labels in stages on the next attempt': [
+    frame({ rows: toolCard, working: 'Working…' }),
+    frame({ rows: [asked[0]!], working: 'Retrying (4/10) · 3s' }),
+    frame({ rows: [asked[0]!], working: 'Requesting…' }),
+    frame({ rows: startingCard, working: 'Working…' }),
+    frame({ rows: toolCard, working: 'Working…' }),
+  ],
   'a goal that a typed command pauses and another one resumes': [frame({ rows: asked, areas: [area('dock', written('Active'))] }), frame({ rows: asked, sends: 1, areas: [area('dock', written('Paused'))] }), frame({ rows: asked, sends: 2, areas: [area('dock', written('Active'))] })],
   'an input that loads its permission mode again with the first message': [frame({ rows: [], areas: [area('input', written('Always Ask'))] }), frame({ rows: [], areas: [area('input', written('Send'))] }), frame({ rows: asked, areas: [area('input', written('Always Ask'))] })],
   'a new conversation that has no header until its first message': [frame({ rows: [], areas: page }), frame({ rows: [], areas: without('header') }), frame({ rows: asked, areas: page })],
@@ -325,6 +335,16 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'work that starts before the message is shown': ['message-nowhere', [frame({ rows: asked, composer: 'next' }), frame({ rows: asked, working: 'Requesting…', sends: 1 }), frame({ rows: followed, sends: 1, working: 'Requesting…' })]],
   'history that scrolls to the end smoothly while the product does not follow the latest message': ['jump', [longAt(3782), longAt(1226, { wheeled: -2556, inputs: 1 }), ...later([longAt(1226, { wheeled: -2556, inputs: 1 }), longAt(1500, { wheeled: -2556, inputs: 1 }), longAt(2700, { wheeled: -2556, inputs: 1 }), longAt(3782, { wheeled: -2556, inputs: 1 })], 100)]],
   'history that jumps once a wheel turn has ended': ['jump', [...wheelSettledAfterEvent, longAt(1226, { following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2000 }), longAt(1316, { following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2400 })]],
+  'a command that flashes while retrying without dropping the row': ['flash', [
+    frame({ rows: toolCard, working: 'Working…' }),
+    frame({ rows: startingCard, working: 'Retrying (4/10) · 3s' }),
+    frame({ rows: toolCard, working: 'Working…' }),
+  ]],
+  'an earlier reply that flashes when a later reply is dropped for a retry': ['flash', [
+    frame({ rows: [...toolCard, row(3, 'user', 160, 80), row(4, 'assistant', 240, 40)], working: 'Working…' }),
+    frame({ rows: [...startingCard, row(3, 'user', 110, 80)], working: 'Retrying (4/10) · 3s' }),
+    frame({ rows: [...toolCard, row(3, 'user', 160, 80)], working: 'Requesting…' }),
+  ]],
   'a command that is drawn again long after the last click': ['flash', commandDrawnAgain(1500)],
   'steps that leave and come back in a conversation the user came back to': ['flash', [frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ path: '/' }), frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ rows: opened('Done.') }), frame({ rows: opened('Run', 'ls', 'Done.') })]],
   'steps of a reply that finished a while ago and are drawn again': ['flash', stepsDrawnAgain(600)],
@@ -726,3 +746,120 @@ test('pressing something that is gone from the page fails at once', async ({ pag
   await expect(press(button)).rejects.toThrow('not attached');
   expect(Date.now() - started).toBeLessThan(TIMEOUTS.wait / 2);
 });
+
+test('the same connection notice gap is visible with or without another notice and does not change the flash verdict', () => {
+  const error = (card: number): SampledText[] => [
+    { element: card * 10, slot: '', text: 'Realtime connection error', opacity: 1, notice: { card, part: 'title' } },
+    { element: card * 10 + 1, slot: '', text: 'private message', opacity: 1, notice: { card, part: 'message' } },
+  ];
+  for (const other of [[], written('Cannot connect')]) {
+    const toast = (at: number, texts: readonly SampledText[]) => frame({ at, areas: texts.length ? [area('toast', texts)] : [] });
+    const first = toast(17000, [...error(1), ...other]);
+    const gap = toast(29395, other);
+    const next = toast(32797, [...error(2), ...other]);
+    const events = [first, gap, next];
+    const counts = new WeakMap([[first, { errors: 4, received: 0 }]]);
+    const before = pictureProblems(events);
+    const lines = connectionNotices(events, counts);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain('17000 ms: card #1 (message sample 1)');
+    expect(lines[1]).toContain(other.length ? 'title absent, toast text remains' : 'no toast area');
+    expect(lines[1]).toContain('sockets with errors: 4');
+    expect(lines[2]).toContain('32797 ms: card #2 (message sample 1)');
+    expect(lines.join(' ')).not.toContain('private');
+    expect(pictureProblems(events)).toEqual(before);
+    expect(before.map(problem => problem.rule)).toEqual(other.length ? ['flash'] : []);
+    if (other.length) expect(before[0]!.detail).toContain('3402 ms');
+  }
+});
+
+test('connection observations keep cards and documents separate and ignore covered and unsettled samples', () => {
+  const title = { element: 1, text: 'Realtime connection error', opacity: 1, slot: '', notice: { card: 1, part: 'title' as const } };
+  const second = { ...title, element: 2, notice: { ...title.notice, card: 2 } };
+  const body = { ...second, text: 'private', notice: { card: 2, part: 'message' as const } };
+  const first = frame({ areas: [area('toast', [title, body])] });
+  const covered = frame({ covered: true });
+  const unsettled = frame({ settled: false });
+  const both = frame({ areas: [area('toast', [title, second, body])] });
+  const again = frame({ document: 2, areas: [area('toast', [second, body])] });
+  const counts = new WeakMap([[first, { errors: 2, received: 1 }]]);
+  const lines = connectionNotices([first, covered, unsettled, both, again], counts);
+  expect(lines).toHaveLength(3);
+  expect(lines[0]).toContain('card #1 (message unclear)');
+  expect(lines[1]).toContain('2 matching titles at once');
+  expect(lines[1]).toContain('sockets with errors: 2');
+  expect(lines[2]).toContain('document 2');
+  expect(lines[2]).toContain('sockets with errors: 0');
+  const reloaded = connectionNotices([first, { ...first, frames: 1 }], counts);
+  expect(reloaded[1]).toContain('document 2');
+  expect(reloaded[1]).toContain('sockets with errors: 0');
+});
+
+test('the observer reports only top-right connection cards and never copies their text into the diagnostic', async ({ page }) => {
+  const observer = await PageObserver.attach(page.context());
+  const notice = `<div role="status" class="ui-toast">
+    <div class="ui-toast__title">Realtime connection error</div>
+    <div class="ui-toast__msg">private message</div>
+  </div>`;
+  const html = `<div class="app-toasts" data-position="bottom-right">${notice}</div>
+    <div class="app-toasts" data-position="top-right"></div>
+    <button onclick="document.querySelector('[data-position=top-right]').append(document.querySelector('.ui-toast').cloneNode(true))">Show</button>`;
+  await page.goto(`data:text/html,${encodeURIComponent(html)}`);
+  await expect.poll(() => observer.readings()).toContain('private message');
+  expect(observer.connectionEvidence()).toEqual([]);
+  const other = await page.context().newPage();
+  await other.goto('data:text/html,<header class="chat-header">Other page</header>');
+  await expect.poll(() => observer.readings()).toContain('Other page');
+  observer.socketEvent(other, 'errors');
+  observer.socketEvent(page, 'errors');
+  await page.getByRole('button', { name: 'Show' }).click();
+  await expect.poll(() => observer.connectionEvidence().join('\n')).toContain('card #1 (message sample 1)');
+  const note = observer.connectionEvidence().join('\n');
+  expect(note).toContain('sockets with errors: 1');
+  expect(note).not.toContain('private');
+  expect(observer.problems()).toEqual([]);
+});
+
+test('connection evidence stays bounded when cards keep being replaced', () => {
+  const events = Array.from({ length: 40 }, (_, index) => frame({
+    areas: [area('toast', [{ element: index, slot: '', text: 'Realtime connection error', opacity: 1, notice: { card: index, part: 'title' } }])],
+  }));
+  const lines = connectionNotices(events, new WeakMap());
+  expect(lines).toHaveLength(13);
+  expect(lines.at(-1)).toContain('omitted');
+});
+
+for (const reload of [false, true]) {
+  const outcome = reload ? 'starts a new history on reload' : 'sees a title flash in the same document';
+  test(`the page observer ${outcome} after a clock adjustment`, async ({ page }) => {
+    const observer = await PageObserver.attach(page.context());
+    const html = `<header class="chat-header">Trip plan</header>
+      <div class="app-toasts" data-position="top-right">
+        <div class="ui-toast" role="status"><span class="ui-toast__title">Realtime connection error</span></div>
+      </div>
+      <aside class="side">
+        <button onclick="change()">Change</button>
+        <button onclick="document.querySelector('header').textContent = 'Trip plan'">Restore</button>
+      </aside>
+      <script>
+        function change() {
+          Object.defineProperty(performance, 'timeOrigin', { value: performance.timeOrigin + 1 });
+          document.querySelector('header').textContent = 'New session';
+        }
+      </script>`;
+    await page.goto(`data:text/html,${encodeURIComponent(html)}`);
+    const latest = () => observer.readings().split('\n').at(-1);
+    await expect.poll(latest).toMatch(/frame \d+: .*Trip plan/);
+    observer.socketEvent(page, 'errors');
+    await page.getByRole('button', { name: 'Change' }).click();
+    await expect.poll(latest).toMatch(/frame \d+: .*New session/);
+    expect(latest()).toContain('Realtime connection error');
+    if (reload) await page.reload();
+    else await page.getByRole('button', { name: 'Restore' }).click();
+    await expect.poll(latest).toMatch(/frame \d+: .*Trip plan/);
+    if (reload) expect(observer.problems()).toEqual([]);
+    else expect(observer.problems().join('\n')).toMatch(/\(flash\).*Trip plan/);
+    const last = observer.connectionEvidence().findLast(line => line.includes('sockets with errors:'));
+    expect(last).toContain(`sockets with errors: ${reload ? 0 : 1}`);
+  });
+}

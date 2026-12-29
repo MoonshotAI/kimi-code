@@ -47,7 +47,7 @@ export function normalizeSessionInfoLayout(raw: unknown): SessionInfoLayoutValue
   const record = raw as Record<string, unknown>;
   return {
     order: uniqueStrings(record.order),
-    hidden: uniqueStrings(record.hidden, (key) => key !== 'context'),
+    hidden: uniqueStrings(record.hidden),
   };
 }
 
@@ -100,7 +100,6 @@ export function setSessionInfoItemHidden(
   key: string,
   hiddenNext: boolean,
 ): string[] {
-  if (key === 'context') return hidden.filter((item) => item !== 'context');
   const without = hidden.filter((item) => item !== key);
   return hiddenNext ? [...without, key] : without;
 }

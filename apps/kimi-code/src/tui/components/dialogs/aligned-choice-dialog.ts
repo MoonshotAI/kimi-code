@@ -9,6 +9,7 @@ import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { finishDialogLines } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
+import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme, type ColorToken } from '#/tui/theme';
 import {
   focusOnUnfocusedMouse,
@@ -53,7 +54,10 @@ export interface AlignedChoiceHeader {
   readonly notes: readonly AlignedChoiceNote[];
 }
 
-const NAVIGATION_HINT = '↑↓ navigate · Enter select · Esc cancel';
+const NAVIGATION_HINT: LocalizedText = {
+  en: '↑↓ navigate · Enter select · Esc cancel',
+  zh: '↑↓ 移动 · Enter 确认 · Esc 取消',
+};
 const POINTER_WIDTH = 4;
 const DESCRIPTION_GAP = 4;
 
@@ -135,7 +139,7 @@ export abstract class AlignedChoiceDialogComponent<
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
       currentTheme.boldFg('primary', ` ${header.title}`) + titleNote,
-      currentTheme.fg('textMuted', ` ${NAVIGATION_HINT}`),
+      currentTheme.fg('textMuted', ` ${t(NAVIGATION_HINT)}`),
       '',
       ...header.notes.map((note) =>
         note.bold === true
@@ -184,7 +188,7 @@ export abstract class AlignedChoiceDialogComponent<
     const rows = listView();
     root.append(
       indented(1, title),
-      new KeyHints('textMuted', { paddingLeft: 1 }, NAVIGATION_HINT).element,
+      new KeyHints('textMuted', { paddingLeft: 1 }, t(NAVIGATION_HINT)).element,
       blankRow(),
       ...header.notes.map(noteElement),
       rows,
