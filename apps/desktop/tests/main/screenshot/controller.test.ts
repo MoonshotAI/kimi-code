@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { matchFramesToDisplays, type DisplayLike, type FrameSourceLike } from '../../../src/main/screenshot/controller';
 
@@ -11,6 +11,8 @@ function source(displayId: string, width: number, height: number, empty = false)
 }
 
 describe('matchFramesToDisplays', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('pairs each display with its source by display_id', () => {
     const displays = [display(1, { x: 0, y: 0, width: 1440, height: 900 }), display(2, { x: 1440, y: 0, width: 1920, height: 1080 })];
     const sources = [source('2', 3840, 2160), source('1', 2880, 1800)];
@@ -68,7 +70,18 @@ describe('matchFramesToDisplays', () => {
     expect(skipped).toEqual(displays);
   });
 
-  it('does not fall back for a non-empty mismatched display_id', () => {
+  it('pairs the only Linux screen source with the display despite mismatched IDs', () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' });
+    const screen = display(61, { x: 0, y: 0, width: 1536, height: 960 }, 1.25);
+    const frame = source('66', 1920, 1200);
+    expect(matchFramesToDisplays([frame], [screen])).toEqual({
+      matched: [{ display: screen, source: frame }],
+      skipped: [],
+    });
+  });
+
+  it.each(['darwin', 'win32'])('rejects a mismatched display_id on %s', (platform) => {
+    vi.stubGlobal('process', { ...process, platform });
     const displays = [display(1, { x: 0, y: 0, width: 1920, height: 1080 }, 1)];
     const sources = [source('2', 1920, 1080)];
     const { matched, skipped } = matchFramesToDisplays(sources, displays);
