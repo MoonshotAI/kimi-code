@@ -6,7 +6,8 @@ import type { ReadPrepared } from './readTool';
 
 export const READ_TOOL_NAME = 'Read';
 
-export const DEFAULT_MAX_CHARS = 100_000;
+export const DEFAULT_N_LINES = 2_000;
+export const DEFAULT_MAX_CHARS = 50_000;
 export const DEFAULT_MAX_CHARS_LIMIT = 100_000;
 
 export const TRANSCODE_MAX_BYTES: number = 10 * 1024 * 1024;
@@ -24,7 +25,7 @@ export const ReadInputSchema = z.object({
     .union([PositiveLineOffsetSchema, TailLineOffsetSchema])
     .optional()
     .describe(
-      'The line number to start reading from. Omit to start at line 1. Negative values read from the end of the file (for example, -100 reads the last 100 lines).',
+      'The 1-based line number to start reading from. Omit to start at line 1; set together with n_lines when reading a known section. Negative values read from the end of the file (for example, -100 reads the last 100 lines).',
     ),
   column_offset: z.number().int().nonnegative().optional().describe(
     'Zero-based character offset within the first line of a forward read, excluding its line-number prefix. Uses JavaScript string length in the displayed text. Copy continuation arguments from the previous result to resume a long line.',
@@ -35,7 +36,7 @@ export const ReadInputSchema = z.object({
     .positive()
     .optional()
     .describe(
-      'The number of lines to read. Omit to read toward the end of the file. Results are bounded by max_chars, with continuation arguments when the requested range is incomplete.',
+      `The number of lines to read. Defaults to up to ${String(DEFAULT_N_LINES)} lines; set a smaller range when inspecting a specific section of a larger file. Results are also bounded by max_chars, with continuation arguments when the range is incomplete.`,
     ),
   max_chars: z.number().int().positive().optional().describe(
     'Maximum characters in the returned text, including line numbers and status. Omit for the configured default; requests above the configured maximum are capped.',

@@ -440,6 +440,17 @@ describe('GrepTool', () => {
         ).toBeGreaterThan(0);
       }
     });
+
+    it('encourages locating line numbers inside known large files instead of forbidding known-file Grep', () => {
+      const tool = new GrepTool(createFakeKaos(), workspace);
+      const params = tool.parameters as {
+        properties: Record<string, { description?: string }>;
+      };
+      expect(tool.description).not.toContain("use Read directly when inspecting a known file's contents");
+      expect(tool.description).toContain('known large file');
+      expect(params.properties['path']?.description).not.toContain('Use Read instead when you already know a concrete file path');
+      expect(params.properties['path']?.description).toContain('known large file');
+    });
   });
 
   it('searches only the current workspace when path is omitted', async () => {

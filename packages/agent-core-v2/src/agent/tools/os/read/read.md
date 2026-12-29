@@ -4,9 +4,8 @@ The path may be a `kimi-file://` attachment reference. Its bytes come from the c
 
 If the user provides a concrete file path to a text file, call Read directly. Do not `Glob`, `ls`, or otherwise pre-check known text file paths; missing or invalid file paths return errors you can handle.
 
-When you need several files, prefer to read them in parallel: emit multiple `Read` calls in a single response instead of reading one file per turn.
-
+- Reads up to ${DEFAULT_N_LINES} lines by default, bounded by `max_chars`: ${DEFAULT_MAX_CHARS} by default, up to ${MAX_CHARS}.
+- When you already know which part of a file you need, pass `line_offset` and `n_lines` to read only that section instead of reading the whole file. For larger files where the target line numbers are unknown, use `Grep` on the file first to locate the relevant lines.
 - Output is `<line-number>\t<content>` per line. A `<system>` status block may follow; it is not part of the file.
-- Results are bounded by `max_chars`: ${DEFAULT_MAX_CHARS} by default, up to ${MAX_CHARS}.
-- If the status block reports an incomplete range, continue with its `Next Read` arguments exactly. Do not answer from a partial page when the task requires the remaining content.
+- If the status block reports an incomplete range, use `Grep` to jump to the specific section you need, or pass its `Next Read` arguments only when sequential reading is required.
 - After a successful `Edit`/`Write`, do not re-read solely to prove the write landed.
