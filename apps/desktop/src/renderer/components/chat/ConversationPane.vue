@@ -116,7 +116,7 @@ const screenshotProps = computed(() => ({
   onConfigureScreenshotShortcut: configureScreenshotShortcut,
 }));
 const { draftEntry, draftEntryNonce } = storeToRefs(promptStore());
-const { turns, activeModelContext: modelContext } = useMainTranscript();
+const { turns, firstPrompt: firstSend, activeModelContext: modelContext } = useMainTranscript();
 const { tasks } = useTaskViews();
 const {
   goal,
@@ -190,7 +190,6 @@ function gateSubmit(): boolean {
 
 
 const firstPrompts = computed(() => firstPromptsFor(activeWorkspaceId.value, props.sessionId, draftEntryNonce.value));
-const firstSend = computed(() => firstPrompts.value.find(item => item.status === 'pending'));
 const { activeMainConversation } = useMainConversation();
 watchEffect(() => {
   const sid = props.sessionId;
@@ -211,10 +210,14 @@ const showTrustDialog = computed(
 
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
-  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value && Boolean(props.sessionId),
+  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value,
 );
 const conversationWidth = computed(() => props.conversationWidth ?? 0);
-const activeSessionId = computed(() => props.sessionId);
+const activeSessionId = computed(() => props.sessionId || firstSend.value?.id);
+const chatPaneKey = ref(props.sessionId);
+watch(() => props.sessionId, (next, previous) => {
+  if (previous || !next || firstSend.value?.session !== next) chatPaneKey.value = next;
+}, { flush: 'sync' });
 const rightPanelOpen = computed(() => props.rightPanelOpen === true);
 const {
   mode: sessionInfoMode,
@@ -996,14 +999,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         @touchmove.passive="onPanesTouchMove"
       >
         <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="contentWrapStyle">
-          <div v-if="firstSend && turns.length === 0" class="pending-first" role="status">
-            <div class="pending-first-text">{{ firstSend.original?.text || t('composer.firstAttachments') }}</div>
-            <span class="empty-hint-title is-starting">
-              <Spinner size="sm" />
-              {{ t('conversation.starting') }}
-            </span>
-          </div>
-          <template v-else-if="isEmptyDraft">
+          <template v-if="isEmptyDraft">
             <div class="empty-spacer" />
             <WorkspaceHome
               v-if="showWorkspaceHome"
@@ -1125,7 +1121,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
             <ErrorBoundary>
             <ChatPane
               ref="chatPaneRef"
-              :key="sessionId ?? 'no-session'"
+              :key="chatPaneKey || 'no-session'"
               :session-id="sessionId"
               :fork-enabled="sessionId !== undefined"
               :fork-pending="forkPending"
@@ -1139,7 +1135,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :approvals="approvals"
               :questions="questions"
               :turn-active="turnActive"
-              :working="working"
+              :working="working || firstSend?.message !== undefined"
               :session-loading="sessionLoading"
               :compaction="compaction"
               :has-more-messages="hasMoreMessages"
@@ -1479,25 +1475,6 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
   }
 }
 
-.pending-first {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-  font-size: var(--text-sm);
-  padding: var(--space-4) var(--space-3);
-}
-.pending-first-text {
-  justify-self: end;
-  max-width: 85%;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-lg);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--color-surface);
-  color: var(--color-text);
-  user-select: text;
-}
-.pending-first .empty-hint-title { font-size: inherit; }
 .empty-spacer { flex: 1; }
 .empty-tail {
   min-height: 0;

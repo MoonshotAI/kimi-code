@@ -1,6 +1,7 @@
 import { shallowReactive, nextTick } from 'vue';
 import { v4 as randomUUID } from 'uuid';
 
+import type { AppMessage } from '../../core/api';
 import { parseComposerSnapshot, type ComposerDocumentSnapshot } from '../../editor/model';
 import { draftAttachmentsStorageKey, draftSnapshotStorageKey, draftStorageKey, safeGetString } from '../../core/lib';
 import { persistComposerDraftSnapshot } from './composerDraftLifecycle';
@@ -17,6 +18,7 @@ export interface FirstPrompt {
   workspace: string;
   session?: string;
   promptId?: string;
+  message?: AppMessage;
   original?: SavedInput;
   followUp?: SavedInput;
   status: 'pending' | 'failed' | 'unknown' | 'accepted';

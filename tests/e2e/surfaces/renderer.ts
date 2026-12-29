@@ -1167,7 +1167,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.pressSend(first);
     const position = await this.wait(`the user message ${JSON.stringify(text)} to appear in the conversation`, () => this.messageAfter(before, text));
     first?.sawMessage();
+    await this.wait(`the product to finish sending ${JSON.stringify(text)}`, async () => ((await this.sending()) ? undefined : true));
     if (worktree) await this.waitForWorktreeSetup(position);
+  }
+
+  private async sending(): Promise<boolean> {
+    return (await this.page.getByRole('button', { name: SEND, exact: true }).getByRole('status').count()) > 0;
   }
 
   private async waitForWorktreeSetup(position: number, expected = 'Worktree created'): Promise<void> {
@@ -3087,6 +3092,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (await this.approvalShown()) return false;
     if (await this.questionShown()) return false;
     if (await this.interruptButton().isVisible()) return false;
+    if (await this.sending()) return false;
     if (await this.queueShown()) return false;
     if (await this.scheduledCompaction().isVisible()) return false;
     if (await this.turnAwaitsWorktree()) return false;
