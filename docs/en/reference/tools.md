@@ -52,6 +52,22 @@ Sessions created before media reading moved into `Read` keep the separate **`Rea
 
 Foreground mode blocks the current turn until the command completes or times out, and the TUI streams stdout and stderr into the running `Bash` tool card while the command is still active. A foreground command that hits its timeout is moved to a background task instead of being killed (with no background timeout by default). Set [`bash_task_timeout_s`](../configuration/config-files.md#background) to a positive number of seconds to apply a default background timeout (`0` or unset = no timeout). Background mode returns a task ID immediately and automatically notifies the Agent when the task finishes. Every execution exposes `KIMI_CODE_SESSION_ID` and `KIMI_CODE_WORKSPACE_ID` for the active session and workspace in the child process environment. stdin is always closed — interactive commands receive EOF immediately. A two-phase termination strategy (SIGTERM → 5-second grace period → SIGKILL) ensures reliable process cleanup when a task is stopped or hits an explicit background timeout. On macOS and Linux, processes that a command leaves behind with `&` or `nohup` can keep running during the session and are ended the same way when the session is closed, archived, or deleted, or when Kimi Code exits; set [`keep_alive_on_exit`](../configuration/config-files.md#background) to `true` to keep them. On Windows, Git Bash is used by default.
 
+### Windows path handling
+
+On Windows, `Bash` runs through Git Bash, a POSIX-compatible environment (it uses Unix-style commands and paths) rather than PowerShell. Pass POSIX-style paths to POSIX programs such as `tar`; otherwise a Windows drive prefix can be interpreted as a remote path (`host:path`).
+
+```sh
+# In Git Bash, use a POSIX-style path.
+tar -cf /e/work/archive.tar sample.txt
+
+# Do not pass a Windows drive path to a POSIX program such as tar.
+# It can be interpreted as a remote path and fail with
+# "tar: Cannot connect to E: resolve failed".
+tar -cf E:\work\archive.tar sample.txt
+```
+
+For commands that require Windows-native path behavior or PowerShell-specific syntax, invoke PowerShell explicitly instead of assuming that `Bash` runs in PowerShell.
+
 ## Web Tools
 
 | Tool | Default Approval | Description |
