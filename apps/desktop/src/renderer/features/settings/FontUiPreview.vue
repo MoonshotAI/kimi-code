@@ -239,7 +239,7 @@ onBeforeUnmount(() => observer?.disconnect());
   padding-left: var(--space-3);
   box-sizing: border-box;
   background: var(--color-sidebar-bg);
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  border-bottom: var(--p-hairline) solid var(--color-separator);
 }
 .fup-titlebar-brand {
   display: flex;
@@ -319,7 +319,7 @@ onBeforeUnmount(() => observer?.disconnect());
   width: 240px;
   box-sizing: border-box;
   background: var(--color-sidebar-bg);
-  border-right: var(--p-hairline) solid var(--color-line);
+  border-right: var(--p-hairline) solid var(--color-separator);
 }
 .fup-window--windows .fup-side,
 .fup-window--linux .fup-side {
@@ -478,7 +478,7 @@ onBeforeUnmount(() => observer?.disconnect());
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-2) calc(var(--sb-inset) + var(--sb-action-inset)) var(--space-2) var(--sb-inset);
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .fup-account {
   flex: 1;

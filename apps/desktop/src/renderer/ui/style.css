@@ -84,11 +84,12 @@ html[data-color-scheme="dark"] {
   --color-text-muted: rgba(0, 0, 0, 0.6);   /* labels.secondary */
   --color-text-faint: rgba(0, 0, 0, 0.45);  /* labels.tertiary */
   --color-text-on-accent: #ffffff;
-  --color-line: rgba(0, 0, 0, 0.2);        /* separator.s1 */
+  --color-line: rgba(0, 0, 0, 0.2);
+  --color-separator: #00000021;          /* separators/s1 */
   /* Subtle hairline — tertiary separators (diff-gutter column rules, quiet
      dividers inside wells) that must read below --color-line. */
   --color-subtle: rgba(0, 0, 0, 0.05);      /* fills.f2 */
-  --color-line-strong: rgba(0, 0, 0, 0.24); /* fills.f3 */
+  --color-line-strong: rgba(0, 0, 0, 0.24);
   /* Modal scrim — the dark veil behind dialogs/lightboxes (mask.base). The
      on-scrim text colour is likewise constant. The strong variant backs
      full-screen media previews (mask.strong). */
@@ -137,6 +138,7 @@ html[data-color-scheme="dark"] {
   --color-fill-1: rgba(0, 0, 0, 0.03);
   --color-fill-2: rgba(0, 0, 0, 0.05);
   --color-fill-3: rgba(0, 0, 0, 0.15);
+  --color-seg-thumb: #ffffff;            /* segmented selected item over the F2 track */
   --color-fill-4: rgba(0, 0, 0, 0.25);
   --favicon-dark-ink-filter: none;
   --favicon-light-ink-filter: invert(0.88);
@@ -768,9 +770,10 @@ html[data-color-scheme="dark"] {
   --color-text-strong: #ffffff;
   --color-text-muted: rgba(255, 255, 255, 0.56);  /* labels.secondary */
   --color-text-faint: rgba(255, 255, 255, 0.42);  /* labels.tertiary */
-  --color-line: rgba(255, 255, 255, 0.18);        /* separator.s1 */
+  --color-line: rgba(255, 255, 255, 0.18);
+  --color-separator: #ffffff1f;          /* separators/s1 */
   --color-subtle: rgba(255, 255, 255, 0.05);      /* fills.f1 */
-  --color-line-strong: rgba(255, 255, 255, 0.26); /* fills.f3 */
+  --color-line-strong: rgba(255, 255, 255, 0.26);
   --color-scrim: rgba(0, 0, 0, 0.6);          /* mask.base (dark) */
   --color-scrim-strong: rgba(0, 0, 0, 0.75);  /* mask.strong (dark) */
   --color-selected: rgba(255, 255, 255, 0.1);     /* fills.f2 */
@@ -804,7 +807,9 @@ html[data-color-scheme="dark"] {
   --color-diff-del-bg: rgba(248, 81, 73, 0.1);
   --color-fill-1: rgba(255, 255, 255, 0.05);
   --color-fill-2: rgba(255, 255, 255, 0.1);
-  --color-fill-3: rgba(255, 255, 255, 0.15);
+  --color-fill-3: rgba(255, 255, 255, 0.18);
+  --color-seg-thumb: rgba(255, 255, 255, 0.14);
+  --p-focus-ring: 0 0 0 var(--p-focus-ring-w) color-mix(in srgb, var(--color-accent) 45%, transparent);
   --color-fill-4: rgba(255, 255, 255, 0.25);
   --favicon-dark-ink-filter: invert(0.88);
   --favicon-light-ink-filter: none;
@@ -885,6 +890,7 @@ html[data-color-scheme="dark"] {
     --color-text-muted: rgba(255, 255, 255, 0.56);
     --color-text-faint: rgba(255, 255, 255, 0.42);
     --color-line: rgba(255, 255, 255, 0.18);
+    --color-separator: #ffffff1f;
     --color-subtle: rgba(255, 255, 255, 0.05);
     --color-line-strong: rgba(255, 255, 255, 0.26);
     --color-scrim: rgba(0, 0, 0, 0.6);
@@ -917,7 +923,9 @@ html[data-color-scheme="dark"] {
     --color-diff-del-bg: rgba(248, 81, 73, 0.1);
   --color-fill-1: rgba(255, 255, 255, 0.05);
   --color-fill-2: rgba(255, 255, 255, 0.1);
-  --color-fill-3: rgba(255, 255, 255, 0.15);
+  --color-fill-3: rgba(255, 255, 255, 0.18);
+  --color-seg-thumb: rgba(255, 255, 255, 0.14);
+  --p-focus-ring: 0 0 0 var(--p-focus-ring-w) color-mix(in srgb, var(--color-accent) 45%, transparent);
   --color-fill-4: rgba(255, 255, 255, 0.25);
   --favicon-dark-ink-filter: invert(0.88);
   --favicon-light-ink-filter: none;

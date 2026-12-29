@@ -436,7 +436,7 @@ function onManagedRow(): void {
   background: var(--color-selected);
 }
 .pp-source-list > :deep(* + *) {
-  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .pp-source-menu {
   width: calc(240px * var(--ui-density));

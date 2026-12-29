@@ -259,7 +259,7 @@ function archiveTime(iso: string): string {
   gap: var(--space-4);
 }
 .archive-card {
-  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border: var(--p-hairline) solid var(--color-separator);
   border-radius: var(--radius-lg);
   overflow: hidden;
 }

@@ -338,7 +338,7 @@ function confirm(): void {
   gap: var(--space-6);
   min-height: 42px;
   padding: var(--space-3) 0;
-  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-top: var(--p-hairline) solid var(--color-separator);
   color: var(--color-text);
   font-size: var(--text-base);
   line-height: var(--leading-settings-body);

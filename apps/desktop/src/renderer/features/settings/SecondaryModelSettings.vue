@@ -830,7 +830,7 @@ onBeforeUnmount(() => {
   padding-left: var(--space-4);
 }
 .sm-model-row + .sm-model-row {
-  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .sm-model-head {
   display: flex;

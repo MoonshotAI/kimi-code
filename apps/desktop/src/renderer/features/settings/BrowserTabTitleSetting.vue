@@ -169,7 +169,7 @@ function tokenLabel(id: BrowserTabTitleToken): string {
 .bt-setting {
   display: flex;
   flex-direction: column;
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .bt-setting:first-child {
   border-top: none;

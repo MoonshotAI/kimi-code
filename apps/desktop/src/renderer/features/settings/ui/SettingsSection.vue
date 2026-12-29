@@ -67,6 +67,6 @@ defineProps<{
   flex: none;
 }
 .settings-section__list > :deep(* + *) {
-  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 </style>

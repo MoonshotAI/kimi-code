@@ -53,7 +53,7 @@ const icon = computed(() => (props.tone === 'danger' ? 'exclamation' : 'alert-tr
   padding: var(--space-2) 0;
 }
 .inline-notice.is-divided {
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .inline-notice__message {
   display: flex;

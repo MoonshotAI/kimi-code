@@ -280,7 +280,7 @@ onBeforeUnmount(() => {
   margin-top: var(--space-4);
 }
 .wtp-group {
-  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border: var(--p-hairline) solid var(--color-separator);
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
@@ -368,7 +368,7 @@ onBeforeUnmount(() => {
   interpolate-size: allow-keywords;
 }
 .wtp-group-body > * + * {
-  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .wtp-collapse-enter-active,
 .wtp-collapse-leave-active {

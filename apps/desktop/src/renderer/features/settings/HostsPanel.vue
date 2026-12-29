@@ -859,7 +859,7 @@ void loadHosts();
   gap: var(--space-2);
   margin: var(--space-2) 0 var(--space-3);
   padding: var(--space-3);
-  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border: var(--p-hairline) solid var(--color-separator);
   border-radius: var(--radius-md);
 }
 .re-row-failure > :first-child { align-self: stretch; min-width: 0; }
@@ -916,7 +916,7 @@ p.re-hosts-note { margin: 0; padding: var(--space-2) 0; color: var(--color-text-
   flex-direction: column;
   gap: var(--space-4);
   padding: var(--space-3);
-  border: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border: var(--p-hairline) solid var(--color-separator);
   border-radius: var(--radius-md);
 }
 .re-foot {
@@ -928,7 +928,7 @@ p.re-hosts-note { margin: 0; padding: var(--space-2) 0; color: var(--color-text-
   gap: var(--space-3);
   padding-top: var(--space-4);
   padding-bottom: var(--space-2);
-  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-top: var(--p-hairline) solid var(--color-separator);
   background: var(--color-bg);
   box-shadow: 0 var(--space-5) 0 var(--color-bg);
 }

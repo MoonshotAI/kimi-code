@@ -563,7 +563,7 @@ onUnmounted(() => {
   flex-direction: column;
   max-height: 260px;
   overflow: hidden;
-  border: var(--p-hairline) solid var(--color-line-strong);
+  border: var(--p-hairline) solid var(--color-separator);
   border-radius: var(--radius-lg);
   background: var(--color-menu-bg);
   -webkit-backdrop-filter: var(--p-menu-backdrop);
@@ -611,7 +611,7 @@ onUnmounted(() => {
   text-align: left;
   cursor: pointer;
 }
-.ui-select__option.is-active { background: var(--color-hover); color: var(--color-text-strong); }
+.ui-select__option.is-active { background: var(--color-hover); color: var(--color-text); }
 .ui-select__option:focus,
 .ui-select__option:focus-visible { outline: none; }
 .ui-select__option:disabled { opacity: 0.45; cursor: not-allowed; }

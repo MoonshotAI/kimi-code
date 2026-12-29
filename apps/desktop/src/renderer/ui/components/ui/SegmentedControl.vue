@@ -93,7 +93,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 .ui-seg__item:disabled { cursor: not-allowed; }
 .ui-seg__item.is-on {
   color: var(--color-text);
-  background: var(--color-surface-raised);
+  background: var(--color-seg-thumb);
   box-shadow: none;
 }
 .ui-seg__item:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }

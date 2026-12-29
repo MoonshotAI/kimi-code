@@ -750,7 +750,7 @@ const editTitle = computed(() =>
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3) 0;
-  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .pf-source-models-title {
   font-size: var(--text-base);

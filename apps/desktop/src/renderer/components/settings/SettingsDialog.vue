@@ -448,7 +448,7 @@ defineExpose({ confirmDiscard });
   justify-content: space-between;
   gap: var(--space-4);
   padding-inline: var(--space-4) calc((var(--space-12) - var(--icon-button-sm)) / 2);
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  border-bottom: var(--p-hairline) solid var(--color-separator);
   grid-area: topbar;
 }
 
@@ -459,7 +459,7 @@ defineExpose({ confirmDiscard });
   min-height: 0;
   padding: var(--space-4) var(--space-2) var(--space-2);
   overflow: hidden;
-  border-right: var(--p-hairline) solid var(--color-line);
+  border-right: var(--p-hairline) solid var(--color-separator);
   grid-area: tabs;
 }
 .settings-tab-list {
@@ -476,7 +476,7 @@ defineExpose({ confirmDiscard });
   flex: none;
   height: 0;
   margin: var(--space-1) var(--space-2);
-  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .tab {
   display: flex;
@@ -598,7 +598,7 @@ defineExpose({ confirmDiscard });
   .settings-tabs {
     padding: 0;
     border-right: none;
-    border-bottom: var(--p-hairline) solid var(--color-line);
+    border-bottom: var(--p-hairline) solid var(--color-separator);
   }
   .settings-tab-list {
     flex: none;
@@ -618,6 +618,7 @@ defineExpose({ confirmDiscard });
 .ui-dialog.settings-dialog {
   width: min(980px, 96vw);
   max-width: 96vw;
+  border-color: var(--color-separator);
   --space-05: calc(2px * var(--ui-density));
   --space-1: calc(4px * var(--ui-density));
   --space-1-5: calc(6px * var(--ui-density));

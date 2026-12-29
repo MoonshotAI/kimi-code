@@ -712,7 +712,7 @@ async function submitRegistry(): Promise<void> {
 }
 .ap-rejected {
   margin-top: var(--space-2);
-  border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .ap-rejected-title {
   margin: 0;
@@ -723,5 +723,5 @@ async function submitRegistry(): Promise<void> {
   font-weight: var(--weight-regular);
   color: var(--color-text-muted);
 }
-.ap-rejected-list > * + * { border-top: var(--p-hairline) solid color-mix(in srgb, var(--color-text) 14.4%, transparent); }
+.ap-rejected-list > * + * { border-top: var(--p-hairline) solid var(--color-separator); }
 </style>
