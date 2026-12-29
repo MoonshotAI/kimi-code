@@ -68,8 +68,7 @@ export class AgentConversationUndoService
   }
 
   sentPrompts(): readonly SentPrompt[] {
-    const { chain, pairedLegacyUndoLines } = this.activeUndoChain();
-    return projectSentPrompts(chain, pairedLegacyUndoLines);
+    return projectSentPrompts(this.activeUndoChain());
   }
 
   async undo(turns: number): Promise<number> {
@@ -157,15 +156,11 @@ export class AgentConversationUndoService
   private activeUndoChain() {
     const entries = this.wire.readHumanJournal();
     const tree = parseTree(entries, entries.at(-1)?.line ?? 0);
-    return {
-      chain: activeChain(entries, tree),
-      pairedLegacyUndoLines: tree.pairedLegacyUndoLines,
-    };
+    return activeChain(entries, tree);
   }
 
   private undoResult(turns: number): TurnUndoCutResult {
-    const { chain, pairedLegacyUndoLines } = this.activeUndoChain();
-    return cutTurnUndo(chain, pairedLegacyUndoLines, turns);
+    return cutTurnUndo(this.activeUndoChain(), turns);
   }
 
   private busyError(reason: 'loop' | 'compaction'): Error2 {

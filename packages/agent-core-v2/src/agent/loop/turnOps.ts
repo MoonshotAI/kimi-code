@@ -3,7 +3,6 @@ import type { Draft } from 'immer';
 import { z } from 'zod';
 
 import { allowMissing } from '#/_base/utils/allowMissing';
-import { isUserCancellation } from '#/_base/utils/abort';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import {
   ContextAppendLoopEvent,
@@ -16,22 +15,12 @@ import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentEvent2, registerEvent2Class, type SerializedEvent2 } from '#/app/event/event2';
 import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { TurnContinuation } from '@moonshot-ai/core/loop/index';
-import { ErrorCodes, isError2 } from '#/errors';
+import { turnModelSchema, turnModelStepSchema, type RequestModel, type TurnModelStep, type TurnReplyModel } from '#/session/requestAttribution/attributionFacts';
 import { defineState } from '#/state/state';
 
-import { isMaxStepsExceededError, type TurnResult } from './loop';
+import { turnInterruptReason, type TurnInterruptReason } from './outcome';
 
-export type TurnInterruptReason = 'user_cancelled' | 'aborted' | 'max_steps' | 'error' | 'filtered' | 'blocked';
-
-export function turnInterruptReason(
-  result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' | 'blocked' }>,
-): TurnInterruptReason {
-  if (result.type === 'cancelled') return isUserCancellation(result.reason) ? 'user_cancelled' : 'aborted';
-  if (result.type === 'blocked') return 'blocked';
-  if (isMaxStepsExceededError(result.error)) return 'max_steps';
-  if (isError2(result.error) && result.error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
-  return 'error';
-}
+export { turnInterruptReason, type RequestModel, type TurnInterruptReason, type TurnModelStep, type TurnReplyModel, turnModelStepSchema };
 
 const settledToolSchema = z.object({
   name: z.string(),
@@ -134,20 +123,6 @@ export interface TurnCancel {
   readonly target?: 'active' | 'queued';
   readonly reason?: 'user_cancelled' | 'aborted';
 }
-
-const turnModelSchema = z.object({ provider: z.string(), model: z.string() });
-export type TurnReplyModel = z.infer<typeof turnModelSchema>;
-
-export const turnModelStepSchema = z.object({
-  step: z.int(),
-  role: z.enum(['step', 'subagent']),
-  model: z.string(),
-  provider: z.string(),
-  isKfc: z.boolean(),
-  requestId: z.string().optional(),
-});
-export type TurnModelStep = z.infer<typeof turnModelStepSchema>;
-export type RequestModel = Pick<TurnModelStep, 'model' | 'provider' | 'isKfc'> & { readonly providerName?: string; readonly thinkingEffort?: string };
 
 const turnEndedSchema = z.object({
   agentId: z.string(),

@@ -2159,21 +2159,21 @@ describe('AgentLifecycleService', () => {
     interactions.purgeSession('sess_other');
   });
 
-  it('cancels pending interactions on TurnEnded dispatch and disposes the listener on re-attach and detach', () => {
-    const listeners = new Set<(event: { readonly turnId: number }) => void>();
-    const dispatcher = {
-      onDidDispatch: (_cls: unknown, listener: (event: { readonly turnId: number }) => void) => {
+  it('cancels pending interactions on loop turn.ended and disposes the listener on re-attach and detach', () => {
+    const listeners = new Set<(envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void>();
+    const bus = {
+      subscribe: (_cls: unknown, listener: (envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void) => {
         listeners.add(listener);
         return toDisposable(() => {
           listeners.delete(listener);
         });
       },
-      dispatch: async () => {},
-    } as unknown as IEventDispatcher;
+    } as unknown as IEventBus;
+    const dispatcher = { dispatch: async () => {} } as unknown as IEventDispatcher;
 
     try {
-      attachInteractionAgent('main', 'sess_dispatch', dispatcher);
-      attachInteractionAgent('main', 'sess_dispatch', dispatcher);
+      attachInteractionAgent('main', 'sess_dispatch', bus, dispatcher);
+      attachInteractionAgent('main', 'sess_dispatch', bus, dispatcher);
       expect(listeners.size).toBe(1);
 
       const own = interactions.enqueue({
@@ -2186,7 +2186,7 @@ describe('AgentLifecycleService', () => {
         payload: {},
         tags: { agentId: 'main', sessionId: 'sess_dispatch_other', turnId: 7 },
       });
-      for (const listener of [...listeners]) listener({ turnId: 7 });
+      for (const listener of [...listeners]) listener({ agentId: 'main', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } } });
       expect(interactions.findOne({ id: own.id })).toMatchObject({
         resolved: true,
         response: { cancelled: true, reason: 'turn_ended' },
@@ -2203,22 +2203,22 @@ describe('AgentLifecycleService', () => {
     }
   });
 
-  it('purges TurnEnded interaction subscriptions when purgeInteractionSession runs without per-agent detach', () => {
-    const listeners = new Set<(event: { readonly turnId: number }) => void>();
-    const dispatcher = {
-      onDidDispatch: (_cls: unknown, listener: (event: { readonly turnId: number }) => void) => {
+  it('purges loop turn.ended interaction subscriptions when purgeInteractionSession runs without per-agent detach', () => {
+    const listeners = new Set<(envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void>();
+    const bus = {
+      subscribe: (_cls: unknown, listener: (envelope: { readonly agentId: string; readonly event: { readonly type: 'turn.ended'; readonly turnId: number; readonly outcome: { readonly type: 'done' } } }) => void) => {
         listeners.add(listener);
         return toDisposable(() => {
           listeners.delete(listener);
         });
       },
-      dispatch: async () => {},
-    } as unknown as IEventDispatcher;
+    } as unknown as IEventBus;
+    const dispatcher = { dispatch: async () => {} } as unknown as IEventDispatcher;
 
     try {
-      attachInteractionAgent('main', 'sess_purge_a', dispatcher);
-      attachInteractionAgent('sub_1', 'sess_purge_a', dispatcher);
-      attachInteractionAgent('main', 'sess_purge_b', dispatcher);
+      attachInteractionAgent('main', 'sess_purge_a', bus, dispatcher);
+      attachInteractionAgent('sub_1', 'sess_purge_a', bus, dispatcher);
+      attachInteractionAgent('main', 'sess_purge_b', bus, dispatcher);
       expect(listeners.size).toBe(3);
 
       purgeInteractionSession('sess_purge_a');
@@ -2229,7 +2229,7 @@ describe('AgentLifecycleService', () => {
         payload: {},
         tags: { agentId: 'main', sessionId: 'sess_purge_b', turnId: 9 },
       });
-      for (const listener of [...listeners]) listener({ turnId: 9 });
+      for (const listener of [...listeners]) listener({ agentId: 'main', event: { type: 'turn.ended', turnId: 9, outcome: { type: 'done' } } });
       expect(interactions.findOne({ id: other.id })).toMatchObject({
         resolved: true,
         response: { cancelled: true, reason: 'turn_ended' },

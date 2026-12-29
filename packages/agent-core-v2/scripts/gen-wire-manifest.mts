@@ -784,6 +784,10 @@ function friendlyZodExpr(expr: string, ownerFile: string, depth = 0): Sketch {
       const rhs = readExpression(source, m.index + m[0].length).trim();
       return friendlyZodExpr(rhs, ownerFile, depth + 1);
     }
+    const importedFile = resolveImportedConstFile(ident, source, ownerFile);
+    if (importedFile !== undefined) {
+      return friendlyZodExpr(ident, importedFile, depth);
+    }
     if (depth <= 1) {
       const summary = summarizeTsType(ident, ownerFile, TS_BUDGET());
       if (summary !== undefined) {
@@ -795,6 +799,27 @@ function friendlyZodExpr(expr: string, ownerFile: string, depth = 0): Sketch {
     }
   }
   return truncate(text, 80);
+}
+
+function resolveImportedConstFile(ident: string, source: string, ownerFile: string): string | undefined {
+  const importRe = /import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+'([^']+)'/g;
+  for (const match of source.matchAll(importRe)) {
+    const imported = match[1]!.split(',').some((spec) => {
+      const parts = spec.trim().replace(/^type\s+/, '').split(/\s+as\s+/);
+      return (parts[1] ?? parts[0]) === ident;
+    });
+    if (!imported) continue;
+    const specifier = match[2]!;
+    const absFile = specifier.startsWith('#/')
+      ? join(SRC, specifier.slice(2))
+      : specifier.startsWith('.')
+        ? join(dirname(ownerFile), specifier)
+        : undefined;
+    if (absFile === undefined) return undefined;
+    const withExt = absFile.endsWith('.ts') ? absFile : `${absFile}.ts`;
+    return existsSync(withExt) ? withExt : undefined;
+  }
+  return undefined;
 }
 
 function friendlyZodUnion(body: string, ownerFile: string, depth: number): string {

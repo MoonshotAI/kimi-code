@@ -1,20 +1,61 @@
 import type { ContentPart, Message, ToolCall } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
-import type { CronTask } from '@moonshot-ai/agent-core-v2/features/cron/cronTask';
-import type { AgentTaskInfo as BackgroundTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 
-export type { ContentPart, CronTask, Message, TokenUsage, ToolCall };
+export interface CronTask {
+  readonly id: string;
+  readonly cron: string;
+  readonly prompt: string;
+  readonly createdAt: number;
+  readonly recurring?: boolean;
+  readonly lastFiredAt?: number;
+  readonly tags?: Readonly<Record<string, string>>;
+}
+
+export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost';
+
+interface BackgroundTaskInfoBase {
+  readonly taskId: string;
+  readonly description: string;
+  readonly status: BackgroundTaskStatus;
+  readonly detached?: boolean;
+  readonly startedAt: number;
+  readonly endedAt: number | null;
+  readonly stopReason?: string;
+  readonly terminalNotificationSuppressed?: boolean;
+  readonly resumeReminded?: boolean;
+  readonly timeoutMs?: number;
+}
+
+export interface ProcessBackgroundTaskInfo extends BackgroundTaskInfoBase {
+  readonly kind: 'process';
+  readonly command: string;
+  readonly pid: number;
+  readonly exitCode: number | null;
+  readonly outputMayGrow?: boolean;
+  readonly stopCode?: string;
+  readonly parentToolCallId?: string;
+}
+
+export interface AgentBackgroundTaskInfo extends BackgroundTaskInfoBase {
+  readonly kind: 'agent';
+  readonly agentId?: string;
+  readonly subagentType?: string;
+  readonly parentToolCallId?: string;
+  readonly model?: string;
+  readonly thinkingEffort?: string;
+  readonly stopCode?: string;
+}
+
+export interface QuestionBackgroundTaskInfo extends BackgroundTaskInfoBase {
+  readonly kind: 'question';
+  readonly questionCount: number;
+  readonly toolCallId?: string;
+}
+
+export type BackgroundTaskInfo = ProcessBackgroundTaskInfo | AgentBackgroundTaskInfo | QuestionBackgroundTaskInfo;
+
+export type { ContentPart, Message, TokenUsage, ToolCall };
 export type { ContentPart as CoreContentPart } from '@moonshot-ai/core/llm/message';
-export { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
-export type {
-  AgentTaskInfo as BackgroundTaskInfo,
-  AgentTaskStatus as BackgroundTaskStatus,
-} from '@moonshot-ai/agent-core-v2/features/task/agent/types';
-export type {
-  ProcessTaskInfo as ProcessBackgroundTaskInfo,
-  QuestionTaskInfo as QuestionBackgroundTaskInfo,
-  SubagentTaskInfo as AgentBackgroundTaskInfo,
-} from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 
 export type PermissionMode = 'manual' | 'yolo' | 'auto';
 

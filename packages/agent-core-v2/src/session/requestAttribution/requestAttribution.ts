@@ -1,5 +1,5 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import type { RequestModel, TurnModelStep, TurnReplyModel } from '#/agent/loop/turnOps';
+import type { RequestModel, TurnModelStep, TurnReplyModel } from './attributionFacts';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type { CanonicalEvent } from '#/wire/v1x/index';
 

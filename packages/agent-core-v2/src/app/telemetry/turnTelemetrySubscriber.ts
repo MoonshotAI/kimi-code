@@ -2,14 +2,13 @@ import { Disposable } from '#/_base/di/lifecycle';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
+import { turnEndedFactsOf } from '#/agent/loop/outcome';
 import { apiRequestId } from '#/agent/loop/requestObservation';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import type { LoopTurn } from '@moonshot-ai/core/loop/index';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventBus } from '#/app/event/eventBus';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
-import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { ITelemetryService } from './telemetry';
 import type { TurnEndedEvent, TurnInterruptedEvent, TurnStartedEvent } from './events';
@@ -33,7 +32,6 @@ export class TurnTelemetrySubscriber extends Disposable {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IPluginService private readonly plugins: IPluginService,
     @IEventBus bus: IEventBus,
-    @IEventDispatcher dispatcher: IEventDispatcher,
     @ISessionRequestAttributionService private readonly attribution: ISessionRequestAttributionService,
     @IAgentScopeContext scopeContext: IAgentScopeContext,
   ) {
@@ -42,7 +40,6 @@ export class TurnTelemetrySubscriber extends Disposable {
     this._register(bus.subscribe(AgentLoopEvent, (envelope) => {
       if (envelope.agentId === this.agentId) this.onLoopEvent(envelope.event, envelope.turn);
     }));
-    this._register(dispatcher.onDidDispatch(TurnEnded, (ended) => this.onTurnEnded(ended)));
   }
 
   stepStarting(): void {
@@ -110,40 +107,35 @@ export class TurnTelemetrySubscriber extends Disposable {
       }
       current.steps = turn.promptOnly ? 0 : (this.getActiveSteps() ?? current.steps);
       this.ensureStarted(event.turnId, turn);
+      this.active = undefined;
+      const facts = turnEndedFactsOf(event, this.attribution.turnSummary(this.agentId, event.turnId)?.requestId);
+      if (facts.interruptReason !== undefined) {
+        const interrupted: TurnInterruptedEvent = {
+          turn_id: facts.turnId,
+          at_step: current.steps,
+          mode: current.mode ?? 'agent',
+          interrupt_reason: facts.interruptReason,
+          provider_type: current.providerType,
+          protocol: current.protocol,
+          request_id: facts.requestId,
+        };
+        this.telemetry.track2('turn_interrupted', interrupted);
+      }
+      const ended: TurnEndedEvent = {
+        turn_id: facts.turnId,
+        reason: facts.reason === 'blocked' ? 'failed' : facts.reason,
+        duration_ms: facts.durationMs ?? 0,
+        mode: current.mode ?? 'agent',
+        error_type: facts.error?.code,
+        provider_type: current.providerType,
+        protocol: current.protocol,
+        request_id: facts.requestId,
+        enabled_plugins: this.plugins.enabledPluginIds()?.join(','),
+      };
+      this.telemetry.track2('turn_ended', ended);
+      this.telemetry.setContext({ turn_id: undefined, request_id: undefined, thinking_effort: undefined });
       return;
     }
     return;
-  }
-
-  private onTurnEnded(ended: TurnEnded): void {
-    if (ended.agentId !== this.agentId) return;
-    const current = this.active;
-    if (current === undefined || current.turnId !== ended.turnId) return;
-    this.active = undefined;
-    if (ended.interruptReason !== undefined) {
-      const interrupted: TurnInterruptedEvent = {
-        turn_id: ended.turnId,
-        at_step: current.steps,
-        mode: current.mode ?? 'agent',
-        interrupt_reason: ended.interruptReason,
-        provider_type: current.providerType,
-        protocol: current.protocol,
-        request_id: ended.requestId,
-      };
-      this.telemetry.track2('turn_interrupted', interrupted);
-    }
-    const event: TurnEndedEvent = {
-      turn_id: ended.turnId,
-      reason: ended.reason === 'blocked' ? 'failed' : ended.reason,
-      duration_ms: ended.durationMs ?? 0,
-      mode: current.mode ?? 'agent',
-      error_type: ended.error?.code,
-      provider_type: current.providerType,
-      protocol: current.protocol,
-      request_id: ended.requestId,
-      enabled_plugins: this.plugins.enabledPluginIds()?.join(','),
-    };
-    this.telemetry.track2('turn_ended', event);
-    this.telemetry.setContext({ turn_id: undefined, request_id: undefined, thinking_effort: undefined });
   }
 }

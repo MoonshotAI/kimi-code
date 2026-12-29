@@ -14,12 +14,9 @@ export {
   type TurnUndoProjection,
 } from '#/wire/v1x/undo1x';
 
-export function projectSentPrompts(
-  records: readonly WireLine[],
-  pairedLegacyUndoLines: ReadonlySet<number> = new Set(),
-): readonly SentPrompt[] {
+export function projectSentPrompts(records: readonly WireLine[]): readonly SentPrompt[] {
   const ended = (record: WireRecord): boolean => record.type === 'turn.ended';
-  const sent = projectTurnUndo(records, pairedLegacyUndoLines).anchors.map(({ index, promptId }) => {
+  const sent = projectTurnUndo(records).anchors.map(({ index, promptId }) => {
     const end = records.slice(index).find(({ record }) => ended(record))?.record;
     const failed = end?.['reason'] === 'failed';
     const message = asRecord(end?.['error'])?.['message'];

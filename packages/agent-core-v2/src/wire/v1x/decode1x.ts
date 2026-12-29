@@ -139,7 +139,7 @@ export interface Decode1xOptions {
   readonly pruneHistory?: boolean;
 }
 
-export interface Decode1xFileOptions {
+export interface Decode1xFileOptions extends Decode1xOptions {
   readonly turnLimit?: number;
   readonly onRecord?: (record: WireRecord, line: number, byteOffset: number, preparedRecord: WireRecord) => void;
   readonly onCorruptLine?: (line: number, truncatedTail: boolean) => void;
@@ -1133,7 +1133,7 @@ export async function decode1xFile(path: string, options: Decode1xFileOptions = 
 
   const decoded: Decoded1x = degraded
     ? { frames: [], nextTurnId: 0, toolStore: {}, turnErrors: {}, degraded: true }
-    : decode1xEntries(entries, lineNo);
+    : decode1xEntries(entries, lineNo, { pruneHistory: options.pruneHistory });
   const warnings = skippedLines.length > 0
     ? [`Skipped ${skippedLines.length} corrupt record(s) while replaying session history (lines ${skippedLines.join(', ')}).`]
     : undefined;

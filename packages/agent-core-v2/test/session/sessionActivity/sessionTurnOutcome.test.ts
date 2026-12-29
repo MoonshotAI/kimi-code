@@ -1,9 +1,13 @@
 import { finishWith, held, say } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
+import { CRASHED } from '@moonshot-ai/core/loop/index';
+
 import { abortError } from '#/_base/utils/abort';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { lastRecordedTurnEnd } from '#/session/sessionActivity/recordedTurnOutcome';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
+import type { CanonicalEvent, CanonicalReplayFrame } from '#/wire/v1x/index';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 
@@ -97,4 +101,26 @@ describe('SessionActivityView and SessionOutcomeMirror (testkit engine)', () => 
       await agent.expectResumeMatches();
     },
   );
+});
+
+describe('lastRecordedTurnEnd', () => {
+  const frame = (seq: number, event: CanonicalEvent): CanonicalReplayFrame => ({ seq, time: seq, event });
+
+  base('returns the last settled turn while skipping unrecorded normal blocked turns and crashed aborts', () => {
+    const frames: CanonicalReplayFrame[] = [
+      frame(1, { type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: ['p0'] }),
+      frame(2, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, durationMs: 10 }),
+      frame(3, { type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: ['p1'] }),
+      frame(4, { type: 'turn.ended', turnId: 1, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' } } }),
+    ];
+    expect(lastRecordedTurnEnd(frames)).toEqual({ turnId: 0, outcome: { type: 'done' } });
+
+    const crashed = [
+      ...frames,
+      frame(5, { type: 'turn.started', turnId: 2, trigger: 'normal', promptIds: ['p2'] }),
+      frame(6, { type: 'turn.ended', turnId: 2, outcome: { type: 'aborted', reason: CRASHED } }),
+    ];
+    expect(lastRecordedTurnEnd(crashed)).toEqual({ turnId: 0, outcome: { type: 'done' } });
+    expect(lastRecordedTurnEnd([])).toBeUndefined();
+  });
 });

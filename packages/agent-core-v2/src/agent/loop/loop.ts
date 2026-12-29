@@ -230,6 +230,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   readonly loop: Loop;
 
+  readonly onWillCancelActiveTurn: Event<{ readonly turnId: number; readonly reason: 'user_cancelled' | 'aborted' }>;
+
   resolveMaxOutputTokens(maxOutputSize?: number): LlmRequestModel['maxOutputTokens'];
 
   ready(): Promise<void>;

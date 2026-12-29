@@ -27,7 +27,7 @@ import type {
   LoopTurn,
 } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent, turnStartFromFacts } from '#/agent/loop/agentLoopEvent';
-import { TurnEnded, type TurnEndedPayload } from '#/agent/loop/turnOps';
+import { turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import { PromptAborted } from '#/agent/prompt/promptEvents';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import {
@@ -705,7 +705,7 @@ function stopAfterBudgetReached(context: GoalOperationContext, ctx: StepStopping
 
 async function handleTurnEnded(context: GoalOperationContext,
   turnId: number,
-  result: Pick<TurnEndedPayload, 'reason' | 'error'>,
+  result: Pick<TurnEndedFacts, 'reason' | 'error'>,
 ): Promise<void> {
   const { goalId, lifecycleGoalId, starterTurn } = clearTurnTracking(context, turnId);
   const resumeContinuation = context.effects.resumeContinuation;
@@ -766,7 +766,7 @@ function clearTurnTracking(
 }
 
 async function settleAbnormalTurn(context: GoalOperationContext,
-  result: Pick<TurnEndedPayload, 'reason' | 'error'>,
+  result: Pick<TurnEndedFacts, 'reason' | 'error'>,
   goalId: string,
 ): Promise<boolean> {
   if (!isActiveGoal(context, goalId)) return false;
@@ -1166,7 +1166,7 @@ function isTerminalUpdateGoalResult(
   return status === 'complete' || status === 'blocked';
 }
 
-function isMaxStepsTurnFailure(result: Pick<TurnEndedPayload, 'reason' | 'error'>): boolean {
+function isMaxStepsTurnFailure(result: Pick<TurnEndedFacts, 'reason' | 'error'>): boolean {
   return (
     result.reason === 'failed' &&
     normalizeGoalErrorPayload(result.error).code === LoopErrors.codes.LOOP_MAX_STEPS_EXCEEDED
@@ -1293,7 +1293,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       }
       return undefined;
     },
-    turnEnded: (turnId: number, result: Pick<TurnEndedPayload, 'reason' | 'error'>) => {
+    turnEnded: (turnId: number, result: Pick<TurnEndedFacts, 'reason' | 'error'>) => {
       const goalId = goalTurnTarget(context, turnId);
       void handleTurnEnded(context, turnId, result).catch(
         (error) => settleGoalAfterContinuationFailure(context, error, goalId),
@@ -1352,14 +1352,6 @@ const goalEffects = fromCallback(({
       const started = turnStartFromFacts(view);
       handlers.turnStarted(view.id, started.origin, started.promptId);
     };
-    disposables.push(
-      input.runtime.get(IEventDispatcher).onDidDispatch(TurnEnded, (ended) => {
-        handlers.turnEnded(ended.turnId, {
-          reason: ended.reason,
-          ...(ended.error === undefined ? {} : { error: ended.error }),
-        });
-      }),
-    );
     disposables.push(bus.subscribe(AgentLoopEvent, (envelope) => {
       const event = envelope.event;
       if (event.type === 'turn.started') {
@@ -1380,6 +1372,11 @@ const goalEffects = fromCallback(({
         return;
       }
       if (event.type !== 'turn.ended') return;
+      const facts = turnEndedFactsOf(event);
+      handlers.turnEnded(facts.turnId, {
+        reason: facts.reason,
+        ...(facts.error === undefined ? {} : { error: facts.error }),
+      });
       if (envelope.turn?.gatePassed !== true) clearTurnTracking(context, event.turnId);
       if (event.outcome.type !== 'blocked' && event.outcome.type !== 'failed') return;
       for (const id of envelope.turn?.promptIds ?? []) handlers.pendingCanceled(id);

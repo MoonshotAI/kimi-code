@@ -8,9 +8,10 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { onLoopTurnStarted, turnStartFromFacts } from '#/agent/loop/agentLoopEvent';
+import { onLoopEvent, onLoopTurnStarted, turnStartFromFacts } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
-import { ToolsSettled, TurnEnded } from '#/agent/loop/turnOps';
+import { ToolsSettled } from '#/agent/loop/turnOps';
+import { turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
@@ -254,9 +255,10 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       }),
     );
     this._register(
-      this.dispatcher.onDidDispatch(TurnEnded, (ended) => {
+      onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
         if (this.agentCtx.agentId !== 'main') return;
-        if (ended.agentId !== this.agentCtx.agentId) return;
+        if (envelope.agentId !== this.agentCtx.agentId) return;
+        const ended = turnEndedFactsOf(event);
         if (ended.turnId === this.wakeTurnId) {
           this.wakeTurnId = undefined;
           if (!this.wakeAbortedForUserPrompt) {
@@ -862,7 +864,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     return this.wakePause !== undefined && Date.now() < this.wakePause.until;
   }
 
-  private settleWakeTurnOutcome(ended: TurnEnded): void {
+  private settleWakeTurnOutcome(ended: TurnEndedFacts): void {
     if (!this.isActive) return;
     if (ended.reason === 'completed') {
       this.clearWakePause();

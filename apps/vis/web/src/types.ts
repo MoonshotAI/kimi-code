@@ -35,7 +35,18 @@ export type {
   LogsResponse,
   CoreContentPart,
 } from '../../server/src/lib/agent-record-types';
-export { mediaUrlOf } from '../../server/src/lib/agent-record-types';
+import type { ContentPart } from '../../server/src/lib/agent-record-types';
+
+export function mediaUrlOf(part: Extract<ContentPart, { type: 'image_url' | 'audio_url' | 'video_url' }>): string {
+  switch (part.type) {
+    case 'image_url':
+      return part.imageUrl.url;
+    case 'audio_url':
+      return part.audioUrl.url;
+    case 'video_url':
+      return part.videoUrl.url;
+  }
+}
 
 export type {
   ProjectedMessage,

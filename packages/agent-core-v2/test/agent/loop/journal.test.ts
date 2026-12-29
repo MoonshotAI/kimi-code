@@ -561,7 +561,7 @@ describe('loop journal restore', () => {
       { type: 'agent.input.submitted', entry: prompt('after-undo') },
     ];
     const entries = records.map((record, index) => ({ record, line: index + 1 }));
-    const forkLine = computeForkLine(entries, new Set(), 1);
+    const forkLine = computeForkLine(entries, 1);
     expect(forkLine).toBe(3);
     const switched: WireRecord = {
       type: 'agent.switched',
@@ -582,7 +582,7 @@ describe('loop journal restore', () => {
       { type: 'context.append_message', message: contextFromHistoryEntry(prompt('second')) },
       { type: 'agent.turn.started', turnId: 2, trigger: 'normal' },
     ].map((record, index) => ({ record, line: index + 1 }));
-    expect(() => computeForkLine(mixed, new Set(), 2)).toThrow('insufficient');
+    expect(() => computeForkLine(mixed, 2)).toThrow('insufficient');
   });
 
   it('restores multi-step tool exchanges and mid-step compaction without mutating input records', () => {
