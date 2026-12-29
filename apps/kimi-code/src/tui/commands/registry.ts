@@ -373,8 +373,8 @@ export const BUILTIN_SLASH_COMMANDS = [
     name: 'reload',
     aliases: [],
     description: {
-      en: 'Reload session and apply config.toml settings plus tui.toml UI preferences',
-      zh: '重新加载会话，并应用 config.toml 设置和 tui.toml 界面偏好',
+      en: 'Reload session and apply config.toml settings',
+      zh: '重新加载会话并应用 config.toml 设置',
     },
     priority: 60,
     availability: 'idle-only',

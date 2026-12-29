@@ -81,6 +81,8 @@ Agents delivered by administrators through [organization-managed plugins](../con
 
 Separately, `$KIMI_CODE_HOME/SYSTEM.md` permanently overrides the default main agent's system prompt; it is not part of agent-file discovery. Its precedence interactions are covered in the [SYSTEM.md section](#overriding-the-main-agents-system-prompt-with-systemmd).
 
+When file watching is enabled, adding, deleting, or editing an agent `.md` file in these directories refreshes the current session's agent catalog automatically. The main agent is notified on the next step only when the list of agent types changes or a same-name agent's `description` or `whenToUse` changes; same-name edits to tool permissions or the prompt body do not send that reminder. Newly spawned subagents use the latest definition from the catalog, while subagents already in flight keep the definition they started with.
+
 ::: warning Trust model
 Agent files are prompt configuration, and project-level files come from the repository itself, including repositories you have just cloned and do not trust yet. A project-scoped file can take over a built-in agent entirely: naming it `agent.md` with `override: true` replaces the **default main agent's whole system prompt**, and `coder.md` with `override: true` replaces the default sub-agent type. Unlike `AGENTS.md` content, which is injected into the prompt as reference data, an override file *is* the system prompt, and a file without a `tools` list keeps every tool. Review `.kimi-code/agents/` and `.agents/agents/` in unfamiliar repositories with the same caution you would apply to scripts, before running Kimi Code inside them.
 :::

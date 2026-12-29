@@ -1260,7 +1260,7 @@ describe('conversation over KAP', () => {
   });
 
   test('starts a side agent in the permission mode the main agent is using rather than the configured default', async ({ kap, model }) => {
-    await kap.writeConfig({ ...fakeModelConfig(model), defaultPermissionMode: 'manual' });
+    await kap.writeConfig( { ...{ ...fakeModelConfig(model), defaultPermissionMode: 'manual' }, promptPrediction: { enabled: false } });
     await kap.restart();
     const session = await kap.createSession();
     await kap.rest.post(`/api/v1/sessions/${session.id}/profile`, { agent_config: { permission_mode: 'yolo' } });
@@ -1286,11 +1286,11 @@ describe('conversation over KAP', () => {
     onTestFinished(() => preview.close());
     await writeMcpConfig(join(kap.home.dataDir, 'mcp.json'), { preview: { transport: 'http', url: preview.url, deferred: false } });
     const text = fakeModelConfig(model, { modelName: 'text-model', capabilities: ['tool_use'] });
-    await kap.writeConfig({
+    await kap.writeConfig( { ...{
       ...text,
       defaultPermissionMode: 'yolo',
       models: { ...text.models, vision: { provider: 'testkit', model: 'vision-model', maxContextSize: 262_144, capabilities: ['tool_use', 'image_in'] } },
-    });
+    }, promptPrediction: { enabled: false } });
     await kap.restart();
 
     const { id } = await kap.createSession();

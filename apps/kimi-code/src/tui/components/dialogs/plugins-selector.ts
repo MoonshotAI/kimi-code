@@ -118,10 +118,6 @@ export type PluginMcpSelection =
 export interface PluginMcpSelectorOptions {
   readonly info: PluginInfo;
   readonly selectedServer?: string;
-  readonly serverHint?: {
-    readonly server: string;
-    readonly text: string;
-  };
   readonly onSelect: (selection: PluginMcpSelection) => void;
   readonly onCancel: () => void;
 }
@@ -234,10 +230,6 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
     if (item.status !== undefined) {
       line += '  ' + chalk.hex(colors[item.status.tone])(item.status.text);
     }
-    const hint = this.serverHint(item);
-    if (hint !== undefined) {
-      line += '  ' + chalk.hex(colors.warning)(hint);
-    }
     const descriptionWidth = Math.max(1, width - 4);
     const description = item.key === undefined ? item.description : `${item.key} · ${item.description}`;
     const lines = [line];
@@ -272,12 +264,6 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
       en: `MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled)`,
       zh: `MCP 服务器（已启用 ${info.enabledMcpServerCount}/${info.mcpServerCount}）`,
     });
-  }
-
-  private serverHint(item: PluginsOverviewItem): string | undefined {
-    const serverName = mcpItemServerName(item);
-    const hint = this.opts.serverHint;
-    return serverName !== undefined && hint?.server === serverName ? hint.text : undefined;
   }
 
   protected createElements(): McpSelectorElements {
@@ -327,8 +313,6 @@ export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElement
     if (item.status !== undefined) {
       head.append(span(`  ${item.status.text}`, { color: themeColor(item.status.tone) }));
     }
-    const hint = this.serverHint(item);
-    if (hint !== undefined) head.append(span(`  ${hint}`, { color: themeColor('warning') }));
     const element = new Box();
     element.append(head, ...descriptionRows(item));
     return { element, pointer, label };

@@ -6,7 +6,6 @@ import { stripVTControlCharacters } from 'node:util';
 
 import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-account';
 import {
-  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   ErrorCodes,
   isKimiError,
   log,
@@ -150,7 +149,6 @@ import {
   type TuiMode,
 } from './config';
 import {
-  DEFAULT_OAUTH_PROVIDER_NAME,
   ERROR_STATUS_PREFIX,
   LLM_NOT_SET_MESSAGE,
   MAIN_AGENT_ID,
@@ -192,7 +190,7 @@ import { WorktreeCreationController } from './controllers/worktree-creation';
 import { WorktreeExitController } from './controllers/worktree-exit';
 import { WorktreePanelController } from './controllers/worktree-panel';
 import { installRainbowDance } from './easter-eggs/dance';
-import { revokeCliBusinessMembership } from './utils/business-membership';
+import { showProviderRefreshFailures } from './utils/login-rejected';
 import { adaptPanelResponse } from './reverse-rpc/approval/adapter';
 import { ApprovalController } from './reverse-rpc/approval/controller';
 import { createApprovalRequestHandler } from './reverse-rpc/approval/handler';
@@ -528,6 +526,8 @@ export class KimiTUI {
   readonly worktreeCreation: WorktreeCreationController;
   readonly worktreePanel: WorktreePanelController;
   readonly worktreeExit: WorktreeExitController;
+  private promptPredictionConfigEnabled = true;
+  private promptPredictionConfigTouched = false;
   private inputLatencyProbe: InputLatencyProbe | undefined;
   private editorReplacementOnDisplaced: (() => void) | undefined;
   private editorReplacementOnReplaced: (() => void) | undefined;
@@ -669,6 +669,11 @@ export class KimiTUI {
     this.surveySettingSubscription = this.harness.onConfigSectionChanged((change) => {
       if (change.domain === 'disableFeedbackSurvey') {
         this.setAppState({ disableFeedbackSurvey: change.value === true ? true : undefined });
+        return;
+      }
+      if (change.domain === 'promptPrediction') {
+        this.promptPredictionConfigTouched = true;
+        this.applyPromptPredictionConfig(change.value);
         return;
       }
       if (change.domain === 'experimental') {
@@ -1196,28 +1201,7 @@ export class KimiTUI {
           }),
         );
       }
-      let membershipRevoked = false;
-      for (const f of result.failed) {
-        if (
-          f.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
-          f.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
-        ) {
-          const message = revokeCliBusinessMembership(this);
-          this.showError(message);
-          membershipRevoked = true;
-          continue;
-        }
-        this.showStatus(
-          t({
-            en: `Skipped refreshing ${f.provider}: ${f.reason}`,
-            zh: `已跳过刷新 ${f.provider}：${f.reason}`,
-          }),
-          'warning',
-        );
-      }
-      if (membershipRevoked) {
-        await this.authFlow.waitForRevocationLogout();
-      }
+      await showProviderRefreshFailures(this, result.failed);
       if (result.retired_default !== undefined) {
         await this.modelMigration.retire(result.retired_default);
       }
@@ -1335,12 +1319,32 @@ export class KimiTUI {
       setExperimentalFeatures(features);
       this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
       this.refreshSlashCommandAutocomplete();
-      if (isExperimentalFlagEnabled('prompt_prediction')) {
-        this.promptPredictionController?.handleLoopIdle();
-      } else {
-        this.promptPredictionController?.reset();
-      }
       this.state.ui.requestRender();
+    } catch {}
+  }
+
+  isPromptPredictionEnabled(): boolean {
+    return this.promptPredictionConfigEnabled;
+  }
+
+  private applyPromptPredictionConfig(value: unknown): void {
+    const enabled =
+      typeof value === 'object' && value !== null && 'enabled' in value
+        ? (value as { readonly enabled?: unknown }).enabled !== false
+        : true;
+    this.promptPredictionConfigEnabled = enabled;
+    if (enabled) {
+      this.promptPredictionController.handleLoopIdle();
+    } else {
+      this.promptPredictionController.reset();
+    }
+  }
+
+  private async refreshPromptPredictionConfigFromHarness(): Promise<void> {
+    try {
+      const config = await this.harness.getConfig();
+      if (this.aborted || this.promptPredictionConfigTouched) return;
+      this.promptPredictionConfigEnabled = config.promptPrediction?.enabled !== false;
     } catch {}
   }
 
@@ -1379,6 +1383,7 @@ export class KimiTUI {
   private async init(): Promise<boolean> {
     ++this.experimentalRefreshGeneration;
     setExperimentalFeatures(await this.harness.getExperimentalFeatures());
+    void this.refreshPromptPredictionConfigFromHarness();
     applyTranscriptPresentation(this);
     this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
     if (isViewportTUI(this.state.ui)) {

@@ -78,8 +78,8 @@ auto_install = false
     );
   });
 
-  it('reloads the active session, refreshes runtime config, and applies tui.toml', async () => {
-    await writeTuiConfig('theme = "light"\n');
+  it('reloads the active session and refreshes runtime config without applying tui.toml', async () => {
+    await writeTuiConfig('theme = "light"\nwheel_scroll_lines = 5\n');
     const session = { id: 'ses-1', reloadSession: vi.fn(async () => ({})) };
     const host = makeHost({ session });
 
@@ -87,7 +87,6 @@ auto_install = false
 
     expect(host.harness.reloadSession).toHaveBeenCalledWith({
       id: session.id,
-      forcePluginSessionStartReminder: true,
     });
     expect(session.reloadSession).not.toHaveBeenCalled();
     expect(host.reloadCurrentSessionView).toHaveBeenCalledWith(
@@ -98,7 +97,9 @@ auto_install = false
     expect(host.harness.getExperimentalFeatures).toHaveBeenCalledOnce();
     expect(host.refreshSlashCommandAutocomplete).toHaveBeenCalledOnce();
     expect(isExperimentalFlagEnabled('micro_compaction')).toBe(true);
-    expect(host.state.appState.theme).toBe('light');
+    expect(host.state.appState.theme).toBe('dark');
+    expect(host.applyTheme).not.toHaveBeenCalled();
+    expect(host.state.appState.wheelScrollLines).toBeUndefined();
     expect(host.state.appState.availableModels).toEqual({
       fresh: { provider: 'test', model: 'fresh-model', maxContextSize: 1000 },
     });
@@ -166,8 +167,8 @@ auto_install = false
     }
   });
 
-  it('refreshes workspace commands and lazy defaults on a session-less v2 reload', async () => {
-    await writeTuiConfig('theme = "dark"\n');
+  it('refreshes workspace commands and lazy defaults on a session-less v2 reload without applying tui.toml', async () => {
+    await writeTuiConfig('theme = "light"\n');
     const host = makeHost();
     const refreshSkillCommands = vi.fn(async () => {});
     const refreshPluginCommands = vi.fn(async () => {});
@@ -186,8 +187,10 @@ auto_install = false
     expect(refreshSkillCommands.mock.invocationCallOrder[0]).toBeLessThan(
       host.refreshSlashCommandAutocomplete.mock.invocationCallOrder[0]!,
     );
+    expect(host.state.appState.theme).toBe('dark');
+    expect(host.applyTheme).not.toHaveBeenCalled();
     expect(host.showStatus).toHaveBeenCalledWith(
-      'Environment and TUI config reloaded; no active session.',
+      'config.toml reloaded; no active session.',
       'success',
     );
   });
@@ -327,19 +330,17 @@ auto_install = false
     expect(before - ui.viewportTop).toBe(4);
   });
 
-  it('hot-reloads wheel_scroll_lines on /reload and updates live TuiAltScreen scrolling', async () => {
+  it('does not apply wheel_scroll_lines or tui_mode from tui.toml on /reload', async () => {
     await writeTuiConfig('tui_mode = "fullscreen"\nwheel_scroll_lines = 5\n');
     const session = { id: 'ses-1', reloadSession: vi.fn(async () => ({})) };
-    const host = makeHost({ session });
-    const { ui, vt } = await attachFullscreenRenderer(host);
+    const host = makeHost({ session, runningMode: 'regular' });
+    host.state.appState.wheelScrollLines = 2;
 
     await handleReloadCommand(host);
 
-    expect(host.state.appState.wheelScrollLines).toBe(5);
-    const before = ui.viewportTop;
-    vt.sendInput('\u001B[<64;1;1M');
-    await vt.waitForRender();
-    expect(before - ui.viewportTop).toBe(5);
+    expect(host.state.appState.wheelScrollLines).toBe(2);
+    expect(host.state.ui.mode).toBe('regular');
+    expect(host.switchTuiMode).not.toHaveBeenCalled();
   });
 
   it('reverts live TuiAltScreen wheel scrolling to auto when wheel_scroll_lines is removed on /reload-tui', async () => {

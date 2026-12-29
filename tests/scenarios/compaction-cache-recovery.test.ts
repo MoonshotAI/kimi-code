@@ -28,7 +28,7 @@ test('keeps the pending correction across a crash during a question, a smaller w
   const summary = 'A report has been drafted.';
   const start = () => KapProcess.start({ home });
   try {
-    await writeKimiConfig(home.dataDir, fakeModelConfig(model, { maxContextSize: 262_144 }));
+    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, { maxContextSize: 262_144 }), promptPrediction: { enabled: false } });
     const first = await start();
     let id: string;
     let wire: string;
@@ -52,7 +52,7 @@ test('keeps the pending correction across a crash during a question, a smaller w
       await first.crash();
     }
 
-    await writeKimiConfig(home.dataDir, fakeModelConfig(model, { maxContextSize: 131_072 }));
+    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, { maxContextSize: 131_072 }), promptPrediction: { enabled: false } });
     model.lane('compaction').script(say(summary));
     model.script(say('Staying local.'), say('Saved locally.'));
     const second = await start();

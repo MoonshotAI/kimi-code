@@ -70,6 +70,7 @@ export interface BearerTokenProvider {
 export interface AuthProviderStatus {
   readonly providerName: string;
   readonly hasToken: boolean;
+  readonly revoked?: boolean;
 }
 
 export interface AuthStatus {
@@ -205,11 +206,13 @@ export class KimiOAuthToolkit {
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<AuthStatus> {
     const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
+    const kind = await this.managerForRef(name, oauthRef).tokenStateKind();
     return {
       providers: [
         {
           providerName: name,
-          hasToken: await this.managerForRef(name, oauthRef).hasToken(),
+          hasToken: kind === 'valid',
+          ...(kind === 'revoked' ? { revoked: true } : {}),
         },
       ],
     };

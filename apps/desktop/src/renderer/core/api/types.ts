@@ -239,6 +239,8 @@ export interface AppWorktreeSessionRef {
   busy: boolean;
 }
 
+export type AppWorktreeSizeStatus = 'pending' | 'measuring' | 'ready' | 'failed';
+
 export interface AppWorktree {
   path: string;
   name: string;
@@ -248,6 +250,7 @@ export interface AppWorktree {
   branch?: string;
   origin: 'product' | 'external';
   sizeBytes?: number;
+  sizeStatus?: AppWorktreeSizeStatus;
   sessions: AppWorktreeSessionRef[];
 }
 
@@ -1454,6 +1457,9 @@ export interface AppConfig {
     model?: string;
     effort?: string;
     timeoutMs?: number;
+  };
+  promptPrediction?: {
+    enabled?: boolean;
   };
   models?: Record<string, unknown>;
   thinking?: { enabled?: boolean; effort?: string };

@@ -65,6 +65,7 @@ function mount(options: {
   store.removals = options.removals ?? [];
   store.deletedSessionTitles = options.deleted ?? {};
   const load = vi.spyOn(store, 'load').mockImplementation(options.load ?? (async () => true));
+  const revalidate = vi.spyOn(store, 'revalidate').mockImplementation(options.load ?? (async () => true));
   const ensureLoaded = vi.spyOn(store, 'ensureLoaded').mockResolvedValue(true);
   const refreshSizes = vi.spyOn(store, 'refreshSizes').mockResolvedValue(true);
   const markReminded = vi.spyOn(store, 'markDiskUsageReminded');
@@ -85,7 +86,7 @@ function mount(options: {
   rendered.host.prepend(pageActions);
   rendered.host.prepend(pageSubtitle);
   rendered.host.prepend(pageTitle);
-  return { store, load, ensureLoaded, refreshSizes, markReminded };
+  return { store, load, revalidate, ensureLoaded, refreshSizes, markReminded };
 }
 
 const view = () => within(rendered.host);
@@ -196,6 +197,7 @@ describe('Worktrees settings page', () => {
           project_count: 2,
           worktree_count: 5,
           total_size_bucket: bucket,
+          total_size_partial: false,
           disk_reminder_shown: reminder,
         },
       ],
@@ -204,7 +206,31 @@ describe('Worktrees settings page', () => {
     expect(JSON.stringify(calls)).not.toContain('/code/demo');
   });
 
-  it('reports the refreshed list rather than the cached one when the page opens again', async () => {
+  it('marks total size as partial instead of bucketing a lower bound when a size fails', async () => {
+    mount({
+      items: [
+        worktree('ready', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+        worktree('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+      ],
+      total: 2 * GB,
+    });
+    await settle();
+
+    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
+      [
+        'worktree_manage_viewed',
+        {
+          project_count: 1,
+          worktree_count: 2,
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: false,
+        },
+      ],
+    ]);
+  });
+
+      it('reports the refreshed list rather than the cached one when the page opens again', async () => {
     const refresh = Promise.withResolvers<boolean>();
     const { store } = mount({ total: 50 * MB, load: () => refresh.promise });
     await settle();
@@ -218,16 +244,23 @@ describe('Worktrees settings page', () => {
     expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
       [
         'worktree_manage_viewed',
-        { project_count: 1, worktree_count: 1, total_size_bucket: '1-5gb', disk_reminder_shown: false },
+        {
+          project_count: 1,
+          worktree_count: 1,
+          total_size_bucket: '1-5gb',
+          total_size_partial: false,
+          disk_reminder_shown: false,
+        },
       ],
     ]);
   });
 
   it('refreshes an already loaded list when the page opens again', async () => {
-    const { ensureLoaded, load } = mount();
+    const { ensureLoaded, load, revalidate } = mount();
     await settle();
 
-    expect(load).toHaveBeenCalledOnce();
+    expect(revalidate).toHaveBeenCalledOnce();
+    expect(load).not.toHaveBeenCalled();
     expect(ensureLoaded).not.toHaveBeenCalled();
   });
 
@@ -251,6 +284,124 @@ describe('Worktrees settings page', () => {
 
     const total = view().getByText(msg('worktreeManage.totalReminder', { size: '5.3 GB' }));
     expect(total.parentElement!.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
+  });
+
+  it('shows calculating placeholders while sizes are pending and swaps in measured sizes', async () => {
+    const pending = worktree('demo', {
+      workspaceId: 'ws-demo',
+      workspaceName: 'kimi-worktree-demo',
+      sizeBytes: undefined,
+      sizeStatus: 'measuring',
+      sessions: [sessionRef('s-demo', 'Reply hello')],
+    });
+    const { store } = mount({ items: [pending] });
+
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toBe(
+      `kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })}｜${msg('worktreeManage.sizeCalculating')}`,
+    );
+    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
+
+    await expandProject('kimi-worktree-demo');
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeCalculating'));
+
+    store.items = [{ ...pending, sizeBytes: 60 * MB, sizeStatus: 'ready' }];
+    store.totalSizeBytes = 60 * MB;
+    await nextTick();
+
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toBe(
+      `kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })}｜60 MB`,
+    );
+    expect(textOf(row('demo'))).toContain('60 MB');
+    expect(view().getByText(msg('worktreeManage.total', { size: '60 MB' }))).toBeTruthy();
+  });
+
+  it('shows unknown size when measurement fails without a perpetual calculating state', async () => {
+    mount({
+      items: [
+        worktree('demo', {
+          workspaceId: 'ws-demo',
+          workspaceName: 'kimi-worktree-demo',
+          sizeBytes: undefined,
+          sizeStatus: 'failed',
+        }),
+      ],
+    });
+
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
+
+    await expandProject('kimi-worktree-demo');
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+  });
+
+    it('shows a lower-bound reminder when ready sizes exceed the threshold and another size fails', async () => {
+    const { store, markReminded } = mount({
+      items: [
+        worktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+        worktree('broken', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+      ],
+    });
+    await settle();
+    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
+
+    store.items = [
+      worktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+      worktree('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+    ];
+    store.totalSizeBytes = 5.3 * GB;
+    await settle();
+
+    const total = view().getByText(msg('worktreeManage.totalPartialReminder', { size: '5.3 GB' }));
+    expect(total.parentElement!.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
+    expect(markReminded).toHaveBeenCalled();
+    expect(store.shouldRemindDiskUsage).toBe(false);
+  });
+
+    it('surfaces a failed size-backfill poll with a retry action instead of calculating forever', async () => {
+    const pending = worktree('demo', {
+      workspaceId: 'ws-demo',
+      workspaceName: 'kimi-worktree-demo',
+      sizeBytes: undefined,
+      sizeStatus: 'measuring',
+      sessions: [sessionRef('s-demo', 'Reply hello')],
+    });
+    const retry = Promise.withResolvers<boolean>();
+    const { store, load } = mount({ items: [pending], load: () => retry.promise });
+    load.mockClear();
+    await expandProject('kimi-worktree-demo');
+
+    store.loadError = 'offline';
+    await nextTick();
+
+    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
+    expect(view().queryByText(msg('worktreeManage.sizeCalculating'))).toBeNull();
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+    expect(view().getByText(msg('worktreeManage.sizeLoadFailed'))).toBeTruthy();
+
+    view().getByRole('button', { name: msg('worktreeManage.retryLoad') }).click();
+    await nextTick();
+    expect(load).toHaveBeenCalledOnce();
+    expect(view().queryByText(msg('worktreeManage.sizeLoadFailed'))).toBeNull();
+    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
+
+    store.items = [{ ...pending, sizeBytes: 60 * MB, sizeStatus: 'ready' }];
+    store.totalSizeBytes = 60 * MB;
+    store.loadError = null;
+    retry.resolve(true);
+    await settle();
+
+    expect(view().getByText(msg('worktreeManage.total', { size: '60 MB' }))).toBeTruthy();
+    expect(textOf(row('demo'))).toContain('60 MB');
+  });
+
+  it('releases its size polling lease when the panel unmounts', () => {
+    const release = vi.fn();
+    const acquire = vi.spyOn(worktreesStore(), 'acquireSizeBackfill').mockReturnValue(release);
+    mount();
+    rendered.unmount();
+    expect(acquire).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
   });
 
   it('presents the disk usage reminder as an inline warning notice', () => {
@@ -386,6 +537,7 @@ describe('Worktrees settings page', () => {
     (window as { kimiDesktop?: unknown }).kimiDesktop = { writeClipboardText };
     try {
       mount({ removals: [failedRemoval('demo', 'in_use', 'Directory not empty')] });
+      await expandProject('kimi-worktree-demo');
       const show = rowButton('demo', msg('worktreeManage.viewOutput'))!;
       expect(show.getAttribute('aria-expanded')).toBe('false');
       expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
