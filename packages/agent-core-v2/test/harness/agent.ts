@@ -3332,6 +3332,7 @@ function configWithProvider(
         model: provider.model,
         maxContextSize:
           maxContextSize === undefined || maxContextSize <= 0 ? 1_000_000 : maxContextSize,
+        maxInputSize: modelCapabilities?.maxInputSize,
         capabilities: capabilityNames(modelCapabilities),
       },
     },

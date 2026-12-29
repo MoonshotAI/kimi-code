@@ -4,6 +4,7 @@ import {
   errorStatusCode,
   errorText,
   isAbortError,
+  SyntaxRequestFormatError,
   toLlmErrorMessage,
   toLlmSyntaxErrorMessage,
 } from '#/llm/protocol/errors';
@@ -14,7 +15,6 @@ import type {
   LlmDeltaEvent,
   LlmErrorMessage,
   LlmNoticeEvent,
-  LlmRemoteErrorMessage,
   LlmTiming,
 } from '#/llm/response';
 import { onAbort } from '#/utils/abort';
@@ -47,19 +47,21 @@ function moduleOf(request: LlmRequest): LlmModule {
   };
 }
 
-function remoteErrorOf(
+function transportErrorOf(
   request: LlmRequest,
   error: unknown,
   source?: 'stream',
-): LlmRemoteErrorMessage {
+): LlmErrorMessage {
   if (isAbortError(error)) return toLlmErrorMessage(error);
+  if (error instanceof SyntaxRequestFormatError) return error.toLlmErrorMessage();
+  if (error instanceof Error && error.cause instanceof SyntaxRequestFormatError) return error.cause.toLlmErrorMessage();
   return request.protocol.base.decodeError(error, source);
 }
 
-function credentialErrorOf(request: LlmRequest, error: unknown): LlmRemoteErrorMessage {
+function credentialErrorOf(request: LlmRequest, error: unknown): LlmErrorMessage {
   const statusCode = errorStatusCode(error);
   if (isAbortError(error) || (statusCode !== 401 && statusCode !== 403)) {
-    return remoteErrorOf(request, error);
+    return transportErrorOf(request, error);
   }
   return toLlmStatusErrorMessage({
     statusCode,
@@ -263,7 +265,7 @@ export async function generate(
     emitTiming();
     const failure: LlmGenerateFailure = {
       error: endpointResolved
-        ? remoteErrorOf(request, error, streamStarted ? 'stream' : undefined)
+        ? transportErrorOf(request, error, streamStarted ? 'stream' : undefined)
         : credentialErrorOf(request, error),
       rawError: error,
     };

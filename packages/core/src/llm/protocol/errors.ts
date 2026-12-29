@@ -49,8 +49,12 @@ export class SyntaxRequestFormatError extends Error {
 }
 
 export class InsufficientOutputBudgetError extends SyntaxRequestFormatError {
+  constructor(message: string, readonly maxInputTokens: number) {
+    super(message);
+  }
+
   override toLlmErrorMessage(): LlmErrorMessage<'syntax'> {
-    return { kind: 'syntax', code: 'insufficient_output_budget', message: this.message };
+    return { kind: 'syntax', code: 'insufficient_output_budget', maxInputTokens: this.maxInputTokens, message: this.message };
   }
 }
 

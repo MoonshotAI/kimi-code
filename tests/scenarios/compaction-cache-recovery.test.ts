@@ -35,7 +35,7 @@ test('keeps the pending correction across a crash during a question, a smaller w
     try {
       id = (await first.createSession()).id;
       model.script(
-        withUsage({ input: 92_000, cacheRead: 0, output: 6 }, say('Draft prepared.')),
+        withUsage({ input: 120_000, cacheRead: 0, output: 6 }, say('Draft prepared.')),
         askUserQuestion({ questions: [{ question: 'Where should I save it?', header: 'Storage', options: [{ label: 'Local' }, { label: 'Cloud' }], multi_select: false }] }),
       );
       await first.prompt(id, 'Prepare a report.');
