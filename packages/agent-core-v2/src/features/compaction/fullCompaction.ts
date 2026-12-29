@@ -1,4 +1,3 @@
-import type { CompactionCut } from './compactionCut';
 import type {
   CompactionResult,
   CompactionSource,
@@ -47,7 +46,6 @@ export interface IAgentFullCompactionService {
   submitManual(input?: SubmitManualCompactionInput): SubmitManualCompactionAck;
   cancel(promptId?: string): boolean;
   settled(): Promise<void>;
-  planCut(): CompactionCut;
 
   onWillCompact(listener: (task: FullCompactionTask) => void | Promise<void>): IDisposable;
 
