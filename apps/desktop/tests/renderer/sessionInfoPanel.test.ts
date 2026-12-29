@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
-import { useContextInspector } from '../../src/renderer/core/composables';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { Icon, IconResolverKey } from '../../src/renderer/ui';
 import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
@@ -93,7 +92,6 @@ beforeEach(() => {
   sessionState.sessions = [];
   sessionState.fsHome = null;
   store.unobserveContext.mockReset();
-  useContextInspector().setContextInspectorEnabled(false);
 });
 
 afterEach(() => {
@@ -553,7 +551,7 @@ describe('SessionInfoPanel', () => {
     });
     await nextTick();
 
-    expect(el.querySelector('.si-folders + .sit')).not.toBeNull();
+    expect(el.querySelector('.si-folders + .si-context + .sit')).not.toBeNull();
     el.querySelector<HTMLButtonElement>('.sit-opened')!.click();
     el.querySelector<HTMLButtonElement>('.sit-available')!.click();
     el.querySelector<HTMLButtonElement>('.sit-more')!.click();
@@ -796,7 +794,6 @@ describe('SessionInfoPanel', () => {
   });
 
   it('renders context composition, toggles collapse, and offers compact as the only context action', async () => {
-    useContextInspector().setContextInspectorEnabled(true);
     const compact = vi.fn();
     store.rows.mockReturnValue([readyRow()]);
     store.foldersForSession.mockReturnValue([{ path: '/repo/a', primary: true }]);
@@ -877,7 +874,6 @@ describe('SessionInfoPanel', () => {
   });
 
   it('refreshes the context section when the model changes while idle', async () => {
-    useContextInspector().setContextInspectorEnabled(true);
     store.rows.mockReturnValue([readyRow()]);
     store.foldersForSession.mockReturnValue([{ path: '/repo/a', primary: true }]);
     const props = reactive({
@@ -903,7 +899,7 @@ describe('SessionInfoPanel', () => {
     expect(store.refreshContext).toHaveBeenCalledExactlyOnceWith('s1');
   });
 
-  it('skips the context section and its reads while the context inspector is off', async () => {
+  it('renders and observes the context section by default between folders and tabs', async () => {
     store.rows.mockReturnValue([readyRow()]);
     store.foldersForSession.mockReturnValue([{ path: '/repo/a', primary: true }]);
     store.contextState.mockReturnValue({
@@ -923,19 +919,8 @@ describe('SessionInfoPanel', () => {
     });
     await nextTick();
 
-    expect(el.querySelector('.si-context')).toBeNull();
-    expect(el.querySelector('.si-folders + .sit')).not.toBeNull();
-    expect(store.observeContext).not.toHaveBeenCalled();
-
-    useContextInspector().setContextInspectorEnabled(true);
-    await nextTick();
     expect(el.querySelector('.si-folders + .si-context + .sit')).not.toBeNull();
     expect(store.observeContext).toHaveBeenCalledWith('s1');
-
-    useContextInspector().setContextInspectorEnabled(false);
-    await nextTick();
-    expect(el.querySelector('.si-context')).toBeNull();
-    expect(store.unobserveContext).toHaveBeenCalledWith('s1');
   });
 
   it('shows skeleton placeholders and disables compact while initial context summary is loading', async () => {
@@ -1018,7 +1003,6 @@ describe('SessionInfoPanel', () => {
   });
 
   it('keeps compact clickable while a turn is running and reflects queued and compacting phases', async () => {
-    useContextInspector().setContextInspectorEnabled(true);
     const compact = vi.fn();
     const cancelCompact = vi.fn();
     store.rows.mockReturnValue([readyRow()]);

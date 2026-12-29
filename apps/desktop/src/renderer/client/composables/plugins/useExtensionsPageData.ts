@@ -179,6 +179,7 @@ export function useExtensionsPageData(options: {
       if (tab === null) return;
       consumeRequestedTab();
       selectTopTab(tab);
+      if (tab === 'installed') selectInstalledTab('plugins');
     },
     { immediate: true },
   );

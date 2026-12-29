@@ -45,6 +45,7 @@ import KimiKeyTab from '~icons/kimi/key-tab';
 import KimiCheckboxChecked from '~icons/kimi/checkbox-checked';
 import KimiClock from '~icons/kimi/clock';
 import KimiClose from '~icons/kimi/close';
+import KimiCloseFilled from '~icons/kimi/close-filled';
 import KimiCollapse from '~icons/kimi/collapse';
 import KimiComment from '~icons/kimi/comment';
 import KimiCopy from '~icons/kimi/copy';
@@ -121,6 +122,18 @@ import KimiTrash from '~icons/kimi/trash';
 import KimiUndo from '~icons/kimi/undo';
 import KimiUser from '~icons/kimi/user';
 import KimiViewSwitch from '~icons/kimi/view-switch';
+import KimiBox from '~icons/kimi/box';
+import KimiChatBubble from '~icons/kimi/chat-bubble';
+import KimiExternalArrow from '~icons/kimi/external-arrow';
+import KimiExternalLinkFilled from '~icons/kimi/external-link-filled';
+import KimiGitBranch from '~icons/kimi/git-branch';
+import KimiGridFilled from '~icons/kimi/grid-filled';
+import KimiHotkey from '~icons/kimi/hotkey';
+import KimiMobileFilled from '~icons/kimi/mobile-filled';
+import KimiMonitor from '~icons/kimi/monitor';
+import KimiSlidersFilled from '~icons/kimi/sliders-filled';
+import KimiUserFilled from '~icons/kimi/user-filled';
+import KimiWand from '~icons/kimi/wand';
 import KimiWarning from '~icons/kimi/warning';
 
 import TablerPointer from '~icons/tabler/pointer';
@@ -195,7 +208,6 @@ import TablerInbox from '~icons/tabler/inbox';
 import TablerHeart from '~icons/tabler/heart';
 import TablerFlame from '~icons/tabler/flame';
 import TablerRocket from '~icons/tabler/rocket';
-import TablerWand from '~icons/tabler/wand';
 import TablerCompass from '~icons/tabler/compass';
 
 import RiBracesLine from '~icons/ri/braces-line';
@@ -334,6 +346,7 @@ import RawKimiKeyTab from '~icons/kimi/key-tab?raw';
 import RawKimiCheckboxChecked from '~icons/kimi/checkbox-checked?raw';
 import RawKimiClock from '~icons/kimi/clock?raw';
 import RawKimiClose from '~icons/kimi/close?raw';
+import RawKimiCloseFilled from '~icons/kimi/close-filled?raw';
 import RawKimiCollapse from '~icons/kimi/collapse?raw';
 import RawKimiComment from '~icons/kimi/comment?raw';
 import RawKimiCopy from '~icons/kimi/copy?raw';
@@ -410,6 +423,18 @@ import RawKimiTrash from '~icons/kimi/trash?raw';
 import RawKimiUndo from '~icons/kimi/undo?raw';
 import RawKimiUser from '~icons/kimi/user?raw';
 import RawKimiViewSwitch from '~icons/kimi/view-switch?raw';
+import RawKimiBox from '~icons/kimi/box?raw';
+import RawKimiChatBubble from '~icons/kimi/chat-bubble?raw';
+import RawKimiExternalArrow from '~icons/kimi/external-arrow?raw';
+import RawKimiExternalLinkFilled from '~icons/kimi/external-link-filled?raw';
+import RawKimiGitBranch from '~icons/kimi/git-branch?raw';
+import RawKimiGridFilled from '~icons/kimi/grid-filled?raw';
+import RawKimiHotkey from '~icons/kimi/hotkey?raw';
+import RawKimiMobileFilled from '~icons/kimi/mobile-filled?raw';
+import RawKimiMonitor from '~icons/kimi/monitor?raw';
+import RawKimiSlidersFilled from '~icons/kimi/sliders-filled?raw';
+import RawKimiUserFilled from '~icons/kimi/user-filled?raw';
+import RawKimiWand from '~icons/kimi/wand?raw';
 import RawKimiWarning from '~icons/kimi/warning?raw';
 
 import RawTablerPointer from '~icons/tabler/pointer?raw';
@@ -477,7 +502,6 @@ import RawTablerInbox from '~icons/tabler/inbox?raw';
 import RawTablerHeart from '~icons/tabler/heart?raw';
 import RawTablerFlame from '~icons/tabler/flame?raw';
 import RawTablerRocket from '~icons/tabler/rocket?raw';
-import RawTablerWand from '~icons/tabler/wand?raw';
 import RawTablerCompass from '~icons/tabler/compass?raw';
 
 import RawBracesLine from '~icons/ri/braces-line?raw';
@@ -590,6 +614,7 @@ export type IconName =
   | 'tab-close'
   | 'tabs-close-all'
   | 'close'
+  | 'close-filled'
   | 'check'
   | 'check-check'
   | 'circle-check'
@@ -766,7 +791,6 @@ export type IconName =
   | 'credit-card'
   | 'message-circle'
   | 'message-square'
-  | 'git-branch'
   | 'git-commit'
   | 'check-circle'
   | 'alert-circle'
@@ -797,7 +821,6 @@ export type IconName =
   | 'heart'
   | 'flame'
   | 'rocket'
-  | 'wand'
   | 'compass'
   | 'ft-typescript'
   | 'ft-javascript'
@@ -867,7 +890,19 @@ export type IconName =
   | 'ft-prettier'
   | 'ft-vite'
   | 'ft-vitest'
-  | 'ft-webpack';
+  | 'ft-webpack'
+  | 'sliders-filled'
+  | 'user-filled'
+  | 'chat-bubble'
+  | 'box'
+  | 'monitor'
+  | 'mobile-filled'
+  | 'git-branch'
+  | 'grid-filled'
+  | 'hotkey'
+  | 'wand'
+  | 'external-link-filled'
+  | 'external-arrow';
 
 export { SIZE_PX, type IconSize } from '../iconResolver';
 
@@ -893,6 +928,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   'tab-close': entry(TablerSquareX, RawTablerSquareX),
   'tabs-close-all': entry(TablerCopyX, RawTablerCopyX),
   close: entry(KimiClose, RawKimiClose),
+  'close-filled': entry(KimiCloseFilled, RawKimiCloseFilled),
   check: entry(KimiCheck, RawKimiCheck),
   'check-check': entry(KimiCheckCheck, RawKimiCheckCheck),
   'circle-check': entry(KimiCircleCheck, RawKimiCircleCheck),
@@ -1070,7 +1106,6 @@ export const ICONS: Record<IconName, IconEntry> = {
   'credit-card': entry(TablerCreditCard, RawTablerCreditCard),
   'message-circle': entry(TablerMessageCircle, RawTablerMessageCircle),
   'message-square': entry(KimiComment, RawKimiComment),
-  'git-branch': entry(RiGitBranchLine, RawGitBranchLine),
   'git-commit': entry(TablerGitCommit, RawTablerGitCommit),
   'check-circle': entry(KimiCircleCheck, RawKimiCircleCheck),
   'alert-circle': entry(TablerAlertCircle, RawTablerAlertCircle),
@@ -1101,7 +1136,6 @@ export const ICONS: Record<IconName, IconEntry> = {
   heart: entry(TablerHeart, RawTablerHeart),
   flame: entry(TablerFlame, RawTablerFlame),
   rocket: entry(TablerRocket, RawTablerRocket),
-  wand: entry(TablerWand, RawTablerWand),
   compass: entry(TablerCompass, RawTablerCompass),
   'ft-typescript': entry(FtTypescript, RawFtTypescript),
   'ft-javascript': entry(FtJavascript, RawFtJavascript),
@@ -1172,6 +1206,18 @@ export const ICONS: Record<IconName, IconEntry> = {
   'ft-vite': entry(FtVite, RawFtVite),
   'ft-vitest': entry(FtVitest, RawFtVitest),
   'ft-webpack': entry(FtWebpack, RawFtWebpack),
+  'sliders-filled': entry(KimiSlidersFilled, RawKimiSlidersFilled),
+  'user-filled': entry(KimiUserFilled, RawKimiUserFilled),
+  'chat-bubble': entry(KimiChatBubble, RawKimiChatBubble),
+  box: entry(KimiBox, RawKimiBox),
+  monitor: entry(KimiMonitor, RawKimiMonitor),
+  'mobile-filled': entry(KimiMobileFilled, RawKimiMobileFilled),
+  'git-branch': entry(KimiGitBranch, RawKimiGitBranch),
+  'grid-filled': entry(KimiGridFilled, RawKimiGridFilled),
+  hotkey: entry(KimiHotkey, RawKimiHotkey),
+  wand: entry(KimiWand, RawKimiWand),
+  'external-link-filled': entry(KimiExternalLinkFilled, RawKimiExternalLinkFilled),
+  'external-arrow': entry(KimiExternalArrow, RawKimiExternalArrow),
 };
 
 export const PLUGIN_ICON_ALIASES: Readonly<Record<string, IconName>> = {

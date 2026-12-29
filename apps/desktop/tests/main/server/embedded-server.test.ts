@@ -127,9 +127,11 @@ describe('startDesktopServer', () => {
 
   afterEach(() => {
     for (const listener of addedExitListeners()) process.off('exit', listener);
+    vi.unstubAllEnvs();
   });
 
   beforeEach(() => {
+    vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', 'inline');
     exitListenersBefore = process.listeners('exit');
     vi.mocked(logWindowsBashSelection).mockClear();
     registerDialogCleanupMock.mockReset().mockReturnValue({ dispose: registrationDisposeMock });
@@ -509,8 +511,8 @@ describe('startDesktopServer', () => {
     expect(engineClose).toHaveBeenCalledOnce();
   });
 
-  it('starts the engine in a utility process by default outside stable builds', async () => {
-    isPackagedMock.mockReturnValue(false);
+  it('starts the engine in a utility process by default in a stable build', async () => {
+    vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', '');
     startUtilityEngineMock.mockResolvedValue({
       host: '127.0.0.1',
       port: 61234,

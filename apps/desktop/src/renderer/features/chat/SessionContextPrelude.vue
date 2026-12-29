@@ -76,7 +76,7 @@ function toggleTool(name: string): void {
         <Icon name="sliders" size="sm" />
       </template>
       <span class="tl-name">{{ t('inspector.debug.systemPrompt') }}</span>
-      <Badge size="sm" variant="neutral">{{ sectionsLabel }}</Badge>
+      <Badge size="sm">{{ sectionsLabel }}</Badge>
       <span v-if="systemPreview" class="tl-dim">{{ systemPreview }}</span>
       <template #trailing>
         <span class="tl-chip">{{ systemSize }}</span>
@@ -107,7 +107,7 @@ function toggleTool(name: string): void {
         <Icon name="tool" size="sm" />
       </template>
       <span class="tl-name">{{ t('inspector.debug.toolDefinitions') }}</span>
-      <Badge size="sm" variant="neutral">{{ tools.length }}</Badge>
+      <Badge size="sm">{{ tools.length }}</Badge>
       <span class="tl-dim">{{ toolsPreview }}</span>
       <template #trailing>
         <span class="tl-chip">{{ toolsSize }}</span>
@@ -116,7 +116,7 @@ function toggleTool(name: string): void {
         <ToolPanel :title="t('inspector.debug.toolDefinitions')" :meta="`${tools.length} · ${toolsSize}`" :copy-text="toolsText" compact>
           <div class="cp-tools">
             <div @click.stop>
-              <Input v-model="toolQuery" size="xs" type="search" :placeholder="t('inspector.debug.filterToolsPlaceholder')" />
+              <Input v-model="toolQuery" size="xs" type="search" clearable :placeholder="t('inspector.debug.filterToolsPlaceholder')" />
             </div>
             <div v-if="filteredTools.length === 0" class="cp-empty">{{ t('inspector.debug.noMatchingTools') }}</div>
             <div v-else class="cp-list">

@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { createGitRepository, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, installCorpus, releasedCorpus, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
@@ -11,6 +11,23 @@ import { recordingTelemetry, type TelemetryRecord } from './telemetry';
 const test = base.extend<HarnessFixtures>(harnessFixtures());
 
 describe('a session that is not open', () => {
+  test('keeps the failed turn between successful turns when resuming recent history from 2.7.3', async ({ openHarness, testHome }) => {
+    const corpus = await releasedCorpus('2.7.3');
+    await installCorpus(corpus, testHome);
+    const harness = openHarness();
+    await harness.setConfig(MODEL_CONFIG);
+
+    const session = await harness.resumeSession({ id: corpus.manifest.sessionId, replayTurnLimit: 5 });
+    const replay = session.getResumeState()?.agents['main']?.replay;
+    expect(replay?.filter(record => record.type === 'turn_ended')).toMatchObject([
+      { turnId: 1, reason: 'completed' },
+      { turnId: 2, reason: 'failed', error: { code: 'provider.auth_error' } },
+      { turnId: 3, reason: 'completed' },
+      { turnId: 4, reason: 'completed' },
+      { turnId: 5, reason: 'completed' },
+    ]);
+  });
+
   test('is reopened by a reload, with its history and saved metadata, and takes the next prompt', async ({ openHarness, model, testHome }) => {
     model.script(say('First answer.'), say('Second answer.'));
     const records: TelemetryRecord[] = [];

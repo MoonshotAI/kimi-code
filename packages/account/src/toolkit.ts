@@ -56,6 +56,7 @@ import {
 import { OAuthManager, type LoginOptions, type OAuthManagerOptions } from './oauth-manager';
 import { FileTokenStorage, type TokenStorage } from './storage';
 import { cacheBusinessId, tokenIdentity, userIdFromAccessToken } from './token-identity';
+import type { TokenState } from './token-state';
 import type { KimiTokenIdentity, OAuthFlowConfig } from './types';
 
 const BUSINESS_ID_REQUEST_TIMEOUT_MS = 5_000;
@@ -300,6 +301,13 @@ export class KimiOAuthToolkit {
     return this.managerForRef(providerName, oauthRef).getCachedAccessToken();
   }
 
+  async getTokenStateKind(
+    providerName?: string,
+    oauthRef?: KimiOAuthTokenRef,
+  ): Promise<TokenState['kind']> {
+    return this.managerForRef(providerName, oauthRef).tokenStateKind();
+  }
+
   async getCachedIdentity(
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,
@@ -467,7 +475,9 @@ export class KimiOAuthToolkit {
       };
       const supersededResult = async (): Promise<KimiOAuthWorkspaceSwitchResult> => {
         if (!(await manager.hasToken())) {
-          throw new OAuthUnauthorizedError(`No token for "${name}". Run /login to authenticate.`);
+          throw new OAuthUnauthorizedError(`No token for "${name}". Run /login to authenticate.`, {
+            reason: 'missing',
+          });
         }
         return { providerName: name, ok: true, target };
       };

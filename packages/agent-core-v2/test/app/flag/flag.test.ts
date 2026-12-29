@@ -632,12 +632,12 @@ describe('FlagService legacy tower migration', () => {
         providers: {},
         experimental: {
           cli: { beta: true, wait_for: true },
-          desktop: { context_inspector: true },
+          desktop: { session_mentions: true },
         },
       },
     };
     const experimental: ExperimentalConfig | undefined = sampleEvent.config.experimental;
     expect(experimental?.cli?.['wait_for']).toBe(true);
-    expect(experimental?.desktop?.['context_inspector']).toBe(true);
+    expect(experimental?.desktop?.['session_mentions']).toBe(true);
   });
 });

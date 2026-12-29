@@ -19,6 +19,7 @@ import { RequestMetadataTracker, createRequestMetadataResolver } from './request
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
+import { createCompactionBoundaryResolver } from '#/features/compaction/compactionBoundary';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
@@ -339,6 +340,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addRecovery(createStructureRecovery(structurePolicy));
     loop.policy.addResolver(createToolSelectResolver(() => this.toolSelect));
     registerAgentMediaTools(loop.policy);
+    loop.policy.addResolver(createCompactionBoundaryResolver());
     loop.policy.addResolver(createStructureResolver(structurePolicy));
     registerAgentMediaPolicy(loop.policy, this.mediaResolver);
     loop.policy.addResolver(createRequestMetadataResolver(

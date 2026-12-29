@@ -35,6 +35,7 @@ scenario(
     expect(compactions[0]?.texts('user'), '压缩请求包含发布版的提问').toContain(releasedSession.title);
     expect(compactions[0]?.texts('assistant'), '压缩请求包含发布版的答复').toContain(releasedSession.lastAnswer);
     expect(compactions[0]?.texts('tool').join('\n'), '前一个完整工具结果进入摘要请求').toContain('Suite Z91');
+    expect(compactions[0]?.rawBody.includes('Noon'), '末次工具步骤保留在摘要后，不进入摘要请求').toBe(false);
 
     await product.send(next);
     await product.waitIdle();
@@ -44,7 +45,10 @@ scenario(
     expect(before, '三次读取与两次独立回答，重开前共五次请求').toHaveLength(5);
     expect(before[2]!.texts('user').join('\n'), '自动压缩后立刻使用新摘要').toContain(summary);
     const tools = before[4]!.view.messages.filter(message => message.role === 'tool');
-    expect(tools, '压缩后的上下文只含新的文件结果').toEqual([expect.objectContaining({ text: expect.stringContaining('Gate C27') })]);
+    expect(tools, '压缩后的上下文保留末次压缩前工具结果与新的文件结果').toEqual([
+      expect.objectContaining({ text: expect.stringContaining('Noon') }),
+      expect.objectContaining({ text: expect.stringContaining('Gate C27') }),
+    ]);
 
     await product.restart();
     await product.expectReply('I found the gate.');

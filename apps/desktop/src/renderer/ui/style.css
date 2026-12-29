@@ -84,11 +84,12 @@ html[data-color-scheme="dark"] {
   --color-text-muted: rgba(0, 0, 0, 0.6);   /* labels.secondary */
   --color-text-faint: rgba(0, 0, 0, 0.45);  /* labels.tertiary */
   --color-text-on-accent: #ffffff;
-  --color-line: rgba(0, 0, 0, 0.2);        /* separator.s1 */
+  --color-line: rgba(0, 0, 0, 0.2);
+  --color-separator: #00000021;          /* separators/s1 */
   /* Subtle hairline — tertiary separators (diff-gutter column rules, quiet
      dividers inside wells) that must read below --color-line. */
   --color-subtle: rgba(0, 0, 0, 0.05);      /* fills.f2 */
-  --color-line-strong: rgba(0, 0, 0, 0.24); /* fills.f3 */
+  --color-line-strong: rgba(0, 0, 0, 0.24);
   /* Modal scrim — the dark veil behind dialogs/lightboxes (mask.base). The
      on-scrim text colour is likewise constant. The strong variant backs
      full-screen media previews (mask.strong). */
@@ -137,6 +138,7 @@ html[data-color-scheme="dark"] {
   --color-fill-1: rgba(0, 0, 0, 0.03);
   --color-fill-2: rgba(0, 0, 0, 0.05);
   --color-fill-3: rgba(0, 0, 0, 0.15);
+  --color-seg-thumb: #ffffff;            /* segmented selected item over the F2 track */
   --color-fill-4: rgba(0, 0, 0, 0.25);
   --favicon-dark-ink-filter: none;
   --favicon-light-ink-filter: invert(0.88);
@@ -275,7 +277,7 @@ html[data-color-scheme="dark"] {
   --corner-shape-composer: superellipse(1.5);
   /* Menu rows: concentric with the menu frame (--radius-lg minus the 6px hug). */
   --radius-menu-row: var(--radius-sm);
-  --dialog-pad-x: 22px;
+  --dialog-pad-x: 16px;
   /* dropdown menu (Menu/MenuItem) geometry — the trigger-dropdown family,
      distinct from the composer autocomplete rows above: the panel insets its
      items by --menu-pad (3.5px, so border + inset lands on the 4px grid), and
@@ -283,10 +285,10 @@ html[data-color-scheme="dark"] {
      --radius-lg − hairline border − --menu-pad = 8px. */
   --menu-pad: 3.5px;
   --radius-menu-item: calc(var(--radius-lg) - var(--menu-pad) - var(--p-hairline));
-  /* Select-family options (Select listbox, SecondaryModelPicker menus):
-     --radius-md frame + --space-1 pad + hairline border — concentric:
-     8px − 4px − 0.5px = 3.5px. */
-  --radius-select-option: calc(var(--radius-md) - var(--space-1) - var(--p-hairline));
+  /* Select-family options (Select listbox, ModelPoolMenu menus):
+     --radius-lg frame + --space-1 pad + hairline border — concentric:
+     12px − 4px − 0.5px = 7.5px. */
+  --radius-select-option: calc(var(--radius-lg) - var(--space-1) - var(--p-hairline));
   /* Composer dropdown (model / permission) and workspace picker rows:
      --radius-lg frame + --space-1 pad + hairline border — concentric:
      12px − 4px − 0.5px = 7.5px. */
@@ -407,7 +409,7 @@ html[data-color-scheme="dark"] {
   --z-overlay: 300;
   --z-modal: 400;
   /* Menus / popovers that open ABOVE a modal dialog (teleported to <body>,
-     e.g. the Select listbox and the settings SecondaryModelPicker cascade). */
+     e.g. the Select listbox and the settings ModelPoolMenu). */
   --z-modal-dropdown: 500;
   --z-toast: 600;
   /* Tooltips sit above everything else — they are transient, pointer-events
@@ -529,6 +531,8 @@ html[data-color-scheme="dark"] {
   /* Chat prose (Markdown message bodies). */
   --leading-prose: 1.6;
   --leading-relaxed: 1.7;
+  --leading-settings-body: calc(20px * var(--ui-density));
+  --leading-settings-caption: calc(18px * var(--ui-density));
   --weight-regular: 400;
   --weight-caption: 450; /* caption labels (DockIconPicker options) */
   --weight-option-label: 475;
@@ -591,8 +595,6 @@ html[data-color-scheme="dark"] {
   /* -- the single hairline width ---------------------------------------------- */
   --p-hairline: 0.5px;
   --browser-settings-row-min-height: 52px;
-  --browser-settings-control-width: 200px;
-  --browser-settings-control-min-width: 160px;
   /* -- current-match outline ring width (find bar) ------------------------------ */
   --p-findring-w: 2px;
   --p-pill-excerpt-max: 24em;
@@ -729,10 +731,10 @@ html[data-color-scheme="dark"] {
 /* Font-scale steps — the only state the type system switches on. :root doubles
    as the Medium fallback, so an unknown/missing value degrades to Medium. */
 :root,
-html[data-font-scale="medium"]  { --base-font: 14px; }
-html[data-font-scale="small"]   { --base-font: 12px; }
-html[data-font-scale="large"]   { --base-font: 16px; }
-html[data-font-scale="xlarge"]  { --base-font: 18px; }
+html[data-font-scale="medium"]  { --base-font: 14px; --ui-density: 1; }
+html[data-font-scale="small"]   { --base-font: 12px; --ui-density: calc(12 / 14); }
+html[data-font-scale="large"]   { --base-font: 16px; --ui-density: calc(16 / 14); }
+html[data-font-scale="xlarge"]  { --base-font: 18px; --ui-density: calc(18 / 14); }
 
 /* Type-scale utility classes: font-size from the token, line-height locked to
    an integer px via round(size × ratio). UI group is for
@@ -768,9 +770,10 @@ html[data-color-scheme="dark"] {
   --color-text-strong: #ffffff;
   --color-text-muted: rgba(255, 255, 255, 0.56);  /* labels.secondary */
   --color-text-faint: rgba(255, 255, 255, 0.42);  /* labels.tertiary */
-  --color-line: rgba(255, 255, 255, 0.18);        /* separator.s1 */
+  --color-line: rgba(255, 255, 255, 0.18);
+  --color-separator: #ffffff1f;          /* separators/s1 */
   --color-subtle: rgba(255, 255, 255, 0.05);      /* fills.f1 */
-  --color-line-strong: rgba(255, 255, 255, 0.26); /* fills.f3 */
+  --color-line-strong: rgba(255, 255, 255, 0.26);
   --color-scrim: rgba(0, 0, 0, 0.6);          /* mask.base (dark) */
   --color-scrim-strong: rgba(0, 0, 0, 0.75);  /* mask.strong (dark) */
   --color-selected: rgba(255, 255, 255, 0.1);     /* fills.f2 */
@@ -804,7 +807,9 @@ html[data-color-scheme="dark"] {
   --color-diff-del-bg: rgba(248, 81, 73, 0.1);
   --color-fill-1: rgba(255, 255, 255, 0.05);
   --color-fill-2: rgba(255, 255, 255, 0.1);
-  --color-fill-3: rgba(255, 255, 255, 0.15);
+  --color-fill-3: rgba(255, 255, 255, 0.18);
+  --color-seg-thumb: rgba(255, 255, 255, 0.14);
+  --p-focus-ring: 0 0 0 var(--p-focus-ring-w) color-mix(in srgb, var(--color-accent) 45%, transparent);
   --color-fill-4: rgba(255, 255, 255, 0.25);
   --favicon-dark-ink-filter: invert(0.88);
   --favicon-light-ink-filter: none;
@@ -885,6 +890,7 @@ html[data-color-scheme="dark"] {
     --color-text-muted: rgba(255, 255, 255, 0.56);
     --color-text-faint: rgba(255, 255, 255, 0.42);
     --color-line: rgba(255, 255, 255, 0.18);
+    --color-separator: #ffffff1f;
     --color-subtle: rgba(255, 255, 255, 0.05);
     --color-line-strong: rgba(255, 255, 255, 0.26);
     --color-scrim: rgba(0, 0, 0, 0.6);
@@ -917,7 +923,9 @@ html[data-color-scheme="dark"] {
     --color-diff-del-bg: rgba(248, 81, 73, 0.1);
   --color-fill-1: rgba(255, 255, 255, 0.05);
   --color-fill-2: rgba(255, 255, 255, 0.1);
-  --color-fill-3: rgba(255, 255, 255, 0.15);
+  --color-fill-3: rgba(255, 255, 255, 0.18);
+  --color-seg-thumb: rgba(255, 255, 255, 0.14);
+  --p-focus-ring: 0 0 0 var(--p-focus-ring-w) color-mix(in srgb, var(--color-accent) 45%, transparent);
   --color-fill-4: rgba(255, 255, 255, 0.25);
   --favicon-dark-ink-filter: invert(0.88);
   --favicon-light-ink-filter: none;

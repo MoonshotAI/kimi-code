@@ -1194,10 +1194,6 @@ defineExpose({
   color: var(--color-send-icon);
 }
 
-.send.is-starting :deep(.ui-spinner__track) {
-  stroke: color-mix(in srgb, var(--color-send-icon) 32%, transparent);
-}
-
 .send svg {
   flex: none;
   width: var(--composer-send-icon-size);

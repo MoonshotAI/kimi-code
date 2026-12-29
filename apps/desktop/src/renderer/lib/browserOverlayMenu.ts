@@ -95,6 +95,7 @@ export function toPlainModelMenuPayload(payload: ModelSelectMenuPayload): ModelS
     ...(model.capabilities === undefined ? {} : { capabilities: [...model.capabilities] }),
     ...(model.supportEfforts === undefined ? {} : { supportEfforts: [...model.supportEfforts] }),
     ...(model.defaultEffort === undefined ? {} : { defaultEffort: model.defaultEffort }),
+    ...(model.fold === undefined ? {} : { fold: model.fold }),
     ...(model.upgrade === undefined ? {} : {
       upgrade: {
         model: model.upgrade.model,

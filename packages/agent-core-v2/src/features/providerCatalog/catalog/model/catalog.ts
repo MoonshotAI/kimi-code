@@ -36,6 +36,7 @@ export interface ModelCatalogItem {
   capabilities?: string[];
   support_efforts?: string[];
   default_effort?: string;
+  fold: boolean;
   upgrade?: {
     model: string;
     migration_markdown: string;
@@ -101,6 +102,7 @@ export function toProtocolModel(
         ? undefined
         : [...model.spec.thinking.supportEfforts],
     default_effort: model.spec.thinking?.defaultEffort,
+    fold: record.fold ?? false,
     upgrade: toProtocolModelUpgrade(record.upgrade),
   };
 }
@@ -119,6 +121,7 @@ export function toProtocolModelFallback(
     capabilities: effective.capabilities,
     support_efforts: effective.supportEfforts,
     default_effort: effective.defaultEffort,
+    fold: record.fold ?? false,
     upgrade: toProtocolModelUpgrade(record.upgrade),
   };
 }

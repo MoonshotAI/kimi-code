@@ -699,6 +699,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async createSession(input: {
+    waitForPromptOnRecovery?: boolean;
     title?: string;
     cwd?: string;
     model?: string;
@@ -731,6 +732,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
       if (!isDaemonTimeoutError(error) || sigOpt(input).signal?.aborted) throw error;
       const made = await this.findCreatedSession(createId, input.worktree === undefined ? input.workspaceId : undefined);
       if (made === undefined) throw error;
+      if (input.waitForPromptOnRecovery) {
+        await this.http.get(`/sessions/${encodeURIComponent(made.id)}/prompts`, undefined, sigOpt(input));
+      }
       return toAppSession(made);
     }
   }
@@ -1284,11 +1288,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async predictNextPrompt(
     sessionId: string,
-    input: { predictionId: string; expectedTurnId: number },
+    input: { predictionId: string; expectedTurnId?: number },
   ): Promise<string | null> {
     const data = await this.http.post<{ prediction: string | null }>(
       `/sessions/${encodeURIComponent(sessionId)}:predict-prompt`,
-      { prediction_id: input.predictionId, expected_turn_id: input.expectedTurnId },
+      {
+        prediction_id: input.predictionId,
+        ...(input.expectedTurnId === undefined ? {} : { expected_turn_id: input.expectedTurnId }),
+      },
     );
     return data.prediction;
   }

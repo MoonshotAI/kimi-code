@@ -79,7 +79,7 @@ export interface SessionFacade {
   createChild(input?: { title?: string; metadata?: Record<string, unknown> }): Promise<SessionMeta>;
   predictNextPrompt(input: {
     predictionId: string;
-    expectedTurnId: number;
+    expectedTurnId?: number;
   }): Promise<string | null>;
   cancelPromptPrediction(
     predictionId: string,
