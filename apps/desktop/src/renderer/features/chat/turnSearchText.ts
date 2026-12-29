@@ -71,7 +71,7 @@ import {
   type ActivityItem,
   type AssistantRenderBlock,
 } from '../chatTurnRendering';
-import { summarizeActivity } from '../lib/activitySummary';
+import { summarizeActivity, summarizeLive } from '../lib/activitySummary';
 import { computerUseArgFields, toolLabel, toolSummary } from '../lib/toolMeta';
 import { formatCronHeadLabel } from './cronNoticeFormat';
 import { promptSystemPreview, promptToolsPreview, splitPromptSections } from './sessionContextPreludeFormat';
@@ -1793,11 +1793,14 @@ function pushActivityRun(
     if (pureThinking) {
       builder.pushBlock(t(runStatus === 'running' ? 'thinking.streaming' : 'thinking.panelTitle'));
     } else {
-      const summary = summarizeActivity(t, items, {
-        locale,
-        browser: { contextOf, recovered: folded.recovered },
-      });
-      summary.clauses.forEach((clause, ci) => {
+      const currentItem = items.findLast((item) => item.kind === 'tool' && item.tool.status === 'running') ?? null;
+      const clauses = runStatus === 'running'
+        ? (() => { const live = summarizeLive(t, items, currentItem, { contextOf, recovered: folded.recovered }); return live.current ? [live.current, ...live.done] : live.done; })()
+        : summarizeActivity(t, items, {
+          locale,
+          browser: { contextOf, recovered: folded.recovered },
+        }).clauses;
+      clauses.forEach((clause, ci) => {
         if (ci > 0) builder.push(' · ');
         for (const frag of clause.fragments) builder.push(frag.text);
       });

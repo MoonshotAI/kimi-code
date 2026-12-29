@@ -800,6 +800,8 @@ export default {
   },
   activity: {
     failedClause: '（{count} 失败）',
+    summaryCount: '共 {count} 次工具调用',
+    progressDone: '已完成 {done} / {total}',
     liveDonePrefix: '已',
     busy: '正在执行…',
     doing: {
