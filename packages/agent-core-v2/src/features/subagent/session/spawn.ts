@@ -1,6 +1,8 @@
+import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { DEFAULT_SUBAGENT_PROFILE_NAME } from '#/session/agentLifecycle/profile/profiles';
 import type { SubagentModelSource } from './configSection';
 
-export const DEFAULT_PROFILE_NAME = 'coder';
+export const DEFAULT_PROFILE_NAME = DEFAULT_SUBAGENT_PROFILE_NAME;
 
 export interface SubagentSpawnPlanInput {
   readonly callerAgentId: string;
@@ -10,6 +12,7 @@ export interface SubagentSpawnPlanInput {
 
 export interface SubagentSpawnPlan {
   readonly profileName: string;
+  readonly profile?: AgentProfile;
   readonly model: string;
   readonly modelSource?: SubagentModelSource;
   readonly thinking?: string;

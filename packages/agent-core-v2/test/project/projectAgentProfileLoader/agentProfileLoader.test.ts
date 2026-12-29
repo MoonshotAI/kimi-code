@@ -24,10 +24,6 @@ import { AgentProfileRegistryService } from '#/app/agentProfileCatalog/agentProf
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { BuiltinAgentProfileLoaderService } from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
 import { AGENT_PROFILE_SOURCE_PRIORITY } from '#/app/agentProfileCatalog/agentProfileContribution';
-import {
-  _clearAgentProfileContributionsForTests,
-  registerAgentProfile,
-} from '#/app/agentProfileCatalog/contribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IPluginService } from '#/features/plugin/app/plugin';
@@ -285,36 +281,40 @@ function makeStack(fixture: Fixture, opts?: StackOptions) {
   const workspaceDirs = workspaceDirsStub(workspaceContext.cwd, dirsChanges.event);
   Object.defineProperty(workspaceDirs, 'primary', { get: () => workspaceContext.cwd });
 
-  const container = new InstantiationService(
-    new ServiceCollection(
-      [ILogService, log],
-      [IConfigService, config],
-      [IBootstrapService, bootstrap],
-      [IHostFileSystem, hostFs],
-      [IProjectContext, workspaceContext],
-      [IProjectDirs, workspaceDirs],
-      [
-        IPluginService,
-        pluginStub(
-          opts?.pluginAgentRoots ?? [],
-          opts?.pluginReloadEmitter,
-          opts?.managedPluginAgentRoots ?? [],
-        ),
-      ],
-      [IAgentProfileRegistry, new SyncDescriptor(AgentProfileRegistryService)],
-      [IBuiltinAgentProfileLoader, new SyncDescriptor(BuiltinAgentProfileLoaderService)],
-      [IUserAgentProfileLoader, new SyncDescriptor(UserAgentProfileLoaderService)],
-      [IPluginAgentProfileLoader, new SyncDescriptor(PluginAgentProfileLoaderService)],
-      [IProjectAgentProfileLoader, new SyncDescriptor(ProjectAgentProfileLoaderService)],
-      [IExtraAgentProfileLoader, new SyncDescriptor(ExtraAgentProfileLoaderService)],
-      [IExplicitAgentProfileLoader, new SyncDescriptor(ExplicitAgentProfileLoaderService)],
-    ),
-    true,
+  const builtinDefault: AgentProfile = {
+    name: DEFAULT_AGENT_PROFILE_NAME,
+    description: 'builtin default',
+    renderSystemPrompt: (ctx) => ({ text: 'BUILTIN PROMPT', environment: { cwd: ctx.cwd ?? '' } }),
+  };
+
+  const services = new ServiceCollection(
+    [ILogService, log],
+    [IConfigService, config],
+    [IBootstrapService, bootstrap],
+    [IHostFileSystem, hostFs],
+    [IProjectContext, workspaceContext],
+    [IProjectDirs, workspaceDirs],
+    [
+      IPluginService,
+      pluginStub(
+        opts?.pluginAgentRoots ?? [],
+        opts?.pluginReloadEmitter,
+        opts?.managedPluginAgentRoots ?? [],
+      ),
+    ],
+    [IAgentProfileRegistry, new SyncDescriptor(AgentProfileRegistryService)],
+    [IUserAgentProfileLoader, new SyncDescriptor(UserAgentProfileLoaderService)],
+    [IPluginAgentProfileLoader, new SyncDescriptor(PluginAgentProfileLoaderService)],
+    [IProjectAgentProfileLoader, new SyncDescriptor(ProjectAgentProfileLoaderService)],
+    [IExtraAgentProfileLoader, new SyncDescriptor(ExtraAgentProfileLoaderService)],
+    [IExplicitAgentProfileLoader, new SyncDescriptor(ExplicitAgentProfileLoaderService)],
   );
+  const container = new InstantiationService(services, true);
   const get = <T>(id: ServiceIdentifier<T>): T =>
     container.invokeFunction((accessor) => accessor.get(id));
   const registry = get(IAgentProfileRegistry);
-  const builtinLoader = get(IBuiltinAgentProfileLoader);
+  const builtinLoader = new BuiltinAgentProfileLoaderService(container, [builtinDefault]);
+  services.set(IBuiltinAgentProfileLoader, builtinLoader);
   const userLoader = get(IUserAgentProfileLoader);
   const pluginLoader = get(IPluginAgentProfileLoader);
   const workspaceLoader = get(IProjectAgentProfileLoader);
@@ -367,6 +367,7 @@ function makeStack(fixture: Fixture, opts?: StackOptions) {
     },
     dispose(): void {
       managedPluginLoader?.dispose();
+      builtinLoader.dispose();
       catalog.dispose();
       container.dispose();
     },
@@ -391,13 +392,6 @@ async function withStack(
 describe('agent profile loaders + session catalog', () => {
   beforeEach(() => {
     watchMockState.mode = 'inert';
-    _clearAgentProfileContributionsForTests();
-    const builtinDefault: AgentProfile = {
-      name: DEFAULT_AGENT_PROFILE_NAME,
-      description: 'builtin default',
-      renderSystemPrompt: (ctx) => ({ text: 'BUILTIN PROMPT', environment: { cwd: ctx.cwd ?? '' } }),
-    };
-    registerAgentProfile(builtinDefault);
   });
 
   it('lists builtin profiles when no agent directories exist', async () => {
@@ -1064,12 +1058,6 @@ describe('agent profile loaders + session catalog', () => {
 describe('workspace primary changes', () => {
   beforeEach(() => {
     watchMockState.mode = 'inert';
-    _clearAgentProfileContributionsForTests();
-    registerAgentProfile({
-      name: DEFAULT_AGENT_PROFILE_NAME,
-      description: 'builtin default',
-      renderSystemPrompt: (ctx) => ({ text: 'BUILTIN PROMPT', environment: { cwd: ctx.cwd ?? '' } }),
-    });
   });
 
   it('reloads workspace profiles and moves the project watcher when primary changes', async () => {

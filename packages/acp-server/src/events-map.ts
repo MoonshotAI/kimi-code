@@ -269,7 +269,7 @@ export function replayedToolTitle(name: string, args: unknown, cwd?: string): st
     case 'Grep':
       return titled('Searching for ', text('pattern') && `'${text('pattern')}' in ${text('path') ?? searchedDirectory(cwd)}`);
     case 'Agent':
-      return titled(`Launching ${background ? 'background ' : ''}${text('resume') === undefined ? (text('subagent_type') ?? 'coder') : 'subagent'} agent: `, text('description'));
+      return titled(`Launching ${background ? 'background ' : ''}${text('resume') === undefined ? (text('subagent_type') ?? 'subagent') : 'subagent'} agent: `, text('description'));
     case 'AgentSwarm':
       return titled('Launching agent swarm: ', text('description'));
     case 'FetchURL':

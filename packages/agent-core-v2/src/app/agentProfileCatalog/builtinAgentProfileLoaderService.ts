@@ -2,6 +2,7 @@ import { IInstantiationService } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { BugIndicatingError } from '#/errors';
+import { BUILTIN_AGENT_PROFILES } from '#/session/agentLifecycle/profile/profiles';
 
 import { type AgentProfile, DEFAULT_AGENT_PROFILE_NAME } from './agentProfileCatalog';
 import {
@@ -13,7 +14,6 @@ import {
     BUILTIN_AGENT_PROFILE_SOURCE_ID,
     IBuiltinAgentProfileLoader,
 } from './builtinAgentProfileLoader';
-import { getAgentProfileContributions } from './contribution';
 
 export class BuiltinAgentProfileLoaderService
   extends Disposable
@@ -24,10 +24,12 @@ export class BuiltinAgentProfileLoaderService
   private readonly byName: Map<string, AgentProfile>;
   private readonly ordered: readonly AgentProfile[];
 
-  constructor(@IInstantiationService instantiationService: IInstantiationService) {
+  constructor(
+    @IInstantiationService instantiationService: IInstantiationService,
+    profiles: readonly AgentProfile[] = BUILTIN_AGENT_PROFILES,
+  ) {
     super();
-    const contributions = getAgentProfileContributions();
-    this.ordered = [...contributions];
+    this.ordered = [...profiles];
     this.byName = new Map(this.ordered.map((def) => [def.name, def]));
     this._register(
       instantiationService.createInstance(BuiltinAgentProfileContributionUnit, {

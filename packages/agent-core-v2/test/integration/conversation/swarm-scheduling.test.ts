@@ -229,7 +229,7 @@ it('when the provider limits the rate, the swarm slows down and tries the reject
   ]);
   expect(toldAbout('spawned')).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   expect(told('subagent.spawned').find(({ subagentId }) => subagentId === idOf(3))).toMatchObject({
-    subagentName: 'coder', description: 'Check parts #3 (coder)', swarmIndex: 3, parentToolCallId: model().callId(0, 0), runInBackground: false,
+    subagentName: 'subagent', description: 'Check parts #3 (subagent)', swarmIndex: 3, parentToolCallId: model().callId(0, 0), runInBackground: false,
     model: 'mock-model',
   });
   expect(toldAbout('suspended')).toEqual([2, 2, 3]);
@@ -245,7 +245,7 @@ it('when the provider limits the rate, the swarm slows down and tries the reject
   ]);
   const [begun, over] = ['task.started', 'task.terminated'].map((name) => told(name).find(({ info }) => info!['swarmIndex'] === 3)!.info!);
   expect(begun).toMatchObject({
-    taskId: idOf(3), agentId: idOf(3), kind: 'agent', description: 'Check parts #3 (coder)', subagentType: 'coder',
+    taskId: idOf(3), agentId: idOf(3), kind: 'agent', description: 'Check parts #3 (subagent)', subagentType: 'subagent',
     status: 'running', detached: false, model: 'mock-model', thinkingEffort: 'off', parentToolCallId: model().callId(0, 0), endedAt: null,
   });
   expect(over).toEqual({
@@ -537,8 +537,8 @@ it('after the session is reopened, a swarm continues its own subagents with thei
     `<subagent mode="resume" state="not_started" outcome="failed">Agent instance "${running}" is already running and cannot run concurrently</subagent>`,
   ]);
   expect(told('subagent.spawned').slice(before).toSorted((one, other) => Number(one['swarmIndex']) - Number(other['swarmIndex']))).toMatchObject([
-    { subagentId: first, subagentName: 'coder', description: 'Go on #1 (resume)', swarmIndex: 1, model: 'fast', runInBackground: false },
-    { subagentId: second, subagentName: 'coder', description: 'Go on #2 (resume)', swarmIndex: 2, model: 'fast', runInBackground: false },
+    { subagentId: first, subagentName: 'subagent', description: 'Go on #1 (resume)', swarmIndex: 1, model: 'fast', runInBackground: false },
+    { subagentId: second, subagentName: 'subagent', description: 'Go on #2 (resume)', swarmIndex: 2, model: 'fast', runInBackground: false },
   ]);
   expect(told('task.started').map(({ info }) => info!).filter(({ description }) => String(description).startsWith('Go on #'))).toMatchObject([
     { agentId: first, model: 'fast', thinkingEffort: 'off' },

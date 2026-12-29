@@ -28,6 +28,7 @@ import type {
   EnvironmentLease,
 } from '#/environment/environment';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -171,11 +172,15 @@ describe('subagent task reminders and btw request parity', () => {
     );
   }
 
-  async function createDirectChild(profile = 'coder'): Promise<IAgentScopeHandle> {
+  async function createDirectChild(profile = 'subagent'): Promise<IAgentScopeHandle> {
     const lifecycle = ctx.get(IAgentLifecycleService);
     const childContext = await lifecycle.create({
       agentId: 'direct-child',
-      binding: { profile, model: 'mock-model' },
+      binding: {
+        profile,
+        ...(profile === 'subagent' ? { resolvedProfile: DEFAULT_SUBAGENT_PROFILE } : {}),
+        model: 'mock-model',
+      },
     });
     const child = lifecycle.handleOf(childContext.agentId)!;
     await child.accessor.get(IAgentLoopService).ready();
@@ -201,7 +206,7 @@ describe('subagent task reminders and btw request parity', () => {
       .view.items.map((contribution) => contribution.options.name);
   }
 
-  it.each(['coder', TOWER_WORKER_PROFILE])(
+  it.each(['subagent', TOWER_WORKER_PROFILE])(
     'keeps guidance across steps and turns for a directly created %s',
     async (profile) => {
       await createSubagentTestCtx();
@@ -250,7 +255,7 @@ describe('subagent task reminders and btw request parity', () => {
       const restoredContext = await lifecycle.create({ agentId: original.id });
       const restored = lifecycle.handleOf(restoredContext.agentId)!;
       expect(restoredContext.generation).not.toBe(originalContext.generation);
-      expect(restored.accessor.get(IAgentLoopService).data().profileName).toBe('coder');
+      expect(restored.accessor.get(IAgentLoopService).data().profileName).toBe('subagent');
       const history = restored.accessor.get(IAgentLoopService).history();
       expect(taskReminders(history)).toHaveLength(hasReminder ? 1 : 0);
 
@@ -582,6 +587,21 @@ describe('subagent task reminders and btw request parity', () => {
     expect(agentResult).toContain('stop_reason: cancelled');
     expect(agentResult).toContain('[partial output]');
     expect(agentResult).toContain(STOPPED_CHILD_FINDING);
+  });
+
+  it('forwards resolvedProfile when forking with an explicit binding override', async () => {
+    await createSubagentTestCtx();
+    const lifecycle = ctx.get(IAgentLifecycleService);
+    const mainContext = lifecycle.get('main')!;
+    const forked = await lifecycle.fork(mainContext, {
+      agentId: 'forked-subagent',
+      binding: {
+        profile: 'subagent',
+        resolvedProfile: DEFAULT_SUBAGENT_PROFILE,
+      },
+    });
+    const forkedLoop = lifecycle.handleOf(forked.agentId)!.accessor.get(IAgentLoopService);
+    expect(forkedLoop.data().profileName).toBe('subagent');
   });
 });
 

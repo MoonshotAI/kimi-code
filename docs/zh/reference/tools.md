@@ -100,8 +100,8 @@ Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Ta
 | 参数 | 是否必填 | 说明 |
 | --- | --- | --- |
 | `prompt` | 必填 | 完整任务描述 |
-| `description` | 必填 | 3–5 个词的简短说明 |
-| `subagent_type` | 可选 | subagent 类型，默认 `coder` |
+| `description` | 必填 | 3 到 5 个词的简短说明 |
+| `subagent_type` | 可选 | 指定已发现的自定义 Agent 类型，省略时使用内置默认 subagent |
 | `resume` | 可选 | 要恢复的已有 Agent ID，与 `subagent_type` 互斥 |
 | `run_in_background` | 可选 | 默认 false |
 | `model` | 可选 | 通过系统提醒告知的 [subagent 模型池](../configuration/config-files.md#subagent-模型池) 别名；未配置模型池或 `resume` 时传入会报错 |
@@ -121,7 +121,7 @@ Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] time
 | `prompt_template` | 启动新 subagent 时必填 | 必须包含 <code v-pre>{{item}}</code> 占位符的模板 |
 | `items` | 启动新 subagent 时必填 | 每个 item 替换占位符并启动一个新的 subagent |
 | `resume_agent_ids` | 可选 | 要恢复的已有 subagent，可与 `items` 同时使用 |
-| `subagent_type` | 可选 | 所有新启动 subagent 使用的类型，默认 `coder` |
+| `subagent_type` | 可选 | 为所有新启动 subagent 指定已发现的自定义 Agent 类型，省略时使用内置默认 subagent |
 | `model` | 可选 | 新启动 subagent 使用的 [subagent 模型池](../configuration/config-files.md#subagent-模型池) 别名；未配置模型池时传入会报错 |
 
 未传入 `model` 时，新启动的 subagent 自动绑定池中唯一的候选；候选有 2 个及以上时必须传入 `model`。未配置模型池时则继承调用方模型。恢复的 subagent 保持其原有模型。未传 `items` 时传入 `model` 会报错。

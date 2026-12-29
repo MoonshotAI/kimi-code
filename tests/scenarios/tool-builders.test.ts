@@ -75,7 +75,7 @@ const EVERY_ARGUMENT: readonly ReplyStep[] = [
   agent({
     prompt: 'p',
     description: 'd',
-    subagent_type: 'coder',
+    subagent_type: 'custom-helper',
     resume: 'agent-1',
     run_in_background: true,
     model: SECOND_MODEL,

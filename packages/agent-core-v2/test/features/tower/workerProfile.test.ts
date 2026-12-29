@@ -1,26 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
-import { getAgentProfileContributions } from '#/app/agentProfileCatalog/contribution';
 import { isToolActive } from '#/agent/toolPolicy/evaluate';
 import {
   intersectTowerWorkerToolPolicy,
   TOWER_WORKER_PROFILE_DEF,
 } from '#/features/tower/workerProfile';
 import { TOWER_WORKER_EXECUTION_TOOL_NAMES } from '#/features/tower/tower';
-import '#/session/agentLifecycle/profile/profiles';
-
-function builtinProfile(name: string) {
-  const found = getAgentProfileContributions().find((p) => p.name === name);
-  expect(found, `builtin profile "${name}" is registered`).toBeDefined();
-  return found!;
-}
+import {
+  DEFAULT_AGENT_PROFILE,
+  DEFAULT_SUBAGENT_TOOLS,
+} from '#/session/agentLifecycle/profile/profiles';
 
 describe('tower-worker profile', () => {
-  it('gives tower-worker the coder tools (minus Agent, AgentSwarm, and NotifyUser) plus TowerExec and its worker sandbox ops', () => {
-    const coder = builtinProfile('coder');
+  it('gives tower-worker the default subagent tools (minus Agent, AgentSwarm, and NotifyUser) plus TowerExec and its worker sandbox ops', () => {
     const tools = TOWER_WORKER_PROFILE_DEF.tools ?? [];
 
-    for (const name of coder.tools ?? []) {
+    for (const name of DEFAULT_SUBAGENT_TOOLS) {
       if (name === 'Agent' || name === 'AgentSwarm' || name === 'NotifyUser') continue;
       expect(tools).toContain(name);
     }
@@ -49,9 +44,10 @@ describe('tower-worker profile', () => {
     expect(tools).not.toContain('ExitPlanMode');
   });
 
-  it('keeps the coder whenToUse', () => {
-    const coder = builtinProfile('coder');
-    expect(TOWER_WORKER_PROFILE_DEF.whenToUse).toBe(coder.whenToUse);
+  it('declares its worker whenToUse guidance', () => {
+    expect(TOWER_WORKER_PROFILE_DEF.whenToUse).toBe(
+      'Use this agent for non-trivial software engineering work that may require reading files, editing code, running commands, and returning a compact but technically complete summary to the parent agent.',
+    );
   });
 });
 
@@ -72,7 +68,7 @@ describe('intersectTowerWorkerToolPolicy', () => {
 
   it('keeps the default worker tools when the caller profile has no restrictions beyond defaults', () => {
     const result = intersectTowerWorkerToolPolicy(
-      { activeToolNames: builtinProfile('agent').tools, disallowedTools: [] },
+      { activeToolNames: DEFAULT_AGENT_PROFILE.tools, disallowedTools: [] },
       workerPolicy,
     );
 

@@ -4,29 +4,25 @@ Every session in Kimi Code CLI is driven by a **main Agent**. The main Agent und
 
 A sub-agent receives a task description from the main Agent, works in its own isolated context, and then returns its conclusions. It does not communicate with the user directly, and its intermediate reasoning and tool call records do not mix into the main Agent's history.
 
-## Built-in Sub-Agents
+## Built-in Default Sub-Agent
 
-Kimi Code CLI includes three built-in sub-agents, ready to use out of the box, each aimed at a different task shape:
+Kimi Code CLI provides a single built-in default sub-agent (`subagent`) when the main Agent delegates work without specifying a custom `subagent_type`.
 
-- **`coder`**: The default sub-agent, a general-purpose software engineering assistant that can read and write files, execute commands, search code, and land concrete changes.
-- **`explore`**: Dedicated to codebase exploration; performs read-only operations only and does not modify any files. Ideal for quickly searching, reading, and summarizing a repository without touching files.
-- **`plan`**: Dedicated to implementation planning and architecture design; even shell commands are not available, keeping the focus on "figuring out how to do something" rather than "actually doing it."
+The default sub-agent shares the main Agent's tool set except for main-agent orchestration and interactive control tools (sub-agent delegation, asking the user questions, Plan mode review, Goal lifecycle controls, and Tower orchestration). It can read and edit files, run shell commands in the background, maintain todo lists, and invoke Agent Skills.
 
-Beyond the three types, three conventions govern how sub-agents work: tool boundaries, delegation depth, and completion timing.
+Three rules govern how sub-agents run:
 
-A `coder` sub-agent shares most of the main Agent's tool set: it can run shell commands in the background, maintain todo lists, and invoke Agent Skills. The three built-in sub-agents cannot dispatch further sub-agents.
-
-By default a custom agent inherits the built-in delegation allowlist (`coder`, `explore`, `plan`), whose members cannot dispatch further either, so delegation chains always terminate and unbounded recursive spawning is impossible without an explicit opt-in. A custom agent can opt into deeper chains by declaring an explicit [`subagents`](#agent-file-format) allowlist.
-
-If a sub-agent finishes its turn while background tasks are still running, its run only reports completion after those tasks settle, so the parent receives the result after the underlying work has actually finished.
+- The default sub-agent does not have the `Agent` or `AgentSwarm` tools and cannot dispatch further sub-agents. While Plan mode is active on the main Agent, any dispatched or resumed sub-agent runs in read-only mode automatically.
+- When a custom agent enables `Agent` or `AgentSwarm` without declaring a [`subagents`](#agent-file-format) allowlist, it may dispatch only the built-in default sub-agent (by omitting `subagent_type`) and cannot delegate to custom agents, so delegation chains terminate after one hop unless an explicit `subagents` list opts into deeper delegation.
+- If a sub-agent finishes its turn while background tasks are still running, its run reports completion only after those tasks settle, so the parent receives the result after the underlying work has finished.
 
 ## How to Invoke
 
-The full pipeline has only three stages (dispatch, approval, and collection), and none of them require manual management.
+The full pipeline has three stages (dispatch, approval, and collection), and none of them require manual management.
 
-Sub-agents are scheduled automatically by the main Agent, based on task complexity, context consumption, and sub-task independence. They are dispatched at the right moment without the user having to specify one.
+Sub-agents are scheduled automatically by the main Agent based on task complexity, context consumption, and sub-task independence.
 
-Each dispatch is presented in the terminal as an approval request (unless it matches an allow rule or Ask When Needed mode is active), giving you a chance to review the task description. You can also instruct the main Agent directly in conversation to use a specific sub-agent, for example: "Use explore to map out the relevant files before making any changes."
+Each dispatch is presented in the terminal as an approval request (unless it matches an allow rule or Ask When Needed mode is active), giving you a chance to review the task description. You can also instruct the main Agent directly in conversation to delegate a sub-task or to run a custom agent you defined, for example: "Use the reviewer agent to check the diff before committing."
 
 Sub-agents support running in the background: results are automatically returned to the main Agent upon completion, with no manual polling needed. You can also call back an existing sub-agent instance to continue the same task.
 
@@ -51,7 +47,7 @@ If you need a particular type of tool to be permanently unavailable inside sub-a
 
 ## Custom Agents
 
-Beyond the three built-in sub-agents, you can define your own agents as Markdown files. Each file describes one agent: the frontmatter (YAML metadata at the top of the file) declares its name, description, and tool access, and the file body is its system prompt. The main Agent discovers custom agents automatically alongside the built-in ones, so they can be delegated to as sub-agents. They can also be selected as the main Agent at startup.
+Beyond the built-in default sub-agent, you can define specialized agents as Markdown files. Each file describes one agent: the frontmatter (YAML metadata at the top of the file) declares its name, description, and tool access, and the file body is its system prompt. The main Agent discovers custom agents automatically so they can be delegated to via `subagent_type`. Custom agents can also be selected as the main Agent at startup.
 
 ### Agent Locations
 
@@ -82,7 +78,7 @@ Agents delivered by administrators through [organization-managed plugins](../con
 Separately, `$KIMI_CODE_HOME/SYSTEM.md` permanently overrides the default main agent's system prompt; it is not part of agent-file discovery. Its precedence interactions are covered in the [SYSTEM.md section](#overriding-the-main-agents-system-prompt-with-systemmd).
 
 ::: warning Trust model
-Agent files are prompt configuration, and project-level files come from the repository itself, including repositories you have just cloned and do not trust yet. A project-scoped file can take over a built-in agent entirely: naming it `agent.md` with `override: true` replaces the **default main agent's whole system prompt**, and `coder.md` with `override: true` replaces the default sub-agent type. Unlike `AGENTS.md` content, which is injected into the prompt as reference data, an override file *is* the system prompt, and a file without a `tools` list keeps every tool. Review `.kimi-code/agents/` and `.agents/agents/` in unfamiliar repositories with the same caution you would apply to scripts, before running Kimi Code inside them.
+Agent files are prompt configuration, and project-level files come from the repository itself, including repositories you have just cloned and do not trust yet. Naming a project-scoped file `agent.md` with `override: true` replaces the **default main agent's whole system prompt**. Unlike `AGENTS.md` content, which is injected into the prompt as reference data, an override file *is* the system prompt, and a file without a `tools` list keeps every tool. Review `.kimi-code/agents/` and `.agents/agents/` in unfamiliar repositories with the same caution you would apply to scripts before running Kimi Code inside them.
 :::
 
 ### Agent File Format
@@ -117,7 +113,7 @@ Frontmatter fields:
 | `override` | no | Whether the file may replace a same-name built-in Agent; defaults to `false`. `--agent-file` does not need it |
 | `tools` | no | Tool allowlist (`Read`, `Bash`); MCP tools match as globs (`mcp__github__*`). YAML list or comma-separated string; omit or use a lone `*` to allow all tools, `tools: []` disables all tools |
 | `disallowedTools` | no | Denylist with the same syntax and matching rules, applied after `tools` |
-| `subagents` | no | Sub-agent allowlist, same syntax as `tools`. Omit to inherit the built-in default (`coder`, `explore`, `plan`); a lone `*` allows every type. The main agent's effective list also includes every discovered custom agent |
+| `subagents` | no | Sub-agent allowlist, same syntax as `tools`. The default main agent can dispatch the built-in default sub-agent (`subagent`) and every discovered custom agent. When omitted on a custom sub-agent, it may dispatch only `subagent` and cannot dispatch other custom agents; pass explicit names (include `subagent` to keep the built-in default sub-agent allowed) or a lone `*` to restrict or allow delegation (`subagents: []` disables all delegation, including `subagent`) |
 
 Built-in and user tools match by exact, case-sensitive name; entries starting with `mcp__` match MCP tools as globs. Three entry shapes never match anything and are reported with a warning when the profile takes effect:
 
@@ -175,7 +171,7 @@ Like the body of a regular agent file, SYSTEM.md is rendered as a template each 
 | --- | --- |
 | `${base_prompt}` | The default system prompt. Inside `SYSTEM.md` itself this is the built-in default; inside an agent file it is the effective default (the built-in default, or your `SYSTEM.md` override when present). For the main agent on a signed-in Kimi Code model with cloud instructions configured, the built-in default is those cloud instructions (see `cloud_instructions` in [Configuration files](../configuration/config-files.md#top-level-fields)) |
 
-All other `${...}` placeholders — including `${cwd}`, `${skills}`, `${agents_md}`, `${plugin_sections}`, and `${product_name}` — stay verbatim as literal text, and a bare `$` is never special. For example:
+All other `${...}` placeholders (including `${cwd}`, `${skills}`, `${agents_md}`, `${plugin_sections}`, and `${product_name}`) stay verbatim as literal text, and a bare `$` is never special. For example:
 
 ```markdown
 Our team uses pnpm; never run npm install.
@@ -199,5 +195,5 @@ Session directories, wire files, and task records are all local debug materials 
 
 ## Next steps
 
-- [Hooks](./hooks.md) — Trigger local script notifications or interceptions at key points such as sub-agent completion
-- [Agent Skills](./skills.md) — Inject specialized knowledge and workflows into sub-agents
+- [Hooks](./hooks.md): Trigger local script notifications or interceptions at key points such as sub-agent completion
+- [Agent Skills](./skills.md): Inject specialized knowledge and workflows into sub-agents

@@ -149,7 +149,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
           try {
             const snapshot = this.loop.snapshot();
             const profile = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentProfileService)).data().profileName;
-            return { running: snapshot.state === 'running', turnId: snapshot.activeTurnId, profile, eligible: profile !== 'explore' };
+            return { running: snapshot.state === 'running', turnId: snapshot.activeTurnId, profile, eligible: true };
           } catch {
             return { running: false, eligible: false };
           }

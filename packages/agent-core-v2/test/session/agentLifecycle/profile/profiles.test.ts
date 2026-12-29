@@ -1,94 +1,44 @@
-import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
 
-import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-
-import { getAgentProfileContributions } from '#/app/agentProfileCatalog/contribution';
-import '#/features/plan/profile/plan';
-import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
-import '#/session/agentLifecycle/profile/profiles';
-
-import { installGitInProject } from '../../../environment/projectGit';
-
-function profile(name: string) {
-  const found = getAgentProfileContributions().find((p) => p.name === name);
-  expect(found, `builtin profile "${name}" is registered`).toBeDefined();
-  return found!;
-}
+import {
+  BUILTIN_AGENT_PROFILES,
+  DEFAULT_AGENT_PROFILE,
+  DEFAULT_SUBAGENT_PROFILE,
+} from '#/session/agentLifecycle/profile/profiles';
 
 describe('builtin agent profiles', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
+  it('registers only the default main agent profile in the builtin catalog', () => {
+    expect(BUILTIN_AGENT_PROFILES.map((profile) => profile.name)).toEqual(['agent']);
+    expect(DEFAULT_AGENT_PROFILE.subagents).toBeUndefined();
   });
 
   it('allows TowerExec and its sandbox ops to execute under the default profile', () => {
-    const agent = profile('agent');
-    expect(agent.tools).toContain('TowerExec');
+    expect(DEFAULT_AGENT_PROFILE.tools).toContain('TowerExec');
     for (const name of ['TowerInit', 'TowerPlan', 'TowerSpawn', 'TowerMerge', 'TowerRebase', 'TowerTeardown']) {
-      expect(agent.tools).toContain(name);
+      expect(DEFAULT_AGENT_PROFILE.tools).toContain(name);
     }
-    expect(agent.tools).not.toContain('TowerComplete');
+    expect(DEFAULT_AGENT_PROFILE.tools).not.toContain('TowerComplete');
   });
 
-  it('caps the default profile delegation at non-spawning profiles', () => {
-    const agent = profile('agent');
-    expect(agent.subagents).toEqual(['coder', 'explore', 'plan']);
-  });
-
-  it('keeps plan mode entry out of every builtin profile and plan review on the default one', () => {
-    for (const builtin of getAgentProfileContributions()) {
-      expect(builtin.tools ?? []).not.toContain('EnterPlanMode');
+  it('keeps main-agent orchestration tools out of the default subagent profile', () => {
+    for (const profile of [...BUILTIN_AGENT_PROFILES, DEFAULT_SUBAGENT_PROFILE]) {
+      expect(profile.tools ?? []).not.toContain('EnterPlanMode');
     }
-    expect(profile('agent').tools).toContain('ExitPlanMode');
-    expect(profile('coder').tools).not.toContain('ExitPlanMode');
+    expect(DEFAULT_AGENT_PROFILE.tools).toContain('ExitPlanMode');
+    for (const tool of ['Agent', 'AgentSwarm', 'AskUserQuestion', 'ExitPlanMode', 'CreateGoal', 'TowerExec']) {
+      expect(DEFAULT_SUBAGENT_PROFILE.tools).not.toContain(tool);
+    }
   });
 
-  it('uses read-only prompts for explore and plan without dynamic runtime sections', () => {
+  it('renders the default subagent prompt with coding and handoff instructions without dynamic runtime sections', () => {
     const context = { cwd: '/work', agentsMd: 'SENTINEL_AGENTS_BODY' };
-    const coderPrompt = profile('coder').renderSystemPrompt(context).text;
-    expect(coderPrompt).toContain('# Coding');
-    expect(coderPrompt).toContain('Before you call a change done');
-    expect(coderPrompt).not.toContain('# Project information');
-    expect(coderPrompt).not.toContain('SENTINEL_AGENTS_BODY');
+    const subagentPrompt = DEFAULT_SUBAGENT_PROFILE.renderSystemPrompt(context).text;
 
-    for (const name of ['explore', 'plan']) {
-      const prompt = profile(name).renderSystemPrompt(context).text;
-      expect(prompt).not.toContain('# Coding');
-      expect(prompt).not.toContain('Before you call a change done');
-      expect(prompt).toContain('distinguish confirmed findings from hypotheses');
-      expect(prompt).not.toContain('# Project information');
-      expect(prompt).not.toContain('SENTINEL_AGENTS_BODY');
-    }
-  });
-
-  it('describes the repository to explore with the installed Git, even when the folder holds its own git.exe', async () => {
-    const repo = mkdtempSync(join(tmpdir(), 'explore-git-'));
-    onTestFinished(() => removeDirectory(repo));
-    execFileSync('git', ['init', '-q', '-b', 'review'], { cwd: repo });
-    if (process.platform === 'win32') copyFileSync(join(process.env['SystemRoot']!, 'System32', 'hostname.exe'), join(repo, 'git.exe'));
-
-    const prefix = await profile('explore').promptPrefix!({ cwd: repo, process: new HostProcessService(), environmentId: 'local' });
-
-    expect(prefix).toContain('Branch: review');
-  });
-
-  it('describes the repository to explore with a Git that is installed inside it', async () => {
-    const repo = mkdtempSync(join(tmpdir(), 'explore-git-'));
-    onTestFinished(() => removeDirectory(repo));
-    execFileSync('git', ['init', '-q', '-b', 'review'], { cwd: repo });
-    vi.stubEnv('PATH', installGitInProject(repo));
-
-    const prefix = await profile('explore').promptPrefix!({ cwd: repo, process: new HostProcessService(), environmentId: 'local' });
-
-    expect(prefix).toContain('Branch: review');
-  });
-
-  it('renders the explore subagent role once', () => {
-    const prompt = profile('explore').renderSystemPrompt({}).text;
-
-    expect(prompt.split('You are a subagent;')).toHaveLength(2);
+    expect(DEFAULT_SUBAGENT_PROFILE.name).toBe('subagent');
+    expect(subagentPrompt).toContain('# Coding');
+    expect(subagentPrompt).toContain('Before you call a change done');
+    expect(subagentPrompt).not.toContain('# Project information');
+    expect(subagentPrompt).not.toContain('SENTINEL_AGENTS_BODY');
+    expect(subagentPrompt.split('You are a subagent;')).toHaveLength(2);
   });
 });

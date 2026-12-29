@@ -26,6 +26,7 @@ import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { EnvironmentBinding, EnvironmentLease } from '#/environment/environment';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -221,7 +222,9 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       getDefault: () => profiles[0]!,
       list: () => profiles,
       inspect: (name: string) =>
-        profiles.some((profile) => profile.name === name) ? { sourceId: 'builtin' } : undefined,
+        profiles.some((profile) => profile.name === name)
+          ? { sourceId: name === 'agent' ? 'builtin' : 'workspace' }
+          : undefined,
     } as unknown as ISessionAgentProfileCatalog);
     ix.stub(IProviderCatalogService, {
       _serviceBrand: undefined,
@@ -296,19 +299,90 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   function spawnChild(svc: ISessionSubagentService): Promise<SpawnedSubagent> {
     return svc.spawn({
       callerAgentId: CALLER_ID,
-      plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'low' },
+      plan: { profileName: 'coder', profile: profiles[0], model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'low' },
       labels: { parentAgentId: 'main' },
       prompt: 'Review the file',
     });
   }
 
-  it('rejects an unknown subagent type', async () => {
+  it('rejects an unknown subagent type and suggests omitting subagent_type', async () => {
     const svc = service();
 
     const error = await planSpawnError(svc, { callerAgentId: CALLER_ID, profileName: 'ghost' });
 
     expect(error.code).toBe(ErrorCodes.PROFILE_UNKNOWN);
-    expect(error.message).toBe('Unknown agent type: "ghost"');
+    expect(error.message).toBe(
+      'Unknown agent type: "ghost". Omit subagent_type to use the default subagent, or pass one of: coder, explore.',
+    );
+
+    profiles = [
+      {
+        name: 'agent',
+        description: 'Default',
+        renderSystemPrompt: (ctx) => ({ text: 'agent', environment: { cwd: ctx.cwd ?? '' } }),
+      },
+    ];
+    const emptyError = await planSpawnError(svc, { callerAgentId: CALLER_ID, profileName: 'ghost' });
+    expect(emptyError.code).toBe(ErrorCodes.PROFILE_UNKNOWN);
+    expect(emptyError.message).toBe(
+      'Unknown agent type: "ghost". No custom agent types are configured; omit subagent_type to use the default subagent.',
+    );
+
+    callerData = { ...callerData, subagents: ['subagent', 'coder'] };
+    profiles = [
+      {
+        name: 'coder',
+        description: 'Custom coder',
+        renderSystemPrompt: (ctx) => ({ text: 'coder', environment: { cwd: ctx.cwd ?? '' } }),
+      },
+    ];
+    const allowlistError = await planSpawnError(svc, {
+      callerAgentId: CALLER_ID,
+      profileName: 'ghost',
+    });
+    expect(allowlistError.code).toBe(ErrorCodes.PROFILE_UNKNOWN);
+    expect(allowlistError.message).toBe(
+      'Unknown agent type: "ghost". Omit subagent_type to use the default subagent, or pass one of: coder.',
+    );
+  });
+
+  it('binds the builtin default subagent profile when profileName is omitted, even if a custom subagent.md exists', async () => {
+    const customSubagent: AgentProfile = {
+      name: 'subagent',
+      description: 'Custom subagent',
+      renderSystemPrompt: (ctx) => ({ text: 'custom-subagent', environment: { cwd: ctx.cwd ?? '' } }),
+    };
+    profiles = [
+      {
+        name: 'agent',
+        description: 'Default',
+        renderSystemPrompt: (ctx) => ({ text: 'agent', environment: { cwd: ctx.cwd ?? '' } }),
+      },
+      customSubagent,
+    ];
+    const svc = service();
+
+    const omittedPlan = await svc.planSpawn({ callerAgentId: CALLER_ID });
+    expect(omittedPlan).toEqual({
+      profileName: 'subagent',
+      profile: DEFAULT_SUBAGENT_PROFILE,
+      model: 'main-model',
+      modelSource: 'inherited',
+      thinking: 'high',
+    });
+
+    profiles = [
+      {
+        name: 'agent',
+        description: 'Default',
+        renderSystemPrompt: (ctx) => ({ text: 'agent', environment: { cwd: ctx.cwd ?? '' } }),
+      },
+    ];
+    const explicitDefaultPlan = await svc.planSpawn({
+      callerAgentId: CALLER_ID,
+      profileName: 'subagent',
+    });
+    expect(explicitDefaultPlan).toEqual(omittedPlan);
   });
 
   it('rejects a subagent type outside the caller allowlist', async () => {
@@ -378,7 +452,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       model: 'provider/fast',
     });
 
-    expect(plan).toEqual({
+    expect(plan).toMatchObject({
       profileName: 'coder',
       model: 'provider/fast',
       modelSource: 'secondary_pool',
@@ -416,7 +490,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     modelIds.add('provider/fast').add('provider/smart');
     const lone = service({ [SECONDARY_MODEL_SECTION]: { models: { 'provider/fast': 'fast' } } });
     const lonePlan = await lone.planSpawn({ callerAgentId: CALLER_ID, profileName: 'coder' });
-    expect(lonePlan).toEqual({
+    expect(lonePlan).toMatchObject({
       profileName: 'coder',
       model: 'provider/fast',
       modelSource: 'secondary_pool',
@@ -606,7 +680,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
       model: 'provider/fast',
     });
 
-    expect(plan).toEqual({
+    expect(plan).toMatchObject({
       profileName: 'coder',
       model: 'provider/fast',
       modelSource: 'secondary_pool',
@@ -619,7 +693,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
 
     const plan = await svc.planSpawn({ callerAgentId: CALLER_ID, profileName: 'coder' });
 
-    expect(plan).toEqual({
+    expect(plan).toMatchObject({
       profileName: 'coder',
       model: 'main-model',
       modelSource: 'inherited',
@@ -634,7 +708,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
 
     expect(createAgent).toHaveBeenCalledWith(
       expect.objectContaining({
-        binding: { profile: 'coder', model: 'provider/fast', thinking: 'low' },
+        binding: expect.objectContaining({ profile: 'coder', model: 'provider/fast', thinking: 'low' }),
       }),
     );
   });
@@ -671,40 +745,17 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   it('inherits the caller permission mode and user tools', async () => {
     const svc = service();
 
-    await spawnChild(svc);
+    const spawned = await spawnChild(svc);
 
     expect(createdPermissionMode.setMode).toHaveBeenCalledWith('auto');
     expect(createdUserTools.inheritUserTools).toHaveBeenCalledWith(callerUserTools);
-  });
-
-  it('applies the profile prompt prefix, made for the environment of the child, to the spawned prompt', async () => {
-    profiles = [
-      {
-        name: 'coder',
-        description: 'Coder',
-        promptPrefix: async ({ environmentId }) => `PREFIX-FOR ${environmentId}`,
-        renderSystemPrompt: (ctx) => ({ text: 'coder', environment: { cwd: ctx.cwd ?? '' } }),
-      },
-    ];
-    const svc = service();
-
-    const spawned = await spawnChild(svc);
-
     expect(spawned).toEqual({
       agentId: 'agent-child',
       profileName: 'coder',
       model: 'provider/fast',
       modelSource: 'secondary_pool',
-      promptText: 'PREFIX-FOR acp:s1\n\nReview the file',
+      promptText: 'Review the file',
     });
-  });
-
-  it('releases the environment lease after spawn', async () => {
-    const svc = service();
-
-    await spawnChild(svc);
-
-    expect(lease.dispose).toHaveBeenCalled();
   });
 
   it('wraps a create rejection with the secondary-model config hint', async () => {
@@ -769,23 +820,5 @@ describe('SessionSubagentService planSpawn and spawn', () => {
         },
       },
     ]);
-  });
-
-  it('spawn throws before creating anything when the caller environment lease fails', async () => {
-    acquireWhenReadyEnvironment.mockImplementation(() => {
-      throw new Error('process capability is no longer available');
-    });
-    const svc = service();
-    const plan: SubagentSpawnPlan = {
-      profileName: 'coder',
-      model: 'main-model',
-      thinking: 'high',
-    };
-
-    await expect(
-      svc.spawn({ callerAgentId: CALLER_ID, plan, prompt: 'Review the file' }),
-    ).rejects.toThrow('process capability is no longer available');
-
-    expect(createAgent).not.toHaveBeenCalled();
   });
 });

@@ -17,6 +17,7 @@ import {
 import { noopTelemetryService, type ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
 
 import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
 import {
@@ -185,7 +186,9 @@ describe('model system prompt', () => {
     await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: 'first-model' });
 
     const lifecycle = ctx!.get(IAgentLifecycleService);
-    const child = await lifecycle.create({ binding: { profile: 'coder', model: 'first-model' } });
+    const child = await lifecycle.create({
+      binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: 'first-model' },
+    });
     const childPrompt = lifecycle
       .handleOf(child.agentId)!
       .accessor.get(IAgentLoopService)

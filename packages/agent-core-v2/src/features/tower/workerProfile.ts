@@ -4,14 +4,14 @@ import {
   SUBAGENT_HANDOFF_ROLE,
 } from '#/app/agentProfileCatalog/profile-shared';
 import { isToolActive } from '#/agent/toolPolicy/evaluate';
-import { CODER_TOOLS } from '#/session/agentLifecycle/profile/profiles';
+import { DEFAULT_SUBAGENT_TOOLS } from '#/session/agentLifecycle/profile/profiles';
 import { isMcpToolName } from '#/tool/toolContract';
 
 import { TOWER_WORKER_EXECUTION_TOOL_NAMES, TOWER_WORKER_PROFILE } from './tower';
 import TOWER_WORKER_ROLE_OVERLAY from './tower-worker-overlay.md?raw';
 
 const TOWER_WORKER_TOOLS: readonly string[] = [
-  ...CODER_TOOLS.filter((name) => name !== 'NotifyUser' && name !== 'mcp__*'),
+  ...DEFAULT_SUBAGENT_TOOLS.filter((name) => name !== 'NotifyUser' && name !== 'mcp__*'),
   ...TOWER_WORKER_EXECUTION_TOOL_NAMES,
   'mcp__*',
 ];

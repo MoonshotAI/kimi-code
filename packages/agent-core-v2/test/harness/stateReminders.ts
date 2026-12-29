@@ -3,6 +3,7 @@ import { say, type FakeModel } from '@moonshot-ai/testkit/model';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
 import { waitForPrompt } from '../agent/loop/stubs';
 import type { TestAgentContext } from './agent';
 
@@ -45,13 +46,17 @@ export async function runSubagentReminderTurn(
   ctx: TestAgentContext,
   model: FakeModel,
   agentId = 'agent-child',
-  profile = 'coder',
+  profile = 'subagent',
 ): Promise<IAgentLoopService> {
   const lifecycle = ctx.get(IAgentLifecycleService);
   if (lifecycle.handleOf(agentId) === undefined) {
     await lifecycle.create({
       agentId,
-      binding: { profile, model: 'mock-model' },
+      binding: {
+        profile,
+        ...(profile === 'subagent' ? { resolvedProfile: DEFAULT_SUBAGENT_PROFILE } : {}),
+        model: 'mock-model',
+      },
     });
   }
   const loop = lifecycle.handleOf(agentId)!.accessor.get(IAgentLoopService);

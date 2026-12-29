@@ -4,7 +4,7 @@ import { resolve as resolveHostPath } from 'node:path';
 import { join, normalize } from 'pathe';
 
 import { say } from '@moonshot-ai/testkit/model';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Emitter, Event } from '#/_base/event';
 import { InstantiationService } from '#/_base/di/instantiationService';
@@ -19,7 +19,6 @@ import {
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import { BuiltinAgentProfileLoaderService } from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
-import { registerAgentProfile } from '#/app/agentProfileCatalog/contribution';
 import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import type { ToolCall } from '#human/message';
@@ -30,6 +29,8 @@ import {
 } from '#/agent/profile/profile';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { WatchChange } from '#human/utils/watch';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
@@ -79,6 +80,14 @@ function renderText(text: string | (() => string)) {
   });
 }
 
+function registerTestProfiles(ctx: TestAgentContext, ...profiles: AgentProfile[]): void {
+  ctx.get(IAgentProfileRegistry).register({
+    sourceId: 'workspace',
+    priority: 30,
+    contribution: { profiles },
+  });
+}
+
 function profileServices(ctx: TestAgentContext): {
   profile: IAgentLoopService;
   defaultProfile: IAgentProfileService;
@@ -114,14 +123,6 @@ function createAtomicDocumentStore(): AtomicDocumentStore {
 describe('AgentProfileService.bind', () => {
   let ctx: TestAgentContext;
   let homeDir: string;
-
-  beforeAll(() => {
-    registerAgentProfile({
-      name: 'delegates-explore',
-      subagents: ['explore'],
-      renderSystemPrompt: renderText('delegate test'),
-    });
-  });
 
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'kimi-bind-home-'));
@@ -193,8 +194,7 @@ describe('AgentProfileService.bind', () => {
     expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
     expect(svc.getSystemPrompt().split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
 
-    const coder = ctx.get(ISessionAgentProfileCatalog).get('coder')!;
-    await svc.applyProfile(coder);
+    await svc.applyProfile(DEFAULT_SUBAGENT_PROFILE);
     expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
     expect(svc.getSystemPrompt()).toContain('ORGANIZATION');
     expect(svc.getSystemPrompt().split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
@@ -229,7 +229,7 @@ describe('AgentProfileService.bind', () => {
     expect(ctx.get(IAgentLoopService).getSystemPrompt()).toContain('ORGANIZATION');
 
     const childContext = await ctx.get(IAgentLifecycleService).create({
-      binding: { profile: 'coder', model: MOCK_MODEL },
+      binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: MOCK_MODEL },
     });
     const child = ctx.get(IAgentLifecycleService).handleOf(childContext.agentId)!;
     expect(child.accessor.get(IAgentLoopService).getSystemPrompt()).toContain('ORGANIZATION');
@@ -244,7 +244,7 @@ describe('AgentProfileService.bind', () => {
     const lifecycle = ctx.get(IAgentLifecycleService);
 
     const childContext = await lifecycle.create({
-      binding: { profile: 'coder', model: MOCK_MODEL },
+      binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: MOCK_MODEL },
     });
     const child = lifecycle.handleOf(childContext.agentId)!;
 
@@ -272,7 +272,7 @@ describe('AgentProfileService.bind', () => {
 
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'code-reviewer']);
+    expect(svc.data().subagents).toEqual(['subagent', 'code-reviewer']);
   });
 
   it('resolves discovered subagent profiles live from the catalog without rewriting profile.bind', async () => {
@@ -306,7 +306,7 @@ describe('AgentProfileService.bind', () => {
     await svc.applyBindingSnapshot({ ...svc.bindingSnapshot(), thinkingLevel: 'off' });
     await ctx.get(IWireService).flush();
     const bindCount = persistence.records.filter((record) => record.type === 'profile.bind').length;
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan']);
+    expect(svc.data().subagents).toEqual(['subagent']);
     expect(svc.bindingSnapshot().thinkingLevel).toBe('off');
     expect(svc.getEffectiveThinkingLevel()).toBe('high');
 
@@ -327,7 +327,7 @@ describe('AgentProfileService.bind', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await ctx.get(IWireService).flush();
 
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'code-reviewer']);
+    expect(svc.data().subagents).toEqual(['subagent', 'code-reviewer']);
     expect(svc.bindingSnapshot().subagents).toBeUndefined();
     expect(svc.bindingSnapshot().thinkingLevel).toBe('off');
     expect(svc.getEffectiveThinkingLevel()).toBe('high');
@@ -376,7 +376,18 @@ describe('AgentProfileService.bind', () => {
 
     const loop = ctx.get(IAgentLoopService);
     expect(loop.bindingSnapshot().subagents).toBeUndefined();
-    expect(loop.data().subagents).toEqual(['coder', 'explore', 'plan', 'fresh-reviewer']);
+    expect(loop.data().subagents).toEqual(['subagent', 'fresh-reviewer']);
+
+    const subagents = ctx.get(ISessionSubagentService);
+    await expect(subagents.planSpawn({ callerAgentId: 'main' })).resolves.toMatchObject({
+      profileName: 'subagent',
+      profile: DEFAULT_SUBAGENT_PROFILE,
+    });
+    await expect(
+      subagents.planSpawn({ callerAgentId: 'main', profileName: 'fresh-reviewer' }),
+    ).resolves.toMatchObject({
+      profileName: 'fresh-reviewer',
+    });
   });
 
   it('honors the explicit subagents of a discovered profile bound as main', async () => {
@@ -539,6 +550,11 @@ describe('AgentProfileService.bind', () => {
   it('restores the subagent allowlist from the binding record without catalog resolution', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     ctx = await openTestAgent({ persistence }, hostEnvironmentServices(homeDir));
+    registerTestProfiles(ctx, {
+      name: 'delegates-explore',
+      subagents: ['explore'],
+      renderSystemPrompt: renderText('delegate test'),
+    });
 
     await ctx.get(IAgentLoopService).bindProfile({
       profile: 'delegates-explore',
@@ -799,24 +815,24 @@ describe('AgentProfileService.bind', () => {
 
 describe('AgentToolPolicyService tool denylist', () => {
   const model = useTestkitModel();
-  beforeAll(() => {
-    registerAgentProfile({
+  const denyTestProfiles: AgentProfile[] = [
+    {
       name: 'deny-builtin',
       disallowedTools: ['Bash'],
       renderSystemPrompt: renderText('deny test'),
-    });
-    registerAgentProfile({
+    },
+    {
       name: 'deny-over-allow',
       tools: ['Read', 'Bash'],
       disallowedTools: ['Bash'],
       renderSystemPrompt: renderText('deny test'),
-    });
-    registerAgentProfile({
+    },
+    {
       name: 'deny-mcp',
       disallowedTools: ['mcp__github__*'],
       renderSystemPrompt: renderText('deny test'),
-    });
-  });
+    },
+  ];
 
   let ctx: TestAgentContext;
   let homeDir: string;
@@ -832,6 +848,7 @@ describe('AgentToolPolicyService tool denylist', () => {
 
   async function bindProfile(name: string): Promise<IAgentToolPolicyService> {
     ctx = await openTestAgent(hostEnvironmentServices(homeDir));
+    registerTestProfiles(ctx, ...denyTestProfiles);
     await ctx.get(IAgentLoopService).bindProfile({ profile: name, model: MOCK_MODEL });
     return ctx.get(IAgentToolPolicyService);
   }
@@ -880,6 +897,7 @@ describe('AgentToolPolicyService tool denylist', () => {
   it('persists the denylist in the bind records', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     ctx = await openTestAgent({ persistence }, hostEnvironmentServices(homeDir));
+    registerTestProfiles(ctx, ...denyTestProfiles);
 
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'deny-builtin', model: MOCK_MODEL });
     await ctx.get(IWireService).flush();
@@ -891,7 +909,8 @@ describe('AgentToolPolicyService tool denylist', () => {
   it('persists an unrestricted tool policy when the profile has no allowlist', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     ctx = await openTestAgent({ persistence }, hostEnvironmentServices(homeDir));
-    const { profile, toolPolicy } = profileServices(ctx);
+    registerTestProfiles(ctx, ...denyTestProfiles);
+    const { toolPolicy } = profileServices(ctx);
 
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'deny-builtin', model: MOCK_MODEL });
     await ctx.get(IWireService).flush();
@@ -1021,15 +1040,6 @@ describe('AgentToolPolicyService tool denylist', () => {
 });
 
 describe('AgentToolPolicyService global [tools] config', () => {
-  beforeAll(() => {
-    registerAgentProfile({
-      name: 'config-intersect',
-      tools: ['Read', 'Bash'],
-      disallowedTools: ['Bash'],
-      renderSystemPrompt: renderText('config intersect test'),
-    });
-  });
-
   let ctx: TestAgentContext;
   let homeDir: string;
 
@@ -1048,6 +1058,14 @@ describe('AgentToolPolicyService global [tools] config', () => {
     profile: string = DEFAULT_AGENT_PROFILE_NAME,
   ): Promise<IAgentToolPolicyService> {
     ctx = await openTestAgent({ initialConfig: { tools } }, hostEnvironmentServices(homeDir));
+    if (profile === 'config-intersect') {
+      registerTestProfiles(ctx, {
+        name: 'config-intersect',
+        tools: ['Read', 'Bash'],
+        disallowedTools: ['Bash'],
+        renderSystemPrompt: renderText('config intersect test'),
+      });
+    }
     await ctx.get(IAgentLoopService).bindProfile({ profile, model: MOCK_MODEL });
     return ctx.get(IAgentToolPolicyService);
   }
@@ -1138,14 +1156,6 @@ describe('AgentToolPolicyService global [tools] config', () => {
 });
 
 describe('AgentToolPolicyService.setSessionDisabledTools', () => {
-  beforeAll(() => {
-    registerAgentProfile({
-      name: 'session-deny',
-      disallowedTools: ['Write'],
-      renderSystemPrompt: renderText('session deny test'),
-    });
-  });
-
   let ctx: TestAgentContext;
   let homeDir: string;
 
@@ -1160,6 +1170,13 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
 
   async function bind(profile: string): Promise<IAgentToolPolicyService> {
     ctx = await openTestAgent(hostEnvironmentServices(homeDir));
+    if (profile === 'session-deny') {
+      registerTestProfiles(ctx, {
+        name: 'session-deny',
+        disallowedTools: ['Write'],
+        renderSystemPrompt: renderText('session deny test'),
+      });
+    }
     await ctx.get(IAgentLoopService).bindProfile({ profile, model: MOCK_MODEL });
     return ctx.get(IAgentToolPolicyService);
   }
@@ -1233,7 +1250,12 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
       documentServices,
       hostEnvironmentServices(homeDir),
     );
-    const { profile, toolPolicy } = profileServices(ctx);
+    registerTestProfiles(ctx, {
+      name: 'session-deny',
+      disallowedTools: ['Write'],
+      renderSystemPrompt: renderText('session deny test'),
+    });
+    const { toolPolicy } = profileServices(ctx);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'session-deny', model: MOCK_MODEL });
     await toolPolicy.setSessionDisabledTools(['Bash']);
     await ctx.get(IWireService).flush();
@@ -1377,19 +1399,18 @@ describe('AgentToolPolicyService.setSessionDisabledTools', () => {
 describe('AgentToolPolicyService executor enforcement', () => {
   let ctx: TestAgentContext;
   let homeDir: string;
-
-  beforeAll(() => {
-    registerAgentProfile({
+  const executorTestProfiles: AgentProfile[] = [
+    {
       name: 'executor-deny-builtin',
       disallowedTools: ['PolicyProbe'],
       renderSystemPrompt: renderText('executor policy test'),
-    });
-    registerAgentProfile({
+    },
+    {
       name: 'executor-deny-mcp',
       disallowedTools: ['mcp__blocked__*'],
       renderSystemPrompt: renderText('executor policy test'),
-    });
-  });
+    },
+  ];
 
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'kimi-executor-policy-home-'));
@@ -1421,7 +1442,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     },
   ])('blocks a direct builtin call through $name', async ({ options, profile, disable }) => {
     ctx = await openTestAgent(options, hostEnvironmentServices(homeDir));
-    const profileService = ctx.get(IAgentLoopService);
+    registerTestProfiles(ctx, ...executorTestProfiles);
     await ctx.get(IAgentLoopService).bindProfile({ profile, model: MOCK_MODEL });
     if (disable !== undefined) {
       await ctx.get(IAgentToolPolicyService).setSessionDisabledTools(disable);
@@ -1440,6 +1461,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
 
   it('blocks a direct MCP call by glob before execution', async () => {
     ctx = await openTestAgent(hostEnvironmentServices(homeDir));
+    registerTestProfiles(ctx, ...executorTestProfiles);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'executor-deny-mcp', model: MOCK_MODEL });
     const probe = new PolicyProbeTool('mcp__blocked__write');
     ctx.get(IAgentToolRegistryService).register(probe, { source: 'mcp' });
@@ -1497,11 +1519,6 @@ describe('AgentToolPolicyService executor enforcement', () => {
   });
 
   it('applies the workspace gate to tool policy without projecting skillActive into prompt context', async () => {
-    registerAgentProfile({
-      name: 'gate-skill-active',
-      tools: ['Read', 'Skill'],
-      renderSystemPrompt: renderText('gate-skill-active prompt'),
-    });
     ctx = await openTestAgent(
       hostEnvironmentServices(homeDir),
       sessionService(ISessionToolPolicyGate, {
@@ -1510,6 +1527,11 @@ describe('AgentToolPolicyService executor enforcement', () => {
         onDidChange: Event.None as Event<void>,
       } satisfies ISessionToolPolicyGate),
     );
+    registerTestProfiles(ctx, {
+      name: 'gate-skill-active',
+      tools: ['Read', 'Skill'],
+      renderSystemPrompt: renderText('gate-skill-active prompt'),
+    });
     const profileService = ctx.get(IAgentLoopService);
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'gate-skill-active', model: MOCK_MODEL });
 
@@ -1670,13 +1692,13 @@ describe('AgentProfileService tool-pattern warnings', () => {
   });
 
   it('bind also publishes the warnings', async () => {
-    registerAgentProfile({
+    ctx = await openTestAgent(hostEnvironmentServices(homeDir));
+    registerTestProfiles(ctx, {
       name: 'bind-bad-patterns',
       tools: ['mcp__github'],
       disallowedTools: ['*'],
       renderSystemPrompt: renderText('bind warning test'),
     });
-    ctx = await openTestAgent(hostEnvironmentServices(homeDir));
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'bind-bad-patterns', model: MOCK_MODEL });
 
     const messages = toolPatternWarnings().map((warning) => warning.message ?? '');
@@ -1727,15 +1749,6 @@ describe('agentsMdReminder seeding', () => {
   let ctx: TestAgentContext;
   let homeDir: string;
   let workDir: string;
-
-  beforeAll(() => {
-    registerAgentProfile({
-      name: 'throws-on-prompt',
-      renderSystemPrompt: renderText(() => {
-        throw new Error('prompt build boom');
-      }),
-    });
-  });
 
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'kimi-seed-home-'));
@@ -1796,7 +1809,13 @@ describe('agentsMdReminder seeding', () => {
 
   it('does not seed when the prompt build fails before the bind commits', async () => {
     const seedInjected = vi.fn<(paths: readonly string[], cwd: string) => void>();
-    const profile = await buildSeededContext(seedInjected);
+    await buildSeededContext(seedInjected);
+    registerTestProfiles(ctx, {
+      name: 'throws-on-prompt',
+      renderSystemPrompt: renderText(() => {
+        throw new Error('prompt build boom');
+      }),
+    });
 
     seedInjected.mockClear();
     await expect(ctx.get(IAgentLoopService).bindProfile({ profile: 'throws-on-prompt', model: MOCK_MODEL })).rejects.toThrow(
@@ -1811,15 +1830,6 @@ describe('change-notifier belief seeding', () => {
   let ctx: TestAgentContext;
   let homeDir: string;
   let workDir: string;
-
-  beforeAll(() => {
-    registerAgentProfile({
-      name: 'belief-throws-on-prompt',
-      renderSystemPrompt: renderText(() => {
-        throw new Error('prompt build boom');
-      }),
-    });
-  });
 
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'kimi-belief-home-'));
@@ -1867,7 +1877,13 @@ describe('change-notifier belief seeding', () => {
 
   it('does not seed when the prompt build fails before the bind commits', async () => {
     const seedBeliefs = vi.fn<IAgentChangeNotifierService['seedBeliefs']>();
-    const profile = await buildNotifierContext(seedBeliefs);
+    await buildNotifierContext(seedBeliefs);
+    registerTestProfiles(ctx, {
+      name: 'belief-throws-on-prompt',
+      renderSystemPrompt: renderText(() => {
+        throw new Error('prompt build boom');
+      }),
+    });
 
     await expect(
       ctx.get(IAgentLoopService).bindProfile({ profile: 'belief-throws-on-prompt', model: MOCK_MODEL }),

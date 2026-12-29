@@ -268,7 +268,7 @@ it('a subagent is read-only while the main agent is in plan mode and can write a
     );
   const [spawnResult] = await ask(
     'Delegate investigation.',
-    subagent({ subagent_type: 'coder', description: 'Try mutations', prompt: 'Try writing.' }),
+    subagent({ description: 'Try mutations', prompt: 'Try writing.' }),
   );
   const childId = /agent_id:\s*([^\s]+)/.exec(spawnResult ?? '')?.[1];
   expect(childId).toBeDefined();

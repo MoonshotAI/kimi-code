@@ -15,7 +15,7 @@ export const SubagentToolInputSchema = z.object({
     .string()
     .optional()
     .describe(
-      'One of the available agent types listed in the latest <system-reminder>. Defaults to "coder" when omitted.',
+      'Custom agent type to run, chosen from the types listed in the latest <system-reminder>. Omit this parameter to use the default subagent (and always omit it when no agent types reminder is present).',
     ),
   resume: z
     .string()

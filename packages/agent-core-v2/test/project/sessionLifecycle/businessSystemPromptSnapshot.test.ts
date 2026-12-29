@@ -18,6 +18,7 @@ import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/append
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
@@ -120,7 +121,9 @@ describe('business system prompt session snapshot lifecycle', () => {
     expect(firstPrompt).toContain('ORG_V1_RULE');
     expect(firstPrompt).not.toContain('ORG_V2_RULE');
 
-    const child = await firstLifecycle.create({ binding: { profile: 'coder', model: 'stub' } });
+    const child = await firstLifecycle.create({
+      binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: 'stub' },
+    });
     const childPrompt = firstLifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService).getSystemPrompt();
     expect(childPrompt).toContain('ORG_V1_RULE');
     expect(childPrompt).not.toContain('ORG_V2_RULE');
@@ -213,7 +216,7 @@ describe('business system prompt session snapshot lifecycle', () => {
     expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toContain('ORG_V1_RULE');
 
     const child = await resumedCurrent!.accessor.get(IAgentLifecycleService).create({
-      binding: { profile: 'coder', model: 'stub' },
+      binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: 'stub' },
     });
     const childPrompt = resumedCurrent!
       .accessor.get(IAgentLifecycleService)
@@ -234,7 +237,7 @@ describe('business system prompt session snapshot lifecycle', () => {
     );
 
     const legacyChild = await resumedLegacy!.accessor.get(IAgentLifecycleService).create({
-      binding: { profile: 'coder', model: 'stub' },
+      binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: 'stub' },
     });
     const legacyChildPrompt = resumedLegacy!
       .accessor.get(IAgentLifecycleService)

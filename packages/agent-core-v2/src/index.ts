@@ -222,12 +222,6 @@ export * from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 export * from '#/app/agentProfileCatalog/builtinAgentProfileLoaderService';
 export * from '#/app/agentProfileCatalog/organizationInstructions';
 export * from '#/app/agentProfileCatalog/profile-shared';
-export * from '#/app/agentProfileCatalog/promptPrefix';
-export {
-  registerAgentProfile,
-  getAgentProfileContributions,
-  _clearAgentProfileContributionsForTests,
-} from '#/app/agentProfileCatalog/contribution';
 export * from '#/project/projectAgentProfileLoader/configSection';
 export { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal/agentFile';
 export { resolveAgentPath } from '#/project/projectAgentProfileLoader/internal/paths';
@@ -337,7 +331,6 @@ export * from '#/features/btw/btw';
 export * from '#/features/btw/btwService';
 export * from '#/features/promptPrediction/promptPrediction';
 export * from '#/features/promptPrediction/promptPredictionService';
-import '#/features/plan/profile/plan';
 export * from '#/features/plan/tools/exit-plan-mode/exit-plan-mode';
 export * from '#/features/plan/configSection';
 export * from '#/features/plan/plan';
@@ -437,7 +430,7 @@ export * from '#/features/cron/tools/cron-create/cron-create';
 export * from '#/features/cron/tools/cron-list/cron-list';
 export * from '#/features/cron/tools/cron-delete/cron-delete';
 
-import '#/session/agentLifecycle/profile/profiles';
+export * from '#/session/agentLifecycle/profile/profiles';
 export * from '#/session/agentLifecycle/agentLifecycle';
 export * from '#/session/agentLifecycle/agentLifecycleService';
 export * from '#/session/agentLifecycle/getOrRestoreAgent';
@@ -537,7 +530,6 @@ export * from '#/app/bashParser/bashParser';
 export * from '#/project/projectFs/internal/errors';
 export * from '#/project/projectFs/fs';
 export * from '#/project/projectFs/fsService';
-export * from '#/session/agentLifecycle/profile/gitContext';
 export * from '#/project/projectFs/internal/rgLocator';
 export * from '#/project/projectGit/projectGit';
 export * from '#/project/projectGit/projectGitService';

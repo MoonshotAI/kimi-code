@@ -399,7 +399,7 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
         options.createAgentIds?.[created] ??
         `agent-child-${String(created + 1)}`;
       created += 1;
-      const profileName = input.binding?.profile ?? 'coder';
+      const profileName = input.binding?.profile ?? 'subagent';
       profileByAgentId.set(agentId, profileName);
       handles.set(agentId, handle(agentId));
       return contextFor(agentId);
@@ -421,7 +421,7 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
         options.createAgentIds?.[created] ??
         `agent-child-${String(created + 1)}`;
       created += 1;
-      profileByAgentId.set(agentId, profileByAgentId.get(source.agentId) ?? 'coder');
+      profileByAgentId.set(agentId, profileByAgentId.get(source.agentId) ?? 'subagent');
       const createdHandle = handle(agentId);
       handles.set(agentId, createdHandle);
       return contextFor(agentId);
@@ -926,28 +926,47 @@ describe('subagent roles reminder', () => {
     };
   }
 
-  it('pushes available roles without tool lists on the first step and stays silent while unchanged', async () => {
-    ctx = await openTestAgent({ model: model() });
+  it('stays silent when no custom roles are configured, and discloses roles once a custom role is added', async () => {
+    const agent = testProfile({
+      name: 'agent',
+      description: 'Default agent',
+    });
+    const live = mutableCatalog(agent, []);
+    ctx = await openTestAgent(
+      { model: model() },
+      sessionService(ISessionAgentProfileCatalog, live.catalog),
+    );
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
 
     await runTurn('turn 1');
+    expect(roleReminders()).toHaveLength(0);
+    expect(JSON.stringify(model().requests('main')[0]?.view.messages)).not.toContain(
+      'Available agent types',
+    );
+
+    live.profiles.push(
+      testProfile({
+        name: 'deploy',
+        description: 'Deploys services',
+        tools: ['Read', 'Bash'],
+      }),
+    );
+    await live.fire();
+    await runTurn('turn 2');
 
     expect(roleReminders()).toHaveLength(1);
     const first = roleReminders()[0]!;
     expect(first).toContain('<system-reminder>');
     expect(first).toContain('Available agent types (pass via subagent_type):');
     expect(first).not.toContain('replaces any earlier one');
-    expect(first).toContain('- coder:');
-    expect(first).toContain('- explore:');
+    expect(first).toContain('- deploy: Deploys services');
     expect(first).not.toContain('- agent:');
     expect(first).not.toContain('Tools:');
-    expect(first).not.toContain('ReadMediaFile');
-    expect(first).not.toContain('WebSearch');
-    expect(JSON.stringify(model().requests('main')[0]?.view.messages)).toContain(
+    expect(JSON.stringify(model().requests('main')[1]?.view.messages)).toContain(
       'Available agent types',
     );
 
-    await runTurn('turn 2');
+    await runTurn('turn 3');
     expect(roleReminders()).toHaveLength(1);
   });
 
@@ -1085,17 +1104,20 @@ describe('subagent roles reminder', () => {
     await runTurn('turn 3');
     expect(roleReminders()[2]).toContain('Removed:');
     expect(roleReminders()[2]).toContain('- explore');
-    expect(roleReminders()[2]).toContain('No agent types are currently available');
+    expect(roleReminders()[2]).toContain('No custom agent types are currently available');
   });
 
   it.each([
     { disabled: ['Agent', 'AgentSwarm'], expected: 0 },
     { disabled: ['Agent'], expected: 1 },
   ])('gates the reminder on active subagent tools when disabled=$disabled', async ({ disabled, expected }) => {
-    ctx = await openTestAgent({
-      model: model(),
-      initialConfig: { tools: { disabled } },
-    });
+    ctx = await openTestAgent(
+      {
+        model: model(),
+        initialConfig: { tools: { disabled } },
+      },
+      sessionService(ISessionAgentProfileCatalog, discoveredCatalog()),
+    );
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
 
     await runTurn('turn 1');
@@ -1104,7 +1126,10 @@ describe('subagent roles reminder', () => {
   });
 
   it('re-injects the listing after compaction drops it and stays silent on later turns', async () => {
-    ctx = await openTestAgent({ model: model() });
+    ctx = await openTestAgent(
+      { model: model() },
+      sessionService(ISessionAgentProfileCatalog, discoveredCatalog()),
+    );
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
 
     await runTurn('turn 1');
@@ -1118,7 +1143,7 @@ describe('subagent roles reminder', () => {
 
     await runTurn('turn 2');
     expect(roleReminders()).toHaveLength(1);
-    expect(roleReminders()[0]).toContain('- coder:');
+    expect(roleReminders()[0]).toContain('- reviewer:');
 
     await runTurn('turn 3');
     expect(roleReminders()).toHaveLength(1);
@@ -1407,9 +1432,13 @@ describe('subagent models reminder', () => {
         models: POOL_MODEL_ENTRIES,
       },
     });
-    await ctx.get(IAgentLoopService).bindProfile({ profile: 'explore', model: 'mock-model' });
+    await ctx.get(IAgentLoopService).bindProfile({
+      profile: 'subagent',
+      resolvedProfile: testProfile({ name: 'subagent', tools: ['Read'] }),
+      model: 'mock-model',
+    });
 
-    await runTurn('explore turn');
+    await runTurn('leaf turn');
     expect(subagentModelReminders()).toEqual([]);
   });
 
@@ -2115,12 +2144,11 @@ describe('Agent tool execution contract', () => {
     const result = await executeAgentTool(context, {
       prompt: 'Investigate',
       description: 'Find cause',
-      subagent_type: 'explore',
     });
 
     expect(lifecycle.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        binding: expect.objectContaining({ profile: 'explore' }),
+        binding: expect.objectContaining({ profile: 'subagent' }),
         labels: expect.objectContaining({ parentAgentId: 'main' }),
       }),
     );
@@ -2130,7 +2158,7 @@ describe('Agent tool execution contract', () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(result.output).toContain('agent_id: agent-child');
-    expect(result.output).toContain('actual_subagent_type: explore');
+    expect(result.output).toContain('actual_subagent_type: subagent');
     expect(result.output).toContain('child result');
   });
 
@@ -2144,7 +2172,6 @@ describe('Agent tool execution contract', () => {
     await executeAgentTool(context, {
       prompt: 'Investigate',
       description: 'Find cause',
-      subagent_type: 'explore',
     });
 
     const spawned = lifecycle.publishedEvents.filter(
@@ -2654,7 +2681,7 @@ describe('Agent tool execution contract', () => {
     expect(childUserTools.inheritUserTools).toHaveBeenCalledWith(parentUserTools);
   });
 
-  it('falls back to coder for an empty subagent type', async () => {
+  it('falls back to subagent for an empty subagent type', async () => {
     const lifecycle = createAgentLifecycleStub({ createAgentIds: ['agent-child'] });
     const context = await createAgentToolContext(lifecycle);
 
@@ -2666,7 +2693,7 @@ describe('Agent tool execution contract', () => {
 
     expect(lifecycle.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        binding: expect.objectContaining({ profile: 'coder' }),
+        binding: expect.objectContaining({ profile: 'subagent' }),
       }),
     );
   });
@@ -3325,7 +3352,7 @@ describe('Agent tool execution contract', () => {
         toolCallId: 'call_agent_timeout',
         runInBackground: false,
         operation: 'spawn',
-        subagentType: 'coder',
+        subagentType: 'subagent',
         error,
       }),
     });
@@ -3652,7 +3679,7 @@ describe('Agent tool execution contract', () => {
 
     expect(result).toMatchObject({ isError: true });
     expect(result.output).toContain('agent_id: agent-child');
-    expect(result.output).toContain('actual_subagent_type: coder');
+    expect(result.output).toContain('actual_subagent_type: subagent');
     expect(result.output).toContain('status: failed');
     expect(result.output).toContain('subagent error: Agent timed out after 2 hours.');
     expect(result.output).toContain('resume_hint:');
@@ -4120,7 +4147,10 @@ describe('AgentSwarm tool execution contract', () => {
       run: runSwarm as ISessionSwarmService['run'],
       cancel: () => {},
     };
-    ctx = await openTestAgent(swarmServices(swarmService));
+    ctx = await openTestAgent(
+      swarmServices(swarmService),
+      sessionService(ISessionAgentProfileCatalog, discoveredCatalog()),
+    );
 
     const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
       turnId: 0,
@@ -4129,7 +4159,7 @@ describe('AgentSwarm tool execution contract', () => {
         description: 'Review files',
         prompt_template: 'Review {{item}}',
         items: ['src/a.ts', 'src/b.ts'],
-        subagent_type: 'explore',
+        subagent_type: 'reviewer',
       },
       signal,
     });
@@ -4140,30 +4170,30 @@ describe('AgentSwarm tool execution contract', () => {
         {
           kind: 'spawn',
           data: { kind: 'spawn', index: 1, item: 'src/a.ts', prompt: 'Review src/a.ts' },
-          profileName: 'explore',
+          profileName: 'reviewer',
           parentToolCallId: 'call_swarm',
           prompt: 'Review src/a.ts',
-          description: 'Review files #1 (explore)',
+          description: 'Review files #1 (reviewer)',
           swarmIndex: 1,
           swarmItem: 'src/a.ts',
           runInBackground: false,
           signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
+          plan: expect.objectContaining({ profileName: 'reviewer', model: 'mock-model', modelSource: 'inherited', thinking: 'off' }),
         },
         {
           kind: 'spawn',
           data: { kind: 'spawn', index: 2, item: 'src/b.ts', prompt: 'Review src/b.ts' },
-          profileName: 'explore',
+          profileName: 'reviewer',
           parentToolCallId: 'call_swarm',
           prompt: 'Review src/b.ts',
-          description: 'Review files #2 (explore)',
+          description: 'Review files #2 (reviewer)',
           swarmIndex: 2,
           swarmItem: 'src/b.ts',
           runInBackground: false,
           signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
+          plan: expect.objectContaining({ profileName: 'reviewer', model: 'mock-model', modelSource: 'inherited', thinking: 'off' }),
         },
       ],
     });
@@ -4215,7 +4245,6 @@ describe('AgentSwarm tool execution contract', () => {
         description: 'Review files',
         prompt_template: 'Review {{item}}',
         items: ['src/a.ts', 'src/b.ts'],
-        subagent_type: 'explore',
         model: 'provider/smart',
       },
       signal,
@@ -4226,11 +4255,11 @@ describe('AgentSwarm tool execution contract', () => {
         tasks: [
           expect.objectContaining({
             kind: 'spawn',
-            plan: { profileName: 'explore', model: 'provider/smart', modelSource: 'secondary_pool', thinking: 'off' },
+            plan: expect.objectContaining({ profileName: 'subagent', model: 'provider/smart', modelSource: 'secondary_pool', thinking: 'off' }),
           }),
           expect.objectContaining({
             kind: 'spawn',
-            plan: { profileName: 'explore', model: 'provider/smart', modelSource: 'secondary_pool', thinking: 'off' },
+            plan: expect.objectContaining({ profileName: 'subagent', model: 'provider/smart', modelSource: 'secondary_pool', thinking: 'off' }),
           }),
         ],
       }),
@@ -4275,7 +4304,6 @@ describe('AgentSwarm tool execution contract', () => {
         description: 'Review files',
         prompt_template: 'Review {{item}}',
         items: ['src/a.ts', 'src/b.ts'],
-        subagent_type: 'explore',
         model: 'primary',
       },
       signal,
@@ -4349,7 +4377,6 @@ describe('AgentSwarm tool execution contract', () => {
       toolCallId: 'call_swarm',
       args: {
         description: 'Finish review',
-        subagent_type: 'explore',
         prompt_template: 'Review {{item}}',
         items: ['src/new.ts'],
         resume_agent_ids: {
@@ -4419,16 +4446,16 @@ describe('AgentSwarm tool execution contract', () => {
             item: 'src/new.ts',
             prompt: 'Review src/new.ts',
           },
-          profileName: 'explore',
+          profileName: 'subagent',
           parentToolCallId: 'call_swarm',
           prompt: 'Review src/new.ts',
-          description: 'Finish review #3 (explore)',
+          description: 'Finish review #3 (subagent)',
           swarmIndex: 3,
           swarmItem: 'src/new.ts',
           runInBackground: false,
           signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
+          plan: expect.objectContaining({ profileName: 'subagent', model: 'mock-model', modelSource: 'inherited', thinking: 'off' }),
         },
       ],
     });
@@ -4879,6 +4906,5 @@ function agentSwarmCall(): ReplyStep {
     description: 'Review files',
     prompt_template: 'Review {{item}}',
     items: ['src/a.ts', 'src/b.ts'],
-    subagent_type: 'explore',
   }, { id: 'call_swarm' });
 }

@@ -219,7 +219,7 @@ describe('skills_catalog reminder', () => {
 
   it('injects skills_catalog for subagents when they have Skill tool', async () => {
     await openWithListing();
-    const childLoop = await runSubagentReminderTurn(ctx!, model(), 'agent-child', 'coder');
+    const childLoop = await runSubagentReminderTurn(ctx!, model(), 'agent-child');
     expect(
       childLoop.history().filter(
         (message) => message.origin?.kind === 'injection' && message.origin.variant === 'skills_catalog',

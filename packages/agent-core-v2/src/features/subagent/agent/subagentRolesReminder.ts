@@ -3,8 +3,14 @@ import type { Fiber, ServiceFunctionRecipe } from '#/_base/di/fiber';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { delegatableSubagentAllowlist } from '#/app/agentProfileCatalog/profile-shared';
+import {
+  DEFAULT_AGENT_PROFILE_NAME,
+  type AgentProfile,
+} from '#/app/agentProfileCatalog/agentProfileCatalog';
+import {
+  delegatableSubagentAllowlist,
+  isDiscoveredAgentProfileSource,
+} from '#/app/agentProfileCatalog/profile-shared';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { Message } from '@moonshot-ai/core/llm/message';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
@@ -80,6 +86,7 @@ export const subagentRolesReminderService = Object.assign(
           }),
         );
         if (state.needsFull) {
+          if (Object.keys(next).length === 0) return undefined;
           return {
             content: `Available agent types (pass via subagent_type):\n${renderRoleLines(next)}`,
             disclosure: { entries: next, full: true } satisfies SubagentRolesDisclosure,
@@ -126,7 +133,13 @@ function visibleProfiles(
 ): readonly AgentProfile[] {
   const profiles = catalog.list();
   const allowlist = delegatableSubagentAllowlist(catalog, own);
-  if (allowlist === undefined) return profiles;
+  if (allowlist === undefined) {
+    return profiles.filter(
+      (profile) =>
+        profile.name !== DEFAULT_AGENT_PROFILE_NAME &&
+        isDiscoveredAgentProfileSource(catalog.inspect(profile.name)?.sourceId),
+    );
+  }
   return profiles.filter((profile) => allowlist.includes(profile.name));
 }
 
@@ -196,7 +209,9 @@ function renderDiffContent(
     sections.push('Removed:', ...diff.removed.map((name) => `- ${name}`));
   }
   if (isEmptyNow) {
-    sections.push('No agent types are currently available for this agent.');
+    sections.push(
+      'No custom agent types are currently available; omit subagent_type to use the default subagent.',
+    );
   }
   return sections.join('\n');
 }

@@ -29,6 +29,7 @@ import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
 import { AUTO_REVIEW_FLAG_ID } from '#/features/autoReview/flag';
 import { mirrorAgentRun, SubagentCancelled } from '#/features/subagent/session/mirrorAgentRun';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
@@ -979,7 +980,9 @@ describe('runAgentTurn engine lifecycle', () => {
   async function createChild(main: IAgentScopeHandle): Promise<IAgentScopeHandle> {
     const lifecycle = main.accessor.get(IAgentLifecycleService);
     const model = main.accessor.get(IAgentLoopService).getModel();
-    const created = await lifecycle.create({ binding: { profile: 'coder', model } });
+    const created = await lifecycle.create({
+      binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model },
+    });
     const child = lifecycle.handleOf(created.agentId)!;
     child.accessor.get(IAgentPermissionModeService).setMode('yolo');
     child.accessor.get(IAgentLoopService).update({ activeToolNames: ['Bash', 'TaskList', 'TaskOutput', 'TaskStop'] });

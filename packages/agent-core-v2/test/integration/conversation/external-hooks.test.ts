@@ -329,7 +329,7 @@ it('scripts hear about compaction, and Stop waits until a compaction at the end 
 
 it('scripts hear which subagent did what, and which commands went to the background', async () => {
   await open([
-    hook('SubagentStart', '', '^coder$'), hook('SubagentStart', `refuse('Never.');`, 'explore'), hook('SubagentStop', '', '^coder$'), hook('PreToolUse', 'process.exitCode = 1;'), hook('TaskStarted', '', 'process'), hook('TaskStarted', `refuse('Never.');`, 'question'),
+    hook('SubagentStart', '', '^subagent$'), hook('SubagentStart', `refuse('Never.');`, 'explore'), hook('SubagentStop', '', '^subagent$'), hook('PreToolUse', 'process.exitCode = 1;'), hook('TaskStarted', '', 'process'), hook('TaskStarted', `refuse('Never.');`, 'question'),
     hook('TurnStarted'), hook('Stop'), hook('StopFailure'), hook('UserPromptSubmit'),
   ]);
   model().script(
@@ -346,9 +346,9 @@ it('scripts hear which subagent did what, and which commands went to the backgro
   const title = 'Check it.';
   const { agent_id: _, ...common } = told('', title);
   expect(only(all, 'SubagentStart', 'SubagentStop')).toEqual([
-    { ...common, hook_event_name: 'SubagentStart', agent_name: 'coder', prompt: 'Check a.ts.' },
-    { ...common, hook_event_name: 'SubagentStop', agent_name: 'coder', response: 'No problems.' },
-    { ...common, hook_event_name: 'SubagentStart', agent_name: 'coder', prompt: 'Check b.ts.' },
+    { ...common, hook_event_name: 'SubagentStart', agent_name: 'subagent', prompt: 'Check a.ts.' },
+    { ...common, hook_event_name: 'SubagentStop', agent_name: 'subagent', response: 'No problems.' },
+    { ...common, hook_event_name: 'SubagentStart', agent_name: 'subagent', prompt: 'Check b.ts.' },
   ]);
   expect(only(all, 'TaskStarted')).toEqual([{
     ...told('TaskStarted', title), task_id: expect.any(String), kind: 'process', description: 'Build', status: 'running', detached: true, started_at: expect.any(Number),

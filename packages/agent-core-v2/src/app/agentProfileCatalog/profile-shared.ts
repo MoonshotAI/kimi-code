@@ -13,7 +13,6 @@ import { renderOrganizationInstructions } from './organizationInstructions';
 import SYSTEM_PROMPT_TEMPLATE from './system.md?raw';
 import CODING_SECTION from './coding.md?raw';
 import DELIVERING_WORK_SECTION from './delivering-work.md?raw';
-import READ_ONLY_DELIVERING_WORK_SECTION from './delivering-work-read-only.md?raw';
 
 export const TASK_AGENT_ROLE_PREFIX =
   'You are a subagent; the main agent is your caller and all `user` messages come from it. ' +
@@ -42,58 +41,25 @@ function canDelegate(profile: Pick<AgentProfile, 'tools' | 'disallowedTools'>): 
   return possesses('Agent') || possesses('AgentSwarm');
 }
 
-function sameStringList(
-  left: readonly string[] | undefined,
-  right: readonly string[] | undefined,
-): boolean {
-  if (left === undefined || right === undefined) return left === right;
-  return left.length === right.length && left.every((value, index) => value === right[index]);
+const DEFAULT_SUBAGENT_NAME = 'subagent';
+
+export interface SubagentDelegationCatalog {
+  getDefault(): Pick<AgentProfile, 'subagents'>;
+  get(name: string): Pick<AgentProfile, 'tools' | 'disallowedTools' | 'subagents'> | undefined;
+  list(): readonly Pick<AgentProfile, 'name'>[];
+  inspect(name: string): { readonly sourceId: string } | undefined;
 }
 
-export function persistedSubagentAllowlist(
-  profile: Pick<AgentProfile, 'name' | 'subagents'>,
-  sourceId: string | undefined,
-  builtinSubagents: readonly string[] | undefined,
-): readonly string[] | undefined {
-  if (profile.name === DEFAULT_AGENT_PROFILE_NAME && !isDiscoveredAgentProfileSource(sourceId)) {
-    return undefined;
-  }
-  if (
-    profile.name === DEFAULT_AGENT_PROFILE_NAME &&
-    sameStringList(profile.subagents, builtinSubagents)
-  ) {
-    return undefined;
-  }
-  return profile.subagents;
+export interface SubagentDelegationCaller {
+  readonly isMain?: boolean;
+  readonly profileName?: string;
+  readonly subagents?: readonly string[];
 }
 
-export function delegatableSubagentAllowlist(
-  catalog: {
-    getDefault(): Pick<AgentProfile, 'subagents'>;
-    get(name: string): Pick<AgentProfile, 'tools' | 'disallowedTools' | 'subagents'> | undefined;
-    list(): readonly Pick<AgentProfile, 'name'>[];
-    inspect(name: string): { readonly sourceId: string } | undefined;
-  },
-  caller: {
-    readonly isMain?: boolean;
-    readonly profileName?: string;
-    readonly subagents?: readonly string[];
-  },
-): readonly string[] | undefined {
-  if (caller.subagents !== undefined) {
-    return caller.subagents.length === 1 && caller.subagents[0] === '*'
-      ? undefined
-      : caller.subagents;
-  }
-  const defaultSubagents = catalog.getDefault().subagents;
-  if (defaultSubagents === undefined) return undefined;
-  if (defaultSubagents.length === 1 && defaultSubagents[0] === '*') return undefined;
-  const base = defaultSubagents.filter((name) => {
-    const target = catalog.get(name);
-    return target === undefined || !canDelegate(target);
-  });
-  if (caller.isMain !== true) return base;
-  const discovered = catalog
+export function discoveredCustomSubagentNames(
+  catalog: Pick<SubagentDelegationCatalog, 'list' | 'inspect'>,
+): readonly string[] {
+  return catalog
     .list()
     .filter(
       (profile) =>
@@ -101,6 +67,30 @@ export function delegatableSubagentAllowlist(
         isDiscoveredAgentProfileSource(catalog.inspect(profile.name)?.sourceId),
     )
     .map((profile) => profile.name);
+}
+
+export function delegatableSubagentAllowlist(
+  catalog: SubagentDelegationCatalog,
+  caller: SubagentDelegationCaller,
+): readonly string[] | undefined {
+  if (caller.subagents !== undefined) {
+    return caller.subagents.length === 1 && caller.subagents[0] === '*'
+      ? undefined
+      : caller.subagents;
+  }
+  const defaultSubagents = catalog.getDefault().subagents;
+  if (defaultSubagents === undefined) {
+    return caller.isMain === true
+      ? [DEFAULT_SUBAGENT_NAME, ...discoveredCustomSubagentNames(catalog)]
+      : [DEFAULT_SUBAGENT_NAME];
+  }
+  if (defaultSubagents.length === 1 && defaultSubagents[0] === '*') return undefined;
+  const base = defaultSubagents.filter((name) => {
+    const target = catalog.get(name);
+    return target === undefined || !canDelegate(target);
+  });
+  if (caller.isMain !== true) return base;
+  const discovered = discoveredCustomSubagentNames(catalog);
   return discovered.length === 0 ? base : [...new Set([...base, ...discovered])];
 }
 
@@ -167,15 +157,14 @@ export function renderSystemPromptResult(
   roleAdditional: string,
   context: AgentProfileContext,
   options: {
-    readonly readOnly?: boolean;
     readonly builtinInstructions?: string;
   } = {},
 ): SystemPromptRenderResult {
   const replacements: Record<string, string> = {
     product_name: context.productName ?? DEFAULT_PRODUCT_NAME,
     role_additional: roleAdditional,
-    coding_section: options.readOnly === true ? '' : `${CODING_SECTION}\n`,
-    delivering_work_section: `${options.readOnly === true ? READ_ONLY_DELIVERING_WORK_SECTION : DELIVERING_WORK_SECTION}\n`,
+    coding_section: `${CODING_SECTION}\n`,
+    delivering_work_section: `${DELIVERING_WORK_SECTION}\n`,
     reply_rendering: context.replyRendering ?? DEFAULT_REPLY_RENDERING,
   };
   const builtinInstructions = (

@@ -143,10 +143,10 @@ test('drives the engine from the shared testkit script and reads the request the
   ]);
 });
 
-test('sends the writing rules in the communication section for built-in full and read-only profiles', async ({ agent, model }) => {
+test('sends the writing rules in the communication section for both main and default subagent profiles', async ({ agent, model }) => {
   await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
   model.script(
-    subagent({ prompt: 'Inspect the workspace.', description: 'scout', subagent_type: 'explore' }),
+    subagent({ prompt: 'Inspect the workspace.', description: 'scout' }),
     say('Done.'),
   );
   model.lane('subagent').script(say('Nothing unusual.'));
@@ -155,11 +155,11 @@ test('sends the writing rules in the communication section for built-in full and
   expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
   const mainSystem = model.requests('main')[0]!.view.system;
-  const exploreSystem = model.requests('subagent')[0]!.view.system;
+  const subagentSystem = model.requests('subagent')[0]!.view.system;
   expect(mainSystem).toContain('# Coding');
-  expect(exploreSystem).not.toContain('# Coding');
+  expect(subagentSystem).toContain('# Coding');
 
-  for (const prompt of [mainSystem, exploreSystem]) {
+  for (const prompt of [mainSystem, subagentSystem]) {
     const start = prompt.indexOf('# Communicating with the user');
     const end = prompt.indexOf('# Tool use', start);
     expect(start).toBeGreaterThanOrEqual(0);
