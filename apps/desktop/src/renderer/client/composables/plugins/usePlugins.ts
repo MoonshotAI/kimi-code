@@ -16,6 +16,7 @@ import {
   requestPluginDetailsFocus,
 } from './pluginDetailsFocus';
 import type { PluginSourceView } from './usePluginDetails';
+import { clearPluginUpdates, forgetPluginUpdate, remoteUpdateVersion } from './pluginSourceUpdates';
 import { extensionListErrorKind, type ExtensionListErrorKind } from './useExtensionList';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '../../../core/api';
 import {
@@ -181,6 +182,9 @@ function emitPluginsShelfMutated(event: {
   kind: 'refresh' | 'install' | 'reload' | 'remove' | 'toggle' | 'governance' | 'settings';
   pluginId?: string;
 }): void {
+  if (event.pluginId && (event.kind === 'install' || event.kind === 'remove' || event.kind === 'reload')) {
+    forgetPluginUpdate(event.pluginId);
+  }
   if (
     event.kind !== 'refresh' &&
     event.pluginId !== undefined &&
@@ -281,6 +285,7 @@ export function __setSettleTimersForTests(input: { timeoutMs: number; sliceMs: n
 }
 
 export function __resetPluginsForTests(): void {
+  clearPluginUpdates();
   settleListeners.clear();
   capabilityReconcileErrors.clear();
   governanceChangeListeners.clear();
@@ -1007,6 +1012,9 @@ function makeRow(
     installedPlugin?.version !== undefined &&
     catalogEntry?.version !== undefined &&
     installedPlugin.version === catalogEntry.version;
+  const remoteVersion = installedPlugin && !catalogEntry && !capabilityRequired
+    ? remoteUpdateVersion(state, installedPlugin)
+    : undefined;
   const shareLink =
     installedPlugin === undefined || installedPlugin.origin === 'custom'
       ? resolvePluginShareUrl(customEntry?.shareUrl)
@@ -1045,8 +1053,9 @@ function makeRow(
       nonEmptyString(installedPlugin?.icon) ??
       nonEmptyString(installedPlugin?.ui?.icon),
     ...(shareLink !== undefined ? { shareLink } : {}),
-    updateAvailable:
-      installedPlugin !== undefined && catalogEntry?.updateAvailable === true && !sameVersion,
+    ...(remoteVersion ? { customInstallSource: installedPlugin?.originalSource, customVersion: remoteVersion } : {}),
+    updateAvailable: remoteVersion !== undefined ||
+      (installedPlugin !== undefined && catalogEntry?.updateAvailable === true && !sameVersion),
   };
 }
 
@@ -1249,24 +1258,22 @@ async function installFromSource(
     grantPermissions?: boolean;
     trustLocalProcess?: boolean;
     rowId?: string;
+    updateTarget?: { id: string; version: string };
   },
 ): Promise<PluginSourceInstallResult> {
   let conflict: PluginInstallConflict | undefined;
   let installed: AppPluginSummary | undefined;
   const targetRowId = opts?.rowId ?? CUSTOM_INSTALL_ROW_ID;
   lastInstalledSources.delete(targetRowId);
-  const input =
-    opts?.grantPermissions === undefined && opts?.trustLocalProcess === undefined
-      ? source
-      : {
-          source,
-          ...(opts?.grantPermissions !== undefined
-            ? { grantPermissions: opts.grantPermissions }
-            : {}),
-          ...(opts?.trustLocalProcess !== undefined
-            ? { trustLocalProcess: opts.trustLocalProcess }
-            : {}),
-        };
+  const { grantPermissions, trustLocalProcess, updateTarget } = opts ?? {};
+  const input = grantPermissions === undefined && trustLocalProcess === undefined && !updateTarget
+    ? source
+    : {
+        source,
+        ...(updateTarget && { updateTarget }),
+        ...(grantPermissions !== undefined && { grantPermissions }),
+        ...(trustLocalProcess !== undefined && { trustLocalProcess }),
+      };
   await run(targetRowId, 'install', async () => {
     try {
       installed = opts?.overwrite === true
@@ -1295,6 +1302,9 @@ async function installCustomRow(
 ): Promise<PluginInstallResult> {
   const result = await installFromSource(row.customInstallSource, {
     overwrite: row.installedPlugin !== undefined || options?.overwrite === true,
+    ...(row.installedPlugin && !row.customMarketplaceId && row.customVersion
+      ? { updateTarget: { id: row.installedPlugin.id, version: row.customVersion } }
+      : {}),
     ...(options?.grantPermissions !== undefined ? { grantPermissions: options.grantPermissions } : {}),
     ...(options?.trustLocalProcess !== undefined ? { trustLocalProcess: options.trustLocalProcess } : {}),
     rowId: row.installId,

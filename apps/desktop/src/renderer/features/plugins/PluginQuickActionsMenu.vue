@@ -4,6 +4,9 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Menu, MenuItem } from '../../ui';
 import {
   openAllPluginsManager,
+  pluginSourceAction,
+  checkingPluginUpdate,
+  checkPluginSourceUpdate,
   openPluginSettings,
   usePlugins,
   type PluginRowAction,
@@ -85,6 +88,7 @@ const pluginBusy = computed(() => {
   const pid = resolvedPluginId.value;
   if (!pid) return false;
   return (
+    checkingPluginUpdate(pid) ||
     isActionBusy(pid, 'install') ||
     isActionBusy(pid, 'reload') ||
     isActionBusy(pid, 'remove') ||
@@ -100,7 +104,9 @@ const hasPendingPermissions = computed(
     doesPluginNeedPermissionApproval(installedPlugin.value),
 );
 
-const showReloadItem = computed(() => !isManaged.value && !isCapabilityRequired.value);
+const sourceAction = computed(() => isCapabilityRequired.value
+  ? undefined
+  : pluginSourceAction(state, installedPlugin.value));
 
 const showDebugWindowItem = computed(
   () =>
@@ -204,11 +210,12 @@ function onOpenSettings(): void {
   emit('openSettings', pid);
 }
 
-async function onReloadPlugin(): Promise<void> {
-  const pid = resolvedPluginId.value;
-  if (!pid || pluginBusy.value) return;
+async function onSourceAction(): Promise<void> {
+  const plugin = installedPlugin.value;
+  if (!plugin || pluginBusy.value) return;
   closeMenu();
-  await reloadPluginSandbox(pid);
+  if (sourceAction.value === 'check') await checkPluginSourceUpdate(state, plugin, t);
+  else if (sourceAction.value === 'reload') await reloadPluginSandbox(plugin.id);
 }
 
 async function onOpenDebugWindow(): Promise<void> {
@@ -332,13 +339,13 @@ defineExpose({
           <span>{{ t('settings.plugins.pluginSettingsAndPermissions') }}</span>
         </MenuItem>
         <MenuItem
-          v-if="showReloadItem"
+          v-if="sourceAction"
           :disabled="pluginBusy"
-          data-testid="plugin-quick-action-reload"
-          @click="onReloadPlugin"
+          :data-testid="`plugin-quick-action-${sourceAction}`"
+          @click="onSourceAction"
         >
           <Icon name="refresh" size="sm" />
-          <span>{{ t('settings.plugins.reloadPluginAction') }}</span>
+          <span>{{ t(sourceAction === 'check' ? 'plugins.checkUpdate' : 'settings.plugins.reloadPluginAction') }}</span>
         </MenuItem>
         <MenuItem
           v-if="showDebugWindowItem"

@@ -336,6 +336,7 @@ import type {
   WireQuotaResetCardUseResult,
   WireWorkspaceSwitchResult,
   WirePage,
+  WireCheckPluginUpdateResponse,
   WireListPluginsResponse,
   WirePluginCapabilities,
   WirePluginDiagnosticReportResponse,
@@ -1532,6 +1533,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppPluginCapabilities(data);
   }
 
+  async checkPluginUpdate(pluginId: string): Promise<{ version?: string }> {
+    return this.http.post<WireCheckPluginUpdateResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/check-update`,
+      {},
+      { timeoutMs: 180_000 },
+    );
+  }
+
   async listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]> {
     const data = await this.http.get<WirePluginMarketplaceResponse>('/plugins/marketplace');
     return (data.entries ?? []).map(toAppPluginMarketplaceEntry);
@@ -1556,6 +1565,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
         : 'source' in input
           ? {
               source: input.source,
+              ...(input.updateTarget === undefined ? {} : { update_target: input.updateTarget }),
               ...overwrite,
               ...(input.grantPermissions === undefined
                 ? {}

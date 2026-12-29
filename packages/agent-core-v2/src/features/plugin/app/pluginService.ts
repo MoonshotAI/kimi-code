@@ -286,6 +286,7 @@ export class PluginService extends Service implements IPluginService {
         'source' in input
           ? await this.manager.installAndReload(input.source, {
               origin: 'custom',
+              updateTarget: input.updateTarget,
               ...(input.rejectIfInstalled === true ? { onConflict: 'reject' as const } : {}),
             })
           : await (async () => {
@@ -557,6 +558,10 @@ export class PluginService extends Service implements IPluginService {
 
   listPluginCommands(): Promise<readonly PluginCommandDef[]> {
     return this.runSerializedOperation(async () => this.manager.enabledCommands());
+  }
+
+  checkPluginUpdate(id: string): Promise<{ version?: string }> {
+    return this.runManagementRead(() => this.manager.checkPluginUpdate(id));
   }
 
   checkUpdates(): Promise<readonly PluginUpdateStatus[]> {

@@ -85,6 +85,7 @@ export function usePluginInstallFlow(options: {
   let resolveStopProcesses: ((confirmed: boolean) => void) | undefined;
   let disposed = false;
   let lastGrant: PluginInstallGrant = {};
+  let checkedUpdate: PluginViewModel | undefined;
 
   const permissionProbePending = ref(false);
   const permissionDialog = reactive<PluginPermissionDialogState>({
@@ -134,6 +135,9 @@ export function usePluginInstallFlow(options: {
 
   async function installWithPermissionCheck(): Promise<void> {
     const entry = row.value.catalogEntry;
+    checkedUpdate = row.value.customInstallSource && !row.value.customMarketplaceId && row.value.updateAvailable
+      ? row.value
+      : undefined;
     const warnOverwrite = row.value.installedPlugin !== undefined && hasLocalDivergence.value;
     if (
       state.uiPluginsEnabled &&
@@ -328,7 +332,7 @@ export function usePluginInstallFlow(options: {
     const reinstalling = canReinstallBrokenPlugin(row.value);
     const repairing = !reinstalling && isCapabilityRepairNeeded(row.value);
     const isCu = row.value.capability?.id === 'kimi-cu' || row.value.catalogEntry?.capabilityId === 'kimi-cu';
-    const result = await installRow(row.value, {
+    const result = await installRow(checkedUpdate ?? row.value, {
       confirmStopProcesses,
       ...(overwrite ? { overwrite: true } : {}),
       ...(grant.grantPermissions === undefined ? {} : { grantPermissions: grant.grantPermissions }),

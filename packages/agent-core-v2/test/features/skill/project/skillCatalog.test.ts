@@ -190,6 +190,7 @@ function pluginStub(
     },
     previewPlugin: async () => ({ skills: [], variants: [], mcpServers: [] }),
     listPluginCommands: async () => [],
+    checkPluginUpdate: async () => ({}),
     checkUpdates: async () => [],
     pluginSkillRoots: async () => skillRoots,
     managedPluginSkillRoots: async () => managedSkillRoots,

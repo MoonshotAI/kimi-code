@@ -243,7 +243,7 @@ describe('PanelTabs plugin crash bar dismiss', () => {
     expect(host!.querySelector('.pt-plugin-bar.is-crash')).toBeNull();
   });
 
-  it('places plugin-panel-reload-btn inside the top tab bar without rendering a 32px .pt-plugin-bar for healthy local-path plugins', async () => {
+  it('offers reload in the tab context menu for a healthy local folder plugin', async () => {
     usePlugins().state.uiPluginsEnabled = true;
     usePlugins().state.installed = [
       {
@@ -352,9 +352,8 @@ describe('PanelTabs plugin crash bar dismiss', () => {
     expect(hostSlot).not.toBeNull();
     expect(hostSlot?.classList.contains('has-bar')).toBe(false);
 
-    const headerReloadBtn = host!.querySelector<HTMLButtonElement>(
-      '.panel-tab-bar .ptb-tail [data-testid="plugin-panel-reload-btn"]',
-    );
-    expect(headerReloadBtn).not.toBeNull();
+    host!.querySelector('.ptb-tab')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    await nextTick();
+    expect(document.body.textContent).toContain('Reload plugin');
   });
 });

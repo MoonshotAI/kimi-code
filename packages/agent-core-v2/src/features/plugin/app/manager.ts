@@ -4,6 +4,8 @@ import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, sta
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { gt, valid } from 'semver';
+
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 import {
@@ -82,6 +84,7 @@ import {
   type PluginSource,
   type PluginSummary,
   type PluginUpdateStatus,
+  type PluginUpdateTarget,
   type ReloadSummary,
 } from './types';
 import {
@@ -112,6 +115,7 @@ export interface PluginManagerOptions {
 }
 
 export interface PluginInstallOptions {
+  readonly updateTarget?: PluginUpdateTarget;
   readonly expectedSha256?: string;
   readonly expectedPluginId?: string;
   readonly origin?: PluginOrigin;
@@ -342,7 +346,10 @@ export class PluginManager {
     options: PluginInstallOptions,
     reloadAfterInstall: boolean,
   ): Promise<PluginRecord | PluginInstallReloadResult> {
-    const resolved = resolveInstallSource(source);
+    const { updateTarget } = options;
+    const resolved = updateTarget === undefined
+      ? resolveInstallSource(source)
+      : this.requirePluginUpdateSource(updateTarget.id, source).resolved;
     const migrateFrom =
       options.migrateFrom === undefined ? undefined : normalizePluginId(options.migrateFrom);
     if (migrateFrom !== undefined) this.assertMutablePlugin(migrateFrom);
@@ -384,6 +391,27 @@ export class PluginManager {
       }
       const manifestId = parsed.manifest.id ?? parsed.manifest.name;
       this.assertExpectedManifestId(manifestId, options.expectedPluginId);
+      if (updateTarget !== undefined) {
+        this.assertExpectedManifestId(manifestId, updateTarget.id);
+        const { current } = this.requirePluginUpdateSource(updateTarget.id, originalSource);
+        if (
+          current.source !== sourceType ||
+          parsed.manifest.version !== updateTarget.version ||
+          !isNewerPluginVersion(current, parsed.manifest.version)
+        ) {
+          throw new Error2(
+            ErrorCodes.VALIDATION_FAILED,
+            `Update for plugin "${current.id}" to ${updateTarget.version} is no longer available`,
+            {
+              details: {
+                pluginId: current.id,
+                expectedVersion: updateTarget.version,
+                actualVersion: parsed.manifest.version,
+              },
+            },
+          );
+        }
+      }
 
       const id = normalizePluginId(manifestId);
       if (migrateFrom === id) {
@@ -681,6 +709,45 @@ export class PluginManager {
         await rm(root, { recursive: true, force: true }).catch(() => undefined);
       }
     }
+  }
+
+  private requirePluginUpdateSource(id: string, expectedSource?: string) {
+    const { current } = this.requireMutableUserRecord(id);
+    const source = current.originalSource;
+    const resolved = resolvePluginUpdateSource(current);
+    if (source === undefined || resolved === undefined) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Plugin "${current.id}" does not support updates from its install source`,
+        { details: { pluginId: current.id } },
+      );
+    }
+    if (expectedSource !== undefined && source !== expectedSource.trim()) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Update source does not match the installed source for plugin "${current.id}"`,
+        { details: { pluginId: current.id } },
+      );
+    }
+    return { current, source, resolved };
+  }
+
+  async checkPluginUpdate(id: string): Promise<{ version?: string }> {
+    const { current, source, resolved } = this.requirePluginUpdateSource(id);
+    let candidate = resolved;
+    if (resolved.kind === 'github') {
+      const { target } = await probeGithubUpdate(current);
+      if (target === undefined) return {};
+      candidate = { ...resolved, ref: target };
+    } else if (resolved.kind === 'git' && !(await checkGitRef(current)).updateAvailable) {
+      return {};
+    }
+    const inspected = await this.inspectResolvedSource(candidate, source, {
+      expectedPluginId: current.id,
+    });
+    const version = inspected.manifest?.version;
+    const installed = this.requirePluginUpdateSource(id, source).current;
+    return isNewerPluginVersion(installed, version) ? { version } : {};
   }
 
   async checkUpdates(): Promise<readonly PluginUpdateStatus[]> {
@@ -1704,7 +1771,53 @@ function buildMonorepoSubdirExample(
   return exampleSubpath;
 }
 
+function resolvePluginUpdateSource(record: PluginRecord): ResolvedSource | undefined {
+  if (
+    record.managed ||
+    record.origin === 'marketplace' ||
+    record.catalogId !== undefined ||
+    record.source === 'local-path' ||
+    record.originalSource === undefined
+  ) {
+    return undefined;
+  }
+  let source: ResolvedSource;
+  try {
+    source = resolveInstallSource(record.originalSource);
+  } catch {
+    return undefined;
+  }
+  if (record.source === 'github' && source.kind === 'github' && record.github !== undefined) {
+    return source.ref === undefined || source.ref.kind === 'branch' ? source : undefined;
+  }
+  if (record.source === 'git' && record.git?.ref.kind === 'branch') {
+    if (source.kind === 'git') return source;
+    if (source.kind === 'zip-url' && isBareGitRepoCandidateUrl(source.path)) {
+      return { kind: 'git', repoUrl: source.path };
+    }
+  }
+  return record.source === 'zip-url' && source.kind === 'zip-url' ? source : undefined;
+}
+
+function isNewerPluginVersion(record: PluginRecord, version: string | undefined): boolean {
+  const installed = record.manifest?.version;
+  if (installed === undefined || version === undefined || !valid(installed) || !valid(version)) {
+    throw new Error2(
+      ErrorCodes.PLUGIN_LOAD_FAILED,
+      `Cannot compare manifest versions for plugin "${record.id}": installed ${installed ?? '(missing)'}, remote ${version ?? '(missing)'}`,
+      { details: { pluginId: record.id, installed, version } },
+    );
+  }
+  return gt(version, installed);
+}
+
 async function checkGitUpdate(record: PluginRecord): Promise<PluginUpdateStatus> {
+  const status = await checkGitRef(record);
+  if (!status.updateAvailable || record.git?.subpath === undefined) return status;
+  return { ...status, updateAvailable: await hasGitSubpathChanged(record, record.git) };
+}
+
+async function checkGitRef(record: PluginRecord): Promise<PluginUpdateStatus> {
   const git = record.git;
   if (git === undefined) {
     throw new BugIndicatingError(`Plugin "${record.id}" has no Git metadata`);
@@ -1721,18 +1834,13 @@ async function checkGitUpdate(record: PluginRecord): Promise<PluginUpdateStatus>
     };
   }
   const latestSha = await resolveRemoteGitBranchSha(git.repoUrl, current.value);
-  let updateAvailable =
-    git.installedSha === undefined || git.installedSha.toLowerCase() !== latestSha;
-  if (updateAvailable && git.subpath !== undefined) {
-    updateAvailable = await hasGitSubpathChanged(record, git);
-  }
   return {
     id: record.id,
     source: 'git',
     current,
     latest: current,
     displayVersion: latestSha.slice(0, 12),
-    updateAvailable,
+    updateAvailable: git.installedSha?.toLowerCase() !== latestSha,
   };
 }
 
@@ -1827,52 +1935,47 @@ async function computeLocallyModified(
 }
 
 async function checkGithubUpdate(record: PluginRecord): Promise<PluginUpdateStatus> {
+  const { latest, displayVersion, target } = await probeGithubUpdate(record);
+  return {
+    id: record.id,
+    source: 'github',
+    current: record.github?.ref,
+    latest,
+    displayVersion,
+    updateAvailable: target !== undefined,
+  };
+}
+
+async function probeGithubUpdate(record: PluginRecord): Promise<{
+  latest: PluginGithubMetadata['ref'];
+  displayVersion: string;
+  target?: PluginGithubMetadata['ref'];
+}> {
   const github = record.github;
   if (github === undefined)
     throw new BugIndicatingError(`Plugin "${record.id}" has no GitHub metadata`);
   const current = github.ref;
   const pinned = explicitGithubRef(record);
-
   if (pinned?.kind === 'tag' || pinned?.kind === 'sha') {
-    return {
-      id: record.id,
-      source: 'github',
-      current,
-      latest: current,
-      displayVersion: current.value,
-      updateAvailable: false,
-    };
+    return { latest: current, displayVersion: current.value };
   }
 
-  if (pinned?.kind === 'branch') {
-    const latestSha = await resolveGithubCommitSha(github.owner, github.repo, pinned.value);
-    return {
-      id: record.id,
-      source: 'github',
-      current,
-      latest: current,
-      displayVersion: latestSha.slice(0, 12),
-      updateAvailable: github.installedSha === undefined || github.installedSha !== latestSha,
-    };
+  if (pinned === undefined) {
+    const { ref, displayVersion } = await resolveGithubSource({
+      kind: 'github',
+      owner: github.owner,
+      repo: github.repo,
+    });
+    if (current.kind !== ref.kind || current.value !== ref.value) {
+      return { latest: ref, displayVersion, target: ref };
+    }
   }
 
-  const latest = await resolveGithubSource({
-    kind: 'github',
-    owner: github.owner,
-    repo: github.repo,
-  });
-  let updateAvailable = current.kind !== latest.ref.kind || current.value !== latest.ref.value;
-  if (!updateAvailable && (latest.ref.kind === 'branch' || latest.ref.kind === 'tag')) {
-    const latestSha = await resolveGithubCommitSha(github.owner, github.repo, latest.ref.value);
-    updateAvailable = github.installedSha === undefined || github.installedSha !== latestSha;
-  }
+  const sha = await resolveGithubCommitSha(github.owner, github.repo, pinned?.value ?? current.value);
   return {
-    id: record.id,
-    source: 'github',
-    current,
-    latest: latest.ref,
-    displayVersion: latest.displayVersion,
-    updateAvailable,
+    latest: current,
+    displayVersion: pinned === undefined ? current.value : sha.slice(0, 12),
+    target: github.installedSha === sha ? undefined : { kind: 'sha', value: sha },
   };
 }
 
@@ -2230,6 +2333,7 @@ function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
     ...(record.updatedAt !== undefined ? { updatedAt: record.updatedAt } : {}),
     ...(record.locallyModified === true ? { locallyModified: true } : {}),
     originalSource: record.originalSource,
+    ...(resolvePluginUpdateSource(record) !== undefined ? { canCheckUpdates: true } : {}),
     github: record.github,
     ...(record.staticAgents !== undefined && record.staticAgents.length > 0
       ? { staticAgents: record.staticAgents }

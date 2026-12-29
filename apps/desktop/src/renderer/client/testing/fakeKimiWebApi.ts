@@ -104,6 +104,7 @@ function emptyDaemon(): KimiWebApi {
     listPluginsState: async () => ({ plugins: [], uiPluginsEnabled: false }),
     getPluginInfo: () => notScripted('getPluginInfo'),
     previewPlugin: () => notScripted('previewPlugin'),
+    checkPluginUpdate: () => notScripted('checkPluginUpdate'),
     listPluginMarketplace: async () => [],
     installPlugin: () => notScripted('installPlugin'),
     setPluginEnabled: () => notScripted('setPluginEnabled'),

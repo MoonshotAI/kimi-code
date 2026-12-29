@@ -7,6 +7,7 @@ import { isCustomMarketplaceTab, type PluginSourceView } from './usePluginDetail
 import { useExtensionsNavigation } from './useExtensionsNavigation';
 import { trackExtensionManageScopeFiltered, trackExtensionManageTabSwitched } from './pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from './retryToast';
+import { checkRemotePluginUpdates } from './pluginSourceUpdates';
 
 export type InstalledKindTab = 'plugins' | 'skills' | 'mcp';
 
@@ -71,7 +72,7 @@ export function useExtensionsPageData(options: {
         failed = skills.error.value !== null;
       } else {
         await refresh(true);
-        await refreshAuthorizations();
+        await Promise.all([refreshAuthorizations(), checkRemotePluginUpdates(state)]);
         if (isCustomMarketplaceTab(topTab.value)) {
           const activeGroup = plugins.customMarketplaceGroups.value.find((group) => group.key === topTab.value);
           failed = activeGroup?.error !== undefined;

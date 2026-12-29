@@ -755,6 +755,50 @@ describe('PluginManager', () => {
     }
   });
 
+  it.each([
+    { name: 'another', version: '2.0.0', reason: 'manifest ID mismatch' },
+    { name: 'demo', version: 'next', reason: 'Cannot compare manifest versions' },
+  ])('reports an invalid update manifest for $name@$version', async ({ name, version, reason }) => {
+    const manager = new PluginManager({ kimiHomeDir: home });
+    const services = createKimiServices();
+    vi.stubGlobal('fetch', services.fetch);
+    const fixture = await makeZip('demo');
+    const remote = await makeZip(name, version);
+    try {
+      const { url } = services.pluginArchive('demo.zip', fixture.buffer);
+      await manager.install(url);
+      services.pluginArchive('demo.zip', remote.buffer);
+      await expect(manager.checkPluginUpdate('demo')).rejects.toThrow(reason);
+      services.verify();
+    } finally {
+      await services.close();
+      await rm(fixture.dir, { recursive: true, force: true });
+      await rm(remote.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('offers source updates for a tracked GitHub branch among fixed and marketplace installs', async () => {
+    const repo = 'https://github.com/owner/repo';
+    const github = { owner: 'owner', repo: 'repo', ref: { kind: 'branch', value: 'main' } };
+    const plugins = [
+      { id: 'branch', source: 'github', github, originalSource: `${repo}/tree/main` },
+      {
+        id: 'tag', source: 'github', originalSource: `${repo}/releases/tag/v1`,
+        github: { ...github, ref: { kind: 'tag', value: 'v1' } },
+      },
+      { id: 'commit', source: 'github', github, originalSource: `${repo}/commit/${'1'.repeat(40)}` },
+      { id: 'legacy', source: 'github', github },
+      { id: 'market', origin: 'marketplace', source: 'github', github, originalSource: repo },
+      { id: 'catalog', catalogId: 'catalog', source: 'zip-url', originalSource: 'https://example.com/demo.zip' },
+      { id: 'local', source: 'local-path', originalSource: root },
+    ].map((plugin) => ({ ...plugin, root, enabled: true, installedAt: '2026-01-01T00:00:00.000Z' }));
+    await writeFile(join(home, 'plugins', 'installed.json'), JSON.stringify({ version: 1, plugins }));
+    const manager = new PluginManager({ kimiHomeDir: home });
+    await manager.load();
+    const eligible = manager.summaries().filter((plugin) => plugin.canCheckUpdates);
+    expect(eligible.map((plugin) => plugin.id)).toEqual(['branch']);
+  });
+
   it('checks github plugin updates against latest release', async () => {
     await writeFile(
       join(home, 'plugins', 'installed.json'),
@@ -821,11 +865,14 @@ describe('PluginManager', () => {
       }),
       'utf8',
     );
-    const source = createGitHubSource({ repository: 'owner/repo', ref: 'main', commits: ['1'.repeat(40), '2'.repeat(40)] });
+    const source = createGitHubSource({
+      repository: 'owner/repo', ref: 'main', commits: ['1'.repeat(40), '1'.repeat(40), '2'.repeat(40)],
+    });
     vi.stubGlobal('fetch', vi.fn(source.fetch));
     const manager = new PluginManager({ kimiHomeDir: home });
     await manager.load();
 
+    await expect(manager.checkPluginUpdate('demo')).resolves.toEqual({});
     await expect(manager.checkUpdates()).resolves.toEqual([
       expect.objectContaining({ id: 'demo', updateAvailable: false }),
     ]);

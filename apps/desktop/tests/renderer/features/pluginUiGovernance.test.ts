@@ -364,7 +364,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     );
   });
 
-  it('renders apiVersion incompatibility banner, settings form, data usage row, reload button, and diagnostics list', async () => {
+  it('renders apiVersion incompatibility banner, settings form, data usage row, reload menu action, and diagnostics list', async () => {
     const declared: AppPluginUiPermissions = {
       network: ['https://api.example.com'],
       sandbox: ['clipboardRead'],
@@ -490,8 +490,10 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       document.body.querySelector('[data-testid="plugin-diagnostics-list"]')?.textContent,
     ).toContain('Blocked unauthorized call');
 
+    document.body.querySelector<HTMLButtonElement>('.plugin-actions button[aria-haspopup="menu"]')!.click();
+    await settle();
     const reloadBtn = document.body.querySelector<HTMLButtonElement>(
-      '[data-testid="plugin-reload-btn"]',
+      '[data-testid="plugin-menu-reload"]',
     );
     expect(reloadBtn).not.toBeNull();
     reloadBtn!.click();
@@ -961,7 +963,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     const authorizeSlotIndex = children.findIndex((el) =>
       el.querySelector('[data-testid="plugin-row-authorize-btn"]') !== null,
     );
-    expect(revealIndices.length).toBe(2);
+    expect(revealIndices.length).toBe(1);
     expect(Math.max(...revealIndices)).toBeLessThan(authorizeSlotIndex);
 
     expect(host.querySelector('[role="switch"]')).toBeNull();

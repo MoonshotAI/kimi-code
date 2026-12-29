@@ -7,6 +7,9 @@ import { ICONS, type IconName } from '../../ui/icons/icons';
 import { panelRegistry, type BrowserTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload } from '../../client/panel';
 import {
   openAllPluginsManager,
+  pluginSourceAction,
+  checkingPluginUpdate,
+  checkPluginSourceUpdate,
   openPluginSettings,
   useIsMobile,
   usePanelTabDrag,
@@ -259,7 +262,8 @@ const contextMenu = usePanelTabContextMenu({
               pluginId,
               hasPendingPermissions:
                 !managed && summary !== undefined && doesPluginNeedPermissionApproval(summary),
-              canReload: !managed,
+              sourceAction: pluginSourceAction(pluginsShelfState, summary),
+              checkingUpdate: checkingPluginUpdate(pluginId),
               canOpenDebugWindow: pluginsShelfState.uiPluginsEnabled && !managed,
               canDisable: !managed,
             },
@@ -284,6 +288,8 @@ function selectContextAction(action: string, id: string): void {
       openPluginSettings(pluginId);
     } else if (action === 'plugin:reload') {
       void reloadPluginSandbox(pluginId);
+    } else if (action === 'plugin:check' && summary) {
+      void checkPluginSourceUpdate(pluginsShelfState, summary, t);
     } else if (action === 'plugin:debug') {
       void openPluginDebugWindow({
         pluginId,
@@ -633,7 +639,6 @@ const addMenuItems = computed(() =>
       <span class="ptb-drag-fill" aria-hidden="true" />
     </div>
     <div class="ptb-tail">
-      <slot name="tail-leading" />
       <IconButton
         ref="addBtnRef"
         size="sm"

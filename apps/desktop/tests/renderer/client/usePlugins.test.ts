@@ -6,6 +6,7 @@ import { setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 
 const apiMock = {
   listPluginMarketplace: vi.fn(),
+  checkPluginUpdate: vi.fn(),
   listPlugins: vi.fn(),
   installPlugin: vi.fn(),
   removePlugin: vi.fn(),
@@ -31,6 +32,7 @@ import {
 import {
   usePlugins,
   usePluginRowStates,
+  checkPluginSourceUpdate,
   __resetPluginsForTests,
   __setSettleTimersForTests,
   canReinstallBrokenPlugin,
@@ -139,6 +141,34 @@ describe('usePlugins', () => {
     apiMock.listPluginMarketplace.mockResolvedValue([]);
     apiMock.listPlugins.mockResolvedValue([]);
     apiMock.listCapabilities.mockResolvedValue([]);
+  });
+
+  it('offers the checked remote version and updates the original source with the expected plugin identity', async () => {
+    const plugin: AppPluginSummary = {
+      id: 'board', displayName: 'Board', version: '1.0.0', enabled: true, state: 'ok',
+      skillCount: 1, mcpServerCount: 0, enabledMcpServerCount: 0, hookCount: 0,
+      commandCount: 0, hasErrors: false, source: 'git', origin: 'custom',
+      installedAt: '2026-12-01T00:00:00Z', originalSource: 'https://example.com/board.git',
+      canCheckUpdates: true,
+    };
+    const { state, installedRows, installRow, refresh } = usePlugins();
+    apiMock.listPlugins.mockResolvedValue([plugin]);
+    await refresh();
+    apiMock.checkPluginUpdate.mockResolvedValueOnce({ version: '1.1.0' });
+    await checkPluginSourceUpdate(state, plugin, (key) => key);
+    await refresh(true);
+    const row = installedRows.value[0]!;
+    expect(pluginRowShowsInstall(row)).toBe(true);
+    expect(row.customVersion).toBe('1.1.0');
+    const updated = { ...plugin, version: '1.1.0' };
+    apiMock.listPlugins.mockResolvedValue([updated]);
+    apiMock.installPlugin.mockResolvedValueOnce(updated);
+    expect(await installRow(row)).toBe('installed');
+    expect(apiMock.installPlugin).toHaveBeenCalledWith(
+      { source: plugin.originalSource, updateTarget: { id: plugin.id, version: updated.version } },
+      { overwrite: true },
+    );
+    expect(installedRows.value[0]?.installedPlugin?.version).toBe('1.1.0');
   });
 
   it('loads the marketplace and groups by tier', async () => {
