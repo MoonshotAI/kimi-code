@@ -827,6 +827,43 @@ describe("ProcessTerminal drainInput", () => {
 		}
 	});
 
+	it("waits for the DA1 reply on a TTY even when idleMs is 0", async () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		const harness = setupDrain({ stdinTTY: true, stdoutTTY: true });
+		try {
+			let resolved = false;
+			const drainPromise = harness.terminal.drainInput(1000, 0).then(() => {
+				resolved = true;
+			});
+			assert.deepEqual(harness.writes, [DISABLE_MOUSE_AND_FOCUS, "\x1b[c"]);
+			mock.timers.tick(999);
+			await Promise.resolve();
+			assert.equal(resolved, false);
+
+			harness.emitStdin("\x1b[?62;22c");
+			await drainPromise;
+			assert.equal(resolved, true);
+		} finally {
+			harness.cleanup();
+			mock.timers.reset();
+		}
+	});
+
+	it("does not wait for input without a TTY when idleMs is 0", async () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		const harness = setupDrain({ stdinTTY: false, stdoutTTY: false });
+		try {
+			const drainPromise = harness.terminal.drainInput(1000, 0);
+			mock.timers.tick(1);
+			await drainPromise;
+			assert.deepEqual(harness.writes, [DISABLE_MOUSE_AND_FOCUS]);
+			assert.equal(harness.hasStdinListener(), false);
+		} finally {
+			harness.cleanup();
+			mock.timers.reset();
+		}
+	});
+
 	it("skips DA1 query when stdin or stdout is not a TTY and uses idleMs fallback", async () => {
 		mock.timers.enable({ apis: ["setTimeout"] });
 		for (const flags of [

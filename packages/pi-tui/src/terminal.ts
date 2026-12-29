@@ -477,7 +477,7 @@ export class ProcessTerminal implements Terminal {
 		this.disableModifyOtherKeys();
 		process.stdout.write(DISABLE_MOUSE_AND_FOCUS_SEQUENCE);
 
-		if (maxMs <= 0 || idleMs <= 0) return;
+		if (maxMs <= 0) return;
 
 		const previousHandler = this.inputHandler;
 		this.inputHandler = undefined;
@@ -510,8 +510,6 @@ export class ProcessTerminal implements Terminal {
 			if (waitsForReply) {
 				received += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
 				if (DEVICE_ATTRIBUTES_REPLY.test(received)) finish();
-				// Only what follows the last ESC can still become the reply.
-				else received = received.slice(received.lastIndexOf("\x1b"));
 				return;
 			}
 			if (idleTimer !== undefined) {
