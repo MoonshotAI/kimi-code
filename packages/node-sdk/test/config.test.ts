@@ -64,6 +64,18 @@ max_context_size = "large"
     });
   });
 
+  it('keeps the foreground timeout opt-out when saving other background settings', async () => {
+    const file = join(await makeTempDir(), 'config.toml');
+    await writeFile(file, '[background]\nbash_auto_background_on_timeout = false\n');
+    const { config } = loadRuntimeConfigSafe(file, {});
+    expect(config.background?.bashAutoBackgroundOnTimeout).toBe(false);
+    await writeConfigFile(file, { ...config, background: { ...config.background, bashTaskTimeoutS: 30 } });
+    expect(loadRuntimeConfigSafe(file, {}).config.background).toMatchObject({
+      bashAutoBackgroundOnTimeout: false,
+      bashTaskTimeoutS: 30,
+    });
+  });
+
   it('reads [permission] dangerous_command_guard and writes a change back to config.toml', async () => {
     const dir = await makeTempDir();
     const file = join(dir, 'config.toml');

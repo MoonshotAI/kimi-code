@@ -7,7 +7,8 @@ import { bash, call, held, say, taskOutput, taskStop, type ModelRequest } from '
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
-import { openTestAgent, permissionModeServices, realHostServices } from '../../harness/agent';
+import { IConfigService } from '#/app/config/config';
+import { homeDirServices, openTestAgent, permissionModeServices, realHostServices } from '../../harness/agent';
 
 const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
 
@@ -96,6 +97,26 @@ test('keeps live output, stop receipts and completion notifications with the sel
     expect(completion.userTextsSinceReply.join('\n')).toContain(`task:${south}:completed`);
     expect(await readFile(join(cwd, 'south.txt'), 'utf8')).toBe('arrived');
     expect(existsSync(join(cwd, 'north.txt'))).toBe(false);
+  } finally {
+    await agent.dispose();
+  }
+});
+
+test('a foreground timeout inherited from background stops the command and leaves no active task', async ({ model, testHome }) => {
+  const cwd = testHome.workspace;
+  const agent = await openTestAgent({ cwd, model }, homeDirServices(testHome.dataDir), permissionModeServices('yolo'), await realHostServices());
+  try {
+    await agent.get(IConfigService).set('background', { bashAutoBackgroundOnTimeout: false });
+    model.script(
+      bash({ command: 'sleep 30', timeout: 1 }, { id: 'wait' }),
+      call('TaskList', {}, { id: 'remaining' }),
+      say('The report stopped.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Wait, then list the remaining tasks.' }] });
+    await agent.untilTurnEnd();
+    const requests = model.requests('main');
+    expect(resultFor(requests[1]!, 'wait')).toContain('Command killed by timeout (1s)');
+    expect(resultFor(requests[2]!, 'remaining').split('\n')).toContain('active_background_tasks: 0');
   } finally {
     await agent.dispose();
   }

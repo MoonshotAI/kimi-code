@@ -23,9 +23,9 @@ function isValidTimeoutValue(timeout: number, isBackground: boolean): boolean {
   return timeout <= timeoutCapS(isBackground);
 }
 
-const TIMEOUT_DESCRIPTION = `Optional timeout in seconds for the command to execute. Foreground default ${String(DEFAULT_TIMEOUT_S)}s, max ${String(MAX_TIMEOUT_S)}s. A foreground command that hits its timeout is moved to the background instead of being killed. Background commands have no timeout by default; pass timeout on a run_in_background command to set a custom background limit (max ${String(MAX_BACKGROUND_TIMEOUT_S)}s).`;
-
-export function createBashInputSchema() {
+export function createBashInputSchema(autoBackgroundOnTimeout = true) {
+  const onTimeout = autoBackgroundOnTimeout ? 'moved to the background instead of being killed' : 'killed';
+  const timeoutDescription = `Optional timeout in seconds for the command to execute. Foreground default ${String(DEFAULT_TIMEOUT_S)}s, max ${String(MAX_TIMEOUT_S)}s. A foreground command that hits its timeout is ${onTimeout}. Background commands have no timeout by default; pass timeout on a run_in_background command to set a custom background limit (max ${String(MAX_BACKGROUND_TIMEOUT_S)}s).`;
   return z
     .object({
       command: z.string().min(1, 'Command cannot be empty.').describe('The command to execute.'),
@@ -40,7 +40,7 @@ export function createBashInputSchema() {
         .int()
         .positive()
         .default(DEFAULT_TIMEOUT_S)
-        .describe(TIMEOUT_DESCRIPTION)
+        .describe(timeoutDescription)
         .optional(),
       description: z
         .string()

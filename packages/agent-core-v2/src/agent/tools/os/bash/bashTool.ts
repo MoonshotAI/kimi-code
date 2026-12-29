@@ -48,6 +48,7 @@ import { trackCommandStop } from './commandStops';
 import {
   BASH_INTERRUPTED_BY_USER,
   type BashInput,
+  BashInputSchema,
   createBashInputSchema,
   DEFAULT_TIMEOUT_S,
   IBashTool,
@@ -66,8 +67,14 @@ const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 const BACKGROUND_GUIDANCE =
   'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Background commands run without a timeout by default. You are notified automatically when the task completes. Use `TaskList` to check running tasks, `TaskOutput` to wait or read incremental output (`timeout: 0` for a snapshot), and `TaskStop` only to cancel. Do not use `&` or `nohup` for this: such processes are not tasks you can check or stop, and they end with the session.';
 
+const DEFAULT_PARAMETERS = toInputJsonSchema(BashInputSchema);
+const STOP_ON_TIMEOUT_PARAMETERS = toInputJsonSchema(createBashInputSchema(false));
+
 const TIMEOUT_MOVES_TO_BACKGROUND =
   'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is moved to the background instead of being killed, and you are notified when it completes. The user can also move a running foreground command to the background at any time.';
+
+const TIMEOUT_STOPS_COMMAND =
+  'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is killed. The user can also move a running foreground command to the background at any time.';
 
 interface BashStopContext {
   readonly reason: unknown;
@@ -98,7 +105,6 @@ async function disposeProcess(proc: IHostProcess): Promise<void> {
 export class BashTool implements IBashTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'Bash' as const;
-  readonly parameters: Record<string, unknown> = toInputJsonSchema(createBashInputSchema());
 
   constructor(
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
@@ -110,6 +116,14 @@ export class BashTool implements IBashTool {
     @IBashParserService private readonly bashParser?: IBashParserService,
   ) {}
 
+  private autoBackgroundOnTimeout(): boolean {
+    return resolveAgentTaskConfig(this.config)?.bashAutoBackgroundOnTimeout ?? true;
+  }
+
+  get parameters(): Record<string, unknown> {
+    return this.autoBackgroundOnTimeout() ? DEFAULT_PARAMETERS : STOP_ON_TIMEOUT_PARAMETERS;
+  }
+
   private detachTimeoutMs(): number {
     const configuredS = resolveAgentTaskConfig(this.config)?.bashTaskTimeoutS;
     if (configuredS === undefined) return 0;
@@ -119,7 +133,7 @@ export class BashTool implements IBashTool {
   get description(): string {
     return renderPrompt(bashDescriptionTemplate, {
       SHELL_NAME: this.environment.inspect().host?.shellName ?? 'sh',
-      TIMEOUT_GUIDANCE: TIMEOUT_MOVES_TO_BACKGROUND,
+      TIMEOUT_GUIDANCE: this.autoBackgroundOnTimeout() ? TIMEOUT_MOVES_TO_BACKGROUND : TIMEOUT_STOPS_COMMAND,
       BACKGROUND_GUIDANCE,
     });
   }
@@ -350,7 +364,7 @@ export class BashTool implements IBashTool {
       if (duration === undefined || duration <= 0) return;
       timeoutHandle = setTimeout(() => {
         timeoutHandle = undefined;
-        if (!detached) {
+        if (!detached && this.autoBackgroundOnTimeout()) {
           detachScenario = 'foreground_detached';
           markDetached();
           unfollow?.();

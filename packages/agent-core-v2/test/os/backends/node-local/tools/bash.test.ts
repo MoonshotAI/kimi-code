@@ -1355,6 +1355,35 @@ describe('BashTool background mode', () => {
     }
   });
 
+  it('describes and enforces the foreground time limit when automatic backgrounding is off', async () => {
+    vi.useFakeTimers();
+    try {
+      const { proc } = pendingProcess();
+      const { runner } = createTestRunner(proc);
+      const tool = bashTool(
+        runner,
+        createTestEnv(),
+        createTestCtx(),
+        createTaskChannel().service,
+        stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
+      );
+      expect(tool.description).toContain('hits its timeout is killed');
+      expect(tool.parameters).toMatchObject({
+        properties: { timeout: { description: expect.stringContaining('hits its timeout is killed') } },
+      });
+
+      const running = executeTool(tool, context({ command: 'sleep 30', timeout: 1 }));
+      await vi.advanceTimersByTimeAsync(999);
+      expect(proc.kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+      await vi.advanceTimersByTimeAsync(250);
+      expect(await running).toMatchObject({ isError: true, brief: 'Killed by timeout (1s)' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('moves a timed-out foreground command to the background instead of killing it', async () => {
     vi.useFakeTimers();
     try {
