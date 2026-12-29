@@ -36,6 +36,7 @@ import { TabbedModelSelectorComponent, type TabbedModelSelectorOptions } from '.
 import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
 import { revokeCliBusinessMembership } from '../utils/business-membership';
+import { showProviderRefreshFailure } from '../utils/login-rejected';
 import { formatErrorMessage } from '../utils/event-payload';
 import { thinkingEffortToConfig } from '../utils/thinking-config';
 import { effectiveModelForHost, thinkingEffortText } from '../utils/model-switch';
@@ -143,13 +144,7 @@ async function reportProviderRefresh(
       membershipRevoked = true;
       continue;
     }
-    host.showStatus(
-      t({
-        en: `Skipped refreshing ${failure.provider}: ${failure.reason}`,
-        zh: `已跳过刷新 ${failure.provider}：${failure.reason}`,
-      }),
-      'warning',
-    );
+    await showProviderRefreshFailure(host, failure);
   }
   if (membershipRevoked) {
     await host.authFlow.waitForRevocationLogout?.();

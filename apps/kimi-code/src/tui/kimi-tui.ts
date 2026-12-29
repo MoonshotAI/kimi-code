@@ -193,6 +193,7 @@ import { WorktreeExitController } from './controllers/worktree-exit';
 import { WorktreePanelController } from './controllers/worktree-panel';
 import { installRainbowDance } from './easter-eggs/dance';
 import { revokeCliBusinessMembership } from './utils/business-membership';
+import { showProviderRefreshFailure } from './utils/login-rejected';
 import { adaptPanelResponse } from './reverse-rpc/approval/adapter';
 import { ApprovalController } from './reverse-rpc/approval/controller';
 import { createApprovalRequestHandler } from './reverse-rpc/approval/handler';
@@ -1207,13 +1208,7 @@ export class KimiTUI {
           membershipRevoked = true;
           continue;
         }
-        this.showStatus(
-          t({
-            en: `Skipped refreshing ${f.provider}: ${f.reason}`,
-            zh: `已跳过刷新 ${f.provider}：${f.reason}`,
-          }),
-          'warning',
-        );
+        await showProviderRefreshFailure(this, f);
       }
       if (membershipRevoked) {
         await this.authFlow.waitForRevocationLogout();
