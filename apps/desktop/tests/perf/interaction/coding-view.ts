@@ -3,6 +3,7 @@ export type View =
   | { path: string; line?: string };
 
 type Target =
+  | { thumbnail: string }
   | View
   | { prompt: string }
   | { command: string }
@@ -50,6 +51,12 @@ export function codingVisible(target: Target) {
     return exposed(button, rect);
   }
 
+  if ('thumbnail' in target) {
+    const rail = document.querySelector('[role="list"][aria-label="Media rail"]');
+    const button = rail?.querySelector(`button[aria-label="${CSS.escape(target.thumbnail)}"]:not([aria-busy="true"])`);
+    const img = button?.querySelector('img');
+    return !!img?.complete && img.naturalWidth > 0 && exposed(img, img.getBoundingClientRect()) && performance.now();
+  }
   if ('session' in target) {
     const field = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]');
     if (!location.href.split(/[/?#]/).includes(target.session) || !field?.isContentEditable ||
