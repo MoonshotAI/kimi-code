@@ -143,6 +143,11 @@ const MOST_RUNNING = 4;
 const SUITE_TIMEOUT = /^Timed out waiting \S+ for the (?:teardown for )?test suite to run$/;
 const ANSI = /\u001b\[[0-9;]*m/g;
 const LONGEST_NOTE = 200;
+const LONGEST_DETAIL = 120;
+const SESSION_ID = /(session_[\da-f]{8})-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}/g;
+const DIFF_START = /^- Expected\s+-\s/;
+const DIFF_LINES = [/^- .*[^[{]$/, /^\+ (?!Received\s+\+\s).*[^[{]$/];
+const VALUE_LINES = [/^Expected\b[^:]*: /, /^Received\b[^:]*: /, /^- waiting for /];
 const NOT_APPLICABLE = /^not applicable on [^:]*: /;
 
 const STATUS_WORDS: Readonly<Record<TestStatus, string>> = {
@@ -206,15 +211,27 @@ function cell(text: string): string {
   return text.replaceAll('|', String.raw`\|`).replaceAll(/\s+/g, ' ').trim();
 }
 
+function clipped(text: string, longest: number): string {
+  return text.length > longest ? `${text.slice(0, longest)}…` : text;
+}
+
+function firstOfEach(lines: readonly string[], wanted: readonly RegExp[]): readonly string[] {
+  return wanted.flatMap((pattern) => lines.find((line) => pattern.test(line)) ?? []);
+}
+
 function headline(error: ReportedError | undefined): string {
   const lines = (error?.message ?? '')
     .replaceAll(ANSI, '')
+    .replaceAll(SESSION_ID, '$1…')
     .split('\n')
-    .map((line) => line.trim())
+    .map((line) => line.replaceAll(/\s+/g, ' ').trim())
     .filter((line) => line !== '');
-  const [first = '', second] = lines;
-  const joined = first.endsWith(':') && second !== undefined ? `${first} ${second}` : first;
-  return joined.length > LONGEST_NOTE ? `${joined.slice(0, LONGEST_NOTE)}…` : joined;
+  const cause = Math.max(0, lines.findIndex((line) => !line.endsWith(':')));
+  const below = lines.slice(cause + 1);
+  const diff = below.findIndex((line) => DIFF_START.test(line));
+  const details = [...firstOfEach(below, VALUE_LINES), ...(diff === -1 ? [] : firstOfEach(below.slice(diff + 1), DIFF_LINES))];
+  const named = lines.slice(Math.max(0, cause - 1), cause + 1).join(' ');
+  return [clipped(named, LONGEST_NOTE), ...details.map((line) => clipped(line, LONGEST_DETAIL))].join(' · ');
 }
 
 function noteOf(test: ReportedTest, result: ReportedResult): string {
