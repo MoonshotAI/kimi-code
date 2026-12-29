@@ -304,6 +304,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   const stub: StubLoop = {
     _serviceBrand: undefined, launches, cancels, startTurn, batchStartingHooks,
     restoredFrames: () => [],
+    restoredJournalRecords: () => [],
     restoredTurnError: () => undefined,
     requester: {} as IAgentLoopService['requester'],
     resolveMaxOutputTokens: () => undefined,

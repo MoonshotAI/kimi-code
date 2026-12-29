@@ -240,6 +240,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   restoredFrames(): readonly CanonicalReplayFrame[];
 
+  restoredJournalRecords(): readonly unknown[];
+
   restoredTurnError(turnId: number): unknown;
 
   baselineTools(): readonly Tool[];

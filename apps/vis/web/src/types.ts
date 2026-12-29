@@ -43,7 +43,7 @@ export type {
   ConfigSnapshot,
   ContextProjection,
   GoalSnapshot,
-} from '../../server/src/lib/context-projector';
+} from '../../server/src/lib/agent-record-types';
 
 export interface DeleteSessionResponse {
   sessionId: string;
@@ -53,12 +53,12 @@ export interface DeleteSessionResponse {
 export interface ContextResponse {
   sessionId: string;
   agentId: string;
-  messages: import('../../server/src/lib/context-projector').ProjectedMessage[];
-  usage: import('../../server/src/lib/context-projector').UsageTotals;
+  messages: import('../../server/src/lib/agent-record-types').ProjectedMessage[];
+  usage: import('../../server/src/lib/agent-record-types').UsageTotals;
   contextTokens: number;
-  config: import('../../server/src/lib/context-projector').ConfigSnapshot;
+  config: import('../../server/src/lib/agent-record-types').ConfigSnapshot;
   permission: { mode: import('../../server/src/lib/agent-record-types').PermissionMode | null };
   planMode: { active: boolean; id?: string };
-  goal: import('../../server/src/lib/context-projector').GoalSnapshot | null;
+  goal: import('../../server/src/lib/agent-record-types').GoalSnapshot | null;
   swarm: { active: boolean; trigger?: string };
 }

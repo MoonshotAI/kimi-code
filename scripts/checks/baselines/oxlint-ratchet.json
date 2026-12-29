@@ -146,7 +146,6 @@
     "packages/kap-server/test/sessions.test.ts": 3,
     "packages/migration-legacy/test/marker.test.ts": 1,
     "packages/product/test/session-rating.test.ts": 1,
-    "packages/product/test/survey-turns.test.ts": 1,
     "packages/remote-control/test/remote-control.test.ts": 1
   },
   "eslint/no-useless-constructor": {
