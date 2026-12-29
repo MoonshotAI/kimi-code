@@ -1,6 +1,5 @@
 import {
   applyCatalogProvider,
-  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   catalogProviderModels,
   CatalogFetchError,
   RegistryImportError,
@@ -35,8 +34,7 @@ import {
 import { TabbedModelSelectorComponent, type TabbedModelSelectorOptions } from '../components/dialogs/tabbed-model-selector';
 import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
-import { revokeCliBusinessMembership } from '../utils/business-membership';
-import { showProviderRefreshFailure } from '../utils/login-rejected';
+import { showProviderRefreshFailures } from '../utils/login-rejected';
 import { formatErrorMessage } from '../utils/event-payload';
 import { thinkingEffortToConfig } from '../utils/thinking-config';
 import { effectiveModelForHost, thinkingEffortText } from '../utils/model-switch';
@@ -133,22 +131,7 @@ async function reportProviderRefresh(
       change.removed > 0 ? 'warning' : undefined,
     );
   }
-  let membershipRevoked = false;
-  for (const failure of result.failed) {
-    if (
-      failure.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
-      failure.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
-    ) {
-      const message = revokeCliBusinessMembership(host);
-      host.showError(message);
-      membershipRevoked = true;
-      continue;
-    }
-    await showProviderRefreshFailure(host, failure);
-  }
-  if (membershipRevoked) {
-    await host.authFlow.waitForRevocationLogout?.();
-  }
+  await showProviderRefreshFailures(host, result.failed);
   if (result.changed.length === 0 && result.failed.length === 0) {
     const count = result.unchanged.length;
     host.showStatus(

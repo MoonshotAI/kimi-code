@@ -6,7 +6,6 @@ import { stripVTControlCharacters } from 'node:util';
 
 import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-account';
 import {
-  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   ErrorCodes,
   isKimiError,
   log,
@@ -150,7 +149,6 @@ import {
   type TuiMode,
 } from './config';
 import {
-  DEFAULT_OAUTH_PROVIDER_NAME,
   ERROR_STATUS_PREFIX,
   LLM_NOT_SET_MESSAGE,
   MAIN_AGENT_ID,
@@ -192,8 +190,7 @@ import { WorktreeCreationController } from './controllers/worktree-creation';
 import { WorktreeExitController } from './controllers/worktree-exit';
 import { WorktreePanelController } from './controllers/worktree-panel';
 import { installRainbowDance } from './easter-eggs/dance';
-import { revokeCliBusinessMembership } from './utils/business-membership';
-import { showProviderRefreshFailure } from './utils/login-rejected';
+import { showProviderRefreshFailures } from './utils/login-rejected';
 import { adaptPanelResponse } from './reverse-rpc/approval/adapter';
 import { ApprovalController } from './reverse-rpc/approval/controller';
 import { createApprovalRequestHandler } from './reverse-rpc/approval/handler';
@@ -1197,22 +1194,7 @@ export class KimiTUI {
           }),
         );
       }
-      let membershipRevoked = false;
-      for (const f of result.failed) {
-        if (
-          f.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
-          f.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
-        ) {
-          const message = revokeCliBusinessMembership(this);
-          this.showError(message);
-          membershipRevoked = true;
-          continue;
-        }
-        await showProviderRefreshFailure(this, f);
-      }
-      if (membershipRevoked) {
-        await this.authFlow.waitForRevocationLogout();
-      }
+      await showProviderRefreshFailures(this, result.failed);
       if (result.retired_default !== undefined) {
         await this.modelMigration.retire(result.retired_default);
       }

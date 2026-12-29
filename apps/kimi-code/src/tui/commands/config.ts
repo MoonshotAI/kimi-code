@@ -91,7 +91,7 @@ import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/renderi
 import type { TuiModeSwitchResult } from '../tui-renderer';
 import type { QueuedModelSwitch } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
-import { showProviderRefreshFailure } from '../utils/login-rejected';
+import { showProviderRefreshFailures } from '../utils/login-rejected';
 import { setMarkdownMermaidMode, type MermaidRenderMode } from '../utils/markdown-options';
 import {
   effectiveModelForHost,
@@ -523,9 +523,7 @@ async function refreshModelsForPicker(host: SlashCommandHost): Promise<void> {
       MODEL_PICKER_REFRESH_TIMEOUT_MS,
     );
     if (result === undefined) return;
-    for (const f of result.failed) {
-      await showProviderRefreshFailure(host, f);
-    }
+    await showProviderRefreshFailures(host, result.failed);
   } catch (error) {
     host.showStatus(
       t({
