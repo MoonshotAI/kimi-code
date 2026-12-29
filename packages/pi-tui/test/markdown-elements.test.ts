@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Chalk } from "chalk";
 import { Markdown, type MarkdownTheme } from "../src/components/markdown.ts";
 import { ScrollView } from "../src/components/scroll-view.ts";
-import { DOM_ELEMENT } from "../src/dom/ansi-component-element.ts";
+import { DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellAttr, CellBuffer } from "../src/dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
@@ -448,25 +448,48 @@ describe("Markdown elements", () => {
 		assert.strictEqual(highlighted.at(-1), "const x = 1;\nconst y = 2;");
 	});
 
-	it("asks for no frame of its own while it builds the tree of the frame being laid out", () => {
+	it("shows the text it is given without another change to the screen, also when it shows rendered lines", async () => {
 		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
-		let frames = 0;
-		const document = new TuiDocument({
-			requestRender: () => {
-				frames++;
-			},
-		});
-		const markdown = new Markdown("", 0, 0, defaultMarkdownTheme);
-		document.root.append(markdown[DOM_ELEMENT]());
-		const buffer = new CellBuffer(40, 60);
-		frames = 0;
-		for (let length = 1; length <= STREAMED.length; length++) {
-			markdown.setText(STREAMED.slice(0, length));
-			markdown[DOM_ELEMENT]();
-			layoutDocument(document, 40, 60);
-			paintDocument(document, buffer);
+		const chalk = new Chalk({ level: 3 });
+		for (const style of [undefined, { bgColor: (text: string) => chalk.bgHex("#1A1A1A")(text) }]) {
+			const markdown = new Markdown("first", 0, 0, defaultMarkdownTheme, style);
+			const tui = new TestTui(20, 2);
+			await tui.start();
+			tui.host.setLayoutRoot(new ScrollView(markdown, { scrollbar: "hidden" }));
+			assert.deepStrictEqual(await tui.draw(), ["first", ""]);
+			for (const text of ["second", "second **line**", ""]) {
+				markdown.setText(text);
+				await tui.flush();
+				assert.deepStrictEqual(tui.screen(), [text.replaceAll("**", ""), ""]);
+			}
+			tui.stop();
 		}
-		assert.strictEqual(frames, 0);
+	});
+
+	it("asks for no frame when it is given its text while the frame is being laid out", async (t) => {
+		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		const markdown = new Markdown("", 0, 0, defaultMarkdownTheme);
+		let length = 0;
+		const streamed: DomComponent = {
+			[DOM_ELEMENT]: () => {
+				markdown.setText(STREAMED.slice(0, length));
+				return markdown[DOM_ELEMENT]();
+			},
+			render: (width) => markdown.render(width),
+			invalidate: () => {},
+		};
+		const tui = new TestTui(40, 60);
+		try {
+			await tui.start();
+			tui.host.setLayoutRoot(new ScrollView(streamed, { scrollbar: "hidden" }));
+			await tui.draw();
+			const requested = t.mock.method(tui.host, "requestRender");
+			for (length = 1; length < STREAMED.length; length++) tui.host.renderNow();
+			assert.strictEqual(requested.mock.callCount(), 0);
+			assert.strictEqual((await tui.draw()).filter((row) => row !== "").at(-1), STREAMED.split("\n").at(-1));
+		} finally {
+			tui.stop();
+		}
 	});
 
 	it("renders a block only once for both emitters, and highlights its code only once", () => {

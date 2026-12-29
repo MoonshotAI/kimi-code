@@ -2,7 +2,7 @@ import { Marked, type Token, Tokenizer, type TokenizerExtension, type Tokens, ty
 import markedCjkFriendly from "marked-cjk-friendly";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../dom/ansi-component-element.ts";
 import { charStyleFromAnsi } from "../dom/ansi-style.ts";
-import { Box, type Element, ensureExtras, invalidateLayout, layoutSymbol } from "../dom/element.ts";
+import { Box, type Element, ensureExtras, invalidateLayout, layoutSymbol, rootOf } from "../dom/element.ts";
 import { TextBlock } from "../dom/text.ts";
 import { renderLatex } from "../latex.ts";
 import { getCapabilities, hyperlink, isImageLine } from "../terminal-image.ts";
@@ -578,11 +578,14 @@ export class Markdown implements DomComponent {
 	}
 
 	setText(text: string): void {
+		const shown = this.elementsShowLines ? this.text : this.elementText;
 		this.text = text;
 		this.clearRenderCache();
-		if (this.elementRoot && !this.elementsShowLines && this.elementText !== this.text) {
-			this.updateElements(this.elementRoot);
-		}
+		if (!this.elementRoot || shown === text) return;
+		if (!this.elementsShowLines) this.updateElements(this.elementRoot);
+		const { extras } = rootOf(this.elementRoot)[layoutSymbol];
+		// A component may set the text as it is laid out, and the frame being laid out shows it.
+		if (!extras?.layingOut) extras?.host?.requestRender();
 	}
 
 	/** Shows the text in `theme` from the next render on, in the elements it shows it in now where they can take it. */
