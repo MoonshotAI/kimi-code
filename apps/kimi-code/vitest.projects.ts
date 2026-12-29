@@ -4,8 +4,6 @@ const appRoot = import.meta.dirname;
 const srcAlias = { find: '@', replacement: resolve(appRoot, 'src') };
 const setupFiles = ['test/setup.ts'];
 
-const SAME_CELLS_OTHER_BYTES =
-  'asserts the bytes TuiAltScreen writes for the current search match, ESC[1;7m<match>ESC[22;27m; TuiDomScreen closes that style with ESC[0m and puts the same cells on screen';
 const NO_COMPONENT_OVERLAYS =
   'carries an overlay of components into the fullscreen host, which TuiDomScreen does not draw: the app shows its panels there as Popovers';
 const PIN_MEASURED_BY_LINE_HEIGHTS =
@@ -40,10 +38,6 @@ export const kimiCodeProjects = [
       setupFiles: [...setupFiles, 'test/setup-tui-dom.ts'],
       provide: {
         tuiDomSkips: {
-          'test/tui/fullscreen-layout.test.ts > fullscreen layout > summarizes only the current message, jumps to its start, and searches the original text':
-            SAME_CELLS_OTHER_BYTES,
-          'test/tui/fullscreen-layout.test.ts > fullscreen layout > searches only the transcript and highlights the original first line where the pill would appear':
-            SAME_CELLS_OTHER_BYTES,
           'test/tui/fullscreen-layout.test.ts > fullscreen layout > updates the candidate position and wrapping after a width change':
             PIN_MEASURED_BY_LINE_HEIGHTS,
           'test/tui/fullscreen-layout.test.ts > fullscreen layout > commits the resumed pill in one frame without moving the follow position during correction':

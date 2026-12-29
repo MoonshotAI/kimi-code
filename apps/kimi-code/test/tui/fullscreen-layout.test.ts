@@ -139,6 +139,23 @@ function screenRows(vt: VirtualTerminal): string[] {
   return vt.getViewport().map((row) => stripAnsi(row).trimEnd());
 }
 
+function boldInverseRuns(vt: VirtualTerminal): string[] {
+  const runs: string[] = [];
+  for (let y = 0; y < vt.rows; y++) {
+    let text = '';
+    for (let x = 0; x <= vt.columns; x++) {
+      const cell = x < vt.columns ? vt.getCell(x, y) : undefined;
+      if (cell?.bold && cell.inverse) {
+        text += cell.chars;
+      } else if (text !== '') {
+        runs.push(text);
+        text = '';
+      }
+    }
+  }
+  return runs;
+}
+
 function sameBackgrounds(vt: VirtualTerminal, a: number, b: number): boolean {
   return Array.from({ length: vt.columns }, (_, x) => vt.getCell(x, a)).every((cell, x) => {
     const other = vt.getCell(x, b);
@@ -366,16 +383,13 @@ describe('fullscreen layout', () => {
 
     alt.scrollToBottom();
     await vt.waitForRender();
-    const write = vi.spyOn(vt, 'write');
     vt.sendInput('\u001B[102;6u');
     vt.sendInput('four');
     await vt.waitForRender();
     expect(vt.getViewport().some((line) => line.includes('1/1'))).toBe(true);
     expect(pillLines(state)).toEqual([]);
     expect(vt.getViewport().some((line) => stripAnsi(line).includes('❯ four'))).toBe(true);
-    expect(write.mock.calls.some(([data]) => data.includes('\u001B[1;7mfour\u001B[22;27m'))).toBe(
-      true,
-    );
+    expect(boldInverseRuns(vt)).toEqual(['four']);
     alt.scrollToTop();
     alt.scrollBy(8);
     await vt.waitForRender();
@@ -442,15 +456,12 @@ describe('fullscreen layout', () => {
     state.transcriptContainer.addChild(new Text('body\n'.repeat(40), 0, 0));
     const alt = state.ui as TuiAltScreen;
     alt.renderNow();
-    const write = vi.spyOn(vt, 'write');
     vt.sendInput('\u001B[102;6u');
     vt.sendInput('needle');
     await vt.waitForRender();
     expect(vt.getViewport().some((line) => line.includes('1/1'))).toBe(true);
     expect(pillLines(state)).toEqual([]);
-    expect(write.mock.calls.some(([data]) => data.includes('\u001B[1;7mneedle\u001B[22;27m'))).toBe(
-      true,
-    );
+    expect(boldInverseRuns(vt)).toEqual(['needle']);
 
     alt.scrollToTop();
     alt.scrollBy(2);
@@ -459,15 +470,12 @@ describe('fullscreen layout', () => {
     expect(pillLines(state)).toEqual([]);
     expect(vt.getViewport()[0]).toContain('needle question');
 
-    write.mockClear();
     alt.scrollToBottom();
     await vt.waitForRender();
     expect(pillLines(state)).toHaveLength(1);
     expect(vt.getViewport()[0]).toContain('needle question');
     expect(vt.getViewport().some((line) => line.includes('1/1'))).toBe(true);
-    expect(
-      write.mock.calls.every(([data]) => !data.includes('\u001B[1;7mneedle\u001B[22;27m')),
-    ).toBe(true);
+    expect(boldInverseRuns(vt)).toEqual([]);
     alt.stop();
   });
 
