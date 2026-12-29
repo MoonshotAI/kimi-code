@@ -541,6 +541,19 @@ export interface CoordinatorRecord extends ModelUse {
   readonly waitReason?: ThreadWaitReason;
 }
 
+export type ProjectThreadPullRequestState = 'open' | 'draft' | 'merged' | 'closed';
+
+export interface ProjectThreadPullRequestLink {
+  readonly url: string;
+  readonly kind: 'pr' | 'mr';
+  readonly number: number;
+}
+
+export interface ProjectThreadPullRequestSummary extends ProjectThreadPullRequestLink {
+  readonly title?: string;
+  readonly state: ProjectThreadPullRequestState | null;
+}
+
 export interface ProjectThreadRecord extends ModelUse {
   readonly id: string;
   readonly title: string;
@@ -564,6 +577,8 @@ export interface ProjectThreadRecord extends ModelUse {
   readonly mainFolderChanges?: ThreadMainFolderChanges;
   readonly usage?: ThreadUsage;
   readonly browser?: ThreadBrowserState;
+  /** Bound PR/MR identities only; their live status stays in memory and never touches updatedAt. */
+  readonly linkedPullRequests?: readonly ProjectThreadPullRequestLink[];
   /** Absent while nothing was measured or the model has no known limit. */
   readonly context?: ThreadContext;
   readonly compactions?: readonly ThreadCompaction[];

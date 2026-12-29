@@ -15,6 +15,7 @@ import {
   type GitScopedDiffOptions,
   type GitStatusOptions,
   type GitUnavailableReason,
+  type PullRequestDetailsLookup,
   IGitService,
   READ_ONLY_GIT_ENV,
 } from './git';
@@ -35,7 +36,10 @@ import {
   parseNumstatZ,
   parsePorcelain,
   parsePorcelainV2,
+  parseMergeRequestDetails,
+  parseMergeRequestUrl,
   parsePullRequest,
+  parsePullRequestDetails,
 } from './gitParsers';
 import { findGitWorkTree, type GitWorkTree } from './workTree';
 
@@ -358,6 +362,32 @@ export class GitService implements IGitService {
     const branch = await this.currentBranch(cwd);
     if (branch === null) throw this.gitUnavailable(cwd, 'not a git work tree');
     return this.readPullRequest(cwd, branch, options);
+  }
+
+  async pullRequestDetails(cwd: string, selector?: string): Promise<PullRequestDetailsLookup> {
+    const res = await this.runCommand(
+      'gh',
+      ['pr', 'view', ...(selector !== undefined ? [selector] : []), '--json', 'number,url,title,state,isDraft'],
+      cwd,
+      {
+        env: { GH_NO_UPDATE_NOTIFIER: '1', GH_PROMPT_DISABLED: '1' },
+        timeoutMs: PR_SPAWN_TIMEOUT_MS,
+        shareKey: selector ?? '',
+      },
+    );
+    return classifyPullRequestDetails(res);
+  }
+
+  async mergeRequestDetails(cwd: string, url: string): Promise<PullRequestDetailsLookup> {
+    const parsed = parseMergeRequestUrl(url);
+    if (parsed === null) return { pullRequest: null, status: 'failed', error: `Invalid merge request URL: ${url}` };
+    const res = await this.runCommand(
+      'glab',
+      ['mr', 'view', String(parsed.iid), '-R', parsed.repoUrl, '--output', 'json'],
+      cwd,
+      { timeoutMs: PR_SPAWN_TIMEOUT_MS, shareKey: parsed.url },
+    );
+    return classifyMergeRequestDetails(res, parsed.url);
   }
 
   async diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse> {
@@ -992,6 +1022,44 @@ function classifyPullRequestLookup(result: RunResult): FsPullRequestLookup {
   }
   if (GH_NO_PULL_REQUEST.test(result.stderr)) return { pullRequest: null, status: 'none' };
   return { pullRequest: null, status: 'failed', error: commandFailure('gh pr view', result) };
+}
+
+const GLAB_NOT_SIGNED_IN =
+  /not authenticated|authentication required|unauthorized|401\b|403\b|please run glab auth login|glab auth login/i;
+const GLAB_NO_MR = /merge request.*not found|404\b.*not found|no merge requests found/i;
+
+function classifyPullRequestDetails(result: RunResult): PullRequestDetailsLookup {
+  if (result.unavailable === true) return { pullRequest: null, status: 'unavailable' };
+  if (result.timedOut === true) {
+    return { pullRequest: null, status: 'failed', error: commandFailure('gh pr view', result) };
+  }
+  if (result.exitCode === 0) {
+    const pullRequest = parsePullRequestDetails(result.stdout);
+    return pullRequest === null
+      ? { pullRequest: null, status: 'failed', error: result.stdout.trim() }
+      : { pullRequest, status: 'found' };
+  }
+  if (result.exitCode === 4 || GH_NOT_SIGNED_IN.test(result.stderr)) {
+    return { pullRequest: null, status: 'unavailable' };
+  }
+  if (GH_NO_PULL_REQUEST.test(result.stderr)) return { pullRequest: null, status: 'none' };
+  return { pullRequest: null, status: 'failed', error: commandFailure('gh pr view', result) };
+}
+
+function classifyMergeRequestDetails(result: RunResult, fallbackUrl: string): PullRequestDetailsLookup {
+  if (result.unavailable === true) return { pullRequest: null, status: 'unavailable' };
+  if (result.timedOut === true) {
+    return { pullRequest: null, status: 'failed', error: commandFailure('glab mr view', result) };
+  }
+  if (result.exitCode === 0) {
+    const pullRequest = parseMergeRequestDetails(result.stdout, fallbackUrl);
+    return pullRequest === null
+      ? { pullRequest: null, status: 'failed', error: result.stdout.trim() }
+      : { pullRequest, status: 'found' };
+  }
+  if (GLAB_NOT_SIGNED_IN.test(result.stderr)) return { pullRequest: null, status: 'unavailable' };
+  if (GLAB_NO_MR.test(result.stderr)) return { pullRequest: null, status: 'none' };
+  return { pullRequest: null, status: 'failed', error: commandFailure('glab mr view', result) };
 }
 
 interface RunOptions {

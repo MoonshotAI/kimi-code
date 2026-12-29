@@ -2275,7 +2275,7 @@ GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_mess
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pending_messages[]: object closed
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.threads: array
-GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.threads[]: shape 64e44134
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.threads[]: shape c5d6d40e
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data: object closed
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.details: any optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.msg: string
@@ -2725,7 +2725,7 @@ PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request.title: string mi
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} request: object
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200: oneOf
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.code: enum 0
-PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data: shape 64e44134
+PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.data: shape c5d6d40e
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.details: any optional
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.msg: string
 PATCH /api/v1/sessions/{session_id}/threads/{thread_id} response 200<code=0>.request_id: string
@@ -5358,6 +5358,8 @@ POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.model_fallb
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.model_switches: array optional
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.model_switches[]: shape fe7bc1e4
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.permission_mode: enum "auto"|"yolo" optional
+POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pull_requests: array optional
+POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.pull_requests[]: shape 3ecccb14
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.role: string optional
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.role_name: string optional
 POST /api/v1/sessions/{session_id}/threads response 200<code=0>.data.role_prompt: string optional
@@ -5415,7 +5417,7 @@ POST /api/v1/sessions/{session_id}/threads:continue request: object
 POST /api/v1/sessions/{session_id}/threads:continue response 200: oneOf
 POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.code: enum 0
 POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.data.threads: array
-POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.data.threads[]: shape 64e44134
+POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.data.threads[]: shape c5d6d40e
 POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.data: object closed
 POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.details: any optional
 POST /api/v1/sessions/{session_id}/threads:continue response 200<code=0>.msg: string
@@ -8209,6 +8211,11 @@ shape 3a0bc7bd.request_id: string
 shape 3c3e0d22.data: string minLength=1
 shape 3c3e0d22.kind: enum "base64"
 shape 3c3e0d22.media_type: string minLength=1
+shape 3ecccb14.kind: enum "mr"|"pr"
+shape 3ecccb14.number: integer minimum=0 maximum=9007199254740991 exclusiveMinimum=true
+shape 3ecccb14.state: enum "closed"|"draft"|"merged"|"open" nullable
+shape 3ecccb14.title: string optional
+shape 3ecccb14.url: string
 shape 3fb7704d.code: enum 40410
 shape 3fb7704d.data: enum null nullable
 shape 3fb7704d.details: any optional
@@ -8353,63 +8360,6 @@ shape 647cc887.data: enum null nullable
 shape 647cc887.details: any optional
 shape 647cc887.msg: string
 shape 647cc887.request_id: string
-shape 64e44134.brief: string
-shape 64e44134.browser: shape 40d70560 optional
-shape 64e44134.compactions: array optional
-shape 64e44134.compactions[]: shape 8f1f4450
-shape 64e44134.created_at: any
-shape 64e44134.disallowed_tools: array optional
-shape 64e44134.disallowed_tools[]: string
-shape 64e44134.effective_permission_mode: enum "auto"|"yolo"
-shape 64e44134.id: string minLength=1
-shape 64e44134.last_summary: string optional
-shape 64e44134.last_turn: shape 5e28b27b optional
-shape 64e44134.main_folder_changes.at: any
-shape 64e44134.main_folder_changes.files: array
-shape 64e44134.main_folder_changes.files[]: string
-shape 64e44134.main_folder_changes: object closed optional
-shape 64e44134.model: string optional
-shape 64e44134.model_switches: array optional
-shape 64e44134.model_switches[]: shape fe7bc1e4
-shape 64e44134.permission_mode: enum "auto"|"yolo" optional
-shape 64e44134.role: string optional
-shape 64e44134.role_name: string optional
-shape 64e44134.role_prompt: string optional
-shape 64e44134.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
-shape 64e44134.status_note: string optional
-shape 64e44134.thinking: string optional
-shape 64e44134.title: string minLength=1
-shape 64e44134.turn_intro: string optional
-shape 64e44134.turn_progress: array optional
-shape 64e44134.turn_progress[].content: string minLength=1
-shape 64e44134.turn_progress[].status: enum "completed"|"in_progress"|"pending"
-shape 64e44134.turn_progress[]: object closed
-shape 64e44134.updated_at: any
-shape 64e44134.usage: shape d9a78454 optional
-shape 64e44134.wait_reason: oneOf optional
-shape 64e44134.wait_reason<#0>.kind: enum "slot"
-shape 64e44134.wait_reason<#0>: object closed
-shape 64e44134.wait_reason<#1>.kind: enum "disk"
-shape 64e44134.wait_reason<#1>.needed_bytes: integer minimum=0 maximum=9007199254740991 optional
-shape 64e44134.wait_reason<#1>: object closed
-shape 64e44134.wait_reason<#2>.kind: enum "usage_limit"
-shape 64e44134.wait_reason<#2>.resume_at: any optional
-shape 64e44134.wait_reason<#2>: object closed
-shape 64e44134.wait_reason<#3>.kind: enum "worktree"
-shape 64e44134.wait_reason<#3>.step: enum "creating"|"setup"
-shape 64e44134.wait_reason<#3>: object closed
-shape 64e44134.wait_reason<#4>.kind: enum "offline"
-shape 64e44134.wait_reason<#4>.retry_at: any optional
-shape 64e44134.wait_reason<#4>: object closed
-shape 64e44134.workspace: oneOf optional
-shape 64e44134.workspace<#0>.kind: enum "main"
-shape 64e44134.workspace<#0>.path: string minLength=1
-shape 64e44134.workspace<#0>: object closed
-shape 64e44134.workspace<#1>.kind: enum "folder"
-shape 64e44134.workspace<#1>.path: string minLength=1
-shape 64e44134.workspace<#1>: object closed
-shape 64e44134.workspace<#2>: shape de2962f9
-shape 64e44134.wrap_up: shape a45f4eea optional
 shape 66f6d26f.id: string minLength=1 optional
 shape 66f6d26f.kind: const "url"
 shape 66f6d26f.url: string minLength=1
@@ -8859,6 +8809,65 @@ shape c5ac1e84.excluded: array
 shape c5ac1e84.excluded[]: string
 shape c5ac1e84.id: string minLength=1
 shape c5ac1e84.url: string minLength=1
+shape c5d6d40e.brief: string
+shape c5d6d40e.browser: shape 40d70560 optional
+shape c5d6d40e.compactions: array optional
+shape c5d6d40e.compactions[]: shape 8f1f4450
+shape c5d6d40e.created_at: any
+shape c5d6d40e.disallowed_tools: array optional
+shape c5d6d40e.disallowed_tools[]: string
+shape c5d6d40e.effective_permission_mode: enum "auto"|"yolo"
+shape c5d6d40e.id: string minLength=1
+shape c5d6d40e.last_summary: string optional
+shape c5d6d40e.last_turn: shape 5e28b27b optional
+shape c5d6d40e.main_folder_changes.at: any
+shape c5d6d40e.main_folder_changes.files: array
+shape c5d6d40e.main_folder_changes.files[]: string
+shape c5d6d40e.main_folder_changes: object closed optional
+shape c5d6d40e.model: string optional
+shape c5d6d40e.model_switches: array optional
+shape c5d6d40e.model_switches[]: shape fe7bc1e4
+shape c5d6d40e.permission_mode: enum "auto"|"yolo" optional
+shape c5d6d40e.pull_requests: array optional
+shape c5d6d40e.pull_requests[]: shape 3ecccb14
+shape c5d6d40e.role: string optional
+shape c5d6d40e.role_name: string optional
+shape c5d6d40e.role_prompt: string optional
+shape c5d6d40e.status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
+shape c5d6d40e.status_note: string optional
+shape c5d6d40e.thinking: string optional
+shape c5d6d40e.title: string minLength=1
+shape c5d6d40e.turn_intro: string optional
+shape c5d6d40e.turn_progress: array optional
+shape c5d6d40e.turn_progress[].content: string minLength=1
+shape c5d6d40e.turn_progress[].status: enum "completed"|"in_progress"|"pending"
+shape c5d6d40e.turn_progress[]: object closed
+shape c5d6d40e.updated_at: any
+shape c5d6d40e.usage: shape d9a78454 optional
+shape c5d6d40e.wait_reason: oneOf optional
+shape c5d6d40e.wait_reason<#0>.kind: enum "slot"
+shape c5d6d40e.wait_reason<#0>: object closed
+shape c5d6d40e.wait_reason<#1>.kind: enum "disk"
+shape c5d6d40e.wait_reason<#1>.needed_bytes: integer minimum=0 maximum=9007199254740991 optional
+shape c5d6d40e.wait_reason<#1>: object closed
+shape c5d6d40e.wait_reason<#2>.kind: enum "usage_limit"
+shape c5d6d40e.wait_reason<#2>.resume_at: any optional
+shape c5d6d40e.wait_reason<#2>: object closed
+shape c5d6d40e.wait_reason<#3>.kind: enum "worktree"
+shape c5d6d40e.wait_reason<#3>.step: enum "creating"|"setup"
+shape c5d6d40e.wait_reason<#3>: object closed
+shape c5d6d40e.wait_reason<#4>.kind: enum "offline"
+shape c5d6d40e.wait_reason<#4>.retry_at: any optional
+shape c5d6d40e.wait_reason<#4>: object closed
+shape c5d6d40e.workspace: oneOf optional
+shape c5d6d40e.workspace<#0>.kind: enum "main"
+shape c5d6d40e.workspace<#0>.path: string minLength=1
+shape c5d6d40e.workspace<#0>: object closed
+shape c5d6d40e.workspace<#1>.kind: enum "folder"
+shape c5d6d40e.workspace<#1>.path: string minLength=1
+shape c5d6d40e.workspace<#1>: object closed
+shape c5d6d40e.workspace<#2>: shape de2962f9
+shape c5d6d40e.wrap_up: shape a45f4eea optional
 shape c8fef53e.code: enum 50001
 shape c8fef53e.data: enum null nullable
 shape c8fef53e.details: any optional

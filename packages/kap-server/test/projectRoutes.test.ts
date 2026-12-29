@@ -809,6 +809,7 @@ describe('project routes', () => {
       usage: USAGE,
       compactions: [{ id: 'c', state: 'failed', reason: 'R', at: AT }],
       browser: { browserId: 'b', url: 'https://x', activity: 'Clicking', control: 'user' },
+      linkedPullRequests: [{ url: 'https://github.com/o/r/pull/12', kind: 'pr', number: 12 }],
       createdAt: AT, updatedAt: AT,
     };
 
@@ -841,6 +842,7 @@ describe('project routes', () => {
         main_folder_changes: { files: ['a.ts'], at: AT_ISO },
         usage: WIRE_USAGE,
         browser: { browser_id: 'b', url: 'https://x', activity: 'Clicking', control: 'user' },
+        pull_requests: [{ url: 'https://github.com/o/r/pull/12', kind: 'pr', number: 12, state: null }],
         compactions: [{ id: 'c', state: 'failed', reason: 'R', at: AT_ISO }],
       });
       expect(data.threads.slice(1).map((thread) => thread['wait_reason'])).toEqual([

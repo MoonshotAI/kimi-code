@@ -3472,6 +3472,14 @@ export interface AppThreadModelSwitch {
 
 export type AppThreadPermissionMode = 'yolo' | 'auto';
 
+export interface AppProjectThreadPullRequest {
+  url: string;
+  kind: 'pr' | 'mr';
+  number: number;
+  title?: string;
+  state: 'open' | 'draft' | 'merged' | 'closed' | null;
+}
+
 export interface AppProjectThread {
   id: string;
   title: string;
@@ -3497,6 +3505,7 @@ export interface AppProjectThread {
   mainFolderChanges?: AppThreadMainFolderChanges;
   usage?: AppThreadUsage;
   browser?: AppThreadBrowserState;
+  pullRequests?: AppProjectThreadPullRequest[];
   compactions?: AppThreadCompaction[];
   createdAt: string;
   updatedAt: string;

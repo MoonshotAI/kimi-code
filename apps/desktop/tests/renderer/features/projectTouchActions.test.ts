@@ -23,7 +23,6 @@ describe('actions of the Projects screens without a mouse', () => {
   const revealing = files.filter((file) => REVEALS_ON_HOVER.test(readFileSync(`${source}${file}`, 'utf8')));
 
   it('finds the files that reveal something on hover', () => {
-    expect(revealing).toContain('projects/ThreadRow.vue');
     expect(revealing).toContain('chat/ProjectMessage.vue');
   });
 
@@ -34,7 +33,6 @@ describe('actions of the Projects screens without a mouse', () => {
   it.each([
     ['chat/ProjectMessage.vue', '.pm-now'],
     ['chat/ChatPane.vue', '.u-forward-now'],
-    ['projects/ThreadRow.vue', '.thread-row-more'],
     ['projects/details-common.css', '.dt-acts'],
     ['projects/FileTile.vue', '.file-tile-acts'],
     ['sidebar/ProjectRows.vue', '.project-acts'],

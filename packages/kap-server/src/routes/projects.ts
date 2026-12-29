@@ -1089,6 +1089,7 @@ function registerThreadRoutes(app: ProjectsRouteHost, core: Scope): void {
         const session = await requireSession(core, req.params.session_id);
         const service = session.accessor.get(ISessionThreadsService);
         const threads = await service.list();
+        service.refreshPullRequests?.();
         const pending = session.accessor.get(ISessionMessagingService).listPendingMessages();
         return {
           session_id: req.params.session_id,
@@ -1454,7 +1455,11 @@ async function releasedWorktree(
 }
 
 function wireThread(service: ISessionThreadsService, thread: ProjectThreadRecord) {
-  return toWireProjectThread(thread, service.permissionModeOf(thread.id));
+  return toWireProjectThread(
+    thread,
+    service.permissionModeOf(thread.id),
+    service.pullRequestsOf?.(thread.id),
+  );
 }
 
 function threadPatchOf(body: UpdateSessionThreadRequest): ConfigureProjectThreadInput {

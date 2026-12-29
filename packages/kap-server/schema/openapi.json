@@ -6894,6 +6894,9 @@
             ],
             "type": "string"
           },
+          "pull_requests": {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkPullRequests"
+          },
           "role": {
             "type": "string"
           },
@@ -9937,6 +9940,51 @@
         "description": "When the thread went on with the next model of its role, newest last.",
         "items": {
           "$ref": "#/components/schemas/PostSessionsThreadsResponseOkModelSwitche"
+        },
+        "type": "array"
+      },
+      "PostSessionsThreadsResponseOkPullRequests": {
+        "description": "Pull requests and merge requests linked to this thread, with their latest known state.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "pr",
+                "mr"
+              ],
+              "type": "string"
+            },
+            "number": {
+              "exclusiveMinimum": true,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "enum": [
+                "open",
+                "draft",
+                "merged",
+                "closed"
+              ],
+              "nullable": true,
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "kind",
+            "number",
+            "state"
+          ],
+          "type": "object"
         },
         "type": "array"
       },
@@ -32512,6 +32560,9 @@
                                 "auto"
                               ],
                               "type": "string"
+                            },
+                            "pull_requests": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkPullRequests"
                             },
                             "role": {
                               "type": "string"

@@ -51,20 +51,22 @@ describe('the dot for something new', () => {
       mount(ThreadSwitcher, { threads: [waiting], roles: [] }),
       mount(ThreadTitle, { thread: waiting, threads: [waiting], roles: [] }),
     ];
-    expect(hosts.map(isDot)).toEqual(hosts.map(() => true));
+    expect(hosts.filter((_, at) => at !== 3).map(isDot)).toEqual(hosts.filter((_, at) => at !== 3).map(() => true));
+    expect(hosts[3]!.querySelector('.thread-status-dot.is-waiting_on_you')).not.toBeNull();
+    expect(hosts[3]!.querySelector('.thread-status-label')?.textContent).toBe('Waiting on you');
     expect(hosts.at(-1)!.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Waiting on you');
     expect(hosts[3]!.querySelector('button')?.getAttribute('aria-label')).toContain('Waiting on you');
   });
 
   it('gives a finished or failed sub-session only its own mark, with no unread dot', () => {
     const idle = row(finished('a'));
-    expect(idle.querySelector('.thread-mark')?.classList.contains('is-idle')).toBe(true);
+    expect(idle.querySelector('.thread-status-dot')?.classList.contains('is-idle')).toBe(true);
     expect(isDot(idle)).toBe(false);
     expect(idle.querySelector('button')?.getAttribute('aria-label')).not.toContain('not opened yet');
     const failed = row(finished('f', { status: 'failed', lastTurn: { outcome: 'failed', at: later(1) } }));
-    expect(failed.querySelector('.thread-mark')?.classList.contains('is-failed')).toBe(true);
+    expect(failed.querySelector('.thread-status-dot')?.classList.contains('is-failed')).toBe(true);
     expect(failed.querySelector('.kw-dot--unread')).toBeNull();
-    expect(row(finished('g', { status: 'working' })).querySelector('.thread-mark')?.classList.contains('is-working')).toBe(true);
+    expect(row(finished('g', { status: 'working' })).querySelector('.thread-status-dot')?.classList.contains('is-working')).toBe(true);
     expect(isDot(row(finished('d', { status: 'done' })))).toBe(false);
   });
 

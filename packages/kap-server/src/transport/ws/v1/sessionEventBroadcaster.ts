@@ -674,6 +674,16 @@ export class SessionEventBroadcaster {
           }));
         }),
       );
+      if (threads.onDidChangePullRequests !== undefined) {
+        subs.push(
+          threads.onDidChangePullRequests((event) => {
+            this.enqueueGlobal('session.threads.updated', () => ({
+              type: 'session.threads.updated',
+              session_id: event.sessionId,
+            }));
+          }),
+        );
+      }
       try {
         const messaging = session.accessor.get(ISessionMessagingService);
         subs.push(

@@ -268,8 +268,24 @@ interface FakeLiveSessionMeta {
   readonly fields: Record<string, unknown>;
 }
 
+function makeEventSource<T>() {
+  const listeners = new Set<(event: T) => void>();
+  return {
+    event: (handler: (event: T) => void) => {
+      listeners.add(handler);
+      return { dispose: () => { listeners.delete(handler); } };
+    },
+    fire: (payload: T) => {
+      for (const handler of [...listeners]) handler(payload);
+    },
+    count: () => listeners.size,
+  };
+}
+
 class FakeLifecycle {
   readonly threadIds = new Map<string, string>();
+  readonly threadsUpdated = makeEventSource<{ sessionId: string; threadId?: string }>();
+  readonly pullRequestsUpdated = makeEventSource<{ sessionId: string; threadId?: string }>();
   readonly handles: FakeAgentHandle[] = [];
   readonly workView: FakeSessionActivityView;
   visibility?: readonly ClientKind[];
@@ -522,7 +538,11 @@ function makeCore(
       get: (t: unknown) => {
         if (t === IAgentLifecycleService) return lifecycle;
         if (t === ISessionActivityView) return lifecycle.workView;
-        if (t === ISessionThreadsService) return { threadIdOf: (agentId: string) => lifecycle.threadIds.get(agentId) };
+        if (t === ISessionThreadsService) return {
+          threadIdOf: (agentId: string) => lifecycle.threadIds.get(agentId),
+          onDidChangeThreads: lifecycle.threadsUpdated.event,
+          onDidChangePullRequests: lifecycle.pullRequestsUpdated.event,
+        };
         if (t === ISessionMetadata) {
           return {
             read: async () => ({ agents: metaAgents, ...lifecycle.meta?.fields }),
@@ -1104,6 +1124,19 @@ describe('SessionEventBroadcaster', () => {
   });
 
   describe('global fan-out to unsubscribed connections', () => {
+    it('turns thread pull request status changes into session.threads.updated without changing the event type', async () => {
+      const lc = openSession('s1');
+      const view = collectingTarget();
+      bc.addGlobalTarget(view.target);
+      expect(lc.pullRequestsUpdated.count()).toBe(1);
+
+      lc.pullRequestsUpdated.fire({ sessionId: 's1' });
+      await vi.waitFor(() => expect(view.envelopes.some((frame) => frame.type === 'session.threads.updated')).toBe(true));
+      const frame = view.envelopes.find((item) => item.type === 'session.threads.updated')!;
+      expect(frame).toMatchObject({ type: 'session.threads.updated', session_id: 's1' });
+    });
+
+
     it('delivers event.session.created to a global-only target that never subscribed', async () => {
       sessions.set('s1', new FakeLifecycle());
 

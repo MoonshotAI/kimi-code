@@ -15,6 +15,7 @@ import {
   type ProjectRoleEntry,
   type ProjectSnapshot,
   type ProjectThreadCounts as CoreProjectThreadCounts,
+  type ProjectThreadPullRequestSummary,
   type ProjectThreadRecord,
   type ProjectUsage as CoreProjectUsage,
   type ProjectDailyUsageReport as CoreProjectDailyUsageReport,
@@ -413,7 +414,10 @@ function disallowedToolsOf({ disallowedTools, roleLimits }: ProjectThreadRecord)
 export function toWireProjectThread(
   thread: ProjectThreadRecord,
   effectivePermissionMode: ThreadPermissionMode,
+  pullRequests?: readonly ProjectThreadPullRequestSummary[],
 ): ProjectThread {
+  const linkedPullRequests: readonly ProjectThreadPullRequestSummary[] | undefined =
+    pullRequests ?? thread.linkedPullRequests?.map((link) => ({ ...link, state: null }));
   return {
     id: thread.id,
     title: thread.title,
@@ -445,6 +449,16 @@ export function toWireProjectThread(
         : { files: [...thread.mainFolderChanges.files], at: iso(thread.mainFolderChanges.at) },
     usage: thread.usage === undefined ? undefined : toWireThreadUsage(thread.usage),
     browser: thread.browser === undefined ? undefined : toWireBrowserState(thread.browser),
+    pull_requests:
+      linkedPullRequests === undefined || linkedPullRequests.length === 0
+        ? undefined
+        : linkedPullRequests.map((item) => ({
+            url: item.url,
+            kind: item.kind,
+            number: item.number,
+            title: item.title,
+            state: item.state,
+          })),
     compactions: thread.compactions?.map((item) => ({ ...item, at: iso(item.at) })),
     created_at: iso(thread.createdAt),
     updated_at: iso(thread.updatedAt),

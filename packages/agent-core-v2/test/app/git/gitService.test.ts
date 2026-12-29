@@ -2063,3 +2063,120 @@ describe('locateCheckout', () => {
     expectTypeOf(degraded?.checkoutRoot).toEqualTypeOf<AbsoluteDir | undefined>();
   });
 });
+
+describe('GitService pullRequestDetails and mergeRequestDetails', () => {
+  let cwd: string;
+  let disposables: DisposableStore;
+  let ix: TestInstantiationService;
+  let service: IGitService;
+
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), 'git-pr-details-'));
+    disposables = new DisposableStore();
+    const process = new HostProcessService();
+    const environment = { process } as unknown as Environment;
+    ix = createServices(disposables, {
+      additionalServices: (reg) => {
+        reg.define(IHostProcessService, HostProcessService);
+        reg.define(IHostFileSystem, HostFileSystem);
+        reg.definePartialInstance(IEnvironmentService, {
+          _serviceBrand: undefined,
+          inspect: () => environment,
+          acquire: () => ({ environment, track: (resource) => resource, dispose: () => {} }),
+          acquireWhenReady: async () => ({ environment, track: (resource) => resource, dispose: () => {} }),
+        });
+        reg.define(IGitService, GitService);
+      },
+    });
+    service = ix.get(IGitService);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    disposables.dispose();
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  function installCli(name: 'gh' | 'glab', stdout: string, stderr = '', exitCode = 0): void {
+    const binDir = mkdtempSync(join(tmpdir(), `fake-${name}-`));
+    writeFileSync(
+      join(binDir, name),
+      [
+        '#!/bin/sh',
+        ...(stdout === '' ? [] : [`printf '%s\\n' '${stdout}'`]),
+        ...(stderr === '' ? [] : [`printf '%s\\n' '${stderr}' >&2`]),
+        `exit ${exitCode}`,
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    vi.stubEnv('PATH', `${binDir}${delimiter}${process.env['PATH'] ?? ''}`);
+    onTestFinished(() => rmSync(binDir, { recursive: true, force: true }));
+  }
+
+  it('queries a PR by full URL with title and draft state and preserves the existing pullRequestLookup argv', async () => {
+    installCli('gh', '{"number":7,"url":"https://ghe.corp.test/acme/repo/pull/7","title":"Fix login","state":"OPEN","isDraft":true}');
+    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    await expect(service.pullRequestDetails?.(cwd, 'https://ghe.corp.test/acme/repo/pull/7')).resolves.toEqual({
+      status: 'found',
+      pullRequest: {
+        number: 7,
+        url: 'https://ghe.corp.test/acme/repo/pull/7',
+        title: 'Fix login',
+        state: 'draft',
+      },
+    });
+    expect(commandLines(spawn.mock.calls)).toEqual([
+      'gh pr view https://ghe.corp.test/acme/repo/pull/7 --json number,url,title,state,isDraft',
+    ]);
+
+    await service.pullRequestLookup(cwd, { branch: 'fix/login' });
+    expect(commandLines(spawn.mock.calls)[1]).toBe('gh pr view fix/login --json number,url,state,isDraft');
+  });
+
+  it('looks up the current branch PR without a selector for push reverse lookup and maps unavailable on exit 4', async () => {
+    installCli('gh', '{"number":9,"url":"https://github.com/acme/repo/pull/9","title":"Push PR","state":"OPEN","isDraft":false}');
+    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+    const found = await service.pullRequestDetails?.(cwd);
+    expect(found).toMatchObject({ status: 'found', pullRequest: { number: 9, state: 'open', title: 'Push PR' } });
+    expect(commandLines(spawn.mock.calls)).toEqual(['gh pr view --json number,url,title,state,isDraft']);
+
+    installCli('gh', '', 'gh auth login required', 4);
+    await expect(service.pullRequestDetails?.(cwd, 'https://github.com/acme/repo/pull/9')).resolves.toMatchObject({
+      status: 'unavailable',
+    });
+  });
+
+  it('queries a GitLab MR via glab with -R repo URL and maps opened/draft/merged/closed states', async () => {
+    const mrUrl = 'https://gitlab.example.test/group/sub/proj/-/merge_requests/45';
+    const repoUrl = 'https://gitlab.example.test/group/sub/proj';
+    const beforeHost = process.env['GITLAB_HOST'];
+    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+
+    for (const [rawState, draft, expected] of [
+      ['opened', false, 'open'],
+      ['opened', true, 'draft'],
+      ['merged', false, 'merged'],
+      ['closed', false, 'closed'],
+    ] as const) {
+      installCli('glab', JSON.stringify({ iid: 45, state: rawState, draft, title: 'MR title', web_url: mrUrl }));
+      await expect(service.mergeRequestDetails?.(cwd, mrUrl)).resolves.toEqual({
+        status: 'found',
+        pullRequest: { number: 45, url: mrUrl, title: 'MR title', state: expected },
+      });
+    }
+    expect(commandLines(spawn.mock.calls)).toHaveLength(4);
+    expect(commandLines(spawn.mock.calls)[0]).toBe(`glab mr view 45 -R ${repoUrl} --output json`);
+    expect(process.env['GITLAB_HOST']).toBe(beforeHost);
+  });
+
+  it('classifies glab auth failures as unavailable without treating general errors as unavailable', async () => {
+    const mrUrl = 'https://gitlab.com/group/proj/-/merge_requests/8';
+    installCli('glab', '', 'HTTP 401: Unauthorized', 1);
+    await expect(service.mergeRequestDetails?.(cwd, mrUrl)).resolves.toMatchObject({ status: 'unavailable' });
+
+    installCli('glab', '', 'HTTP 502: Bad Gateway', 1);
+    await expect(service.mergeRequestDetails?.(cwd, mrUrl)).resolves.toMatchObject({ status: 'failed' });
+  });
+});

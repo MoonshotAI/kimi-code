@@ -42,6 +42,19 @@ export interface FsPullRequestLookup {
   readonly error?: string;
 }
 
+export interface PullRequestDetails {
+  readonly number: number;
+  readonly url: string;
+  readonly title?: string;
+  readonly state: 'open' | 'merged' | 'closed' | 'draft';
+}
+
+export interface PullRequestDetailsLookup {
+  readonly pullRequest: PullRequestDetails | null;
+  readonly status: FsPullRequestStatus;
+  readonly error?: string;
+}
+
 export interface FsGitStatusRequest {
   root?: string;
   paths?: string[];
@@ -231,6 +244,10 @@ export interface IGitService {
   currentBranch(cwd: string): Promise<string | null>;
   pullRequest(cwd: string): Promise<FsPullRequest | null>;
   pullRequestLookup(cwd: string, options?: PullRequestLookupOptions): Promise<FsPullRequestLookup>;
+  /** Looks up a PR by URL/number selector, or the current branch when selector is omitted, with title and draft state. */
+  pullRequestDetails?(cwd: string, selector?: string): Promise<PullRequestDetailsLookup>;
+  /** Looks up a GitLab MR by its full URL via glab without changing process-wide environment variables. */
+  mergeRequestDetails?(cwd: string, url: string): Promise<PullRequestDetailsLookup>;
   diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;
   revisionChanges?(cwd: string, req: GitRevisionChangesOptions): Promise<FsGitRevisionResponse>;
   scopedDiff?(cwd: string, options: GitScopedDiffOptions): Promise<FsDiffResponse>;

@@ -6,6 +6,7 @@ import type { SubmitManualCompactionAck } from '#/features/compaction/fullCompac
 import type { ProjectModelFallback } from './projectModels';
 import type {
   PendingProjectMessage,
+  ProjectThreadPullRequestSummary,
   ProjectThreadRecord,
   ProjectThreadsChangedEvent,
   ProjectThreadStatus,
@@ -98,6 +99,7 @@ export interface ISessionThreadsService {
 
   readonly ready: Promise<void>;
   readonly onDidChangeThreads: Event<ProjectThreadsChangedEvent>;
+  readonly onDidChangePullRequests: Event<ProjectThreadsChangedEvent>;
 
   list(): Promise<readonly ProjectThreadRecord[]>;
   get(threadId: string): Promise<ProjectThreadRecord | undefined>;
@@ -159,6 +161,10 @@ export interface ISessionThreadsService {
   /** What the role of a thread allows during its present turn; nothing when the role cannot be read. */
   roleLimitsOf(threadId: string): Promise<RoleLimits>;
   getSync(threadId: string): ProjectThreadRecord | undefined;
+  /** Live PR/MR summaries for the thread's bound links from the in-memory cache; undefined when it has none. */
+  pullRequestsOf(threadId: string): readonly ProjectThreadPullRequestSummary[] | undefined;
+  /** Starts background refreshes of stale bound PR/MR statuses without waiting for them. */
+  refreshPullRequests(): void;
 
   /** Messages between the coordinator and its threads that no turn has picked up yet. */
   readonly onDidChangePendingMessages: Event<void>;

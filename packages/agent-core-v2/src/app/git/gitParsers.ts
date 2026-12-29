@@ -7,6 +7,7 @@ import type {
   GitFileStatusCode,
   GitLineStats,
   GitRefSummary,
+  PullRequestDetails,
 } from './git';
 
 const SHORT_HEAD_LENGTH = 7;
@@ -179,7 +180,92 @@ export function parsePullRequest(stdout: string): FsPullRequest | null {
   return { number, state: normalized, url };
 }
 
-function isSafeHttpUrl(value: string): boolean {
+export function parsePullRequestDetails(stdout: string): PullRequestDetails | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (typeof raw !== 'object' || raw === null) return null;
+  const record = raw as Record<string, unknown>;
+  const number = record['number'];
+  const url = record['url'];
+  const state = record['state'];
+  if (typeof number !== 'number' || !Number.isInteger(number) || number <= 0) return null;
+  if (typeof url !== 'string' || !isSafeHttpUrl(url)) return null;
+  if (typeof state !== 'string') return null;
+  const normalized = state.toLowerCase();
+  if (normalized !== 'open' && normalized !== 'merged' && normalized !== 'closed') return null;
+  const title =
+    typeof record['title'] === 'string' && record['title'].trim() !== ''
+      ? record['title']
+      : undefined;
+  return {
+    number,
+    url,
+    ...(title === undefined ? {} : { title }),
+    state: normalized === 'open' && record['isDraft'] === true ? 'draft' : normalized,
+  };
+}
+
+export function parseMergeRequestDetails(
+  stdout: string,
+  fallbackUrl: string,
+): PullRequestDetails | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const iid = record['iid'] ?? record['number'];
+  if (typeof iid !== 'number' || !Number.isInteger(iid) || iid <= 0) return null;
+  if (typeof record['state'] !== 'string') return null;
+  const rawState = record['state'].toLowerCase();
+  const state: PullRequestDetails['state'] | undefined =
+    rawState === 'merged'
+      ? 'merged'
+      : rawState === 'closed'
+        ? 'closed'
+        : rawState === 'opened' || rawState === 'open'
+          ? record['draft'] === true || record['work_in_progress'] === true
+            ? 'draft'
+            : 'open'
+          : undefined;
+  if (state === undefined) return null;
+  const webUrl = record['web_url'];
+  const url = typeof webUrl === 'string' && isSafeHttpUrl(webUrl) ? webUrl : fallbackUrl;
+  if (!isSafeHttpUrl(url)) return null;
+  const title =
+    typeof record['title'] === 'string' && record['title'].trim() !== ''
+      ? record['title']
+      : undefined;
+  return { number: iid, url, ...(title === undefined ? {} : { title }), state };
+}
+
+export function parseMergeRequestUrl(
+  value: string,
+): { url: string; iid: number; repoUrl: string } | null {
+  if (!isSafeHttpUrl(value)) return null;
+  const parsed = new URL(value);
+  const segments = parsed.pathname.split('/').filter((part) => part !== '');
+  for (let index = 0; index < segments.length - 2; index += 1) {
+    if (segments[index] !== '-' || segments[index + 1] !== 'merge_requests') continue;
+    if (index < 2 || index + 3 !== segments.length) return null;
+    const iidText = segments[index + 2]!;
+    if (!/^\d+$/.test(iidText) || Number(iidText) <= 0) return null;
+    const repoPath = `/${segments.slice(0, index).join('/')}`;
+    const repoUrl = `${parsed.protocol}//${parsed.host}${repoPath}`;
+    const iid = Number(iidText);
+    return { url: `${repoUrl}/-/merge_requests/${iid}`, iid, repoUrl };
+  }
+  return null;
+}
+
+export function isSafeHttpUrl(value: string): boolean {
   if (hasControlChars(value)) return false;
   try {
     const url = new URL(value);

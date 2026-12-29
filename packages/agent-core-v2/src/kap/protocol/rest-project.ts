@@ -742,6 +742,15 @@ export const threadCompactionSchema = z.object({
 export const threadPermissionModeSchema = z.enum(['yolo', 'auto']);
 export type ThreadPermissionMode = z.infer<typeof threadPermissionModeSchema>;
 
+export const threadPullRequestSchema = z.object({
+  url: z.string(),
+  kind: z.enum(['pr', 'mr']),
+  number: z.number().int().positive(),
+  title: z.string().optional(),
+  state: z.enum(['open', 'draft', 'merged', 'closed']).nullable(),
+});
+export type ThreadPullRequest = z.infer<typeof threadPullRequestSchema>;
+
 export const projectThreadSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -772,6 +781,10 @@ export const projectThreadSchema = z.object({
   main_folder_changes: threadMainFolderChangesSchema.optional(),
   usage: threadUsageSchema.optional(),
   browser: threadBrowserStateSchema.optional(),
+  pull_requests: z
+    .array(threadPullRequestSchema)
+    .optional()
+    .describe('Pull requests and merge requests linked to this thread, with their latest known state.'),
   compactions: z
     .array(threadCompactionSchema)
     .optional()

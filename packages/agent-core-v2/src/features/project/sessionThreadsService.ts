@@ -24,6 +24,7 @@ import { LoopErrors } from '#/agent/loop/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { ISessionEventBus } from '#/app/event/eventBus';
+import { IGitService } from '#/app/git/git';
 import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 import {
   blockedErrorMessage,
@@ -47,6 +48,7 @@ import {
   INTERACTION_TAG_AGENT_ID,
 } from '#/human/interaction/interaction';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import {
   IAgentLifecycleService,
   MAIN_AGENT_ID,
@@ -81,6 +83,8 @@ import {
   type ProjectChangeArea,
   type ProjectRoleEntry,
   type ProjectRoleModel,
+  type ProjectThreadPullRequestLink,
+  type ProjectThreadPullRequestSummary,
   type ProjectThreadRecord,
   type ProjectThreadsChangedEvent,
   type ProjectThreadStatus,
@@ -120,6 +124,7 @@ import {
   type ThreadMoveResult,
 } from './sessionThreads';
 import { changesNothing, mayBeChangingFiles, percentFull, shorten, sortByAttention } from './threadOverview';
+import { ThreadPullRequestTracker } from './threadPullRequests';
 import { addedToOutcomeSince } from './outcomeFiles';
 import { fileLink, formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
 import { MERGE_NEWS } from './worktree/mergeTexts';
@@ -276,6 +281,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   readonly ready: Promise<void>;
   private readonly _onDidChangeThreads = this._register(new Emitter<ProjectThreadsChangedEvent>());
   readonly onDidChangeThreads: Event<ProjectThreadsChangedEvent> = this._onDidChangeThreads.event;
+  private readonly _onDidChangePullRequests = this._register(new Emitter<ProjectThreadsChangedEvent>());
+  readonly onDidChangePullRequests: Event<ProjectThreadsChangedEvent> = this._onDidChangePullRequests.event;
+  private readonly pullRequestTracker: ThreadPullRequestTracker;
   private readonly _onDidChangePendingMessages = this._register(new Emitter<void>());
   readonly onDidChangePendingMessages: Event<void> = this._onDidChangePendingMessages.event;
 
@@ -338,8 +346,23 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     @ISessionPermissionModeCoordinator permissionCoordinator: ISessionPermissionModeCoordinator,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @ref(ISessionMessagingService) private readonly messagingRef: LiveRef<ISessionMessagingService>,
+    @IGitService private readonly git: IGitService,
+    @IHostFileSystem private readonly hostFs: IHostFileSystem,
   ) {
     super();
+    this.pullRequestTracker = this._register(
+      new ThreadPullRequestTracker({
+        eventBus,
+        git: this.git,
+        fs: this.hostFs,
+        sessionCwd: this.sessionCtx.cwd,
+        getThread: (threadId) => this.getSync(threadId),
+        listThreads: () => [...this.threadsById.values()],
+        threadIdOf: (agentId) => this.threadIdOf(agentId),
+        persistLinks: (threadId, links) => this.persistLinkedPullRequests(threadId, links),
+        onDidChange: () => this._onDidChangePullRequests.fire({ sessionId: this.sessionCtx.sessionId }),
+      }),
+    );
     this.threadsFilePath = join(this.sessionCtx.sessionDir, THREADS_FILE_NAME);
     this.ready = this.load();
     this.ready.catch((error: unknown) => {
@@ -1011,6 +1034,25 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   retryCoordinator(): boolean {
     return this.offline.retryNow(MAIN_AGENT_ID);
+  }
+
+  pullRequestsOf(threadId: string): readonly ProjectThreadPullRequestSummary[] | undefined {
+    return this.pullRequestTracker.summariesOf(threadId);
+  }
+
+  refreshPullRequests(): void {
+    this.pullRequestTracker.refreshDue();
+  }
+
+  private async persistLinkedPullRequests(
+    threadId: string,
+    links: readonly ProjectThreadPullRequestLink[],
+  ): Promise<void> {
+    await this.ready;
+    if (this.disposed) return;
+    this.requireThread(threadId);
+    this.update(threadId, (current) => ({ ...current, linkedPullRequests: links }), { keepTime: true });
+    await this.save();
   }
 
   async setBrowserState(

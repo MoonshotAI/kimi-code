@@ -229,6 +229,26 @@ describe('project responses', () => {
     expect(snapshot.mainFolderUsers).toEqual([{ threadId: 't1', title: 'Fix tests' }]);
   });
 
+  it('maps pull_requests with null state through camelKeys into pullRequests', async () => {
+    answer(listSessionThreadsResponseSchema, {
+      session_id: 's1',
+      threads: [{
+        ...thread,
+        pull_requests: [
+          { url: 'https://github.com/o/r/pull/3', kind: 'pr', number: 3, title: 'Fix login', state: 'open' },
+          { url: 'https://gitlab.com/g/p/-/merge_requests/4', kind: 'mr', number: 4, state: null },
+        ],
+      }],
+      pending_messages: [],
+      main_folder_users: [],
+    });
+    const snapshot = await api().listSessionThreadsSnapshot('s1');
+    expect(snapshot.threads[0]!.pullRequests).toEqual([
+      { url: 'https://github.com/o/r/pull/3', kind: 'pr', number: 3, title: 'Fix login', state: 'open' },
+      { url: 'https://gitlab.com/g/p/-/merge_requests/4', kind: 'mr', number: 4, state: null },
+    ]);
+  });
+
   it('reads what changed in a role', async () => {
     answer(putProjectRoleResponseSchema, {
       role: detail.roles[0]!,

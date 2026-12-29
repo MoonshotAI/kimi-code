@@ -2,8 +2,9 @@
 import { createApp, defineComponent, h, nextTick, reactive, ref, type Component } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppProjectThread } from '../../../src/renderer/core/api';
-import { atlasProjectFixture, projectThreadFixture, projectWorktreeFixture, PROJECT_FIXTURE_NOW } from '../../../src/renderer/client/testing';
+import { atlasProjectFixture, projectRoleFixture, projectThreadFixture, projectWorktreeFixture, PROJECT_FIXTURE_NOW } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '../../../src/renderer/i18n';
+import { IconResolverKey } from '../../../src/renderer/ui/iconResolver';
 
 vi.mock('../../../src/renderer/markdown', () => ({ Markdown: { props: ['text'], template: '<div>{{ text }}</div>' } }));
 
@@ -12,6 +13,8 @@ import ThreadList from '../../../src/renderer/features/projects/ThreadList.vue';
 import MoreMenu from '../../../src/renderer/features/projects/MoreMenu.vue';
 import ThreadSwitcher from '../../../src/renderer/features/projects/ThreadSwitcher.vue';
 import ThreadTitle from '../../../src/renderer/features/projects/ThreadTitle.vue';
+import ThreadRow from '../../../src/renderer/features/projects/ThreadRow.vue';
+import ThreadRowChunks from '../../../src/renderer/features/projects/ThreadRowChunks.vue';
 import { threadNote, threadPlace, threadTime } from '../../../src/renderer/features/projects/threadPresentation';
 
 const fixture = atlasProjectFixture();
@@ -158,10 +161,11 @@ describe('thread list', () => {
     expect(state.search).toBe('');
   });
 
-  it('offers what fits the state in the row menu', async () => {
+  it('offers what fits the state in the row menu from a right-click', async () => {
     const { host, events } = mountList({ threads: [projectThreadFixture({ id: 'x', title: 'X', status: 'failed' })] });
-    button(host, 'More').click();
-    await nextTick();
+    expect(host.querySelector('.thread-row-more')).toBeNull();
+    host.querySelector('[data-thread-row="x"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector('.thread-menu')).not.toBeNull());
     const items = () => [...document.querySelectorAll<HTMLElement>('.thread-menu [role=menuitem]')];
     expect(items().map((item) => item.textContent.trim())).toEqual(['Retry now', 'Mark done', 'Delete']);
     items()[0]!.click();
@@ -203,13 +207,184 @@ describe('a very long list', () => {
     expect(host.querySelector('[role=status]')!.textContent).toBe('1000 sub-sessions');
     expect(rows(host)).toHaveLength(40);
     const chunks = [...host.querySelectorAll<HTMLElement>('[data-chunk]')];
-    expect(chunks.reduce((height, chunk) => height + Number.parseInt(chunk.style.height, 10), 0)).toBe(30_000);
+    expect(chunks[0]!.style.height).toBe('');
+    expect(Number.parseInt(chunks[1]!.style.height, 10)).toBeGreaterThan(0);
     for (const { callback, targets } of observed) {
       if (targets.includes(chunks[20]!)) callback([{ target: chunks[20]!, isIntersecting: true } as never], {} as never);
     }
     await nextTick();
     expect(rows(host)).toHaveLength(80);
+    expect(chunks[20]!.style.height).toBe('');
     expect(chunks[20]!.querySelector('[data-thread-row="n800"]')).not.toBeNull();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('three-line thread row', () => {
+  const role = projectRoleFixture({ id: 'writer', name: 'Writing', icon: 'x-code', color: 'blue' });
+  const iconCache = new Map<string, ReturnType<typeof defineComponent>>();
+
+  function mountRow(thread: AppProjectThread, extra: Record<string, unknown> = {}): { host: HTMLElement; events: [string, ...unknown[]][] } {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const events: [string, ...unknown[]][] = [];
+    const resolveIcon = (name: string) => {
+      let comp = iconCache.get(name);
+      if (comp === undefined) {
+        comp = defineComponent({ render: () => h('svg', { 'data-icon': name, class: 'kw-icon' }) });
+        iconCache.set(name, comp);
+      }
+      return comp;
+    };
+    const app = createApp({
+      render: () => h(ThreadRow, {
+        thread,
+        roles: [role],
+        now: Date.parse(PROJECT_FIXTURE_NOW),
+        onOpen: () => events.push(['open']),
+        onMenu: () => events.push(['menu']),
+        ...extra,
+      }),
+    });
+    app.provide(IconResolverKey, resolveIcon);
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    mounted.push(() => {
+      app.unmount();
+      host.remove();
+    });
+    return { host, events };
+  }
+
+  it('puts a text-free role icon with tooltip, title, status dot + label, and time on row 1 without a more button', () => {
+    const thread = projectThreadFixture({ id: 'r1', title: 'Build three lines', status: 'working', role: role.id });
+    const { host, events } = mountRow(thread);
+    const row = host.querySelector<HTMLElement>('.thread-row')!;
+    const kids = [...row.children].map((el) => el.classList[0]);
+    expect(kids).toEqual([
+      'thread-row-main',
+      'thread-row-role',
+      'thread-row-name',
+      'thread-row-status',
+      'thread-row-end',
+    ]);
+    const roleCell = row.querySelector<HTMLElement>('.thread-row-role')!;
+    expect(roleCell.textContent).toBe('');
+    expect(roleCell.dataset['hint']).toBe('Writing');
+    expect(roleCell.hasAttribute('data-hint-whole')).toBe(true);
+    expect(roleCell.querySelector('.role-icon')).not.toBeNull();
+    expect(row.querySelector('.thread-row-title')!.textContent).toBe('Build three lines');
+    expect(row.querySelector('.thread-status-dot')!.classList.contains('is-working')).toBe(true);
+    expect(row.querySelector('.thread-status-label')!.textContent).toBe('Working');
+
+    const time = row.querySelector<HTMLElement>('.thread-row-time')!;
+    expect(time.textContent?.trim()).not.toBe('');
+    expect(row.querySelector('.thread-row-more')).toBeNull();
+    expect(getComputedStyle(time).display).not.toBe('none');
+
+    roleCell.click();
+    expect(events).toEqual([['open']]);
+    row.querySelector<HTMLButtonElement>('.thread-row-main')!.click();
+    expect(events).toEqual([['open'], ['open']]);
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    expect(events).toEqual([['open'], ['open'], ['menu']]);
+  });
+
+  it('renders row 2 only when a progress line exists and follows statusNote > turnProgress > lastSummary > threadNote', () => {
+    const base = { status: 'working' as const, statusNote: undefined, lastSummary: undefined, turnProgress: undefined };
+    expect(mountRow(projectThreadFixture({ ...base })).host.querySelector('.thread-row-progress')).toBeNull();
+
+    const steps = [
+      { content: 'Finished step', status: 'completed' as const },
+      { content: '  Active step  ', status: 'in_progress' as const },
+      { content: 'Later step', status: 'pending' as const },
+    ];
+    const fromStep = mountRow(projectThreadFixture({ ...base, turnProgress: steps, lastSummary: 'Summary fallback' }));
+    expect(fromStep.host.querySelector('.thread-row-progress')!.textContent).toBe('Active step');
+    expect(fromStep.host.querySelector('.thread-row-progress')!.classList.contains('is-warning')).toBe(false);
+
+    const fromNote = mountRow(projectThreadFixture({
+      ...base, status: 'waiting_on_you', statusNote: 'Pick a database', turnProgress: steps, lastSummary: 'Summary fallback',
+    }));
+    const noteEl = fromNote.host.querySelector('.thread-row-progress')!;
+    expect(noteEl.textContent).toBe('Pick a database');
+    expect(noteEl.classList.contains('is-warning')).toBe(true);
+
+    const fromSummary = mountRow(projectThreadFixture({ ...base, status: 'failed', lastSummary: 'Summary fallback' }));
+    expect(fromSummary.host.querySelector('.thread-row-progress')!.textContent).toBe('Summary fallback');
+
+    const fromThreadNote = mountRow(projectThreadFixture({ ...base, status: 'failed' }));
+    expect(fromThreadNote.host.querySelector('.thread-row-progress')!.textContent).toBe('Couldn’t finish');
+    expect(fromThreadNote.host.querySelector('.thread-row-progress')!.classList.contains('is-warning')).toBe(true);
+  });
+
+  it('renders up to 3 PR/MR badges with +N, !iid for MR, null-state number only, and opens links without opening the row', () => {
+    const prs: NonNullable<AppProjectThread['pullRequests']> = [
+      { url: 'https://github.com/acme/repo/pull/1241', kind: 'pr', number: 1241, title: 'Add badges', state: 'open' },
+      { url: 'https://gitlab.com/g/p/-/merge_requests/45', kind: 'mr', number: 45, title: 'MR title', state: 'merged' },
+      { url: 'https://github.com/acme/repo/pull/9', kind: 'pr', number: 9, state: 'draft' },
+      { url: 'https://github.com/acme/repo/pull/10', kind: 'pr', number: 10, state: 'closed' },
+      { url: 'https://github.com/acme/repo/pull/11', kind: 'pr', number: 11, state: null },
+    ];
+    const { host, events } = mountRow(projectThreadFixture({ id: 'with-prs', pullRequests: prs }));
+    const tags = [...host.querySelectorAll<HTMLButtonElement>('.thread-row-pr')];
+    expect(tags).toHaveLength(3);
+    expect(host.querySelector('.thread-row-pr-extra')!.textContent).toBe('+2');
+
+    expect(tags[0]!.textContent).toBe('#1241 Open');
+    expect(tags[0]!.classList.contains('is-open')).toBe(true);
+    expect(tags[0]!.querySelector('.thread-row-pr-icon svg')!.getAttribute('data-icon')).toBe('git-pull-request');
+    expect(tags[0]!.dataset['hint']).toContain('Add badges');
+    expect(tags[0]!.hasAttribute('data-hint-whole')).toBe(true);
+
+    expect(tags[1]!.textContent).toBe('!45 Merged');
+    expect(tags[1]!.classList.contains('is-merged')).toBe(true);
+    expect(tags[1]!.querySelector('.thread-row-pr-icon svg')!.getAttribute('data-icon')).toBe('git-merge');
+    expect(tags[2]!.textContent).toBe('#9 Draft');
+
+    const opened = vi.spyOn(window, 'open').mockImplementation(() => null);
+    tags[0]!.click();
+    expect(opened).toHaveBeenCalledExactlyOnceWith('https://github.com/acme/repo/pull/1241', '_blank', 'noopener');
+    expect(events).toEqual([]);
+    host.querySelector<HTMLButtonElement>('.thread-row-main')!.click();
+    expect(events).toEqual([['open']]);
+    opened.mockRestore();
+
+    const unknown = mountRow(projectThreadFixture({
+      id: 'unknown-pr',
+      pullRequests: [{ url: 'https://github.com/acme/repo/pull/88', kind: 'pr', number: 88, state: null }],
+    }));
+    expect(unknown.host.querySelector('.thread-row-pr')!.textContent).toBe('#88');
+    expect(unknown.host.querySelector('.thread-row-pr')!.classList.contains('is-unknown')).toBe(true);
+  });
+
+  it('keeps ThreadRowChunks in natural flow when rows are multi-line and estimates offscreen placeholder height', async () => {
+    vi.stubGlobal('IntersectionObserver', class {
+      static instances: { callback: IntersectionObserverCallback; targets: HTMLElement[] }[] = [];
+      private readonly entry: { callback: IntersectionObserverCallback; targets: HTMLElement[] };
+      constructor(callback: IntersectionObserverCallback) {
+        this.entry = { callback, targets: [] };
+        (this.constructor as typeof IntersectionObserver & { instances: typeof this.entry[] }).instances.push(this.entry);
+      }
+      observe(target: HTMLElement): void { this.entry.targets.push(target); }
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    const plain = Array.from({ length: 40 }, (_, at) => projectThreadFixture({ id: `p${at}`, status: 'working', lastSummary: undefined }));
+    const tall = Array.from({ length: 40 }, (_, at) => projectThreadFixture({
+      id: `t${at}`,
+      status: 'working',
+      statusNote: `Step ${at}`,
+      pullRequests: [{ url: `https://github.com/acme/repo/pull/${at + 1}`, kind: 'pr', number: at + 1, state: 'open' }],
+    }));
+    const host = mount(ThreadRowChunks, {
+      threads: [...plain, ...tall],
+      scroller: undefined,
+    });
+    const chunks = [...host.querySelectorAll<HTMLElement>('[data-chunk]')];
+    expect(chunks[0]!.style.height).toBe('');
+    const tallPlaceholder = Number.parseInt(chunks[1]!.style.height, 10);
+    expect(tallPlaceholder).toBeGreaterThan(40 * 40);
     vi.unstubAllGlobals();
   });
 });

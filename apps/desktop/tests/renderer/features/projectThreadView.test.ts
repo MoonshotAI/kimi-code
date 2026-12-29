@@ -359,7 +359,7 @@ describe('threads pane', () => {
     })));
     const thread = fixture.threads.find((item) => item.workspace?.kind === 'worktree')!;
     const worktreeId = thread.workspace?.kind === 'worktree' ? thread.workspace.worktreeId : '';
-    projectActions().setSessionThreads(sessionId, [{ ...thread, status: 'idle' }]);
+    projectActions().setSessionThreads(sessionId, [{ ...thread, status: 'idle', statusNote: undefined, lastSummary: undefined }]);
     store.inventoryById = { [fixture.detail.id]: { ...fixture.worktrees, items: [projectWorktreeFixture({ id: worktreeId, state: 'kept', keptReason: 'uncommitted' })] } };
     const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
     expect(words(host.querySelector('.thread-row'))).toContain('Files left');
@@ -388,11 +388,11 @@ describe('threads pane', () => {
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith({ severity: 'warning', title }));
   });
 
-  it('asks before deleting a thread', async () => {
+  it('asks before deleting a thread from the row context menu', async () => {
     const remove = vi.spyOn(projectActions(), 'deleteThread').mockResolvedValue(undefined as never);
     const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
-    byLabel(host, 'More').click();
-    await nextTick();
+    host.querySelector('[data-thread-row="node"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector('.thread-menu')).not.toBeNull());
     [...document.querySelectorAll<HTMLElement>('.thread-menu [role=menuitem]')].at(-1)!.click();
     await nextTick();
     expect(threadDeletionRequest.value).toMatchObject({ projectId: fixture.detail.id, sessionId, threadIds: ['node'] });
