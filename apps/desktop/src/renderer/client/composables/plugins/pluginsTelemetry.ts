@@ -214,6 +214,22 @@ export function trackExtensionManageItemAction(input: {
   });
 }
 
+export function reportExtensionToggleResult(input: {
+  objectType: ExtensionManageObjectType;
+  targetId: string;
+  origin: ExtensionManageOrigin;
+  enabled: boolean;
+  ok: boolean;
+}): void {
+  trackExtensionManageItemAction({
+    objectType: input.objectType,
+    targetId: input.targetId,
+    origin: input.origin,
+    action: input.enabled ? 'enable' : 'disable',
+    outcome: input.ok ? 'ok' : 'error',
+  });
+}
+
 export function trackExtensionManageMcpTestFinished(input: {
   mode: 'create' | 'edit';
   sourceType: CustomAddSourceType;

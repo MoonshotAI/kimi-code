@@ -3,7 +3,7 @@ import { useKimiI18n } from '../../../i18n';
 import type { AppSkillEntry } from '../../../core/api';
 import type { useSkills } from './useSkills';
 import { skillEntryKey } from '../plugins/itemUtils';
-import { trackExtensionManageItemAction } from '../plugins/pluginsTelemetry';
+import { reportExtensionToggleResult, trackExtensionManageItemAction } from '../plugins/pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from '../plugins/retryToast';
 import { useDeleteConfirm } from '../plugins/useDeleteConfirm';
 
@@ -41,12 +41,12 @@ export function useSkillActions(options: {
 
   async function onToggle(entry: AppSkillEntry, enabled: boolean): Promise<void> {
     const ok = await skills.setEnabled(entry, enabled);
-    trackExtensionManageItemAction({
+    reportExtensionToggleResult({
       objectType: 'skill',
       targetId: entry.name,
       origin: entry.source,
-      action: enabled ? 'enable' : 'disable',
-      outcome: ok ? 'ok' : 'error',
+      enabled,
+      ok,
     });
     if (ok) return;
     showRetryToast(
