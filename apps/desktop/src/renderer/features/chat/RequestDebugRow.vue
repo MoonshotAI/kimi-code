@@ -25,7 +25,7 @@ const summary = computed(() => {
 const identity = computed(() => {
   const { provider, protocol, model, request_id: requestId, thinking_effort: thinkingEffort } = props.debug;
   const source = [provider, model].filter((part): part is string => part !== undefined).join('/');
-  return [source, protocol, thinkingEffort, requestId].filter((part): part is string => part !== undefined && part !== '').join(' · ');
+  return [source, thinkingEffort, protocol, requestId].filter((part): part is string => part !== undefined && part !== '').join(' · ');
 });
 
 const detail = computed(() => {

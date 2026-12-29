@@ -266,7 +266,7 @@ describe('ChatPane in debug mode', () => {
     );
   });
 
-  it('shows thinking effort before request id and omits it cleanly when absent', async () => {
+  it('shows thinking effort before protocol and omits it cleanly when absent', async () => {
     const stream: ConversationTurn[] = STREAM.map((turn) => ({
       ...turn,
       items: turn.items.map((item) => {
@@ -283,7 +283,7 @@ describe('ChatPane in debug mode', () => {
 
     await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug-line')).toHaveLength(4));
     const lines = [...pane.querySelectorAll('.request-debug-line')].map((line) => line.textContent);
-    expect(lines[1]).toBe('my-gateway/example-model · openai · high · req_example_1');
+    expect(lines[1]).toBe('my-gateway/example-model · high · openai · req_example_1');
     expect(lines[3]).toBe('my-gateway/example-model · openai · req_no_effort');
     expect(pane.querySelector('.request-debug')?.getAttribute('title')).toContain('thinking_effort high');
   });
