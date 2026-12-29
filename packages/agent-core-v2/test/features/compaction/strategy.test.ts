@@ -4,25 +4,21 @@ import {
   HEAD_TAIL_RETENTION_STRATEGY_ID,
   type CompactionRetentionStrategy,
 } from '#/agent/contextMemory/compactionRetention';
-import { DefaultCompactionStrategy, RuntimeCompactionStrategy } from '#/features/compaction/strategy';
-import type { ProfileModelContext } from '#/agent/profile/profile';
+import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
 
-describe('DefaultCompactionStrategy', () => {
+describe('default compaction thresholds', () => {
   it('reserves response context by default before the ratio threshold is reached', () => {
-    const strategy = new DefaultCompactionStrategy(() => 256_000);
+    const strategy = new RuntimeCompactionStrategy(() => ({ model: { maxContextSize: 256_000 } }));
 
     expect(strategy.shouldCompact(210_000)).toBe(true);
     expect(strategy.shouldBlock(210_000)).toBe(true);
   });
 
   it('ignores reserved context when the reserve is not smaller than the model window', () => {
-    const strategy = new DefaultCompactionStrategy(() => 32_000, {
-      triggerRatio: 0.85,
-      blockRatio: 0.85,
+    const strategy = new RuntimeCompactionStrategy(() => ({
+      model: { maxContextSize: 32_000 },
       reservedContextSize: 50_000,
-      maxCompactionPerTurn: 3,
-      maxOverflowCompactionAttempts: 3,
-    });
+    }));
 
     expect(strategy.shouldCompact(1)).toBe(false);
     expect(strategy.shouldBlock(1)).toBe(false);
@@ -42,14 +38,7 @@ describe('DefaultCompactionStrategy', () => {
     { name: 'heavy tool schemas can exhaust the history budget', maxSize: 20_000, config: { reservedContextSize: 4_000 }, overhead: 18_032, expected: 0 },
     { name: 'unknown window leaves the budget unbounded', maxSize: 0, config: {}, overhead: 500, expected: Number.POSITIVE_INFINITY },
   ])('computes post-compaction message budget: $name', ({ maxSize, config, overhead, expected }) => {
-    const strategy = new DefaultCompactionStrategy(() => maxSize, {
-      triggerRatio: 0.85,
-      blockRatio: 0.85,
-      reservedContextSize: 50_000,
-      maxCompactionPerTurn: 3,
-      maxOverflowCompactionAttempts: 3,
-      ...config,
-    });
+    const strategy = new RuntimeCompactionStrategy(() => ({ model: { maxContextSize: maxSize }, ...config }));
 
     expect(strategy.postCompactionMessageBudget(overhead)).toBe(expected);
   });
@@ -61,11 +50,11 @@ describe('RuntimeCompactionStrategy', () => {
       id: 'custom-retention',
       retain: () => ({ beforeSummary: [], afterSummary: [], keptUserMessageCount: 0 }),
     };
-    const context: ProfileModelContext = {
+    const context = {
       model: { maxContextSize: 200_000, maxInputSize: 100_000 },
       compactionTriggerRatio: 0.8,
       reservedContextSize: 10_000,
-    } as unknown as ProfileModelContext;
+    };
     const strategy = new RuntimeCompactionStrategy(() => context, custom);
 
     expect(strategy.retentionStrategy).toBe(custom);

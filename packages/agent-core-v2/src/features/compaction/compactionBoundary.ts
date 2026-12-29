@@ -6,7 +6,6 @@ import {
 import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';
 import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import {
-  buildCompactionSummaryText,
   COMPACTION_SUFFIX_ELISION_VARIANT,
   isCompactionSummaryMessage,
 } from '#/agent/contextMemory/compactionHandoff';
@@ -25,14 +24,6 @@ export interface PostCompactionBoundary {
 
 export interface PostCompactionUsageAnchor extends PostCompactionBoundary {
   readonly index: number;
-}
-
-export function buildCompactionSummaryWithTailNote(
-  summary: string,
-  hasPreservedTail: boolean,
-): string {
-  const base = buildCompactionSummaryText(summary);
-  return hasPreservedTail ? `${base}\n\n${POST_COMPACT_PRESERVED_TAIL_NOTE}` : base;
 }
 
 export function isPartialAssistant(message: Message): boolean {
