@@ -490,6 +490,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     }
     let createdId: string | null = null;
     try {
+      if (first) first.message = firstPromptMessage(prompt);
       const sid = await createDraftSession(workspaceId, { first });
       if (!sid) return { sessionId: null, promptRejected: false };
       createdId = sid;
@@ -559,6 +560,22 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     } finally {
       promptStore().endStartingFirstPrompt(workspaceId);
     }
+  }
+
+  function promptSkills(prompt: PromptEnvelope): PromptEnvelope['skills'] {
+    return prompt.skills.map((skill) => {
+      const { args: typed, ...picked } = skill;
+      const args = typed === undefined ? undefined : skillArgsForSubmit(typed, prompt.snapshot);
+      return args === undefined ? picked : { ...picked, args };
+    });
+  }
+
+  function firstPromptMessage(prompt: PromptEnvelope): AppMessage {
+    return buildOptimisticUserMessage('', nextOptimisticMsgId(), buildPromptContent(prompt), promptSkills(prompt), {
+      'kimiWeb.promptId': newPromptId(),
+      'kimiWeb.opensConversation': true,
+      ...(prompt.snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': prompt.snapshot }),
+    });
   }
 
   function rollBackSubmit(sid: string, tempId: string): 'rejected' {
@@ -659,13 +676,18 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     const { sessionGenAtEntry, endFlight } = beginSubmitFlight(sid);
     const { text } = prompt;
     let delivery = opts?.delivery ?? 'queue';
-    const tempId = nextOptimisticMsgId();
-    const promptId = newPromptId();
+    const waiting = opts?.first?.message;
+    const tempId = waiting?.id ?? nextOptimisticMsgId();
+    const promptId = (waiting?.metadata?.['kimiWeb.promptId'] as string | undefined) ?? newPromptId();
     const unsent = { stopped: false };
     unsentPrompts.set(promptId, unsent);
     let outcome: SendOutcome | null = null;
-    const withdraw = (): 'ok' | 'rejected' => {
+    const rollBack = (): void => {
       rollBackSubmit(sid, tempId);
+      if (opts?.first) opts.first.message = waiting;
+    };
+    const withdraw = (): 'ok' | 'rejected' => {
+      rollBack();
       outcome = unsent.stopped ? 'ok' : 'rejected';
       return outcome;
     };
@@ -689,11 +711,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         ? await resolvePromptPluginReferences(text)
         : undefined;
       const content = buildPromptContent(prompt, pluginReferences);
-      const skills = prompt.skills.map((skill) => {
-        const { args: typed, ...picked } = skill;
-        const args = typed === undefined ? undefined : skillArgsForSubmit(typed, prompt.snapshot);
-        return args === undefined ? picked : { ...picked, args };
-      });
+      const skills = promptSkills(prompt);
       if (content.length === 0) return 'rejected';
       const promptMetadata = buildPromptMetadata(prompt);
       const metadata = opts?.editText === undefined ? promptMetadata : { ...promptMetadata, edit_text: opts.editText };
@@ -709,14 +727,17 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
           promptStore().pendingCompactionBySession[sid] !== undefined ||
           hasUnechoedPrompt?.(sid) === true ||
           (promptStore().queueBySession[sid]?.length ?? 0) > 0);
-      promptStore().addOptimisticMessage(sid, buildOptimisticUserMessage(sid, tempId, content, skills, {
+      const message = buildOptimisticUserMessage(sid, tempId, content, skills, {
         'kimiWeb.promptId': promptId,
         'kimiWeb.queued': expectQueued ? true : undefined,
         'kimiWeb.unanswered': true,
+        'kimiWeb.opensConversation': waiting?.metadata?.['kimiWeb.opensConversation'],
         ...markDelivery(delivery === 'steer'),
         ...(prompt.snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': prompt.snapshot }),
         ...(metadata === undefined ? {} : { 'kimiWeb.clientMetadata': metadata }),
-      }));
+      });
+      promptStore().addOptimisticMessage(sid, waiting === undefined ? message : { ...message, createdAt: waiting.createdAt });
+      if (opts?.first) opts.first.message = undefined;
 
       if (!(await commitArmedPlanMode(sid))) return withdraw();
 
@@ -764,7 +785,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         : await attempt();
       if (result === null) return withdraw();
       if (result.aborted === true) {
-        rollBackSubmit(sid, tempId);
+        rollBack();
         outcome = 'stopped';
         return outcome;
       }

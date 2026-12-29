@@ -1687,7 +1687,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 <template>
   <div class="chat" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
     <BrowserReferenceDetails :state="browserDetails.state.value" @resolve="browserDetails.finish" />
-    <div v-if="sessionLoadingVisible" :ref="transcriptAux('loading')" class="chat-loading">
+    <div v-if="sessionLoadingVisible && turns.length === 0" :ref="transcriptAux('loading')" class="chat-loading">
       <Spinner size="sm" />
       <span class="chat-loading-text">{{ t('conversation.loading') }}</span>
     </div>
