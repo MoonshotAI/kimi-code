@@ -761,25 +761,49 @@ describe("The caret of an Input or TextArea in a ScrollView that is lower than t
 		assert.deepStrictEqual(env.cursor(), { row: 2, col: 0 });
 	});
 
-	it("stays in view in a new layout, and waits for one with room", () => {
+	it("stays where a new layout takes it out of view, until the user types", () => {
+		const env = createTestEnv(24, 12);
+		const { view, title, area, input } = createForm(env, 4);
+		area.value = "one two";
+		env.render();
+		let scrollEvents = 0;
+		view.addEventListener("scroll", () => scrollEvents++);
+		const typing: [string, (control: TextControl) => unknown][] = [
+			["a character", (control) => env.sendKey(control, "x")],
+			["a paste", (control) => env.sendPaste(control, "y")],
+			["Backspace", (control) => env.sendKey(control, "\x7f")],
+			["Left", (control) => env.sendKey(control, "\x1b[D")],
+		];
+		for (const control of [area, input]) {
+			for (const [name, type] of typing) {
+				title.style.minHeight = 2;
+				view.scrollTop = 0;
+				control.focus();
+				env.render();
+				env.render();
+				assert.notStrictEqual(env.cursor(), null);
+				scrollEvents = 0;
+				title.style.minHeight = 8;
+				env.render();
+				assert.deepStrictEqual([env.cursor(), view.scrollTop, scrollEvents], [null, 0, 0]);
+				type(control);
+				env.render();
+				assert.notStrictEqual(env.cursor(), null, `after ${name}`);
+			}
+		}
+	});
+
+	it("comes into view with the first layout that has room after focus()", () => {
 		const env = createTestEnv(24, 8);
-		const { view, title, area } = createForm(env, 8);
+		const { view, area } = createForm(env, 0);
 		area.value = "a line that wraps where it is narrower\nand one more";
 		area.focus();
-		for (const [columns, height, titleText] of [
-			[40, 8, "title"],
-			[40, 2, "title"],
-			[12, 2, "title"],
-			[12, 0, "title"],
-			[12, 1, "a title that takes many rows"],
-			[40, 5, "title"],
-		] as const) {
-			env.resize(columns);
-			view.style.height = height;
-			title.textContent = titleText;
-			env.render();
-			assert.strictEqual(env.cursor() !== null, height > 0, `${columns} by ${height}`);
-		}
+		env.render();
+		env.render();
+		assert.strictEqual(env.cursor(), null);
+		view.style.height = 1;
+		env.render();
+		assert.notStrictEqual(env.cursor(), null);
 	});
 
 	it("stays out of view where the user scrolled away from it, until the text or the caret changes", () => {

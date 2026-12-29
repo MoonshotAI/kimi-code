@@ -2452,21 +2452,6 @@ export function scrollViewsToFocus(element: Element): boolean {
 	return laidOut && hasRoom;
 }
 
-/** Whether every ScrollView around the element that has the focus shows it, or its caret, as of the last layout. */
-export function viewsShowFocus(element: Element): boolean {
-	const part = focusedPart(element);
-	let shown = part !== undefined;
-	const laidOut =
-		part !== undefined &&
-		visitViewsAround(element, part, (view, { x, y, width, height }) => {
-			const window = windowOf(view);
-			const inWidth = x >= window.x && x + width <= window.x + window.width;
-			shown = inWidth && y >= window.y && y + height <= window.y + window.height;
-			return shown;
-		});
-	return laidOut && shown;
-}
-
 /** The caret, or the element without the columns that text that does not wrap adds to it, which a view may not fit. */
 function focusedPart(element: Element): Rect | undefined {
 	const hooks = element[hooksSymbol];

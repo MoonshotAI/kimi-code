@@ -760,8 +760,7 @@ function scrollLeftWithin(layout: ControlLayout, width: number, scrollLeft: numb
  * paste or pointerdown event stops what it would do.
  *
  * While a control has the focus, every ScrollView around it scrolls to its caret when the text or the caret changes, as
- * in a browser, and also when a new layout would take the caret out of view. A caret that the user scrolled away from
- * stays there until then.
+ * in a browser. Until then a caret that the user scrolled away from, or that a new layout took out of view, stays there.
  *
  * Offsets count UTF-16 code units of `value`, as in a browser. The caret and the ends of the selection never stand
  * inside a character or an atomic mark. Sizes and scroll positions are in cells.

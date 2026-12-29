@@ -547,25 +547,40 @@ describe("DOM focus and events", () => {
 			assert.deepStrictEqual(scrolled(), [0, 0]);
 		});
 
-		it("keeps the element in view in a new layout, unless the user scrolled away from it", () => {
+		it("scrolls none of them when a new layout takes the element out of view, until focus() or scrollIntoView()", () => {
 			const env = createHarness(20, 6);
-			const { target, inner, scrolled, scroll } = inTwoViews(env);
-			const above = rowsOf(2);
+			const { target, inner, outer, scrolled } = inTwoViews(env);
 			target.focus();
 			env.render();
-			inner.insertBefore(above, inner.children[0]!);
 			env.render();
-			assert.deepStrictEqual(scrolled(), [9, 3]);
+			assert.deepStrictEqual(scrolled(), [7, 3]);
+			let scrollEvents = 0;
+			for (const view of [inner, outer]) view.addEventListener("scroll", () => scrollEvents++);
+			const above = rowsOf(2);
+			for (const change of [
+				() => inner.insertBefore(above, inner.children[0]!),
+				() => (above.style.height = 4),
+				() => outer.insertBefore(rowsOf(3), outer.children[0]!),
+				() => (inner.style.height = 2),
+				() => (outer.style.height = 3),
+			]) {
+				change();
+				env.render();
+				assert.deepStrictEqual([scrolled(), scrollEvents], [[7, 3], 0], String(change));
+			}
 
-			scroll(0, 0);
-			above.style.height = 4;
+			target.scrollIntoView({ block: "nearest" });
 			env.render();
-			assert.deepStrictEqual(scrolled(), [0, 0]);
+			assert.deepStrictEqual([scrolled(), scrollEvents], [[12, 7], 2]);
+			inner.scrollTop = 0;
+			target.blur();
+			target.focus();
+			assert.deepStrictEqual(scrolled(), [12, 7]);
 		});
 
-		it("keeps an element in view that text that does not wrap makes wider than the view", () => {
+		it("does not scroll sideways to an element that text that does not wrap makes wider than the view", () => {
 			const { document, render } = createHarness(20, 6);
-			const above = rowsOf(2);
+			const above = rowsOf(8);
 			const card = focusableBox();
 			const line = new TextBlock("a line of text that is longer than the view");
 			line.style.textWrap = "nowrap";
@@ -577,11 +592,6 @@ describe("DOM focus and events", () => {
 			document.root.append(view);
 			render();
 			card.focus();
-			render();
-			assert.strictEqual(view.scrollTop, 0);
-
-			above.style.height = 8;
-			render();
 			assert.deepStrictEqual([view.scrollTop, view.scrollLeft], [3, 0]);
 
 			view.scrollLeft = 9;

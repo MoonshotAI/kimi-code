@@ -32,7 +32,6 @@ import {
 	scrollIntoViewNow,
 	scrollViewsToFocus,
 	topLayerHooksOf,
-	viewsShowFocus,
 } from "./element.ts";
 import { TuiEvent } from "./events.ts";
 import { capturingRenderRequests, deliverResizeObservations } from "./resize-observer.ts";
@@ -80,8 +79,7 @@ export interface ContentFrame {
  * last layout. A ScrollView lays its content out as if it were not scrolled; painting subtracts its scrollLeft and
  * scrollTop.
  *
- * The views around the element that has the focus scroll with a layout that would take it, or its caret, out of them. One
- * that the user scrolled away stays away.
+ * As in a browser, a layout that takes the element that has the focus out of a view around it scrolls nothing.
  */
 export function layoutDocument(document: TuiDocument, columns: number, rows: number, pollLeaves = true): void {
 	const { root } = document;
@@ -120,14 +118,10 @@ function placeDocument(root: Box, columns: number, rows: number, pollsLeaves: bo
 	extras.layingOut = true;
 	extras.outdated = false;
 	try {
-		const focused = extras.activeElement ?? undefined;
-		const followsFocus = focused !== undefined && viewsShowFocus(focused);
 		if (pollsLeaves) poll(root);
 		placeOrForget(root, 0, 0, columns, rows);
 		layoutTopLayer(root, columns, rows);
-		const waitsForRoom = followsFocus && !scrollViewsToFocus(focused);
 		applyScrollRequests(root);
-		if (waitsForRoom) requestFocusReveal(focused);
 	} finally {
 		extras.layingOut = outer;
 	}

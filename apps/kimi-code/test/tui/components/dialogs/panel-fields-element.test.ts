@@ -336,7 +336,7 @@ describe('the fields of the panels on TuiDomScreen', () => {
   });
 
   describe.each(SMALL_SIZES)('in a terminal of $width x $height', (size) => {
-    it.each([...FIELDS, ...MASKED_FIELDS])('$field: shows the text being typed, opened there or resized to it', async (field) => {
+    it.each([...FIELDS, ...MASKED_FIELDS])('$field: shows the text being typed, opened there or typed on after a resize to it', async (field) => {
       const shown = MASKED_FIELDS.includes(field) ? '••' : 'zz';
       const opened = await openField(field, undefined, size);
       await opened.send('zz');
@@ -346,9 +346,11 @@ describe('the fields of the panels on TuiDomScreen', () => {
       await resized.send('zz');
       resized.screen.vt.resize(size.width, size.height);
       await renderFrameNow(resized.screen);
+      await resized.send('z');
       expect(rowAtCursor(resized.screen), resized.screen.vt.getViewport().join('\n')).toContain(shown);
       resized.screen.vt.resize(92, 32);
       await renderFrameNow(resized.screen);
+      await resized.send('z');
       expect(rowAtCursor(resized.screen)).toContain(shown);
     });
   });
