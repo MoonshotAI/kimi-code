@@ -13,7 +13,7 @@ scenario(
     reason:
       'cancelBusySend() is a window interaction, and Desktop hides sessions that kimi in a terminal creates until the user imports them.',
   },
-  async ({ product, model, secondTerminal, idleSessionsReleased }) => {
+  async ({ product, model, secondTerminal }) => {
     model.script(say('Ready to bake.'), held('bake', say('The bread is baked.')), say('It is done.'));
     const terminal = await secondTerminal();
     await terminal.send(FIRST);
@@ -27,18 +27,16 @@ scenario(
     await product.cancelBusySend();
     await product.expectComposer(ASK);
 
-    model.hold('bake').release();
-    await terminal.waitIdle();
-    await idleSessionsReleased();
-
     await product.sendWhileInUse(ASK, 'Kimi Code CLI');
     await product.retryStillInUse();
     await product.takeOver();
     await product.waitIdle();
     await product.expectReply('It is done.');
+    await terminal.waitIdle();
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.userTextsSinceReply), '同一条消息取消后又接管，只发出一次').toEqual([[FIRST], [BAKE], [ASK]]);
-    expect(requests[2]?.texts('assistant'), '带着对方写完后释放的回答').toEqual(['Ready to bake.', 'The bread is baked.']);
+    expect(requests.map((request) => request.userTextsSinceReply), '同一条消息取消后又接管，只发出一次').toEqual([[FIRST], [BAKE], [BAKE, ASK]]);
+    expect(requests[1]?.state, '对方未完成的回合被第二次发送时的接管打断').toBe('aborted');
+    expect(requests[2]?.texts('assistant'), '带着对方已写下的历史').toEqual(['Ready to bake.']);
   },
 );
