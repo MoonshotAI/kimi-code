@@ -32,7 +32,8 @@ const outputLines = computed(() => props.lines ?? []);
   text-autospace: no-autospace;
   max-height: calc(12 * var(--tool-panel-line-height));
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  overscroll-behavior-x: contain;
   scrollbar-gutter: auto;
 }
 .op-empty {

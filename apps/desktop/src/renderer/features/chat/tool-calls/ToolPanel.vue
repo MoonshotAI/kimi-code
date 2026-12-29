@@ -106,7 +106,8 @@ withDefaults(
 .tp-body.scroll {
   max-height: calc(13 * 1lh);
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  overscroll-behavior-x: contain;
 }
 
 .tp-body :deep(.hl-code) {

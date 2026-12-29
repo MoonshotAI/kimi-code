@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { isScrollbarPointer, isUnexpectedScroll, readScrollIntent } from '../../../../src/renderer/core/lib/transcriptScroll';
 
 function scroller(): HTMLElement {
@@ -45,6 +45,38 @@ describe('readScrollIntent', () => {
     pane.append(nested);
     expect(dispatchAndRead(nested, new WheelEvent('wheel', { deltaY: -20, bubbles: true }), pane)).toBeNull();
     expect(dispatchAndRead(nested, new WheelEvent('wheel', { deltaY: 20, bubbles: true }), pane)).toMatchObject({ direction: 1 });
+  });
+
+  it('passes upward wheels to the pane from an auto chained nested scroller only once it reaches its top', () => {
+    const pane = scroller();
+    const nested = document.createElement('div');
+    Object.defineProperties(nested, {
+      scrollHeight: { value: 500, configurable: true },
+      clientHeight: { value: 100 },
+      scrollTop: { value: 30, writable: true },
+    });
+    nested.style.overflowY = 'auto';
+    pane.append(nested);
+
+    let behaviorY = 'auto';
+    const originalGcs = window.getComputedStyle.bind(window);
+    const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      if (el === nested) return { overflowY: 'auto', overscrollBehaviorY: behaviorY } as CSSStyleDeclaration;
+      return originalGcs(el, pseudo);
+    });
+
+    try {
+      expect(dispatchAndRead(nested, new WheelEvent('wheel', { deltaY: -40, bubbles: true }), pane)).toBeNull();
+      nested.scrollTop = 0;
+      expect(dispatchAndRead(nested, new WheelEvent('wheel', { deltaY: -40, bubbles: true }), pane)).toEqual({ kind: 'scroll', source: 'wheel', direction: -1 });
+
+      behaviorY = 'contain';
+      expect(dispatchAndRead(nested, new WheelEvent('wheel', { deltaY: -40, bubbles: true }), pane)).toBeNull();
+      nested.scrollTop = 30;
+      expect(dispatchAndRead(nested, new WheelEvent('wheel', { deltaY: -40, bubbles: true }), pane)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('reads scroll keys outside editable targets', () => {

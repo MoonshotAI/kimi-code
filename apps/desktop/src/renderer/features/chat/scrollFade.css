@@ -1,5 +1,6 @@
 .scroll-fade-region {
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  overscroll-behavior-x: contain;
   scroll-padding-block: var(--space-3);
   scrollbar-width: thin;
   scrollbar-color: var(--color-line) transparent;

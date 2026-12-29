@@ -876,7 +876,8 @@ function sign(line: DiffViewLine): string {
   background: var(--color-well);
   overflow: auto;
   max-height: calc(24 * 1.5 * var(--text-base));
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  overscroll-behavior-x: contain;
   font-family: var(--font-mono);
   font-size: var(--code-font-size);
   line-height: var(--leading-normal);
