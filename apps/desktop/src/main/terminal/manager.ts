@@ -137,17 +137,6 @@ function shQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function isWindowsRemotePath(path: string): boolean {
-  return /^(?:[A-Za-z]:[\\/]|\\\\|\/\/(?!\/))/.test(path);
-}
-
-function windowsInteractiveSshCommand(cwd: string): string {
-  const normalized = cwd.startsWith('//') ? cwd.replaceAll('/', '\\') : cwd;
-  const literal = `'${normalized.replaceAll(/['\u2018-\u201b]/g, '$&$&')}'`;
-  const script = `$ErrorActionPreference = 'Continue'; Set-Location -LiteralPath ${literal}`;
-  return `powershell -NoLogo -NoExit -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`;
-}
-
 function buildSshTerminalArgs(ssh: NativeTerminalSshTarget, cwd: string | undefined, platform: NodeJS.Platform): string[] {
   const args = [
     '-t',
@@ -164,11 +153,7 @@ function buildSshTerminalArgs(ssh: NativeTerminalSshTarget, cwd: string | undefi
   }
   args.push('--', ssh.host);
   if (cwd !== undefined && cwd !== '') {
-    args.push(
-      isWindowsRemotePath(cwd)
-        ? windowsInteractiveSshCommand(cwd)
-        : `cd ${shQuote(cwd)}; exec "\${SHELL:-/bin/sh}" -l`,
-    );
+    args.push(`cd ${shQuote(cwd)}; exec "\${SHELL:-/bin/sh}" -l`);
   }
   return args;
 }

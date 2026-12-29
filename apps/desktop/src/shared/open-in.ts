@@ -9,15 +9,3 @@ export interface RemoteOpenInRequest {
   line?: number;
   isDirectory?: boolean;
 }
-
-const WINDOWS_REMOTE_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/;
-
-export function isWindowsRemoteDrivePath(path: string | undefined): boolean {
-  return path !== undefined && WINDOWS_REMOTE_DRIVE_PATH_RE.test(path);
-}
-
-export function isRemoteOpenInPath(path: string | undefined): boolean {
-  if (path === undefined || path === '') return false;
-  if (path.startsWith('/')) return !path.startsWith('//');
-  return WINDOWS_REMOTE_DRIVE_PATH_RE.test(path);
-}

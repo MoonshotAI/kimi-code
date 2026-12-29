@@ -6,7 +6,6 @@ import { WorkspaceIcon } from '../../features/support';
 import { OpenInMenu } from '../../features';
 import { hostsStore } from '../../client/stores';
 import { nativePath } from '../../core/lib';
-import { isRemoteOpenInPath, isWindowsRemoteDrivePath } from '../../lib/nativeOpenIn';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 
 const props = defineProps<{
@@ -25,7 +24,7 @@ const remoteSshHost = computed(() =>
 const showOpenInMenu = computed(
   () =>
     Boolean(props.workspaceRoot) &&
-    (!remote.value || (remoteSshHost.value !== undefined && isRemoteOpenInPath(props.workspaceRoot))),
+    (!remote.value || (remoteSshHost.value !== undefined && props.workspaceRoot!.startsWith('/'))),
 );
 const hostLabel = computed(() => props.workspaceHostId === undefined ? '' : hostsStore().hostLabel(props.workspaceHostId, t));
 const dirs = computed(() => {
@@ -58,7 +57,7 @@ function toggleTerminalPanel(): void {
     <div class="ws-home-actions">
       <OpenInMenu
         v-if="showOpenInMenu"
-        :key="remote ? `remote:${remoteSshHost ?? ''}:${isWindowsRemoteDrivePath(workspaceRoot)}` : 'local'"
+        :key="remote ? `remote:${remoteSshHost ?? ''}` : 'local'"
         :work-dir="workspaceRoot"
         :is-directory="remote"
       />

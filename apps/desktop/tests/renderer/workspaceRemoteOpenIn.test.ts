@@ -154,25 +154,4 @@ describe('Workspace-level Open in for SSH workspaces', () => {
     });
     expect(onRemoteOpenFailed).toHaveBeenCalledExactlyOnceWith('URI handler missing');
   });
-
-  it('opens a Windows SSH workspace directory in VS Code/Cursor while excluding Zed', async () => {
-    const winWs = { ...REMOTE_WS, id: 'ws-win', root: 'C:\\Users\\alice\\repo', name: 'repo' };
-    workspacesStore().workspaces = [LOCAL_WS, winWs];
-    workspacesStore().selectWorkspace(winWs.id);
-
-    const { openWorkspaceInDefaultApp } = setupShell(() =>
-      h(WorkspaceHome, { workspaceName: 'repo', workspaceRoot: winWs.root, workspaceHostId: 'host-ssh-1' }),
-    );
-    await vi.waitFor(() => expect(rootEl.querySelector('.open-in-main')).not.toBeNull());
-    expect(await openDropdownLabels()).toEqual(['VS Code', 'Cursor']);
-
-    saveDefaultOpenInTarget('zed');
-    await openWorkspaceInDefaultApp();
-    expect(bridge.openRemoteInApp).toHaveBeenCalledExactlyOnceWith({
-      appId: 'vscode',
-      host: 'dev@sample-remote-box',
-      path: 'C:\\Users\\alice\\repo',
-      isDirectory: true,
-    });
-  });
 });
