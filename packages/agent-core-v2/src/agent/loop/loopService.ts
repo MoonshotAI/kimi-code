@@ -6,6 +6,7 @@ import { defineState } from '#/state/state';
 import { abortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { parseBooleanEnv } from '#/_base/utils/env';
+import { renderPrompt } from '#/_base/utils/render-prompt';
 import { AgentLoopRequestObserver } from './requestObservation';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
 import type { RequestConfigSnapshot } from './requesterContract';
@@ -42,6 +43,7 @@ import { IAgentTaskOutputService, taskNotificationId } from '#/features/task/age
 import { restoreTaskCompletions } from '#/features/task/agent/completionRestore';
 import { completionMessage as coreCompletionMessage, type ToolCompletionInput } from '@moonshot-ai/core/loop/tool/outcome';
 import { IConfigService } from '#/app/config/config';
+import { MODEL_SYSTEM_PROMPT_MAX_LENGTH } from '#/app/modelSystemPrompt/modelSystemPrompt';
 import {
   createUserMessage,
   type ContentPart,
@@ -195,6 +197,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
+    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @ref(IAgentLoopSeed) private readonly seed: LiveRef<IAgentLoopSeed>,
     @IConfigService private readonly config: IConfigService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
@@ -457,8 +460,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   private toolReferences(): readonly ToolReference[] {
-    return this.states.get(toolSelectKey).initial ??
-      this.instantiation.invokeFunction((accessor) => accessor.get(IAgentToolRegistryService).listReferences());
+    return this.states.get(toolSelectKey).initial ?? this.toolRegistry.listReferences();
   }
 
   private applyToolDescriptions(tools: readonly Tool[], descriptions?: ReadonlyMap<string, string>): readonly Tool[] {
@@ -470,8 +472,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return tools.map((tool) => {
       if (tool.deferred || !builtins.has(tool.name)) return tool;
       if (tool.name === READ_TOOL_NAME && !readMerged) return tool;
-      const description = descriptions.get(tool.name)?.trimEnd();
-      return description === undefined ? tool : { ...tool, description };
+      const template = descriptions.get(tool.name);
+      if (template === undefined) return tool;
+      const variables = this.toolRegistry.resolve(tool.name)?.descriptionVariables;
+      const description = (variables ? renderPrompt(template, variables) : template).trimEnd();
+      if (!description || description.length > MODEL_SYSTEM_PROMPT_MAX_LENGTH) return tool;
+      return { ...tool, description };
     });
   }
 

@@ -3,12 +3,16 @@ import { expect, test as base } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { WINDOWS_PATH_HINT } from '#/agent/tools/os/glob/glob';
+import { MAX_MEDIA_MEGABYTES } from '#/agent/tools/read-media-file/read-media-file';
+import { IConfigService } from '#/app/config/config';
 import { IModelSystemPromptService } from '#/app/modelSystemPrompt/modelSystemPrompt';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 
 import {
   appService,
   createTestAgent,
+  hostEnvironmentServices,
   InMemoryWireRecordPersistence,
   MOCK_PROVIDER,
   testkitAgentFixtures,
@@ -45,6 +49,98 @@ async function turn(agent: TestkitAgentFixtures['agent']) {
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
   await agent.untilTurnEnd();
 }
+
+function cloudTemplates(descriptions: Record<string, string>) {
+  return appService(IModelSystemPromptService, {
+    _serviceBrand: undefined,
+    resolveForModel: async () => ({ configVersion: 8, toolDescriptions: new Map(Object.entries(descriptions)) }),
+  });
+}
+
+const templates = cloudTemplates({
+  Bash: 'Use ${SHELL_NAME}. ${TIMEOUT_GUIDANCE}\n${BACKGROUND_GUIDANCE}\nKeep ${HOME}.\n',
+  Read: 'Text ${DEFAULT_MAX_CHARS}/${MAX_CHARS}, media ${MAX_MEDIA_MEGABYTES}MB.',
+  ReadMediaFile: 'Media ${MAX_MEDIA_MEGABYTES}MB.',
+  Glob: 'Find files.${WINDOWS_PATH_HINT}',
+});
+const templateTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(templates, {
+  initialConfig: {
+    models: {
+      vision: { provider: 'test-provider', model: 'vision', maxContextSize: 1_000_000, capabilities: ['image_in', 'tool_use'] },
+    },
+  },
+}));
+
+templateTest('renders cloud templates with the local shell, guidance and configured read limits', async ({ agent, model }) => {
+  await agent.get(IConfigService).set('read', { defaultMaxChars: 4567, maxChars: 12345 });
+  await agent.get(IAgentLoopService).setModel(MOCK_PROVIDER.model);
+  model.script(say('Done.'));
+  await turn(agent);
+  const tools = model.requests('main')[0]!.view.tools;
+  const bash = tools.find((tool) => tool.name === 'Bash')?.description;
+  expect(bash).toMatch(/^Use bash\. Set `timeout`/);
+  expect(bash).toContain('run_in_background=true');
+  expect(bash).toMatch(/Keep \$\{HOME\}\.$/);
+  expect(tools.find((tool) => tool.name === 'Read')?.description)
+    .toBe(`Text 4567/12345, media ${MAX_MEDIA_MEGABYTES}MB.`);
+  expect(tools.find((tool) => tool.name === 'Glob')?.description).toBe('Find files.');
+});
+
+templateTest('renders the media limit for a standalone ReadMediaFile', async ({ agent, model }) => {
+  const loop = agent.get(IAgentLoopService);
+  await loop.setModel('vision');
+  loop.update({ disallowedTools: ['Read'] });
+  model.script(say('Done.'));
+  await turn(agent);
+  expect(model.requests('main')[0]!.view.tools.find((tool) => tool.name === 'ReadMediaFile')?.description)
+    .toBe(`Media ${MAX_MEDIA_MEGABYTES}MB.`);
+});
+
+const windowsTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(
+  templates, hostEnvironmentServices('C:\\Users\\test', 'win32'),
+));
+
+windowsTest('renders the Windows path hint for Glob on a Windows host', async ({ agent, model }) => {
+  await agent.get(IAgentLoopService).setModel(MOCK_PROVIDER.model);
+  model.script(say('Done.'));
+  await turn(agent);
+  expect(model.requests('main')[0]!.view.tools.find((tool) => tool.name === 'Glob')?.description)
+    .toBe(`Find files.${WINDOWS_PATH_HINT}`);
+});
+
+const invalidTemplateTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(cloudTemplates({
+  Bash: '${BACKGROUND_GUIDANCE}'.repeat(150),
+  Glob: '${WINDOWS_PATH_HINT}',
+  Read: 'Valid description.',
+})));
+
+invalidTemplateTest('keeps the local descriptions when expansion is oversized or empty', async ({ agent }) => {
+  const loop = agent.get(IAgentLoopService);
+  await loop.ready();
+  const local = loop.baselineTools();
+  await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
+  expect(loop.baselineTools()).toEqual(local.map((tool) =>
+    tool.name === 'Read' ? { ...tool, description: 'Valid description.' } : tool,
+  ));
+});
+
+templateTest('renders a restored binding before the first turn and preserves the result afterwards', async ({ agent, model, onTestFinished }) => {
+  await agent.get(IAgentLoopService).ready();
+  await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
+  await agent.get(IConfigService).set('read', { defaultMaxChars: 111, maxChars: 222 });
+  const resumed = await agent.resumeFromWire();
+  onTestFinished(() => resumed.dispose());
+  model.script(say('First.'), say('Resumed.'));
+  await turn(resumed);
+  const read = model.requests('main')[0]!.view.tools.find((tool) => tool.name === 'Read');
+  expect(read?.description).toBe(`Text 111/222, media ${MAX_MEDIA_MEGABYTES}MB.`);
+
+  await resumed.get(IConfigService).set('read', { defaultMaxChars: 333, maxChars: 444 });
+  const settled = await resumed.resumeFromWire();
+  onTestFinished(() => settled.dispose());
+  await turn(settled);
+  expect(model.requests('main')[1]!.view.tools.find((tool) => tool.name === 'Read')).toEqual(read);
+});
 
 test('freezes only inline built-in descriptions at first bind and keeps model-specific restrictions', async ({ agent, model }) => {
   const registry = agent.get(IAgentToolRegistryService);

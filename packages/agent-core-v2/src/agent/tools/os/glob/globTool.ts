@@ -85,10 +85,12 @@ export class GlobTool implements IGlobTool {
     @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {}
 
+  get descriptionVariables() {
+    return { WINDOWS_PATH_HINT: this.environment.inspect().host?.pathClass === 'win32' ? WINDOWS_PATH_HINT : '' };
+  }
+
   get description(): string {
-    return this.environment.inspect().host?.pathClass === 'win32'
-      ? globDescription + WINDOWS_PATH_HINT
-      : globDescription;
+    return globDescription + this.descriptionVariables.WINDOWS_PATH_HINT;
   }
 
   async prepare({ args }: ToolPrepareContext<GlobInput>): Promise<ToolPreparation<GlobPrepared>> {
