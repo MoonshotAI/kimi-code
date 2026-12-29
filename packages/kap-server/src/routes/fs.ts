@@ -47,6 +47,7 @@ import type { EnvironmentCapability, EnvironmentLease } from '@moonshot-ai/agent
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { serverShutdownSignalOf } from '../lib/clientDisconnect';
 import {
   launchDetached,
   openFileCommandFor,
@@ -75,6 +76,9 @@ interface FsPostReply {
     write(chunk: string): boolean;
     end(): unknown;
     on(event: 'close', listener: () => void): unknown;
+    off?(event: 'close', listener: () => void): unknown;
+    destroyed?: boolean;
+    writableFinished?: boolean;
   };
 }
 
@@ -214,6 +218,7 @@ async function sendSuggestStream(
   if (reply.hijack === undefined || reply.raw === undefined) throw new Error('streaming replies are unavailable');
   reply.hijack();
   const raw = reply.raw;
+  if (raw.destroyed === true && raw.writableFinished !== true) return;
   const corsHeaders: Record<string, string | number | readonly string[]> = {};
   for (const name of [
     'Access-Control-Allow-Origin',
@@ -231,23 +236,53 @@ async function sendSuggestStream(
     'X-Accel-Buffering': 'no',
   });
   const controller = new AbortController();
+  const shutdown = serverShutdownSignalOf(raw);
+  const isShuttingDown = (): boolean => shutdown?.aborted === true;
   let finished = false;
-  let clientDisconnected = false;
-  raw.on('close', () => {
+  let clientDisconnected = raw.destroyed === true && raw.writableFinished !== true;
+  const onClose = (): void => {
     if (finished) return;
     clientDisconnected = true;
     controller.abort();
-  });
+  };
+  const onShutdown = (): void => {
+    controller.abort(shutdown?.reason);
+  };
+  raw.on('close', onClose);
+  shutdown?.addEventListener('abort', onShutdown, { once: true });
+  if (clientDisconnected) {
+    controller.abort();
+  } else if (isShuttingDown()) {
+    controller.abort(shutdown?.reason);
+  }
   const write = (phase: string, data: unknown): void => {
     if (clientDisconnected) return;
     raw.write(`${JSON.stringify(okEnvelope({ phase, ...data as object }, requestId))}\n`);
   };
   try {
     if (scope.fs.suggestStream === undefined) {
-      write('final', await scope.fs.suggest(request));
+      if (!clientDisconnected && !isShuttingDown()) {
+        const result = await new Promise<Awaited<ReturnType<typeof scope.fs.suggest>> | undefined>((resolve, reject) => {
+          const onAbort = (): void => resolve(undefined);
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+          void scope.fs.suggest(request).then(
+            (value) => {
+              controller.signal.removeEventListener('abort', onAbort);
+              resolve(value);
+            },
+            (error: unknown) => {
+              controller.signal.removeEventListener('abort', onAbort);
+              reject(error instanceof Error ? error : new Error(String(error)));
+            },
+          );
+        });
+        if (result !== undefined && !clientDisconnected && !isShuttingDown()) {
+          write('final', result);
+        }
+      }
     } else {
       for await (const event of scope.fs.suggestStream(request, controller.signal)) {
-        if (clientDisconnected) break;
+        if (clientDisconnected || isShuttingDown()) break;
         write(event.phase, event.response);
       }
     }
@@ -264,6 +299,8 @@ async function sendSuggestStream(
   } finally {
     finished = true;
     controller.abort();
+    raw.off?.('close', onClose);
+    shutdown?.removeEventListener('abort', onShutdown);
     if (!clientDisconnected) raw.end();
   }
 }

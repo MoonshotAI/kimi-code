@@ -13,6 +13,10 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 
+import {
+  SERVER_SHUTTING_DOWN_MESSAGE,
+  serverShutdownSignalOf,
+} from '../lib/clientDisconnect';
 import { sendRawError } from '../lib/rawError';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
@@ -63,20 +67,36 @@ export function registerSessionExportRoute(
     },
     async (req, reply) => {
       const response = reply as unknown as SessionExportReply;
-      let aborted = false;
+      let aborted = response.raw.destroyed && !response.raw.writableFinished;
       let responseStream: ReadStream | undefined;
       let streaming = false;
       let tempDir: string | undefined;
       let cleanupPromise: Promise<void> | undefined;
       const exportAbort = new AbortController();
+      const shutdown = serverShutdownSignalOf(response.raw);
+      const isShuttingDown = (): boolean => shutdown?.aborted === true;
 
       const onResponseClose = (): void => {
+        shutdown?.removeEventListener('abort', onShutdown);
         if (response.raw.writableFinished) return;
         aborted = true;
         exportAbort.abort();
         responseStream?.destroy();
       };
+      const onShutdown = (): void => {
+        exportAbort.abort(shutdown?.reason);
+        if (streaming || responseStream !== undefined) {
+          response.raw.destroy();
+          responseStream?.destroy();
+        }
+      };
       response.raw.once('close', onResponseClose);
+      shutdown?.addEventListener('abort', onShutdown, { once: true });
+      if (aborted) {
+        exportAbort.abort();
+      } else if (isShuttingDown()) {
+        onShutdown();
+      }
 
       const cleanup = async (): Promise<void> => {
         if (tempDir === undefined) return;
@@ -97,11 +117,20 @@ export function registerSessionExportRoute(
 
       try {
         if (aborted) return;
+        if (isShuttingDown()) {
+          sendRawError(response, errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
+          return;
+        }
 
         const safeSessionId = sanitizeSessionId(req.params.session_id);
         tempDir = await mkdtemp(join(tmpdir(), `kimi-session-export-${safeSessionId}-`));
         if (aborted) {
           await cleanup();
+          return;
+        }
+        if (isShuttingDown()) {
+          await cleanup();
+          sendRawError(response, errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
           return;
         }
 
@@ -125,16 +154,25 @@ export function registerSessionExportRoute(
           await cleanup();
           return;
         }
+        if (isShuttingDown()) {
+          await cleanup();
+          sendRawError(response, errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
+          return;
+        }
 
         const archive = await stat(outputPath);
         if (aborted) {
           await cleanup();
           return;
         }
+        if (isShuttingDown()) {
+          await cleanup();
+          sendRawError(response, errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
+          return;
+        }
 
         responseStream = createReadStream(outputPath);
         responseStream.once('close', () => {
-          response.raw.off('close', onResponseClose);
           void cleanup();
         });
 
@@ -161,9 +199,18 @@ export function registerSessionExportRoute(
           stream?.destroy();
         }
         await cleanup();
-        if (!aborted) sendMappedError(response, req, error);
+        if (!aborted) {
+          if (!isError2(error) && isShuttingDown()) {
+            sendRawError(response, errEnvelope(ErrorCode.INTERNAL_ERROR, SERVER_SHUTTING_DOWN_MESSAGE, req.id));
+          } else {
+            sendMappedError(response, req, error);
+          }
+        }
       } finally {
-        if (!streaming) response.raw.off('close', onResponseClose);
+        if (!streaming) {
+          response.raw.off('close', onResponseClose);
+          shutdown?.removeEventListener('abort', onShutdown);
+        }
       }
     },
   );

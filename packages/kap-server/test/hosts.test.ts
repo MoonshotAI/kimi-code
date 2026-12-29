@@ -19,6 +19,11 @@ import { describe, expect, it, vi } from 'vitest';
 import WebSocketClient, { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
 
 import { ErrorCode } from '../src/protocol/error-codes';
+import {
+  bindServerShutdownSignal,
+  SERVER_SHUTTING_DOWN_MESSAGE,
+} from '../src/lib/clientDisconnect';
+import { trackHttpConnections } from '../src/httpConnections';
 import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '../src/services/hosts/hostProtocol';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes, upstreamHeaders } from '../src/services/hosts/hostProxy';
 import { sshMultiplexArgs } from '../src/services/hosts/sshOptions';
@@ -1782,6 +1787,99 @@ describe('host HTTP proxy', () => {
       socket.destroy();
       session.close();
       stream.destroy();
+      await app.close();
+    }
+  });
+
+  it('aborts an in-flight proxied request and returns HTTP 503 when the server closes', async () => {
+    const app = Fastify();
+    const httpConnections = trackHttpConnections(app.server);
+    const shutdown = new AbortController();
+    app.addHook('onRequest', (_req, reply, done) => {
+      bindServerShutdownSignal(reply.raw, shutdown.signal);
+      done();
+    });
+    app.addHook('preClose', async () => {
+      httpConnections.closeWhenIdle();
+      shutdown.abort(new Error(SERVER_SHUTTING_DOWN_MESSAGE));
+    });
+    const stream = new PassThrough();
+    const session = new StdioHostSession(stream);
+    registerHostProxyRoutes(app, { session: () => session, connect: async () => session });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const address = app.server.address();
+    if (address === null || typeof address === 'string') throw new Error('missing test server address');
+    try {
+      const sent = once(stream, 'data');
+      const pending = fetch(`http://127.0.0.1:${address.port}/api/v1/hosts/dev/proxy/api/v1/sessions/s1:wait`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      const [frame] = await sent;
+      const { id } = JSON.parse(String(frame)) as { id: string };
+      const cancelled = once(stream, 'data');
+
+      const closing = app.close();
+      const [cancel] = await cancelled;
+      expect(JSON.parse(String(cancel))).toEqual({ type: 'http.cancel', id });
+      const res = await pending;
+      await closing;
+
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({
+        code: ErrorCode.ENVIRONMENT_UNAVAILABLE,
+        msg: SERVER_SHUTTING_DOWN_MESSAGE,
+        data: null,
+      });
+    } finally {
+      session.close();
+      stream.destroy();
+      await app.close();
+    }
+  });
+
+  it('aborts a pending host connect and returns HTTP 503 when the server closes', async () => {
+    const app = Fastify();
+    const httpConnections = trackHttpConnections(app.server);
+    const shutdown = new AbortController();
+    app.addHook('onRequest', (_req, reply, done) => {
+      bindServerShutdownSignal(reply.raw, shutdown.signal);
+      done();
+    });
+    app.addHook('preClose', async () => {
+      httpConnections.closeWhenIdle();
+      shutdown.abort(new Error(SERVER_SHUTTING_DOWN_MESSAGE));
+    });
+    let connectStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      connectStarted = resolve;
+    });
+    registerHostProxyRoutes(app, {
+      session: () => undefined,
+      connect: async () => {
+        connectStarted();
+        return new Promise<HostSession>(() => {});
+      },
+    });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const address = app.server.address();
+    if (address === null || typeof address === 'string') throw new Error('missing test server address');
+    try {
+      const pending = fetch(`http://127.0.0.1:${address.port}/api/v1/hosts/dev/proxy/api/v1/meta`);
+      await started;
+
+      const closing = app.close();
+      const res = await pending;
+      await closing;
+
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({
+        code: ErrorCode.ENVIRONMENT_UNAVAILABLE,
+        msg: SERVER_SHUTTING_DOWN_MESSAGE,
+        data: null,
+      });
+    } finally {
       await app.close();
     }
   });

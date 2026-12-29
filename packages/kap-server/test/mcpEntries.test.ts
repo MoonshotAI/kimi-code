@@ -409,4 +409,64 @@ describe('server-v2 /api/v1/mcp/entries', () => {
 
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
   }, 30_000);
+
+  it('aborts an in-flight probe and returns an error envelope when the server closes', async () => {
+    const isolatedHome = await mkdtemp(join(tmpdir(), 'kimi-server-v2-mcp-entries-shutdown-'));
+    let isolatedServer: RunningServer | undefined;
+    let pid: number | undefined;
+    try {
+      isolatedServer = await startServer({
+        hostIdentity: TEST_HOST_IDENTITY,
+        host: '127.0.0.1',
+        port: 0,
+        homeDir: isolatedHome,
+        logLevel: 'silent',
+      });
+      const marker = join(isolatedHome, `probe-shutdown-${Date.now()}.pid`);
+      const pending = fetch(`http://127.0.0.1:${isolatedServer.port}/api/v1/mcp/entries:test`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${isolatedServer.authTokenService.getToken()}`,
+        },
+        body: JSON.stringify({
+          name: 'hanging-on-shutdown',
+          entry: {
+            command: process.execPath,
+            args: ['-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setInterval(() => {}, 1000);`],
+            startupTimeoutMs: 600_000,
+          },
+        }),
+      });
+      pid = await vi.waitFor(async () => {
+        const parsed = Number.parseInt(await readFile(marker, 'utf8'), 10);
+        expect(parsed).toBeGreaterThan(0);
+        return parsed;
+      }, { timeout: 10_000 });
+
+      const closing = isolatedServer.close();
+      const res = await pending;
+      await closing;
+      isolatedServer = undefined;
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        code: 50001,
+        msg: 'Server is shutting down',
+        data: null,
+      });
+      await vi.waitFor(() => expect(() => process.kill(pid!, 0)).toThrow(), { timeout: 10_000 });
+    } finally {
+      if (pid !== undefined) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+        }
+      }
+      if (isolatedServer !== undefined) {
+        await isolatedServer.close();
+      }
+      await removeDirectory(isolatedHome);
+    }
+  }, 20_000);
 });
