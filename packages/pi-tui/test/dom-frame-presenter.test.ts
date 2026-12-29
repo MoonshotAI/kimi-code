@@ -5,7 +5,7 @@ import type { TerminalColorMode } from "../src/colors.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { FramePresenter } from "../src/dom/frame-presenter.ts";
-import { blankedCells, mostBlankRows } from "./blanked-cells.ts";
+import { cellsBlankWithinOutput, mostRowsBlankAtOnce } from "./blanked-cells.ts";
 import { VirtualTerminal, type VirtualTerminalCell } from "./virtual-terminal.ts";
 
 const BEGIN = "\x1b[?2026h";
@@ -157,7 +157,7 @@ describe("FramePresenter", () => {
 		);
 
 		for (const unchanged of ["one", "two and", "thr", "日本"]) assert.ok(!output.includes(unchanged), unchanged);
-		assert.deepStrictEqual(await blankedCells(30, 5, first, output), []);
+		assert.deepStrictEqual(await cellsBlankWithinOutput(30, 5, first, output), []);
 		const terminal = createTerminal(30, 5);
 		terminal.write(first + output);
 		assert.deepStrictEqual(
@@ -207,9 +207,9 @@ describe("FramePresenter", () => {
 			);
 			assert.match(output, /\x1b\[2;11r/, "the rows between the header and the prompt are scrolled");
 			assert.ok(output.length < first.length / 2, `${output.length} of ${first.length} characters for line ${top} on top`);
-			const blanked = (await blankedCells(width, 12, before, output)).map((cell) => Number(cell.split(",")[1]));
-			assert.ok(!blanked.includes(0) && !blanked.includes(11), "the header and the prompt keep their text");
-			assert.strictEqual(await mostBlankRows(width, 12, before, output), 1);
+			const blankRows = (await cellsBlankWithinOutput(width, 12, before, output)).map(({ row }) => row);
+			assert.ok(!blankRows.includes(0) && !blankRows.includes(11), "the header and the prompt keep their text");
+			assert.strictEqual(await mostRowsBlankAtOnce(width, 12, before, output), 1);
 			before += output;
 		}
 	});

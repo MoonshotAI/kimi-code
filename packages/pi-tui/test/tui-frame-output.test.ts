@@ -7,10 +7,9 @@ import { type Component, CURSOR_MARKER, type TUI } from "../src/tui.ts";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
-import { blankedCells } from "./blanked-cells.ts";
+import { cellsBlankWithinOutput } from "./blanked-cells.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
-/** Records all that reaches the terminal, also what the cursor methods write. */
 class OutputTerminal extends VirtualTerminal {
 	readonly output: string[] = [];
 
@@ -31,7 +30,6 @@ class OutputTerminal extends VirtualTerminal {
 		return Buffer.byteLength(this.output.join(""));
 	}
 
-	/** Whether the cursor shows, by the last sequence that showed or hid it. */
 	showsCursor(): boolean {
 		const all = this.output.join("");
 		return all.lastIndexOf("\x1b[?25h") > all.lastIndexOf("\x1b[?25l");
@@ -80,7 +78,6 @@ async function frame(terminal: OutputTerminal, tui: TUI, change: () => void): Pr
 describe("the output of a frame", () => {
 	for (const [name, Screen] of SCREENS) {
 		it(`${name} leaves no cell blank within a frame that shows text before and after it`, async () => {
-			// Each frame changes letters, a wide character, a color or a background, and the length of every row.
 			const page = (tick: number) =>
 				Array.from({ length: 6 }, (_, row) => {
 					const wide = tick === 0 ? "ab" : tick % 2 === 0 ? "語" : "话";
@@ -95,7 +92,7 @@ describe("the output of a frame", () => {
 				const output = await frame(terminal, tui, () => {
 					content.lines = page(tick);
 				});
-				assert.deepStrictEqual(await blankedCells(50, 8, before, output), [], `frame ${tick}`);
+				assert.deepStrictEqual(await cellsBlankWithinOutput(50, 8, before, output), [], `frame ${tick}`);
 				before += output;
 			}
 			assert.deepStrictEqual(
@@ -125,7 +122,7 @@ describe("the output of a frame", () => {
 				content.lines = ["👍 one two threE", "plain"];
 			});
 			assert.ok(output.includes("👍 one two threE"), JSON.stringify(output));
-			assert.deepStrictEqual(await blankedCells(40, 4, before, output), []);
+			assert.deepStrictEqual(await cellsBlankWithinOutput(40, 4, before, output), []);
 			tui.stop();
 		});
 

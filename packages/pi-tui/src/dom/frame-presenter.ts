@@ -1,5 +1,5 @@
 import type { TerminalColorMode } from "../colors.ts";
-import { serializeCells, shownWidth } from "./ansi-line.ts";
+import { isErased, serializeCells, shownWidth } from "./ansi-line.ts";
 import { CellBuffer, CONTINUATION } from "./cell-buffer.ts";
 
 const BEGIN_SYNCHRONIZED_OUTPUT = "\x1b[?2026h";
@@ -7,14 +7,11 @@ const END_SYNCHRONIZED_OUTPUT = "\x1b[?2026l";
 const CLEAR_SCREEN = "\x1b[2J";
 const ERASE_TO_END_OF_LINE = "\x1b[K";
 const RESET_SCROLL_REGION = "\x1b[r";
+const SCROLL_UP_ONE_ROW = "\x1b[1S";
+const SCROLL_DOWN_ONE_ROW = "\x1b[1T";
 
-/** Moving the cursor takes about as many bytes as writing this many cells. */
 const MOVE_COSTS_CELLS = 4;
 
-/**
- * Rows are looked for at other rows in pieces this many cells wide: a column that changes in every row, as one does
- * when a scrollbar shows up, leaves the other pieces of each row to be found.
- */
 const PIECE_CELLS = 16;
 
 /** Terminals disagree on how many cells an emoji takes. */
@@ -27,27 +24,22 @@ export interface PresentedImage {
 }
 
 export interface PresentOptions {
-	/** The terminal shows nothing the presenter knows of: the first frame, or the first after a resize. */
 	readonly fullRedraw: boolean;
-	/** Write every row whole and draw `images`, as after the sequences in `before` took the images off the screen. */
 	readonly rewriteRows?: boolean;
 	readonly before?: string;
-	/** The images the frame shows. While it shows any, no rows are scrolled: terminals differ in what that moves. */
+	/** While the frame shows any image, no rows are scrolled: terminals differ in what that moves. */
 	readonly images?: readonly PresentedImage[];
 	readonly imagesLast?: boolean;
 	readonly cursor: { readonly row: number; readonly col: number } | null;
 	readonly showHardwareCursor: boolean;
 }
 
-/** Text to write from a column of a row. */
 export interface RowRun {
 	readonly column: number;
 	readonly text: string;
 }
 
 /**
- * Turns each frame into what to write for a terminal that shows the frame before to show it.
- *
  * A terminal may show the output of a frame at any point within it, so nothing is erased to be written again: cells
  * are written over, and what is left of a longer row is erased after. Only a row that scrolling the terminal uncovers
  * is blank before it is written, and rows are scrolled one at a time so that it is never more than one row.
@@ -62,7 +54,6 @@ export class FramePresenter {
 		this.colorMode = colorMode;
 	}
 
-	/** What to write for the terminal to show `next`: nothing when it shows that already, cursor included. */
 	present(next: CellBuffer, options: PresentOptions): string {
 		const shown = this.shownFrameFor(next, options.fullRedraw);
 		const rewrite = options.rewriteRows === true;
@@ -70,20 +61,16 @@ export class FramePresenter {
 		let output = options.before ?? "";
 		if (options.fullRedraw && !rewrite) output += CLEAR_SCREEN;
 
-		const changed = rewrite ? undefined : changedRows(shown, next);
+		const changed = rewrite ? rowsOf(next) : changedRows(shown, next);
 		const scroll =
-			changed === undefined || options.fullRedraw || images.length > 0
-				? undefined
-				: scrollRows(shown, next, changed, this.colorMode);
-		if (scroll) output += scroll.output;
+			rewrite || options.fullRedraw || images.length > 0 ? undefined : findRowScroll(shown, next, changed);
+		if (scroll) output += applyRowScroll(shown, next, scroll, this.colorMode);
 
 		const imageCommands = rewrite ? imageCommandsByRow(images) : undefined;
 		let lastImages = "";
-		// A scroll changes which rows differ from what the terminal shows.
-		for (const y of changed === undefined || scroll ? rowsOf(next) : changed) {
-			if (scroll && y >= scroll.written && y < scroll.written + scroll.count) continue;
+		for (const y of scroll ? changedRows(shown, next) : changed) {
 			const runs = rewrite ? [rewriteRow(next, y, this.colorMode)] : patchRow(shown, next, y, this.colorMode);
-			for (const { column, text } of runs) output += `\x1b[${y + 1};${column + 1}H${text}`;
+			for (const { column, text } of runs) output += moveTo(y, column) + text;
 			const commands = imageCommands?.get(y);
 			if (commands === undefined) continue;
 			if (options.imagesLast) lastImages += commands;
@@ -118,9 +105,8 @@ export class FramePresenter {
 }
 
 /**
- * What to write over row `y`, which shows the cells of `shown`, for it to show those of `next`: the cells that differ,
- * then an erase of what a shorter row leaves. A changed row with a grapheme whose width terminals disagree on is
- * written whole instead, since a write past it could land in another column than here.
+ * A changed row with a grapheme whose width terminals disagree on is written whole instead, since a write past it
+ * could land in another column than here.
  */
 export function patchRow(shown: CellBuffer, next: CellBuffer, y: number, mode: TerminalColorMode): RowRun[] {
 	const row = y * next.width;
@@ -153,7 +139,6 @@ export function patchRow(shown: CellBuffer, next: CellBuffer, y: number, mode: T
 	return runs;
 }
 
-/** Row `y` from its first column, and an erase of whatever the terminal shows after it. */
 export function rewriteRow(next: CellBuffer, y: number, mode: TerminalColorMode): RowRun {
 	const end = shownWidth(next, y);
 	// The cursor stays in the last column after a cell is written there, and an erase from it would take that cell.
@@ -186,7 +171,6 @@ function rowsOf(buffer: CellBuffer): number[] {
 	return Array.from({ length: buffer.height }, (_, y) => y);
 }
 
-/** The rows of `next` that differ from the same row of `shown`. */
 function changedRows(shown: CellBuffer, next: CellBuffer): number[] {
 	const changed: number[] = [];
 	for (let y = 0; y < next.height; y++) {
@@ -200,7 +184,6 @@ function changedRows(shown: CellBuffer, next: CellBuffer): number[] {
 	return changed;
 }
 
-/** How many cells of row `y` of `next` differ from row `shownY` of `shown`. */
 function differingCells(shown: CellBuffer, shownY: number, next: CellBuffer, y: number): number {
 	let count = 0;
 	for (let x = 0; x < next.width; x++) {
@@ -209,92 +192,115 @@ function differingCells(shown: CellBuffer, shownY: number, next: CellBuffer, y: 
 	return count;
 }
 
-interface Scroll {
-	/** Scrolls the rows and writes the rows that uncovers. */
-	readonly output: string;
-	/** The first of the `count` rows the output has written. */
-	readonly written: number;
-	readonly count: number;
+interface Rows {
+	readonly firstRow: number;
+	readonly lastRow: number;
 }
 
-/**
- * Scrolls a region of `shown` as the returned output scrolls it on the terminal, when that leaves fewer cells to write
- * for the terminal to show `next` than writing them in place does.
- */
-function scrollRows(
-	shown: CellBuffer,
-	next: CellBuffer,
-	changed: readonly number[],
-	mode: TerminalColorMode,
-): Scroll | undefined {
-	const by = commonRowShift(shown, next, changed);
-	if (by === 0) return undefined;
-	const count = Math.abs(by);
-	const first = Math.max(0, -by);
-	// How many fewer cells are left to write in each row once it shows the row `by` rows below it.
-	const gains: number[] = [];
-	for (let y = first; y < Math.min(next.height, next.height - by); y++) {
-		gains.push(differingCells(shown, y, next, y) - differingCells(shown, y + by, next, y));
-	}
+interface RowScroll extends Rows {
+	readonly rowsUp: number;
+}
 
-	// The run of rows that gain the most.
+function findRowScroll(shown: CellBuffer, next: CellBuffer, changed: readonly number[]): RowScroll | undefined {
+	const rowsUp = rowsMovedUp(shown, next, changed);
+	if (rowsUp === 0) return undefined;
+	const saved = cellsSavedPerRow(shown, next, rowsUp);
+	const moved = trimUncoveredSideToMovedRow(shown, next, rowsUp, mostSavingRows(saved));
+	if (!moved) return undefined;
+	const scroll =
+		rowsUp > 0
+			? { rowsUp, firstRow: moved.firstRow, lastRow: moved.lastRow + rowsUp }
+			: { rowsUp, firstRow: moved.firstRow + rowsUp, lastRow: moved.lastRow };
+
+	let cellsSaved = 0;
+	for (let y = moved.firstRow; y <= moved.lastRow; y++) cellsSaved += saved[y]!;
+	for (const y of rowsUncoveredInOrder(scroll)) cellsSaved += differingCells(shown, y, next, y) - shownCells(next, y);
+	return cellsSaved > scrollSequencesLength(scroll) ? scroll : undefined;
+}
+
+function applyRowScroll(shown: CellBuffer, next: CellBuffer, scroll: RowScroll, mode: TerminalColorMode): string {
+	const uncovered = rowsUncoveredInOrder(scroll);
+	const rowLeftBlank = rowLeftBlankBy(scroll);
+	shown.scrollRows(scroll.firstRow, scroll.lastRow, scroll.rowsUp);
+	let output = scrollRegion(scroll);
+	for (const y of uncovered) {
+		output += scroll.rowsUp > 0 ? SCROLL_UP_ONE_ROW : SCROLL_DOWN_ONE_ROW;
+		for (const { column, text } of patchRow(shown, next, y, mode)) output += moveTo(rowLeftBlank, column) + text;
+	}
+	shown.copyRowsFrom(next, Math.min(...uncovered), Math.max(...uncovered));
+	return output + RESET_SCROLL_REGION;
+}
+
+function scrollSequencesLength(scroll: RowScroll): number {
+	const perRow = SCROLL_UP_ONE_ROW.length + moveTo(rowLeftBlankBy(scroll), 0).length;
+	return scrollRegion(scroll).length + Math.abs(scroll.rowsUp) * perRow + RESET_SCROLL_REGION.length;
+}
+
+function scrollRegion({ firstRow, lastRow }: Rows): string {
+	return `\x1b[${firstRow + 1};${lastRow + 1}r`;
+}
+
+function rowLeftBlankBy({ rowsUp, firstRow, lastRow }: RowScroll): number {
+	return rowsUp > 0 ? lastRow : firstRow;
+}
+
+function rowsUncoveredInOrder({ rowsUp, firstRow, lastRow }: RowScroll): number[] {
+	const count = Math.abs(rowsUp);
+	return Array.from({ length: count }, (_, step) =>
+		rowsUp > 0 ? lastRow - count + 1 + step : firstRow + count - 1 - step,
+	);
+}
+
+function cellsSavedPerRow(shown: CellBuffer, next: CellBuffer, rowsUp: number): number[] {
+	return rowsOf(next).map((y) => {
+		const isOnScreen = y + rowsUp >= 0 && y + rowsUp < shown.height;
+		if (!isOnScreen) return Number.NEGATIVE_INFINITY;
+		return differingCells(shown, y, next, y) - differingCells(shown, y + rowsUp, next, y);
+	});
+}
+
+function mostSavingRows(saved: readonly number[]): Rows | undefined {
 	let most = 0;
-	let top = first;
-	let end = first;
+	let rows: Rows | undefined;
 	let run = 0;
-	let runTop = first;
-	for (const [index, gain] of gains.entries()) {
+	let runFirstRow = 0;
+	for (const [y, cells] of saved.entries()) {
 		if (run <= 0) {
 			run = 0;
-			runTop = first + index;
+			runFirstRow = y;
 		}
-		run += gain;
+		run += cells;
 		if (run > most) {
 			most = run;
-			top = runTop;
-			end = first + index + 1;
+			rows = { firstRow: runFirstRow, lastRow: y };
 		}
 	}
-	// The region ends with the last row that takes most of its text from the row the scroll moves there. A row past
-	// that is not one of those that moved, and may show the same text before and after: scrolled, it would be blank in
-	// between. A blank row is past that too, and the terminal leaves it blank where it belongs.
-	const blank = new CellBuffer(next.width, 1);
-	const moved = (y: number) => 2 * differingCells(shown, y + by, next, y) < differingCells(blank, 0, next, y);
-	if (by > 0) while (end > top && !moved(end - 1)) end--;
-	else while (top < end && !moved(top)) top++;
-	if (top === end) return undefined;
-
-	const written = by > 0 ? end : top - count;
-	const regionTop = Math.min(top, written);
-	const regionBottom = Math.max(end, written + count) - 1;
-	// The terminal leaves the row at this edge of the region blank each time it scrolls a row.
-	const edge = by > 0 ? regionBottom : regionTop;
-	const region = `\x1b[${regionTop + 1};${regionBottom + 1}r`;
-	const scrollOneRow = by > 0 ? "\x1b[1S" : "\x1b[1T";
-	const toEdge = `\x1b[${edge + 1};1H`;
-	let saved = -(region.length + count * (scrollOneRow.length + toEdge.length) + RESET_SCROLL_REGION.length);
-	for (let y = top; y < end; y++) saved += gains[y - first]!;
-	for (let y = written; y < written + count; y++) {
-		saved += differingCells(shown, y, next, y) - differingCells(blank, 0, next, y);
-	}
-	if (saved <= 0) return undefined;
-
-	shown.scrollRows(regionTop, regionBottom, by);
-	// Each row is written before the next is scrolled, in the order that the scrolls after it take it to its place.
-	let output = region;
-	for (let step = 0; step < count; step++) {
-		const y = by > 0 ? written + step : written + count - 1 - step;
-		output += scrollOneRow;
-		for (const { column, text } of patchRow(shown, next, y, mode)) output += `\x1b[${edge + 1};${column + 1}H${text}`;
-	}
-	return { output: output + RESET_SCROLL_REGION, written, count };
+	return rows;
 }
 
-/**
- * How many rows down in `shown` most pieces of the `changed` rows of `next` are found, 0 when none is found elsewhere.
- * Negative when they are found above.
- */
-function commonRowShift(shown: CellBuffer, next: CellBuffer, changed: readonly number[]): number {
+function trimUncoveredSideToMovedRow(
+	shown: CellBuffer,
+	next: CellBuffer,
+	rowsUp: number,
+	rows: Rows | undefined,
+): Rows | undefined {
+	if (!rows) return undefined;
+	const hasMoved = (y: number) => 2 * differingCells(shown, y + rowsUp, next, y) < shownCells(next, y);
+	let { firstRow, lastRow } = rows;
+	if (rowsUp > 0) while (lastRow >= firstRow && !hasMoved(lastRow)) lastRow--;
+	else while (firstRow <= lastRow && !hasMoved(firstRow)) firstRow++;
+	return firstRow <= lastRow ? { firstRow, lastRow } : undefined;
+}
+
+function shownCells(buffer: CellBuffer, y: number): number {
+	let count = 0;
+	for (let index = y * buffer.width; index < (y + 1) * buffer.width; index++) {
+		if (!isErased(buffer, index)) count++;
+	}
+	return count;
+}
+
+function rowsMovedUp(shown: CellBuffer, next: CellBuffer, changed: readonly number[]): number {
 	if (changed.length < 2) return 0;
 
 	const shownRows = new Map<number, number[]>();
@@ -317,18 +323,17 @@ function commonRowShift(shown: CellBuffer, next: CellBuffer, changed: readonly n
 			}
 		}
 	}
-	let common = 0;
+	let rowsUp = 0;
 	let most = 0;
-	for (const [by, count] of found) {
-		if (count > most || (count === most && Math.abs(by) < Math.abs(common))) {
-			common = by;
+	for (const [candidate, count] of found) {
+		if (count > most || (count === most && Math.abs(candidate) < Math.abs(rowsUp))) {
+			rowsUp = candidate;
 			most = count;
 		}
 	}
-	return common;
+	return rowsUp;
 }
 
-/** A number that the pieces from column `x` with the same cells share, undefined for a blank piece. */
 function pieceHash(buffer: CellBuffer, y: number, x: number): number | undefined {
 	const row = y * buffer.width;
 	let hash = x;
@@ -341,6 +346,10 @@ function pieceHash(buffer: CellBuffer, y: number, x: number): number | undefined
 		hash = (Math.imul(hash, 31) + code + style) | 0;
 	}
 	return isBlank ? undefined : hash;
+}
+
+function moveTo(row: number, column: number): string {
+	return `\x1b[${row + 1};${column + 1}H`;
 }
 
 function cursorSequence({ cursor, showHardwareCursor }: PresentOptions, width: number): string {

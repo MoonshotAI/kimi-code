@@ -79,7 +79,6 @@ interface ShownRun {
 	readonly text: string;
 }
 
-/** Each run of neighbouring cells the terminal shows that `has` holds for. */
 function shownRuns(terminal: VirtualTerminal, has: (cell: VirtualTerminalCell) => boolean): ShownRun[] {
 	const runs: ShownRun[] = [];
 	for (let row = 0; row < terminal.rows; row++) {

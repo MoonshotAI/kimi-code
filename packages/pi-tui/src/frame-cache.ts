@@ -1,4 +1,3 @@
-/** Values made from strings, kept for as long as one of the last frames asked for them. */
 export class FrameCache<T> {
 	private readonly create: (key: string) => T;
 	private current = new Map<string, T>();

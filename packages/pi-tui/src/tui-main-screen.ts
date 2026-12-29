@@ -121,6 +121,13 @@ function cellsOf(line: string, width: number): CellBuffer {
 	return cells;
 }
 
+type CursorPlacement = { readonly row: number; readonly col: number; readonly shown: boolean } | "hidden";
+
+function samePlacement(placed: CursorPlacement | "unknown", wanted: CursorPlacement): boolean {
+	if (typeof placed === "string" || typeof wanted === "string") return placed === wanted;
+	return placed.row === wanted.row && placed.col === wanted.col && placed.shown === wanted.shown;
+}
+
 function isTermuxSession(): boolean {
 	return Boolean(process.env['TERMUX_VERSION']);
 }
@@ -154,8 +161,7 @@ export class TuiMainScreen extends TuiBase implements TUI {
 	private previousHeight = 0;
 	private cursorRow = 0;
 	private hardwareCursorRow = 0;
-	/** Where the last frame left the cursor and whether it shows; undefined once anything else may have changed that. */
-	private placedCursor: string | undefined;
+	private placedCursor: CursorPlacement | "unknown" = "unknown";
 	private maxLinesRendered = 0;
 	private previousViewportTop = 0;
 
@@ -180,7 +186,7 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		this.previousHeight = state.previousHeight;
 		this.cursorRow = state.cursorRow;
 		this.hardwareCursorRow = state.hardwareCursorRow;
-		this.placedCursor = undefined;
+		this.placedCursor = "unknown";
 		this.maxLinesRendered = state.maxLinesRendered;
 		this.previousViewportTop = state.previousViewportTop;
 	}
@@ -193,13 +199,13 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		this.previousHeight = -1;
 		this.cursorRow = 0;
 		this.hardwareCursorRow = 0;
-		this.placedCursor = undefined;
+		this.placedCursor = "unknown";
 		this.maxLinesRendered = 0;
 		this.previousViewportTop = 0;
 	}
 
 	protected override beforeTerminalStop(options: TuiStopOptions): void {
-		this.placedCursor = undefined;
+		this.placedCursor = "unknown";
 		if (options.preserveScreen || this.previousLines.length === 0) return;
 		this.terminal.write(" ");
 		const targetRow = this.previousLines.length;
@@ -477,7 +483,9 @@ export class TuiMainScreen extends TuiBase implements TUI {
 
 		// No changes - but still need to update hardware cursor position if it moved
 		if (firstChanged === -1) {
-			this.positionHardwareCursor(cursorPos, newLines.length, false);
+			if (!samePlacement(this.placedCursor, this.cursorPlacement(cursorPos, newLines.length))) {
+				this.positionHardwareCursor(cursorPos, newLines.length);
+			}
 			this.previousViewportTop = prevViewportTop;
 			this.previousHeight = height;
 			// Processed output is unchanged, but keep the raw/image-id caches in
@@ -609,8 +617,9 @@ export class TuiMainScreen extends TuiBase implements TUI {
 			}
 
 			const previous = this.previousLines[i];
-			if (previous === undefined || isImage || isImageLine(previous)) {
-				output.append("\x1b[2K"); // A new row, or one an image leaves or takes: nothing it shows stays
+			const isNewOrImageRow = previous === undefined || isImage || isImageLine(previous);
+			if (isNewOrImageRow) {
+				output.append("\x1b[2K");
 				output.append(line);
 				continue;
 			}
@@ -697,30 +706,24 @@ export class TuiMainScreen extends TuiBase implements TUI {
 		this.previousHeight = height;
 	}
 
+	private cursorPlacement(cursorPos: { row: number; col: number } | null, totalLines: number): CursorPlacement {
+		if (!cursorPos || totalLines <= 0) return "hidden";
+		return {
+			row: Math.max(0, Math.min(cursorPos.row, totalLines - 1)),
+			col: Math.max(0, cursorPos.col),
+			shown: this.getShowHardwareCursor(),
+		};
+	}
+
 	/**
 	 * Position the hardware cursor for IME candidate window.
 	 * @param cursorPos The cursor position extracted from rendered output, or null
 	 * @param totalLines Total number of rendered lines
-	 * @param frameWrote Whether the frame wrote anything. A frame that wrote nothing leaves the cursor as the frame
-	 *   before placed it, and writes nothing for a cursor that is to stay so.
 	 */
-	private positionHardwareCursor(
-		cursorPos: { row: number; col: number } | null,
-		totalLines: number,
-		frameWrote = true,
-	): void {
-		const target =
-			cursorPos && totalLines > 0
-				? {
-						row: Math.max(0, Math.min(cursorPos.row, totalLines - 1)),
-						col: Math.max(0, cursorPos.col),
-						shown: this.getShowHardwareCursor(),
-					}
-				: undefined;
-		const placed = target ? `${target.row};${target.col};${target.shown}` : "";
-		if (!frameWrote && placed === this.placedCursor) return;
-		this.placedCursor = placed;
-		if (!target) {
+	private positionHardwareCursor(cursorPos: { row: number; col: number } | null, totalLines: number): void {
+		const target = this.cursorPlacement(cursorPos, totalLines);
+		this.placedCursor = target;
+		if (target === "hidden") {
 			this.terminal.hideCursor();
 			return;
 		}

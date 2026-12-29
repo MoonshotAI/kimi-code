@@ -387,14 +387,20 @@ export class CellBuffer {
 	}
 
 	copyFrom(source: CellBuffer): void {
-		for (let index = 0; index < source.chars.length; index++) {
+		this.copyRowsFrom(source, 0, source.height - 1);
+	}
+
+	copyRowsFrom(source: CellBuffer, firstRow: number, lastRow: number): void {
+		const start = firstRow * this.width;
+		const end = (lastRow + 1) * this.width;
+		for (let index = start; index < end; index++) {
 			this.chars[index] = source.chars[index]!;
 			this.links[index] = source.links[index]!;
 			this.hrefs[index] = source.hrefs[index]!;
 		}
-		this.fg.set(source.fg);
-		this.bg.set(source.bg);
-		this.attrs.set(source.attrs);
+		this.fg.set(source.fg.subarray(start, end), start);
+		this.bg.set(source.bg.subarray(start, end), start);
+		this.attrs.set(source.attrs.subarray(start, end), start);
 	}
 
 	writeLine(line: ParsedLine, x: number, y: number, clipStart: number, clipEnd: number, painter?: Element): void {
@@ -465,16 +471,12 @@ export class CellBuffer {
 		this.paintersRecorded = false;
 	}
 
-	/**
-	 * Moves the cells of rows `top` to `bottom` up by `rows` rows, or down by `-rows`, and blanks the rows that leaves,
-	 * as a terminal scrolls a region of its screen.
-	 */
-	scrollRows(top: number, bottom: number, rows: number): void {
-		const start = top * this.width;
-		const end = (bottom + 1) * this.width;
-		const offset = Math.min(Math.abs(rows), bottom + 1 - top) * this.width;
+	scrollRows(firstRow: number, lastRow: number, rowsUp: number): void {
+		const start = firstRow * this.width;
+		const end = (lastRow + 1) * this.width;
+		const offset = Math.min(Math.abs(rowsUp), lastRow + 1 - firstRow) * this.width;
 		if (offset === 0) return;
-		const [to, from, blankFrom] = rows > 0 ? [start, start + offset, end - offset] : [start + offset, start, start];
+		const [to, from, blankFrom] = rowsUp > 0 ? [start, start + offset, end - offset] : [start + offset, start, start];
 		const fromEnd = from + end - start - offset;
 		const blankTo = blankFrom + offset;
 		moveCells(this.chars, to, from, fromEnd).fill(SPACE, blankFrom, blankTo);
