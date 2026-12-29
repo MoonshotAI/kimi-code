@@ -1654,7 +1654,7 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.code-block-container .code-pre-fallback) {
   min-height: 0 !important;
   margin: 0;
-  padding-top: 0 !important;
+  padding-top: var(--markdown-code-padding-top) !important;
   padding-inline: var(--markdown-code-padding-inline) !important;
   padding-bottom: var(--markdown-code-padding-bottom) !important;
   font-family: var(--markdown-code-font-family) !important;
@@ -1668,7 +1668,7 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.code-block-container pre:not(.code-pre-fallback):not(.markstream-pre--line-numbers)),
 .md :deep(pre[data-markstream-pre]:not(.code-pre-fallback):not(.markstream-pre--line-numbers)) {
   margin: 0;
-  padding: 0 var(--markdown-code-padding-inline) var(--markdown-code-padding-bottom);
+  padding: var(--markdown-code-padding-top) var(--markdown-code-padding-inline) var(--markdown-code-padding-bottom);
   overflow-x: auto;
   font: var(--markdown-code-font-size)/var(--markdown-code-line-height) var(--markdown-code-font-family);
 }

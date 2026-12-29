@@ -85,8 +85,9 @@
   --markdown-code-scrollbar-idle-delay: 500ms;
   --markdown-code-scrollbar-thumb: light-dark(rgb(0 0 0 / 18%), rgb(255 255 255 / 16%));
   --markdown-code-scrollbar-thumb-hover: light-dark(rgb(0 0 0 / 55%), rgb(255 255 255 / 50%));
-  --markdown-code-radius: 1rem;
+  --markdown-code-radius: 0.75rem;
   --markdown-code-border-width: var(--p-hairline);
+  --markdown-code-padding-top: 0.5rem;
   --markdown-code-padding-inline: 1rem;
   --markdown-code-padding-bottom: 1rem;
   --markdown-code-header-padding-start: 1rem;
