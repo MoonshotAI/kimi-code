@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import promises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
@@ -13,6 +14,7 @@ const keep=(op,file,start,error)=>{
 function group(x){
   const s=String(x).replaceAll('\\','/').toLowerCase();
   const file=basename(s).split('.tmp.')[0];
+  if(s.includes('/media/meta/'))return 'meta.'+createHash('sha256').update(file).digest('hex').slice(0,10);
   if(s.includes('/files/'))return 'files';
   if(s.includes('/file/'))return 'fileIndex';
   if(s.includes('/media/'))return 'media';
@@ -32,6 +34,10 @@ function watch(obj,key,tag){
   const fn=obj[key];
   obj[key]=async function(...args){
     const file=tag??group(key==='rename'?args[1]:args[0]);
+    if(key==='writeFile'&&file.startsWith('meta.')){
+      const digest=createHash('sha256').update(args[0]).digest('hex').slice(0,16);
+      entries.push(['content',file,stamp(),0,digest]);
+    }
     const start=stamp();
     let error;
     try{
