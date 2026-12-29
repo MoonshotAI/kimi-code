@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createPinia, setActivePinia } from 'pinia';
-import { createApp, defineComponent, h, nextTick, type App } from 'vue';
+import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -110,8 +110,10 @@ afterEach(() => {
   dialogs.showAddWorkspace.value = false;
   dialogs.settingsInitialTab.value = undefined;
   dialogs.addWorkspaceError.value = null;
+  authStore().resetAuth();
   vi.clearAllMocks();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('settings', () => {
@@ -214,6 +216,34 @@ describe('feedback', () => {
     mocks.turns.value = [{ role: 'user' }];
     feedback.openGlobalFeedback('command');
     expect(feedback.globalFeedbackTarget.value).toEqual({ source: 'command', sessionId: 's1' });
+  });
+
+  it('closes an open reply rating when the feedback dialog, another dialog, another session or another view takes over', async () => {
+    authStore().managedProviderStatus = 'authenticated';
+    vi.stubGlobal('fetch', () => new Promise(() => {}));
+    const overlay = ref(false);
+    const { desktopFeedback, openGlobalFeedback } = mountHook(() => {
+      const feedback = useGlobalFeedback();
+      feedback.closeReplyPopoverOnNavigation(overlay);
+      return feedback;
+    });
+    const takeovers = [
+      ['opened_dialog', () => openGlobalFeedback('command')],
+      ['opened_dialog', () => { overlay.value = true; }],
+      ['switched_session', () => { mocks.activeId.value = 's2'; }],
+      ['left_chat', () => { sessionShellStore().mainView = 'sessionAdmin'; }],
+    ] as const;
+    for (const [index, [reason, takeOver]] of takeovers.entries()) {
+      overlay.value = false;
+      await nextTick();
+      const reply = { sessionId: 's1', turnId: `turn-${index}`, replyId: `reply-${index}` };
+      void desktopFeedback.chooseRating(reply, 'down');
+      expect(desktopFeedback.isPopoverOpen(reply)).toBe(true);
+      takeOver();
+      await nextTick();
+      expect(desktopFeedback.isPopoverOpen(reply)).toBe(false);
+      expect(desktopFeedback.consumePopoverClose(reply).reason).toBe(reason);
+    }
   });
 });
 

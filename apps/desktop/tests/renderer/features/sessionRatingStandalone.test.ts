@@ -2,54 +2,7 @@
 import { createApp, h, nextTick, provide, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../src/renderer/markdown', async () => {
-  const vue = await import('vue');
-  return {
-    Markdown: vue.defineComponent({
-      name: 'Markdown',
-      props: ['text'],
-      setup: (props) => () => vue.h('div', { class: 'msg' }, String(props.text ?? '')),
-    }),
-    createHistoryImageCache: () => ({}),
-    HistoryImageCacheKey: Symbol('historyImageCache'),
-  };
-});
-
-vi.mock('../../../src/renderer/editor/transcript', async () => {
-  const vue = await import('vue');
-  return {
-    ComposerText: vue.defineComponent({
-      name: 'ComposerText',
-      props: ['text'],
-      setup: (props) => () => vue.h('span', { class: 'u-text' }, String(props.text ?? '')),
-    }),
-    copyComposerSnapshot: vi.fn(),
-    copyTextWithFlavor: vi.fn(),
-  };
-});
-
-vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
-    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
-    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
-  };
-});
-vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
-    useWorkspaceFiles: () => ({ resolveImageUrl: (src: string) => src }),
-    usePromptPipeline: () => ({ unqueue: vi.fn() }),
-    useActiveSession: () => ({ activeSessionId: vue.ref(null) }),
-  };
-});
-vi.mock('../../../src/renderer/client/client', async () => {
-  return {
-    getClientApi: () => ({}),
-  };
-});
+vi.mock('../../../src/renderer/markdown/lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { SessionRatingKey } from '../../../src/renderer/client/contracts';
@@ -57,6 +10,7 @@ import type { SessionRatingBinding } from '../../../src/renderer/client/contract
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import type { AppSessionRatingView } from '../../../src/renderer/core/api';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
+import { getByRole, getByText, msg } from './helpers/dom';
 
 const OPEN_RATING: AppSessionRatingView = { phase: 'open', appearanceId: 'a1', survey: 'session' };
 
@@ -84,8 +38,9 @@ const failedTurn = turn({
 
 let app: App | null = null;
 let host: HTMLDivElement;
+const ratingView = ref<AppSessionRatingView>(OPEN_RATING);
 const ratingBinding: SessionRatingBinding = {
-  view: () => OPEN_RATING,
+  view: () => ratingView.value,
   shown: vi.fn(),
   select: vi.fn(),
   undo: vi.fn(),
@@ -104,6 +59,7 @@ function mount(turns: ChatTurn[], extra: Record<string, unknown> = {}): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  ratingView.value = OPEN_RATING;
   vi.stubGlobal('ResizeObserver', class {
     observe(): void {}
     unobserve(): void {}
@@ -120,6 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   app?.unmount();
   app = null;
   host.remove();
@@ -170,22 +127,30 @@ describe('ChatPane session rating placement', () => {
     expect(host.querySelector('.sr-tailrow')).toBeNull();
   });
 
+  it.each([
+    { place: 'the reply footer', last: answeredTurn },
+    { place: 'its own row', last: failedTurn },
+  ])('sends the picked rating and its undo from $place', async ({ last }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    mount([userTurn, last], { turnFailed: last === failedTurn });
+    vi.runAllTimers();
+    getByRole(host, 'button', { name: msg('conversation.sessionRatingGood') }).click();
+    expect(ratingBinding.select).toHaveBeenCalledExactlyOnceWith('s1', 'a1', 'good');
+
+    app?.unmount();
+    ratingView.value = { phase: 'pending', appearanceId: 'a1', survey: 'session', response: 'good' };
+    mount([userTurn, last], { turnFailed: last === failedTurn });
+    getByText(host, msg('conversation.sessionRatingUndo')).click();
+    expect(ratingBinding.undo).toHaveBeenCalledExactlyOnceWith('s1', 'a1');
+  });
+
   it('drops the left separator in the standalone row and removes the row once the rating closes', async () => {
-    const view = ref<AppSessionRatingView>(OPEN_RATING);
-    const binding: SessionRatingBinding = { view: () => view.value, shown: vi.fn(), select: vi.fn(), undo: vi.fn() };
-    app = createApp({
-      setup() {
-        provide(SessionRatingKey, binding);
-        return () => h(ChatPane, { turns: [userTurn, failedTurn], sessionId: 's1', turnFailed: true });
-      },
-    });
-    app.use(createKimiI18n({ locale: 'en' }));
-    app.mount(host);
+    mount([userTurn, failedTurn], { turnFailed: true });
     await nextTick();
     const row = host.querySelector('.sr-tailrow .session-rating');
     expect(row).not.toBeNull();
     expect(row!.classList.contains('standalone')).toBe(true);
-    view.value = { phase: 'closed' };
+    ratingView.value = { phase: 'closed' };
     await nextTick();
     await nextTick();
     await new Promise((resolve) => setTimeout(resolve, 50));

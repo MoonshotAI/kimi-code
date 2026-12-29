@@ -2,62 +2,7 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const clipboard = vi.hoisted(() => ({ copy: vi.fn<(text: string) => Promise<boolean>>() }));
-
-vi.mock('../../../src/renderer/core/lib', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  copyTextToClipboard: (text: string) => clipboard.copy(text),
-}));
-
-vi.mock('../../../src/renderer/markdown', async () => {
-  const vue = await import('vue');
-  return {
-    Markdown: vue.defineComponent({
-      name: 'Markdown',
-      props: ['text'],
-      setup: (props) => () => vue.h('div', { class: 'msg' }, String(props.text ?? '')),
-    }),
-    createHistoryImageCache: () => ({}),
-    HistoryImageCacheKey: Symbol('historyImageCache'),
-  };
-});
-
-vi.mock('../../../src/renderer/editor/transcript', async () => {
-  const vue = await import('vue');
-  return {
-    ComposerText: vue.defineComponent({
-      name: 'ComposerText',
-      props: ['text'],
-      setup: (props) => () => vue.h('span', { class: 'u-text' }, String(props.text ?? '')),
-    }),
-    copyComposerSnapshot: vi.fn(),
-    copyTextWithFlavor: vi.fn(),
-  };
-});
-
-vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
-    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
-    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
-  };
-});
-vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
-    useWorkspaceFiles: () => ({ resolveImageUrl: (src: string) => src }),
-    useActiveSkills: () => ({ skills: vue.ref([{ name: 'review', path: '/work/A/review/SKILL.md' }]) }),
-    usePromptPipeline: () => ({ unqueue: vi.fn() }),
-    useActiveSession: () => ({ activeSessionId: vue.ref(null) }),
-  };
-});
-vi.mock('../../../src/renderer/client/client', async () => {
-  return {
-    getClientApi: () => ({}),
-  };
-});
+vi.mock('../../../src/renderer/markdown/lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';

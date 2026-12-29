@@ -20,6 +20,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
 });
 
 import { sessionShellStore, warningsStore } from '../../src/renderer/client/stores';
+import { registerTerminalInstance, releaseTerminalInstance } from '../../src/renderer/composables/terminalInstances';
 import { useAppActions } from '../../src/renderer/composables/useAppActions';
 import { useAppMenu } from '../../src/renderer/composables/useAppMenu';
 import { useAppShortcuts } from '../../src/renderer/composables/useAppShortcuts';
@@ -41,11 +42,12 @@ function unmount(): void {
 
 function mountActions() {
   const state = { overlay: false, settings: false, search: false };
-  const bridge = { hideWindow: vi.fn(), captureScreenshot: vi.fn(), menu: undefined as unknown as (id: string) => void, offMenu: vi.fn() };
+  const bridge = { hideWindow: vi.fn(), captureScreenshot: vi.fn(), menu: undefined as unknown as (id: string) => void, offMenu: vi.fn(), track: vi.fn() };
   vi.stubGlobal('kimiDesktop', {
     hideWindow: bridge.hideWindow,
     captureScreenshot: bridge.captureScreenshot,
     onMenuAction: (cb: (id: string) => void) => { bridge.menu = cb; return bridge.offMenu; },
+    track: bridge.track,
   });
   const panel = {
     panelAllowed: ref(true),
@@ -73,11 +75,12 @@ function mountActions() {
   };
   const browserShortcut = vi.fn(async () => true);
   const openGlobalFeedback = vi.fn();
+  const selectConversationRegion = vi.fn();
   const overlayOpen = () => state.overlay;
   const settingsOpen = () => state.settings;
   const { navigateHistory } = mountHook(() => {
     const { runAction, closeActivePanelTab } = useAppActions({ ...view, terminal: terminal as never, panel: () => panel as never, sidebar: () => sidebar, panelTabs: () => null, overlayOpen });
-    useAppMenu({ runAction, closeActivePanelTab, overlayOpen, settingsOpen, browserShortcut, selectConversationRegion: vi.fn(), openGlobalFeedback });
+    useAppMenu({ runAction, closeActivePanelTab, overlayOpen, settingsOpen, browserShortcut, selectConversationRegion, openGlobalFeedback });
     return useAppShortcuts({ runAction, overlayOpen, settingsOpen, searchOpen: () => state.search, terminalAvailable: () => terminal.available });
   });
   const press = (key: string, code: string, init: KeyboardEventInit = {}) => {
@@ -85,7 +88,7 @@ function mountActions() {
     document.body.dispatchEvent(event);
     return event;
   };
-  return { state, bridge, panel, terminal, sidebar, view, browserShortcut, openGlobalFeedback, navigateHistory, press };
+  return { state, bridge, panel, terminal, sidebar, view, browserShortcut, openGlobalFeedback, selectConversationRegion, navigateHistory, press };
 }
 
 beforeEach(() => {
@@ -98,6 +101,7 @@ beforeEach(() => {
 
 afterEach(() => {
   unmount();
+  document.body.innerHTML = '';
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -204,6 +208,7 @@ describe('the application menu', () => {
     expect(terminal.toggle).toHaveBeenCalledWith('/repo');
     expect(browserShortcut).toHaveBeenCalledWith('reload');
     expect(openGlobalFeedback).toHaveBeenCalledWith('menu');
+    expect(bridge.track).toHaveBeenCalledWith('action_invoked', { action: 'open-feedback', source: 'menu' });
   });
 
   it('keeps menu entries from acting behind a dialog, except closing settings', () => {
@@ -218,6 +223,34 @@ describe('the application menu', () => {
     state.settings = true;
     bridge.menu('open-settings');
     expect(view.toggleSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('selects all of the terminal, the text field or the conversation, whichever has the focus', () => {
+    const { bridge, selectConversationRegion } = mountActions();
+    document.body.innerHTML = '<div class="terminal-host"><div class="xterm"><textarea></textarea></div></div><input value="draft name" />';
+    const terminalInput = document.querySelector('textarea')!;
+    terminalInput.value = 'ls';
+    terminalInput.setSelectionRange(0, 0);
+    const term = { element: document.querySelector('.xterm'), selectAll: vi.fn() };
+    const owner = Symbol('test');
+    registerTerminalInstance('pty-1', { term: term as never, fit: {} as never }, owner);
+
+    terminalInput.focus();
+    bridge.menu('select-all');
+    expect(term.selectAll).toHaveBeenCalledTimes(1);
+    expect(terminalInput.selectionEnd).toBe(0);
+
+    const field = document.querySelector('input')!;
+    field.focus();
+    bridge.menu('select-all');
+    expect(field.value.slice(field.selectionStart!, field.selectionEnd!)).toBe('draft name');
+    expect(selectConversationRegion).not.toHaveBeenCalled();
+
+    field.blur();
+    bridge.menu('select-all');
+    expect(selectConversationRegion).toHaveBeenCalledTimes(1);
+    expect(term.selectAll).toHaveBeenCalledTimes(1);
+    releaseTerminalInstance('pty-1', owner);
   });
 
   it('stops listening to keys and the menu when the window content goes away', () => {

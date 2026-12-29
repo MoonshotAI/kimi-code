@@ -1,44 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ flags: {} as Record<string, boolean> }));
+vi.mock('../../../src/renderer/markdown/lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
 
-vi.mock('../../../src/renderer/markdown', async () => {
-  const vue = await import('vue');
-  return {
-    Markdown: vue.defineComponent({
-      props: ['text'],
-      setup: (props) => () => vue.h('div', String(props.text ?? '')),
-    }),
-    createHistoryImageCache: () => ({}),
-    HistoryImageCacheKey: Symbol('historyImageCache'),
-  };
-});
-
-vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
-    configStore: () => vue.reactive({ experimentalFlags: vue.ref(state.flags) }),
-    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
-  };
-});
-vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
-    useWorkspaceFiles: () => ({ resolveImageUrl: (src: string) => src }),
-    useActiveSkills: () => ({ skills: vue.ref([]) }),
-    usePromptPipeline: () => ({ unqueue: vi.fn(), cancelScheduledCompaction: vi.fn() }),
-    useActiveSession: () => ({ activeSessionId: vue.ref(null) }),
-  };
-});
-vi.mock('../../../src/renderer/client/client', async () => {
-  return {
-    getClientApi: () => ({}),
-  };
-});
-
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
+import { configStore } from '../../../src/renderer/client/stores';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 import { cleanup, getByText, queryByText, render, settle } from './helpers/dom';
@@ -59,6 +26,12 @@ const conversation = [
   },
 ] as unknown as ChatTurn[];
 
+async function startWith(experimentalFlags: Record<string, boolean>): Promise<void> {
+  const meta = await createFakeKimiWebApi().getMeta();
+  initClientApi(createFakeKimiWebApi({ getMeta: async () => ({ ...meta, experimentalFlags }) }));
+  await configStore().refreshServerMeta();
+}
+
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class {
     observe(): void {}
@@ -75,11 +48,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetClientApi();
   vi.unstubAllGlobals();
 });
 
 it('shows progress updates in the conversation and keeps only the latest one open', async () => {
-  state.flags = { notify_user: true };
+  await startWith({ notify_user: true });
   const { host } = render(ChatPane, { turns: conversation });
   await settle();
 
@@ -90,7 +64,7 @@ it('shows progress updates in the conversation and keeps only the latest one ope
 });
 
 it('shows no progress updates in the conversation while the experiment is off', async () => {
-  state.flags = {};
+  await startWith({});
   const { host } = render(ChatPane, { turns: conversation });
   await settle();
 

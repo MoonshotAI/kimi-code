@@ -2,64 +2,7 @@
 import { createApp, h, nextTick, ref, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const clipboard = vi.hoisted(() => ({ copy: vi.fn<(text: string) => Promise<boolean>>() }));
-const unqueue = vi.hoisted(() => vi.fn<(id: string) => Promise<boolean>>(async () => true));
-const cancelScheduledCompaction = vi.hoisted(() => vi.fn<() => Promise<boolean>>(() => Promise.resolve(true)));
-
-vi.mock('../../../src/renderer/core/lib', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  copyTextToClipboard: (text: string) => clipboard.copy(text),
-}));
-
-vi.mock('../../../src/renderer/markdown', async () => {
-  const vue = await import('vue');
-  return {
-    Markdown: vue.defineComponent({
-      name: 'Markdown',
-      props: ['text'],
-      setup: (props) => () => vue.h('div', { class: 'msg' }, String(props.text ?? '')),
-    }),
-    createHistoryImageCache: () => ({}),
-    HistoryImageCacheKey: Symbol('historyImageCache'),
-  };
-});
-
-vi.mock('../../../src/renderer/editor/transcript', async () => {
-  const vue = await import('vue');
-  return {
-    ComposerText: vue.defineComponent({
-      name: 'ComposerText',
-      props: ['text'],
-      setup: (props) => () => vue.h('span', { class: 'u-text' }, String(props.text ?? '')),
-    }),
-    copyComposerSnapshot: vi.fn(),
-    copyTextWithFlavor: vi.fn(),
-  };
-});
-
-vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
-    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
-    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
-  };
-});
-vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
-    useWorkspaceFiles: () => ({ resolveImageUrl: (src: string) => src }),
-    useActiveSkills: () => ({ skills: vue.ref([{ name: 'review', path: '/work/A/review/SKILL.md' }]) }),
-    usePromptPipeline: () => ({ unqueue, cancelScheduledCompaction }),
-    useActiveSession: () => ({ activeSessionId: vue.ref(null) }),
-  };
-});
-vi.mock('../../../src/renderer/client/client', async () => {
-  return {
-    getClientApi: () => ({}),
-  };
-});
+vi.mock('../../../src/renderer/markdown/lib/markdownWorkers', () => ({ ensureMarkdownWorkers: () => {} }));
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
@@ -70,10 +13,11 @@ import { BROWSER_TOOL_NAME } from '../../../src/renderer/core/lib';
 import type { AppSessionWorktree, TurnFileHistoryChange } from '../../../src/renderer/core/api';
 import type { ChatTurn, QueuedPromptView } from '../../../src/renderer/core/client/types';
 import { createComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../../src/renderer/editor/model';
-import { useConfirmDialog, useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '../../../src/renderer/client/composables';
+import { useActiveSkills, useConfirmDialog, useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '../../../src/renderer/client/composables';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 import { resetInMemorySettledSteerTurnIds } from '../../../src/renderer/features/chat/steerContinuationState';
 import { forgetCreateRuns } from '../../../src/renderer/features/worktree/createBlockMemory';
+import { enterConversation, eventually } from './helpers/conversationRig';
 import { getAllByRole, getByRole, getByText, iconStub, msg, queryByRole } from './helpers/dom';
 
 function turn(over: Partial<ChatTurn>): ChatTurn {
@@ -154,6 +98,7 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
+  Reflect.deleteProperty(navigator, 'clipboard');
 });
 
 describe('ChatPane steer progress', () => {
@@ -383,6 +328,14 @@ describe('ChatPane steer progress', () => {
 });
 
 describe('ChatPane skill editing', () => {
+  const skillPaths = () => [...host.querySelectorAll<HTMLElement>('.u-turn [data-mention-kind="skill"]')].map((pill) => pill.dataset['mentionPath']);
+
+  beforeEach(async () => {
+    const review = { name: 'review', description: 'Reviews a change', path: '/work/A/review/SKILL.md', source: 'project' };
+    await enterConversation({ api: { listSkills: async () => [review] }, turns: [] });
+    await eventually(() => { if (useActiveSkills().skills.value.length === 0) throw new Error('The skills have not arrived'); });
+  });
+
   it('restores a hand-typed default skill command after confirming undo', async () => {
     const editMessage = vi.fn<(payload: { text: string; turnId?: string }) => void>();
     const skillTurn = turn({
@@ -435,7 +388,6 @@ describe('ChatPane skill editing', () => {
 
   it('pins a legacy single-skill echo to the actual variant path', async () => {
     const legacy = '[review](kimi-code://skill/review)';
-    const secondary = '[review](kimi-code://skill/review?path=%2Fwork%2FB%2Freview%2FSKILL.md)';
     const skillTurn = turn({
       id: 'u-legacy-skill',
       text: legacy,
@@ -444,7 +396,7 @@ describe('ChatPane skill editing', () => {
     mount(ref([skillTurn]), undefined, false);
     await nextTick();
 
-    expect(host.querySelector('.u-text')?.textContent).toBe(secondary);
+    expect(skillPaths()).toEqual(['/work/B/review/SKILL.md']);
   });
 
   it('pins legacy snapshot pills in both echo and edit restoration', async () => {
@@ -461,7 +413,7 @@ describe('ChatPane skill editing', () => {
     });
     mount(ref([skillTurn]), undefined, false, editMessage);
     await nextTick();
-    expect(host.querySelector('.u-text')?.textContent).toBe(secondary);
+    expect(skillPaths()).toEqual(['/work/B/review/SKILL.md']);
 
     host.querySelector<HTMLButtonElement>('.u-edit')!.click();
     await useConfirmDialog().runAction();
@@ -478,7 +430,6 @@ describe('ChatPane skill editing', () => {
 
   it('pins bundled legacy skill echoes to their known non-default variant', async () => {
     const legacy = '[review](kimi-code://skill/review)';
-    const secondary = '[review](kimi-code://skill/review?path=%2Fwork%2FB%2Freview%2FSKILL.md)';
     const skillTurn = turn({
       id: 'u-bundled-legacy-skill',
       text: `${legacy} then ${legacy}`,
@@ -487,13 +438,15 @@ describe('ChatPane skill editing', () => {
     mount(ref([skillTurn]), undefined, false);
     await nextTick();
 
-    expect(host.querySelector('.u-text')?.textContent).toBe(`${secondary} then ${secondary}`);
+    expect(skillPaths()).toEqual(['/work/B/review/SKILL.md', '/work/B/review/SKILL.md']);
+    expect(host.querySelector('.u-text')?.textContent).toBe('review then review');
   });
 });
 
 describe('ChatPane final summary', () => {
   it('copies only the latest final answer across an assistant run', async () => {
-    clipboard.copy.mockResolvedValue(true);
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue();
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     const first = turn({
       id: 'a-first',
       role: 'assistant',
@@ -515,8 +468,8 @@ describe('ChatPane final summary', () => {
     const onCopied = vi.fn();
     paneRef.value?.copyFinalSummary(onCopied);
 
-    await vi.waitFor(() => expect(clipboard.copy).toHaveBeenCalledWith('Latest final'));
-    expect(onCopied).toHaveBeenCalledWith(true);
+    await vi.waitFor(() => expect(onCopied).toHaveBeenCalledWith(true));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('Latest final');
   });
 });
 
@@ -805,6 +758,8 @@ async function mountPane(props: Record<string, unknown> | (() => Record<string, 
 
 describe('ChatPane queue actions', () => {
   it('edits and removes the selected entries after the queue changes order', async () => {
+    const abortQueuedPrompt = vi.fn(async () => ({ aborted: true }));
+    const { sessionId } = await enterConversation({ api: { abortQueuedPrompt }, turns: [] });
     const first = { id: 'first', text: 'repeat', attachmentCount: 0 };
     const second = { ...first, id: 'second' };
     const locked = { id: 'locked', text: 'read only', attachmentCount: 0, editable: false };
@@ -820,15 +775,17 @@ describe('ChatPane queue actions', () => {
     expect(edit).toHaveLength(2);
     edit[1]!.click();
     expect(onEditQueued).toHaveBeenCalledExactlyOnceWith('first');
-    expect(unqueue).not.toHaveBeenCalled();
+    expect(abortQueuedPrompt).not.toHaveBeenCalled();
 
     const remove = getAllByRole(host, 'button', { name: msg('composer.remove') });
     remove[1]!.click();
-    expect(unqueue).toHaveBeenCalledExactlyOnceWith('second');
+    expect(abortQueuedPrompt).toHaveBeenCalledExactlyOnceWith(sessionId, 'main', 'second');
     expect(onEditQueued).toHaveBeenCalledTimes(1);
   });
 
   it('shows a message that is still being sent and lets the user act on it only once the server has it', async () => {
+    const abortQueuedPrompt = vi.fn(async () => ({ aborted: true }));
+    const { sessionId } = await enterConversation({ api: { abortQueuedPrompt }, turns: [] });
     const entry: QueuedPromptView = { id: 'q1', text: 'Next', attachmentCount: 0 };
     const queued = ref<QueuedPromptView[]>([{ ...entry, editable: false, sending: true }]);
     const onSteerQueued = vi.fn();
@@ -844,7 +801,7 @@ describe('ChatPane queue actions', () => {
     expect(row.closest('[aria-busy="true"]')).not.toBeNull();
     expect(onSteerQueued).not.toHaveBeenCalled();
     expect(onEditQueued).not.toHaveBeenCalled();
-    expect(unqueue).not.toHaveBeenCalled();
+    expect(abortQueuedPrompt).not.toHaveBeenCalled();
 
     queued.value = [entry];
     await nextTick();
@@ -854,7 +811,7 @@ describe('ChatPane queue actions', () => {
     steer.click();
     remove.click();
     expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith('q1');
-    expect(unqueue).toHaveBeenCalledExactlyOnceWith('q1');
+    expect(abortQueuedPrompt).toHaveBeenCalledExactlyOnceWith(sessionId, 'main', 'q1');
   });
 });
 
@@ -934,6 +891,9 @@ describe('ChatPane turn-boundary compaction', () => {
   });
 
   it('transitions scheduled, compacting, and settled compaction ahead of unread steers and the queue', async () => {
+    const abortPrompt = vi.fn(async () => ({ aborted: true }));
+    const { sessionId, agentStatus } = await enterConversation({ api: { abortPrompt }, turns: [] });
+    agentStatus({ status: 'running', pendingCompaction: { promptId: 'c1', instruction: 'keep key decisions' } });
     const state = ref<{
       turns: ChatTurn[];
       working: boolean;
@@ -975,7 +935,7 @@ describe('ChatPane turn-boundary compaction', () => {
     expect(following(scheduled, queueEl)).toBe(true);
 
     getByRole(scheduled, 'button', { name: msg('composer.cancelScheduledCompact') }).click();
-    expect(cancelScheduledCompaction).toHaveBeenCalledTimes(1);
+    expect(abortPrompt).toHaveBeenCalledExactlyOnceWith(sessionId, 'c1');
 
     state.value = { turns: [runningAssistant, injectedSteerTurn, unreadSteer], working: false, pendingCompaction: null, compaction: { status: 'running', startedAt: Date.now() } };
     await nextTick();

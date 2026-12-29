@@ -84,7 +84,7 @@ describe('toAppEvent session', () => {
         cwd: '/work/app',
         title: 'Renamed',
         created_at: '2026-01-01T00:00:00.000Z',
-        updated_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-02T00:00:00.000Z',
         activity: 'background' as const,
         archived: false,
         last_prompt: 'hello',
@@ -111,7 +111,13 @@ describe('toAppEvent session', () => {
       sessionId: 'sess_1',
       busy: true,
       mainTurnActive: false,
-      session: { title: 'Renamed', lastPrompt: 'hello', cwd: '/work/app' },
+      session: {
+        title: 'Renamed',
+        lastPrompt: 'hello',
+        cwd: '/work/app',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      },
     });
   });
 
