@@ -312,8 +312,8 @@ const chevronLabel = computed(() =>
   );
 }
 .tl-body-content {
-  padding-top: 6px;
-  padding-bottom: var(--space-1);
+  padding-top: var(--tool-panel-top-gap);
+  padding-bottom: 0;
 }
 
 .tl-lead :slotted(.tl-name) {
