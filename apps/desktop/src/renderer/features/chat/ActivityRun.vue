@@ -11,6 +11,8 @@ import ToolCall from './ToolCall.vue';
 import ContextCueRow from './ContextCueRow.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
+import { useScrollFade } from './useScrollFade';
+import './scrollFade.css';
 import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
 import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
 import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
@@ -79,6 +81,24 @@ const { activityRunFolding } = useActivityRunFolding();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 const effectiveOpen = computed(() => props.forceOpen || !activityRunFolding.value || open.value);
 const { bodyMounted, bodyOpen, bodyStyle, foldOnCompletion } = useAnimatedFoldBody(effectiveOpen, open);
+
+const bodyInnerEl = ref<HTMLElement | null>(null);
+
+function updateExtraHeight(el: HTMLElement): void {
+  let extra = 0;
+  el.querySelectorAll('.tool-line.open > .tl-body, .think.open > .think-body').forEach((node) => {
+    const h = node.getBoundingClientRect().height;
+    if (h > 0) extra += Math.min(h, 260) + 6;
+  });
+  const value = `${Math.min(Math.round(extra), 320)}px`;
+  if (el.style.getPropertyValue('--ar-extra') !== value) el.style.setProperty('--ar-extra', value);
+}
+
+const { fade, scrollable, followToEnd, resetToStart } = useScrollFade(bodyInnerEl, bodyOpen, updateExtraHeight);
+
+watch(effectiveOpen, (next) => {
+  if (next) nextTick(() => (runStatus.value === 'running' ? followToEnd(true) : resetToStart()));
+}, { flush: 'post' });
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
@@ -213,7 +233,15 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
       <BrowserLiveEntry v-if="showLive" :items="items" />
     </div>
     <div v-if="!historyState || bodyMounted" class="ar-body" :class="{ open: bodyOpen }" :style="bodyStyle" :inert="!effectiveOpen">
-      <div class="ar-body-inner">
+      <div
+        ref="bodyInnerEl"
+        class="ar-body-inner"
+        :class="{ 'scroll-fade-region': bodyOpen }"
+        :data-fade="fade || undefined"
+        :tabindex="scrollable ? 0 : undefined"
+        :role="scrollable ? 'region' : undefined"
+        :aria-label="scrollable ? plainTitle : undefined"
+      >
         <BrowserReceiptStrip :items="items" @open-media="emit('openMedia', $event)" />
         <BlockList :items="folded.items" :item-key="itemKey" :enabled="!!historyState" :scope="openKey" :gap="(_, index) => index ? 4 : 0"><template #default="{ item }">
           <ThinkingBlock
@@ -337,6 +365,9 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 }
 .ar-body.open > .ar-body-inner {
   opacity: 1;
+  max-height: calc(min(18rem, 50dvh) + var(--ar-extra, 0px));
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 @media (prefers-reduced-motion: reduce) {
   .ar-body,

@@ -1,0 +1,23 @@
+.scroll-fade-region {
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--space-3);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+.scroll-fade-region:focus-visible {
+  outline: 1.5px solid var(--color-text-faint);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+.scroll-fade-region[data-fade='top'] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--space-6));
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--space-6));
+}
+.scroll-fade-region[data-fade='bottom'] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--space-6)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--space-6)), transparent);
+}
+.scroll-fade-region[data-fade='both'] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--space-6), #000 calc(100% - var(--space-6)), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--space-6), #000 calc(100% - var(--space-6)), transparent);
+}

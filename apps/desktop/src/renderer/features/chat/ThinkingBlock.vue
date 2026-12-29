@@ -7,6 +7,8 @@ import { formatDuration } from '../../core/lib';
 import { track } from '../../client/contracts';
 import { PinScrollKey } from '../../core/contracts';
 import { useToolRowHoverIntent } from './tool-calls/useToolRowHoverIntent';
+import { useScrollFade } from './useScrollFade';
+import './scrollFade.css';
 
 const props = withDefaults(
   defineProps<{
@@ -66,6 +68,11 @@ const { hoverIntent, hoverSkip, onPointerEnter, onPointerLeave } = useToolRowHov
   () => props.nested && !props.streaming && !open.value,
 );
 
+const { fade, scrollable, followToEnd, measure } = useScrollFade(bodyInnerEl, open);
+watch(() => props.text, () => {
+  if (open.value) nextTick(() => (props.streaming ? followToEnd() : measure()));
+});
+
 const instant = ref(false);
 
 function onHeadClick(): void {
@@ -109,7 +116,15 @@ function onHeadClick(): void {
       <Icon v-if="!nested" class="think-car" name="chevron-right" size="sm" />
     </button>
     <div class="think-body" :class="{ open, instant }" :inert="!open">
-      <div ref="bodyInnerEl" class="think-body-inner">
+      <div
+        ref="bodyInnerEl"
+        class="think-body-inner"
+        :class="{ 'scroll-fade-region': open }"
+        :data-fade="fade || undefined"
+        :tabindex="scrollable ? 0 : undefined"
+        :role="scrollable ? 'region' : undefined"
+        :aria-label="scrollable ? t('thinking.panelTitle') : undefined"
+      >
         <pre class="think-text">{{ text }}</pre>
       </div>
     </div>
@@ -268,27 +283,20 @@ function onHeadClick(): void {
 .think-body.open {
   grid-template-rows: minmax(0, 1fr);
 }
+.think-body.open > .think-body-inner {
+  max-height: min(18rem, 50dvh);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
 .think-body-inner {
   position: relative;
   min-height: 0;
   overflow: hidden;
   padding-left: calc(var(--think-gutter) + var(--think-gap));
 }
-.think-body-inner::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc((var(--think-gutter) - var(--p-hairline)) / 2);
-  width: var(--p-hairline);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    var(--color-line) 0 2px,
-    transparent 2px 4px
-  );
-}
 
 .think-text {
+  position: relative;
   font: var(--text-base)/var(--leading-normal) var(--font-ui);
   font-weight: var(--weight-regular);
   color: var(--color-text-muted);
@@ -296,6 +304,16 @@ function onHeadClick(): void {
   word-break: break-word;
   margin: 0;
   padding: 6px 0 0;
+}
+.think-text::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 4px;
+  left: calc((var(--think-gutter) - var(--p-hairline)) / 2 - var(--think-gutter) - var(--think-gap));
+  width: var(--p-hairline);
+  background: var(--color-line);
+  pointer-events: none;
 }
 
 .mob .think-text {
