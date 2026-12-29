@@ -114,6 +114,18 @@ describe('plugin capability guide telemetry schema', () => {
         event: 'extension_manage_item_action',
         properties: { object_type: 'mcp', target_id: 'context7', origin: 'custom', action: 'remove', outcome: 'ok' },
       },
+      {
+        event: 'extension_manage_item_action',
+        properties: { object_type: 'skill', target_id: 'notes', origin: 'custom', action: 'enable', outcome: 'ok' },
+      },
+      {
+        event: 'extension_manage_mcp_test_finished',
+        properties: { mode: 'create', source_type: 'http', outcome: 'ok', server_count: 1, duration_ms: 120 },
+      },
+      {
+        event: 'extension_manage_overwrite_dialog',
+        properties: { target_type: 'project_conflict', action: 'cancel' },
+      },
     ];
 
     for (const sample of samples) {

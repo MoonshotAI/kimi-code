@@ -1,4 +1,5 @@
 
+import { v4 as randomUUID } from 'uuid';
 import type { AddProviderInput, AddProviderModelInput, AppCatalogModel, AppCatalogProvider, AppProvider, ProviderModelProtocol, UpdateProviderInput } from '../api/types';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../api/types';
 
@@ -97,6 +98,17 @@ export const PROVIDER_ID_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}\-_ ]*$/u;
 
 const FALLBACK_PROVIDER_ID = 'provider';
 
+function randomIdSuffix(): string {
+  return randomUUID().replaceAll('-', '').slice(0, 8);
+}
+
+export function uniqueProviderId(base: string, takenIds: ReadonlySet<string>): string {
+  if (!takenIds.has(base)) return base;
+  let candidate = `${base}-${randomIdSuffix()}`;
+  while (takenIds.has(candidate)) candidate = `${base}-${randomIdSuffix()}`;
+  return candidate;
+}
+
 export function providerIdFromName(name: string, takenIds: ReadonlySet<string>): string {
   if (name.trim() === '') return '';
   const cleaned = name
@@ -105,10 +117,7 @@ export function providerIdFromName(name: string, takenIds: ReadonlySet<string>):
     .replace(/\s+/g, ' ')
     .trim();
   const base = PROVIDER_ID_PATTERN.test(cleaned) ? cleaned : FALLBACK_PROVIDER_ID;
-  if (!takenIds.has(base)) return base;
-  let suffix = 2;
-  while (takenIds.has(`${base}-${suffix}`)) suffix += 1;
-  return `${base}-${suffix}`;
+  return uniqueProviderId(base, takenIds);
 }
 
 export function importedProviderDisplayName(

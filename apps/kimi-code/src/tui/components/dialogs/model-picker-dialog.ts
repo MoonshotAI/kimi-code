@@ -37,6 +37,8 @@ import {
   effortLabel,
   effortsOf,
   modelDisplayName,
+  lessModelsLabel,
+  moreModelsLabel,
   providerDisplayName,
   segmentsFor,
   thinkingAvailability,
@@ -112,6 +114,16 @@ interface ModelItem {
 type ProviderTab =
   | { readonly key: 'all'; readonly label: string; readonly providerId: undefined }
   | { readonly key: `provider:${string}`; readonly label: string; readonly providerId: string };
+
+type ListEntry =
+  | { readonly kind: 'model'; readonly item: ModelItem }
+  | { readonly kind: 'more'; readonly count: number }
+  | { readonly kind: 'less' };
+
+function entryKey(entry: ListEntry): string {
+  if (entry.kind === 'model') return entry.item.alias;
+  return entry.kind === 'more' ? '__more_models__' : '__less_models__';
+}
 
 type ButtonLook = 'idle' | 'hovered' | 'pressed';
 
@@ -412,7 +424,7 @@ class ProviderTabBar extends Box {
 }
 
 interface ModelRowNode {
-  readonly item: ModelItem;
+  readonly entry: ListEntry;
   readonly index: number;
   readonly element: Box;
   readonly leftBlock: Box;
@@ -434,7 +446,7 @@ class ModelListView extends ScrollView {
   private readonly onLockIndex: (index: number) => void;
   private readonly onScrollClampIndex: (index: number) => void;
   private readonly onCommitIndex: (index: number, altKey: boolean) => void;
-  private items: readonly ModelItem[] = [];
+  private items: readonly ListEntry[] = [];
   private rowNodes: readonly ModelRowNode[] = [];
   private revealedHeight = 0;
   private selectedIndex = 0;
@@ -473,7 +485,7 @@ class ModelListView extends ScrollView {
   }
 
   setItems(
-    items: readonly ModelItem[],
+    items: readonly ListEntry[],
     ctx: ListRenderContext,
     options: { readonly reveal: boolean; readonly resetScroll: boolean },
   ): void {
@@ -495,7 +507,7 @@ class ModelListView extends ScrollView {
       return;
     }
 
-    this.rowNodes = items.map((item, index) => this.createRowNode(item, index));
+    this.rowNodes = items.map((entry, index) => this.createRowNode(entry, index));
     this.replaceChildren(...this.rowNodes.map((node) => node.element));
     if (options.resetScroll) {
       this.scrollTop = 0;
@@ -552,7 +564,7 @@ class ModelListView extends ScrollView {
     this.showProvider = ctx.showProvider;
   }
 
-  private createRowNode(item: ModelItem, index: number): ModelRowNode {
+  private createRowNode(entry: ListEntry, index: number): ModelRowNode {
     const rowBox = new Box();
     Object.assign(rowBox.style, {
       flexDirection: 'row',
@@ -563,7 +575,7 @@ class ModelListView extends ScrollView {
     });
 
     const markerSpan = span('   ', { userSelect: 'none' });
-    const nameSpan = span(item.name, { userSelect: 'none' });
+    const nameSpan = span('', { userSelect: 'none' });
     const nameBlock = singleLine('', { userSelect: 'none' });
     nameBlock.append(markerSpan, nameSpan);
     const currentBlock = singleLine('', {
@@ -590,7 +602,7 @@ class ModelListView extends ScrollView {
     rowBox.append(leftBlock, metaText, rightGutter);
 
     const node: ModelRowNode = {
-      item,
+      entry,
       index,
       element: rowBox,
       leftBlock,
@@ -634,10 +646,11 @@ class ModelListView extends ScrollView {
       if (!armed || event.button !== 'left') return;
       event.preventDefault();
       const now = Date.now();
+      const key = entryKey(entry);
       const isDouble =
         event.detail >= 2 ||
-        (this.lastClickAlias === item.alias && now - this.lastClickTime <= DOUBLE_CLICK_WINDOW_MS);
-      this.lastClickAlias = item.alias;
+        (this.lastClickAlias === key && now - this.lastClickTime <= DOUBLE_CLICK_WINDOW_MS);
+      this.lastClickAlias = key;
       this.lastClickTime = now;
       this.onLockIndex(index);
       if (isDouble) {
@@ -653,18 +666,26 @@ class ModelListView extends ScrollView {
   private paintRowNode(node: ModelRowNode): void {
     const isSelected = node.index === this.selectedIndex;
     const isHovered = node.index === this.hoveredIndex;
-    const isCurrent = node.item.alias === this.currentAlias;
+    const isControl = node.entry.kind !== 'model';
+    const isCurrent = node.entry.kind === 'model' && node.entry.item.alias === this.currentAlias;
     const rowBg = isSelected ? SELECT_ROW_BG : isHovered ? HOVER_ROW_BG : undefined;
 
     node.markerSpan.textContent = isSelected ? ' ▪ ' : '   ';
     node.markerSpan.style.color = themeColor('primary');
     node.markerSpan.style.bold = isSelected;
 
-    node.nameSpan.textContent = node.item.name;
-    node.nameSpan.style.color = themeColor(isSelected ? 'textStrong' : 'text');
+    node.nameSpan.textContent =
+      node.entry.kind === 'model'
+        ? node.entry.item.name
+        : node.entry.kind === 'more'
+          ? moreModelsLabel(node.entry.count)
+          : lessModelsLabel();
+    node.nameSpan.style.color = isControl && !isSelected
+      ? TEXT_MUTED_UI
+      : themeColor(isSelected ? 'textStrong' : 'text');
     node.nameSpan.style.bold = isSelected;
 
-    const currentLabel = isCurrent ? t(CURRENT_LABEL) : '';
+    const currentLabel = !isControl && isCurrent ? t(CURRENT_LABEL) : '';
     node.currentBlock.textContent = currentLabel;
     const minNameColumns = isCurrent ? MIN_CURRENT_NAME_COLUMNS : MIN_NAME_COLUMNS;
     node.leftBlock.style.minWidth =
@@ -673,9 +694,9 @@ class ModelListView extends ScrollView {
     node.nameBlock.style.backgroundColor = rowBg;
     node.currentBlock.style.backgroundColor = rowBg;
 
-    if (this.showProvider) {
+    if (!isControl && this.showProvider) {
       node.metaText.hidden = false;
-      node.metaText.textContent = `  ${node.item.providerLabel}`;
+      node.metaText.textContent = `  ${node.entry.item.providerLabel}`;
       node.metaText.style.color = isSelected ? TEXT_SECONDARY : TEXT_MUTED_UI;
       node.metaText.style.backgroundColor = rowBg;
     } else {
@@ -1051,6 +1072,7 @@ export class ModelPickerDialog {
 
   private activeTabKey: ProviderTab['key'];
   private query = '';
+  private foldExpanded = false;
   private selectedIndex = 0;
   private selectedAlias: string;
   private disposeEffect: (() => void) | undefined;
@@ -1079,10 +1101,15 @@ export class ModelPickerDialog {
         : undefined;
     this.activeTabKey = requestedTab?.key ?? 'all';
 
+    const candidateValue = opts.selectedValue ?? opts.currentValue;
+    this.foldExpanded = this.allItems.some(
+      (item) => item.alias === candidateValue && item.model.fold === true,
+    );
     this.seedTabSelections();
-    const initialPool = this.itemsForTab(this.activeTabKey);
+    const initialPool = this.filteredChoices();
     this.selectedIndex = this.resolveTabSelection(this.activeTabKey, initialPool);
-    this.selectedAlias = initialPool[this.selectedIndex]?.alias ?? '';
+    const initialEntry = initialPool[this.selectedIndex];
+    this.selectedAlias = initialEntry === undefined ? '' : entryKey(initialEntry);
     if (this.selectedAlias.length > 0) {
       this.tabSelections.set(this.activeTabKey, this.selectedAlias);
     }
@@ -1418,7 +1445,7 @@ export class ModelPickerDialog {
     if (changed && nextQuery.length > 0) {
       const matches = this.filteredChoices();
       this.selectedIndex = 0;
-      if (matches[0] !== undefined) this.selectedAlias = matches[0].alias;
+      if (matches[0] !== undefined) this.selectedAlias = entryKey(matches[0]);
     }
     this.syncUI({ revealRow: true, resetScroll: true });
   }
@@ -1437,10 +1464,53 @@ export class ModelPickerDialog {
     return this.allItems.filter((item) => item.providerId === tab.providerId);
   }
 
-  private filteredChoices(): readonly ModelItem[] {
+  private filteredChoices(): readonly ListEntry[] {
     const pool = this.itemsForTab(this.activeTabKey);
-    if (this.query.length === 0) return pool;
-    return fuzzyFilter([...pool], this.query, (item) => item.searchText);
+    if (this.query.length > 0) {
+      return fuzzyFilter([...pool], this.query, (item) => item.searchText).map((item) => ({
+        kind: 'model' as const,
+        item,
+      }));
+    }
+    const visible: ModelItem[] = [];
+    const folded: ModelItem[] = [];
+    for (const item of pool) (item.model.fold === true ? folded : visible).push(item);
+    const entries: ListEntry[] = visible.map((item) => ({ kind: 'model', item }));
+    if (this.foldExpanded) {
+      entries.push(...folded.map((item) => ({ kind: 'model' as const, item })));
+      if (folded.length > 0) entries.push({ kind: 'less' });
+    } else if (folded.length > 0) {
+      entries.push({ kind: 'more', count: folded.length });
+    }
+    return entries;
+  }
+
+  private expandFolded(): void {
+    if (this.foldExpanded) return;
+    const hasFolded = this.itemsForTab(this.activeTabKey).some((item) => item.model.fold === true);
+    if (!hasFolded) return;
+    this.foldExpanded = true;
+    const choices = this.filteredChoices();
+    const targetIndex = choices.findIndex(
+      (entry) => entry.kind === 'model' && entry.item.model.fold === true,
+    );
+    if (targetIndex >= 0 && choices[targetIndex] !== undefined) {
+      this.selectedIndex = targetIndex;
+      this.selectedAlias = entryKey(choices[targetIndex]!);
+    }
+    this.syncUI({ revealRow: true });
+  }
+
+  private collapseFolded(): void {
+    if (!this.foldExpanded) return;
+    this.foldExpanded = false;
+    const choices = this.filteredChoices();
+    const targetIndex = choices.length - 1;
+    if (targetIndex >= 0 && choices[targetIndex] !== undefined) {
+      this.selectedIndex = targetIndex;
+      this.selectedAlias = entryKey(choices[targetIndex]!);
+    }
+    this.syncUI({ revealRow: true });
   }
 
   private draftFor(item: ModelItem): string {
@@ -1475,16 +1545,16 @@ export class ModelPickerDialog {
     }
   }
 
-  private resolveTabSelection(tabKey: ProviderTab['key'], choices: readonly ModelItem[]): number {
+  private resolveTabSelection(tabKey: ProviderTab['key'], choices: readonly ListEntry[]): number {
     if (choices.length === 0) return 0;
     const remembered = this.tabSelections.get(tabKey);
     if (remembered !== undefined) {
-      const rememberedIdx = choices.findIndex((item) => item.alias === remembered);
+      const rememberedIdx = choices.findIndex((item) => entryKey(item) === remembered);
       if (rememberedIdx >= 0) return rememberedIdx;
     }
     const candidate = this.opts.selectedValue ?? this.opts.currentValue;
     if (candidate.length > 0) {
-      const candidateIdx = choices.findIndex((item) => item.alias === candidate);
+      const candidateIdx = choices.findIndex((item) => item.kind === 'model' && item.item.alias === candidate);
       if (candidateIdx >= 0) return candidateIdx;
     }
     return 0;
@@ -1495,7 +1565,7 @@ export class ModelPickerDialog {
     if (
       this.query.length === 0 &&
       this.selectedAlias.length > 0 &&
-      this.filteredChoices().some((item) => item.alias === this.selectedAlias)
+      this.filteredChoices().some((item) => entryKey(item) === this.selectedAlias)
     ) {
       this.tabSelections.set(this.activeTabKey, this.selectedAlias);
     }
@@ -1503,9 +1573,10 @@ export class ModelPickerDialog {
     const choices = this.filteredChoices();
     if (choices.length > 0) {
       this.selectedIndex = this.resolveTabSelection(tabKey, choices);
-      this.selectedAlias = choices[this.selectedIndex]!.alias;
-      if (this.query.length === 0) {
-        this.tabSelections.set(tabKey, this.selectedAlias);
+      const chosen = choices[this.selectedIndex]!;
+      this.selectedAlias = entryKey(chosen);
+      if (this.query.length === 0 && chosen.kind === 'model') {
+        this.tabSelections.set(tabKey, chosen.item.alias);
       }
     }
     this.syncUI({ revealTab: true, revealRow: true, resetScroll: true });
@@ -1523,28 +1594,28 @@ export class ModelPickerDialog {
     if (choices.length === 0) return;
     const clamped = Math.max(0, Math.min(choices.length - 1, nextIndex));
     const chosen = choices[clamped]!;
-    this.tabSelections.set(this.activeTabKey, chosen.alias);
-    if (clamped === this.selectedIndex && chosen.alias === this.selectedAlias) {
+    if (chosen.kind === 'model') this.tabSelections.set(this.activeTabKey, chosen.item.alias);
+    if (clamped === this.selectedIndex && entryKey(chosen) === this.selectedAlias) {
       if (reveal) this.syncUI({ selectionOnly: true, revealRow: true });
       return;
     }
     this.selectedIndex = clamped;
-    this.selectedAlias = chosen.alias;
+    this.selectedAlias = entryKey(chosen);
     this.syncUI({ selectionOnly: true, revealRow: reveal });
   }
 
   private stepEffort(delta: -1 | 1): void {
     const choices = this.filteredChoices();
     const selected = choices[this.selectedIndex];
-    if (selected === undefined) return;
-    const segments = segmentsFor(selected.model);
+    if (selected?.kind !== 'model') return;
+    const segments = segmentsFor(selected.item.model);
     if (segments.length <= 1) return;
-    const current = this.effectiveEffort(selected);
+    const current = this.effectiveEffort(selected.item);
     const idx = Math.max(0, segments.indexOf(current));
     const next =
       segments.length === 2 ? (idx === 0 ? 1 : 0) : Math.max(0, Math.min(segments.length - 1, idx + delta));
     if (next === idx) return;
-    this.thinkingOverrides.set(selected.alias, segments[next]!);
+    this.thinkingOverrides.set(selected.item.alias, segments[next]!);
     this.syncUI({ selectionOnly: true });
   }
 
@@ -1553,10 +1624,17 @@ export class ModelPickerDialog {
     const choices = this.filteredChoices();
     const selected = choices[this.selectedIndex];
     if (selected === undefined) return;
-    const activeEffort = this.effectiveEffort(selected);
+    if (selected.kind === 'more' || selected.kind === 'less') {
+      if (!sessionOnly) {
+        if (selected.kind === 'more') this.expandFolded();
+        else this.collapseFolded();
+      }
+      return;
+    }
+    const activeEffort = this.effectiveEffort(selected.item);
     const payload: ModelSelection = {
-      alias: selected.alias,
-      thinking: activeEffort === 'on' ? defaultThinkingEffortFor(selected.model) : activeEffort,
+      alias: selected.item.alias,
+      thinking: activeEffort === 'on' ? defaultThinkingEffortFor(selected.item.model) : activeEffort,
     };
     this.settled = true;
     this.dialog.close();
@@ -1584,26 +1662,35 @@ export class ModelPickerDialog {
     const scopeTotal = this.itemsForTab(this.activeTabKey).length;
     const choices = this.filteredChoices();
 
+    const currentEntry = choices[this.selectedIndex];
     if (choices.length === 0) {
       this.selectedIndex = 0;
-    } else if (choices[this.selectedIndex]?.alias !== this.selectedAlias) {
-      const found = choices.findIndex((item) => item.alias === this.selectedAlias);
+    } else if (currentEntry === undefined || entryKey(currentEntry) !== this.selectedAlias) {
+      const found = choices.findIndex((item) => entryKey(item) === this.selectedAlias);
       this.selectedIndex = found >= 0 ? found : Math.max(0, Math.min(this.selectedIndex, choices.length - 1));
-      this.selectedAlias = choices[this.selectedIndex]!.alias;
+      const entry = choices[this.selectedIndex];
+      if (entry !== undefined) this.selectedAlias = entryKey(entry);
     }
 
-    const selectedItem = choices[this.selectedIndex];
-    const activeEffort = selectedItem !== undefined ? this.effectiveEffort(selectedItem) : 'off';
+    const selectedEntry = choices[this.selectedIndex];
+    const selectedModelItem = selectedEntry?.kind === 'model' ? selectedEntry.item : undefined;
+    const workbenchItem =
+      selectedModelItem ??
+      (selectedEntry !== undefined && selectedEntry.kind !== 'model'
+        ? (this.allItems.find((item) => item.alias === this.opts.currentValue) ?? this.allItems[0])
+        : undefined);
+    const workbenchEffort = workbenchItem !== undefined ? this.effectiveEffort(workbenchItem) : 'off';
+    const modelCount = choices.reduce((total, entry) => total + (entry.kind === 'model' ? 1 : 0), 0);
 
     if (this.searchInput.value.length > 0) {
       this.searchRow.style.paddingRight = 2;
-      this.searchCountText.textContent = `${String(choices.length)} / ${String(scopeTotal)} `;
+      this.searchCountText.textContent = `${String(modelCount)} / ${String(scopeTotal)} `;
       this.clearBtn.hidden = false;
     } else {
       this.searchRow.style.paddingRight = 3;
       this.searchCountText.textContent = t({
-        en: `${String(choices.length)} ${choices.length === 1 ? 'model' : 'models'}`,
-        zh: `${String(choices.length)} 个模型`,
+        en: `${String(modelCount)} ${modelCount === 1 ? 'model' : 'models'}`,
+        zh: `${String(modelCount)} 个模型`,
       });
       this.clearBtn.hidden = true;
     }
@@ -1632,8 +1719,8 @@ export class ModelPickerDialog {
 
     if (this.opts.thinkingControl !== false) {
       this.workbench.update({
-        item: selectedItem,
-        activeEffort,
+        item: workbenchItem,
+        activeEffort: workbenchEffort,
         effortDescriptions: this.opts.effortDescriptions,
       });
     }
@@ -1642,7 +1729,7 @@ export class ModelPickerDialog {
       allowSessionOnly: this.opts.onSessionOnlySelect !== undefined,
       showThinkingHint: this.opts.thinkingControl !== false,
       showProviderHint: this.providerCount > 1,
-      hasModel: selectedItem !== undefined,
+      hasModel: selectedEntry !== undefined,
     });
     this.fitHeight(dialogWidth, dialogHeight);
     this.host.requestRender();

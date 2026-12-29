@@ -48,6 +48,7 @@ export interface ModelRecord {
   supportEfforts?: string[];
   defaultEffort?: string;
   offEffort?: string;
+  fold?: boolean;
   upgrade?: ModelUpgrade;
 
   overrides?: ModelOverride;

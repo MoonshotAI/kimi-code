@@ -11,10 +11,11 @@ import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeK
 const SID = 's1';
 const predictNextPrompt = vi.fn(async () => 'next step');
 
-function completedTurn(ordinal: number): ConversationTurnHeader {
+function completedTurn(ordinal: number, turnNumber?: number): ConversationTurnHeader {
   return {
     turn_id: `t${ordinal}`,
     ordinal,
+    ...(turnNumber === undefined ? {} : { turn_number: turnNumber }),
     kind: 'agent',
     status: 'ended',
     outcome: 'completed',
@@ -37,7 +38,7 @@ afterEach(() => {
   stopObserving?.();
   stopObserving = undefined;
   const { handlePredictionTurnsRemoved } = usePromptPrediction();
-  handlePredictionTurnsRemoved(SID, ['t0']);
+  handlePredictionTurnsRemoved(SID, ['t0', 't1']);
   useSessionModes().setPlanMode(false);
   configStore().experimentalFlags = {};
   sessionsStore().setActiveSessionId(undefined);
@@ -58,10 +59,27 @@ describe('usePromptPrediction', () => {
     reducePredictionTurnEnded(SID, completedTurn(0));
 
     await vi.waitFor(() => expect(promptPrediction.value?.text).toBe('next step'));
-    expect(predictNextPrompt).toHaveBeenCalledWith(SID, { predictionId: expect.any(String), expectedTurnId: 0 });
+    expect(predictNextPrompt).toHaveBeenCalledWith(SID, { predictionId: expect.any(String) });
     expect(promptPredictionHasTurn.value).toBe(true);
 
     useSessionModes().setPlanMode(true);
     expect(promptPrediction.value).toBeNull();
+  });
+
+  it('still predicts when the UI ordinal diverges from the engine turn number', async () => {
+    const { promptPrediction, reducePredictionTurnEnded, handlePredictionTurnStarted, observePromptPrediction } = usePromptPrediction();
+    stopObserving = observePromptPrediction();
+
+    reducePredictionTurnEnded(SID, completedTurn(0, 185));
+    await vi.waitFor(() => expect(promptPrediction.value?.text).toBe('next step'));
+    expect(predictNextPrompt).toHaveBeenCalledWith(SID, { predictionId: expect.any(String) });
+    expect(promptPrediction.value?.turnId).toBe(185);
+
+    handlePredictionTurnStarted(SID);
+    expect(promptPrediction.value).toBeNull();
+
+    reducePredictionTurnEnded(SID, completedTurn(1, 0));
+    await vi.waitFor(() => expect(promptPrediction.value?.turnId).toBe(0));
+    expect(predictNextPrompt).toHaveBeenCalledTimes(2);
   });
 });

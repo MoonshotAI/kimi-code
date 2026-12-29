@@ -23,6 +23,7 @@ import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
+import { createCompactionBoundaryResolver } from '#/features/compaction/compactionBoundary';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolRegistryService, type ToolReference } from '#/agent/toolRegistry/toolRegistry';
 
@@ -352,6 +353,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addRecovery(createStructureRecovery(structurePolicy));
     loop.policy.addResolver(createToolSelectResolver(() => this.toolSelect));
     registerAgentMediaTools(loop.policy);
+    loop.policy.addResolver(createCompactionBoundaryResolver());
     loop.policy.addResolver(createStructureResolver(structurePolicy));
     registerAgentMediaPolicy(loop.policy, this.mediaResolver);
     loop.policy.addResolver(createRequestMetadataResolver(

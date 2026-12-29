@@ -1023,7 +1023,12 @@ describe('runV2Print', () => {
     const stderr = writer();
     const { app, appServices } = makeFakeHarness();
     const workdirSessions = appServices.get(IProjectSessions) as { listForWorkdir: ReturnType<typeof vi.fn> };
-    workdirSessions.listForWorkdir.mockResolvedValue({ items: [{ id: 'ses_here', cwd: process.cwd() }] });
+    workdirSessions.listForWorkdir.mockResolvedValue({
+      items: [
+        { id: 'ses_here', cwd: process.cwd() },
+        { id: 'ses_older', cwd: process.cwd() },
+      ],
+    });
     const index = appServices.get(ISessionIndex) as { listRecent: ReturnType<typeof vi.fn> };
     const sessions = appServices.get(ISessionManager) as {
       create: ReturnType<typeof vi.fn>;
@@ -1041,11 +1046,35 @@ describe('runV2Print', () => {
     expect(sessions.create).not.toHaveBeenCalled();
   });
 
+  it('reports unavailable project directories on stderr for a new session in the default language', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, sessionServices } = makeFakeHarness();
+    sessionServices.set(ISessionAdditionalDirs, {
+      missingWarning: {
+        code: 'additional-dirs-missing',
+        severity: 'warning',
+        message: 'Unavailable directories',
+        details: { project_paths: ['/tmp/gone'], session_paths: [] },
+      },
+    });
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts() as never, '1.2.3-test', { stdout, stderr });
+
+    expect(stderr.text()).toContain('Warning: Skipped unavailable additional directory');
+    expect(stderr.text()).toContain('Project (local.toml): /tmp/gone');
+    expect(stderr.text()).toContain('Reload the project');
+  });
+
   it('adds --add-dir to a resumed session and warns about a saved directory that is gone', async () => {
     const stdout = writer();
     const stderr = writer();
     const { app, appServices, sessionServices } = makeFakeHarness();
-    sessionServices.set(ISessionAdditionalDirs, { missingWarning: 'Skipped /tmp/gone.' });
+    sessionServices.set(ISessionAdditionalDirs, {
+      missingWarning: { code: 'additional-dirs-missing', severity: 'warning', message: 'Skipped /tmp/gone.' },
+    });
     const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> };
     index.get.mockResolvedValue({
       id: 'ses_here',

@@ -146,7 +146,7 @@ it('asks before closing with unsaved instructions', async () => {
   typeInto(editor(), 'Be thorough.');
   await settle();
   const leave = async (name: string) => {
-    press(document.body, 'Escape');
+    press(editor(), 'Escape');
     await settle(8);
     const question = screen.getAllByRole('dialog').at(-1)!;
     expect(textOf(question)).toContain(msg('settings.globalAgentsMdDiscardMessage'));
@@ -157,5 +157,9 @@ it('asks before closing with unsaved instructions', async () => {
   expect(onClose).not.toHaveBeenCalled();
   expect(editor().value).toBe('Be thorough.');
   await leave(msg('settings.globalAgentsMdDiscardConfirm'));
+  expect(screen.queryByRole('textbox', { name: msg('settings.globalAgentsMdTitle') })).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  press(document.body, 'Escape');
+  await settle(8);
   expect(onClose).toHaveBeenCalledOnce();
 });

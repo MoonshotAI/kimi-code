@@ -22,6 +22,7 @@ export const modelCatalogItemSchema = z.object({
       retirement_at: z.string().optional(),
     })
     .optional(),
+  fold: z.boolean(),
 }) satisfies z.ZodType<KapModelCatalogItem>;
 
 export const providerCatalogStatusSchema = z.enum(['connected', 'error', 'unconfigured']);

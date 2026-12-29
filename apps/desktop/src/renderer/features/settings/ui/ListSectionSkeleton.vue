@@ -43,7 +43,7 @@ const items = computed(() => Array.from({ length: props.rows }, (_, index) => in
   height: 64px;
 }
 .list-skeleton__row + .list-skeleton__row {
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .list-skeleton__logo {
   display: inline-flex;

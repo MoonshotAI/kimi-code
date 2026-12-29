@@ -381,6 +381,17 @@ describe('extractTurnSearchSegments', () => {
     expect(countInTurn(bashTurn, msg('tasks.fieldOutput'), { ...baseOpts, rowState: () => bashOpen })).toBe(1);
     expect(countInTurn(bashTurn, 'command stdout line', { ...baseOpts, rowState: () => bashOpen })).toBe(1);
 
+    const commandLineTurn: ChatTurn = {
+      ...bashTurn,
+      id: 't-command-line',
+      blocks: [{
+        kind: 'tool',
+        tool: { id: 'bash-2', name: 'Bash', arg: JSON.stringify({ CommandLine: 'git status' }), status: 'ok', output: [] },
+      }],
+    };
+    expect(countInTurn(commandLineTurn, 'git status', baseOpts)).toBe(1);
+    expect(countInTurn(commandLineTurn, 'CommandLine', baseOpts)).toBe(0);
+
     const readTurn: ChatTurn = {
       id: 't-read',
       role: 'assistant',
@@ -785,6 +796,26 @@ describe('extractTurnSearchSegments', () => {
     expect(turnSearchCacheKey(agentModelTurn, 0, makeContext(agentOpts))).not.toBe(
       turnSearchCacheKey(agentModelTurn, 0, makeContext(baseOpts)),
     );
+
+    const streamingAgentTurn: ChatTurn = {
+      id: 'a-agent-streaming',
+      role: 'assistant',
+      no: 15,
+      text: '',
+      blocks: [
+        {
+          kind: 'tool',
+          tool: {
+            id: 'ag-stream',
+            name: 'Agent',
+            arg: '{"description":"Audit renderer layering","subagent_type":"explore","run_in_background":true,"prompt":"You are a read-only',
+            status: 'running',
+          },
+        },
+      ],
+    };
+    expect(countInTurn(streamingAgentTurn, 'Audit renderer layering', baseOpts)).toBe(1);
+    expect(countInTurn(streamingAgentTurn, msg('tools.agent.backgroundAgent'), baseOpts)).toBe(1);
 
     const restBrowserTool = {
       id: 'br-rest-1',

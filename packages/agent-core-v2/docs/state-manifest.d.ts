@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 63 keys)
+// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 62 keys)
 //   App
 //   Workspace
 //     workspaceDirs.fileDirs               src/project/projectDirs/projectDirsService.ts
@@ -60,7 +60,6 @@
 //     fileHistory                                       src/features/fileHistory/fileHistoryOps.ts
 //     fullCompaction                                    src/features/compaction/compactionOps.ts
 //     fullCompaction.activeTurnId                       src/features/compaction/fullCompactionService.ts
-//     fullCompaction.compactionCountInTurn              src/features/compaction/fullCompactionService.ts
 //     fullCompaction.consecutiveOverflowCompactions     src/features/compaction/fullCompactionService.ts
 //     fullCompaction.lastCompactedTokenCount            src/features/compaction/fullCompactionService.ts
 //     fullCompaction.observedMaxContextTokensByModel    src/features/compaction/fullCompactionService.ts
@@ -1289,7 +1288,6 @@ export interface AgentStateSnapshot {
   }[];
   // src/features/compaction/fullCompactionService.ts
   'fullCompaction.activeTurnId': number | undefined;
-  'fullCompaction.compactionCountInTurn': number;
   'fullCompaction.consecutiveOverflowCompactions': number;
   'fullCompaction.lastCompactedTokenCount': number | null;
   'fullCompaction.observedMaxContextTokensByModel': Map<string, number>;
@@ -1412,7 +1410,7 @@ export interface AgentStateSnapshot {
     readonly timeoutMs?: number;
   }>;
   // src/features/toolSelect/toolSelectOps.ts
-  // replayable · durable — folds: ToolSelectInitialized, ToolSelectToolsChanged
+  // replayable · durable — folds: ToolSelectInitialized, ToolSelectToolsChanged, ContextApplyCompaction, ContextClear
   'toolSelect': /* ToolSelectModelState — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
     readonly initial: readonly /* ToolSelectTool — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
       readonly name: string;
@@ -1447,6 +1445,14 @@ export interface AgentStateSnapshot {
         readonly disclosure?: 'deferred' | 'inline';
         readonly origin: 'initial' | 'runtime';
       }[];
+    }[];
+    readonly atCompaction?: readonly /* ToolSelectTool — packages/agent-core-v2/src/features/toolSelect/toolSelectOps.ts */ {
+      readonly name: string;
+      readonly description: string;
+      readonly parameters: Record<string, unknown>;
+      readonly source: /* ToolSource — packages/agent-core-v2/src/tool/toolContract.ts */ 'user' | 'builtin' | 'mcp';
+      readonly disclosure?: 'deferred' | 'inline';
+      readonly origin: 'initial' | 'runtime';
     }[];
   };
   // src/features/tower/towerOps.ts
