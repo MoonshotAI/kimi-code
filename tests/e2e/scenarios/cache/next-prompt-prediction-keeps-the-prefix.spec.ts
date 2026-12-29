@@ -33,7 +33,11 @@ scenario(
 
     expectPredictionsKeepThePrefix(model, ['main', 'main', 'prediction', 'main', 'prediction', 'main', 'prediction']);
     const last = model.requests('main').at(-1)!;
-    expect(last.texts('user').join('\n'), '用户没有采纳的建议不进主对话').not.toContain(SUGGESTED);
+    expect(last.texts('user').filter((text) => !text.startsWith('<system-reminder>')), '主对话里只有用户自己发的三条，没有建议，也没有预测用的指令').toEqual([
+      'When is the release?',
+      'How many days are left?',
+      'What should I start with?',
+    ]);
     expect(last.texts('assistant').filter((text) => text !== ''), '预测的回答不进主对话').toEqual(['It ships on Friday.', 'Three days are left.']);
   },
 );
