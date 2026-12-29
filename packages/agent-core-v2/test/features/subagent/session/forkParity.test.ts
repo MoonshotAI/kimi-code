@@ -587,6 +587,21 @@ describe('subagent task reminders and btw request parity', () => {
     expect(agentResult).toContain('[partial output]');
     expect(agentResult).toContain(STOPPED_CHILD_FINDING);
   });
+
+  it('forwards resolvedProfile when forking with an explicit binding override', async () => {
+    await createSubagentTestCtx();
+    const lifecycle = ctx.get(IAgentLifecycleService);
+    const mainContext = lifecycle.get('main')!;
+    const forked = await lifecycle.fork(mainContext, {
+      agentId: 'forked-subagent',
+      binding: {
+        profile: 'subagent',
+        resolvedProfile: DEFAULT_SUBAGENT_PROFILE,
+      },
+    });
+    const forkedLoop = lifecycle.handleOf(forked.agentId)!.accessor.get(IAgentLoopService);
+    expect(forkedLoop.data().profileName).toBe('subagent');
+  });
 });
 
 describe('btw inherited tool results', () => {

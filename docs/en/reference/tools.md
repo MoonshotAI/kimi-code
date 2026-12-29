@@ -100,8 +100,8 @@ Collaboration tools handle inter-Agent coordination, user interaction, and Skill
 | Parameter | Requirement | Description |
 | --- | --- | --- |
 | `prompt` | Required | Complete task description |
-| `description` | Required | A 3–5 word short summary |
-| `subagent_type` | Optional | Agent profile; defaults to `coder` |
+| `description` | Required | A 3 to 5 word short summary |
+| `subagent_type` | Optional | Discovered custom Agent type to run; omit to use the built-in default subagent |
 | `resume` | Optional | ID of an existing Agent to resume; mutually exclusive with `subagent_type` |
 | `run_in_background` | Optional | Defaults to false |
 | `model` | Optional | A [subagent model pool](../configuration/config-files.md#subagent-model-pool) alias announced via system reminder; rejected without a configured pool or when resuming |
@@ -121,7 +121,7 @@ When several foreground `Agent` calls run in the same step, the TUI groups them 
 | `prompt_template` | Required for new items | Template that must contain the <code v-pre>{{item}}</code> placeholder |
 | `items` | Required for new items | Each item replaces the placeholder and launches one new subagent |
 | `resume_agent_ids` | Optional | Existing subagents to resume; can be combined with `items` |
-| `subagent_type` | Optional | Profile used by every spawned subagent; defaults to `coder` |
+| `subagent_type` | Optional | Discovered custom Agent type used by every newly spawned subagent; omit to use the built-in default subagent |
 | `model` | Optional | A [subagent model pool](../configuration/config-files.md#subagent-model-pool) alias for item-spawned subagents; rejected without a configured pool |
 
 Without `model`, item-spawned subagents bind the pool's only candidate; when the pool has two or more candidates, `model` is required. Without a configured pool, they inherit the caller's model. Resumed subagents keep their own model. Passing `model` without `items` is rejected.

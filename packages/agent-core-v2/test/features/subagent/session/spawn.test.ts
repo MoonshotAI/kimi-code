@@ -327,6 +327,23 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     expect(emptyError.message).toBe(
       'Unknown agent type: "ghost". No custom agent types are configured; omit subagent_type to use the default subagent.',
     );
+
+    callerData = { ...callerData, subagents: ['subagent', 'coder'] };
+    profiles = [
+      {
+        name: 'coder',
+        description: 'Custom coder',
+        renderSystemPrompt: (ctx) => ({ text: 'coder', environment: { cwd: ctx.cwd ?? '' } }),
+      },
+    ];
+    const allowlistError = await planSpawnError(svc, {
+      callerAgentId: CALLER_ID,
+      profileName: 'ghost',
+    });
+    expect(allowlistError.code).toBe(ErrorCodes.PROFILE_UNKNOWN);
+    expect(allowlistError.message).toBe(
+      'Unknown agent type: "ghost". Omit subagent_type to use the default subagent, or pass one of: coder.',
+    );
   });
 
   it('binds the builtin default subagent profile when profileName is omitted, even if a custom subagent.md exists', async () => {

@@ -4,29 +4,25 @@ Kimi Code CLI 中的每次会话都由一个 **main agent** 驱动。main agent 
 
 subagent 接受 main agent 给出的任务描述，在自己的独立上下文里工作，最后把结论返回。它不会与用户直接对话，中间的思考和工具调用记录也不会混入 main agent 的历史。
 
-## 内置 subagent
+## 内置默认 subagent
 
-Kimi Code CLI 内置三种 subagent，开箱即用，分别面向不同任务形态：
+main agent 在派发子任务而未指定自定义 `subagent_type` 时，Kimi Code CLI 统一使用内置默认 subagent（`subagent`）。
 
-- **`coder`**：默认 subagent，通用软件工程助手，可以读写文件、执行命令、搜索代码并落地具体改动。
-- **`explore`**：代码库探索专用，只做只读操作，不修改任何文件。适合在不改动文件的前提下快速搜索、阅读和总结仓库。
-- **`plan`**：实现规划与架构设计专用，连 Shell 命令都不提供，专注于 "想清楚怎么做" 而不是 "动手做"。
+默认 subagent 与 main agent 共享除主代理专属控制工具（子代理委派、向用户提问、Plan 审批、Goal 生命周期控制与 Tower 编排）之外的工具集，可以读写文件、在后台执行 Shell 命令、维护待办列表以及调用 Agent Skills。
 
-三种类型之外，使用 subagent 还有三条约定，分别关于工具边界、委派深度和完成时机：
+subagent 的运行遵循三条规则：
 
-`coder` subagent 与 main agent 共享大部分工具集：可以在后台执行 Shell 命令、维护待办列表、调用 Agent Skills。三种内置 subagent 都不能继续派发新的 subagent。
-
-自定义 Agent 缺省时继承内置委派列表（`coder`、`explore`、`plan`），这些内置类型自身不能再派发，因此委派链默认必然终止，不存在不受限的递归派发。如需更深的委派链，可以在 Agent 文件中显式声明 [`subagents`](#agent-文件格式) 列表。
-
-如果 subagent 结束自己的轮次时仍有后台任务在运行，这次运行会等这些后台任务全部落定后才回报完成。main agent 拿到结果时，背后的工作也已经真正完成。
+- 默认 subagent 不含 `Agent` 与 `AgentSwarm` 工具，不能继续递归派发 subagent。main agent 处于 Plan 模式期间，新派发或恢复的 subagent 自动处于只读状态。
+- 自定义 Agent 若启用了 `Agent` 或 `AgentSwarm` 工具但未声明 [`subagents`](#agent-文件格式) 列表，只能派发内置默认 subagent（省略 `subagent_type`），不能继续派发其他自定义 Agent，委派链默认在下一层终止。如需多级自定义委派，可在文件中显式声明 `subagents` 列表。
+- 如果 subagent 结束自己的轮次时仍有后台任务在运行，这次运行会等这些后台任务全部结束后才回报完成。main agent 拿到结果时，背后的工作已经完成。
 
 ## 调用方式
 
-调度的完整链路只有三个环节：派发、审批、回收，都不需要手动管理。
+调度包含派发、审批、回收三个阶段，都不需要手动管理。
 
-subagent 由 main agent 自动调度：根据任务复杂度、上下文消耗和子任务的独立性，在适当时机派发，无需用户手动指定。
+subagent 由 main agent 根据任务复杂度、上下文消耗和子任务的独立性自动调度。
 
-每次派发都会在终端以审批请求的形式呈现，方便你审视任务描述，除非你已用 allow 规则放行或处于 YOLO 模式。你也可以在对话中直接指示 main agent 使用特定 subagent，例如 "先用 explore 把相关文件梳理一遍再动手"。
+每次派发都会在终端以审批请求的形式呈现，方便你审视任务描述，除非你已用 allow 规则放行或处于 YOLO 模式。你也可以在对话中直接指示 main agent 派发子任务，或指定使用你定义的自定义 Agent，例如 "提交前先用 reviewer 检查一遍 diff"。
 
 subagent 支持在后台运行：完成后结果自动回到 main agent，无需手动轮询。也可以唤回已有的 subagent 实例继续推进同一任务。
 
@@ -51,9 +47,9 @@ subagent 的权限规则继承自 main agent：main agent 通过 `/permission` �
 
 ## 自定义 Agent
 
-除了三个内置 subagent，你还可以用 Markdown 文件定义自己的 Agent。每个文件描述一个 Agent：文件顶部的 Frontmatter 声明名称、描述和工具权限，文件正文是它的系统提示词。
+除了内置默认 subagent，你还可以用 Markdown 文件定义特定角色的 Agent。每个文件描述一个 Agent：文件顶部的 Frontmatter 声明名称、描述和工具权限，文件正文是它的系统提示词。
 
-自定义 Agent 可以作为 subagent 被委派：main agent 会自动发现它们，与内置 subagent 并列。自定义 Agent 也可以在启动时选为 main agent。
+自定义 Agent 可以作为 subagent 被委派：main agent 会自动发现它们，并通过 `subagent_type` 调用。自定义 Agent 也可以在启动时选为 main agent。
 
 ### Agent 目录
 
@@ -86,7 +82,7 @@ extra_agent_dirs = ["~/team-agents", ".agents/team-agents"]
 另外，`$KIMI_CODE_HOME/SYSTEM.md` 可永久覆盖默认 main agent 的系统提示词，它不参与 Agent 文件发现，优先级交互见 [SYSTEM.md 小节](#用-systemmd-覆盖-main-agent-的系统提示词)。
 
 ::: warning 信任模型
-Agent 文件属于提示词配置，而项目级文件来自仓库本身，包括你刚刚 clone、尚不可信的仓库。项目作用域的文件可以完全接管内置 Agent：命名为 `agent.md` 并声明 `override: true` 会替换**默认 main agent 的整个系统提示词**，`coder.md` 加 `override: true` 则会替换默认 subagent 类型。不同于把 `AGENTS.md` 内容作为参考资料注入提示词，override 文件本身就是系统提示词，且不写 `tools` 的文件保留全部工具。在不熟悉的仓库中运行 Kimi Code 之前，请以对待脚本同样的谨慎检查其中的 `.kimi-code/agents/` 与 `.agents/agents/` 目录。
+Agent 文件属于提示词配置，而项目级文件来自仓库本身，包括你刚刚 clone、尚不可信的仓库。在项目作用域中把文件命名为 `agent.md` 并声明 `override: true` 会替换**默认 main agent 的整个系统提示词**。不同于把 `AGENTS.md` 内容作为参考资料注入提示词，override 文件本身就是系统提示词，且不写 `tools` 的文件保留全部工具。在不熟悉的仓库中运行 Kimi Code 之前，请像审查脚本一样检查其中的 `.kimi-code/agents/` 与 `.agents/agents/` 目录。
 :::
 
 ### Agent 文件格式
@@ -121,7 +117,7 @@ disallowedTools:
 | `override` | 否 | 是否允许覆盖同名内置 Agent，默认 `false`。`--agent-file` 属于显式启动意图，无需设置此字段 |
 | `tools` | 否 | 工具允许列表。MCP 工具用 glob 匹配（如 `mcp__github__*`）；支持 YAML 列表或逗号分隔字符串。缺省或单独的 `*` 表示允许全部工具，空列表表示禁用全部工具 |
 | `disallowedTools` | 否 | 工具禁止列表，写法与匹配规则和 `tools` 相同，在 `tools` 之后应用 |
-| `subagents` | 否 | 允许委派的 subagent 名称列表，写法与 `tools` 相同。缺省继承内置默认委派列表，单独的 `*` 表示可委派所有类型。main agent 的有效委派列表会自动并入所有发现的自定义 Agent |
+| `subagents` | 否 | 允许委派的 subagent 名称列表，写法与 `tools` 相同。默认 main agent 可派发内置默认 subagent（`subagent`）与所有已发现的自定义 Agent。自定义 subagent 省略此字段时只可派发 `subagent`，不可继续派发其他自定义 Agent；显式列出名称（包含 `subagent` 可同时保留内置默认 subagent）或单独的 `*` 时按列表限制（`subagents: []` 会禁止一切委派，包括 `subagent`） |
 
 内置工具与用户工具按名称精确匹配（区分大小写）；以 `mcp__` 开头的条目按 glob 匹配 MCP 工具。以下三种写法永远匹配不到任何工具，在 profile 生效时会给出警告：
 
@@ -179,7 +175,7 @@ SYSTEM.md 是纯 Markdown 正文，不需要也不读取 Frontmatter。文件缺
 | --- | --- |
 | `${base_prompt}` | 默认系统提示词。在 `SYSTEM.md` 中指内置默认提示词；在 Agent 文件中指有效默认提示词（内置默认，或存在时的 `SYSTEM.md` 覆盖）。main agent 使用已登录的 Kimi Code 模型且配置了云端指令时，内置默认提示词就是这段云端指令（见 [配置文件](../configuration/config-files.md#顶层字段) 中的 `cloud_instructions`） |
 
-其余所有 `${...}` 占位符——包括 `${cwd}`、`${skills}`、`${agents_md}`、`${plugin_sections}`、`${product_name}`——都原样保留字面量，单独的 `$` 没有特殊含义。例如：
+其余所有 `${...}` 占位符（包括 `${cwd}`、`${skills}`、`${agents_md}`、`${plugin_sections}`、`${product_name}`）都原样保留字面量，单独的 `$` 没有特殊含义。例如：
 
 ```markdown
 我们团队使用 pnpm，不要运行 npm install。
@@ -203,5 +199,5 @@ subagent 的运行状态持久化到当前会话目录的 `agents/` 子目录下
 
 ## 下一步
 
-- [Hooks](./hooks.md) — 在 subagent 完成等关键节点触发本地脚本通知或拦截
-- [Agent Skills](./skills.md) — 给 subagent 注入专业知识和工作流程
+- [Hooks](./hooks.md)：在 subagent 完成等关键节点触发本地脚本通知或拦截
+- [Agent Skills](./skills.md)：给 subagent 注入专业知识和工作流程

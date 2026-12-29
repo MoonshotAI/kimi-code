@@ -9,7 +9,7 @@ scenario(
     reason: 'Only the terminal UI turns Swarm mode on with a command and draws the members in a progress grid; the Swarm card of Desktop and Web has its own scenario.',
   },
   async ({ product, model }) => {
-    const swarm = { description: 'Inspect files', subagent_type: 'explore', prompt_template: 'Inspect {{item}} and report.', items: ['alpha.txt', 'beta.txt'] };
+    const swarm = { description: 'Inspect files', prompt_template: 'Inspect {{item}} and report.', items: ['alpha.txt', 'beta.txt'] };
     model.script(call('AgentSwarm', swarm), say('Both files are inspected.'));
     model.scriptFor('Inspect alpha.txt and report.', held('alpha working', say('alpha.txt looks fine.'), 1));
     model.scriptFor('Inspect beta.txt and report.', held('beta working', say('beta.txt has a typo.')));

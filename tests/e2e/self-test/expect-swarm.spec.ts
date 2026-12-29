@@ -2,7 +2,7 @@ import { call, held, say } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest } from '../support/scenario';
 
-const SWARM = { description: 'Count words', subagent_type: 'explore', prompt_template: 'Count the words in {{item}}.', items: ['alpha.txt', 'beta.txt'] };
+const SWARM = { description: 'Count words', prompt_template: 'Count the words in {{item}}.', items: ['alpha.txt', 'beta.txt'] };
 
 selfTest('expectSwarm', {
   positive: {

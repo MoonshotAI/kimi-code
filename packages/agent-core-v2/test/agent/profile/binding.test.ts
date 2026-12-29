@@ -30,6 +30,7 @@ import {
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { WatchChange } from '#human/utils/watch';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
@@ -376,6 +377,17 @@ describe('AgentProfileService.bind', () => {
     const loop = ctx.get(IAgentLoopService);
     expect(loop.bindingSnapshot().subagents).toBeUndefined();
     expect(loop.data().subagents).toEqual(['subagent', 'fresh-reviewer']);
+
+    const subagents = ctx.get(ISessionSubagentService);
+    await expect(subagents.planSpawn({ callerAgentId: 'main' })).resolves.toMatchObject({
+      profileName: 'subagent',
+      profile: DEFAULT_SUBAGENT_PROFILE,
+    });
+    await expect(
+      subagents.planSpawn({ callerAgentId: 'main', profileName: 'fresh-reviewer' }),
+    ).resolves.toMatchObject({
+      profileName: 'fresh-reviewer',
+    });
   });
 
   it('honors the explicit subagents of a discovered profile bound as main', async () => {
