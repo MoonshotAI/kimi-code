@@ -129,7 +129,9 @@ describe('ThreadConfigure line summary', () => {
     expect(lineText(show(titled({ model: 'managed/kimi-k3.2' }), 'en'))).toBe('Switched model to Kimi K3.2 · 总结飞书妙记会议内容');
 
     expect(lineText(show(titled({ thinking: 'high' }), 'zh'))).toBe('思考强度调为 High · 总结飞书妙记会议内容');
-    expect(lineText(show(titled({ thinking: 'off' }), 'zh'))).toBe('思考强度调为关闭 · 总结飞书妙记会议内容');
+    expect(lineText(show(titled({ thinking: 'off' }), 'zh'))).toBe('关闭思考 · 总结飞书妙记会议内容');
+    expect(lineText(show(titled({ thinking: 'off' }), 'en'))).toBe('Turn off thinking · 总结飞书妙记会议内容');
+    expect(lineText(show(configureCall('{"thread_id":"t1","thinking":"off"', { status: 'running' }), 'zh'))).toBe('正在关闭思考 · t1');
     expect(lineText(show(titled({ thinking: 'high' }), 'en'))).toBe('Set effort to High · 总结飞书妙记会议内容');
 
     expect(lineText(show(titled({ role: 'reviewer' }), 'zh'))).toBe('改用 Review 模板 · 总结飞书妙记会议内容');
@@ -143,11 +145,24 @@ describe('ThreadConfigure line summary', () => {
     expect(lineText(toolsHost)).not.toContain('Bash');
   });
 
-  it('merges several short changes into one compact summary', () => {
-    const args = { thread_id: 't1', status: 'done', model: 'managed/kimi-k3.2', thinking: 'high', disallowed_tools: ['Bash'] };
-    const result = { thread_id: 't1', title: '总结飞书妙记会议内容', status: 'done' };
-    expect(lineText(show(configureCall(args, { resultText: JSON.stringify(result) }), 'zh'))).toBe('标为已完成、换用 Kimi K3.2、思考强度调为 High、调整工具权限 · 总结飞书妙记会议内容');
-    expect(lineText(show(configureCall(args, { resultText: JSON.stringify(result) }), 'en'))).toBe('Set to Done, switched model to Kimi K3.2, set effort to High, updated tool permissions · 总结飞书妙记会议内容');
+  it('merges two changes in full and collapses three or more to the first plus count with the full list on hover', () => {
+    const base = { thread_id: 't1', status: 'done', model: 'managed/kimi-k3.2' };
+    const result = JSON.stringify({ thread_id: 't1', title: '总结飞书妙记会议内容', status: 'done' });
+    const twoZh = show(configureCall(base, { resultText: result }), 'zh');
+    expect(lineText(twoZh)).toBe('标为已完成、换用 Kimi K3.2 · 总结飞书妙记会议内容');
+    expect(twoZh.querySelector('.tl-dim')!.getAttribute('data-hint')).toBe(lineText(twoZh));
+
+    const four = { ...base, thinking: 'high', disallowed_tools: ['Bash'] };
+    const fourZh = show(configureCall(four, { resultText: result }), 'zh');
+    expect(lineText(fourZh)).toBe('标为已完成，另改 3 项 · 总结飞书妙记会议内容');
+    expect(fourZh.querySelector('.tl-dim')!.getAttribute('data-hint')).toBe('标为已完成、换用 Kimi K3.2、思考强度调为 High、调整工具权限 · 总结飞书妙记会议内容');
+    const fourEn = show(configureCall(four, { resultText: result }), 'en');
+    expect(lineText(fourEn)).toBe('Set to Done, plus 3 more · 总结飞书妙记会议内容');
+    expect(fourEn.querySelector('.tl-dim')!.getAttribute('data-hint')).toBe('Set to Done, switched model to Kimi K3.2, set effort to High, updated tool permissions · 总结飞书妙记会议内容');
+
+    const threeZh = show(configureCall({ ...base, thinking: 'off' }, { resultText: result }), 'zh');
+    expect(lineText(threeZh)).toBe('标为已完成，另改 2 项 · 总结飞书妙记会议内容');
+    expect(threeZh.querySelector('.tl-dim')!.getAttribute('data-hint')).toBe('标为已完成、换用 Kimi K3.2、关闭思考 · 总结飞书妙记会议内容');
   });
 
   it('handles running partial arguments with neutral progress wording and no partial values', () => {
@@ -166,7 +181,8 @@ describe('ThreadConfigure line summary', () => {
       status: 'error',
       output: [reason],
     }), 'zh');
-    expect(lineText(host)).toContain(`未能标为已完成、未能调整工具权限 · ${threadTitle}`);
+    expect(lineText(host)).toContain(`修改失败：标为已完成、调整工具权限 · ${threadTitle}`);
+    expect(lineText(host)).not.toContain('未能');
     expect(lineText(host)).not.toContain('disallowed_tools');
     expect(lineText(host)).not.toContain('Bash');
     expect(host.querySelector('.tool-line.err')).not.toBeNull();
@@ -177,7 +193,13 @@ describe('ThreadConfigure line summary', () => {
     expect(host.textContent).toContain(reason);
 
     const failedEn = show(configureCall({ thread_id: threadId, status: 'done' }, { status: 'error', resultText: reason }), 'en');
-    expect(lineText(failedEn)).toContain(`Couldn’t set to Done · ${threadTitle}`);
+    expect(lineText(failedEn)).toContain(`Failed: Set to Done · ${threadTitle}`);
+
+    const manyFailed = show(configureCall({ thread_id: threadId, status: 'done', thinking: 'off', role: 'reviewer' }, { status: 'error', output: [reason] }), 'zh');
+    expect(lineText(manyFailed)).toBe(`修改失败：标为已完成，另改 2 项 · ${threadTitle}`);
+    expect(manyFailed.querySelector('.tl-dim')!.getAttribute('data-hint')).toBe(`修改失败：标为已完成、关闭思考、改用 Review 模板 · ${threadTitle}`);
+    const manyFailedEn = show(configureCall({ thread_id: threadId, status: 'done', thinking: 'off', role: 'reviewer' }, { status: 'error', output: [reason] }), 'en');
+    expect(lineText(manyFailedEn)).toBe(`Failed: Set to Done, plus 2 more · ${threadTitle}`);
   });
 
   it('keeps long titles in a truncating span with the full text available as a hint', () => {

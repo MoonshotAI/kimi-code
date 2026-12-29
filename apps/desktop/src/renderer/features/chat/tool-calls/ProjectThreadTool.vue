@@ -125,13 +125,13 @@ const body = computed(() => {
   return answerText.value;
 });
 
-const quiet = computed(() => {
+const quiet = computed<{ icon: string; text: string; hint?: string }>(() => {
   if (kind.value === 'threadconfigure') {
     const projectId = sessionsStore().sessions.find((session) => session.id === sessionsStore().activeSessionId)?.projectId;
     const roles = (projectId === undefined ? undefined : projectsStore().detailById[projectId]?.roles) ?? [];
     return {
       icon: 'sliders',
-      text: threadConfigureSummary({ tool: props.tool, title: first.value.title, models: modelsStore().models, roles, t }),
+      ...threadConfigureSummary({ tool: props.tool, title: first.value.title, models: modelsStore().models, roles, t }),
     };
   }
   if (kind.value === 'listmodels') return { icon: 'model', text: t('projects.activity.listedModels') };
@@ -211,7 +211,7 @@ function openThread(id: string): void {
 <template>
   <ToolDisclosure v-if="failed" status="error" :open="open" :expandable="failure.reason !== ''" @toggle="toggle">
     <template #leading><Icon :name="failure.icon" size="sm" /></template>
-    <span class="tl-dim">{{ failure.text }}</span>
+    <span class="tl-dim" :data-hint="kind === 'threadconfigure' ? quiet.hint : undefined">{{ failure.text }}</span>
     <template #body><p class="ptt-reason">{{ failure.reason }}</p></template>
   </ToolDisclosure>
   <ActivityLine
@@ -280,7 +280,7 @@ function openThread(id: string): void {
   <ActivityLine v-else-if="line" :kind="line.kind" :title="line.title" :name="first.title" :branch="kind === 'threadmove' ? moveFolder : undefined" :target="target" :icon="lineIcon" :status="lineStatus" @open="openThread" />
   <ToolDisclosure v-else :status="tool.status" :open="false" :expandable="false">
     <template #leading><Icon :name="quiet.icon" size="sm" /></template>
-    <span v-if="kind === 'threadconfigure'" class="tl-dim" :data-hint="quiet.text">{{ quiet.text }}</span>
+    <span v-if="kind === 'threadconfigure'" class="tl-dim" :data-hint="quiet.hint">{{ quiet.text }}</span>
     <span v-else class="tl-name">{{ quiet.text }}</span>
   </ToolDisclosure>
 </template>

@@ -6,8 +6,6 @@ import { levelText, type Translate } from '../projects/settings/format';
 import { titled } from '../projects/titleSpacing';
 import { parseArgRecord, str } from './tool-calls/toolArgs';
 
-type ConfigureState = 'ok' | 'running' | 'failed';
-
 const MAX_VALUE_LENGTH = 28;
 
 function clip(value: string): string {
@@ -20,41 +18,80 @@ export function threadConfigureSummary(options: {
   models: readonly AppModel[];
   roles: readonly AppProjectRole[];
   t: Translate;
-}): string {
+}): { text: string; hint: string } {
   const { tool, title, models, roles, t } = options;
   const args = parseArgRecord(tool.arg) ?? {};
-  const state: ConfigureState = tool.status === 'error' ? 'failed' : tool.status === 'running' ? 'running' : 'ok';
+  const failed = tool.status === 'error';
+  const state = tool.status === 'running' ? 'running' : 'ok';
   const parts: string[] = [];
+  const fullParts: string[] = [];
+
+  const push = (okText: string, runningText: string): void => {
+    parts.push(state === 'running' ? runningText : okText);
+    fullParts.push(okText);
+  };
 
   const status = str(args.status);
   if (status === 'idle' || status === 'waiting_on_you' || status === 'done') {
-    parts.push(t(`projects.activity.configure.status.${state}`, { status: threadStatusLabel(t, status) }));
+    const label = threadStatusLabel(t, status);
+    push(
+      t('projects.activity.configure.status.ok', { status: label }),
+      t('projects.activity.configure.status.running', { status: label }),
+    );
   }
   const model = str(args.model);
   if (model !== undefined) {
-    parts.push(titled(t, `projects.activity.configure.model.${state}`, { model: clip(roleModelName(model, models)) }));
+    const name = clip(roleModelName(model, models));
+    push(
+      titled(t, 'projects.activity.configure.model.ok', { model: name }),
+      titled(t, 'projects.activity.configure.model.running', { model: name }),
+    );
   }
   const thinking = str(args.thinking);
   if (thinking !== undefined) {
-    parts.push(titled(t, `projects.activity.configure.thinking.${state}`, { level: levelText(t, thinking) }));
+    if (thinking === 'off') {
+      push(t('projects.activity.configure.thinking.off.ok'), t('projects.activity.configure.thinking.off.running'));
+    } else {
+      const level = levelText(t, thinking);
+      push(
+        titled(t, 'projects.activity.configure.thinking.ok', { level }),
+        titled(t, 'projects.activity.configure.thinking.running', { level }),
+      );
+    }
   }
   const role = str(args.role);
   if (role !== undefined) {
-    const roleName = threadRole({ role, roleName: undefined }, roles)?.name ?? role;
-    parts.push(titled(t, `projects.activity.configure.role.${state}`, { role: clip(roleName) }));
+    const roleName = clip(threadRole({ role, roleName: undefined }, roles)?.name ?? role);
+    push(
+      titled(t, 'projects.activity.configure.role.ok', { role: roleName }),
+      titled(t, 'projects.activity.configure.role.running', { role: roleName }),
+    );
   }
   if (typeof args.role_prompt === 'string') {
-    parts.push(t(`projects.activity.configure.rolePrompt.${state}`));
+    push(t('projects.activity.configure.rolePrompt.ok'), t('projects.activity.configure.rolePrompt.running'));
   }
   if (Array.isArray(args.disallowed_tools)) {
-    parts.push(t(`projects.activity.configure.tools.${state}`));
+    push(t('projects.activity.configure.tools.ok'), t('projects.activity.configure.tools.running'));
   }
   if (str(args.title) !== undefined) {
-    parts.push(t(`projects.activity.configure.title.${state}`));
+    push(t('projects.activity.configure.title.ok'), t('projects.activity.configure.title.running'));
   }
 
-  const actions = parts.length > 0
-    ? parts.map((part, index) => (index === 0 ? part : part.charAt(0).toLowerCase() + part.slice(1))).join(t('projects.activity.configure.separator'))
-    : t(`projects.activity.configure.fallback.${state}`);
-  return title ? t('projects.activity.configure.line', { actions, name: title }) : actions;
+  const line = (actions: string): string => (title ? t('projects.activity.configure.line', { actions, name: title }) : actions);
+  const joinAll = (list: readonly string[]): string =>
+    list.map((part, index) => (index === 0 ? part : part.charAt(0).toLowerCase() + part.slice(1))).join(t('projects.activity.configure.separator'));
+  const collapse = (list: readonly string[]): string => {
+    const [first, ...rest] = list;
+    if (list.length >= 3 && first !== undefined) return t('projects.activity.configure.more', { action: first, n: rest.length });
+    return joinAll(list);
+  };
+  const decorate = (actions: string): string => (failed && parts.length > 0 ? t('projects.activity.configure.failed', { actions }) : actions);
+
+  if (parts.length === 0) {
+    const fallback = t(`projects.activity.configure.fallback.${state}`);
+    return { text: line(fallback), hint: line(fallback) };
+  }
+  const text = line(decorate(collapse(parts)));
+  const hint = parts.length >= 3 ? line(decorate(joinAll(fullParts))) : text;
+  return { text, hint };
 }
