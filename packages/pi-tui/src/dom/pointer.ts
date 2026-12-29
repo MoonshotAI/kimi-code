@@ -517,8 +517,8 @@ export class DocumentPointer {
 		if (this.editing?.isConnected) this.editing[pointerReleaseSymbol]();
 		dispatchEvent(over, new TuiPointerEvent("pointerup", init, FROM_USER));
 		// An element that left the document since the press is not active, even if it is back.
-		const stayed = pressed.target.isConnected && isActive(pressed.target);
-		const pressedTarget = pressed.button !== "left" ? undefined : stayed ? pressed.target : pressed.block;
+		const stayed = [pressed.target, pressed.block].find((element) => element?.isConnected && isActive(element));
+		const pressedTarget = pressed.button === "left" ? stayed : undefined;
 		this.endGesture();
 		// As in a browser, a dialog that closes on a click outside it closes when the press and the release were both on
 		// its backdrop, and not after a drag from inside it.

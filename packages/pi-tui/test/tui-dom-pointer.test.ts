@@ -608,7 +608,7 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
-	it("clicks the text block of a pressed span that left the document before the release while the block stayed, as when the block shows new text", async () => {
+	it("clicks the text block of a pressed span that left the document before the release only while the block stayed, as when the block shows new text", async () => {
 		const screen = new Screen(10, 2);
 		const text = block("");
 		text.append(new Span("before"));
@@ -624,11 +624,17 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			await screen.input(release([2, 0]));
 			assert.deepStrictEqual(clicks, ["root click text 2,0 1"]);
 
-			await screen.input(press([2, 0]));
-			text.remove();
-			await screen.tui.draw();
-			await screen.input(release([2, 0]));
-			assert.deepStrictEqual(clicks, ["root click text 2,0 1"]);
+			for (const putBack of [false, true]) {
+				await screen.input(press([2, 0]));
+				const around = text.parentElement as Box;
+				text.remove();
+				if (putBack) around.append(text);
+				await screen.tui.draw();
+				await screen.input(release([2, 0]));
+				assert.deepStrictEqual(clicks, ["root click text 2,0 1"], `put back: ${putBack}`);
+				around.append(text);
+				await screen.tui.draw();
+			}
 		} finally {
 			screen.stop();
 		}
