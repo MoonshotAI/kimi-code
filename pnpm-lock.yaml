@@ -38,6 +38,9 @@ importers:
       '@changesets/cli':
         specifier: 2.30.0
         version: 2.30.0(@types/node@22.19.17)
+      '@changesets/get-github-info':
+        specifier: 0.8.0
+        version: 0.8.0(encoding@0.1.13)
       '@iconify-json/material-icon-theme':
         specifier: ^1.2.70
         version: 1.2.77

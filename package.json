@@ -49,6 +49,7 @@
     "@arethetypeswrong/cli": "0.18.2",
     "@changesets/changelog-github": "0.7.0",
     "@changesets/cli": "2.30.0",
+    "@changesets/get-github-info": "0.8.0",
     "@iconify-json/material-icon-theme": "^1.2.70",
     "@iconify-json/ri": "^1.2.10",
     "@iconify-json/tabler": "^1.2.35",

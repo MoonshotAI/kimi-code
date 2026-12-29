@@ -1,6 +1,6 @@
 {
   "changelog": [
-    "@changesets/changelog-github",
+    "../scripts/changelog-github.mjs",
     {
       "repo": "MoonshotAI/kimi-code"
     }
