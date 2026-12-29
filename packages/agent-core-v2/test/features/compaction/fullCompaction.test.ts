@@ -27,6 +27,7 @@ import {
   COMPACTION_TOOL_RESULT_STUB,
   planCompactionCut,
   POST_COMPACT_PRESERVED_TAIL_NOTE,
+  shrinkCompactionHistoryAfterOverflow,
   fullCompactionActiveTurnIdKey,
   fullCompactionConsecutiveOverflowCompactionsKey,
   fullCompactionLastCompactedTokenCountKey,
@@ -6606,6 +6607,45 @@ describe('FullCompaction default-threshold invariants', () => {
       { role: 'assistant', text: expect.stringContaining('latest step') },
     ]);
     await ctx.expectResumeMatches();
+  });
+
+  it('steps down across five fallback ratios so a 1M history converges onto a 128k window within five attempts', async () => {
+    const unitMessages = Array.from({ length: 100 }, (_, i) => createUserMessage(`m-${String(i)}`));
+    expect(
+      [1, 2, 3, 4, 5, 6].map(
+        (attempt) => shrinkCompactionHistoryAfterOverflow(unitMessages, () => 10, undefined, attempt).length,
+      ),
+    ).toEqual([70, 60, 50, 40, 35, 35]);
+
+    const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 128_000 },
+    });
+    await ctx.restorePersisted();
+
+    for (let i = 1; i <= 40; i++) {
+      ctx.appendExchange(i, `user ${String(i)}`, `assistant ${String(i)}`, i * 20_000);
+    }
+
+    model().lane('compaction').script(
+      httpError(400, { message: 'Context length exceeded' }),
+      httpError(400, { message: 'Context length exceeded' }),
+      httpError(400, { message: 'Context length exceeded' }),
+      httpError(400, { message: 'Context length exceeded' }),
+      say('Converged onto 128k window.'),
+    );
+
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(5);
+    // 40 exchanges (~780k prefix before the preserved 40th step) shrink via 0.7 -> 0.6 -> 0.5 -> 0.4
+    // down to < 10% of the prefix (<= 66k tokens), well inside the 128k target window.
+    expect(compactions[4]!.view.messages.length).toBeLessThanOrEqual(9);
+    expect(compactions[4]!.view.messages.length).toBeGreaterThanOrEqual(3);
   });
 });
 

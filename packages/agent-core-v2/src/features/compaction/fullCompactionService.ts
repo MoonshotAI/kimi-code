@@ -119,7 +119,7 @@ import { Emitter, type Event } from '#/_base/event';
 export const MAX_COMPACTION_RETRY_ATTEMPTS = 5;
 const DEFAULT_COMPACTION_MAX_COMPLETION_TOKENS = 128 * 1024;
 const OVERFLOW_STATUS_RECOVERY_RATIO = 0.5;
-const REMOTE_OVERFLOW_HISTORY_RATIO = 0.7;
+const REMOTE_OVERFLOW_HISTORY_RATIOS = [0.7, 0.6, 0.5, 0.4, 0.35] as const;
 const MAX_SUMMARY_WRAPPER_OVERHEAD_CHARS = 32;
 const COMPACTION_TOOL_CALL_REJECTION_TEXT =
   '<system>ERROR: Tool execution is disabled during context compaction.</system>\nDo NOT call any tools. Every message before the compaction prompt is historical conversation to summarize — do NOT answer or execute it. Output ONLY the complete handoff summary wrapped in <summary>...</summary> tags.';
@@ -1022,6 +1022,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         return { history, messages, droppedCount, ...budget };
       };
       let current = measureSummaryRequest(cut.summaryPrefix);
+      let remoteShrinkCount = 0;
       let attemptsUsed = 0;
       let corrected = false;
 
@@ -1089,8 +1090,14 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             const historyBudget = localBudgetFailure
               ? error.maxInputTokens - tokenProfile.estimateRequest(suffix)
               : undefined;
-            const shrunk = shrinkCompactionHistoryAfterOverflow(current.history, tokenProfile.estimateMessage, historyBudget);
+            const shrunk = shrinkCompactionHistoryAfterOverflow(
+              current.history,
+              tokenProfile.estimateMessage,
+              historyBudget,
+              historyBudget === undefined ? remoteShrinkCount + 1 : 1,
+            );
             if (shrunk.length === 0) return undefined;
+            if (historyBudget === undefined) remoteShrinkCount += 1;
             const next = measureSummaryRequest(shrunk);
             current = next;
             retryCount = 0;
@@ -1605,13 +1612,18 @@ export function shrinkCompactionHistoryAfterOverflow<T extends Message>(
   messages: readonly T[],
   estimateMessage: (message: T) => number,
   historyBudget?: number,
+  attempt = 1,
 ): T[] {
   if (messages.length <= 1) return [];
   let tokenBudget = historyBudget;
   if (tokenBudget === undefined) {
+    const ratio =
+      REMOTE_OVERFLOW_HISTORY_RATIOS[
+        Math.min(Math.max(0, attempt - 1), REMOTE_OVERFLOW_HISTORY_RATIOS.length - 1)
+      ]!;
     let totalTokens = 0;
     for (const message of messages) totalTokens += estimateMessage(message);
-    tokenBudget = Math.floor(totalTokens * REMOTE_OVERFLOW_HISTORY_RATIO);
+    tokenBudget = Math.floor(totalTokens * ratio);
   }
   let start = messages.length;
   let tokens = 0;
