@@ -7,6 +7,7 @@ import type {
 } from '../../../src/renderer/core/api';
 import { checkOperationFailures } from '../../../src/renderer/client/testing/operationFailures';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
+import './clientModulesLoaded';
 
 const usage = {
   inputTokens: 0,

@@ -23,6 +23,7 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/cl
 import { heldPromptFixture, sessionWorktree } from '../../../src/renderer/client/testing/worktreeFixtures';
 import { agentState } from './agentFrames';
 import { networkError } from './daemonErrors';
+import './clientModulesLoaded';
 
 const clientApiMock: Record<string, unknown> = {};
 
