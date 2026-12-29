@@ -908,6 +908,31 @@ describe('ChatPane turn-boundary compaction', () => {
   const unreadSteer = turn({ id: 'u-steer', role: 'user', no: 4, text: 'Steer note', steered: true, steerPhase: 'accepted' });
   const queued: QueuedPromptView[] = [{ id: 'q1', text: 'Queued next', attachmentCount: 0 }];
 
+  it('keeps the queued message available but hides steering only while compaction runs', async () => {
+    const compacting = ref(false);
+    const onSteerQueued = vi.fn();
+    const steer = { name: msg('composer.queueSteer') };
+    await mountPane(() => ({
+      turns: [runningAssistant],
+      working: true,
+      turnActive: true,
+      queued,
+      compaction: compacting.value ? { status: 'running' } : null,
+      onSteerQueued,
+    }));
+    expect(getByRole(host, 'button', steer)).toBeTruthy();
+
+    compacting.value = true;
+    await nextTick();
+    expect(getByRole(host, 'button', { name: queued[0]!.text })).toBeTruthy();
+    expect(queryByRole(host, 'button', steer)).toBeNull();
+
+    compacting.value = false;
+    await nextTick();
+    getByRole(host, 'button', steer).click();
+    expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith(queued[0]!.id);
+  });
+
   it('transitions scheduled, compacting, and settled compaction ahead of unread steers and the queue', async () => {
     const state = ref<{
       turns: ChatTurn[];
