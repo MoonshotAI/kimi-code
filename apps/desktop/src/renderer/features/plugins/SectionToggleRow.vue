@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../ui';
+import './pluginsRow.css';
 
 defineProps<{
   expanded: boolean;
@@ -14,7 +15,7 @@ const { t } = useI18n();
 <template>
   <button
     type="button"
-    class="ext-toggle-row"
+    class="ext-toggle-row ext-row-hover"
     :aria-expanded="expanded"
     @click="emit('toggle')"
   >
@@ -33,21 +34,16 @@ const { t } = useI18n();
   align-items: center;
   gap: 12px;
   width: 100%;
-  height: 32px;
+  height: 44px;
   padding: 0;
   border: none;
-  border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: var(--text-base);
   line-height: 20px;
   text-align: left;
   cursor: pointer;
-}
-
-.ext-toggle-row:hover {
-  color: var(--color-text-muted);
 }
 
 .ext-toggle-row:focus-visible {
