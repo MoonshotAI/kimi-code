@@ -173,57 +173,44 @@ describe('bash tool command', () => {
     expect(commandRows(root)).toEqual(['echo "hello" | grep -n hello > out.txt']);
   });
 
-  it('puts the command in its own box above a separate output box', async () => {
+  it('combines command and output inside one hairline panel with a divider and cwd footer', async () => {
     const root = mount(tool(LONG_COMMAND));
     await expand(root);
-    const boxes = Array.from(root.querySelectorAll<HTMLElement>('.tl-body .tp'));
-    expect(boxes).toHaveLength(2);
-    const [commandBox, outputBox] = boxes;
-    expect(commandBox.querySelector('.bash-cmd')!.textContent).toBe(LONG_COMMAND);
-    expect(commandBox.querySelector('.op')).toBeNull();
-    expect(outputBox.querySelector('.bash-cmd')).toBeNull();
-    expect(outputBox.querySelector('.op')!.textContent).toBe('ok');
-    expect(commandBox.compareDocumentPosition(outputBox) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const panel = root.querySelector<HTMLElement>('.tl-body .bash-boxes')!;
+    expect(panel.querySelector('.tp > .tp')).toBeNull();
+    const sections = Array.from(panel.querySelectorAll<HTMLElement>(':scope > .tp'));
+    expect(sections).toHaveLength(2);
+    const [commandSection, outputSection] = sections;
+    expect(commandSection.querySelector('.bash-cmd')!.textContent).toBe(LONG_COMMAND);
+    expect(commandSection.querySelector('.op')).toBeNull();
+    expect(outputSection.querySelector('.bash-cmd')).toBeNull();
+    expect(outputSection.querySelector('.op')!.textContent).toBe('ok');
+    expect(outputSection.classList.contains('has-divider')).toBe(true);
+    expect(panel.querySelector('.bash-cwd')?.textContent).toBe('cwd/repo');
+    expect(Array.from(panel.querySelectorAll('.tp-title'))).toHaveLength(0);
   });
 
-  it('titles the command box Bash next to the working directory and copy button', async () => {
-    const root = mount(tool(LONG_COMMAND));
+  it('omits the divider when there is no command', async () => {
+    const root = mount(tool('', { arg: JSON.stringify({ cwd: '/repo' }) }));
     await expand(root);
-    const [commandBox] = Array.from(root.querySelectorAll<HTMLElement>('.tl-body .tp'));
-    const head = commandBox.querySelector<HTMLElement>('.tp-head')!;
-    expect(head.querySelector('.tp-title')!.textContent).toBe('Bash');
-    expect(head.querySelector('.tp-meta')!.textContent).toBe('/repo');
-    expect(head.querySelector('button')).not.toBeNull();
-    expect(Array.from(root.querySelectorAll('.tl-body .tp-title'), (el) => el.textContent)).toEqual(['Bash', 'Output']);
+    const panel = root.querySelector<HTMLElement>('.bash-boxes')!;
+    const sections = panel.querySelectorAll<HTMLElement>(':scope > .tp');
+    expect(sections).toHaveLength(1);
+    expect(sections[0].classList.contains('has-divider')).toBe(false);
+    expect(sections[0].querySelector('.op')).not.toBeNull();
+    expect(root.querySelector('.bash-cmd')).toBeNull();
+    expect(panel.querySelector('.bash-cwd')?.textContent).toBe('cwd/repo');
   });
 
-  it('titles the output box Output in a compact head like the command box', async () => {
-    for (const [locale, title] of [['en', 'Output'], ['zh', '输出']] as const) {
-      const root = mount(tool(LONG_COMMAND), locale);
-      await expand(root);
-      const [commandBox, outputBox] = Array.from(root.querySelectorAll<HTMLElement>('.tl-body .tp'));
-      const head = outputBox.querySelector<HTMLElement>('.tp-head')!;
-      expect(head.querySelector('.tp-title')!.textContent).toBe(title);
-      expect(head.querySelector('.tp-meta')).toBeNull();
-      expect(outputBox.className).toBe(commandBox.className);
-      expect(outputBox.classList.contains('flush')).toBe(true);
-      expect(outputBox.classList.contains('compact')).toBe(true);
-      app!.unmount();
-      app = null;
-      host.replaceChildren();
-    }
-  });
-
-  it('renders the output as plain text with no Bash label or highlighting', async () => {
+  it('renders the output as plain text with no highlighting', async () => {
     const output = ['#!/bin/bash', 'echo "$HOME" && ls -la', 'done'];
     const root = mount(tool(LONG_COMMAND, { output }));
     await expand(root);
     const body = root.querySelector<HTMLElement>('.tl-body')!;
-    const outputBox = body.querySelectorAll<HTMLElement>('.tp')[1];
-    expect(outputBox.querySelector('.tp-title')!.textContent).toBe('Output');
-    expect(outputBox.querySelector('.hl-code')).toBeNull();
-    expect(outputBox.textContent).not.toMatch(/\bBash\b/);
-    const rows = Array.from(outputBox.querySelectorAll<HTMLElement>('.op > div'));
+    const sections = body.querySelectorAll<HTMLElement>('.bash-boxes > .tp');
+    const outputSection = sections[1]!;
+    expect(outputSection.querySelector('.hl-code')).toBeNull();
+    const rows = Array.from(outputSection.querySelectorAll<HTMLElement>('.op > div'));
     expect(rows.map((row) => row.textContent)).toEqual(output);
     for (const row of rows) {
       expect(row.childNodes).toHaveLength(1);
@@ -231,13 +218,9 @@ describe('bash tool command', () => {
     }
   });
 
-  it('shows only the output box when there is no command', async () => {
-    const root = mount(tool('', { arg: JSON.stringify({ cwd: '/repo' }) }));
-    await expand(root);
-    const boxes = root.querySelectorAll('.tl-body .tp');
-    expect(boxes).toHaveLength(1);
-    expect(boxes[0].querySelector('.op')).not.toBeNull();
-    expect(root.querySelector('.bash-cmd')).toBeNull();
+  it('shows the program name instead of the full raw command while running', async () => {
+    const root = mount(tool('bash -lc "pnpm --filter app test --runInBand"', { status: 'running' }));
+    expect(root.querySelector('.tl-lead .tl-name')!.textContent).toBe('Running pnpm');
   });
 
   it('leaves the collapsed strip a single truncated line', async () => {
@@ -339,11 +322,11 @@ describe('bash tool command', () => {
     expect(await copyFrom(outputBox)).toEqual([output.join('\n')]);
   });
 
-  it('keeps the Output head above the waiting text while a command has no output yet', async () => {
+  it('shows the waiting text without buttons while a command has no output yet', async () => {
     const root = mount(tool(LONG_COMMAND, { status: 'running', output: [] }));
     await expand(root);
-    const outputBox = root.querySelectorAll<HTMLElement>('.tl-body .tp')[1];
-    expect(outputBox.querySelector('.tp-head .tp-title')!.textContent).toBe('Output');
+    const outputBox = root.querySelectorAll<HTMLElement>('.tl-body .bash-boxes > .tp')[1]!;
+    expect(outputBox.querySelector('.tp-head')).toBeNull();
     expect(outputBox.querySelector('.tp-body .op-empty')!.textContent).toBe('Waiting for output…');
     expect(outputBox.querySelector('button')).toBeNull();
   });

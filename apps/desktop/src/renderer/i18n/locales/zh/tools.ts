@@ -803,6 +803,7 @@ export default {
     doing: {
       read: '正在读取 {subject}',
       bash: '正在运行命令',
+      bashProgram: '正在运行 {program}',
       grep: '正在搜索 {subject}',
       search: '正在搜索 {subject}',
       glob: '正在匹配 {subject}',

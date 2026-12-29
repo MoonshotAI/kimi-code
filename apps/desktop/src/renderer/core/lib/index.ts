@@ -49,6 +49,7 @@ export * from './pathDirname';
 export * from './pathRelativeTo';
 export * from './permissionMode';
 export * from './pinnedSectionLayout';
+export * from './shellCommandLabel';
 export * from './pinnedSessions';
 export * from './pointerMovement';
 export * from './placeholderHtml';

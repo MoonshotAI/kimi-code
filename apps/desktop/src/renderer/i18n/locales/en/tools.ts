@@ -804,6 +804,7 @@ export default {
     doing: {
       read: 'Reading {subject}',
       bash: 'Running a command',
+      bashProgram: 'Running {program}',
       grep: 'Searching {subject}',
       search: 'Searching {subject}',
       glob: 'Matching {subject}',
