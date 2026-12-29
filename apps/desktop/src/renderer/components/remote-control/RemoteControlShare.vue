@@ -96,6 +96,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: var(--space-2);
   padding: var(--space-3);
   border: var(--p-hairline) solid var(--color-separator);
   border-radius: var(--radius-lg);
@@ -108,8 +109,8 @@ onBeforeUnmount(() => {
   image-rendering: pixelated;
 }
 .rc-share__qr-caption {
-  margin-top: var(--space-2);
   font-size: var(--text-xs);
+  line-height: var(--leading-settings-caption);
 }
 .rc-share__actions {
   display: flex;
