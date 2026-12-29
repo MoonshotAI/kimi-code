@@ -30,6 +30,7 @@ import {
   fullCompactionActiveTurnIdKey,
   fullCompactionConsecutiveOverflowCompactionsKey,
   fullCompactionLastCompactedTokenCountKey,
+  fullCompactionObservedMaxContextTokensByModelKey,
 } from '#/features/compaction/fullCompactionService';
 import { DEFAULT_COMPACTION_CONFIG } from '#/features/compaction/strategy';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
@@ -5387,6 +5388,65 @@ describe('FullCompaction cache probe', () => {
     await ctx.expectResumeMatches();
   });
 
+});
+
+describe('Responses compaction request window', () => {
+  const model = useTestkitModel({
+    roleOf: ({ view }) =>
+      view.messages.at(-1)?.text.includes('Create a handoff summary for the') ? 'compaction' : undefined,
+  });
+
+  const provider = { ...CATALOGUED_PROVIDER, type: 'openai_responses', model: 'gpt-test' } as const;
+  const modelCapabilities = { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 80_000 };
+
+  it('leaves the history intact without sending a request when the instruction alone exceeds the window', async () => {
+    const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+    await ctx.restorePersisted();
+    ctx.configure({ provider, modelCapabilities: { ...modelCapabilities, maxContextSize: 1024 } });
+    ctx.appendExchange(1, 'Last question', 'Last reply', 100);
+    const before = ctx.context.history();
+    const failed = ctx.once('error');
+    await ctx.rpc.beginCompaction({});
+    await failed;
+
+    expect(model().requests()).toHaveLength(0);
+    expect(ctx.context.history()).toEqual(before);
+  });
+
+  it('shrinks an over-budget Responses summary before using the only allowed request', async () => {
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { compactionMaxAttempts: 1 } },
+    });
+    ctx.configure({ provider, modelCapabilities });
+    ctx.appendExchange(1, 'Earlier question', 'Earlier reply', 60_000);
+    appendContext(
+      ctx.context,
+      createUserMessage('Last question'),
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Last reply' }],
+        toolCalls: [],
+        usage: { inputOther: 20_000, inputCacheRead: 70_000, inputCacheCreation: 0, output: 1_000 },
+      },
+    );
+    model().lane('compaction').script(say('<summary>Ready to continue.</summary>'));
+    model().script(say('Continued.'));
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
+    const events = await ctx.untilTurnEnd();
+
+    const requests = model().requests('compaction');
+    expect(requests).toHaveLength(1);
+    expect((requests[0]!.body as { max_output_tokens: number }).max_output_tokens).toBeGreaterThanOrEqual(16);
+    expect(sentTexts(requests[0])).not.toContain('Earlier question');
+    expect(sentTexts(requests[0])).toContain('Last question');
+    expect(ctx.get(IAgentStateService).get(fullCompactionObservedMaxContextTokensByModelKey).size).toBe(0);
+    expect(events).toContainEqual(expect.objectContaining({ event: 'compaction.completed' }));
+    expect(events).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+  });
 });
 
 describe('FullCompaction request window', () => {

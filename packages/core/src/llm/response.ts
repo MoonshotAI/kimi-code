@@ -34,7 +34,7 @@ export type LlmErrorKind =
 
 export type LlmRemoteErrorKind = Exclude<LlmErrorKind, 'syntax'>;
 
-export type LlmSyntaxErrorCode = 'request_format' | 'thinking_config' | 'internal';
+export type LlmSyntaxErrorCode = 'request_format' | 'insufficient_output_budget' | 'thinking_config' | 'internal';
 
 export type LlmStatusErrorKind =
   | 'status'

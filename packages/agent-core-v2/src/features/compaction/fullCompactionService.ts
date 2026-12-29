@@ -288,7 +288,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   ): Promise<StepStoppingVerdict | undefined> {
     if (event.draft.type !== 'failed') return undefined;
     if (signal.aborted || isAbortError(event.draft.error)) return undefined;
-    if (!this.shouldRecoverFromContextOverflow(event.draft.error)) return undefined;
+    if (!isInsufficientOutputBudget(event.draft.error) && !this.shouldRecoverFromContextOverflow(event.draft.error)) {
+      return undefined;
+    }
     return this.recoverFromContextOverflow(event.draft.error, event.turnId, signal);
   }
 
@@ -801,7 +803,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   private recordOverflowRecovery(error: unknown): void {
-    this.observeContextOverflow(this.currentRequestTokens());
+    if (!isInsufficientOutputBudget(error)) this.observeContextOverflow(this.currentRequestTokens());
     this.consecutiveOverflowCompactions += 1;
     const maxAttempts = DEFAULT_COMPACTION_CONFIG.maxOverflowCompactionAttempts;
     if (this.consecutiveOverflowCompactions <= maxAttempts) return;
@@ -1025,7 +1027,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       };
       let current = measureSummaryRequest(cut.summaryPrefix);
       let shrinkCount = 0;
-      let attemptsUsed = 1;
+      let attemptsUsed = 0;
       let corrected = false;
 
       const truncation: LlmErrorMessage = {
@@ -1075,7 +1077,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           const { estimatedTokens, usedTokens } = current;
           const isContextOverflow = this.shouldRecoverFromContextOverflow(error, estimatedTokens);
           if (isContextOverflow) this.observeContextOverflow(estimatedTokens);
-          if (attemptsUsed >= maxAttempts) return undefined;
+          const localBudgetFailure = isInsufficientOutputBudget(error);
+          if (!localBudgetFailure) {
+            attemptsUsed += 1;
+            if (attemptsUsed >= maxAttempts) return undefined;
+          }
           const truncatedForLackOfRoom =
             maxContextTokens > 0 &&
             usedTokens !== undefined &&
@@ -1084,7 +1090,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             (error === truncation ||
               (error.kind === 'empty_response' &&
                 (error.finishReason === 'truncated' || error.rawFinishReason === 'length')));
-          if (isContextOverflow || truncatedForLackOfRoom) {
+          if (localBudgetFailure || isContextOverflow || truncatedForLackOfRoom) {
             if (shrinkCount >= COMPACTION_OVERFLOW_SHRINK_RATIOS.length) return undefined;
             const shrunk = shrinkCompactionHistoryAfterOverflow(
               current.history,
@@ -1095,7 +1101,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             const next = measureSummaryRequest(shrunk);
             current = next;
             shrinkCount += 1;
-            attemptsUsed += 1;
             retryCount = 0;
             corrected = false;
             return {
@@ -1122,7 +1127,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             const nextUsedTokens = usedTokens === undefined ? undefined : usedTokens + followUpTokens;
             current = { ...current, estimatedTokens: estimatedTokens + followUpTokens, usedTokens: nextUsedTokens };
             corrected = true;
-            attemptsUsed += 1;
             retryCount += 1;
             return {
               strategy: 'compaction',
@@ -1146,7 +1150,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           if (error === truncation) return undefined;
           if (!rejections.has(error) && ctx.request.policy?.retry?.infiniteRetry === true) return undefined;
           if (!isRetryableGenerateError(errorFromLlmMessage(error))) return undefined;
-          attemptsUsed += 1;
           const delayMs = retryBackoffDelay(retryCount);
           retryCount += 1;
           return { strategy: 'compaction', action: 'retry', delayMs };
@@ -1598,6 +1601,10 @@ function historySafeToCompact(
       const origin = message.attributes?.origin as PromptOrigin | undefined;
       return isRealUserInput(message) || origin?.kind === 'injection';
     });
+}
+
+function isInsufficientOutputBudget(error: unknown): boolean {
+  return isLlmErrorMessage(error) && error.kind === 'syntax' && error.code === 'insufficient_output_budget';
 }
 
 export function shrinkCompactionHistoryAfterOverflow<T extends Message>(
