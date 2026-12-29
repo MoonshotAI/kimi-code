@@ -248,13 +248,6 @@ describe('delegatableSubagentAllowlist', () => {
     expect(
       delegatableSubagentAllowlist(catalog, { isMain: true, profileName: 'agent' }),
     ).toEqual(['coder', 'explore', 'reviewer']);
-    expect(
-      delegatableSubagentAllowlist(catalog, {
-        isMain: true,
-        profileName: 'agent',
-        subagents: ['coder', 'explore'],
-      }),
-    ).toEqual(['coder', 'explore', 'reviewer']);
   });
 
   it('keeps subagents without explicit allowlist on the terminal base without discovered extras', () => {
@@ -300,11 +293,11 @@ describe('delegatableSubagentAllowlist', () => {
       'workspace',
     );
     expect(
-      delegatableSubagentAllowlist(
-        overriddenCatalog,
-        { isMain: true, profileName: 'agent', subagents: ['coder'] },
-        { builtinSubagents: ['coder', 'explore', 'plan'] },
-      ),
+      delegatableSubagentAllowlist(overriddenCatalog, {
+        isMain: true,
+        profileName: 'agent',
+        subagents: ['coder'],
+      }),
     ).toEqual(['coder']);
   });
 });

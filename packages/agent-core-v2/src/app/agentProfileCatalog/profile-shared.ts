@@ -79,25 +79,13 @@ export function delegatableSubagentAllowlist(
     readonly profileName?: string;
     readonly subagents?: readonly string[];
   },
-  options?: {
-    readonly builtinSubagents?: readonly string[];
-  },
 ): readonly string[] | undefined {
-  const defaultSubagents = catalog.getDefault().subagents;
-  const builtinSubagents = options?.builtinSubagents ?? defaultSubagents;
-  const isUnrestrictedDefaultMain =
-    caller.isMain === true &&
-    caller.profileName === DEFAULT_AGENT_PROFILE_NAME &&
-    (!isDiscoveredAgentProfileSource(catalog.inspect(DEFAULT_AGENT_PROFILE_NAME)?.sourceId) ||
-      sameStringList(defaultSubagents, builtinSubagents));
-  const explicit =
-    isUnrestrictedDefaultMain &&
-    (caller.subagents === undefined || sameStringList(caller.subagents, builtinSubagents))
+  if (caller.subagents !== undefined) {
+    return caller.subagents.length === 1 && caller.subagents[0] === '*'
       ? undefined
       : caller.subagents;
-  if (explicit !== undefined) {
-    return explicit.length === 1 && explicit[0] === '*' ? undefined : explicit;
   }
+  const defaultSubagents = catalog.getDefault().subagents;
   if (defaultSubagents === undefined) return undefined;
   if (defaultSubagents.length === 1 && defaultSubagents[0] === '*') return undefined;
   const base = defaultSubagents.filter((name) => {

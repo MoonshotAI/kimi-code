@@ -343,6 +343,42 @@ describe('AgentProfileService.bind', () => {
     );
   });
 
+  it('normalizes legacy main profile.bind subagent snapshots on restore so live catalog discovery keeps working', async () => {
+    const persistence = new InMemoryWireRecordPersistence();
+    ctx = await openTestAgent({ persistence }, hostEnvironmentServices(homeDir));
+    await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    await ctx.get(IWireService).flush();
+    await ctx.dispose();
+
+    const legacyRecords = persistence.records.map((record) =>
+      record.type === 'profile.bind'
+        ? { ...record, subagents: ['coder', 'explore', 'plan', 'removed-plugin-agent'] }
+        : record,
+    );
+    const restoredPersistence = new InMemoryWireRecordPersistence();
+    restoredPersistence.records.push(...legacyRecords);
+    ctx = createTestAgent({ persistence: restoredPersistence }, hostEnvironmentServices(homeDir));
+    ctx.get(IAgentProfileRegistry).register({
+      sourceId: 'workspace',
+      priority: 30,
+      contribution: {
+        profiles: [
+          {
+            name: 'fresh-reviewer',
+            description: 'Fresh reviewer',
+            tools: ['Read'],
+            renderSystemPrompt: renderText('fresh'),
+          },
+        ],
+      },
+    });
+    await ctx.restorePersisted();
+
+    const loop = ctx.get(IAgentLoopService);
+    expect(loop.bindingSnapshot().subagents).toBeUndefined();
+    expect(loop.data().subagents).toEqual(['coder', 'explore', 'plan', 'fresh-reviewer']);
+  });
+
   it('honors the explicit subagents of a discovered profile bound as main', async () => {
     const { profile: svc } = await buildContext();
     ctx.get(IAgentProfileRegistry).register({

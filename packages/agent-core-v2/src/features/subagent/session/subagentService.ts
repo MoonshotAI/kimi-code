@@ -7,7 +7,6 @@ import {
 } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
 import { applyProfilePromptPrefix } from '#/app/agentProfileCatalog/promptPrefix';
-import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import {
   delegatableSubagentAllowlist,
   subagentTypeNotAllowedMessage,
@@ -85,8 +84,6 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     @ISessionContext private readonly sessionContext: ISessionContext,
     @ILogService private readonly log: ILogService,
     @ISessionMetadata private readonly sessionMetadata?: ISessionMetadata,
-    @IBuiltinAgentProfileLoader
-    private readonly builtinProfiles?: IBuiltinAgentProfileLoader,
   ) {
     super();
   }
@@ -111,15 +108,11 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
       input.profileName !== undefined && input.profileName.length > 0
         ? input.profileName
         : DEFAULT_PROFILE_NAME;
-    const allowlist = delegatableSubagentAllowlist(
-      this.catalog,
-      {
-        isMain: caller.id === MAIN_AGENT_ID,
-        profileName: snapshot.profileName,
-        subagents: snapshot.subagents,
-      },
-      { builtinSubagents: this.builtinProfiles?.getDefault().subagents },
-    );
+    const allowlist = delegatableSubagentAllowlist(this.catalog, {
+      isMain: caller.id === MAIN_AGENT_ID,
+      profileName: snapshot.profileName,
+      subagents: snapshot.subagents,
+    });
     if (allowlist !== undefined && !allowlist.includes(requestedProfileName)) {
       throw new Error2(
         ErrorCodes.AGENT_TYPE_NOT_ALLOWED,

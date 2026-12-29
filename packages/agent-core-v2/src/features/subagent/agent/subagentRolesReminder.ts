@@ -4,7 +4,6 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { delegatableSubagentAllowlist } from '#/app/agentProfileCatalog/profile-shared';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { Message } from '@moonshot-ai/core/llm/message';
@@ -60,7 +59,6 @@ export const subagentRolesReminderService = Object.assign(
     const toolPolicy = fiber.get(IAgentToolPolicyService);
     const catalog = fiber.get(ISessionAgentProfileCatalog);
     const scopeContext = fiber.get(IAgentScopeContext);
-    const builtinProfiles = fiber.get(IBuiltinAgentProfileLoader);
     const isMain = scopeContext.agentId === MAIN_AGENT_ID;
 
     const registration = reminder.registerState<SubagentRolesFoldState>(
@@ -75,11 +73,11 @@ export const subagentRolesReminderService = Object.assign(
         signal?.throwIfAborted();
 
         const next = listingEntries(
-          visibleProfiles(
-            catalog,
-            { isMain, profileName: snapshot.profileName, subagents: snapshot.subagents },
-            builtinProfiles.getDefault().subagents,
-          ),
+          visibleProfiles(catalog, {
+            isMain,
+            profileName: snapshot.profileName,
+            subagents: snapshot.subagents,
+          }),
         );
         if (state.needsFull) {
           return {
@@ -108,7 +106,6 @@ export const subagentRolesReminderService = Object.assign(
       IAgentToolPolicyService,
       ISessionAgentProfileCatalog,
       IAgentScopeContext,
-      IBuiltinAgentProfileLoader,
     ],
   },
 ) as ServiceFunctionRecipe;
@@ -126,10 +123,9 @@ function visibleProfiles(
     readonly profileName?: string;
     readonly subagents?: readonly string[];
   },
-  builtinSubagents?: readonly string[],
 ): readonly AgentProfile[] {
   const profiles = catalog.list();
-  const allowlist = delegatableSubagentAllowlist(catalog, own, { builtinSubagents });
+  const allowlist = delegatableSubagentAllowlist(catalog, own);
   if (allowlist === undefined) return profiles;
   return profiles.filter((profile) => allowlist.includes(profile.name));
 }

@@ -565,15 +565,10 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     if (this.scopeContext.agentId !== MAIN_AGENT_ID || snapshot.profileName === undefined) {
       return undefined;
     }
-    const allowlist = delegatableSubagentAllowlist(
-      this.catalog,
-      {
-        isMain: true,
-        profileName: snapshot.profileName,
-        subagents: snapshot.subagents,
-      },
-      { builtinSubagents: this.builtinProfiles.getDefault().subagents },
-    );
+    const allowlist = delegatableSubagentAllowlist(this.catalog, {
+      isMain: true,
+      profileName: snapshot.profileName,
+    });
     return allowlist === undefined ? undefined : [...allowlist];
   }
 

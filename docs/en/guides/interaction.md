@@ -96,7 +96,7 @@ In Plan mode the agent first outputs an action plan and waits for your approval 
 - Toggle: `Shift-Tab` or `/plan`
 - Clear the current plan: `/plan clear` (only while idle)
 
-While planning, the main agent's `Write` and `Edit` can change only the plan file. This limit does not cover sub-agents, whose `Write` and `Edit` can change other files. The agent's shell commands and MCP tools can also change files: Plan mode does not block them or add an approval, and your permission mode decides whether they run.
+While planning, the main agent's `Write` and `Edit` can change only the plan file, and sub-agents cannot use `Write` or `Edit` at all. The agent's shell commands and MCP tools can also change files: Plan mode does not block them or add an approval, and your permission mode decides whether they run.
 
 | Permission mode | Shell commands and MCP tools while planning |
 | --- | --- |

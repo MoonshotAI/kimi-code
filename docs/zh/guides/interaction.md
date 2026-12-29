@@ -96,7 +96,7 @@ Plan 模式下，Agent 先输出行动计划，等待你确认后才执行计划
 - 切换：`Shift-Tab` 或 `/plan`
 - 清除当前计划：`/plan clear`（仅空闲时）
 
-规划期间，主 Agent 的 `Write` 和 `Edit` 只能修改计划文件。子 Agent 不受这项限制，它们的 `Write` 和 `Edit` 可以修改其他文件。Agent 执行的 Shell 命令和 MCP 工具也可能修改文件：Plan 模式不会拦截它们，也不会额外要求审批，是否执行由权限模式决定。
+规划期间，主 Agent 的 `Write` 和 `Edit` 只能修改计划文件，子 Agent 的 `Write` 和 `Edit` 会被完全拦截。Agent 执行的 Shell 命令和 MCP 工具也可能修改文件：Plan 模式不会拦截它们，也不会额外要求审批，是否执行由权限模式决定。
 
 | 权限模式 | 规划期间的 Shell 命令和 MCP 工具 |
 | --- | --- |
