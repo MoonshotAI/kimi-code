@@ -476,7 +476,6 @@ describe('AgentLifecycleService', () => {
       flushReminders: () => {},
       addLoopHook: () => ({ dispose: () => {} }),
       addLoopImplementer: () => ({ dispose: () => {} }),
-      stepTools: () => [],
       snapshot: () => ({
         state: loopActiveTurnId === undefined ? 'idle' : 'running',
         activeTurnId: loopActiveTurnId,

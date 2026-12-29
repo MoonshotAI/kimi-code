@@ -58,7 +58,7 @@ One PR may carry several changesets — a library plus affected products, or sev
 
 - `patch`: bug fixes, small improvements — when in doubt, use this.
 - `minor`: a real new capability users could not do before (a new slash command, a new mode, a new settings surface).
-- `major`: **never write it.** If you think a change qualifies, stop and ask the user; without explicit approval fall back to `minor`, or to `patch` if `minor` is also unclear.
+- `major`: only write when a maintainer explicitly asks for it, since it represents a major release of Kimi Code. Otherwise use `minor`, or `patch` if `minor` is also unclear.
 - A product entry written because of a library change takes its level from the user-perceivable impact (usually `patch`).
 
 ## 4. Wording
@@ -73,4 +73,4 @@ One PR may carry several changesets — a library plus affected products, or sev
 1. Run `git status` / `git diff --name-only` to see which packages actually changed.
 2. Apply section 1; if no changeset is needed, stop.
 3. Pick the package(s) and bump level(s), and write the sentence(s).
-4. For `patch` and `minor`, commit directly without asking for confirmation first; show the changeset file paths and text in your final reply to the user. Only `major` requires stopping to ask (see section 3).
+4. Commit directly without asking for confirmation first; show the changeset file paths and text in your final reply to the user. Only write `major` when explicitly requested by a maintainer (see section 3).

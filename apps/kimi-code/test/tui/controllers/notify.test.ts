@@ -419,7 +419,7 @@ describe('NotifyController', () => {
         isError: true,
         reason: 'failed',
         step: 2,
-        providerFinishReason: 'truncated',
+        finishReason: 'truncated',
         subagentId: 'agent-1',
       },
       'agent-1',
@@ -442,13 +442,31 @@ describe('NotifyController', () => {
       name: 'NotifyUser',
       argumentsPart: '{"message":"unfinished',
     });
-    h.emit('turn.step.completed', { step: 0, providerFinishReason: 'truncated' });
+    h.emit('turn.step.completed', { step: 0, finishReason: 'truncated' });
     h.emit('tool.call.started', {
       toolCallId: 'cut',
       name: 'NotifyUser',
       args: { message: 'late start' },
     });
     expect(h.texts()).toEqual(['Confirmed update']);
+  });
+
+  it('keeps pending notifications when a truncated step finished with executed tool calls', () => {
+    const h = makeHarness();
+    h.emit('turn.started');
+    h.emit('turn.step.started', { step: 1 });
+    h.emit('tool.call.started', {
+      toolCallId: 'notify-1',
+      name: 'NotifyUser',
+      args: { message: 'Still delivered' },
+    });
+    h.emit('turn.step.completed', {
+      step: 1,
+      finishReason: 'tool_calls',
+      providerFinishReason: 'truncated',
+    });
+    h.emit('tool.result', { toolCallId: 'notify-1', output: 'Update shown to the user.' });
+    expect(h.texts()).toEqual(['Still delivered']);
   });
 
   it('retains independent agent status when the main turn ends', () => {

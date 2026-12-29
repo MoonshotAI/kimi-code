@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Badge, Icon, IconButton, Skeleton, Spinner, Tooltip } from '../../ui';
 import type { DiffLineRange } from '../../core/client';
 import type { DiffViewLine } from '../../core/client/types';
+import { isEditableTarget } from '../../core/lib';
 import type { ChangeFileSummary } from '../../client/composables';
 import type { ChangesFileDiffState } from '../../client/stores';
 import {
@@ -138,7 +139,7 @@ function syncHunkSelection(): void {
     return;
   }
   const sel = window.getSelection();
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+  if (!sel || sel.rangeCount === 0) {
     if (pinnedSelectionHunkIds.value.size > 0) pinnedSelectionHunkIds.value = new Set();
     return;
   }
@@ -298,10 +299,10 @@ const stagingBadge = computed(() => {
     const tooltip = props.stagingScope === 'staged'
       ? t('diff.partlyStagedInStaged')
       : props.stagingScope === 'unstaged' ? t('diff.partlyStagedInUnstaged') : undefined;
-    return { variant: 'warning' as const, label: t('diff.partlyStaged'), tooltip };
+    return { tone: 'warning' as const, label: t('diff.partlyStaged'), tooltip };
   }
   if (props.file.stagedState === 'all' && props.stagingScope === 'uncommitted') {
-    return { variant: 'success' as const, label: t('diff.staged'), tooltip: undefined };
+    return { tone: 'success' as const, label: t('diff.staged'), tooltip: undefined };
   }
   return null;
 });
@@ -346,7 +347,7 @@ function expandGap(gap: HiddenContextGap): void {
 }
 
 function onCardCopy(event: ClipboardEvent): void {
-  if (event.defaultPrevented || !virtualEnabled.value) return;
+  if (event.defaultPrevented || !virtualEnabled.value || isEditableTarget(event.target)) return;
   const card = cardEl.value;
   const clip = event.clipboardData;
   if (!card || !clip) return;
@@ -355,7 +356,17 @@ function onCardCopy(event: ClipboardEvent): void {
   const range = sel.getRangeAt(0);
   const startId = hunkIdOfNode(range.startContainer, card);
   const endId = hunkIdOfNode(range.endContainer, card);
-  if (startId === undefined || endId === undefined || startId === endId) return;
+  if (startId === undefined || endId === undefined) return;
+  if (startId === endId) {
+    let rowsEl: HTMLElement | null = null;
+    for (const el of card.querySelectorAll<HTMLElement>('.cfc-hunk[data-hunk-id]')) {
+      if (el.dataset.hunkId === startId) {
+        rowsEl = el.querySelector<HTMLElement>('.cdl-rows');
+        break;
+      }
+    }
+    if (rowsEl && rowsEl.contains(range.startContainer) && rowsEl.contains(range.endContainer)) return;
+  }
 
   const list = hunks.value;
   const startIdx = list.findIndex((h) => h.id === startId);
@@ -413,13 +424,13 @@ function gapLabel(count: number): string {
       </span>
       <span v-else-if="expanded && diff?.loading" class="cfc-wait">{{ t('diff.counting') }}</span>
       <Tooltip v-if="stagingBadge" :text="stagingBadge.tooltip">
-        <Badge size="sm" :variant="stagingBadge.variant" class="cfc-pill cfc-staging">{{ stagingBadge.label }}</Badge>
+        <Badge size="sm" :tone="stagingBadge.tone" class="cfc-pill cfc-staging">{{ stagingBadge.label }}</Badge>
       </Tooltip>
-      <Badge v-if="file.generated && !file.binary" size="sm" variant="neutral" class="cfc-pill">{{ t('diff.generated') }}</Badge>
+      <Badge v-if="file.generated && !file.binary" size="sm" class="cfc-pill">{{ t('diff.generated') }}</Badge>
       <span class="cfc-actions">
         <Spinner v-if="diff?.refreshing" size="sm" class="cfc-refresh-spinner" />
         <IconButton size="sm" :label="t('diff.openInTab')" :tooltip="t('diff.openInTab')" @click.stop="emit('openTab')">
-          <Icon name="arrow-up-right" size="sm" />
+          <Icon name="external-link" size="sm" />
         </IconButton>
         <IconButton size="sm" :label="t('diff.moreActions')" :tooltip="t('diff.moreActions')" @click.stop="emit('more', $event)">
           <Icon name="dots-horizontal" size="sm" />
@@ -429,7 +440,13 @@ function gapLabel(count: number): string {
 
     <div v-if="expanded && showsPreviousBase" class="cfc-pending" role="status"><span><Spinner size="sm" />{{ t('diff.loading') }}</span></div>
 
-    <Transition v-bind="bodySlide">
+    <Transition
+      v-bind="bodySlide"
+      @after-enter="viewport?.requestMeasure()"
+      @after-leave="viewport?.requestMeasure()"
+      @enter-cancelled="viewport?.requestMeasure()"
+      @leave-cancelled="viewport?.requestMeasure()"
+    >
       <div
         v-if="expanded"
         class="cfc-body"

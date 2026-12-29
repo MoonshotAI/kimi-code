@@ -19,6 +19,7 @@ import { RequestMetadataTracker, createRequestMetadataResolver } from './request
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
+import { createCompactionBoundaryResolver } from '#/features/compaction/compactionBoundary';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
@@ -107,7 +108,6 @@ import {
   type LoopCancelOptions,
   type LoopCancelTarget,
   type LoopDetachedTask,
-  type LoopStepTool,
   type LoopNotify,
   type LoopNotifyMessage,
   type LoopNotifyHandle,
@@ -340,6 +340,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addRecovery(createStructureRecovery(structurePolicy));
     loop.policy.addResolver(createToolSelectResolver(() => this.toolSelect));
     registerAgentMediaTools(loop.policy);
+    loop.policy.addResolver(createCompactionBoundaryResolver());
     loop.policy.addResolver(createStructureResolver(structurePolicy));
     registerAgentMediaPolicy(loop.policy, this.mediaResolver);
     loop.policy.addResolver(createRequestMetadataResolver(
@@ -1237,18 +1238,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     ) {
       throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
     }
-    const ack = this.loop.cancel(promptId, { includeStarting: true });
+    if (this.loop.cancelStarting(promptId, cancellation)?.canceled === true) return true;
+    const ack = this.loop.cancel(promptId);
     if (ack?.canceled === true) return true;
     throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${promptId} not found`);
   }
 
   private promptAwaitingItsTurn(): string | undefined {
     const state = this.loop.state;
-    const turnId = state.turn?.id;
-    if (turnId !== undefined) {
-      if (this.prompts.isAnnounced(turnId)) return undefined;
-      return this.prompts.pending(turnId)?.entry.attributes?.promptId;
-    }
+    if (state.turn !== undefined) return undefined;
     for (const barrier of this.suspensionBarriers) {
       if (barrier.hasPendingWork()) return undefined;
     }
@@ -1303,16 +1301,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     });
   }
 
-  stepTools(): readonly LoopStepTool[] {
-    return this.turns.stepTools();
-  }
-
   private cancelActiveTurn(turnId: number | undefined, cancellation: unknown, options?: LoopCancelOptions): boolean {
     const loop = this.loop;
     const activeTurnId = loop.state.turn?.id;
     if (activeTurnId === undefined || (turnId !== undefined && activeTurnId !== turnId)) return false;
+    const announced = this.prompts.isAnnounced(activeTurnId);
     const ending = this.snapshot().turn?.ending === true;
-    if (!ending) {
+    if (announced && !ending) {
       void this.dispatcher.dispatch(new TurnCancel({
         agentId: this.scopeContext.agentId,
         turnId: activeTurnId,
@@ -1321,8 +1316,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }));
     }
     this.turns.abort(activeTurnId, cancellation);
-    const unappended = isUserCancellation(cancellation) ? this.prompts.unappendedUserPrompt(activeTurnId) : undefined;
-    if (unappended !== undefined && loop.cancel(unappended, { includeStarting: true })?.canceled === true) return true;
     let hasUserContinuation =
       loop.state.inbox.normal.some((entry) => entry.attributes?.origin?.kind === 'user') ||
       loop.state.inbox.notify.some((entry) => entry.attributes?.origin?.kind === 'user');
@@ -1335,7 +1328,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }
     }
     loop.abort(cancellation, {
-      continue: options?.continue ?? (!isUserCancellation(cancellation) || hasUserContinuation),
+      continue: options?.continue ?? (announced && (!isUserCancellation(cancellation) || hasUserContinuation)),
     });
     return true;
   }

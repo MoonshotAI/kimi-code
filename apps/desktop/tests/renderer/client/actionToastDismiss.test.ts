@@ -5,6 +5,7 @@ import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeK
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { setSessionLifecycleHandlers } from '../../../src/renderer/client/client/sessionLifecycle';
 import type { ToastEvent } from '../../../src/renderer/client/client/toast';
+import './clientModulesLoaded';
 
 const clientApiMock: Record<string, unknown> = {};
 const destroyed = vi.fn();

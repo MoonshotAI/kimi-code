@@ -10,6 +10,7 @@ import type {
   PermissionPolicyContext,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
+import { MCP_READ_ONLY_APPROVAL } from '#/agent/toolExecutor/toolPrepared';
 import type { IFlagService } from '#/app/flag/flag';
 import { isMcpToolName } from '#/tool/toolContract';
 
@@ -44,6 +45,17 @@ export function createAutoReviewReviewer(
     }
     if (askEval?.result.kind !== 'ask' || !canDelegateReview(askEval.result, mode)) {
       return undefined;
+    }
+    if (
+      evaluation.result.kind === 'approve' &&
+      askEval.policyName === 'fallback-ask' &&
+      isMcpToolName(context.toolCall.name) &&
+      context.execution.isTrustedMcpReadOnly?.(context.args) === true
+    ) {
+      return {
+        policyName: 'mcp-read-only',
+        result: { kind: 'approve', executionMetadata: MCP_READ_ONLY_APPROVAL },
+      };
     }
     const review = await reviewService.review(context, askEval.policyName);
     if (review.decision === 'failed' && review.kind === 'unavailable') {

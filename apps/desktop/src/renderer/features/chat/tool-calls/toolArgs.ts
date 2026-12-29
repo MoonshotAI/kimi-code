@@ -77,7 +77,7 @@ export function parseTodoItems(arg: string): TodoItem[] {
 
 export function parseBashToolArgs(arg: string): { command: string; cwd: string } {
   const d = parseArgRecord(arg);
-  const cmd = str(d?.command) ?? str(d?.cmd) ?? str(d?.script);
+  const cmd = str(d?.command) ?? str(d?.cmd) ?? str(d?.script) ?? str(d?.CommandLine);
   return {
     command: (cmd ?? argFallbackText(arg)).trim(),
     cwd: str(d?.cwd) ?? str(d?.workdir) ?? str(d?.directory) ?? '',
@@ -132,23 +132,35 @@ export function parseGlobToolArgs(args: Record<string, unknown> | null): { patte
   };
 }
 
+export interface AgentToolInput {
+  description?: string;
+  subagentType?: string;
+  runInBackground?: boolean;
+}
+
+export function parseAgentToolInput(arg: string): AgentToolInput {
+  const obj = parseArgRecord(arg);
+  if (!obj) return {};
+  return {
+    description: str(obj['description']),
+    subagentType: str(obj['subagent_type']),
+    runInBackground: obj['run_in_background'] === true,
+  };
+}
+
 export interface SwarmInput {
   description?: string;
   itemCount?: number;
 }
 
 export function parseSwarmInput(arg: string): SwarmInput {
-  if (!arg) return {};
-  try {
-    const obj = JSON.parse(arg) as Record<string, unknown>;
-    const items = Array.isArray(obj['items']) ? obj['items'] : undefined;
-    return {
-      description: typeof obj['description'] === 'string' ? obj['description'] : undefined,
-      itemCount: items?.length,
-    };
-  } catch {
-    return {};
-  }
+  const obj = parseArgRecord(arg);
+  if (!obj) return {};
+  const items = Array.isArray(obj['items']) ? obj['items'] : undefined;
+  return {
+    description: str(obj['description']),
+    itemCount: items?.length,
+  };
 }
 
 export type SwarmRowStatus = 'running' | 'queued' | 'suspended' | 'error' | 'cancelled' | 'finished';

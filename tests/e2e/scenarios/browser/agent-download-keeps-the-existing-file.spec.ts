@@ -45,7 +45,7 @@ scenario(
     );
     await product.send('Download the archive too.');
     await model.hold('stream').reached();
-    await expect.poll(() => site.interruptedArchiveBytes ?? 0, { message: '传输超过 100 MB 后浏览器主动断开下载' }).toBeGreaterThan(100 * 1_024 ** 2);
+    await expect(site.waitForArchiveInterruption(), '传输超过 100 MB 后浏览器主动断开下载').resolves.toBeGreaterThan(100 * 1_024 ** 2);
     await expectDownloads(saved);
     model.hold('stream').release();
     await product.waitIdle();

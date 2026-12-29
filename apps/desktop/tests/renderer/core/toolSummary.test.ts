@@ -82,6 +82,22 @@ describe('toolSummary skill tool', () => {
     const arg = '{"args":"123"}';
     expect(toolSummary(en, 'Skill', arg)).toBe(arg);
   });
+
+  it('shows the skill name while args are still streaming', () => {
+    expect(toolSummary(en, 'Skill', '{"skill":"lark-doc","args":"https://exa')).toBe('lark-doc');
+  });
+});
+
+describe('toolSummary streaming arguments', () => {
+  it('summarizes completed fields before later fields finish streaming', () => {
+    expect(toolSummary(en, 'CronCreate', '{"cron":"*/5 * * * *","prompt":"check the de')).toBe('Every 5 minutes');
+    expect(toolSummary(en, 'FetchURL', '{"url":"https://api.npmjs.org/downloads/point/last-week","extra":"unfin')).toBe('api.npmjs.org/downloads');
+  });
+
+  it('hides partial JSON in the collapsed strip until fields close', () => {
+    expect(toolSummary(en, 'custom_lookup', '{"query":"kimi code","max_')).toBe('');
+    expect(toolSummary(en, 'Skill', '{"skill":"lark-d')).toBe('');
+  });
 });
 
 describe('toolSummary computer use tools', () => {

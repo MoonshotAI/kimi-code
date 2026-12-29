@@ -2,6 +2,8 @@ import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { bash, batch, call, createGoal, held, httpError, reply, say, think, thinkSigned, withUsage, type ReplyStep, type Step } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { abortError } from '#/_base/utils/abort';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService, IEventBus, interactions, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
 
 import {
@@ -415,4 +417,142 @@ it('a late answer to a stopped turn does not reach the next one, and a withdrawn
   await loop().settled();
   expect(received()).toEqual(['user: Old', STOPPED, 'user: New', 'assistant: In time.', 'user: Last']);
   expect(await stops()).toMatchObject([{ turnId: 0, target: 'active' }, { turnId: 2, target: 'queued' }]);
+});
+
+it('stopping a notify-headed turn during turn.starting parks the notification without dropping it and delivers it on the next prompt', async () => {
+  await open();
+  const entered = deferred();
+  const release = deferred();
+  const drops: string[] = [];
+  const hook = loop().addLoopHook({
+    id: 'hold-notify-starting',
+    point: 'turn.starting',
+    hook: async (event) => {
+      if (event.trigger !== 'notify') return;
+      entered.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const taskOrigin: PromptOrigin = {
+      kind: 'task',
+      taskId: 'bash-probe',
+      status: 'completed',
+      notificationId: 'task:bash-probe:completed',
+    };
+    const handle = loop().notify({
+      message: {
+        id: 'n_task',
+        role: 'user',
+        content: [{ type: 'text', text: 'background task finished payload' }],
+        origin: taskOrigin,
+      },
+      onDrop: () => drops.push('n_task'),
+    });
+    await entered.promise;
+    expect(await session.rpc.cancel({})).toBe(true);
+    release.resolve();
+    await loop().settled();
+
+    expect(drops).toEqual([]);
+    expect(handle.dropped).toBe(false);
+    expect(loop().loop.state.inbox.notify.map((message) => message.attributes?.promptId)).toEqual(['n_task']);
+    expect(loop().loop.state.held).toBe(true);
+    expect(model().requests('main')).toHaveLength(0);
+
+    await send('Next question', say('Got it.'));
+    await loop().settled();
+    expect(model().requests('main').at(-1)?.userTextsSinceReply).toEqual([
+      'Next question',
+      'background task finished payload',
+    ]);
+    expect(drops).toEqual([]);
+    expect(loop().loop.state.inbox.notify).toEqual([]);
+  } finally {
+    release.resolve();
+    hook.dispose();
+  }
+});
+
+it('targeted cancel with a non-user reason during turn.starting withdraws the prompt without re-queueing or hanging', async () => {
+  await open();
+  const entered = deferred();
+  const release = deferred();
+  const hook = loop().addLoopHook({
+    id: 'hold-goal-starting',
+    point: 'turn.starting',
+    hook: async (event) => {
+      if (!event.pending.some((item) => item.message.role === 'user' && item.message.attributes?.promptId === 'p_goal')) return;
+      entered.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const goalOrigin: PromptOrigin = { kind: 'system_trigger', name: 'goal_continuation' };
+    loop().submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'Continue working towards the goal.' }],
+      attributes: { promptId: 'p_goal', origin: goalOrigin },
+    });
+    await entered.promise;
+    expect(loop().cancel({ promptId: 'p_goal' }, abortError('Goal continuation cancelled'))).toBe(true);
+    release.resolve();
+    await loop().settled();
+
+    expect(loop().promptSnapshot('p_goal')?.state).toBe('cancelled');
+    expect(loop().snapshot().queue).toEqual([]);
+    expect(model().requests('main')).toHaveLength(0);
+
+    await send('After clear', say('Done.'));
+    await loop().settled();
+    expect(model().requests('main').at(-1)?.userTextsSinceReply).toEqual(['After clear']);
+  } finally {
+    release.resolve();
+    hook.dispose();
+  }
+});
+
+it('targeted cancel of a swept-in notify during turn.starting withdraws it without throwing prompt.not_found', async () => {
+  await open();
+  const entered = deferred();
+  const release = deferred();
+  const drops: string[] = [];
+  const hook = loop().addLoopHook({
+    id: 'hold-swept-starting',
+    point: 'turn.starting',
+    hook: async (event) => {
+      if (!event.pending.some((item) => item.message.role === 'user' && item.message.attributes?.promptId === 'user prompt A')) return;
+      entered.resolve();
+      await release.promise;
+    },
+  });
+  const gate = loop().acquireGate()!;
+  try {
+    const { ended } = await send('user prompt A', say('reply A'));
+    loop().notify({
+      message: {
+        id: 'n_tower',
+        role: 'user',
+        content: [{ type: 'text', text: 'tower inbox wake payload' }],
+        origin: { kind: 'injection', variant: 'tower_inbox_wake' },
+      },
+      onDrop: () => drops.push('n_tower'),
+    });
+    gate.dispose();
+    await entered.promise;
+
+    expect(loop().cancel({ promptId: 'n_tower' })).toBe(true);
+    release.resolve();
+    await ended;
+    await loop().settled();
+
+    expect(drops).toEqual(['n_tower']);
+    expect(model().requests('main')).toHaveLength(1);
+    expect(model().requests('main')[0]?.userTextsSinceReply).toEqual(['user prompt A']);
+    expect(loop().snapshot().queue).toEqual([]);
+  } finally {
+    gate.dispose();
+    release.resolve();
+    hook.dispose();
+  }
 });

@@ -343,6 +343,7 @@ merge_all_available_skills = true
   # support_efforts: string[]
   # default_effort: string
   # off_effort: string
+  # fold: boolean
   # upgrade: object
     # model: string
     # migration_markdown: string

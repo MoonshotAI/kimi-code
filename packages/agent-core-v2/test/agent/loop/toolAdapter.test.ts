@@ -121,7 +121,7 @@ describe('actor handler execution', () => {
 
     const detachedEvent = await detached;
     expect(detachedEvent).toMatchObject({ turnId: 0, step: 1, toolCallId: 'bg' });
-    expect(extractText(detachedEvent.outcome.message)).toBe('background task_id=task-bg');
+    expect(detachedEvent.outcome.output).toBe('background task_id=task-bg');
     expect(await loop.waitForTasks({ taskId: 'bg', timeoutMs: 0 })).toMatchObject({ running: ['bg'], timedOut: true });
     expect((await turn).type).toBe('done');
     gate.resolve();

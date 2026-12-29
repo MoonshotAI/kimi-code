@@ -1,5 +1,6 @@
 import type { WebSearchProvider, WebSearchResult } from '#/features/web/tools/web-search/web-search';
 import { Error2, ErrorCodes } from '#/errors';
+import { boundedHttpErrorDetail, readHttpErrorBody } from '../../http-error-body';
 
 export interface BearerTokenProvider {
   getAccessToken(options?: { readonly force?: boolean | undefined }): Promise<string>;
@@ -59,20 +60,12 @@ export class MoonshotWebSearchProvider implements WebSearchProvider {
     const toolCallId = options?.toolCallId;
     const response = await this.post(bodyJson, toolCallId, options?.signal);
 
-    if (response.status === 401) {
-      const detail = await safeReadText(response);
-      throw new Error2(
-        ErrorCodes.WEB_FETCH_FAILED,
-        `Moonshot search request failed: HTTP 401 (auth/unauthorized). ${detail}`.trim(),
-        { details: { status: response.status } },
-      );
-    }
-
     if (response.status !== 200) {
-      const detail = await safeReadText(response);
+      const detail = boundedHttpErrorDetail(await readHttpErrorBody(response));
+      const status = response.status === 401 ? '401 (auth/unauthorized)' : String(response.status);
       throw new Error2(
         ErrorCodes.WEB_FETCH_FAILED,
-        `Moonshot search request failed: HTTP ${String(response.status)}. ${detail}`.trim(),
+        `Moonshot search request failed: HTTP ${status}. ${detail}`.trim(),
         { details: { status: response.status } },
       );
     }
@@ -128,13 +121,5 @@ export class MoonshotWebSearchProvider implements WebSearchProvider {
       ErrorCodes.AUTH_TOKEN_MISSING,
       'Moonshot search service is not configured: missing API key or token provider.',
     );
-  }
-}
-
-async function safeReadText(response: Response): Promise<string> {
-  try {
-    return await response.text();
-  } catch {
-    return '';
   }
 }

@@ -294,6 +294,27 @@ function blockAncestor(
   return el ?? root;
 }
 
+function isHiddenCodeEditor(el: Element): boolean {
+  return (
+    el instanceof HTMLElement &&
+    el.classList.contains('code-editor-container') &&
+    el.style.visibility === 'hidden'
+  );
+}
+
+function hasVisibleEnhancedCode(fallback: Element): boolean {
+  const container = fallback.closest('.code-block-container');
+  if (container === null) return false;
+  const diffs = container.querySelector('diffs-container');
+  if (diffs === null || diffs.shadowRoot === null) return false;
+  const enhanced = diffs.shadowRoot.querySelector('code[data-code], pre');
+  if (enhanced === null || (enhanced.textContent ?? '').length === 0) return false;
+  if (diffs.closest('[data-markstream-host-hidden="true"]') !== null) return false;
+  const editorHost = diffs.closest<HTMLElement>('.code-editor-container');
+  if (editorHost !== null && isHiddenCodeEditor(editorHost)) return false;
+  return true;
+}
+
 export const MAX_MATCHES = 1000;
 
 export function collectMatchRanges(
@@ -301,7 +322,7 @@ export function collectMatchRanges(
   query: string,
   limit: number = MAX_MATCHES,
 ): { ranges: Range[]; truncated: boolean } {
-  if (query.length === 0 || limit <= 0 || root.matches(SKIP_SUBTREE_SELECTOR)) {
+  if (query.length === 0 || limit <= 0 || root.matches(SKIP_SUBTREE_SELECTOR) || isHiddenCodeEditor(root)) {
     return { ranges: [], truncated: false };
   }
   const doc = root.ownerDocument;
@@ -341,7 +362,8 @@ export function collectMatchRanges(
   }
 
   function visitElement(el: Element, boundary: Element | ShadowRoot): void {
-    if (el.matches(SKIP_SUBTREE_SELECTOR)) return;
+    if (el.matches(SKIP_SUBTREE_SELECTOR) || isHiddenCodeEditor(el)) return;
+    if (el.matches('pre.code-pre-fallback') && hasVisibleEnhancedCode(el)) return;
     if (el.shadowRoot !== null) {
       pendingGap = true;
       walk(el.shadowRoot, el.shadowRoot);

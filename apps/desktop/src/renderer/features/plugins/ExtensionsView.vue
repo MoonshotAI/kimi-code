@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, RefreshIconButton } from '../../ui';
+import { Button, Icon, PageTabs, RefreshIconButton } from '../../ui';
 import type { AppSkillEntry } from '../../core/api';
 import { doesPluginHavePendingApproval, isMacosDesktop } from '../../core/lib';
 import {
@@ -23,13 +23,14 @@ import {
   trackExtensionManageCustomAddView,
   trackExtensionManageDetailViewed,
   skillEntryKey,
+  skillOverrideHint,
   usePluginCapabilityGuides,
   usePluginDetails,
   isCustomMarketplaceTab,
   type CustomMarketplaceTabKey,
+  type PluginSourceView,
   usePluginRowStates,
   showSuccessToast,
-  shouldOpenMcpAfterInstall,
   useExtensionsPageData,
   type InstalledKindTab,
   usePluginsSearch,
@@ -45,9 +46,7 @@ import {
   requestPluginDetailsFocus,
   useKimiConnection,
 } from '../../client/composables';
-import { workspacesStore } from '../../client/stores';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
-import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
 import AddMenu from './AddMenu.vue';
 import ListState from './ListState.vue';
 import SearchField from './SearchField.vue';
@@ -96,13 +95,22 @@ const { refreshAuthorizations, attentionFor } = usePluginRowStates(installedRows
 
 const skills = useSkills({ locale });
 const mcp = useMcpEntries();
-const { workspacesView } = useWorkspaceViews();
+const { workspacesView, visibleWorkspace } = useWorkspaceViews();
 const localProjects = computed(() =>
   workspacesView.value
     .filter((workspace) => workspace.hostId === undefined)
     .map((workspace) => ({ id: workspace.id, name: workspace.name })),
 );
 const projectNameById = computed(() => new Map(localProjects.value.map((project) => [project.id, project.name])));
+const projectNameOf = (id: string | undefined): string | undefined =>
+  id !== undefined ? projectNameById.value.get(id) : undefined;
+const currentProject = computed(() => {
+  const workspace = visibleWorkspace.value;
+  return workspace !== null && workspace.hostId === undefined
+    ? { id: workspace.id, name: workspace.name }
+    : null;
+});
+const currentProjectId = computed(() => currentProject.value?.id ?? null);
 
 const pageRef = ref<HTMLElement | null>(null);
 const scrolling = ref(false);
@@ -143,6 +151,7 @@ const {
   skills,
   mcp,
   localProjects,
+  currentProjectId,
   refreshAuthorizations,
   connectEvents: connectEventsIfNeeded,
 });
@@ -157,7 +166,13 @@ const {
   onDelete: onMcpDelete,
   onAuthorized: onMcpAuthorized,
   onSaved: onMcpSaved,
-} = useMcpPanelActions({ mcp, mcpProjectId });
+} = useMcpPanelActions({ mcp, mcpProjectId, currentProjectId });
+
+const mcpProjectScope = computed(() =>
+  currentProject.value === null
+    ? null
+    : { name: currentProject.value.name, serverNames: mcp.projectServerNames.value },
+);
 
 const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetails({
   activeView: topTab,
@@ -170,6 +185,16 @@ const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetail
     closeMcpDialog();
   },
 });
+
+const pageTabItems = computed(() => [
+  { value: 'marketplace', label: t('plugins.marketplace') },
+  ...customMarketplaceGroups.value.map((group) => ({ value: group.key, label: group.title })),
+  { value: 'installed', label: t('plugins.installed') },
+]);
+
+function onSelectTopTab(value: string): void {
+  selectTopTab(value as PluginSourceView);
+}
 
 const activeCustomMarketplaceGroup = computed(() =>
   isCustomMarketplaceTab(topTab.value)
@@ -309,7 +334,7 @@ function closeSkillDetails(): void {
 function openPluginById(pluginId: string): void {
   const row = installedRows.value.find((item) => item.installedPlugin?.id === pluginId);
   if (row === undefined) return;
-  if (topTab.value !== 'installed') topTab.value = 'installed';
+  showInstalledTab('plugins');
   selectedSkillKey.value = null;
   void openDetails(row);
 }
@@ -393,7 +418,6 @@ const {
   skills,
   selectedSkillKey,
   projectNameById,
-  formatPath: (path) => shortenHomePath(path, workspacesStore().fsHome),
 });
 
 const {
@@ -407,6 +431,7 @@ const {
   hasMoreSuggestions,
   commitSearch,
   clearSearch,
+  resetInstalledSearch,
   onSearchSelect,
 } = usePluginsSearch({
   topTab,
@@ -581,15 +606,20 @@ function onAddSelect(kind: 'plugin' | 'mcp'): void {
 function onPluginAdded(name: string): void {
   addPluginOpen.value = false;
   clearDetails();
-  if (topTab.value !== 'installed') selectTopTab('installed');
+  selectTopTab('installed');
+  selectInstalledTab('plugins');
+  resetInstalledSearch('plugins');
   showSuccessToast(t('plugins.installSucceeded', { name }));
 }
 
-function onPluginInstalledInView(row: PluginViewModel): void {
-  onPluginInstalled(row);
-  if (topTab.value === 'installed' || !shouldOpenMcpAfterInstall(row, state.installed)) return;
+async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
+  await onMcpSaved(mode);
+  if (mode !== 'create') return;
+  resetInstalledSearch('mcp');
+  if (topTab.value === 'installed') return;
   clearDetails();
-  showInstalledTab('mcp');
+  selectTopTab('installed');
+  selectInstalledTab('mcp');
 }
 </script>
 
@@ -633,14 +663,15 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :row="selectedRow"
             :source-view="topTab"
             :cu-permission-waiting="cuPermissionWaiting"
-            @installed="onPluginInstalledInView"
+            @installed="onPluginInstalled"
             @open-webbridge-guide="openWebBridgeGuide('detail')"
             @request-cu-permissions="guides.requestCuPermissionsFromDetail"
           />
           <SkillDetailsView
             v-else-if="selectedSkill"
             :skill="selectedSkill"
-            :project-name="selectedSkill.projectId !== undefined ? projectNameById.get(selectedSkill.projectId) : undefined"
+            :project-name="projectNameOf(selectedSkill.projectId)"
+            :override-hint="skillOverrideHint(selectedSkill, { t, projectNameOf, enabledGlobalNames: skills.enabledGlobalNames.value })"
             :busy="selectedSkill.path !== undefined && skills.busy[selectedSkill.path] === true"
             :list-files="skills.listFiles"
             :read-file="skills.readFile"
@@ -660,43 +691,18 @@ function onPluginInstalledInView(row: PluginViewModel): void {
       :class="{ scrolling, 'ext-body--custom-marketplace': showCustomMarketplacePage }"
       @scroll="onPageScroll"
     >
+      <div class="ext-container ext-container--title">
+        <h1 class="ext-page-title">{{ t('sidebar.extensions') }}</h1>
+      </div>
       <div class="ext-fixed">
         <div class="ext-container ext-container--fixed">
           <div class="ext-header">
-            <div class="ext-page-tabs" role="tablist" :aria-label="t('plugins.title')">
-              <button
-                type="button"
-                role="tab"
-                class="ext-page-tab"
-                :class="{ 'is-active': topTab === 'marketplace' }"
-                :aria-selected="topTab === 'marketplace'"
-                @click="selectTopTab('marketplace')"
-              >
-                {{ t('plugins.marketplace') }}
-              </button>
-              <button
-                v-for="group in customMarketplaceGroups"
-                :key="group.key"
-                type="button"
-                role="tab"
-                class="ext-page-tab"
-                :class="{ 'is-active': topTab === group.key }"
-                :aria-selected="topTab === group.key"
-                @click="selectTopTab(group.key as CustomMarketplaceTabKey)"
-              >
-                {{ group.title }}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                class="ext-page-tab"
-                :class="{ 'is-active': topTab === 'installed' }"
-                :aria-selected="topTab === 'installed'"
-                @click="selectTopTab('installed')"
-              >
-                {{ t('plugins.installed') }}
-              </button>
-            </div>
+            <PageTabs
+              :model-value="topTab"
+              :items="pageTabItems"
+              :aria-label="t('plugins.title')"
+              @update:model-value="onSelectTopTab"
+            />
             <RefreshIconButton
               class="ext-header__refresh"
               size="sm"
@@ -862,7 +868,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
               :catalog-unavailable="topTab === 'marketplace' && (state.catalogError !== null || state.capabilitiesLoadFailed)"
               :attention-for="attentionFor"
               @details="openPluginDetails"
-              @installed="onPluginInstalledInView"
+              @installed="onPluginInstalled"
             />
             <InstalledPlugins
               v-else
@@ -885,14 +891,15 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :error-kind="skills.errorKind.value"
             :busy="skills.busy"
             :custom-title="skillsProjectName"
-            :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
+            :project-name-of="projectNameOf"
+            :enabled-global-names="skills.enabledGlobalNames.value"
             :can-manage-plugin="(entry) => entry.plugin !== undefined && skills.isPluginInstalled(entry.plugin.id) !== undefined"
             :expansion="skillsExpansion"
             @open-details="openSkillDetails"
             @toggle="onSkillToggle"
             @delete="openSkillDelete"
             @manage-plugin="openPluginById"
-            @retry="skills.refresh(skillsProjectId)"
+            @retry="skills.refresh(skillsProjectId, currentProjectId)"
           />
 
           <McpPanel
@@ -905,7 +912,10 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             :error-kind="mcp.errorKind.value"
             :busy="mcp.busy"
             :project-id="mcpProjectId"
-            :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
+            :project-name-of="projectNameOf"
+            :enabled-global-names="mcp.enabledGlobalNames.value"
+            :enabled-project-names="mcp.enabledProjectNames.value"
+            :shadow-project-id="mcp.shadowProjectId.value"
             :expansion="mcpExpansion"
             @edit="openEditMcp"
             @toggle="onMcpToggle"
@@ -928,9 +938,11 @@ function onPluginInstalledInView(row: PluginViewModel): void {
     <McpEntryDialog
       :open="mcpDialogOpen"
       :entry="editingMcpEntry"
+      :global-entries="mcp.globalCustomEntries.value"
+      :project-scope="mcpProjectScope"
       :delete-busy="editingMcpEntry !== null && mcp.busy[mcpEntryKey(editingMcpEntry)] === true"
       @close="mcpDialogOpen = false"
-      @saved="onMcpSaved"
+      @saved="onMcpSavedInView"
       @delete="onMcpDelete"
     />
 
@@ -1040,6 +1052,19 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   margin: 0 auto;
   padding: 24px 24px 48px;
   box-sizing: border-box;
+}
+
+.ext-container--title {
+  gap: 0;
+  padding-bottom: 0;
+}
+
+.ext-page-title {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-medium);
+  line-height: 26px;
 }
 
 .ext-container--fixed {
@@ -1167,43 +1192,13 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 26px;
+  height: 32px;
   margin-bottom: 8px;
 }
 
-.ext-page-tabs {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.ext-page-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.ext-page-tab {
-  flex: none;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--color-text-faint);
-  font-family: var(--font-ui);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: 24px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.ext-page-tab.is-active {
-  color: var(--color-text);
-}
-
-.ext-page-tab:hover:not(.is-active) {
-  color: var(--color-text-muted);
+.ext-header .ext-header__refresh :deep(svg) {
+  width: 18px;
+  height: 18px;
 }
 
 .ext-toolbar {
@@ -1255,7 +1250,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   font-weight: var(--weight-medium);
 }
 
-.ext-page :deep(:is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"]):focus-visible) {
+.ext-page :deep(:is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"]):not(:where(.ui-page-tabs__tab)):focus-visible) {
   outline: none;
   box-shadow: none;
 }

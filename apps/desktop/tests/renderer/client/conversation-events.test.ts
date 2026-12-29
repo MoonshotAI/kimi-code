@@ -23,6 +23,7 @@ import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/cl
 import { heldPromptFixture, sessionWorktree } from '../../../src/renderer/client/testing/worktreeFixtures';
 import { agentState } from './agentFrames';
 import { networkError } from './daemonErrors';
+import './clientModulesLoaded';
 
 const clientApiMock: Record<string, unknown> = {};
 
@@ -60,10 +61,18 @@ function endedTurn(ordinal: number, extra: Partial<ConversationTurn> = {}): Conv
 }
 
 async function compileClientModules(): Promise<void> {
-  await Promise.all([import('../../../src/renderer/client/client/startKimiClient'), import('../../../src/renderer/client/stores/warnings')]);
+  await Promise.all([
+    import('../../../src/renderer/client/client/startKimiClient'),
+    import('../../../src/renderer/client/stores/warnings'),
+    import('../../../src/renderer/client/stores'),
+    import('../../../src/renderer/client/composables'),
+  ]);
 }
 
 await compileClientModules();
+
+let activeBootGeneration = 0;
+let cancelActiveBoot: (() => void) | undefined;
 
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi(clientApiMock as never));
@@ -71,6 +80,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  activeBootGeneration += 1;
+  cancelActiveBoot?.();
+  cancelActiveBoot = undefined;
   vi.useRealTimers();
   resetClientApi();
   resetKimiClientDeps();
@@ -113,7 +125,12 @@ async function boot(
 ) {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
+  const generation = ++activeBootGeneration;
+  const assertCurrent = () => {
+    if (generation !== activeBootGeneration) throw new Error('test boot was superseded before it finished');
+  };
   const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
+  assertCurrent();
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   const sessions = (opts.sessionIds ?? ['s1']).map(session);
   let handlers: KimiEventHandlers | undefined;
@@ -194,9 +211,12 @@ async function boot(
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   Object.assign(clientApiMock, api);
 
-  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
+  const [{ startKimiClient }, { warningsStore }] = await Promise.all([
+    import('../../../src/renderer/client/client/startKimiClient'),
+    import('../../../src/renderer/client/stores/warnings'),
+  ]);
+  assertCurrent();
   startKimiClient();
-  const { warningsStore } = await import('../../../src/renderer/client/stores/warnings');
   const stores = {
     ...(await import('../../../src/renderer/client/stores/sessionRuntime')),
     ...(await import('../../../src/renderer/client/stores/sessionShell')),
@@ -214,9 +234,17 @@ async function boot(
     ...(await import('../../../src/renderer/client/composables/useSessionSelection')),
     ...(await import('../../../src/renderer/client/composables/useWorkspaceBoot')),
   };
-  await hooks.useWorkspaceBoot().load();
+  assertCurrent();
+  const workspaceBoot = hooks.useWorkspaceBoot();
+  cancelActiveBoot = () => workspaceBoot.cancel();
+  await workspaceBoot.load();
+  assertCurrent();
   await hooks.useSessionSelection().selectSession('s1');
-  if (opts.deferPages !== true) await vi.waitFor(() => expect(stores.sessionShellStore().sessionLoading).toBe(false));
+  assertCurrent();
+  if (opts.deferPages !== true) {
+    await vi.waitFor(() => expect(stores.sessionShellStore().sessionLoading).toBe(false));
+    assertCurrent();
+  }
 
   const frame = (sid: string, next: ConversationFrame) => handlers!.onConversation?.(sid, 'main', next);
   const agentStatus = (sid: string, status: AppAgentState['status'] | 'compacting', extra: Partial<AppAgentState> = {}) =>
@@ -1233,7 +1261,6 @@ describe('conversation events in the client', () => {
     expect(h.hooks.usePromptPrediction().promptPredictionHasTurn.value).toBe(true);
     expect(predict).toHaveBeenCalledWith('s1', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     h.hooks.useSessionModes().setPlanMode(true);
     expect(h.hooks.usePromptPrediction().promptPrediction.value).toBeNull();
@@ -1308,7 +1335,6 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() => expect(predict).toHaveBeenCalledTimes(4));
     expect(predict).toHaveBeenLastCalledWith('s1', {
       predictionId: expect.any(String),
-      expectedTurnId: 5,
     });
     h.frame('s1', { type: 'turn.started', turn: h.header(5, undefined, 't_fresh_snapshot') });
     h.frame('s1', { type: 'turn.ended', turn: h.header(5, 'completed', 't_fresh_snapshot', { ended_at: freshSnapshotEndedAt }) });
@@ -1380,13 +1406,11 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(3));
     expect(directPredict).toHaveBeenNthCalledWith(3, 's2', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     directController.handleTurnEnded('s2', 'replacement', 0, true);
     await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(4));
     expect(directPredict).toHaveBeenNthCalledWith(4, 's2', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     directPredict.mockResolvedValueOnce(null);
     directController.handleTurnEnded('s2', 'empty', 1, true);
@@ -1942,12 +1966,9 @@ describe('session continuation', () => {
     await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
   });
 
-  it('refreshes server experimental metadata and context inspector override on configChanged', async () => {
+  it('refreshes server experimental metadata on configChanged', async () => {
     const h = await boot();
     const { configStore } = await import('../../../src/renderer/client/stores/config');
-    const { useContextInspector } = await import('../../../src/renderer/core');
-    useContextInspector().setContextInspectorEnabled(false);
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
 
     vi.mocked(h.api.getMeta!).mockResolvedValueOnce({
       serverVersion: '0.0.0',
@@ -1987,7 +2008,6 @@ describe('session continuation', () => {
     });
 
     await vi.waitFor(() => expect(configStore().experimentalBeta?.enabled).toBe(true));
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
     expect(configStore().experimentalFlags['notify_user']).toBe(true);
   });
 

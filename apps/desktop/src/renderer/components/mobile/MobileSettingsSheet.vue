@@ -291,7 +291,7 @@ async function onMobileSelectWorkspace(item: ManagedWorkspace): Promise<void> {
   if (res.ok) {
     emit('update:modelValue', false);
     toast({
-      variant: 'success',
+      tone: 'success',
       position: 'bottom-right',
       title: t('account.switchSuccessToast', { name: managedWorkspaceDisplayName(item, t) }),
     });

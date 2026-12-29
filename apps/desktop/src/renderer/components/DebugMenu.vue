@@ -228,6 +228,8 @@ const prStatusBadge = computed(() => {
   return '';
 });
 
+const prPreviewOnlyChannel = computed(() => !canary.enabled.value && prPreview.available.value);
+
 const pillLabel = computed(() => {
   const activePr = prPreview.active.value;
   if (activePr !== null) {
@@ -240,12 +242,14 @@ const pillLabel = computed(() => {
     }
     return parts.join(' · ');
   }
+  if (prPreviewOnlyChannel.value) return t('settings.prPreviewTitle');
   return runtimeEnv.appliedEnabled.value ? t('settings.runtimeEnvironmentPillLabel') : branchLabel;
 });
 
 const pillTooltip = computed(() => {
   const activePr = prPreview.active.value;
-  const parts: string[] = [activePr !== null ? `PR #${activePr.pr} (${activePr.branch})` : branchLabel];
+  const idleLabel = prPreviewOnlyChannel.value ? t('settings.prPreviewTitle') : branchLabel;
+  const parts: string[] = [activePr !== null ? `PR #${activePr.pr} (${activePr.branch})` : idleLabel];
   if (activePr !== null && activeUpdate.value !== null) {
     parts.push(
       activeUpdate.value.phase === 'ready'
@@ -397,7 +401,7 @@ watch(
 
 <template>
   <span
-    v-if="canary.enabled.value"
+    v-if="canary.enabled.value || prPreview.available.value"
     class="dbg"
     :class="{
       'dbg--macos': isMacosDesktop,
@@ -422,7 +426,7 @@ watch(
           name="clock"
           size="sm"
         />
-        <Icon v-else-if="prPreview.active.value !== null" class="dbg-pill-icon" name="git-pull-request" size="sm" />
+        <Icon v-else-if="prPreview.active.value !== null || prPreviewOnlyChannel" class="dbg-pill-icon" name="git-pull-request" size="sm" />
         <Icon v-else class="dbg-pill-icon" name="flask" size="sm" />
         <span v-if="prPreview.active.value !== null" class="dbg-pill-text"><span class="dbg-pill-pr-prefix">PR </span>#{{ prPreview.active.value.pr }}<template v-if="prStatusBadge !== ''"> · {{ prStatusBadge }}</template><template v-if="runtimeEnv.appliedEnabled.value"> · {{ t('settings.runtimeEnvironmentPillLabel') }}</template></span>
         <span v-else class="dbg-pill-text">{{ pillLabel }}</span>
@@ -503,7 +507,7 @@ watch(
           </MenuItem>
         </template>
 
-        <template v-if="canaryFeatures.length > 0 && !prPreview.extraWindow.value">
+        <template v-if="canary.enabled.value && canaryFeatures.length > 0 && !prPreview.extraWindow.value">
           <MenuItem separator />
           <div class="dbg-section-label">{{ t('settings.canaryFeaturesGroup') }}</div>
           <MenuItem
@@ -545,7 +549,7 @@ watch(
           <Icon name="close" size="sm" />
           <span>{{ t('settings.prPreviewCloseWindowBtn') }}</span>
         </MenuItem>
-        <MenuItem v-if="prPreview.active.value === null" role="menuitem" :disabled="checking" @click="onCheck">
+        <MenuItem v-if="canary.enabled.value && prPreview.active.value === null" role="menuitem" :disabled="checking" @click="onCheck">
           <Icon name="download" size="sm" />
           <span>{{ t('settings.canaryUpdate') }}</span>
         </MenuItem>

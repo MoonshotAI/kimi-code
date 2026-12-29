@@ -787,14 +787,20 @@ describe('extensions main view', () => {
       sessions: [pooledSession('s1')],
       activeSessionId: 's1',
     });
-    const { openExtensions, closeExtensions } = useExtensionsNavigation();
+    const { openExtensions, closeExtensions, consumeRequestedTab } = useExtensionsNavigation();
 
     closeExtensions();
     expect(sessionShellStore().mainView).toBe('chat');
 
-    openExtensions();
+    openExtensions({ tab: 'installed' });
     expect(sessionShellStore().mainView).toBe('extensions');
     expect(url.path()).toBe('/extensions');
+    expect(consumeRequestedTab()).toBe('installed');
+    expect(consumeRequestedTab()).toBeNull();
+
+    openExtensions({ tab: 'installed' });
+    openExtensions();
+    expect(consumeRequestedTab()).toBeNull();
 
     closeExtensions();
     expect(sessionShellStore().mainView).toBe('chat');

@@ -247,10 +247,14 @@ function defaultTool(tool: ToolDescription): Record<string, unknown> {
   };
 }
 
+function startsWithToolResult(content: NativeMessage): boolean {
+  return content.parts[0]?.functionResponse !== undefined;
+}
+
 const mergeTurnPatterns: readonly Pattern<NativeMessage>[] = [
   mergeConsecutiveUsers({
     isUser: (content) => content.role === 'user',
-    isToolResultOnly: (content) => content.parts[0]?.functionResponse !== undefined,
+    canMerge: (last, next) => startsWithToolResult(last) === startsWithToolResult(next),
     merge: (last, next) => ({ ...last, parts: [...last.parts, ...next.parts] }),
   }),
 ];

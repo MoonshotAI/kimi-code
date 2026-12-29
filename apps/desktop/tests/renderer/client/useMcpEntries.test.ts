@@ -95,7 +95,7 @@ describe('useMcpEntries', () => {
     await mcp.refresh('proj-1');
     await vi.waitFor(() => expect(apiMock.inspectMcpAuthStatuses).toHaveBeenCalled());
 
-    expect(apiMock.listMcpEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project'], projectId: 'proj-1' });
+    expect(apiMock.listMcpEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project', 'global'], projectId: 'proj-1' });
     expect(mcpTargetOf(mcp.groups.value.custom[0]!)).toEqual({ scope: 'project', projectId: 'proj-1' });
     expect(apiMock.getMcpAuthStatuses).toHaveBeenCalledWith({ cwd: '/work/proj' });
   });

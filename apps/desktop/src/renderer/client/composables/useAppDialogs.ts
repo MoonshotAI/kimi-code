@@ -23,6 +23,8 @@ import {
 import { getStandaloneMainViewRoute } from '../client/sessionRoute';
 import { useWorkspaceBoot } from './useWorkspaceBoot';
 import { useActiveSession } from './useActiveSession';
+import { deliverFirstPrompt } from '../lib/firstPromptDrafts';
+import { promptStore } from '../stores/prompt';
 import { usePromptPipeline } from './usePromptPipeline';
 import { authStore } from '../stores/auth';
 import { useModelProvider } from './useModelProvider';
@@ -314,6 +316,16 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
       await ensureWorkspaceTrust(wsId, { background: false });
       if (activeSessionId.value || activeWorkspaceId.value !== wsId || activeWorkspaceTrust.value !== true) {
         deps?.restorePendingComposer(pending);
+        return true;
+      }
+      if (pending.prompt.snapshot) {
+        await deliverFirstPrompt(
+          wsId,
+          promptStore().draftEntryNonce,
+          { text: pending.restoreText ?? pending.prompt.text, snapshot: pending.prompt.snapshot },
+          () => deps?.beforePendingPromptSend?.(pending),
+          first => startSessionAndSendPrompt(wsId, pending.prompt, first),
+        );
         return true;
       }
       deps?.beforePendingPromptSend?.(pending);

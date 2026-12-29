@@ -46,7 +46,7 @@ function toggle(): void {
       <Icon :name="ICONS[cue.kind]" size="sm" />
     </template>
     <span class="tl-name">{{ label }}</span>
-    <Badge v-if="cue.name" size="sm" variant="neutral">{{ cue.name }}</Badge>
+    <Badge v-if="cue.name" size="sm">{{ cue.name }}</Badge>
     <span v-if="preview" class="tl-dim">{{ preview }}</span>
     <template #trailing>
       <span class="tl-chip">{{ size }}</span>
