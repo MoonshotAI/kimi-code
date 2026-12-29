@@ -722,3 +722,118 @@ export function createMessageAccumulator(): MessageAccumulator {
     },
   };
 }
+
+const THOUGHT_SIGNATURE_KEY = 'thought_signature_b64';
+const REASONING_DETAILS_KEY = 'reasoning_details';
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function omitKey<T extends Record<string, unknown>>(record: T | undefined, key: string): T | undefined {
+  if (record === undefined || !(key in record)) return record;
+  const { [key]: _omitted, ...rest } = record;
+  return Object.keys(rest).length === 0 ? undefined : (rest as T);
+}
+
+function stripPassthroughSignatures(passthrough: PassthroughFields | undefined): PassthroughFields | undefined {
+  if (passthrough === undefined) return undefined;
+  let changed = false;
+  const next: Record<string, Record<string, unknown>> = {};
+  for (const [modelKey, fields] of Object.entries(passthrough)) {
+    const extraContent = fields['extra_content'];
+    const google = isPlainRecord(extraContent) ? extraContent['google'] : undefined;
+    if (!isPlainRecord(extraContent) || !isPlainRecord(google) || !('thought_signature' in google)) {
+      next[modelKey] = fields;
+      continue;
+    }
+    changed = true;
+    const nextGoogle = omitKey(google, 'thought_signature');
+    const nextExtra = nextGoogle === undefined
+      ? omitKey(extraContent, 'google')
+      : { ...extraContent, google: nextGoogle };
+    const nextFields = nextExtra === undefined
+      ? omitKey(fields, 'extra_content')
+      : { ...fields, extra_content: nextExtra };
+    if (nextFields !== undefined) next[modelKey] = nextFields;
+  }
+  if (!changed) return passthrough;
+  return Object.keys(next).length === 0 ? undefined : next;
+}
+
+export function stripPrefixBoundSignatures<T extends Message>(message: T): T {
+  if (message.role !== 'assistant') return message;
+  let contentChanged = false;
+  const content: ContentPart[] = [];
+  for (const part of message.content) {
+    if (part.type === 'think') {
+      const passthrough = stripPassthroughSignatures(part.passthrough);
+      const hasIndexedDetails =
+        part.detailsIndex !== undefined || part.reasoningKey === REASONING_DETAILS_KEY;
+      if (
+        part.redacted === true ||
+        part.encrypted !== undefined ||
+        hasIndexedDetails ||
+        passthrough !== part.passthrough
+      ) {
+        contentChanged = true;
+        if (
+          part.redacted !== true &&
+          (part.think.trim().length > 0 || part.hidden === true || hasPassthrough(passthrough))
+        ) {
+          const {
+            encrypted: _e,
+            redacted: _r,
+            detailsIndex: _d,
+            passthrough: _p,
+            reasoningKey,
+            ...rest
+          } = part;
+          content.push({
+            ...rest,
+            ...(reasoningKey !== undefined && reasoningKey !== REASONING_DETAILS_KEY
+              ? { reasoningKey }
+              : {}),
+            ...(passthrough === undefined ? {} : { passthrough }),
+          });
+        }
+        continue;
+      }
+    }
+    if (part.type === 'text') {
+      const hasMetaSig = part.meta !== undefined && THOUGHT_SIGNATURE_KEY in part.meta;
+      const passthrough = stripPassthroughSignatures(part.passthrough);
+      if (hasMetaSig || passthrough !== part.passthrough) {
+        contentChanged = true;
+        const meta = hasMetaSig ? omitKey(part.meta, THOUGHT_SIGNATURE_KEY) : part.meta;
+        if (part.text.length > 0 || meta !== undefined || hasPassthrough(passthrough)) {
+          const { meta: _m, passthrough: _p, ...rest } = part;
+          content.push({
+            ...rest,
+            ...(meta === undefined ? {} : { meta }),
+            ...(passthrough === undefined ? {} : { passthrough }),
+          });
+        }
+        continue;
+      }
+    }
+    content.push(part);
+  }
+  let callsChanged = false;
+  const toolCalls = message.toolCalls.map((call) => {
+    const hasExtrasSig = call.extras !== undefined && THOUGHT_SIGNATURE_KEY in call.extras;
+    const passthrough = stripPassthroughSignatures(call.passthrough);
+    if (!hasExtrasSig && passthrough === call.passthrough) return call;
+    callsChanged = true;
+    const extras = hasExtrasSig ? omitKey(call.extras, THOUGHT_SIGNATURE_KEY) : call.extras;
+    const { extras: _e, passthrough: _p, ...rest } = call;
+    return {
+      ...rest,
+      ...(extras === undefined ? {} : { extras }),
+      ...(passthrough === undefined ? {} : { passthrough }),
+    };
+  });
+  return !contentChanged && !callsChanged
+    ? message
+    : { ...message, content: contentChanged ? content : message.content, toolCalls: callsChanged ? toolCalls : message.toolCalls };
+}

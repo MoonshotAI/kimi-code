@@ -2960,12 +2960,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   override async predictNextPrompt(input: {
     sessionId: string;
     predictionId: string;
-    expectedTurnId: number;
+    expectedTurnId?: number;
   }): Promise<string | null> {
     this.requireLiveSession(input.sessionId);
     return this.klient.session(input.sessionId).predictNextPrompt({
       predictionId: input.predictionId,
-      expectedTurnId: input.expectedTurnId,
+      ...(input.expectedTurnId === undefined ? {} : { expectedTurnId: input.expectedTurnId }),
     });
   }
 

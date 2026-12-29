@@ -193,6 +193,7 @@ registry = "llm-corp-example-com"
 | `support_efforts` | `array<string>` | 否 | 模型接受的 Thinking 档位；解析时配置值不受支持会回落到模型的 `default_effort` 并同步给 UI；选列表外的值会报错，managed 刷新会改写（固定请用 overrides） |
 | `default_effort` | `string` | 否 | 模型的默认 Thinking 档位；managed/open-platform 刷新可能改写，固定请用 [模型覆盖项](#模型覆盖项) |
 | `off_effort` | `string` | 否 | 关闭 Thinking 时在线上传输的 effort 编码（如 xai grok 的 `none`）；对默认就会推理的模型，这是真正关闭推理的唯一方式 |
+| `fold` | `boolean` | 否 | 为 `true` 时在模型选择器中收进「更多模型」入口，仍可在搜索中找到；默认 `false`，managed 刷新会改写 |
 | `upgrade` | `object` | 否 | 自定义 registry 的模型升级声明（`model`、`migration_markdown` 和可选 `retirement_at`）；managed 刷新会改写 |
 | `base_url` | `string` | 否 | 模型级端点覆盖（catalog 导入网关模型时写入）；解析时优先于供应商的 `base_url`，仅与 `protocol` 配合时生效 |
 | `display_name` | `string` | 否 | UI 中显示的名称，未设时回退到 `model` |
@@ -649,7 +650,6 @@ tower = true
 
 [experimental.desktop]
 beta = false
-context_inspector = true
 notify_user = true
 ```
 
@@ -766,7 +766,7 @@ MCP server 的声明配置写在 `~/.kimi-code/mcp.json` 或项目内 `.kimi-cod
 | --- | --- | --- | --- |
 | `type` | `string` | 是 | `"ssh"` |
 | `host` | `string` | 是 | SSH 主机；经系统 `ssh` 启动，`~/.ssh/config`（用户、端口、密钥、`ProxyJump`、`ControlMaster`）照常生效 |
-| `remoteBin` | `string` | 否 | 目标环境上 `kimi` 的路径，POSIX 默认 `~/.kimi-code/bin/kimi`，Windows 默认 `~/.kimi-code/bin/kimi.exe`。支持含空格的绝对路径、目标账户主目录下的 `~/` 路径或目标 `PATH` 中的裸名称（如 `kimi`） |
+| `remoteBin` | `string` | 否 | 目标环境上 `kimi` 的路径，支持含空格的绝对路径、目标账户主目录下的 `~/` 路径或目标 `PATH` 中的裸名称（如 `kimi`）。POSIX 未设置时会用一次 SSH 依次探测 `~/.kimi-code/bin/kimi`、`command -v kimi` 及常见安装目录并缓存可用路径。Windows 默认 `~/.kimi-code/bin/kimi.exe` |
 | `defaultCwd` | `string` | 否 | 绑定会话时工作目录的预填值，不在本机校验 |
 
 ### Docker 条目
@@ -901,6 +901,8 @@ thinking = "grouped" # "grouped" | "ungrouped"
 [workspace]
 additional_dir = ["/absolute/path/to/shared"]
 ```
+
+如果某个路径已不存在或不再指向目录，Kimi Code 会跳过该项并显示警告。你仍可打开原会话，使用其他有效目录。路径会保留在 `local.toml` 中，恢复目录后重新加载项目即可。手动导入列表前，请先修正失效的路径。
 
 目录以绝对路径存储，与具体机器相关。因此建议把 `.kimi-code/local.toml` 加入项目的 `.gitignore`，避免被提交。
 

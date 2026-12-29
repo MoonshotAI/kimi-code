@@ -8,6 +8,9 @@ interface BrowserElementRefs {
 }
 
 export function collectBrowserText(scope: BrowserTextScope): Pick<BrowserTextSnapshot, 'blocks' | 'scanTruncated'> {
+  const MAX_SCANNED_DOM_NODES = 100_000;
+  const MAX_SCANNED_CHARACTERS = 2_000_000;
+  const MAX_TEXT_BLOCKS = 30_000;
   const state = (globalThis as unknown as { __kimiBrowserElementState?: BrowserElementRefs }).__kimiBrowserElementState;
   const root = scope.kind === 'element'
     ? [state, state?.probe].find((entry) => entry?.snapshotId === scope.snapshotId)?.elements.get(scope.ref)
@@ -32,7 +35,7 @@ export function collectBrowserText(scope: BrowserTextScope): Pick<BrowserTextSna
   };
   const stack: Node[] = [root];
   while (stack.length) {
-    if (++scanned > 10000 || characters >= 256000) { scanTruncated = true; break; }
+    if (++scanned > MAX_SCANNED_DOM_NODES || characters >= MAX_SCANNED_CHARACTERS) { scanTruncated = true; break; }
     const node = stack.pop()!;
     if (node.nodeType === 1) {
       const element = node as Element;
@@ -56,7 +59,7 @@ export function collectBrowserText(scope: BrowserTextScope): Pick<BrowserTextSna
       const owner = ownerOf(node);
       let group = groups.at(-1);
       if (group?.element !== owner.element) { group = { ...owner, pieces: [] }; groups.push(group); }
-      const remaining = 256000 - characters;
+      const remaining = MAX_SCANNED_CHARACTERS - characters;
       const value = node.nodeValue.slice(0, remaining);
       const previous = group.lastRect;
       if (previous && (rect.top >= previous.bottom - 0.5 || rect.left > previous.right + 1)) group.pieces.push(' ');
@@ -75,13 +78,13 @@ export function collectBrowserText(scope: BrowserTextScope): Pick<BrowserTextSna
     let offset = 0;
     let part = 0;
     while (offset < text.length) {
-      if (blocks.length >= 2000) { scanTruncated = true; break; }
+      if (blocks.length >= MAX_TEXT_BLOCKS) { scanTruncated = true; break; }
       let end = Math.min(offset + 512, text.length);
       if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
       blocks.push({ id, kind: group.kind, text: text.slice(offset, end), part: ++part, continued: end < text.length });
       offset = end;
     }
-    if (blocks.length >= 2000) { scanTruncated ||= index < groups.length || offset < text.length; break; }
+    if (blocks.length >= MAX_TEXT_BLOCKS) { scanTruncated ||= index < groups.length || offset < text.length; break; }
   }
   return { blocks, scanTruncated };
 }

@@ -1135,23 +1135,13 @@ async function predictPromptAction(
     return;
   }
   const disconnected = (): boolean => req.raw?.aborted === true || reply.raw?.destroyed === true;
-  const onAborted = (): void => {
-    service.cancel(body.prediction_id, 'disconnect');
-  };
-  req.raw?.once('aborted', onAborted);
-  reply.raw?.once('close', onAborted);
-  try {
-    if (disconnected()) return;
-    const prediction = await service.predict({
-      predictionId: body.prediction_id,
-      expectedTurnId: body.expected_turn_id,
-    });
-    if (!disconnected()) {
-      reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction }), req.id));
-    }
-  } finally {
-    req.raw?.off('aborted', onAborted);
-    reply.raw?.off('close', onAborted);
+  if (disconnected()) return;
+  const prediction = await service.predict({
+    predictionId: body.prediction_id,
+    ...(body.expected_turn_id === undefined ? {} : { expectedTurnId: body.expected_turn_id }),
+  });
+  if (!disconnected()) {
+    reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction }), req.id));
   }
 }
 

@@ -812,6 +812,48 @@ describe('a message that a prompt script checks before it is steered', () => {
   });
 });
 
+describe('while compaction is running', () => {
+  it('sends a steered prompt as a queued one', async () => {
+    const r = rig({ api: { submitPrompt: vi.fn(async (_sid: string, input: PromptSubmission) => {
+      promptStore().setQueue(SID, [queued(input.promptId!)]);
+      return { promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'queue' as const };
+    }) } });
+    r.state.compacting = true;
+
+    expect(await r.pipeline.steerPrompt(r.prompt('after compact'))).toBe('queued');
+    expect(sent(r.api).map((input) => input.delivery)).toEqual(['queue']);
+    expect((promptStore().queueBySession[SID] ?? []).map((input) => input.promptId)).toEqual([sent(r.api)[0]!.promptId]);
+  });
+
+  it('keeps a locally queued message in the queue until compaction ends', async () => {
+    const r = rig({ api: { submitPrompt: vi.fn(acceptAs('steer')) } });
+    r.state.compacting = true;
+    r.enqueue('first', 'second');
+    const first = lined()[0]!.id!;
+
+    expect(await r.pipeline.steerQueued(first)).toBe('rejected');
+    expect(linedTexts()).toEqual(['first', 'second']);
+
+    r.state.running = true;
+    r.state.compacting = false;
+    expect(await r.pipeline.steerQueued(first)).toBe('ok');
+    expect(linedTexts()).toEqual(['second']);
+  });
+
+  it('keeps a server-queued message in the queue until compaction ends', async () => {
+    const r = rig();
+    r.state.compacting = true;
+    promptStore().setQueue(SID, [queued('q1'), queued('q2')]);
+
+    expect(await r.pipeline.steerQueued('q1')).toBe('rejected');
+    expect((promptStore().queueBySession[SID] ?? []).map((input) => input.promptId)).toEqual(['q1', 'q2']);
+
+    r.state.compacting = false;
+    expect(await r.pipeline.steerQueued('q1')).toBe('ok');
+    expect((promptStore().queueBySession[SID] ?? []).map((input) => input.promptId)).toEqual(['q2']);
+  });
+});
+
 describe('messages queued on the server', () => {
   const listed = (): string[] => (promptStore().queueBySession[SID] ?? []).map((entry) => entry.promptId);
 

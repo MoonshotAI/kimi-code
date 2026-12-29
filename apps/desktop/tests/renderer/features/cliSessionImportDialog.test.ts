@@ -323,7 +323,7 @@ describe('CliSessionImportDialog', () => {
     await nextTick();
     submitButton().click();
     await vi.waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(1));
-    expect(toastSpy.mock.calls[0]![0]).toMatchObject({ variant: 'danger' });
+    expect(toastSpy.mock.calls[0]![0]).toMatchObject({ tone: 'danger' });
 
     failAll = false;
     expect(store.dialogOpen).toBe(true);
@@ -331,7 +331,7 @@ describe('CliSessionImportDialog', () => {
     await nextTick();
     submitButton().click();
     await vi.waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(2));
-    expect(toastSpy.mock.calls[1]![0]).toMatchObject({ variant: 'warning' });
+    expect(toastSpy.mock.calls[1]![0]).toMatchObject({ tone: 'warning' });
   });
 
   it('imports sessions selected before a search even while the search hides them', async () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-export type InlineNoticeTone = 'warning' | 'error';
+export type InlineNoticeTone = 'warning' | 'danger';
 </script>
 
 <script setup lang="ts">
@@ -17,7 +17,7 @@ const props = withDefaults(
   },
 );
 
-const icon = computed(() => (props.tone === 'error' ? 'exclamation' : 'alert-triangle'));
+const icon = computed(() => (props.tone === 'danger' ? 'exclamation' : 'alert-triangle'));
 </script>
 
 <template>
@@ -44,16 +44,16 @@ const icon = computed(() => (props.tone === 'error' ? 'exclamation' : 'alert-tri
   min-height: 18px;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: var(--leading-settings-caption);
 }
 .inline-notice--warning { color: var(--color-warning); }
-.inline-notice--error { color: var(--color-danger); }
+.inline-notice--danger { color: var(--color-danger); }
 .inline-notice.has-action {
   min-height: 42px;
   padding: var(--space-2) 0;
 }
 .inline-notice.is-divided {
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: var(--p-hairline) solid var(--color-separator);
 }
 .inline-notice__message {
   display: flex;
@@ -65,7 +65,7 @@ const icon = computed(() => (props.tone === 'error' ? 'exclamation' : 'alert-tri
 .inline-notice__icon {
   display: inline-flex;
   align-items: center;
-  height: 18px;
+  height: var(--leading-settings-caption);
   flex: none;
 }
 .inline-notice__text {

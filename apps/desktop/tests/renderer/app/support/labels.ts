@@ -9,7 +9,7 @@ export const label = {
   changes: msg('header.sessionInfoChanges'),
   changesTab: msg('panel.tabs.diff'),
   continueAsIs: msg('model.switchConfirmContinue'),
-  kimiSubscription: msg('providers.groupManaged'),
+  kimiSubscription: msg('providers.kimiSubscription'),
   modelSwitchDialog: msg('model.switchConfirmTitle'),
   switchProvider: msg('status.switchProvider'),
   addFolders: (count: number) => msg('workspace.addFolders', { n: count }, count),

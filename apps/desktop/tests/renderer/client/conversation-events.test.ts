@@ -1218,7 +1218,6 @@ describe('conversation events in the client', () => {
     expect(h.hooks.usePromptPrediction().promptPredictionHasTurn.value).toBe(true);
     expect(predict).toHaveBeenCalledWith('s1', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     h.hooks.useSessionModes().setPlanMode(true);
     expect(h.hooks.usePromptPrediction().promptPrediction.value).toBeNull();
@@ -1293,7 +1292,6 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() => expect(predict).toHaveBeenCalledTimes(4));
     expect(predict).toHaveBeenLastCalledWith('s1', {
       predictionId: expect.any(String),
-      expectedTurnId: 5,
     });
     h.frame('s1', { type: 'turn.started', turn: h.header(5, undefined, 't_fresh_snapshot') });
     h.frame('s1', { type: 'turn.ended', turn: h.header(5, 'completed', 't_fresh_snapshot', { ended_at: freshSnapshotEndedAt }) });
@@ -1365,13 +1363,11 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(3));
     expect(directPredict).toHaveBeenNthCalledWith(3, 's2', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     directController.handleTurnEnded('s2', 'replacement', 0, true);
     await vi.waitFor(() => expect(directPredict).toHaveBeenCalledTimes(4));
     expect(directPredict).toHaveBeenNthCalledWith(4, 's2', {
       predictionId: expect.any(String),
-      expectedTurnId: 0,
     });
     directPredict.mockResolvedValueOnce(null);
     directController.handleTurnEnded('s2', 'empty', 1, true);
@@ -1927,12 +1923,9 @@ describe('session continuation', () => {
     await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
   });
 
-  it('refreshes server experimental metadata and context inspector override on configChanged', async () => {
+  it('refreshes server experimental metadata on configChanged', async () => {
     const h = await boot();
     const { configStore } = await import('../../../src/renderer/client/stores/config');
-    const { useContextInspector } = await import('../../../src/renderer/core');
-    useContextInspector().setContextInspectorEnabled(false);
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
 
     vi.mocked(h.api.getMeta!).mockResolvedValueOnce({
       serverVersion: '0.0.0',
@@ -1972,7 +1965,6 @@ describe('session continuation', () => {
     });
 
     await vi.waitFor(() => expect(configStore().experimentalBeta?.enabled).toBe(true));
-    expect(useContextInspector().contextInspectorEnabled.value).toBe(true);
     expect(configStore().experimentalFlags['notify_user']).toBe(true);
   });
 

@@ -212,13 +212,13 @@ function openChange(change: TurnFileChange): void {
   font-size: var(--text-sm);
   color: var(--color-text);
   min-width: 0;
+  margin-right: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .tf-stats {
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -238,7 +238,6 @@ function openChange(change: TurnFileChange): void {
 }
 .tf-review {
   flex: none;
-  margin-left: var(--space-2);
   height: 24px;
   padding: 0 8px;
   border: var(--p-hairline) solid var(--color-line);

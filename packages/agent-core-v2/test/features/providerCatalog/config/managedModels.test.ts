@@ -540,6 +540,48 @@ describe('provisionManagedKimiCodeConfig', () => {
     ).rejects.toThrow(/positive limit\.context/);
   });
 
+  it('stores fold from the models endpoint into config aliases and clears it when upstream stops folding', async () => {
+    const list = (fold?: boolean) =>
+      fetchManagedKimiCodeModels({
+        accessToken: 'tok',
+        baseUrl: 'https://api.example.test/coding/v1',
+        fetchImpl: async () =>
+          Response.json({
+            data: [
+              {
+                id: 'kimi-hidden',
+                limit: { context: 262144 },
+                ...(fold === undefined ? {} : { fold }),
+              },
+              { id: 'kimi-main', limit: { context: 262144 } },
+            ],
+          }),
+      });
+    const config: ManagedKimiConfigShape = {
+      providers: {},
+      models: {
+        'managed:kimi-code/kimi-hidden': {
+          provider: KIMI_CODE_PROVIDER_NAME,
+          model: 'kimi-hidden',
+          maxContextSize: 262144,
+          fold: true,
+        },
+      },
+    };
+
+    const initial = await list(true);
+    expect(initial.map((model) => [model.id, model.fold])).toEqual([
+      ['kimi-hidden', true],
+      ['kimi-main', false],
+    ]);
+    applyManagedApiKeyProviderModels(config, KIMI_CODE_PROVIDER_NAME, initial, 'managed:kimi-code/');
+    expect(config.models?.['managed:kimi-code/kimi-hidden']?.fold).toBe(true);
+    expect(config.models?.['managed:kimi-code/kimi-main']?.fold).toBeUndefined();
+
+    applyManagedApiKeyProviderModels(config, KIMI_CODE_PROVIDER_NAME, await list(), 'managed:kimi-code/');
+    expect(config.models?.['managed:kimi-code/kimi-hidden']?.fold).toBeUndefined();
+  });
+
   it('skips listed models without an id and refuses an answer without a list', async () => {
     const list = (body: unknown) => fetchManagedKimiCodeModels({
       accessToken: 'tok',

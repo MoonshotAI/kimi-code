@@ -189,6 +189,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       provider: model.protocol,
       isKfc: isManagedKimiCodeBaseUrl(model.endpoint.baseUrl),
       providerName,
+      thinkingEffort: request.thinkingEffort,
     });
   }
 

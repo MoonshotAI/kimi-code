@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, ref, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HighlightedCode from '../../../src/renderer/features/HighlightedCode.vue';
 
@@ -7,7 +7,8 @@ vi.mock('../../../src/renderer/core/composables', () => ({
   useIsDark: () => ref(false),
 }));
 
-vi.mock('../../../src/renderer/core/lib', () => ({
+vi.mock('../../../src/renderer/core/lib', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/renderer/core/lib')>()),
   codeLanguageFromPath: () => undefined,
   logWarn: vi.fn(),
 }));
@@ -266,5 +267,108 @@ describe('HighlightedCode copy serialization with array code and diff props', ()
     expect(copied.plain).toBe('const a = 1;\n\n\nconst b = 2;');
     expect(copied.html).not.toContain('hl-sign');
     expect(copied.html).not.toContain('hl-gutter');
+  });
+});
+
+describe('HighlightedCode container-level Cmd/Ctrl+A copy when virtualized', () => {
+  it('copies the full source when copy fires on ancestor [data-panel-content] without interfering with sibling elements or double-firing', async () => {
+    const lineCount = 400;
+    const rawLines = Array.from({ length: lineCount }, (_, i) => `export const row_${i + 1} = ${i + 1};`);
+    const source = `${rawLines.join('\n')}\n`;
+
+    const panelContent = document.createElement('div');
+    panelContent.className = 'fp-body';
+    panelContent.setAttribute('data-panel-content', '');
+    panelContent.style.overflowY = 'auto';
+    Object.defineProperty(panelContent, 'clientHeight', { configurable: true, value: 400 });
+    vi.spyOn(panelContent, 'getBoundingClientRect').mockReturnValue({
+      top: 0, bottom: 400, left: 0, right: 800, width: 800, height: 400, x: 0, y: 0, toJSON: () => {},
+    });
+
+    const input = document.createElement('input');
+    input.value = 'editable text';
+    const siblingHeading = document.createElement('p');
+    siblingHeading.className = 'non-code-sibling';
+    siblingHeading.textContent = 'HEADER_TEXT';
+    const codeHost = document.createElement('div');
+    codeHost.className = 'fp-code';
+    panelContent.append(codeHost);
+    host.append(panelContent);
+
+    app = createApp({
+      render: () => h(HighlightedCode, {
+        code: source,
+        lineNumbers: Array.from({ length: lineCount }, (_, i) => i + 1),
+        framed: false,
+        virtualize: true,
+      }),
+    });
+    app.mount(codeHost);
+    await nextTick();
+    await nextTick();
+
+    const hlRoot = panelContent.querySelector<HTMLElement>('.hl-code')!;
+    vi.spyOn(hlRoot, 'getBoundingClientRect').mockReturnValue({
+      top: 0, bottom: lineCount * 20, left: 0, right: 800, width: 800, height: lineCount * 20, x: 0, y: 0, toJSON: () => {},
+    });
+    panelContent.dispatchEvent(new Event('scroll'));
+    await nextTick();
+
+    expect(panelContent.querySelectorAll('.hl-row').length).toBeLessThan(lineCount);
+
+    window.getSelection()!.selectAllChildren(panelContent);
+    const writes: string[] = [];
+    const containerCopyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(containerCopyEvent, 'clipboardData', {
+      value: { setData: (mime: string, value: string) => { if (mime === 'text/plain') writes.push(value); } },
+    });
+    panelContent.dispatchEvent(containerCopyEvent);
+    expect(containerCopyEvent.defaultPrevented).toBe(true);
+    expect(writes).toEqual([source]);
+
+    const firstRowText = panelContent.querySelector<HTMLElement>('.hl-row[data-row-index="0"] .hl-text')!;
+    const secondRowText = panelContent.querySelector<HTMLElement>('.hl-row[data-row-index="1"] .hl-text')!;
+    const innerRange = document.createRange();
+    innerRange.setStart(firstRowText, 0);
+    innerRange.setEnd(secondRowText, secondRowText.childNodes.length);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(innerRange);
+    const innerWrites: string[] = [];
+    const innerCopyEvent = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(innerCopyEvent, 'clipboardData', {
+      value: { setData: (mime: string, value: string) => { if (mime === 'text/plain') innerWrites.push(value); } },
+    });
+    firstRowText.dispatchEvent(innerCopyEvent);
+    expect(innerCopyEvent.defaultPrevented).toBe(true);
+    expect(innerWrites).toEqual([`${rawLines[0]!}\n${rawLines[1]!}`]);
+
+    panelContent.prepend(siblingHeading, input);
+    const siblingRange = document.createRange();
+    siblingRange.selectNodeContents(siblingHeading);
+    sel.removeAllRanges();
+    sel.addRange(siblingRange);
+    const siblingCopy = dispatchCopy(panelContent);
+    expect(siblingCopy.defaultPrevented).toBe(false);
+    expect(siblingCopy.plain).toBeNull();
+
+    sel.selectAllChildren(panelContent);
+    const editableCopy = dispatchCopy(input);
+    expect(editableCopy.defaultPrevented).toBe(false);
+    expect(editableCopy.plain).toBeNull();
+
+    const mixedCopy = dispatchCopy(panelContent);
+    expect(mixedCopy.defaultPrevented).toBe(false);
+    expect(mixedCopy.plain).toBeNull();
+
+    siblingHeading.remove();
+    input.remove();
+    app.unmount();
+    app = null;
+
+    sel.selectAllChildren(panelContent);
+    const afterUnmountCopy = dispatchCopy(panelContent);
+    expect(afterUnmountCopy.defaultPrevented).toBe(false);
+    expect(afterUnmountCopy.plain).toBeNull();
   });
 });

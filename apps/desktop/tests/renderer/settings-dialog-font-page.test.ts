@@ -35,7 +35,7 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 4; i++) await nextTick();
 }
 
-it('grows the real Settings dialog to fit a font page and handles Escape from its focused back button', async () => {
+it('grows the real Settings dialog to fit a font page and handles Escape without focusing the back button', async () => {
   initClientApi(createFakeKimiWebApi());
   setKimiClientDeps({ t: (key: string) => key } as never);
   stopClient = startKimiClient();
@@ -67,22 +67,60 @@ it('grows the real Settings dialog to fit a font page and handles Escape from it
   });
   expect(dialog().classList.contains('settings-dialog')).toBe(true);
   expect(dialog().style.height).toBe('');
+  expect(document.querySelector('.settings-tab-list [role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('General');
   document.querySelector<HTMLButtonElement>('[data-settings-subpage-origin="transcript"]')!.click();
   await flush();
   expect(document.querySelector('.settings-subpage')).not.toBeNull();
   const back = document.querySelector<HTMLButtonElement>('.settings-subpage-back')!;
-  expect(back.closest('.settings-region-header')).not.toBeNull();
-  expect(document.querySelector('.settings-subpage')?.contains(back)).toBe(false);
+  expect(back.closest('.body')).toBe(body);
+  expect(document.querySelector('.settings-subpage')?.contains(back)).toBe(true);
+  expect(document.querySelector('.settings-subpage-headline')?.firstElementChild).toBe(back);
   expect(document.querySelectorAll('.settings-subpage-back')).toHaveLength(1);
-  expect(back.textContent).toContain('Typefaces and Fonts');
+  expect(back.textContent).toContain('General');
+  expect(document.querySelector('.settings-page-head')).toBeNull();
+  expect(document.querySelector('.settings-tab-list [role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('General');
   await vi.waitFor(() => expect(dialog().style.height).toBe('960px'));
-  expect(document.activeElement).toBe(back);
+  const openDialog = dialog();
   const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-  back.dispatchEvent(event);
+  document.body.dispatchEvent(event);
   await flush();
   expect(event.defaultPrevented).toBe(true);
   expect(document.querySelector('.settings-subpage')).toBeNull();
+  expect(dialog()).toBe(openDialog);
+  expect(document.querySelector('.settings-tab-list [role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('General');
   expect(dialog().style.height).toBe('');
+}, 60_000);
+
+it('scrolls the settings body back to the top when switching tabs', async () => {
+  initClientApi(createFakeKimiWebApi());
+  setKimiClientDeps({ t: (key: string) => key } as never);
+  stopClient = startKimiClient();
+  const host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({
+    render: () =>
+      h(SettingsDialog, {
+        colorScheme: 'light',
+        fontScale: 'medium',
+        notify: false,
+        notifySound: false,
+        onFetchUsage: async () => ({ kind: 'error' }) as never,
+      }),
+  });
+  app.use(i18n);
+  app.use(clientPinia);
+  app.provide(KimiI18nKey, { t: (key: string) => key });
+  app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg') }));
+  app.mount(host);
+  await flush();
+  const body = document.querySelector<HTMLElement>('.settings-dialog .body')!;
+  body.scrollTop = 240;
+  const accountTab = [...document.querySelectorAll<HTMLButtonElement>('.settings-tab-list [role="tab"]')]
+    .find((tab) => tab.textContent?.trim() === 'Account')!;
+  accountTab.click();
+  await flush();
+  expect(accountTab.getAttribute('aria-selected')).toBe('true');
+  expect(body.scrollTop).toBe(0);
 }, 60_000);
 
 it('opens Agent & Sessions on initialTab="agent", scrolls to and highlights running send mode, and switches between Steer and Queue', async () => {
@@ -120,9 +158,9 @@ it('opens Agent & Sessions on initialTab="agent", scrolls to and highlights runn
 
   const control = document.querySelector<HTMLElement>('[aria-label="Send while running"]')!;
   expect(control).not.toBeNull();
-  const row = control.closest<HTMLElement>('.row')!;
+  const row = control.closest<HTMLElement>('[data-setting-highlighted]')!;
   expect(row.getAttribute('data-setting-highlighted')).toBe('true');
-  expect(row.classList.contains('row-highlighted')).toBe(true);
+  expect(row.classList.contains('is-highlighted')).toBe(true);
   expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' });
   expect(scrollIntoView.mock.contexts).toContain(row);
 
@@ -251,15 +289,15 @@ it('groups and filters archived sessions by project under its name, and by sessi
   document.querySelector<HTMLButtonElement>('.archive-toolbar [role="combobox"]')!.click();
   await flush();
   const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
-  expect(options.map(text).slice(1)).toEqual(['/code/gone', 'My app/code/app']);
-  options.find((option) => text(option) === 'My app/code/app')!.click();
+  expect(options.map(text).slice(1)).toEqual(['/code/gone', 'My app']);
+  options.find((option) => text(option) === 'My app')!.click();
   await flush();
 
   expect(groups()).toEqual([[['My app', '/code/app'], ['in a worktree', 'in the main checkout']]]);
   workspacesStore().workspaces = [];
 }, 60_000);
 
-it('shows each archived project path beside its name so two projects named alike stay apart', async () => {
+it('keeps two archived projects named alike as separate filter options', async () => {
   const archived = (title: string, workspaceId: string, cwd: string) => ({
     id: title, title, workspaceId, cwd, archived: true, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
   });
@@ -305,7 +343,7 @@ it('shows each archived project path beside its name so two projects named alike
 
   trigger().click();
   await flush();
-  expect(options().map(text).slice(1)).toEqual(['app/a/app', 'app/b/app']);
+  expect(options().map(text).slice(1)).toEqual(['app', 'app']);
   options()[2]!.click();
   await flush();
 

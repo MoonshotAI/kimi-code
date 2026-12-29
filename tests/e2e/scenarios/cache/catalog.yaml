@@ -153,10 +153,7 @@ entries:
 
   - id: A14
     operation: After crashing during a question, restart with a smaller window and compact before processing the correction
-    promise: breaks
-    break:
-      at: history
-      reason: the smaller window summarizes only completed steps before the interrupted question
+    promise: keeps
     coverage:
       - kind: kap
         test: tests/scenarios/compaction-cache-recovery.test.ts
@@ -612,6 +609,11 @@ sources:
     name: agent-request-metadata
     affects: nothing
     reason: Adds the X-Msh-Client-Metadata request header for attribution and leaves the body, which is what the provider caches, as it was.
+
+  - kind: resolver
+    name: compaction-boundary
+    affects: request
+    entries: [A3, A4, A7, A14, A15]
 
   - kind: resolver
     name: managed-instructions

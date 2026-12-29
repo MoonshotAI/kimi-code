@@ -1,15 +1,24 @@
 import type { Message } from '@moonshot-ai/core/llm/message';
 import type { ModelRequest } from '@moonshot-ai/testkit/model';
 
-import { COMPACTION_TOOL_RESULT_STUB, planCompactionCut } from '#/features/compaction/fullCompactionService';
+import {
+  COMPACTION_TOOL_RESULT_STUB,
+  planCompactionCut,
+  type CompactionCut,
+} from '#/features/compaction/fullCompactionService';
 
 export interface CompactedTools {
   readonly lane: string;
   readonly results: ReadonlyMap<string, string>;
 }
 
-export function capturedTools(history: readonly Message[], lane: string): CompactedTools | undefined {
-  const { anchorIndex, compactedCount } = planCompactionCut(history);
+export function capturedTools(
+  history: readonly Message[],
+  lane: string,
+  cut: CompactionCut = planCompactionCut(history),
+): CompactedTools | undefined {
+  if (cut.toolStubs.length === 0) return undefined;
+  const { anchorIndex, compactedCount } = cut;
   const anchor = history[anchorIndex];
   if (anchor?.role !== 'assistant' || !anchor.toolCalls.length) return undefined;
   const results = new Map<string, string>();

@@ -17,6 +17,7 @@ const requestedEvent = (): LlmRunEvent => ({
   model: 'test-model',
   systemPromptHash: 'sys',
   toolsHash: 'tools',
+  attempt: 1,
   messageCount: 1,
 });
 

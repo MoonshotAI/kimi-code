@@ -459,7 +459,7 @@ test('gives a later call its own card when it reuses the id of a repeated call',
   model.hold('retry').release();
   await finished();
 
-  expect([...lastStatuses(session.updates())]).toEqual([['0:prepare', 'completed'], ['1:reused', 'completed'], ['1:reused:2', 'completed']]);
+  expect([...lastStatuses(session.updates())]).toEqual([['0:prepare', 'completed'], ['1:reused', 'completed'], ['1:reused__2', 'completed']]);
 });
 
 test('creates the card of a repeated call again when the editor loads the session meanwhile', T, async ({ openEditor, model, testHome }) => {
