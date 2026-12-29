@@ -243,6 +243,14 @@ describe('sessionsForView', () => {
     expect(rows[1]).toMatchObject({ id: 's2', workspaceId: 'ws-b', workspaceName: 'Beta' });
   });
 
+  it('carries the pull request so the search dialog can show its number', () => {
+    seedWorkspaces();
+    const pullRequest = { number: 7378, state: 'open' as const, url: 'https://example.test/pull/7378' };
+    sessionsStore().setSessions([{ ...sessionRow('s1'), pullRequest }, sessionRow('s2')]);
+
+    expect(sessionsForView.value.map((row) => row.pullRequest)).toEqual([pullRequest, undefined]);
+  });
+
   it('tags worktree sessions with the environment they actually use', () => {
     seedWorkspaces();
     sessionsStore().setSessions([
