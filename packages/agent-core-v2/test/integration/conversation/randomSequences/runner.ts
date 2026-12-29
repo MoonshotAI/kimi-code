@@ -4,6 +4,7 @@ import { PassThrough, Readable } from 'node:stream';
 import * as fc from 'fast-check';
 import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
+import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
   createFakeModel,
@@ -31,8 +32,21 @@ import { RESUMED_AGENT_COMPACTED } from '../../../harness/resume-twin';
 import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/toolResultShapes';
 import type { RecordedEventEntry } from '../../../snapshot/events';
 import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
+import {
+  findLatestCommittedAssistantIndex,
+  projectCompactionBoundaryMessages,
+} from '#/features/compaction/compactionBoundary';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
-import { type CompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/features/compaction/fullCompactionService';
+import {
+  type CompactionCut,
+  fullCompactionObservedMaxContextTokensByModelKey,
+  planCompactionCut,
+  shrinkCompactionHistoryAfterOverflow,
+} from '#/features/compaction/fullCompactionService';
+import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
+import { protocolKeepsUnsignedThinking } from '#/features/providerCatalog/catalog/protocol/protocol-base';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
+import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -1083,7 +1097,54 @@ export class Conversation {
   }
 
   private planCut(): CompactionCut {
-    return this.agent.get(IAgentFullCompactionService).planCut();
+    const loop = this.loop();
+    const toolSelect = this.agent.get(IAgentToolSelectService);
+    const tokenCounting = this.agent.get(ISessionTokenCountingService);
+    const strategy = new RuntimeCompactionStrategy(() => {
+      const resolved = loop.resolveModelContext();
+      const model = resolved.model;
+      const configured = model.maxInputSize ?? model.maxContextSize ?? 0;
+      const modelAlias = loop.data().modelAlias;
+      const observed =
+        modelAlias === undefined
+          ? undefined
+          : this.agent.get(IAgentStateService).get(fullCompactionObservedMaxContextTokensByModelKey).get(modelAlias);
+      const effectiveMax =
+        observed === undefined ? configured : configured <= 0 ? observed : Math.min(configured, observed);
+      return { ...resolved, model: { ...model, maxContextSize: effectiveMax, maxInputSize: effectiveMax } };
+    });
+    const history = projectCompactionBoundaryMessages([...loop.previewRequestContent().messages]);
+    const requester = loop.loop.baseRequester;
+    const contents = requester === undefined ? undefined : contentsOf(requester);
+    const requiresSignedToolThinking =
+      contents?.protocol?.name === 'anthropic' &&
+      !protocolKeepsUnsignedThinking('anthropic', contents.model?.spec?.name ?? '');
+    const dangling = loop.loop.state.danglingToolCallIds;
+    const stepIndex = findLatestCommittedAssistantIndex(loop.rawHistory());
+    const step = dangling.size === 0 ? undefined : loop.rawHistory()[stepIndex];
+    const hasDanglingToolCalls =
+      dangling.size > 0 &&
+      step?.role === 'assistant' &&
+      step.toolCalls.some((call) => dangling.has(call.id));
+    const requestOverhead = tokenCounting.requestSize({
+      systemPrompt: loop.getSystemPrompt(),
+      tools: toolSelect.defaultTools().filter((tool) => tool.deferred !== true),
+      messages: [],
+    });
+    const preview = loop.previewRequestContent();
+    const previewOverhead = tokenCounting.requestSize({
+      systemPrompt: preview.systemPrompt,
+      tools: preview.tools.filter((tool) => tool.deferred !== true),
+      messages: [],
+    });
+    return planCompactionCut(history, {
+      postCompactionBudget: strategy.postCompactionMessageBudget(Math.max(requestOverhead, previewOverhead)),
+      keepThinking: shouldKeepUnsignedThinking(loop),
+      requiresSignedToolThinking,
+      hasUnloadedDynamicToolCall:
+        toolSelect.enabled() && toolSelect.hasUnloadedDynamicToolCall(history, findLatestCommittedAssistantIndex(history)),
+      hasDanglingToolCalls,
+    });
   }
 
   private observeAutomaticCompaction(): void {
