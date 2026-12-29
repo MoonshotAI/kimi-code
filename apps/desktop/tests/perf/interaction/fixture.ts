@@ -4,6 +4,8 @@ import { createFakeModel, fakeModelConfig, say, type FakeModel, type FakeProvide
 
 import { offlineStubs } from '../../../../../tests/e2e/surfaces/offline';
 
+type Provider = FakeProviderOptions & { prediction?: 'default' };
+
 export interface Workload {
   readonly entry: string;
   readonly emitted: ReadonlyMap<number, readonly number[]>;
@@ -17,7 +19,7 @@ export interface Session extends Workload {
 
 export const current = kimiCliCommand('dist').entry;
 
-export async function withWorkload<T>(entry: string, run: (session: Workload) => Promise<T>, config: FakeProviderOptions = {}): Promise<T> {
+export async function withWorkload<T>(entry: string, run: (session: Workload) => Promise<T>, config: Provider = {}): Promise<T> {
   const home = await createTestHome('interaction');
   const emitted = new Map<number, number[]>();
   const model = createFakeModel({
@@ -29,7 +31,8 @@ export async function withWorkload<T>(entry: string, run: (session: Workload) =>
   });
   try {
     await model.listen();
-    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, config), promptPrediction: { enabled: false } });
+    const provider = fakeModelConfig(model, config);
+    await writeKimiConfig(home.dataDir, config.prediction === 'default' ? provider : { ...provider, promptPrediction: { enabled: false } });
     const result = await run({ home, model, emitted, entry });
     model.verify();
     return result;
@@ -42,7 +45,7 @@ export async function withWorkload<T>(entry: string, run: (session: Workload) =>
   }
 }
 
-export async function withSession<T>(entry: string, run: (session: Session) => Promise<T>, config: FakeProviderOptions = {}) {
+export async function withSession<T>(entry: string, run: (session: Session) => Promise<T>, config: Provider = {}) {
   return withWorkload(entry, async workload => {
     const server = await KapProcess.start({
       home: workload.home,

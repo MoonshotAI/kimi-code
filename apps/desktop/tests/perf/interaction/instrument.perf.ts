@@ -208,3 +208,32 @@ it('requires the selected file and readable content in the same panel', async ()
     await browser.close();
   }
 });
+
+it('requires a decoded, visible thumbnail for the selected screenshot', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const target = { thumbnail: 'layout.png' };
+    await page.setContent(`
+      <div role="list" aria-label="Media rail">
+        <button aria-label="layout.png"><img width="80" height="50"></button>
+      </div>
+    `);
+    expect(await page.evaluate(codingVisible, target)).toBe(false);
+    await page.locator('img').evaluate(async img => {
+      if (!(img instanceof HTMLImageElement)) throw new Error('Expected a thumbnail');
+      img.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="80" height="50"><rect width="80" height="50"/></svg>';
+      await img.decode();
+    });
+    expect(await page.evaluate(codingVisible, { thumbnail: 'other.png' })).toBe(false);
+    const button = page.locator('button');
+    await button.evaluate(el => el.setAttribute('aria-busy', 'true'));
+    expect(await page.evaluate(codingVisible, target)).toBe(false);
+    await button.evaluate(el => el.removeAttribute('aria-busy'));
+    expect(await page.evaluate(codingVisible, target)).toBeGreaterThan(0);
+    await button.evaluate(el => { el.style.visibility = 'hidden'; });
+    expect(await page.evaluate(codingVisible, target)).toBe(false);
+  } finally {
+    await browser.close();
+  }
+});

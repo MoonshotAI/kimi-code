@@ -43,5 +43,5 @@ export async function measureAction(page: Page, action: Action, target: View, pe
   const before = received[0]! + clock.offset - start;
   const after = confirmed - (shown + clock.offset);
   if (uncertainty > 25 || Math.min(before, after) < -uncertainty - 1) throw new Error('Unreliable browser clock alignment');
-  return { received: received[0]!, shown, feedback: shown - received[0]!, before, after, uncertainty };
+  return { received: received[0]!, shown, shownAt: shown + clock.offset, feedback: shown - received[0]!, before, after, uncertainty };
 }
