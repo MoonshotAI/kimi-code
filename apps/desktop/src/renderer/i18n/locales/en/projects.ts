@@ -146,6 +146,7 @@ export default {
   message: {
     from: 'From',
     to: 'To',
+    preparing: 'Preparing message',
     coordinator: 'Coordinator',
     threads: '{n} sub-session | {n} sub-sessions',
     forwardedTo: 'Forwarded to {name}',

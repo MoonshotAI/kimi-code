@@ -146,6 +146,7 @@ export default {
   message: {
     from: '来自',
     to: '发给',
+    preparing: '准备发送消息',
     coordinator: '协调者',
     threads: '{n} 个子会话',
     forwardedTo: '已转发给 {name}',

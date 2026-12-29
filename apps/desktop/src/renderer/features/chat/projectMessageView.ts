@@ -3,6 +3,7 @@ import type { ChatTurn, ProjectMessageTurnData } from '../../core/client/types';
 import { joinLines } from '../projects/titleSpacing';
 
 export type ProjectMessagePeer =
+  | { kind: 'unknown' }
   | { kind: 'coordinator' }
   | { kind: 'thread'; threadId: string; title: string }
   | { kind: 'threads'; count: number; threadIds: string[] };

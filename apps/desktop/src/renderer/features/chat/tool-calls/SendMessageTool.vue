@@ -4,15 +4,17 @@ import type { ToolCall } from '../../../core/client/types';
 import ProjectMessage from '../ProjectMessage.vue';
 import { useProjectChatContext } from '../projectChatContext';
 import { isCoordinatorAgent, type ProjectMessagePeer, type ProjectMessageView } from '../projectMessageView';
-import { sentMessage } from '../projectTools';
+import { sentMessage, sentRecipients } from '../projectTools';
 
 const props = defineProps<{ tool: ToolCall }>();
 
 const context = useProjectChatContext();
 const sent = computed(() => sentMessage(props.tool));
+const to = computed(() => sentRecipients(props.tool) ?? []);
 const peer = computed<ProjectMessagePeer>(() => {
-  const [first = '', ...others] = sent.value.to;
-  if (others.length > 0) return { kind: 'threads', count: sent.value.to.length, threadIds: sent.value.to };
+  if (to.value.length === 0) return { kind: 'unknown' };
+  const [first = '', ...others] = to.value;
+  if (others.length > 0) return { kind: 'threads', count: to.value.length, threadIds: to.value };
   return isCoordinatorAgent(first) ? { kind: 'coordinator' } : { kind: 'thread', threadId: first, title: context.titleOf(first) };
 });
 const waiting = computed(() => context.queuedFor(sent.value.id));
