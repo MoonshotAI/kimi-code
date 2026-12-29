@@ -136,7 +136,6 @@ import { buildDaemonFileUrl } from '@moonshot-ai/agent-core-v2/agent/media/media
 import { join } from 'node:path';
 
 import { workDirToPin } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
-import { ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import { IEventDispatcher } from '@moonshot-ai/agent-core-v2/state/eventDispatcher';
 import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/handler';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
@@ -2684,7 +2683,6 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     const agentId = agentContextOf(agent).agentId;
     const dispatcher = agent.accessor.get(IEventDispatcher);
     const clear = (): boolean => loop.messages().length === 0 || loop.replaceHistory([], 'clear', () => {
-      void dispatcher.dispatch(new ContextClear({ agentId }));
       void dispatcher.dispatch(new AgentStatusUpdated({ agentId, contextTokens: 0 }));
     });
     if (clear()) return;

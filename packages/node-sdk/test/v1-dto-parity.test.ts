@@ -1,19 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Event as EngineEvent } from '@moonshot-ai/agent-core-v2/events';
 import type { AgentReplayRecordPayload as EngineReplayPayload } from '@moonshot-ai/agent-core-v2/agent/replayBuilder/types';
 import type { AgentStatusUpdatedEvent as EngineAgentStatusUpdatedEvent } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageEvents';
 import type { UsageStatus as EngineUsageStatus } from '@moonshot-ai/agent-core-v2/features/usage/agent/usage';
-import type {
-  AssistantDeltaEvent as EngineAssistantDeltaEvent,
-  ThinkingDeltaEvent as EngineThinkingDeltaEvent,
-  TurnStartedEvent as EngineTurnStartedEvent,
-  TurnStepCompletedEvent as EngineTurnStepCompletedEvent,
-  TurnStepInterruptedEvent as EngineTurnStepInterruptedEvent,
-  TurnStepRetryingEvent as EngineTurnStepRetryingEvent,
-  TurnStepStartedEvent as EngineTurnStepStartedEvent,
-  TurnStepStreamResetEvent as EngineTurnStepStreamResetEvent,
-} from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import type { TurnEndedEvent as EngineTurnEndedEvent } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type {
   McpServerStatusEvent as EngineMcpServerStatusEvent,
@@ -46,18 +35,9 @@ type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B 
   : false;
 type Assert<T extends true> = T;
 
-type _Event = Assert<Equal<Own.Event, EngineEvent>>;
-type _PublicEvent = Assert<Equal<SdkEvent, EngineEvent>>;
+type _PublicEvent = Assert<Equal<SdkEvent, Own.Event>>;
 type _UsageStatus = Assert<Equal<Own.UsageStatus, EngineUsageStatus>>;
 type _TurnEnded = Assert<Equal<Own.TurnEndedEvent, EngineTurnEndedEvent>>;
-type _TurnStarted = Assert<Equal<Own.TurnStartedEvent, EngineTurnStartedEvent>>;
-type _StepStarted = Assert<Equal<Own.TurnStepStartedEvent, EngineTurnStepStartedEvent>>;
-type _StepCompleted = Assert<Equal<Own.TurnStepCompletedEvent, EngineTurnStepCompletedEvent>>;
-type _StepRetrying = Assert<Equal<Own.TurnStepRetryingEvent, EngineTurnStepRetryingEvent>>;
-type _StepInterrupted = Assert<Equal<Own.TurnStepInterruptedEvent, EngineTurnStepInterruptedEvent>>;
-type _StepStreamReset = Assert<Equal<Own.TurnStepStreamResetEvent, EngineTurnStepStreamResetEvent>>;
-type _AssistantDelta = Assert<Equal<Own.AssistantDeltaEvent, EngineAssistantDeltaEvent>>;
-type _ThinkingDelta = Assert<Equal<Own.ThinkingDeltaEvent, EngineThinkingDeltaEvent>>;
 type _AgentStatus = Assert<Equal<Own.AgentStatusUpdatedEvent, EngineAgentStatusUpdatedEvent>>;
 type _ToolCallStarted = Assert<Equal<Own.ToolCallStartedEvent, EngineToolCallStartedEvent>>;
 type _ToolCallDelta = Assert<Equal<Own.ToolCallDeltaEvent, EngineToolCallDeltaEvent>>;
@@ -90,20 +70,17 @@ type _SdkMessage = Assert<Equal<Own.SdkMessage, EngineSdkMessage>>;
 describe('node-sdk self-owned v1 DTO parity', () => {
   it('keeps strict compile-time type identity with engine v1 contracts', () => {
     const checks: [
-      _Event, _PublicEvent, _UsageStatus, _TurnEnded, _TurnStarted, _StepStarted, _StepCompleted,
-      _StepRetrying, _StepInterrupted, _StepStreamReset, _AssistantDelta, _ThinkingDelta,
+      _PublicEvent, _UsageStatus, _TurnEnded,
       _AgentStatus, _ToolCallStarted, _ToolCallDelta, _ToolUpdated, _ToolListUpdated,
       _McpServerStatus, _HookResult, _AutoReview, _SkillActivated, _ToolInputDisplay,
       _ReplayNonMessage, _SdkReplayCoversEngine, _SdkContextCoversEngine, _PromptOriginHasBackgroundTask,
       _McpOAuthData, _ContentPart, _Role, _ToolCall, _ThinkingEffort, _SdkMessage,
     ] = [
       true, true, true, true, true, true, true,
-      true, true, true, true, true,
-      true, true, true, true, true,
-      true, true, true, true, true,
-      true, true, true, true,
       true, true, true, true, true, true,
+      true, true, true, true, true,
+      true, true, true, true, true,
     ];
-    expect(checks).toHaveLength(32);
+    expect(checks).toHaveLength(23);
   });
 });

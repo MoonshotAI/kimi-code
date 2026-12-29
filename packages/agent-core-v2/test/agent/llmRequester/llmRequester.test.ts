@@ -11,7 +11,7 @@ import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
+import { onLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import type { ILogger as Logger, LogPayload } from '#/_base/log/log';
@@ -356,12 +356,25 @@ describe('LLMRequester service migration coverage', () => {
 
     it('preserves indexed tool-call deltas through AgentLoopService protocol events', async () => {
       const deltas: Array<Record<string, unknown>> = [];
-      subscribeLegacyTurnEvents(ctx.get(IEventBus), {
-        agentId: 'main', onEvent: (event) => {
-          if (event.type !== 'tool.call.delta') return;
-          const { type: _type, ...fields } = event;
-          deltas.push(fields);
-        },
+      onLoopEvent(ctx.get(IEventBus), 'llm.delta.part', ({ turnId, part }, envelope) => {
+        if (part.type === 'function') {
+          deltas.push({
+            time: envelope.time,
+            agentId: envelope.agentId,
+            turnId,
+            toolCallId: part.id,
+            ...(part.name === undefined ? {} : { name: part.name }),
+            ...((part.arguments === undefined || part.arguments === null) ? {} : { argumentsPart: part.arguments }),
+          });
+        } else if (part.type === 'tool_call_part' && part.toolCallId !== undefined) {
+          deltas.push({
+            time: envelope.time,
+            agentId: envelope.agentId,
+            turnId,
+            toolCallId: part.toolCallId,
+            ...((part.argumentsPart === undefined || part.argumentsPart === null) ? {} : { argumentsPart: part.argumentsPart }),
+          });
+        }
       });
       await ctx.rpc.setPermission({ mode: 'auto' });
       await ctx.rpc.registerTool({

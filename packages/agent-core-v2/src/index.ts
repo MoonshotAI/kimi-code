@@ -36,7 +36,6 @@ export {
 } from '#/_base/di/fiber';
 export { Service } from '#/_base/di/service';
 export * from './errors';
-export * from './events';
 export * from '#/environment/environment';
 export * from '#/app/environment/environment';
 export * from '#/app/environment/environmentService';
@@ -680,7 +679,6 @@ export {
 } from '#/agent/loop/outcome';
 export * from '#/session/requestAttribution/requestAttribution';
 export * from '#/session/requestAttribution/requestAttributionService';
-export * from '#/agent/loop/legacyTurnEventProjector';
 export * from '#/agent/loop/loop';
 export * from '#/agent/loop/loopService';
 export * from '#/features/interruptionReminder/interruptionReminder';
