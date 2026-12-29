@@ -47,7 +47,7 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.2",
-    "@changesets/changelog-github": "0.7.0",
+    "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "2.30.0",
     "@iconify-json/material-icon-theme": "^1.2.70",
     "@iconify-json/ri": "^1.2.10",
