@@ -39,6 +39,7 @@ export default {
     unknown: '{n} other items',
   },
   debug: {
+    requestTitle: 'Model request',
     systemPrompt: 'System prompt',
     toolDefinitions: 'Tool definitions',
     sectionsCount: '{n} sections',

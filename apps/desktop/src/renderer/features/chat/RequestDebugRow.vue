@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { formatStepMs, formatTokens, requestCacheHitRate, requestInputTotal, requestTps } from '../../core/lib';
 import type { ConversationRequestDebug } from '../../core/conversation';
+import { Icon } from '../../ui';
+import ToolDisclosure from './tool-calls/ToolDisclosure.vue';
+import ToolPanel from './tool-calls/ToolPanel.vue';
 
 const props = defineProps<{
   debug: ConversationRequestDebug;
 }>();
+
+const { t } = useI18n();
+const open = ref(false);
 
 const summary = computed(() => {
   const { usage, timing, finish_reason: finishReason } = props.debug;
@@ -22,11 +29,8 @@ const summary = computed(() => {
   return parts.join(' · ');
 });
 
-const identity = computed(() => {
-  const { provider, protocol, model, request_id: requestId, thinking_effort: thinkingEffort } = props.debug;
-  const source = [provider, model].filter((part): part is string => part !== undefined).join('/');
-  return [source, thinkingEffort, protocol, requestId].filter((part): part is string => part !== undefined && part !== '').join(' · ');
-});
+const modelTitle = computed(() => props.debug.model || t('inspector.debug.requestTitle'));
+const rowMeta = computed(() => [props.debug.provider, summary.value].filter(Boolean).join(' · '));
 
 const detail = computed(() => {
   const { usage, timing, provider, protocol, model, request_id: requestId, thinking_effort: thinkingEffort } = props.debug;
@@ -37,28 +41,24 @@ const detail = computed(() => {
     ...Object.entries(usage ?? {}).map(([name, tokens]) => `${name} ${tokens}`),
   ].join('\n');
 });
+const panelText = computed(() => [summary.value, detail.value].filter(Boolean).join('\n\n'));
 </script>
 
 <template>
-  <div class="request-debug" role="note" :title="detail">
-    <div class="request-debug-line">{{ summary }}</div>
-    <div v-if="identity !== ''" class="request-debug-line">{{ identity }}</div>
-  </div>
+  <ToolDisclosure
+    class="request-debug"
+    status="ok"
+    :open="open"
+    :expandable="true"
+    @toggle="open = !open"
+  >
+    <template #leading><Icon name="bug" size="sm" /></template>
+    <span class="tl-name">{{ modelTitle }}</span>
+    <span v-if="rowMeta" class="tl-dim">{{ rowMeta }}</span>
+    <template #body>
+      <ToolPanel :copy-text="panelText" scroll>
+        <pre class="tp-pre">{{ panelText }}</pre>
+      </ToolPanel>
+    </template>
+  </ToolDisclosure>
 </template>
-
-<style scoped>
-.request-debug {
-  margin-top: 2px;
-  color: var(--color-text-faint);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  user-select: text;
-}
-
-.request-debug-line {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-</style>

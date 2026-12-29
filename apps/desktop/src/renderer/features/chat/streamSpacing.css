@@ -53,3 +53,7 @@
 :is(.ar-body-inner) .tool-line + .context-cue-row {
   margin-top: var(--tool-row-item-gap);
 }
+
+.history-row > :is(.tool-line, .think, .request-debug) + .request-debug {
+  margin-top: var(--tool-row-item-gap);
+}

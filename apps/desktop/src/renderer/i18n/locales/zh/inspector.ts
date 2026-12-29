@@ -39,6 +39,7 @@ export default {
     unknown: '{n} 项其他内容',
   },
   debug: {
+    requestTitle: '模型请求',
     systemPrompt: '系统提示词',
     toolDefinitions: '工具定义',
     sectionsCount: '{n} 个章节',
