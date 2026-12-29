@@ -1,8 +1,10 @@
-import { createMaxStepsExceededError } from '@moonshot-ai/core/loop/index';
+import { createMaxStepsExceededError, type LoopTurn } from '@moonshot-ai/core/loop/index';
 import { describe, expect, it } from 'vitest';
 
-import { userCancellationReason } from '#/_base/utils/abort';
-import { turnEndedFactsOf } from '#/agent/loop/outcome';
+import { Error2 } from '#/_base/errors/errors';
+import { abortError, userCancellationReason } from '#/_base/utils/abort';
+import { createMaxStepsExceededError as createLoopMaxStepsError, type TurnResult } from '#/agent/loop/loop';
+import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, turnInterruptReason, type TurnInterruptReason } from '#/agent/loop/outcome';
 import { ErrorCodes } from '#/errors';
 
 describe('turnEndedFactsOf', () => {
@@ -56,5 +58,56 @@ describe('turnEndedFactsOf', () => {
       { type: 'turn.ended', turnId: 6, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' } } },
       'req_ignored',
     )).toBe(false);
+  });
+});
+
+describe('turnInterruptReason', () => {
+  type InterruptibleTurnResult = Extract<TurnResult, { readonly type: 'cancelled' | 'failed' | 'blocked' }>;
+
+  it.each<[string, InterruptibleTurnResult, TurnInterruptReason]>([
+    ['user cancellation', { type: 'cancelled', steps: 1, reason: userCancellationReason() }, 'user_cancelled'],
+    ['non-user abort error', { type: 'cancelled', steps: 1, reason: abortError('Steered') }, 'aborted'],
+    ['cancelled without reason', { type: 'cancelled', steps: 0, reason: undefined }, 'aborted'],
+    ['blocked result', { type: 'blocked', steps: 0, error: new Error2(ErrorCodes.PROMPT_BLOCKED, 'no') }, 'blocked'],
+    ['blocked result with internal error', { type: 'blocked', steps: 0, error: createLoopMaxStepsError(5) }, 'blocked'],
+    ['max steps exceeded', { type: 'failed', steps: 5, error: createLoopMaxStepsError(5) }, 'max_steps'],
+    ['provider filtered Error2', { type: 'failed', steps: 2, error: new Error2(ErrorCodes.PROVIDER_FILTERED, 'filtered') }, 'filtered'],
+    ['generic Error2', { type: 'failed', steps: 2, error: new Error2(ErrorCodes.INTERNAL, 'boom') }, 'error'],
+    ['plain Error', { type: 'failed', steps: 2, error: new Error('boom') }, 'error'],
+    ['non-Error failure', { type: 'failed', steps: 2, error: 'boom' }, 'error'],
+    ['missing error', { type: 'failed', steps: 2, error: undefined }, 'error'],
+    ['non-Error2 coded object', { type: 'failed', steps: 2, error: { code: ErrorCodes.PROVIDER_FILTERED, message: 'filtered' } }, 'error'],
+  ])('maps %s to %s', (_label, result, expected) => {
+    expect(turnInterruptReason(result)).toBe(expected);
+  });
+});
+
+describe('isRecordedTurnEndedEnvelope', () => {
+  const turnView = (overrides: Partial<LoopTurn> = {}): LoopTurn => ({
+    id: 2,
+    kind: 'prompt',
+    trigger: 'normal',
+    step: 1,
+    bypassMaxSteps: false,
+    promptOnly: false,
+    pending: [],
+    starting: false,
+    startBlocked: false,
+    gatePassed: true,
+    promptIds: [],
+    ...overrides,
+  });
+
+  it('accepts gate-passed and turn.starting-blocked turns and drops unstarted turns', () => {
+    expect(isRecordedTurnEndedEnvelope({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' } }, turnView())).toBe(true);
+    expect(isRecordedTurnEndedEnvelope(
+      { type: 'turn.ended', turnId: 2, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' } } },
+      turnView({ starting: true, startBlocked: true, gatePassed: false }),
+    )).toBe(true);
+    expect(isRecordedTurnEndedEnvelope(
+      { type: 'turn.ended', turnId: 2, outcome: { type: 'aborted', reason: userCancellationReason() } },
+      turnView({ starting: true, gatePassed: false }),
+    )).toBe(false);
+    expect(isRecordedTurnEndedEnvelope({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' } }, undefined)).toBe(false);
   });
 });

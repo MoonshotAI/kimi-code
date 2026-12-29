@@ -9,7 +9,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { AgentLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextFoldEvents';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
 import { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
@@ -215,20 +215,21 @@ describe('memory dispatcher specifics', () => {
         (event) => seen.push(event),
       );
       await new Promise<void>((resolve) => setImmediate(resolve));
-      main.accessor.get(IEventBus).publish(new TurnPrompt({
+      main.accessor.get(IEventBus).publish(new ContextAppendMessage({
         agentId: 'main',
-        turnId: 1,
-        input: [{ type: 'text', text: '<notification>internal only</notification>' }],
-        origin: { kind: 'task', taskId: 'task_1', status: 'completed', notificationId: 'task:task_1:completed' },
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: '<notification>internal only</notification>' }],
+          origin: { kind: 'task', taskId: 'task_1', status: 'completed', notificationId: 'task:task_1:completed' },
+        },
       }));
       await vi.waitFor(() => {
         expect(direct).toHaveLength(1);
       }, { timeout: 1000 });
       expect(seen).toHaveLength(1);
       expect(seen[0]).toMatchObject({
-        type: 'turn.prompt',
-        turnId: 1,
-        input: [{ type: 'text', text: '<notification>internal only</notification>' }],
+        type: 'context.append_message',
+        message: { content: [{ type: 'text', text: '<notification>internal only</notification>' }] },
       });
     } finally {
       await klient.close();

@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { EVENT2_REGISTRY, registerEvent2Class } from '#/app/event/event2';
+import { EVENT2_REGISTRY } from '#/app/event/event2';
 
 import {
   asJsonSchema,
@@ -903,14 +903,11 @@ export async function buildWireManifest(): Promise<string> {
     WIRE_PROTOCOL_VERSION: string;
   };
 
-  const { ContextAppendLoopEvent, ContextApplyCompaction, ContextClear, ContextUndo } = await import('#/agent/contextMemory/contextEvents');
-  const { TurnEnded, TurnPrompt, TurnSteer } = await import('#/agent/loop/turnOps');
-  const protocolEvents = [ContextAppendLoopEvent, TurnPrompt, TurnSteer, TurnEnded, ContextApplyCompaction, ContextClear, ContextUndo];
-  for (const cls of protocolEvents) {
-    registerEvent2Class(cls);
-  }
-  const protocolTypes = protocolEvents.map((cls) => cls.type);
-  const entries = [...EVENT2_REGISTRY.values()]
+  const { ContextApplyCompaction, ContextClear } = await import('#/agent/contextMemory/contextFoldEvents');
+  const { WIRE_LOOP_PROTOCOL_RECORDS } = await import('#/wire/v1x/loopRecords');
+  const protocolEvents = [...WIRE_LOOP_PROTOCOL_RECORDS, ContextApplyCompaction, ContextClear];
+  const protocolTypes: readonly string[] = protocolEvents.map((cls) => cls.type);
+  const entries = [...EVENT2_REGISTRY.values(), ...WIRE_LOOP_PROTOCOL_RECORDS]
     .filter((cls) => cls.durable)
     .toSorted((a, b) => a.type.localeCompare(b.type));
   const migrationChain = scanMigrationChain();
@@ -945,7 +942,7 @@ export async function buildWireManifest(): Promise<string> {
     info.blobs.sort();
   }
 
-  const unregistered = [...durableTypes].filter((type) => !EVENT2_REGISTRY.has(type));
+  const unregistered = [...durableTypes].filter((type) => !EVENT2_REGISTRY.has(type) && !protocolTypes.includes(type));
   if (unregistered.length > 0) {
     console.error(
       `[gen-wire-manifest] declared durable but never registered (no fold, not in EVENT2_REGISTRY): ${unregistered.toSorted().join(', ')}`,

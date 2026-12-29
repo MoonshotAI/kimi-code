@@ -1,4 +1,4 @@
-import type { Cause, LoopEmitted, StepOutcome, TurnOutcome } from '@moonshot-ai/core/loop/index';
+import type { Cause, LoopEmitted, LoopTurn, StepOutcome, TurnOutcome } from '@moonshot-ai/core/loop/index';
 
 import { CoreErrors } from '#/_base/errors/codes';
 import { Error2, isError2 } from '#/_base/errors/errors';
@@ -6,6 +6,8 @@ import { fromErrorPayload, isCodedError, toKimiErrorPayload, type KimiErrorPaylo
 import { isUserCancellation } from '#/_base/utils/abort';
 import { PromptErrors } from '#/agent/prompt/errors';
 import { ErrorCodes } from '#/errors';
+import type { WireRecord } from '#/wire/record';
+import { isUndoAnchorTurnPrompt, type TurnPromptAnchorInput } from '#/wire/v1x/undo1x';
 
 import { isMaxStepsExceededError, type TurnResult } from './loop';
 
@@ -23,6 +25,14 @@ export interface TurnEndedFacts {
 
 export function isTurnStartingBlocked(outcome: TurnOutcome): outcome is Extract<TurnOutcome, { type: 'blocked' }> {
   return outcome.type === 'blocked' && outcome.at === 'turn.starting';
+}
+
+export function isRecordedTurnEndedEnvelope(
+  event: Extract<LoopEmitted, { type: 'turn.ended' }>,
+  turn: LoopTurn | undefined,
+): boolean {
+  if (turn?.id !== event.turnId) return false;
+  return isTurnStartingBlocked(event.outcome) || turn.gatePassed;
 }
 
 export function stepStopReason(outcome: StepOutcome): string | undefined {
@@ -120,4 +130,60 @@ function failureInterruptReason(error: unknown): TurnInterruptReason {
   if (isMaxStepsExceededError(error)) return 'max_steps';
   if (isError2(error) && error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
   return 'error';
+}
+
+export interface RecordedTurnEnd {
+  readonly turnId: number;
+  readonly reason: TurnEndReason;
+}
+
+export function lastRecordedTurnEnd(records: readonly WireRecord[]): RecordedTurnEnd | undefined {
+  let nextTurnId = 0;
+  let lastEnded: RecordedTurnEnd | undefined;
+  let anchorTurnIds: readonly number[] = [];
+  for (const record of records) {
+    switch (record.type) {
+      case 'context.append_loop_event': {
+        const event = record['event'] as { readonly type?: unknown; readonly turnId?: unknown } | undefined;
+        if (event === undefined || event.type === 'tool.result' || typeof event.turnId !== 'string') break;
+        const turnId = Number.parseInt(event.turnId, 10);
+        if (!Number.isInteger(turnId)) break;
+        if (turnId >= nextTurnId) nextTurnId = turnId + 1;
+        if (lastEnded !== undefined && turnId > lastEnded.turnId) lastEnded = undefined;
+        break;
+      }
+      case 'turn.prompt': {
+        const rawTurnId = record['turnId'];
+        const assigned = typeof rawTurnId === 'number' ? rawTurnId : nextTurnId;
+        nextTurnId = Math.max(nextTurnId, assigned + 1);
+        if (isUndoAnchorTurnPrompt(record as unknown as TurnPromptAnchorInput)) anchorTurnIds = [...anchorTurnIds, assigned];
+        break;
+      }
+      case 'context.undo': {
+        const rawCount = record['count'];
+        if (typeof rawCount !== 'number' || !Number.isInteger(rawCount) || rawCount <= 0) break;
+        const firstRemoved = anchorTurnIds[anchorTurnIds.length - rawCount];
+        anchorTurnIds = anchorTurnIds.slice(0, Math.max(0, anchorTurnIds.length - rawCount));
+        if (lastEnded !== undefined && (firstRemoved === undefined || lastEnded.turnId >= firstRemoved)) lastEnded = undefined;
+        break;
+      }
+      case 'context.apply_compaction':
+      case 'context.clear':
+        anchorTurnIds = [];
+        break;
+      case 'turn.ended': {
+        if (record['promptIds'] !== undefined) break;
+        const turnId = record['turnId'];
+        const reason = record['reason'];
+        if (typeof turnId !== 'number' || !isTurnEndReason(reason)) break;
+        lastEnded = { turnId, reason };
+        break;
+      }
+    }
+  }
+  return lastEnded;
+}
+
+function isTurnEndReason(value: unknown): value is TurnEndReason {
+  return value === 'completed' || value === 'cancelled' || value === 'failed' || value === 'blocked';
 }

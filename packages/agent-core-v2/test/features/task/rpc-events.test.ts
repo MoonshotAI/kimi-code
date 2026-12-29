@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { type AgentTaskInfo, IAgentTaskService } from '#/features/task/agent/task';
-import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
+import { ContextAppendMessage } from '#/agent/contextMemory/contextFoldEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';

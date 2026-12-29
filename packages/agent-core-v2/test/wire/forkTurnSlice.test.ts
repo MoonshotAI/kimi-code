@@ -1,7 +1,8 @@
 import { restore1x } from '../wire/v1x/restore';
 import { describe, expect, it } from 'vitest';
 
-import { foldWireRecords } from '#/agent/replayBuilder/fold';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import { decode1xRecords } from '#/wire/v1x/index';
 
 import {
   sliceMainRecordsAtTurn,
@@ -287,10 +288,11 @@ describe('sliceMainRecordsAtTurn', () => {
     const normalized = normalizeLegacyTurnSteerRecords(restored);
     const fork = sliceMainRecordsAtTurn(normalized, 'example-source', 4).records;
     for (const records of [normalized, fork, JSON.parse(JSON.stringify(fork)) as WireRecord[]]) {
-      const users = foldWireRecords(records).replay.flatMap((record) =>
-        record.type === 'message' && record.message.role === 'user' && record.message.origin?.kind !== 'injection'
-          ? [{ content: record.message.content, turnId: record.turnId }] : [],
-      );
+      const users = decode1xRecords(records).frames.flatMap((frame) => {
+        const event = frame.event as Extract<LoopEmitted, { type: 'message.appended' }>;
+        return frame.event.type === 'message.appended' && event.message.role === 'user' && (event.message.attributes?.origin as { kind?: string } | undefined)?.kind !== 'injection'
+          ? [{ content: event.message.content, turnId: event.turnId }] : [];
+      });
       expect(users).toEqual(['A', 'C', 'C1', 'C2'].map((text, index) => ({
         content: [{ type: 'text', text }], turnId: [0, 2, 3, 4][index],
       })));
@@ -334,11 +336,12 @@ describe('sliceMainRecordsAtTurn', () => {
       restore1x(records).input.messages!.flatMap((message) =>
         message.role === 'user' ? [(message.content[0] as { text?: string }).text!] : [],
       );
-    const replayUsers = (records: readonly WireRecord[]) => foldWireRecords(records).replay.flatMap((record) =>
-      record.type === 'message' && record.message.role === 'user'
-        ? [{ text: (record.message.content[0] as { text?: string }).text, turnId: record.turnId }]
-        : [],
-    );
+    const replayUsers = (records: readonly WireRecord[]) => decode1xRecords(records).frames.flatMap((frame) => {
+      const event = frame.event as Extract<LoopEmitted, { type: 'message.appended' }>;
+      return frame.event.type === 'message.appended' && event.message.role === 'user'
+        ? [{ text: (event.message.content[0] as { text?: string }).text, turnId: event.turnId }]
+        : [];
+    });
 
     for (const scenario of scenarios) {
       const label = JSON.stringify(scenario);
@@ -413,7 +416,7 @@ describe('sliceMainRecordsAtTurn', () => {
       ended(7),
     ];
     expect(replayUsers(modernNotify)).toEqual([
-      { text: 'same', turnId: undefined },
+      { text: 'same', turnId: 0 },
       { text: 'same', turnId: 7 },
     ]);
     expect(sliceMainRecordsAtTurn(modernNotify, 'session_source', 7).records).toEqual(modernNotify);
@@ -426,7 +429,7 @@ describe('sliceMainRecordsAtTurn', () => {
         ended(7),
       ];
       expect(replayUsers(modernStrongId)).toEqual([
-        { text: 'same', turnId: undefined },
+        { text: 'same', turnId: 0 },
         { text: 'same', turnId: 7 },
       ]);
       expect(sliceMainRecordsAtTurn(modernStrongId, 'session_source', 7).records).toEqual(modernStrongId);

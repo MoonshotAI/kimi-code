@@ -1,6 +1,4 @@
-import { registerEvent2Class } from '#/app/event/event2';
 import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
-import { TurnEnded, TurnPrompt } from '#/agent/loop/turnOps';
 import type { LlmResolver } from '@moonshot-ai/core/llm/policy/resolver';
 import type { LlmRequest } from '@moonshot-ai/core/llm/request';
 import { requestSourceOf } from './requesterContract';
@@ -15,9 +13,6 @@ import {
 import type { AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import type { StepReason, TurnTrigger } from '#/session/requestAttribution/attributionFacts';
-
-registerEvent2Class(TurnPrompt);
-registerEvent2Class(TurnEnded);
 
 export { turnTriggerOf, userInputIdOf } from '#/session/requestAttribution/attributionFacts';
 export type { StepReason, TurnTrigger } from '#/session/requestAttribution/attributionFacts';

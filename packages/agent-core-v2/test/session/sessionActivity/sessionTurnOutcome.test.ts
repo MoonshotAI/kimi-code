@@ -1,13 +1,12 @@
 import { finishWith, held, say } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
 
-import { CRASHED } from '@moonshot-ai/core/loop/index';
 
 import { abortError } from '#/_base/utils/abort';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { lastRecordedTurnEnd } from '#/session/sessionActivity/recordedTurnOutcome';
+import { lastRecordedTurnEnd } from '#/agent/loop/outcome';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
-import type { CanonicalEvent, CanonicalReplayFrame } from '#/wire/v1x/index';
+import type { WireRecord } from '#/wire/record';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 
@@ -104,23 +103,27 @@ describe('SessionActivityView and SessionOutcomeMirror (testkit engine)', () => 
 });
 
 describe('lastRecordedTurnEnd', () => {
-  const frame = (seq: number, event: CanonicalEvent): CanonicalReplayFrame => ({ seq, time: seq, event });
+  const doneTurn = (turnId: number): WireRecord[] => [
+    { type: 'turn.prompt', agentId: 'main', turnId, promptId: `p${turnId}`, input: [{ type: 'text', text: 'hi' }], origin: { kind: 'user' }, trigger: 'normal' },
+    { type: 'context.append_loop_event', agentId: 'main', event: { type: 'step.begin', turnId: String(turnId), step: 1 } },
+    { type: 'turn.ended', agentId: 'main', turnId, reason: 'completed' },
+  ];
 
-  base('returns the last settled turn while skipping unrecorded normal blocked turns and crashed aborts', () => {
-    const frames: CanonicalReplayFrame[] = [
-      frame(1, { type: 'turn.started', turnId: 0, trigger: 'normal', promptIds: ['p0'] }),
-      frame(2, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' }, durationMs: 10 }),
-      frame(3, { type: 'turn.started', turnId: 1, trigger: 'normal', promptIds: ['p1'] }),
-      frame(4, { type: 'turn.ended', turnId: 1, outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'hook', reason: 'blocked' } } }),
-    ];
-    expect(lastRecordedTurnEnd(frames)).toEqual({ turnId: 0, outcome: { type: 'done' } });
+  base('tracks only the latest settled turn across crashes, start-blocks, and undo', () => {
+    expect(lastRecordedTurnEnd(doneTurn(0))).toEqual({ turnId: 0, reason: 'completed' });
 
-    const crashed = [
-      ...frames,
-      frame(5, { type: 'turn.started', turnId: 2, trigger: 'normal', promptIds: ['p2'] }),
-      frame(6, { type: 'turn.ended', turnId: 2, outcome: { type: 'aborted', reason: CRASHED } }),
-    ];
-    expect(lastRecordedTurnEnd(crashed)).toEqual({ turnId: 0, outcome: { type: 'done' } });
+    const killedTail = [...doneTurn(0), ...doneTurn(1).slice(0, 2)];
+    expect(lastRecordedTurnEnd(killedTail)).toBeUndefined();
+
+    const promptOnlyTail = [...doneTurn(0), doneTurn(1)[0]!];
+    expect(lastRecordedTurnEnd(promptOnlyTail)).toEqual({ turnId: 0, reason: 'completed' });
+    expect(lastRecordedTurnEnd([...promptOnlyTail, { type: 'context.undo', agentId: 'main', count: 1 }])).toEqual({ turnId: 0, reason: 'completed' });
+
+    const undoneSettled = [...doneTurn(0), ...doneTurn(1), { type: 'context.undo', agentId: 'main', count: 1 }];
+    expect(lastRecordedTurnEnd(undoneSettled)).toBeUndefined();
+
+    const startBlocked = [...doneTurn(0), { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'blocked', promptIds: ['p1'] }];
+    expect(lastRecordedTurnEnd(startBlocked)).toEqual({ turnId: 0, reason: 'completed' });
     expect(lastRecordedTurnEnd([])).toBeUndefined();
   });
 });

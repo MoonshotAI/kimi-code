@@ -48,7 +48,10 @@ import { createUserMessage,
   type ToolDescription as Tool,
   type UserMessage } from '@moonshot-ai/core/llm/message';
 import { BugIndicatingError, ErrorCodes, Error2, isError2 } from '#/errors';
-import { turnStartingBlockedError } from '#/agent/loop/outcome';
+import { turnStartingBlockedError,
+  lastRecordedTurnEnd,
+  type RecordedTurnEnd,
+} from '#/agent/loop/outcome';
 import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
 import { newMessageId } from '#/agent/contextMemory/messageId';
 import { type PromptOrigin } from '#/agent/contextMemory/types';
@@ -120,7 +123,6 @@ import { IAgentLoopSeed,
   type PromptSnapshot,
   type SteerResult,
   type TurnResult } from './loop';
-import { TurnCancel, turnKey } from './turnOps';
 import { createLoop,
   createMaxStepsHook,
   pairedRequestMessages,
@@ -217,6 +219,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly profileAdapter: AgentLoopProfileAdapter;
   private restoredCache: { readonly source: readonly WireRecord[]; readonly decoded: Decoded1x } | undefined;
   private attributionJournal: readonly WireRecord[] | undefined;
+  private lastRecordedTurnEnd: RecordedTurnEnd | undefined;
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
@@ -392,7 +395,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         this.acpTurnRunner?.release(event.taskId);
       }
     });
-    this.states.contributeState(turnKey);
     this.states.contributeState(loopDisposingKey);
     this._register(this.dispatcher.afterRestore('loop.profile', async () => {
       this.profileAdapter.restore(this.restoreWire().decoded);
@@ -436,6 +438,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.decodeRestorable().frames;
   }
 
+  lastRecordedTurnOutcome(): RecordedTurnEnd | undefined {
+    return this.lastRecordedTurnEnd;
+  }
+
   restoredJournalRecords(): readonly unknown[] {
     return this.wire.readRestoreChains().journal;
   }
@@ -456,6 +462,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const journal = this.wire.readJournalChain();
     if (this.attributionJournal !== journal) {
       this.attributionJournal = journal;
+      this.lastRecordedTurnEnd = lastRecordedTurnEnd(journal);
       const attributionDecoded = decode1xRecords(journal, { pruneHistory: false });
       const activeTurnIds = new Set<number>();
       for (const frame of decoded.frames) {
@@ -976,14 +983,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const activeTurnId = this.loop.state.turn?.id;
     if (activeTurnId !== undefined && this.loop.state.turn?.starting !== true) {
       if (this.snapshot().turn?.ending !== true) {
-        const cancelReason = isUserCancellation(reason) ? 'user_cancelled' : 'aborted';
-        this.willCancelActiveTurnEmitter.fire({ turnId: activeTurnId, reason: cancelReason });
-        void this.dispatcher.dispatch(new TurnCancel({
-          agentId: this.scopeContext.agentId,
-          turnId: activeTurnId,
-          target: 'active',
-          reason: cancelReason,
-        }));
+        this.recordActiveTurnCancel(activeTurnId, reason);
       }
       this.turnRuntime.abort(activeTurnId, reason);
     }
@@ -1613,6 +1613,19 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     });
   }
 
+  private recordActiveTurnCancel(turnId: number, cancellation: unknown): void {
+    const reason = isUserCancellation(cancellation) ? 'user_cancelled' : 'aborted';
+    this.wire.appendRecord({
+      type: 'turn.cancel',
+      agentId: this.scopeContext.agentId,
+      turnId,
+      target: 'active',
+      reason,
+      time: Date.now(),
+    });
+    this.willCancelActiveTurnEmitter.fire({ turnId, reason });
+  }
+
   private cancelActiveTurn(turnId: number | undefined, cancellation: unknown, options?: LoopCancelOptions): boolean {
     const loop = this.loop;
     const activeTurnId = loop.state.turn?.id;
@@ -1620,14 +1633,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const activeStarted = this.loop.state.turn !== undefined && !this.loop.state.turn.starting;
     const ending = this.snapshot().turn?.ending === true;
     if (activeStarted && !ending) {
-      const cancelReason = isUserCancellation(cancellation) ? 'user_cancelled' : 'aborted';
-      this.willCancelActiveTurnEmitter.fire({ turnId: activeTurnId, reason: cancelReason });
-      void this.dispatcher.dispatch(new TurnCancel({
-        agentId: this.scopeContext.agentId,
-        turnId: activeTurnId,
-        target: 'active',
-        reason: cancelReason,
-      }));
+      this.recordActiveTurnCancel(activeTurnId, cancellation);
     }
     this.turnRuntime.abort(activeTurnId, cancellation);
     let hasUserContinuation =

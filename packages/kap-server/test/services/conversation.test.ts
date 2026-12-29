@@ -11,10 +11,9 @@ import {
   makeAgentScopeContext,
   type IAgentScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
-import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear, ContextUndo } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
+import { ContextAppendMessage, ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextFoldEvents';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
 import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
-import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { TaskStarted } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
 import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
@@ -1469,13 +1468,23 @@ function feedHarness(records: readonly WireRecord[], blobs: IAgentBlobService = 
   };
 }
 
-const prompt = (turnId: number, promptId: string): TurnPrompt =>
-  new TurnPrompt({ agentId: 'main', input: [], origin: { kind: 'user' }, promptId, turnId });
+const wireEvent = <T extends Record<string, unknown>>(record: T & { type: string }): T & { type: string; time: number; serialize: () => WireRecord } => {
+  const { serialize: _serialize, ...fields } = record as T & { serialize?: unknown };
+  return { ...record, time: 0, serialize: () => ({ ...fields, time: 0 }) as unknown as WireRecord };
+};
+
+const prompt = (turnId: number, promptId: string) =>
+  wireEvent({ type: 'turn.prompt', agentId: 'main', input: [], origin: { kind: 'user' }, promptId, turnId });
+
+const endedRecord = (payload: { turnId: number; reason: 'completed' | 'cancelled' | 'failed' | 'blocked'; continuation?: 'turn' | 'background' | 'none'; durationMs?: number }) =>
+  wireEvent({ type: 'turn.ended', agentId: 'main', ...payload });
+
+const undoEvent = (count: number) => wireEvent({ type: 'context.undo', agentId: 'main', count });
 
 const userPrompt = (id: string, text: string): ContextAppendMessage =>
   new ContextAppendMessage({ agentId: 'main', message: { role: 'user', id, content: [{ type: 'text', text }], origin: { kind: 'user' } } });
 
-const loopEvent = (event: LoopRecordedEvent): ContextAppendLoopEvent => new ContextAppendLoopEvent({ agentId: 'main', event });
+const loopEvent = (event: LoopRecordedEvent) => wireEvent({ type: 'context.append_loop_event', agentId: 'main', event });
 
 const emitCore = (h: FeedHarness, event: LoopEmitted): void => {
   h.bus.publish(new AgentLoopEvent({ agentId: 'main', event }), h.agentContext);
@@ -1605,7 +1614,7 @@ describe('conversation feed', () => {
   it('publishes turn continuation on live turn.ended frames, REST pages, and replay', async () => {
     const h = feedHarness([]);
     await runningTurn(h);
-    await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed', continuation: 'turn' }));
+    await h.dispatcher.dispatch(endedRecord({ turnId: 0, reason: 'completed', continuation: 'turn'  }));
     await flushed();
     expect(h.events.at(-1)).toEqual(
       expect.objectContaining({ type: 'turn.ended', turn: expect.objectContaining({ status: 'ended', continuation: 'turn' }) }),
@@ -1615,7 +1624,7 @@ describe('conversation feed', () => {
     h.events.length = 0;
     await h.dispatcher.dispatch(prompt(1, 'p2'));
     await h.dispatcher.dispatch(userPrompt('p2', 'after background'));
-    await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 1, reason: 'completed', continuation: 'none' }));
+    await h.dispatcher.dispatch(endedRecord({ turnId: 1, reason: 'completed', continuation: 'none'  }));
     await flushed();
     expect(h.events.filter((event) => event.type === 'turn.ended')).toEqual([
       expect.objectContaining({ turn: expect.objectContaining({ continuation: 'none' }) }),
@@ -1699,7 +1708,7 @@ describe('conversation feed', () => {
     const turnId = h.feed.turns()[0]!.turn_id;
     expect(h.feed.feedbackTurn(turnId, 'last:0')).toMatchObject({ requestId: last.requestId });
 
-    await h.dispatcher.dispatch(new ContextUndo({ agentId: 'main', count: 1 }));
+    await h.dispatcher.dispatch(undoEvent(1));
 
     const retained = perStep ? { requestId: first.requestId, replyModel: first, modelSteps: [first, child] } : {};
     expect(h.feed.feedbackTurn(turnId, 'first:0')).toEqual(retained);
@@ -1723,7 +1732,7 @@ describe('conversation feed', () => {
     const h = feedHarness([
       prompt(0, 'p1').serialize(),
       userPrompt('p1', 'first').serialize(),
-      new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }).serialize(),
+      endedRecord({ turnId: 0, reason: 'completed'  }).serialize(),
     ]);
     await h.dispatcher.restore();
     await h.feed.ready;
@@ -1759,13 +1768,13 @@ describe('conversation feed', () => {
     const h = feedHarness([
       prompt(0, 'p1').serialize(),
       userPrompt('p1', 'first').serialize(),
-      new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }).serialize(),
+      endedRecord({ turnId: 0, reason: 'completed'  }).serialize(),
     ]);
     await h.dispatcher.restore();
     await h.feed.ready;
     await h.dispatcher.dispatch(prompt(1, 'p2'));
     await h.dispatcher.dispatch(userPrompt('p2', 'second'));
-    await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 1, reason: 'completed' }));
+    await h.dispatcher.dispatch(endedRecord({ turnId: 1, reason: 'completed'  }));
     await flushed();
     const [first, second] = (await h.feed.page(undefined, 20)).turns.map((turn) => turn.turn_id);
     h.events.length = 0;
@@ -1867,7 +1876,7 @@ describe('conversation feed', () => {
         agentId: 'main',
         message: { role: 'user', id: 'g1', content: [{ type: 'text', text: 'continue' }], origin: { kind: 'system_trigger', name: 'goal_continuation' } },
       }).serialize(),
-      new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }).serialize(),
+      endedRecord({ turnId: 0, reason: 'completed'  }).serialize(),
     ]);
     await h.dispatcher.restore();
     await h.feed.ready;
@@ -1949,7 +1958,7 @@ describe('conversation feed', () => {
     streamPart(h, { type: 'text', text: 'Affected regions are eu-west and us-east.' }, { block: 0 });
     await h.dispatcher.dispatch(loopEvent({ type: 'content.part', turnId: '0', step: 1, stepUuid: 's1', block: 0, part: { type: 'text', text: 'Affected regions are eu-west and us-east.' } }));
     await h.dispatcher.dispatch(loopEvent({ type: 'step.end', uuid: 's1', turnId: '0', step: 1, finishReason: 'end_turn' }));
-    await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }));
+    await h.dispatcher.dispatch(endedRecord({ turnId: 0, reason: 'completed'  }));
     await flushed();
 
     expect(frameSummary(h.events.slice(6))).toEqual([
@@ -1972,7 +1981,7 @@ describe('conversation feed', () => {
       loopEvent({ type: 'step.begin', uuid: 's2', turnId: '0', step: 1 }).serialize(),
       loopEvent({ type: 'content.part', turnId: '0', step: 1, stepUuid: 's2', block: 0, part: { type: 'text', text: 'Affected regions are eu-west and us-east.' } }).serialize(),
       loopEvent({ type: 'step.end', uuid: 's2', turnId: '0', step: 1, finishReason: 'end_turn' }).serialize(),
-      new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }).serialize(),
+      endedRecord({ turnId: 0, reason: 'completed'  }).serialize(),
     ]);
     await replayed.dispatcher.restore();
     await replayed.feed.ready;
@@ -2038,7 +2047,7 @@ describe('conversation feed', () => {
 
     streamPart(h, { type: 'function', id: 'call-c', name: 'Bash', arguments: null, _streamIndex: 0 }, { step: 2 });
     emitCore(h, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
-    await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }));
+    await h.dispatcher.dispatch(endedRecord({ turnId: 0, reason: 'completed'  }));
     await flushed();
 
     await h.dispatcher.dispatch(prompt(1, 'p2'));
@@ -2147,7 +2156,7 @@ describe('conversation feed', () => {
       loopEvent({ type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }).serialize(),
       loopEvent({ type: 'tool.call', stepUuid: 's1', toolCallId: 'call-1', name: 'Bash', args: { command: 'ls' }, display, turnId: '0', step: 1 }).serialize(),
       loopEvent({ type: 'tool.result', toolCallId: 'call-1', result: { output: 'done' } }).serialize(),
-      new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }).serialize(),
+      endedRecord({ turnId: 0, reason: 'completed'  }).serialize(),
     ]);
     await replayed.dispatcher.restore();
     await replayed.feed.ready;
@@ -2163,7 +2172,7 @@ describe('conversation feed', () => {
     const turnRecords = (turnId: number, text: string): WireRecord[] => [
       prompt(turnId, `p${turnId}`).serialize(),
       userPrompt(`p${turnId}`, text).serialize(),
-      new TurnEnded({ agentId: 'main', turnId, reason: 'completed' }).serialize(),
+      endedRecord({ turnId, reason: 'completed' }).serialize(),
     ];
     const large = feedHarness([0, 1, 2].flatMap((turnId) => turnRecords(turnId, `${turnId}:${'x'.repeat(400 * 1024)}`)));
     await large.dispatcher.restore();
@@ -2583,7 +2592,7 @@ describe('model context for the debug view', () => {
     await h.dispatcher.restore();
     await h.feed.ready;
 
-    await h.dispatcher.dispatch(new ContextUndo({ agentId: 'main', count: 1 }));
+    await h.dispatcher.dispatch(undoEvent(1));
     await flushed();
 
     expect(removals(h.events)).toEqual(['item.removed:followup']);

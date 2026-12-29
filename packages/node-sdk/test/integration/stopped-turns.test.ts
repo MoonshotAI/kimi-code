@@ -6,7 +6,8 @@ import { abortError } from '@moonshot-ai/agent-core-v2/_base/utils/abort';
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import { IAgentLoopService, IEventBus, IEventDispatcher, interactions, ISessionRequestAttributionService, ITelemetryService } from '@moonshot-ai/agent-core-v2';
 import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
-import { TurnEnded } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { onLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
+import { turnEndedFactsOf } from '@moonshot-ai/agent-core-v2/agent/loop/outcome';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcpEvents';
 
 import {
@@ -89,6 +90,11 @@ it('stopping an answer keeps what was written, and tells the model once that it 
   ]);
   expect(events('turn.step.interrupted')[0]).not.toHaveProperty('message');
   expect(await stops()).toMatchObject([{ turnId: 0, target: 'active', reason: 'user_cancelled' }]);
+  expect(
+    (await session.persistedWireRecords())
+      .filter((r) => r.type === 'turn.cancel' || r.type === 'interruptionReminder.requested')
+      .map((r) => r.type),
+  ).toEqual(['turn.cancel', 'interruptionReminder.requested']);
 
   await ask('Second', say('Done.'));
   const first = ['user: First', 'assistant: Half an', STOPPED, 'user: Second'];
@@ -555,7 +561,7 @@ it('reports AgentErrorEvent for a mid-turn step.starting block but not for a tur
   const agentErrors: unknown[] = [];
   const endedReasons: string[] = [];
   const errorSub = session.get(IEventBus).subscribe(AgentErrorEvent, (event) => agentErrors.push(event));
-  const endedSub = session.get(IEventDispatcher).onDidDispatch(TurnEnded, (event) => endedReasons.push(event.reason));
+  const endedSub = onLoopEvent(session.get(IEventBus), 'turn.ended', (event) => endedReasons.push(turnEndedFactsOf(event).reason));
   const stepGate = loop().addLoopHook({
     id: 'test-block-step-2',
     point: 'step.starting',
@@ -595,7 +601,7 @@ it('reports AgentErrorEvent for a mid-turn step.starting block but not for a tur
   }
 });
 
-it('aborts a turn held in message.appending without writing ghost 1.x turn records or settling TurnEnded', async () => {
+it('aborts a turn held in message.appending without writing ghost 1.x turn records or projecting a settled v1 turn', async () => {
   await open();
   const gate = deferred();
   const entered = deferred();
@@ -610,7 +616,7 @@ it('aborts a turn held in message.appending without writing ghost 1.x turn recor
   });
   try {
     const endedDispatches: unknown[] = [];
-    const sub = session.get(IEventDispatcher).onDidDispatch(TurnEnded, (event) => endedDispatches.push(event));
+    const sub = onLoopEvent(session.get(IEventBus), 'turn.ended', (event) => endedDispatches.push(event));
     const track2 = vi.spyOn(session.get(ITelemetryService), 'track2');
 
     await session.rpc.prompt({ input: [{ type: 'text', text: 'held-before-append' }], promptId: 'p-esc' });
@@ -623,8 +629,10 @@ it('aborts a turn held in message.appending without writing ghost 1.x turn recor
 
     const records = (await session.persistedWireRecords()).filter((r) => r.type === 'turn.prompt' || r.type === 'turn.ended');
     expect(records).toEqual([]);
-    expect(endedDispatches).toEqual([]);
+    expect(endedDispatches).toHaveLength(1);
+    expect(endedDispatches[0]).toMatchObject({ type: 'turn.ended', outcome: { type: 'aborted' } });
     expect(events('turn.prompt')).toEqual([]);
+    expect(events('turn.ended')).toEqual([]);
     expect(track2.mock.calls.filter(([name]) => name === 'turn_started' || name === 'turn_ended')).toEqual([]);
 
     await ask('after-esc', say('Recovered.'));

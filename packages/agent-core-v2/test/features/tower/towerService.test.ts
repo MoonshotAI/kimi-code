@@ -23,7 +23,6 @@ import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { stubTurnFacts } from '../../agent/loop/turnFactsStub';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
@@ -161,8 +160,20 @@ function publishAsMain(ix: TestInstantiationService, event: Parameters<IEventBus
   ix.get(IEventBus).publish(event, mainAgentContext);
 }
 
+function endedTurnView(turnId: number): AgentLoopEvent['turn'] {
+  return {
+    ...stubTurnFacts({ type: 'turn.started', turnId, trigger: 'normal', promptIds: [] })!,
+    gatePassed: true,
+  };
+}
+
 function dispatchTowerTurnEnded(ix: TestInstantiationService, turnId: number): Promise<void> {
-  return ix.get(IEventDispatcher).dispatch(new TurnEnded({ agentId: 'main', turnId, reason: 'completed' }));
+  publishAsMain(ix, new AgentLoopEvent({
+    agentId: 'main',
+    event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+    turn: endedTurnView(turnId),
+  }));
+  return Promise.resolve();
 }
 
 function toolCall(name: string, id: string): ToolCall {
@@ -3401,17 +3412,6 @@ describe('AgentTowerService', () => {
       }
     }
 
-    function dispatchFailedTowerTurn(turnId: number, payload: Record<string, unknown>): void {
-      void ix.get(IEventDispatcher).dispatch(
-        new TurnEnded({
-          agentId: 'main',
-          turnId,
-          reason: 'failed',
-          error: payload as unknown as KimiErrorPayload,
-        }),
-      );
-    }
-
     function failWakeTurn(turnId: number, error: Record<string, unknown>): void {
       const payload = { requestId: `req-${String(turnId)}`, retryAfterMs: null, headers: null, retryable: true, ...error };
       publishCoreTurnStarted(turnId, wakeOrigin);
@@ -3425,8 +3425,8 @@ describe('AgentTowerService', () => {
             error: payload,
           },
         },
+        turn: endedTurnView(turnId),
       }));
-      dispatchFailedTowerTurn(turnId, payload);
     }
 
     async function expectWakeAfter(
@@ -3604,8 +3604,8 @@ describe('AgentTowerService', () => {
             turnId: 904,
             outcome: { type: 'failed', error: { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 } },
           },
+          turn: endedTurnView(904),
         }));
-        dispatchFailedTowerTurn(904, { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 });
         await Promise.resolve();
         expect(loop.queue.hasPendingRequests()).toBe(false);
         expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
@@ -4662,6 +4662,7 @@ describe('AgentTowerService', () => {
         new AgentLoopEvent({
           agentId: 'main',
           event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'done' } },
+          turn: endedTurnView(wakeTurn.id),
         }),
       );
       await dispatchTowerTurnEnded(ix, wakeTurn.id);

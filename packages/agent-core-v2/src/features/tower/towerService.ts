@@ -10,8 +10,8 @@ import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { onLoopEvent, onLoopTurnStarted, turnStartFromFacts } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
-import { ToolsSettled } from '#/agent/loop/turnOps';
-import { turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
+import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
+import { IWireService } from '#/wire/wire';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
@@ -152,6 +152,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
 
   constructor(
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
+    @IWireService private readonly wire: IWireService,
     @IAgentStateService private readonly agentState: IAgentStateService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
     @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
@@ -258,6 +259,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       onLoopEvent(eventBus, 'turn.ended', (event, envelope) => {
         if (this.agentCtx.agentId !== 'main') return;
         if (envelope.agentId !== this.agentCtx.agentId) return;
+        if (!isRecordedTurnEndedEnvelope(event, envelope.turn)) return;
         const ended = turnEndedFactsOf(event);
         if (ended.turnId === this.wakeTurnId) {
           this.wakeTurnId = undefined;
@@ -1311,7 +1313,12 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const reconciled = reconcileTowerBaselineTools(this.loop.settledTools(), execDescription);
     if (reconciled !== undefined) {
       this.loop.loop.seedProfile({ ...this.loop.loop.state.profile, tools: [...reconciled] });
-      await this.dispatcher.dispatch(new ToolsSettled({ agentId: this.agentCtx.agentId, tools: reconciled }));
+      this.wire.appendRecord({
+        type: 'tools.settled',
+        agentId: this.agentCtx.agentId,
+        tools: reconciled,
+        time: Date.now(),
+      });
     }
     const selectState = this.agentState.get(toolSelectKey);
     if (selectState.initial === undefined) return;

@@ -94,8 +94,7 @@ import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/int
 import { drainSessionMetadataWrites } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadataService';
 import { IHostProcessService, type IHostProcess } from '@moonshot-ai/agent-core-v2/os/interface/hostProcess';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
-import { TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
+import { ContextAppendMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextFoldEvents';
 import { ContextUndone } from '@moonshot-ai/agent-core-v2/agent/undo/undoService';
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import type { ConversationItem, ConversationTurnsPage } from '../src/protocol/conversation';
@@ -2980,13 +2979,15 @@ describe('server-v2 /api/v1/sessions', () => {
     const session = getLiveSessionById((server as RunningServer).core.accessor, id);
     if (session === undefined) throw new Error('expected live session');
     await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
-    const dispatcher = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IEventDispatcher);
-    await dispatcher.dispatch(new TurnPrompt({
+    const mainHandle = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    const dispatcher = mainHandle.accessor.get(IEventDispatcher);
+    mainHandle.accessor.get(IWireService).appendRecord({ type: 'turn.prompt',
       agentId: MAIN_AGENT_ID,
       input: [{ type: 'text', text: 'first prompt' }],
       origin: { kind: 'user' },
       turnId: 0,
-    }));
+    time: Date.now(),
+    });
     await dispatcher.dispatch(new ContextAppendMessage({
       agentId: MAIN_AGENT_ID,
       message: { role: 'user', content: [{ type: 'text', text: 'first prompt' }], origin: { kind: 'user' } },
@@ -2999,7 +3000,7 @@ describe('server-v2 /api/v1/sessions', () => {
         origin: { kind: 'injection', variant: 'plan_mode' },
       },
     }));
-    await dispatcher.dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }));
+    mainHandle.accessor.get(IWireService).appendRecord({ type: 'turn.ended', agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed', time: Date.now() });
     session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IEventBus).publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }));
 
     const turns = await getJson<ConversationTurnsPage>(`/api/v1/sessions/${id}/agents/main/turns`);
@@ -3029,17 +3030,18 @@ describe('server-v2 /api/v1/sessions', () => {
       .get(IAgentLifecycleService)
       .create({ agentId: MAIN_AGENT_ID });
     const agent = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
-    await agent.accessor.get(IEventDispatcher).dispatch(new TurnPrompt({
+    agent.accessor.get(IWireService).appendRecord({ type: 'turn.prompt',
       agentId: MAIN_AGENT_ID,
       input: [{ type: 'text', text: 'first prompt' }],
       origin: { kind: 'user' },
       turnId: 0,
-    }));
+    time: Date.now(),
+    });
     await agent.accessor.get(IEventDispatcher).dispatch(new ContextAppendMessage({
       agentId: MAIN_AGENT_ID,
       message: { role: 'user', content: [{ type: 'text', text: 'first prompt' }], origin: { kind: 'user' } },
     }));
-    await agent.accessor.get(IEventDispatcher).dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }));
+    agent.accessor.get(IWireService).appendRecord({ type: 'turn.ended', agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed', time: Date.now() });
     agent.accessor.get(IEventBus).publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }));
     const page = await getJson<ConversationTurnsPage>(`/api/v1/sessions/${created.body.data.id}/agents/main/turns`);
     const undo = vi
@@ -3155,48 +3157,52 @@ describe('server-v2 /api/v1/sessions', () => {
       trigger: 'model-tool',
       inTurn: true,
     } as PromptOrigin;
-    await dispatcher.dispatch(new TurnPrompt({
+    steeredMain.accessor.get(IWireService).appendRecord({ type: 'turn.prompt',
       agentId: MAIN_AGENT_ID,
       input: [{ type: 'text', text: 'first prompt' }],
       origin: { kind: 'user' },
       turnId: 0,
-    }));
+    time: Date.now(),
+    });
     await dispatcher.dispatch(new ContextAppendMessage({
       agentId: MAIN_AGENT_ID,
       message: { role: 'user', content: [{ type: 'text', text: 'first prompt' }], origin: { kind: 'user' } },
     }));
-    await dispatcher.dispatch(new TurnSteer({
+    steeredMain.accessor.get(IWireService).appendRecord({ type: 'turn.steer',
       agentId: MAIN_AGENT_ID,
       input: [{ type: 'text', text: 'user steer' }],
       origin: userSteerOrigin,
       turnId: 0,
-    }));
+    time: Date.now(),
+    });
     await dispatcher.dispatch(new ContextAppendMessage({
       agentId: MAIN_AGENT_ID,
       message: { role: 'user', content: [{ type: 'text', text: 'user steer' }], origin: userSteerOrigin },
     }));
-    await dispatcher.dispatch(new TurnSteer({
+    steeredMain.accessor.get(IWireService).appendRecord({ type: 'turn.steer',
       agentId: MAIN_AGENT_ID,
       input: [{ type: 'text', text: 'skill steer' }],
       origin: skillSteerOrigin,
       turnId: 0,
-    }));
+    time: Date.now(),
+    });
     await dispatcher.dispatch(new ContextAppendMessage({
       agentId: MAIN_AGENT_ID,
       message: { role: 'user', content: [{ type: 'text', text: 'skill steer' }], origin: skillSteerOrigin },
     }));
-    await dispatcher.dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }));
-    await dispatcher.dispatch(new TurnPrompt({
+    steeredMain.accessor.get(IWireService).appendRecord({ type: 'turn.ended', agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed', time: Date.now() });
+    steeredMain.accessor.get(IWireService).appendRecord({ type: 'turn.prompt',
       agentId: MAIN_AGENT_ID,
       input: [{ type: 'text', text: 'second prompt' }],
       origin: { kind: 'user' },
       turnId: 1,
-    }));
+    time: Date.now(),
+    });
     await dispatcher.dispatch(new ContextAppendMessage({
       agentId: MAIN_AGENT_ID,
       message: { role: 'user', content: [{ type: 'text', text: 'second prompt' }], origin: { kind: 'user' } },
     }));
-    await dispatcher.dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 1, reason: 'completed' }));
+    steeredMain.accessor.get(IWireService).appendRecord({ type: 'turn.ended', agentId: MAIN_AGENT_ID, turnId: 1, reason: 'completed', time: Date.now() });
     await steeredMain.accessor.get(IWireService).flush();
     await closeSessionById((server as RunningServer).core.accessor, steeredParentId);
     expect(await resumeSessionById((server as RunningServer).core.accessor, steeredParentId)).toBeDefined();
@@ -3376,12 +3382,13 @@ describe('server-v2 /api/v1/sessions', () => {
     const session = getLiveSessionById((server as RunningServer).core.accessor, id)!;
     await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
     const agent = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
-    await agent.accessor.get(IEventDispatcher).dispatch(new TurnPrompt({
+    agent.accessor.get(IWireService).appendRecord({ type: 'turn.prompt',
       agentId: MAIN_AGENT_ID,
       input: [{ type: 'text', text: 'original prompt' }],
       origin: { kind: 'user' },
       turnId: 0,
-    }));
+    time: Date.now(),
+    });
     const wire = agent.accessor.get(IWireService);
     await agent.accessor.get(IEventDispatcher).dispatch(new ContextAppendMessage({
       agentId: MAIN_AGENT_ID,
@@ -3391,12 +3398,13 @@ describe('server-v2 /api/v1/sessions', () => {
       agentId: MAIN_AGENT_ID,
       message: { role: 'assistant', content: [{ type: 'text', text: 'answer before steer' }], toolCalls: [] },
     }));
-    await agent.accessor.get(IEventDispatcher).dispatch(new TurnSteer({
+    agent.accessor.get(IWireService).appendRecord({ type: 'turn.steer',
       agentId: MAIN_AGENT_ID,
       input: [{ type: 'text', text: 'steered prompt' }],
       origin: { kind: 'user' },
       turnId: 0,
-    }));
+    time: Date.now(),
+    });
     await agent.accessor.get(IEventDispatcher).dispatch(new ContextAppendMessage({
       agentId: MAIN_AGENT_ID,
       message: { role: 'user', content: [{ type: 'text', text: 'steered prompt' }], origin: { kind: 'user' } },
@@ -3405,12 +3413,13 @@ describe('server-v2 /api/v1/sessions', () => {
       agentId: MAIN_AGENT_ID,
       message: { role: 'assistant', content: [{ type: 'text', text: 'answer after steer' }], toolCalls: [] },
     }));
-    await agent.accessor.get(IEventDispatcher).dispatch(new TurnSteer({
+    agent.accessor.get(IWireService).appendRecord({ type: 'turn.steer',
       agentId: MAIN_AGENT_ID,
       input: [{ type: 'text', text: 'second steer' }],
       origin: { kind: 'user' },
       turnId: 0,
-    }));
+    time: Date.now(),
+    });
     await agent.accessor.get(IEventDispatcher).dispatch(new ContextAppendMessage({
       agentId: MAIN_AGENT_ID,
       message: { role: 'user', content: [{ type: 'text', text: 'second steer' }], origin: { kind: 'user' } },
@@ -3419,7 +3428,7 @@ describe('server-v2 /api/v1/sessions', () => {
       agentId: MAIN_AGENT_ID,
       message: { role: 'assistant', content: [{ type: 'text', text: 'answer after second steer' }], toolCalls: [] },
     }));
-    await agent.accessor.get(IEventDispatcher).dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }));
+    agent.accessor.get(IWireService).appendRecord({ type: 'turn.ended', agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed', time: Date.now() });
     await wire.flush();
     agent.accessor.get(IEventBus).publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }));
     const path = `/api/v1/sessions/${id}/agents/main/turns`;
@@ -3448,12 +3457,13 @@ describe('server-v2 /api/v1/sessions', () => {
     const agent = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
     const dispatcher = agent.accessor.get(IEventDispatcher);
     for (let turnId = 0; turnId < 3; turnId++) {
-      await dispatcher.dispatch(new TurnPrompt({
+      agent.accessor.get(IWireService).appendRecord({ type: 'turn.prompt',
         agentId: MAIN_AGENT_ID,
         input: [{ type: 'text', text: `prompt ${turnId}` }],
         origin: { kind: 'user' },
         turnId,
-      }));
+      time: Date.now(),
+      });
       await dispatcher.dispatch(new ContextAppendMessage({
         agentId: MAIN_AGENT_ID,
         message: { role: 'user', content: [{ type: 'text', text: `prompt ${turnId}` }], origin: { kind: 'user' } },
@@ -3462,7 +3472,7 @@ describe('server-v2 /api/v1/sessions', () => {
         agentId: MAIN_AGENT_ID,
         message: { role: 'assistant', content: [{ type: 'text', text: `answer ${turnId}` }], toolCalls: [] },
       }));
-      await dispatcher.dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId, reason: 'completed' }));
+      agent.accessor.get(IWireService).appendRecord({ type: 'turn.ended', agentId: MAIN_AGENT_ID, turnId, reason: 'completed', time: Date.now() });
     }
     await agent.accessor.get(IWireService).flush();
     agent.accessor.get(IEventBus).publish(new ContextUndone({ agentId: MAIN_AGENT_ID, turns: 1 }));

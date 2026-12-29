@@ -11,7 +11,6 @@ import {
 } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-import { lastRecordedTurnEnd } from './recordedTurnOutcome';
 import type { SessionTurnOutcome } from './sessionActivity';
 import { ISessionOutcomeMirror } from './sessionOutcomeMirror';
 
@@ -159,12 +158,12 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
 }
 
 function readLastEnded(loop: IAgentLoopService): { readonly turnId: number; readonly reason: SessionTurnOutcome } | undefined {
-  const lastEnded = lastRecordedTurnEnd(loop.restoredFrames());
+  const lastEnded = loop.lastRecordedTurnOutcome();
   if (lastEnded === undefined) return undefined;
   const reason: SessionTurnOutcome =
-    lastEnded.outcome.type === 'done'
+    lastEnded.reason === 'completed'
       ? 'completed'
-      : lastEnded.outcome.type === 'aborted'
+      : lastEnded.reason === 'cancelled'
         ? 'cancelled'
         : 'failed';
   return { turnId: lastEnded.turnId, reason };
