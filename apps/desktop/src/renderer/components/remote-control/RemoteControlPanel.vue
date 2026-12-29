@@ -188,7 +188,6 @@ async function requestConfirm(device: RcDevice): Promise<void> {
   <div class="rcp">
     <SettingsSection>
       <SettingsRow
-        as="label"
         lines="two"
         :label="enabled ? t('remoteControl.statusOn') : t('remoteControl.title')"
         :description="t('remoteControl.enableHint')"
@@ -210,7 +209,6 @@ async function requestConfirm(device: RcDevice): Promise<void> {
         </div>
       </div>
       <SettingsRow
-        as="label"
         lines="two"
         :label="t('remoteControl.restoreState')"
         :description="t('remoteControl.restoreStateHint')"

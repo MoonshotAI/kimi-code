@@ -137,16 +137,20 @@ describe('the remote control switch', () => {
     expect(onLogin).not.toHaveBeenCalled();
   });
 
-  it('turns remote control on when the row text is clicked', async () => {
+  it('ignores clicks on the row text and toggles only from the switch itself', async () => {
     const api = await mount({ enabled: false, signedIn: true });
-    const row = remoteSwitch().closest('label');
-    if (row === null) throw new Error('The remote control switch row is not a label');
+    const row = remoteSwitch().closest('.settings-row');
+    if (row === null) throw new Error('The remote control switch row is missing');
     const title = [...row.querySelectorAll<HTMLElement>('div')].find(
       (el) => el.textContent?.trim() === t('remoteControl.title'),
     );
     if (title === undefined) throw new Error('The remote control row title is missing');
 
     title.click();
+    await Promise.resolve();
+    expect(api.setRemoteControlEnabled).not.toHaveBeenCalled();
+
+    remoteSwitch().click();
     await vi.waitFor(() => expect(api.setRemoteControlEnabled).toHaveBeenLastCalledWith(true));
   });
 

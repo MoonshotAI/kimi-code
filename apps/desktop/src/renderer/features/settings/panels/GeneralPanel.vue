@@ -229,7 +229,6 @@ function setSessionRatingPrompts(enabled: boolean): void {
         </div>
         <SettingsRow
           v-if="isMacosDesktop"
-          as="label"
           lines="two"
           :label="t('settings.vibrancy')"
           :description="t('settings.vibrancyHint')"
@@ -244,7 +243,6 @@ function setSessionRatingPrompts(enabled: boolean): void {
         </SettingsRow>
         <SettingsRow
           v-if="isLinuxDesktop"
-          as="label"
           lines="two"
           :label="t('settings.nativeTitleBar')"
           :description="t('settings.nativeTitleBarHint')"
@@ -323,7 +321,6 @@ function setSessionRatingPrompts(enabled: boolean): void {
         </SettingsRow>
         <SettingsRow
           v-if="lidSettingsVisible"
-          :as="preventSleepState.lidNeedsRepair ? 'div' : 'label'"
           lines="two"
           :tone="lidRowTone"
         >
@@ -364,7 +361,7 @@ function setSessionRatingPrompts(enabled: boolean): void {
       </SettingsSection>
 
       <SettingsSection class="general-notifications" :title="t('settings.notifications')">
-        <SettingsRow as="label" lines="two" :tone="notifyDenied ? 'warning' : 'neutral'">
+        <SettingsRow lines="two" :tone="notifyDenied ? 'warning' : 'neutral'">
           <div class="general-row-title">{{ t('settings.notifyEnabled') }}</div>
           <InlineNotice v-if="notifyDenied" tone="warning">{{ t('settings.notifyDenied') }}</InlineNotice>
           <div v-else class="general-row-hint">{{ t('settings.notifyEnabledHint') }}</div>
@@ -380,7 +377,6 @@ function setSessionRatingPrompts(enabled: boolean): void {
           </template>
         </SettingsRow>
         <SettingsRow
-          as="label"
           lines="two"
           :label="t('settings.notifySound')"
           :description="t('settings.notifySoundHint')"
@@ -419,7 +415,6 @@ function setSessionRatingPrompts(enabled: boolean): void {
 
       <SettingsSection v-if="config" :title="t('settings.privacy')">
         <SettingsRow
-          as="label"
           lines="two"
           :label="t('settings.telemetry')"
           :description="t('settings.telemetryHint')"
@@ -435,7 +430,6 @@ function setSessionRatingPrompts(enabled: boolean): void {
         </SettingsRow>
         <SettingsRow
           v-if="desktopBridge"
-          as="label"
           lines="two"
           :label="t('settings.sessionRatingPrompts')"
           :description="t('settings.sessionRatingPromptsHint')"

@@ -15,14 +15,12 @@ const props = withDefaults(
     description?: string;
     interactive?: boolean;
     disabled?: boolean;
-    as?: 'div' | 'label';
   }>(),
   {
     lines: 'one',
     tone: 'neutral',
     interactive: false,
     disabled: false,
-    as: 'div',
   },
 );
 
@@ -42,8 +40,7 @@ function onKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <component
-    :is="as"
+  <div
     class="settings-row"
     :class="[`settings-row--${lines === 'two' ? 'two-line' : 'one-line'}`, `settings-row--${tone}`, { 'is-interactive': interactive, 'settings-row-hover': interactive, 'is-disabled': disabled }]"
     :role="clickable ? 'button' : undefined"
@@ -66,7 +63,7 @@ function onKeydown(event: KeyboardEvent): void {
       </div>
     </div>
     <div v-if="$slots.trail" class="settings-row__trail"><slot name="trail" /></div>
-  </component>
+  </div>
 </template>
 
 <style scoped src="../row-hover.css"></style>

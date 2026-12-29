@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, nextTick, type App } from 'vue';
 import Switch from '../../../src/renderer/ui/components/ui/Switch.vue';
 
 let app: App | undefined;
@@ -102,29 +102,6 @@ describe('Switch', () => {
     button.dispatchEvent(pointer('pointerleave', 'mouse'));
     await nextTick();
     expect(button.classList.contains('is-hover')).toBe(false);
-  });
-
-  it('still toggles when a wrapping label text is clicked', async () => {
-    host = document.createElement('div');
-    document.body.append(host);
-    const emitted: boolean[] = [];
-    app = createApp({
-      render: () =>
-        h('label', [
-          h('span', '系统通知'),
-          h(Switch, {
-            modelValue: false,
-            label: '系统通知',
-            'onUpdate:modelValue': (value: boolean) => emitted.push(value),
-          }),
-        ]),
-    });
-    app.mount(host);
-    await nextTick();
-
-    host.querySelector('span')!.click();
-    await nextTick();
-    expect(emitted).toEqual([true]);
   });
 
   it('dims off-disabled switches to 40% and uses a 40% KMBlue track with the DS disabled thumb for on-disabled switches', () => {

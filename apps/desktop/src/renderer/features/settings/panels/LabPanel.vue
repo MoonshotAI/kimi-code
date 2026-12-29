@@ -285,7 +285,7 @@ const groups = computed(() => [
         <Tooltip
           :text="betaMasterLockedByEnv ? t('settings.lab.lockedByEnv', { env: betaMasterState.env }) : null"
         >
-          <label class="lab-beta-toggle">
+          <div class="lab-beta-toggle">
             <span class="lab-beta-toggle-label">{{ t('settings.lab.enableAll') }}</span>
             <Switch
               :model-value="betaMasterEnabled"
@@ -293,13 +293,12 @@ const groups = computed(() => [
               :label="t('settings.lab.enableAllBeta')"
               @update:model-value="onBetaMasterChange"
             />
-          </label>
+          </div>
         </Tooltip>
       </template>
       <SettingsRow
         v-for="row in group.rows"
         :key="row.id"
-        as="label"
         lines="two"
       >
         <div class="lab-row-title">{{ row.label }}</div>
@@ -338,10 +337,6 @@ const groups = computed(() => [
   align-items: center;
   gap: var(--space-2);
   flex: none;
-  cursor: pointer;
-}
-.lab-beta-toggle:has(.ui-switch:disabled) {
-  cursor: not-allowed;
 }
 .lab-beta-toggle-label {
   font-size: var(--text-base);

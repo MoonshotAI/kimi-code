@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 import IconButton from '../../src/renderer/ui/components/ui/IconButton.vue';
+import Switch from '../../src/renderer/ui/components/ui/Switch.vue';
 import {
   BackLink,
   ExpandToggle,
@@ -222,24 +223,26 @@ describe('IconButton inline size', () => {
   });
 });
 
-describe('SettingsRow as label', () => {
-  it('renders a label element so clicking the row text activates the trailing switch', () => {
+describe('SettingsRow with a trailing switch', () => {
+  it('toggles only when the switch itself is clicked, not the row text', () => {
     const onToggle = vi.fn();
     const root = mount(() =>
       h(
         SettingsRow,
-        { as: 'label', lines: 'two', label: 'Notifications', description: 'Send a system notification' },
+        { lines: 'two', label: 'Notifications', description: 'Send a system notification' },
         {
           trail: () =>
-            h('button', { type: 'button', role: 'switch', 'aria-checked': 'false', onClick: onToggle }),
+            h(Switch, { modelValue: false, label: 'Notifications', 'onUpdate:modelValue': onToggle }),
         },
       ),
     );
 
-    const row = root.querySelector('label.settings-row')!;
-    expect(row).not.toBeNull();
-    expect(row.getAttribute('role')).toBeNull();
+    expect(root.querySelector('label.settings-row')).toBeNull();
     (root.querySelector('.settings-row__title') as HTMLElement).click();
-    expect(onToggle).toHaveBeenCalledOnce();
+    (root.querySelector('.settings-row__hint') as HTMLElement).click();
+    expect(onToggle).not.toHaveBeenCalled();
+
+    (root.querySelector('button[role="switch"]') as HTMLElement).click();
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith(true);
   });
 });

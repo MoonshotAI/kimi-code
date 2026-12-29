@@ -373,7 +373,6 @@ onUnmounted(() => {
     <section v-if="activeSection === 'settings'" class="bsp-section">
       <SettingsSection v-if="snapshot">
         <SettingsRow
-          as="label"
           lines="two"
           :label="t('browser.settings.agentControl')"
           :description="t('browser.settings.agentControlHint')"
@@ -387,7 +386,6 @@ onUnmounted(() => {
           </template>
         </SettingsRow>
         <SettingsRow
-          as="label"
           lines="two"
           :disabled="!snapshot.preferences.agentControl"
           :label="t('browser.settings.subagentControl')"
@@ -403,7 +401,6 @@ onUnmounted(() => {
           </template>
         </SettingsRow>
         <SettingsRow
-          as="label"
           lines="two"
           :disabled="!snapshot.preferences.agentControl"
           :label="t('browser.settings.agentLocalFiles')"
@@ -434,7 +431,6 @@ onUnmounted(() => {
           </template>
         </SettingsRow>
         <SettingsRow
-          as="label"
           lines="two"
           :label="t('browser.settings.downloadsPrompt')"
           :description="t('browser.settings.downloadsPromptHint')"

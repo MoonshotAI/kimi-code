@@ -161,7 +161,6 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
           </SettingsRow>
         </div>
         <SettingsRow
-          as="label"
           lines="two"
           :label="t('settings.pasteImageAutoMention')"
           :description="t('settings.pasteImageAutoMentionHint')"
@@ -175,7 +174,6 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
           </template>
         </SettingsRow>
         <SettingsRow
-          as="label"
           lines="two"
           :label="t('settings.inlineSlashTrigger')"
           :description="t('settings.inlineSlashTriggerHint')"
@@ -192,7 +190,6 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
 
       <SettingsSection :title="t('settings.messageFolding')">
         <SettingsRow
-          as="label"
           lines="two"
           :label="t('settings.turnFolding')"
           :description="t('settings.turnFoldingHint')"
@@ -206,7 +203,6 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
           </template>
         </SettingsRow>
         <SettingsRow
-          as="label"
           lines="two"
           :label="t('settings.activityRunFolding')"
           :description="t('settings.activityRunFoldingHint')"
@@ -223,7 +219,6 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
 
       <SettingsSection :title="t('settings.sessionTitleSection')">
         <SettingsRow
-          as="label"
           lines="two"
           :label="t('settings.autoSessionTitle')"
           :description="t('settings.autoSessionTitleHint')"
