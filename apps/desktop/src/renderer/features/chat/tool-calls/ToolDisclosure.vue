@@ -5,6 +5,7 @@ import { Icon, StatusDot, Tooltip } from '../../../ui';
 import { track } from '../../../client/contracts';
 import { PinScrollKey } from '../../../core/contracts';
 import { useToolMotionPaused, useToolRowHoverIntent } from './useToolRowHoverIntent';
+import { RecoveredToolKey } from './toolStatusContext';
 import './toolPanel.css';
 
 const props = withDefaults(
@@ -12,8 +13,9 @@ const props = withDefaults(
     status: 'running' | 'ok' | 'error' | 'suspended' | 'cancelled';
     open?: boolean;
     expandable?: boolean;
+    soft?: boolean;
   }>(),
-  { open: false, expandable: false },
+  { open: false, expandable: false, soft: false },
 );
 
 const emit = defineEmits<{ toggle: [] }>();
@@ -28,6 +30,8 @@ const { hoverIntent, hoverSkip, onPointerEnter, onPointerLeave } = useToolRowHov
   () => props.expandable && !props.open,
 );
 const motionPaused = useToolMotionPaused(headEl, () => props.status === 'running');
+const recoveredTool = inject(RecoveredToolKey, undefined);
+const softState = computed(() => props.soft || (props.status === 'error' && recoveredTool?.() === true));
 
 function toggle(): void {
   if (!props.expandable) return;
@@ -45,7 +49,14 @@ const chevronLabel = computed(() =>
 <template>
   <div
     class="tool-line"
-    :class="{ open, expandable, err: status === 'error', 'is-running': status === 'running' }"
+    :class="{
+      open,
+      expandable,
+      soft: softState,
+      err: status === 'error' && !softState,
+      'is-running': status === 'running',
+      'is-cancelled': status === 'cancelled',
+    }"
     :data-motion-paused="motionPaused ? '' : undefined"
     :data-hover-intent="hoverIntent ? '' : undefined"
     :data-hover-skip="hoverSkip ? '' : undefined"
@@ -75,29 +86,30 @@ const chevronLabel = computed(() =>
       <span class="tl-main">
         <span class="tl-lead">
           <slot />
-        </span>
-        <span class="tl-tail">
-          <slot name="trailing" />
-          <slot v-if="status !== 'ok' || $slots.status" name="status" :status="status">
-            <Tooltip v-if="status === 'error'" :text="t('tools.agent.status.error')">
+          <slot name="status" :status="status">
+            <Tooltip v-if="status === 'error' && !softState" :text="t('tools.agent.status.error')">
               <span class="tl-status error tl-status-err" role="status" :aria-label="t('tools.agent.status.error')">
                 <Icon name="close" size="sm" aria-hidden="true" />
               </span>
             </Tooltip>
-            <span v-else-if="status === 'cancelled'" class="tl-status cancelled" role="status" :aria-label="t('tools.agent.status.cancelled')">
-              <Icon name="close" size="sm" aria-hidden="true" />
-            </span>
             <span
-              v-else
-              class="tl-status"
-              :class="status"
+              v-else-if="status === 'cancelled'"
+              class="tl-status cancelled tl-status-dim"
               role="status"
-              :aria-label="status === 'suspended' ? t('tools.swarm.phaseSuspended') : t('tools.agent.status.running')"
-            >
-              <StatusDot v-if="status === 'suspended'" status="suspended" />
-              <StatusDot v-else status="running" />
-            </span>
+              :aria-label="t('tools.agent.status.cancelled')"
+            >· {{ t('tools.agent.status.cancelled') }}</span>
           </slot>
+        </span>
+        <span class="tl-tail">
+          <slot name="trailing" />
+          <span
+            v-if="status === 'suspended'"
+            class="tl-status suspended"
+            role="status"
+            :aria-label="t('tools.swarm.phaseSuspended')"
+          >
+            <StatusDot status="suspended" />
+          </span>
         </span>
       </span>
     </div>
@@ -293,7 +305,10 @@ const chevronLabel = computed(() =>
   display: grid;
   grid-template-rows: minmax(0, 0fr);
   overflow: hidden;
-  transition: grid-template-rows var(--duration-base) var(--ease-out);
+  transition: grid-template-rows var(--duration-base) var(--ease-in-out);
+}
+.tool-line.is-running .tl-body {
+  transition: none;
 }
 .tl-body.open {
   grid-template-rows: minmax(0, 1fr);
@@ -307,15 +322,11 @@ const chevronLabel = computed(() =>
 .tl-body-inner::before {
   content: '';
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 6px;
+  bottom: 4px;
   left: calc((var(--tl-gutter) - var(--p-hairline)) / 2);
   width: var(--p-hairline);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    var(--color-line) 0 2px,
-    transparent 2px 4px
-  );
+  background: var(--color-line);
 }
 .tl-body-content {
   padding-top: var(--tool-panel-top-gap);

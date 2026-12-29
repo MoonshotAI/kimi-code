@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue';
+import { computed, inject, provide } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../../ui';
 import { HistoryStateKey } from '../../../../core/contracts';
@@ -10,6 +10,7 @@ import HistoryRow from '../../HistoryRow.vue';
 import ThinkingBlock from '../../ThinkingBlock.vue';
 import ToolCall from '../../ToolCall.vue';
 import type { BrowserRetryItem } from '../browserRetries';
+import { RecoveredToolKey } from '../toolStatusContext';
 import BrowserToolDisclosure from './BrowserToolDisclosure.vue';
 
 const props = withDefaults(defineProps<{ item: BrowserRetryItem; mobile?: boolean }>(), { mobile: false });
@@ -18,6 +19,7 @@ const { t } = useI18n();
 const historyState = inject(HistoryStateKey, undefined);
 const calls = computed(() => props.item.attempts.filter((attempt) => attempt.kind === 'tool').length);
 const open = useHistoryState(`tool:${props.item.tool.id}:retries-open`, false);
+provide(RecoveredToolKey, () => true);
 
 function attemptKey(attempt: ActivityItem): string {
   return attempt.kind === 'tool' ? `tool-${attempt.tool.id || attempt.sourceIndex}` : `thinking-${attempt.sourceIndex}`;

@@ -164,3 +164,14 @@
   flex: none;
   white-space: nowrap;
 }
+
+.tl-status-err {
+  color: var(--color-danger);
+  flex: none;
+  white-space: nowrap;
+}
+
+.tool-line.soft .tl-status-err,
+.tool-line.soft .tl-body .op {
+  color: var(--color-text-faint);
+}

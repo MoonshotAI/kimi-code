@@ -140,7 +140,9 @@ describe('browser activity runs', () => {
     const attempts = [...retry.querySelectorAll('.brr-attempt')];
     expect(attempts).toHaveLength(4);
     expect(attempts[0]!.querySelector('.tl-name')?.textContent).toBe('点击失败');
-    expect(attempts[0]!.querySelector('.tl-status.error')).not.toBeNull();
+    const recoveredRow = attempts[0]!.querySelector('.tool-line')!;
+    expect(recoveredRow.classList.contains('soft')).toBe(true);
+    expect(recoveredRow.classList.contains('err')).toBe(false);
     expect(attempts[1]!.querySelector('.think')).not.toBeNull();
     expect(attempts[2]!.querySelector('.tl-name')?.textContent).toBe('已查看页面元素');
     expect(attempts[3]!.querySelector('.tl-name')?.textContent).toBe('已点击');

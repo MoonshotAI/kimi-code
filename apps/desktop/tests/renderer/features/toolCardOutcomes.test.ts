@@ -70,6 +70,10 @@ function statusName(): string | undefined {
   return within(head()).queryByRole('status')?.getAttribute('aria-label') ?? undefined;
 }
 
+function isRunningRow(): boolean {
+  return document.querySelector('.tool-line')?.classList.contains('is-running') === true;
+}
+
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
 });
@@ -110,7 +114,7 @@ describe('sub agent card', () => {
     screen.getByText('0 / 1');
     screen.getByText('Audit the dependencies');
     screen.getByText('explore · Kimi K3 · high');
-    expect(statusName()).toBe(msg('tools.agent.status.running'));
+    expect(isRunningRow()).toBe(true);
 
     screen.getByRole('button', { name: msg('tasks.toBackground') }).click();
     expect(onDetach).toHaveBeenCalledExactlyOnceWith('call-1');
@@ -123,11 +127,12 @@ describe('sub agent card', () => {
     await settle();
     screen.getByText('1 / 1');
     expect(statusName()).toBeUndefined();
+    expect(isRunningRow()).toBe(false);
     expect(screen.queryByRole('button', { name: msg('tasks.toBackground') })).toBeNull();
   });
 
   it.each<[TaskItem['state'] | undefined, string | undefined, string]>([
-    ['run', msg('tools.agent.status.running'), '0 / 1'],
+    ['run', undefined, '0 / 1'],
     ['done', undefined, '1 / 1'],
     ['fail', msg('tools.agent.status.error'), '0 / 1'],
     ['cancelled', msg('tools.agent.status.cancelled'), '0 / 1'],
@@ -142,6 +147,7 @@ describe('sub agent card', () => {
     screen.getByText(msg('tools.agent.backgroundAgent'));
     screen.getByText(progress);
     expect(statusName()).toBe(status);
+    expect(isRunningRow()).toBe(state === 'run');
   });
 
   it('does not read a background task state into a foreground agent or offer to detach one that cannot be moved', async () => {
@@ -151,7 +157,8 @@ describe('sub agent card', () => {
     );
     await settle();
 
-    expect(statusName()).toBe(msg('tools.agent.status.running'));
+    expect(isRunningRow()).toBe(true);
+    expect(statusName()).toBeUndefined();
     screen.getByText('0 / 1');
     screen.getByText('Kimi K3 · high');
     expect(screen.queryByRole('button', { name: msg('tasks.toBackground') })).toBeNull();
@@ -252,12 +259,14 @@ describe('to-do list card', () => {
     renderCard(tool);
     await settle();
     expect(expandable()).toBe(false);
-    expect(statusName()).toBe(msg('tools.agent.status.running'));
+    expect(isRunningRow()).toBe(true);
+    expect(statusName()).toBeUndefined();
 
     tool.arg = JSON.stringify({ todos });
     tool.status = 'ok';
     await settle();
     expect(statusName()).toBeUndefined();
+    expect(isRunningRow()).toBe(false);
     screen.getByRole('button', { name: msg('tools.disclosure.collapse') });
     screen.getByText('Update the docs');
   });

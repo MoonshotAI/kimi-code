@@ -92,7 +92,7 @@ watch(
 </script>
 
 <template>
-  <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
+  <ToolDisclosure :status="status" :soft="isBenignExit" :open="open" :expandable="canExpand" @toggle="open = !open">
     <template v-if="isBenignExit" #status>
       <span class="tl-status-dim" role="status" aria-label="exit 1">· exit 1</span>
     </template>
