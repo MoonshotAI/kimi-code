@@ -118,7 +118,7 @@
     {
       "run": "node scripts/checks/changesets.mjs",
       "in": "package.json#scripts.lint:checks",
-      "why": "Changeset text is copied into the changelogs users read, and an entry for an ignored package blocks a release; this check fails when an entry names an ignored package, is written in Chinese, or runs past 40 words for a product."
+      "why": "Changeset text is copied into the changelogs users read, and an entry for an ignored package blocks a release; this check fails when an entry names an ignored package or is written in Chinese, and reports new product entries over 40 words without failing."
     },
     {
       "run": "node scripts/checks/test-preset.mjs",
