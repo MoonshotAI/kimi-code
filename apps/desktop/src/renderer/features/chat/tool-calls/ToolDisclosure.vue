@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n';
 import { Icon, StatusDot, Tooltip } from '../../../ui';
 import { track } from '../../../client/contracts';
 import { PinScrollKey } from '../../../core/contracts';
+import { useToolMotionPaused, useToolRowHoverIntent } from './useToolRowHoverIntent';
+import './toolPanel.css';
 
 const props = withDefaults(
   defineProps<{
@@ -21,6 +23,12 @@ const { t } = useI18n();
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
 
+const { hoverIntent, hoverSkip, onPointerEnter, onPointerLeave } = useToolRowHoverIntent(
+  headEl,
+  () => props.expandable && !props.open,
+);
+const motionPaused = useToolMotionPaused(headEl, () => props.status === 'running');
+
 function toggle(): void {
   if (!props.expandable) return;
   track('ui_element_toggled', { element: 'tool_call', expanded: !props.open, sample_rate: 1 });
@@ -35,23 +43,38 @@ const chevronLabel = computed(() =>
 </script>
 
 <template>
-  <div class="tool-line" :class="{ open, expandable, err: status === 'error' }">
-    <div ref="headEl" class="tl-head" :class="{ clickable: expandable }" @click="toggle">
-      <span class="tl-ic" aria-hidden="true"><slot name="leading" /></span>
+  <div
+    class="tool-line"
+    :class="{ open, expandable, err: status === 'error', 'is-running': status === 'running' }"
+    :data-motion-paused="motionPaused ? '' : undefined"
+    :data-hover-intent="hoverIntent ? '' : undefined"
+    :data-hover-skip="hoverSkip ? '' : undefined"
+  >
+    <div
+      ref="headEl"
+      class="tl-head"
+      :class="{ clickable: expandable }"
+      @click="toggle"
+      @pointerenter="onPointerEnter"
+      @pointerleave="onPointerLeave"
+    >
+      <span class="tl-slot">
+        <span class="tl-ic" aria-hidden="true"><slot name="leading" /></span>
+        <Tooltip v-if="expandable" :text="chevronLabel">
+          <button
+            class="tl-car"
+            type="button"
+            :aria-expanded="open"
+            :aria-label="chevronLabel"
+            @click.stop="toggle"
+          >
+            <Icon class="tl-car-ic" name="chevron-right" size="sm" aria-hidden="true" />
+          </button>
+        </Tooltip>
+      </span>
       <span class="tl-main">
         <span class="tl-lead">
           <slot />
-          <Tooltip v-if="expandable" :text="chevronLabel">
-            <button
-              class="tl-car"
-              type="button"
-              :aria-expanded="open"
-              :aria-label="chevronLabel"
-              @click.stop="toggle"
-            >
-              <Icon class="tl-car-ic" name="chevron-right" size="sm" aria-hidden="true" />
-            </button>
-          </Tooltip>
         </span>
         <span class="tl-tail">
           <slot name="trailing" />
@@ -91,11 +114,11 @@ const chevronLabel = computed(() =>
   align-items: center;
   gap: var(--tl-gap);
   width: 100%;
-  min-height: var(--tl-gutter);
+  min-height: var(--tool-row-line-height);
   color: var(--color-text-muted);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: var(--tl-gutter);
+  font-size: var(--tool-row-font-size);
+  line-height: var(--tool-row-line-height);
   text-align: left;
 }
 .tl-head.clickable {
@@ -103,7 +126,8 @@ const chevronLabel = computed(() =>
   user-select: none;
 }
 
-.tl-ic {
+.tl-slot {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -112,9 +136,19 @@ const chevronLabel = computed(() =>
   height: var(--tl-gutter);
   color: var(--color-text-faint);
 }
+
+.tl-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: inherit;
+  transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1), scale 140ms cubic-bezier(0.4, 0, 1, 1), filter 140ms cubic-bezier(0.4, 0, 1, 1);
+}
 .tl-ic :deep(.kw-icon) {
-  width: 18px;
-  height: 18px;
+  width: var(--tool-row-icon-size);
+  height: var(--tool-row-icon-size);
 }
 
 .tl-main {
@@ -133,6 +167,7 @@ const chevronLabel = computed(() =>
   align-items: center;
   gap: var(--tl-gap);
   min-width: 0;
+  overflow: hidden;
 }
 
 .tl-tail {
@@ -158,18 +193,25 @@ const chevronLabel = computed(() =>
 }
 
 .tl-car {
+  position: absolute;
+  inset: 0;
+  margin: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  align-self: center;
-  width: 14px;
-  height: 14px;
+  width: 100%;
+  height: 100%;
+  padding: 0;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-faint);
+  color: inherit;
   cursor: pointer;
   flex: none;
+  opacity: 0;
+  scale: 0.65;
+  filter: blur(2px);
+  transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1), scale 140ms cubic-bezier(0.4, 0, 1, 1), filter 140ms cubic-bezier(0.4, 0, 1, 1);
 }
 .tl-car:hover {
   color: var(--color-text);
@@ -177,12 +219,53 @@ const chevronLabel = computed(() =>
 .tl-car:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
+  opacity: 1;
+  scale: 1;
+  filter: none;
+  transition: none;
+}
+.tl-slot:has(.tl-car:focus-visible) .tl-ic {
+  opacity: 0;
+  transition: none;
+}
+.tool-line.open .tl-car,
+.tool-line[data-hover-intent] .tl-car {
+  opacity: 1;
+  scale: 1;
+  filter: blur(0);
+  transition: opacity 180ms cubic-bezier(0.25, 0.1, 0, 1), scale 180ms cubic-bezier(0.25, 0.1, 0, 1), filter 180ms cubic-bezier(0.25, 0.1, 0, 1);
+}
+.tool-line[data-hover-skip] .tl-car {
+  transition-duration: 140ms;
+}
+.tool-line.open .tl-ic,
+.tool-line[data-hover-intent] .tl-ic {
+  opacity: 0;
+  scale: 0.65;
+  filter: blur(2px);
 }
 .tl-car-ic {
+  width: 12px;
+  height: 12px;
   transition: transform var(--duration-base) var(--ease-out);
 }
 .tool-line.open .tl-car-ic {
   transform: rotate(90deg);
+}
+@media (hover: none), (pointer: coarse) {
+  .tool-line.expandable .tl-car {
+    scale: 1;
+    filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-ic,
+  .tl-car,
+  .tl-car-ic {
+    scale: 1;
+    filter: none;
+    transition-property: opacity;
+  }
 }
 
 .tl-body {

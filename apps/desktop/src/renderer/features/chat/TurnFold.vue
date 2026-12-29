@@ -8,6 +8,7 @@ import { Markdown } from '../../markdown';
 import ThinkingBlock from './ThinkingBlock.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import ActivityRun from './ActivityRun.vue';
+import { provideToolRowHoverIntentGroup } from './tool-calls/useToolRowHoverIntent';
 import ToolCall from './ToolCall.vue';
 import ContextCueRow from './ContextCueRow.vue';
 import NotificationCard from './NotificationCard.vue';
@@ -47,6 +48,8 @@ const props = withDefaults(
     resolveImage: undefined,
   },
 );
+
+provideToolRowHoverIntentGroup();
 
 const emit = defineEmits<{
   openMedia: [payload: OpenMediaRequest];

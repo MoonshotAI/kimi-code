@@ -15,6 +15,7 @@ import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
 import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
 import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
+import { provideToolRowHoverIntentGroup } from './tool-calls/useToolRowHoverIntent';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
 import { formatDuration } from '../../core/lib';
@@ -40,6 +41,8 @@ const emit = defineEmits<{
   openMedia: [payload: OpenMediaRequest];
   detach: [toolCallId: string];
 }>();
+
+provideToolRowHoverIntentGroup();
 
 const lastItem = computed(() => props.items.at(-1));
 
@@ -215,6 +218,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
         <BlockList :items="folded.items" :item-key="itemKey" :enabled="!!historyState" :scope="openKey" :gap="(_, index) => index ? 4 : 0"><template #default="{ item }">
           <ThinkingBlock
             v-if="item.kind === 'thinking'"
+            nested
             :text="item.thinking"
             :mobile="mobile"
             :streaming="isThinkingStreaming(item)"
