@@ -203,6 +203,7 @@ export const kimiResponsesProtocol = openAIResponsesProtocol.with((base) => ({
   diagnoseError: diagnoseKimiError,
   legality: {
     ...openAIResponsesModelLegality,
+    minOutputTokens: undefined,
     clampToRemainingWindow: false,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
   },
