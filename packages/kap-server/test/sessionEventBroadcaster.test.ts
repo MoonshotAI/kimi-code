@@ -1278,6 +1278,41 @@ describe('SessionEventBroadcaster', () => {
       }
     });
 
+    it('normalizes a stored acp visibility carried by an already-wire session event candidate', async () => {
+      const chat = new FakeLifecycle('s-stored-mask');
+      chat.visibility = ['acp'];
+      sessions.set('s-stored-mask', chat);
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const globalView = collectingTarget();
+      desktopBc.addGlobalTarget(globalView.target);
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-stored-mask',
+            session: {
+              ...sessionInfo('s-stored-mask'),
+              project_id: 'atlas-00000002',
+              client_kind: 'desktop',
+              visibility: ['acp'],
+            },
+          },
+        });
+        await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+        expect(globalView.envelopes[0]).toMatchObject({
+          type: 'session',
+          change: 'created',
+          session: { id: 's-stored-mask', project_id: 'atlas-00000002', visibility: ['desktop'] },
+        });
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
     it('delivers the deletion of a visible subscribed session to every global target', async () => {
       const visible = new FakeLifecycle('s-visible');
       visible.visibility = ['desktop', 'cli'];
