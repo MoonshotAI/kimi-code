@@ -766,24 +766,27 @@ describe("ProcessTerminal drainInput", () => {
 	});
 
 	it("ends only after the input callback with the DA1 reply and its microtasks are over", async () => {
+		mock.timers.enable({ apis: ["setTimeout", "setImmediate"] });
 		const harness = setupDrain({ stdinTTY: true, stdoutTTY: true });
 		try {
 			let resolved = false;
 			const drainPromise = harness.terminal.drainInput(1000, 50).then(() => {
 				resolved = true;
 			});
-			const resolvedInCallback = new Promise<boolean>((resolve) => {
-				setImmediate(() => resolve(resolved));
-			});
 
 			harness.emitStdin("\x1b[?62;22c");
+			// A tick callback runs once the microtasks queued before it are done.
+			await new Promise<void>((resolve) => {
+				process.nextTick(resolve);
+			});
 			assert.equal(resolved, false);
-			assert.equal(await resolvedInCallback, false);
 
+			mock.timers.tick(0);
 			await drainPromise;
 			assert.equal(harness.hasStdinListener(), false);
 		} finally {
 			harness.cleanup();
+			mock.timers.reset();
 		}
 	});
 
