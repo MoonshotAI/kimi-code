@@ -2052,6 +2052,14 @@ export class ToolCallComponent extends Container implements DomComponent {
     this.notifySnapshotChange();
   }
 
+  markCommandBackgrounded(): void {
+    if (this.detachedFromForeground || this.result !== undefined) return;
+    this.detachedFromForeground = true;
+    this.projectionVersion += 1;
+    this.headerText.setText(this.buildHeader());
+    this.ui?.requestRender();
+  }
+
   markBackgrounded(): void {
     if (this.detachedFromForeground) return;
     this.detachedFromForeground = true;
@@ -2288,7 +2296,7 @@ export class ToolCallComponent extends Container implements DomComponent {
           `${currentTheme.fg('error', t({ en: 'Truncated', zh: '已截断' }))} ${currentTheme.boldFg('primary', 'Bash')}`,
         );
       }
-      const label = isFinished
+      const label = isFinished || this.detachedFromForeground
         ? t({ en: 'Ran a command', zh: '已运行命令' })
         : t({ en: 'Running a command', zh: '正在运行命令' });
       const tone = isError ? 'error' : 'primary';
