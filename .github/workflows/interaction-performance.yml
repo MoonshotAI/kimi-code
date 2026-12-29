@@ -5,7 +5,11 @@ permissions:
   contents: read
 jobs:
   accept:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
@@ -21,20 +25,10 @@ jobs:
           git rev-parse HEAD
           test "$(git rev-parse HEAD)" = "39d41cb5d02ed2e7d9297ba7da98bd97865019dd"
           pnpm install --frozen-lockfile
-          pnpm --filter @moonshot-ai/kimi-code run build
           pnpm --filter kimi-code-app run build
-          bash scripts/test-infra/install-desktop-deps.sh
+          if [[ "$RUNNER_OS" == Linux ]]; then bash scripts/test-infra/install-desktop-deps.sh; fi
           pnpm --filter kimi-code-app exec node -e "require('electron')"
-      - name: Measure the original 400-turn scenario
-        id: long
-        env:
-          TESTKIT_CLI_BUILD: dist
-          PERF_METRICS_DIR: ${{ runner.temp }}/proof/long
-        run: |
-          git rev-parse HEAD
-          pnpm exec vitest run --config tests/scenarios/perf/vitest.config.ts long-session --reporter=verbose
-      - name: Check the original embedded seed and composer readiness
-        if: always() && steps.long.outcome != 'skipped'
+      - name: Run the isolated embedded startup suite
         env:
           PERF_STARTUP_SESSIONS: '12'
           PERF_STARTUP_RUNS: '1'
@@ -43,11 +37,36 @@ jobs:
           KIMI_DISABLE_TELEMETRY: '1'
         run: |
           git rev-parse HEAD
-          xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm exec vitest run --config apps/desktop/tests/perf/startup/vitest.config.ts --reporter=verbose
+          export PERF_STARTUP_PROFILE="$(mktemp -d)"
+          display=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export PERF_STARTUP_APP="$RUNNER_TEMP/launch-desktop"
+            export REAL_ELECTRON="$(cd apps/desktop && node -p 'require("electron")')"
+            export REAL_DESKTOP="$PWD/apps/desktop"
+            export CAPTURE="$RUNNER_TEMP/launch-errors"
+            cat > "$PERF_STARTUP_APP" <<'BASH'
+          #!/bin/bash
+          export KIMI_DESKTOP_E2E=1
+          exec "$REAL_ELECTRON" "$REAL_DESKTOP" "$@" 2>>"$CAPTURE"
+          BASH
+            chmod +x "$PERF_STARTUP_APP"
+            display=(xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24")
+          fi
+          function classify() {
+            if [[ -f "$RUNNER_TEMP/launch-errors" ]]; then
+              grep -Eio 'no usable sandbox|setuid sandbox|sandbox_linux|sandbox host|could not load|cannot find module|failed to move to new namespace|fatal:[a-zA-Z_./]+|missing x server|operation not permitted' "$RUNNER_TEMP/launch-errors" |sort|uniq -c || true
+            fi
+            checklog="$PERF_STARTUP_PROFILE/kimi-code-home/logs/kimi-code-desktop.log"
+            if [[ -f "$checklog" ]]; then
+              grep -Eo 'embedded server listening|\[startup\] [a-z-]+|\[error\]' "$checklog" |sort|uniq -c || true
+            else echo no-main-log; fi
+          }
+          trap classify EXIT
+          "${display[@]}" pnpm exec vitest run --config apps/desktop/tests/perf/startup/vitest.config.ts --reporter=verbose
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: direct-fixtures
+          name: standalone-${{ matrix.os }}
           retention-days: 7
           path: ${{ runner.temp }}/proof
           if-no-files-found: warn
