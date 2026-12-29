@@ -21,14 +21,13 @@ import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 
-import { compactionRequestUsedTokens } from '#/features/compaction/compactionBudget';
+import { compactionRequestBudget } from '#/features/compaction/compactionBudget';
 import { projectCompactionBoundaryMessages } from '#/features/compaction/compactionBoundary';
 import {
   COMPACTION_TOOL_RESULT_STUB,
   planCompactionCut,
   POST_COMPACT_PRESERVED_TAIL_NOTE,
   fullCompactionActiveTurnIdKey,
-  fullCompactionCompactionCountInTurnKey,
   fullCompactionConsecutiveOverflowCompactionsKey,
   fullCompactionLastCompactedTokenCountKey,
 } from '#/features/compaction/fullCompactionService';
@@ -140,7 +139,7 @@ const EXACT_COMPACTION_PROFILE: ResolvedAgentProfile = normalizeAgentProfile({
 
 describe('compaction request budget', () => {
   const usage: TokenUsage = { inputOther: 800, inputCacheRead: 100, inputCacheCreation: 0, output: 100 };
-  const input = (overrides: Partial<Parameters<typeof compactionRequestUsedTokens>[0]> = {}) => ({
+  const input = (overrides: Partial<Parameters<typeof compactionRequestBudget>[0]> = {}) => ({
     anchorUsage: usage as TokenUsage | undefined,
     toolStubTokens: 0,
     instructionTokens: 14,
@@ -152,23 +151,30 @@ describe('compaction request budget', () => {
 
   it('uses the anchor grand total plus tool stubs, instruction, and two percent margin without accumulating it', () => {
     const args = input({ toolStubTokens: 30 });
-    expect(compactionRequestUsedTokens(args)).toBe(1_244);
-    expect(compactionRequestUsedTokens(args)).toBe(1_244);
+    expect(compactionRequestBudget(args)).toEqual({ estimatedTokens: 21_000, usedTokens: 1_244 });
+    expect(compactionRequestBudget(args).usedTokens).toBe(1_244);
     expect(args.estimatedRequestTokens).toBe(21_000);
   });
 
+  it('uses the measured lower bound for overflow detection without adding the completion margin', () => {
+    expect(compactionRequestBudget(input({ estimatedRequestTokens: 500 }))).toEqual({
+      estimatedTokens: 1_014,
+      usedTokens: 1_214,
+    });
+  });
+
   it('excludes anchor output tokens when includeAnchorOutput is false', () => {
-    expect(compactionRequestUsedTokens(input({ includeAnchorOutput: false }))).toBe(1_114);
+    expect(compactionRequestBudget(input({ includeAnchorOutput: false })).usedTokens).toBe(1_114);
   });
 
   it('uses numeric grand totals when cache read details are unreported', () => {
-    expect(compactionRequestUsedTokens(input({
+    expect(compactionRequestBudget(input({
       anchorUsage: { inputOther: 800, inputCacheCreation: 0, output: 100 },
-    }))).toBe(1_114);
+    })).usedTokens).toBe(1_114);
   });
 
   it('uses the shrunk prefix estimate after overflow shrink instead of the pre-shrink anchor', () => {
-    expect(compactionRequestUsedTokens(input({ droppedCount: 2, estimatedRequestTokens: 4_000 }))).toBe(4_200);
+    expect(compactionRequestBudget(input({ droppedCount: 2, estimatedRequestTokens: 4_000 })).usedTokens).toBe(4_200);
   });
 
   it.each([
@@ -177,21 +183,21 @@ describe('compaction request budget', () => {
     ['non-finite', { ...usage, output: Infinity }],
     ['invalid', { ...usage, inputOther: Number.NaN }],
   ] as const)('falls back to the estimated request size with %s anchor usage', (_label, anchorUsage) => {
-    expect(compactionRequestUsedTokens(input({ anchorUsage }))).toBe(21_200);
+    expect(compactionRequestBudget(input({ anchorUsage })).usedTokens).toBe(21_200);
   });
 
   it('keeps exhausted windows anchored to measured usage', () => {
-    expect(compactionRequestUsedTokens(input({
+    expect(compactionRequestBudget(input({
       anchorUsage: { ...usage, inputOther: 10_000 },
-    }))).toBe(10_414);
+    })).usedTokens).toBe(10_414);
   });
 
   it('returns undefined when the configured window or fallback estimate is unavailable', () => {
     for (const maxTokens of [0, Number.NaN, Infinity, -1]) {
-      expect(compactionRequestUsedTokens(input({ maxTokens }))).toBeUndefined();
+      expect(compactionRequestBudget(input({ maxTokens })).usedTokens).toBeUndefined();
     }
     for (const estimatedRequestTokens of [Number.NaN, Infinity]) {
-      expect(compactionRequestUsedTokens(input({ anchorUsage: undefined, estimatedRequestTokens }))).toBeUndefined();
+      expect(compactionRequestBudget(input({ anchorUsage: undefined, estimatedRequestTokens })).usedTokens).toBeUndefined();
     }
   });
 });
@@ -1246,6 +1252,30 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('discards the previous correction and allows one fresh correction after shrinking history', async () => {
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({ provider: CATALOGUED_PROVIDER, modelCapabilities: CATALOGUED_MODEL_CAPABILITIES });
+    ctx.appendExchange(1, 'old user', 'old assistant', 20);
+    ctx.appendExchange(2, 'recent user', 'recent assistant', 80);
+    model().lane('compaction').script(
+      say('<summary> </summary>'),
+      httpError(400, { message: 'Context length exceeded' }),
+      say('<summary> </summary>'),
+      say('<summary>Recovered.</summary>'),
+    );
+
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    const requests = model().requests('compaction');
+    expect(requests).toHaveLength(4);
+    const correction = 'did not contain a valid <summary>';
+    expect(requests.map(request => sentTexts(request).filter(text => text.includes(correction)).length))
+      .toEqual([0, 1, 0, 1]);
+    await ctx.expectResumeMatches();
+  });
+
   it('lets context overflow reach compaction shrink instead of retrying when KIMI_CODE_INFINITE_RETRY is set', async () => {
     vi.stubEnv('KIMI_CODE_INFINITE_RETRY', '1');
     model().lane('compaction').script(httpError(400, { message: 'context length exceeded' }), say('Recovered compacted summary.'));
@@ -2107,20 +2137,17 @@ describe('FullCompaction', () => {
 
       const states = ctx.get(IAgentStateService);
       const floorAfterFirstTurn = states.get(fullCompactionLastCompactedTokenCountKey);
-      expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(1);
       expect(floorAfterFirstTurn).not.toBeNull();
       expect(states.get(fullCompactionActiveTurnIdKey)).toBeUndefined();
 
       const observations: Array<{
         readonly point: string;
-        readonly count: number;
         readonly floor: number | null;
         readonly activeTurnId: number | undefined;
       }> = [];
       const record = (point: string): void => {
         observations.push({
           point,
-          count: states.get(fullCompactionCompactionCountInTurnKey),
           floor: states.get(fullCompactionLastCompactedTokenCountKey),
           activeTurnId: states.get(fullCompactionActiveTurnIdKey),
         });
@@ -2148,10 +2175,10 @@ describe('FullCompaction', () => {
       }
 
       expect(observations).toEqual([
-        { point: 'core.turn.started', count: 1, floor: floorAfterFirstTurn, activeTurnId: undefined },
-        { point: 'core.step.started', count: 0, floor: null, activeTurnId: undefined },
-        { point: 'step.starting', count: 0, floor: null, activeTurnId: 1 },
-        { point: 'core.turn.ended', count: 0, floor: null, activeTurnId: undefined },
+        { point: 'core.turn.started', floor: floorAfterFirstTurn, activeTurnId: undefined },
+        { point: 'core.step.started', floor: null, activeTurnId: undefined },
+        { point: 'step.starting', floor: null, activeTurnId: 1 },
+        { point: 'core.turn.ended', floor: null, activeTurnId: undefined },
       ]);
       await ctx.expectResumeMatches();
     },
@@ -2162,7 +2189,6 @@ describe('FullCompaction', () => {
     async ({ agent: ctx }) => {
       const states = ctx.get(IAgentStateService);
       const bus = ctx.get(IEventBus);
-      states.set(fullCompactionCompactionCountInTurnKey, 2);
       states.set(fullCompactionLastCompactedTokenCountKey, 123);
       states.set(fullCompactionConsecutiveOverflowCompactionsKey, 1);
       states.set(fullCompactionActiveTurnIdKey, 7);
@@ -2181,7 +2207,6 @@ describe('FullCompaction', () => {
         event: { type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'aborted' } },
       }));
 
-      expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(2);
       expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBe(123);
       expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(1);
       expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
@@ -2190,7 +2215,6 @@ describe('FullCompaction', () => {
         agentId: 'main',
         event: { type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', promptOnly: true },
       }));
-      expect(states.get(fullCompactionCompactionCountInTurnKey)).toBe(0);
       expect(states.get(fullCompactionLastCompactedTokenCountKey)).toBeNull();
       expect(states.get(fullCompactionConsecutiveOverflowCompactionsKey)).toBe(0);
       expect(states.get(fullCompactionActiveTurnIdKey)).toBe(7);
@@ -5076,6 +5100,58 @@ describe('turn-boundary manual compaction', () => {
     } finally {
       finishWriting();
       flush.mockRestore();
+    }
+  });
+
+  it('runs a manual compaction queued in the same millisecond as an earlier auto completion', async () => {
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    ctx.appendExchange(1, 'seed user', 'seed assistant', 50);
+    await ctx.restorePersisted();
+    model().lane('compaction').script(say('Earlier auto summary.'), say('New manual summary.'));
+    model().script(held('later-turn', say('New reply.')));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      compaction.begin({ source: 'auto' });
+      await compaction.settled();
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'New prompt' }] });
+      await model().hold('later-turn').reached();
+      expect(compaction.submitManual().acceptedAs).toBe('queue');
+      model().hold('later-turn').release();
+      await loop.settled();
+
+      expect(model().requests('compaction')).toHaveLength(2);
+      expect(sentTexts(model().requests('compaction')[1])).toContain('New reply.');
+      await ctx.expectResumeMatches();
+    } finally {
+      clock.mockRestore();
+      model().hold('later-turn').release();
+    }
+  });
+
+  it('keeps a queued instruction when automatic compaction completes during the same turn', async () => {
+    const ctx = await openConfiguredAgent(0.5);
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    ctx.appendExchange(1, 'seed user', 'seed assistant', 50);
+    await ctx.restorePersisted();
+    model().script(withUsage({ input: 140_000, output: 10 }, held('before-auto', say('Reply.'))));
+    model().lane('compaction').script(say('Auto summary.'), say('Focused summary.'));
+    try {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt' }] });
+      await model().hold('before-auto').reached();
+      compaction.submitManual({ instruction: 'Keep the schema' });
+      model().hold('before-auto').release();
+      await loop.settled();
+
+      const requests = model().requests('compaction');
+      expect(requests).toHaveLength(2);
+      expect(sentTexts(requests[0]).at(-1)).not.toContain('Keep the schema');
+      expect(sentTexts(requests[1]).at(-1)).toContain('Keep the schema');
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('before-auto').release();
     }
   });
 

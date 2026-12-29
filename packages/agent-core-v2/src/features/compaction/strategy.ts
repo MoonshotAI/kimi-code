@@ -4,121 +4,55 @@ import {
 } from '#/agent/contextMemory/compactionRetention';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 
-export interface CompactionConfig {
-  triggerRatio: number;
-  blockRatio: number;
-  reservedContextSize: number;
-  maxCompactionPerTurn: number;
-  maxOverflowCompactionAttempts: number;
-}
-
-export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
+export const DEFAULT_COMPACTION_CONFIG = {
   triggerRatio: 0.85,
   blockRatio: 0.85,
   reservedContextSize: 50_000,
-  maxCompactionPerTurn: Infinity,
   maxOverflowCompactionAttempts: 3,
+} as const;
+
+type CompactionContext = {
+  readonly model: Pick<ProfileModelContext['model'], 'maxInputSize' | 'maxContextSize'>;
+  readonly compactionTriggerRatio?: number;
+  readonly reservedContextSize?: number;
 };
 
-export interface CompactionStrategy {
-  shouldCompact(usedSize: number): boolean;
-  shouldBlock(usedSize: number): boolean;
-  postCompactionMessageBudget(baseOverheadTokens: number): number;
-  readonly retentionStrategy: CompactionRetentionStrategy;
-  readonly checkAfterStep: boolean;
-  readonly maxCompactionPerTurn: number;
-  readonly maxOverflowCompactionAttempts: number;
+function thresholds(context: CompactionContext) {
+  const window = context.model.maxInputSize ?? context.model.maxContextSize ?? 0;
+  const reserve = context.reservedContextSize ?? DEFAULT_COMPACTION_CONFIG.reservedContextSize;
+  const triggerRatio = context.compactionTriggerRatio ?? DEFAULT_COMPACTION_CONFIG.triggerRatio;
+  const blockRatio = Math.max(triggerRatio, DEFAULT_COMPACTION_CONFIG.blockRatio);
+  const threshold = (ratio: number): number => {
+    if (!Number.isFinite(window) || window <= 0) return Infinity;
+    return reserve > 0 && reserve < window ? Math.min(window * ratio, window - reserve) : window * ratio;
+  };
+  return {
+    trigger: threshold(triggerRatio),
+    block: threshold(blockRatio),
+    checkAfterStep: triggerRatio !== blockRatio,
+  };
 }
 
-export class RuntimeCompactionStrategy implements CompactionStrategy {
+export class RuntimeCompactionStrategy {
   constructor(
-    private readonly context: () => ProfileModelContext,
+    private readonly context: () => CompactionContext,
     readonly retentionStrategy: CompactionRetentionStrategy = defaultCompactionRetention,
-  ) { }
+  ) {}
 
   shouldCompact(usedSize: number): boolean {
-    return this.delegate().shouldCompact(usedSize);
+    return usedSize >= thresholds(this.context()).trigger;
   }
 
   shouldBlock(usedSize: number): boolean {
-    return this.delegate().shouldBlock(usedSize);
+    return usedSize >= thresholds(this.context()).block;
   }
 
   postCompactionMessageBudget(baseOverheadTokens: number): number {
-    return this.delegate().postCompactionMessageBudget(baseOverheadTokens);
+    const { trigger } = thresholds(this.context());
+    return Math.max(0, Math.floor(trigger - Math.max(0, baseOverheadTokens)));
   }
 
   get checkAfterStep(): boolean {
-    return this.config().triggerRatio !== this.config().blockRatio;
-  }
-
-  get maxCompactionPerTurn(): number {
-    return DEFAULT_COMPACTION_CONFIG.maxCompactionPerTurn;
-  }
-
-  get maxOverflowCompactionAttempts(): number {
-    return DEFAULT_COMPACTION_CONFIG.maxOverflowCompactionAttempts;
-  }
-
-  private delegate(): DefaultCompactionStrategy {
-    const model = this.context();
-    return new DefaultCompactionStrategy(
-      () => model.model.maxInputSize ?? model.model.maxContextSize ?? 0,
-      this.config(model),
-    );
-  }
-
-  private config(model: ProfileModelContext = this.context()): CompactionConfig {
-    const triggerRatio = model.compactionTriggerRatio ?? DEFAULT_COMPACTION_CONFIG.triggerRatio;
-    const blockRatio = Math.max(triggerRatio, DEFAULT_COMPACTION_CONFIG.blockRatio);
-    return {
-      ...DEFAULT_COMPACTION_CONFIG,
-      triggerRatio,
-      blockRatio,
-      reservedContextSize:
-        model.reservedContextSize ?? DEFAULT_COMPACTION_CONFIG.reservedContextSize,
-    };
-  }
-}
-
-export class DefaultCompactionStrategy implements CompactionStrategy {
-  constructor(
-    protected readonly maxSizeProvider: () => number,
-    protected readonly config: CompactionConfig = DEFAULT_COMPACTION_CONFIG,
-    readonly retentionStrategy: CompactionRetentionStrategy = defaultCompactionRetention,
-  ) { }
-
-  private threshold(ratio: number): number {
-    const window = this.maxSizeProvider();
-    if (!Number.isFinite(window) || window <= 0) return Number.POSITIVE_INFINITY;
-    const reserve = this.config.reservedContextSize;
-    return reserve > 0 && reserve < window
-      ? Math.min(window * ratio, window - reserve)
-      : window * ratio;
-  }
-
-  shouldCompact(usedSize: number): boolean {
-    return usedSize >= this.threshold(this.config.triggerRatio);
-  }
-
-  shouldBlock(usedSize: number): boolean {
-    return usedSize >= this.threshold(this.config.blockRatio);
-  }
-
-  postCompactionMessageBudget(baseOverheadTokens: number): number {
-    const target = this.threshold(this.config.triggerRatio);
-    return Math.max(0, Math.floor(target - Math.max(0, baseOverheadTokens)));
-  }
-
-  get checkAfterStep(): boolean {
-    return this.config.triggerRatio !== this.config.blockRatio;
-  }
-
-  get maxCompactionPerTurn(): number {
-    return this.config.maxCompactionPerTurn;
-  }
-
-  get maxOverflowCompactionAttempts(): number {
-    return this.config.maxOverflowCompactionAttempts;
+    return thresholds(this.context()).checkAfterStep;
   }
 }
