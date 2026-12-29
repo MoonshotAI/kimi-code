@@ -18,6 +18,11 @@ await test('runs the daily comparison on every UTC day and covers all profiles i
   assert.throws(() => interactionJobs(9, 'bad'));
 });
 
+await test('times conversation and file switches every day and on both rotating platforms', () => {
+  const jobs = interactionJobs(0, 'all').filter(job => job.files.split(' ').includes('handoff'));
+  assert.deepEqual(jobs.map(job => job.name), ['daily', 'desktop', 'windows']);
+});
+
 await test('updates only the Windows request comparison when subagents gain an environment message', () => {
   const jobs = interactionJobs(0, 'all');
   const windows = jobs.find(job => job.name === 'windows');
@@ -47,12 +52,12 @@ await test('rejects mixed Windows comparisons and invalid cost measurements even
   const [plan] = interactionJobs(0, 'windows');
   const results = {
     suite: 'perf', platform: 'win32', status: 'passed',
-    files: ['cost', 'stream', 'continuation', 'first'].map(name => ({
+    files: ['cost', 'stream', 'continuation', 'first', 'handoff'].map(name => ({
       file: name + '.perf.ts', project: 'interaction-perf-windows', passed: 1, failed: 0, skipped: 0,
     })),
   };
   const inputs = { source: 'perf', platform: 'win32', commit: 'today' };
-  const timings = ['stream', 'continuation', 'first'].map(name => ({
+  const timings = ['stream', 'continuation', 'first', 'handoff'].map(name => ({
     ...inputs,
     metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
       name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
@@ -105,9 +110,9 @@ await test('checks the coding task on everyday Web and in the desktop rotation',
 await test('requires unskipped results and current measurements even for a successful performance job', () => {
   const results = {
     suite: 'perf', platform: 'linux', status: 'passed',
-    files: ['stream', 'terminal', 'continuation', 'worktree', 'coding', 'first'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
+    files: ['stream', 'terminal', 'continuation', 'worktree', 'coding', 'first', 'handoff'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
   };
-  const documents = ['stream', 'terminal', 'continuation', 'coding', 'first'].map(name => ({
+  const documents = ['stream', 'terminal', 'continuation', 'coding', 'first', 'handoff'].map(name => ({
     source: 'perf', platform: 'linux', commit: 'today',
     metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
       name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
@@ -126,7 +131,7 @@ await test('requires unskipped results and current measurements even for a succe
   });
   documents.push({ source: 'perf', platform: 'linux', commit: 'today', metrics: worktree });
   const verify = () => checkMeasurements('daily', 'today', results, { documents, problems: [] }, 'linux');
-  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length + 4 + indicators.coding.length + indicators.first.length);
+  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length + 4 + indicators.coding.length + indicators.first.length + indicators.handoff.length);
   const record = {
     run: { sha: 'today' }, jobs: [{ name: 'Performance (interaction) / Performance (daily)', conclusion: 'success' }],
     results: [{ ...results, source: 'e2e-results-interaction-daily' }],
@@ -139,6 +144,15 @@ await test('requires unskipped results and current measurements even for a succe
   assert.match(summary, /stream.dispatch 1\/4/);
   assert.match(summary, /first.editable 1\/4/);
   assert.match(interactionProblems(record, documents.filter(d => d !== documents[4]))[0], /first/);
+  const switches = documents.find(d => d.metrics.some(m => m.name === 'interaction.handoff.open'));
+  assert.match(interactionProblems(record, documents.filter(d => d !== switches))[0], /handoff/);
+  for (const key of ['open', 'startTyping', 'input', 'tree', 'preview', 'next', 'back', 'restore', 'continueTyping', 'resume']) {
+    const field = switches.metrics.find(m => m.name === `interaction.handoff.${key}.stalls`);
+    assert.ok(field);
+    switches.metrics = switches.metrics.filter(m => m !== field);
+    assert.throws(verify, /handoff/);
+    switches.metrics.push(field);
+  }
   const firstDraft = documents[4].metrics.find(m => m.name === 'interaction.first.draft.stalls');
   documents[4].metrics = documents[4].metrics.filter(m => m !== firstDraft);
   assert.throws(verify, /first.draft/);

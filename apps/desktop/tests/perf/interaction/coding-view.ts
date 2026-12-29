@@ -1,4 +1,9 @@
+export type View =
+  | { session: string; message: string; draft: string; focused?: boolean }
+  | { path: string; line?: string };
+
 type Target =
+  | View
   | { prompt: string }
   | { command: string }
   | { reply: string; file: string }
@@ -45,6 +50,24 @@ export function codingVisible(target: Target) {
     return exposed(button, rect);
   }
 
+  if ('session' in target) {
+    const field = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]');
+    if (!location.href.split(/[/?#]/).includes(target.session) || !field?.isContentEditable ||
+        !enabled(field) || field.innerText.trim() !== target.draft || (target.focused && !field.contains(document.activeElement))) return false;
+    if (target.draft && !readable(field, target.draft)) return false;
+    return Array.from(document.querySelectorAll('.chat-scroll [role="listitem"]')).some(row =>
+      readable(row, target.message, false)) && performance.now();
+  }
+  if ('path' in target) {
+    const { path, line } = target;
+    return Array.from(document.querySelectorAll('.files-panel')).some(panel => {
+      const file = panel.querySelector(`[data-file-path="${CSS.escape(path)}"]`);
+      if (!file || !enabled(file)) return false;
+      if (line === undefined) return true;
+      return file.classList.contains('is-selected') &&
+        Array.from(panel.querySelectorAll('[data-panel-content] [data-line] .hl-text')).some(row => readable(row, line));
+    }) && performance.now();
+  }
   if ('prompt' in target) {
     return Array.from(document.querySelectorAll('.chat-scroll .u-text')).some(row => readable(row, target.prompt, false));
   }
