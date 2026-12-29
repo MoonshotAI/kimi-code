@@ -567,3 +567,341 @@ describe('loop prompt queue', () => {
     }
   });
 });
+
+describe('loop intake hold after manual stop', () => {
+  const call: ToolCall = { type: 'function', id: 'call_bg', name: 'bg', arguments: '{}' };
+
+  function backgroundTool() {
+    const started = deferred();
+    const finish = deferred();
+    const tools = new ToolExecutor<LoopToolContext>([{
+      name: 'bg',
+      description: 'background work',
+      parameters: { type: 'object' },
+      execute: async () => {
+        started.resolve();
+        await finish.promise;
+        return { content: [{ type: 'text', text: 'bg finished' }] };
+      },
+    }]);
+    return { started, finish, tools };
+  }
+
+  function toolCallOutcome(): LlmOutcome {
+    const usage = emptyUsage();
+    return { type: 'done', message: createAssistantMessage([], [call], { usage }), usage };
+  }
+
+  function untilAborted(control: LlmRunControl): Promise<LlmOutcome> {
+    return new Promise<LlmOutcome>((resolve) => {
+      control.signal.addEventListener('abort', () => {
+        resolve({ type: 'aborted', message: null, reason: control.signal.reason });
+      }, { once: true });
+    });
+  }
+
+  it('stays held when a background task finishes after a manual stop and delivers it with the next prompt', async () => {
+    const seen: string[][] = [];
+    const continuations: (string | undefined)[] = [];
+    const stepTwoRequesting = deferred();
+    const asyncEnded = deferred();
+    const bg = backgroundTool();
+    const loop = createLoop({
+      requester: fullRequester((request, control) => {
+        seen.push(request.content.messages.map((message) => extractText(message)));
+        if (seen.length === 1) return toolCallOutcome();
+        if (seen.length === 2) {
+          stepTwoRequesting.resolve();
+          return untilAborted(control);
+        }
+        return done('after stop');
+      }),
+      executor: bg.tools,
+    });
+    loop.subscribe((event) => {
+      if (event.type === 'tool.async_ended') asyncEnded.resolve();
+      if (event.type === 'turn.ended') continuations.push(event.continuation);
+    });
+    try {
+      const first = loop.runTurn(createUserMessage('start background task', { promptId: 'p_first' }));
+      await bg.started.promise;
+      loop.detachTool('call_bg');
+      await stepTwoRequesting.promise;
+
+      loop.abort();
+      expect((await first).type).toBe('aborted');
+      await loop.waitForIdle();
+      expect(continuations).toEqual(['background']);
+      expect(loop.state.held).toBe(true);
+
+      bg.finish.resolve();
+      await asyncEnded.promise;
+      await loop.waitForIdle();
+      expect(loop.state.status).toBe('idle');
+      expect(loop.state.held).toBe(true);
+      expect(seen).toHaveLength(2);
+      expect(continuations).toEqual(['background']);
+      expect(loop.state.inbox.notify).toHaveLength(1);
+
+      loop.submit(createUserMessage('next question', { promptId: 'p_next' }));
+      await loop.waitForIdle();
+      expect(loop.state.inbox.notify).toHaveLength(0);
+      expect(seen).toHaveLength(3);
+      expect(seen[2]?.at(-2)).toBe('next question');
+      expect(seen[2]?.at(-1)).toContain('bg finished');
+    } finally {
+      bg.finish.resolve();
+      await loop.close();
+    }
+  });
+
+  it('wakes after a completed turn when its background task finishes', async () => {
+    const seen: string[][] = [];
+    const continuations: (string | undefined)[] = [];
+    const asyncEnded = deferred();
+    const bg = backgroundTool();
+    const loop = createLoop({
+      requester: fullRequester((request) => {
+        seen.push(request.content.messages.map((message) => extractText(message)));
+        if (seen.length === 1) return toolCallOutcome();
+        return done(seen.length === 2 ? 'first reply' : 'after background');
+      }),
+      executor: bg.tools,
+    });
+    loop.subscribe((event) => {
+      if (event.type === 'tool.async_ended') asyncEnded.resolve();
+      if (event.type === 'turn.ended') continuations.push(event.continuation);
+    });
+    try {
+      const first = loop.runTurn(createUserMessage('start background task', { promptId: 'p_first' }));
+      await bg.started.promise;
+      loop.detachTool('call_bg');
+      expect((await first).type).toBe('done');
+      expect(continuations).toEqual(['background']);
+
+      bg.finish.resolve();
+      await asyncEnded.promise;
+      await loop.waitForIdle();
+      expect(seen).toHaveLength(3);
+      expect(seen[2]?.at(-1)).toContain('bg finished');
+      expect(continuations).toEqual(['background', 'none']);
+      expect(loop.state.inbox.notify).toHaveLength(0);
+    } finally {
+      bg.finish.resolve();
+      await loop.close();
+    }
+  });
+
+  it('runs the promised follow-up turn when a background completion is already pending at a manual stop', async () => {
+    const seen: string[][] = [];
+    const continuations: (string | undefined)[] = [];
+    const stepTwoRequesting = deferred();
+    const completionStarted = deferred();
+    const message = deferred<ReturnType<typeof createUserMessage>>();
+    const bg = backgroundTool();
+    const loop = createLoop({
+      requester: fullRequester((request, control) => {
+        seen.push(request.content.messages.map((item) => extractText(item)));
+        if (seen.length === 1) return toolCallOutcome();
+        if (seen.length === 2) {
+          stepTwoRequesting.resolve();
+          return untilAborted(control);
+        }
+        return done('after pending completion');
+      }),
+      executor: bg.tools,
+      completionMessage: () => {
+        completionStarted.resolve();
+        return message.promise;
+      },
+    });
+    loop.subscribe((event) => {
+      if (event.type === 'turn.ended') continuations.push(event.continuation);
+    });
+    try {
+      const first = loop.runTurn(createUserMessage('start background task', { promptId: 'p_first' }));
+      await bg.started.promise;
+      loop.detachTool('call_bg');
+      await stepTwoRequesting.promise;
+      bg.finish.resolve();
+      await completionStarted.promise;
+      expect(loop.state.completionPending).toBe(true);
+
+      loop.abort();
+      expect((await first).type).toBe('aborted');
+      expect(continuations).toEqual(['turn']);
+
+      message.resolve(createUserMessage('pending bg finished'));
+      await loop.waitForIdle();
+      expect(seen).toHaveLength(3);
+      expect(seen[2]?.at(-1)).toBe('pending bg finished');
+      expect(continuations).toEqual(['turn', 'none']);
+    } finally {
+      bg.finish.resolve();
+      message.resolve(createUserMessage('unused'));
+      await loop.close();
+    }
+  });
+
+
+  it('stays held when a background task finishes while a manual stop is still unwinding', async () => {
+    const seen: string[][] = [];
+    const continuations: (string | undefined)[] = [];
+    const stepTwoRequesting = deferred();
+    const asyncEnded = deferred();
+    const bg = backgroundTool();
+    const loop = createLoop({
+      requester: fullRequester((request, control) => {
+        seen.push(request.content.messages.map((message) => extractText(message)));
+        if (seen.length === 1) return toolCallOutcome();
+        if (seen.length === 2) {
+          stepTwoRequesting.resolve();
+          return new Promise<LlmOutcome>((resolve) => {
+            control.signal.addEventListener('abort', () => {
+              bg.finish.resolve();
+              void asyncEnded.promise.then(() => {
+                resolve({ type: 'aborted', message: null, reason: control.signal.reason });
+              });
+            }, { once: true });
+          });
+        }
+        return done('after stop');
+      }),
+      executor: bg.tools,
+    });
+    loop.subscribe((event) => {
+      if (event.type === 'tool.async_ended') asyncEnded.resolve();
+      if (event.type === 'turn.ended') continuations.push(event.continuation);
+    });
+    try {
+      const first = loop.runTurn(createUserMessage('start background task', { promptId: 'p_first' }));
+      await bg.started.promise;
+      loop.detachTool('call_bg');
+      await stepTwoRequesting.promise;
+
+      loop.abort();
+      expect((await first).type).toBe('aborted');
+      await loop.waitForIdle();
+      expect(seen).toHaveLength(2);
+      expect(continuations).toEqual(['none']);
+      expect(loop.state.held).toBe(true);
+      expect(loop.state.inbox.notify).toHaveLength(1);
+
+      loop.submit(createUserMessage('next question', { promptId: 'p_next' }));
+      await loop.waitForIdle();
+      expect(seen).toHaveLength(3);
+      expect(seen[2]?.at(-2)).toBe('next question');
+      expect(seen[2]?.at(-1)).toContain('bg finished');
+    } finally {
+      bg.finish.resolve();
+      await loop.close();
+    }
+  });
+
+  it('stays held when a background completion message settles after a manual stop that it raced', async () => {
+    const seen: string[][] = [];
+    const continuations: (string | undefined)[] = [];
+    const stepTwoRequesting = deferred();
+    const completionStarted = deferred();
+    const message = deferred<ReturnType<typeof createUserMessage>>();
+    const asyncEnded = deferred();
+    const bg = backgroundTool();
+    const loop = createLoop({
+      requester: fullRequester((request, control) => {
+        seen.push(request.content.messages.map((item) => extractText(item)));
+        if (seen.length === 1) return toolCallOutcome();
+        if (seen.length === 2) {
+          stepTwoRequesting.resolve();
+          return new Promise<LlmOutcome>((resolve) => {
+            control.signal.addEventListener('abort', () => {
+              bg.finish.resolve();
+              void completionStarted.promise.then(() => {
+                resolve({ type: 'aborted', message: null, reason: control.signal.reason });
+              });
+            }, { once: true });
+          });
+        }
+        return done('after stop');
+      }),
+      executor: bg.tools,
+      completionMessage: () => {
+        completionStarted.resolve();
+        return message.promise;
+      },
+    });
+    loop.subscribe((event) => {
+      if (event.type === 'tool.async_ended') asyncEnded.resolve();
+      if (event.type === 'turn.ended') continuations.push(event.continuation);
+    });
+    try {
+      const first = loop.runTurn(createUserMessage('start background task', { promptId: 'p_first' }));
+      await bg.started.promise;
+      loop.detachTool('call_bg');
+      await stepTwoRequesting.promise;
+
+      loop.abort();
+      expect((await first).type).toBe('aborted');
+      expect(continuations).toEqual(['none']);
+
+      message.resolve(createUserMessage('raced bg finished'));
+      await asyncEnded.promise;
+      await loop.waitForIdle();
+      expect(seen).toHaveLength(2);
+      expect(continuations).toEqual(['none']);
+      expect(loop.state.held).toBe(true);
+      expect(loop.state.inbox.notify).toHaveLength(1);
+    } finally {
+      bg.finish.resolve();
+      message.resolve(createUserMessage('unused'));
+      await loop.close();
+    }
+  });
+
+  it('keeps the manual stop hold when a reset fails before a background task finishes', async () => {
+    const seen: string[][] = [];
+    const stepTwoRequesting = deferred();
+    const asyncEnded = deferred();
+    const bg = backgroundTool();
+    const loop = createLoop({
+      requester: fullRequester((request, control) => {
+        seen.push(request.content.messages.map((message) => extractText(message)));
+        if (seen.length === 1) return toolCallOutcome();
+        if (seen.length === 2) {
+          stepTwoRequesting.resolve();
+          return untilAborted(control);
+        }
+        return done('after stop');
+      }),
+      executor: bg.tools,
+    });
+    loop.subscribe((event) => {
+      if (event.type === 'tool.async_ended') asyncEnded.resolve();
+    });
+    try {
+      const first = loop.runTurn(createUserMessage('start background task', { promptId: 'p_first' }));
+      await bg.started.promise;
+      loop.detachTool('call_bg');
+      await stepTwoRequesting.promise;
+
+      loop.abort();
+      expect((await first).type).toBe('aborted');
+      await loop.waitForIdle();
+      expect(loop.state.held).toBe(true);
+
+      await expect(loop.reset(async () => {
+        throw new Error('reset failed');
+      })).rejects.toThrow('reset failed');
+      expect(loop.state.held).toBe(true);
+
+      bg.finish.resolve();
+      await asyncEnded.promise;
+      await loop.waitForIdle();
+      expect(seen).toHaveLength(2);
+      expect(loop.state.held).toBe(true);
+      expect(loop.state.inbox.notify).toHaveLength(1);
+    } finally {
+      bg.finish.resolve();
+      await loop.close();
+    }
+  });
+});
