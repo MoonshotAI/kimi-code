@@ -407,7 +407,6 @@
     "apps/desktop/tests/renderer/client/exportToastFacade.test.ts": 1,
     "apps/desktop/tests/renderer/client/modelSwitchConfirmGate.test.ts": 1,
     "apps/desktop/tests/renderer/client/quote-selection.test.ts": 7,
-    "apps/desktop/tests/renderer/client/session-deleted-teardown.test.ts": 1,
     "apps/desktop/tests/renderer/client/session-observation-integration.test.ts": 1,
     "apps/desktop/tests/renderer/client/session-work-reconnect.test.ts": 9,
     "apps/desktop/tests/renderer/client/sessionRowRefresh.test.ts": 3,
