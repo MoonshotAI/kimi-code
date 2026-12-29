@@ -92,7 +92,7 @@ await test('actual Playwright results, interrupted progress and a stale artifact
   assert.ok(!cancelled.metrics.some(m => m.name === 'e2e.cases.pass_rate'));
 });
 
-await test('the note of a failed case names the cause below nested headings, the compared values and the awaited element', async t => {
+await test('the note of a failed case names the cause below the closing headings or above a page dump, the compared values and the awaited element', async t => {
   const { child, resultsDir } = playwrightProject(t, `
     const { expect } = require(${JSON.stringify(fromE2E.resolve('@playwright/test'))});
     test('first', async () => {
@@ -101,6 +101,8 @@ await test('the note of a failed case names the cause below nested headings, the
     test('broken', async () => { expect(['a', 'kept'], 'the reply is saved once').toEqual(['a', 'saved']); });
     test('started', async () => { expect(2, 'sent once').toBe(1); });
     test('last', async () => { throw new Error('locator.click: Timeout 10000ms exceeded.\\nCall log:\\n  - waiting for getByRole(\\'button\\')\\nPage:\\n- text: Projects'); });
+    test('reply', async () => { throw new Error('expectReply() did not find "Noted." in an assistant reply. The turn ended and it shows:\\nPage:\\n- complementary:\\n  - img "Kimi Code"'); });
+    test('list', async () => { throw new Error('openSession() found no session titled "Plans". It lists:\\n- Notes\\n- Ideas'); });
   `);
   assert.equal(child.status, 1, child.stderr);
   const { failures } = JSON.parse(readFileSync(join(resultsDir, source, 'e2e-results.json'), 'utf8'));
@@ -109,6 +111,8 @@ await test('the note of a failed case names the cause below nested headings, the
     'Error: the reply is saved once · - "saved", · + "kept",',
     'Error: sent once · Expected: 1 · Received: 2',
     "Error: locator.click: Timeout 10000ms exceeded. · - waiting for getByRole('button')",
+    'Error: expectReply() did not find "Noted." in an assistant reply. The turn ended and it shows:',
+    'Error: openSession() found no session titled "Plans". It lists: - Notes',
   ]);
 });
 

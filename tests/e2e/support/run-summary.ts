@@ -145,6 +145,14 @@ const ANSI = /\u001b\[[0-9;]*m/g;
 const LONGEST_NOTE = 200;
 const LONGEST_DETAIL = 120;
 const SESSION_ID = /(session_[\da-f]{8})-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}/g;
+const CLOSING_HEADING = new RegExp(`^(?:Error: )?(?:${[
+  'The scenario body passed, but the closing checks failed',
+  String.raw`Checks failed before \w+\(\)`,
+  String.raw`The product did not shut down cleanly(?: before \w+\(\))?`,
+  String.raw`Web page checks failed after kimi web exited with code \d+`,
+  'The second tab did not close cleanly',
+  'The fake (?:model|Kimi services) reported problems',
+].join('|')}):$`);
 const DIFF_START = /^- Expected\s+-\s/;
 const DIFF_LINES = [/^- .*[^[{]$/, /^\+ (?!Received\s+\+\s).*[^[{]$/];
 const VALUE_LINES = [/^Expected\b[^:]*: /, /^Received\b[^:]*: /, /^- waiting for /];
@@ -226,12 +234,12 @@ function headline(error: ReportedError | undefined): string {
     .split('\n')
     .map((line) => line.replaceAll(/\s+/g, ' ').trim())
     .filter((line) => line !== '');
-  const cause = Math.max(0, lines.findIndex((line) => !line.endsWith(':')));
-  const below = lines.slice(cause + 1);
+  const [first = '', ...below] = lines.slice(Math.max(0, lines.findIndex((line) => !CLOSING_HEADING.test(line))));
+  const second = below[0] ?? '';
   const diff = below.findIndex((line) => DIFF_START.test(line));
   const details = [...firstOfEach(below, VALUE_LINES), ...(diff === -1 ? [] : firstOfEach(below.slice(diff + 1), DIFF_LINES))];
-  const named = lines.slice(Math.max(0, cause - 1), cause + 1).join(' ');
-  return [clipped(named, LONGEST_NOTE), ...details.map((line) => clipped(line, LONGEST_DETAIL))].join(' · ');
+  const cause = first.endsWith(':') && second !== '' && !second.endsWith(':') ? `${first} ${second}` : first;
+  return [clipped(cause, LONGEST_NOTE), ...details.map((line) => clipped(line, LONGEST_DETAIL))].join(' · ');
 }
 
 function noteOf(test: ReportedTest, result: ReportedResult): string {
