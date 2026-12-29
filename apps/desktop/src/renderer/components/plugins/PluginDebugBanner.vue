@@ -88,7 +88,7 @@ function onOpenSettings(): void {
     data-testid="plugin-debug-banner"
   >
     <div class="pdb-meta">
-      <Badge size="sm" variant="neutral" class="pdb-badge">
+      <Badge size="sm" class="pdb-badge">
         {{ t('settings.plugins.debugWindowBadge') }}
       </Badge>
       <span class="pdb-name" data-testid="plugin-debug-name">{{ displayName }}</span>

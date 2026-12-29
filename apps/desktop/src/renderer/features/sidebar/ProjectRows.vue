@@ -257,13 +257,13 @@ defineExpose({ startRename });
           <span v-else class="project-name" :data-hint="[project.name, newsText(project)].filter(Boolean).join('\n')" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
           <span v-if="project.status !== undefined && project.status !== 'idle'" class="project-news" :role="newsText(project) ? 'img' : undefined" :aria-label="newsText(project) || undefined">
             <Tooltip v-if="project.status === 'awaiting-approval'" :text="t('workspace.awaitingPermissionTitle')">
-              <Badge variant="warning" size="sm">{{ t('workspace.awaitingPermission') }}</Badge>
+              <Badge tone="warning" size="sm">{{ t('workspace.awaitingPermission') }}</Badge>
             </Tooltip>
             <Tooltip v-else-if="project.status === 'awaiting-question'" :text="t('workspace.awaitingAnswerTitle')">
-              <Badge variant="info" size="sm">{{ t('workspace.awaitingAnswer') }}</Badge>
+              <Badge tone="info" size="sm">{{ t('workspace.awaitingAnswer') }}</Badge>
             </Tooltip>
             <Tooltip v-else-if="project.status === 'aborted'" :text="t('workspace.abortedTitle')">
-              <Badge variant="danger" size="sm">{{ t('workspace.aborted') }}</Badge>
+              <Badge tone="danger" size="sm">{{ t('workspace.aborted') }}</Badge>
             </Tooltip>
             <Spinner v-else-if="project.status === 'running'" size="sm" />
             <span v-else class="project-news-dot"><StatusDot status="unread" /></span>

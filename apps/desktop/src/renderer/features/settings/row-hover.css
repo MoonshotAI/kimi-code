@@ -1,0 +1,18 @@
+.settings-row-hover {
+  position: relative;
+}
+.settings-row-hover > * {
+  position: relative;
+}
+.settings-row-hover::before {
+  content: '';
+  position: absolute;
+  inset: 0 calc(-1 * var(--space-2));
+  border-radius: var(--radius-md);
+  background: transparent;
+  pointer-events: none;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+.settings-row-hover:hover:not(.is-disabled)::before {
+  background: var(--color-hover);
+}

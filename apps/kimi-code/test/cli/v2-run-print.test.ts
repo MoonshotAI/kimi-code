@@ -1023,7 +1023,12 @@ describe('runV2Print', () => {
     const stderr = writer();
     const { app, appServices } = makeFakeHarness();
     const workdirSessions = appServices.get(IProjectSessions) as { listForWorkdir: ReturnType<typeof vi.fn> };
-    workdirSessions.listForWorkdir.mockResolvedValue({ items: [{ id: 'ses_here', cwd: process.cwd() }] });
+    workdirSessions.listForWorkdir.mockResolvedValue({
+      items: [
+        { id: 'ses_here', cwd: process.cwd() },
+        { id: 'ses_older', cwd: process.cwd() },
+      ],
+    });
     const index = appServices.get(ISessionIndex) as { listRecent: ReturnType<typeof vi.fn> };
     const sessions = appServices.get(ISessionManager) as {
       create: ReturnType<typeof vi.fn>;

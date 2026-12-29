@@ -20,7 +20,6 @@ export default {
   searchPlaceholderPlugins: 'Search plugins',
   searchPlaceholderSkills: 'Search skills',
   searchPlaceholderMcp: 'Search MCP',
-  clearSearch: 'Clear search',
   viewAllResults: 'View all results',
   noRelatedResults: 'No matching results',
   searchEmptyTitle: 'No {target} matching "{query}"',
@@ -150,7 +149,7 @@ export default {
     overridesGlobal: 'Overrides the global skill with the same name in this project',
   },
   mcp: {
-    customServers: 'Custom servers',
+    customServers: 'Custom',
     fromPlugins: 'From plugins',
     emptyCustom: 'No custom servers yet. Click "Add MCP" at the top right to configure one',
     emptyProject: 'No custom servers in this project yet',

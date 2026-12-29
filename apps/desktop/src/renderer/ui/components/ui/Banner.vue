@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import Icon from './Icon.vue';
 
-withDefaults(defineProps<{ variant?: 'info' | 'warning' | 'danger' }>(), { variant: 'info' });
+withDefaults(defineProps<{ tone?: 'info' | 'warning' | 'danger' }>(), { tone: 'info' });
 </script>
 
 <template>
-  <div class="ui-banner" :class="`ui-banner--${variant}`" role="status">
+  <div class="ui-banner" :class="`ui-banner--${tone}`" role="status">
     <span class="ui-banner__icon" aria-hidden="true">
       <slot name="icon">
-        <Icon v-if="variant === 'info'" name="info" size="md" />
+        <Icon v-if="tone === 'info'" name="info" size="md" />
         <Icon v-else name="alert-triangle" size="md" />
       </slot>
     </span>

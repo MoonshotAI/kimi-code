@@ -448,7 +448,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     tempDirs.push(homeDir, workDir);
     const agentFile = join(homeDir, 'reviewer.md');
     await writeFile(agentFile, '---\nname: print-reviewer\ndescription: Reviews code.\n---\n\nReview the project.\n');
-    await writeFile(join(homeDir, 'config.toml'), runtimeConfigToml('/remote/work'));
+    await writeFile(join(homeDir, 'config.toml'), (runtimeConfigToml('/remote/work') + '\n[prompt_prediction]\nenabled = false\n'));
     const client = new SDKRpcClientV2({
       homeDir,
       identity: TEST_IDENTITY,
@@ -485,8 +485,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     await mkdir(subdir);
     await writeFile(join(subdir, 'reviewer.md'), agentFile('subdir-reviewer'));
     await writeFile(
-      join(homeDir, 'config.toml'),
-      `extra_skill_dirs = ["team-skills"]\nextra_agent_dirs = ["team-agents"]\n${runtimeConfigToml('/remote/work')}`,
+      join(homeDir, 'config.toml'), (`extra_skill_dirs = ["team-skills"]\nextra_agent_dirs = ["team-agents"]\n${runtimeConfigToml('/remote/work')}` + '\n[prompt_prediction]\nenabled = false\n'),
     );
     const client = new SDKRpcClientV2({
       homeDir,
@@ -605,7 +604,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', 'false');
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     tempDirs.push(homeDir);
-    await writeFile(join(homeDir, 'config.toml'), runtimeConfigToml(options.defaultCwd ?? '/remote/work'), 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), (runtimeConfigToml(options.defaultCwd ?? '/remote/work') + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     const harness = new KimiHarness(client, {
       identity: client.identity,
@@ -640,7 +639,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-invalid-env-work-'));
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-invalid-env-home-'));
     tempDirs.push(workDir, homeDir);
-    await writeFile(join(homeDir, 'config.toml'), config, 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), (config + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     const harness = new KimiHarness(client, {
       identity: client.identity,
@@ -812,7 +811,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-tel-remote-'));
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-tel-remote-home-'));
     tempDirs.push(remoteDir, homeDir);
-    await writeFile(join(homeDir, 'config.toml'), runtimeConfigToml(remoteDir), 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), (runtimeConfigToml(remoteDir) + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     const { worktree } = await gitWorktreeLayout();
     const records: TelemetryRecord[] = [];
     const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY, telemetry: recordingTelemetry(records) });
@@ -1048,8 +1047,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-inline-media-work-'));
     tempDirs.push(homeDir, workDir);
     await writeFile(
-      join(homeDir, 'config.toml'),
-      `default_model = "acme/vision"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/vision"]\nprovider = "acme"\nmodel = "vision-wire"\nmax_context_size = 100000\ncapabilities = ["image_in"]\n`,
+      join(homeDir, 'config.toml'), (`default_model = "acme/vision"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/vision"]\nprovider = "acme"\nmodel = "vision-wire"\nmax_context_size = 100000\ncapabilities = ["image_in"]\n` + '\n[prompt_prediction]\nenabled = false\n'),
     );
     const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
     const model = createFakeModel();
@@ -1723,8 +1721,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       },
     );
     await writeFile(
-      join(homeDir, 'config.toml'),
-      `
+      join(homeDir, 'config.toml'), (`
 default_model = "stub"
 
 [providers.stub]
@@ -1744,7 +1741,7 @@ base_url = "${titleBaseUrl}"
 [providers."managed:kimi-code".oauth]
 storage = "file"
 key = "${titleOAuthRef.key}"
-`,
+` + '\n[prompt_prediction]\nenabled = false\n'),
       'utf-8',
     );
     kimi.title('Generated title');
@@ -1819,8 +1816,7 @@ key = "${titleOAuthRef.key}"
       },
     );
     await writeFile(
-      join(homeDir, 'config.toml'),
-      `
+      join(homeDir, 'config.toml'), (`
 default_model = "stub"
 
 [providers.stub]
@@ -1840,7 +1836,7 @@ base_url = "${titleBaseUrl}"
 [providers."managed:kimi-code".oauth]
 storage = "file"
 key = "${titleOAuthRef.key}"
-`,
+` + '\n[prompt_prediction]\nenabled = false\n'),
       'utf-8',
     );
     kimi.title('Generated title');
@@ -2048,8 +2044,7 @@ key = "${titleOAuthRef.key}"
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
     tempDirs.push(homeDir, workDir);
     await writeFile(
-      join(homeDir, 'config.toml'),
-      `default_model = "acme/main"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/main"]\nprovider = "acme"\nmodel = "main-wire"\nmax_context_size = 100000\n`,
+      join(homeDir, 'config.toml'), (`default_model = "acme/main"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://127.0.0.1:9/v1"\n\n[models."acme/main"]\nprovider = "acme"\nmodel = "main-wire"\nmax_context_size = 100000\n` + '\n[prompt_prediction]\nenabled = false\n'),
     );
     const owner = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
@@ -2213,8 +2208,7 @@ key = "${titleOAuthRef.key}"
       for (const record of legacyRecords) delete record['profileName'];
       await writeFile(legacyWirePath, `${legacyRecords.map((record) => JSON.stringify(record)).join('\n')}\n`);
       await writeFile(
-        join(homeDir, 'config.toml'),
-        `default_model = "acme/old"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://acme.example.test/v1"\n\n[models."acme/new"]\nprovider = "acme"\nmodel = "new-wire"\nmax_context_size = 100000\n`,
+        join(homeDir, 'config.toml'), (`default_model = "acme/old"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://acme.example.test/v1"\n\n[models."acme/new"]\nprovider = "acme"\nmodel = "new-wire"\nmax_context_size = 100000\n` + '\n[prompt_prediction]\nenabled = false\n'),
       );
       await client.getConfig({ reload: true });
 
@@ -2277,8 +2271,7 @@ key = "${titleOAuthRef.key}"
       });
       await client.closeSession({ sessionId: 'ses_resume_removed_model' });
       await writeFile(
-        join(homeDir, 'config.toml'),
-        `default_model = "acme/new"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://acme.example.test/v1"\n\n[models."acme/new"]\nprovider = "acme"\nmodel = "new-wire"\nmax_context_size = 200000\n`,
+        join(homeDir, 'config.toml'), (`default_model = "acme/new"\n\n[providers.acme]\ntype = "openai"\nbase_url = "https://acme.example.test/v1"\n\n[models."acme/new"]\nprovider = "acme"\nmodel = "new-wire"\nmax_context_size = 200000\n` + '\n[prompt_prediction]\nenabled = false\n'),
       );
       await client.getConfig({ reload: true });
 
@@ -3062,7 +3055,7 @@ key = "${titleOAuthRef.key}"
   it('exposes the engine [image] limits on the harness for client-side compression', async () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-image-limits-'));
     tempDirs.push(homeDir);
-    await writeFile(join(homeDir, 'config.toml'), '[image]\nmax_edge_px = 1200\nread_byte_budget = 65536\n', 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), ('[image]\nmax_edge_px = 1200\nread_byte_budget = 65536\n' + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
     try {
       await harness.getConfig();
@@ -3169,10 +3162,10 @@ key = "${titleOAuthRef.key}"
         changes.push([...diagnostics.warnings]);
       });
 
-      await writeFile(join(homeDir, 'config.toml'), '[permission]\nrules = "deny everything"\n');
+      await writeFile(join(homeDir, 'config.toml'), ('[permission]\nrules = "deny everything"\n' + '\n[prompt_prediction]\nenabled = false\n'));
       await harness.getConfig({ reload: true });
       await harness.getConfig({ reload: true });
-      await writeFile(join(homeDir, 'config.toml'), '');
+      await writeFile(join(homeDir, 'config.toml'), '\n[prompt_prediction]\nenabled = false\n');
       await harness.getConfig({ reload: true });
 
       await vi.waitFor(() => expect(changes).toHaveLength(2));
@@ -4141,8 +4134,7 @@ describe('SDKRpcClientV2 workspace trust', () => {
     await mkdir(remoteAdditionalDir);
     await mkdir(remoteHomeAdditionalDir);
     await writeFile(
-      join(homeDir, 'config.toml'),
-      `[environments.fake-box]\ntype = "ssh"\nhost = "example.com"\ndefaultCwd = ${JSON.stringify(remoteCwd)}\n`,
+      join(homeDir, 'config.toml'), (`[environments.fake-box]\ntype = "ssh"\nhost = "example.com"\ndefaultCwd = ${JSON.stringify(remoteCwd)}\n` + '\n[prompt_prediction]\nenabled = false\n'),
       'utf8',
     );
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', 'false');
@@ -4225,7 +4217,7 @@ describe('SDKRpcClientV2 workspace trust', () => {
     await writeFile(join(main, '.mcp.json'), JSON.stringify({ mcpServers: { server: { command: 'cmd' } } }), 'utf-8');
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-trust-home-'));
     tempDirs.push(homeDir);
-    await writeFile(join(homeDir, 'config.toml'), '[environments.box]\ncommand = "/usr/bin/false"\nargs = []\ndefaultCwd = "/tmp"\n', 'utf8');
+    await writeFile(join(homeDir, 'config.toml'), ('[environments.box]\ncommand = "/usr/bin/false"\nargs = []\ndefaultCwd = "/tmp"\n' + '\n[prompt_prediction]\nenabled = false\n'), 'utf8');
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
     try {
       const info = await client.getWorkspaceTrustInfo(worktree, options);
@@ -4923,7 +4915,7 @@ describe('SDKRpcClientV2 MCP servers of a working directory', () => {
   async function makeClient(config = ''): Promise<SDKRpcClientV2> {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-'));
     tempDirs.push(homeDir);
-    await writeFile(join(homeDir, 'config.toml'), config, 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), (config + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     return new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
   }
 
@@ -6053,7 +6045,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
     tempDirs.push(homeDir);
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-tel-off-work-'));
     tempDirs.push(workDir);
-    await writeFile(join(homeDir, 'config.toml'), 'telemetry = false\n', 'utf-8');
+    await writeFile(join(homeDir, 'config.toml'), ('telemetry = false\n' + '\n[prompt_prediction]\nenabled = false\n'), 'utf-8');
     const records: TelemetryRecord[] = [];
     const harness = createKimiHarness({
       homeDir,
@@ -6076,8 +6068,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-tel-flags-work-'));
     tempDirs.push(workDir);
     await writeFile(
-      join(homeDir, 'config.toml'),
-      '[experimental]\nprompt_prediction = true\nauto_review = true\n',
+      join(homeDir, 'config.toml'), ('[experimental]\nauto_review = true\n' + '\n[prompt_prediction]\nenabled = false\n'),
       'utf-8',
     );
     const records: TelemetryRecord[] = [];
@@ -6104,7 +6095,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       });
       for (const record of started) {
         const flags = String(record.properties?.['experimental_flags'] ?? '').split(',');
-        expect(flags).toContain('prompt_prediction');
+        expect(flags).not.toContain('prompt_prediction');
         expect(flags).toContain('auto_review');
         expect(flags).not.toContain('notify_user');
       }
@@ -6494,7 +6485,7 @@ describe('KimiHarness worktrees', () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-cfg-home-'));
     const repo = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-wt-cfg-repo-'));
     tempDirs.push(homeDir, repo);
-    await writeFile(join(homeDir, 'config.toml'), '[experimental]\nworktree = true\n');
+    await writeFile(join(homeDir, 'config.toml'), ('[experimental]\nworktree = true\n' + '\n[prompt_prediction]\nenabled = false\n'));
     await git(repo, 'init', '-q', '-b', 'main');
     await git(repo, 'config', 'user.email', 'test@example.com');
     await git(repo, 'config', 'user.name', 'Test');

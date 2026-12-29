@@ -332,7 +332,7 @@ describe('sub-session templates', () => {
     await open({ tab: 'subSessions' });
     await pick(screen.getByRole('button', { name: 'Add a template' }), 'Create it yourself');
     expect(textOf(roleDialog()!)).toContain('New template');
-    type(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!, 'Designer');
+    type(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input input')!, 'Designer');
     await settle();
     within(roleDialog()!).getByRole('button', { name: 'Save' }).click();
     await settle(12);
@@ -359,8 +359,8 @@ describe('sub-session templates', () => {
     const close = vi.fn();
     start();
     await open({ tab: 'subSessions', roleId: 'reviewer', onClose: close });
-    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input')!.value).toBe('Review');
-    press(roleDialog()!.querySelector('.role-name-input')!, 'Escape');
+    expect(roleDialog()!.querySelector<HTMLInputElement>('.role-name-input input')!.value).toBe('Review');
+    press(roleDialog()!.querySelector('.role-name-input input')!, 'Escape');
     await settle(8);
     expect(roleDialog()).toBeNull();
     expect(close).not.toHaveBeenCalled();

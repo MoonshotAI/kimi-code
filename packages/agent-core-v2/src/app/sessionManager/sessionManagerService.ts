@@ -20,6 +20,7 @@ import { locateCheckout } from '#/app/git/workTree';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { normalizeDir, sameDir, toAbsoluteDir } from '#/_base/utils/workdir-slug';
 import {
+  type CloseSessionOptions,
   type CreateChildSessionOptions,
   type ForkSessionOptions,
   changesOpenSession,
@@ -366,13 +367,13 @@ export class SessionManager implements ISessionManager {
     return [...this.sessions.values()];
   }
 
-  async close(sessionId: string): Promise<void> {
+  async close(sessionId: string, options?: CloseSessionOptions): Promise<void> {
     await this.serializeLifecycle(sessionId, async () => {
       const entry = this.owners.get(sessionId);
       if (entry === undefined) return;
       await this.runControllerOperation(
         this.retainController(entry),
-        (controller) => controller.close(sessionId),
+        (controller) => controller.close(sessionId, 'exit', options),
       );
     });
   }

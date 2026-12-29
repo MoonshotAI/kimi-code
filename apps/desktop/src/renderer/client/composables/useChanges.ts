@@ -8,6 +8,7 @@ import {
   type GitRevisionChanges,
   type GitStatusEntry,
   type KimiWebApi,
+  type ReadRequestOptions,
   type TurnFileHistoryChange,
 } from '../../core/api';
 import { buildWholeFileDiffLines, parseDiff } from '../../core/client';
@@ -31,7 +32,7 @@ const FS_PATH_NOT_FOUND_CODE = 40409;
 
 export type BaseCheck = 'found' | 'missing' | 'failed';
 
-const viewControllers = new Map<string, AbortController>();
+const viewLoads = new Map<string, { controller: AbortController; background: boolean }>();
 const diffControllers = new Map<string, AbortController>();
 const summaryMemo = new Map<string, Map<string, ChangeFileSummary>>();
 const fileEtags = new Map<string, string>();
@@ -290,19 +291,19 @@ export function useChanges() {
     sessionId: string,
     target: ChangesTarget,
     revision: { scope: 'commit'; ref: string | null } | { scope: 'branch'; base: string | undefined },
-    signal?: AbortSignal,
+    options?: ReadRequestOptions,
   ): Promise<GitRevisionChanges | null> {
     const wanted = revision.scope === 'commit'
       ? revision.ref ? { scope: revision.scope, ref: revision.ref } : null
       : revision.base ? { scope: revision.scope, base: revision.base } : null;
     if (wanted === null) return null;
-    const res = await api.getGitStatus(sessionId, { root: target.root, agentId: target.agentId, includePullRequest: false, revision: wanted }, { signal });
+    const res = await api.getGitStatus(sessionId, { root: target.root, agentId: target.agentId, includePullRequest: false, revision: wanted }, options);
     return res.revision ?? null;
   }
 
   async function loadChanges(
     sessionId: string,
-    opts?: ChangesTarget & { refresh?: boolean; turnNumber?: number },
+    opts?: ChangesTarget & { refresh?: boolean; turnNumber?: number; background?: boolean },
   ): Promise<boolean> {
     const root = opts?.root;
     const agentId = opts?.agentId;
@@ -314,10 +315,13 @@ export function useChanges() {
     let scope = shownChangesScope(view);
     let commitSha = view.commitSha;
     const seq = store.beginViewLoad(key, opts?.refresh === true);
-    viewControllers.get(key)?.abort();
+    const previous = viewLoads.get(key);
+    previous?.controller.abort();
     const controller = new AbortController();
-    viewControllers.set(key, controller);
+    const background = opts?.background === true && previous?.background !== false;
+    viewLoads.set(key, { controller, background });
     const signal = controller.signal;
+    const statusOptions = { signal, background };
     let errorSource: 'status' | 'content' = scope === 'turn' ? 'content' : 'status';
 
     try {
@@ -334,7 +338,7 @@ export function useChanges() {
           commitLimit: 50,
           includeRefs: true,
         },
-        { signal },
+        statusOptions,
       );
 
       if (scope === 'turn') {
@@ -366,11 +370,11 @@ export function useChanges() {
 
       let revision: GitRevisionChanges | null = null;
       let missingBase: string | null = null;
-      if (scope === 'commit') revision = await fetchRevision(api, sessionId, { root, agentId }, { scope, ref: commitSha }, signal);
+      if (scope === 'commit') revision = await fetchRevision(api, sessionId, { root, agentId }, { scope, ref: commitSha }, statusOptions);
       else if (scope === 'branch') {
         const base = view.baseRef ?? status.defaultBranch;
         try {
-          revision = await fetchRevision(api, sessionId, { root, agentId }, { scope, base }, signal);
+          revision = await fetchRevision(api, sessionId, { root, agentId }, { scope, base }, statusOptions);
         } catch (error) {
           if (base === undefined || !isUnknownCommit(error)) throw error;
           missingBase = base;
@@ -386,6 +390,8 @@ export function useChanges() {
       logWarn('[useChanges] loadChanges failed', error);
       store.failViewLoad(key, seq, errorMessage(error), errorSource, isGitMissingError(error));
       return false;
+    } finally {
+      if (viewLoads.get(key)?.controller === controller) viewLoads.delete(key);
     }
   }
 
@@ -536,7 +542,7 @@ export function useChanges() {
       if (isAbort(error) || signal.aborted) return;
       if (scope === 'branch' && isUnknownCommit(error)) {
         store.failDiff(cacheKey, seq, errorMessage(error));
-        void loadChanges(sessionId, { root: opts?.root, agentId: opts?.agentId });
+        void loadChanges(sessionId, { root: opts?.root, agentId: opts?.agentId, background: true });
         return;
       }
       if (isDaemonApiError(error) && error.code === FS_PATH_NOT_FOUND_CODE) {
@@ -613,7 +619,7 @@ export function useChanges() {
         if (idle() === null) return false;
       }
     }
-    await loadChanges(sessionId, { root, agentId });
+    await loadChanges(sessionId, { root, agentId, background: true });
     return true;
   }
 
@@ -648,10 +654,10 @@ export function useChanges() {
 
   function disposeSession(sessionId: string): void {
     const prefix = `${sessionId}\0`;
-    for (const [key, controller] of viewControllers) {
+    for (const [key, { controller }] of viewLoads) {
       if (key === sessionId || key.startsWith(prefix)) {
         controller.abort();
-        viewControllers.delete(key);
+        viewLoads.delete(key);
       }
     }
     for (const [key, controller] of diffControllers) {
@@ -690,8 +696,8 @@ export function refreshChangesForSession(sessionId: string): void {
     if (key === sessionId || key.startsWith(prefix)) targets.push(changesViewTarget(key));
   }
   if (targets.length === 0) return;
-  const { refreshChanges } = useChanges();
+  const { loadChanges } = useChanges();
   for (const target of targets) {
-    void refreshChanges(sessionId, target);
+    void loadChanges(sessionId, { ...target, refresh: true, background: true });
   }
 }

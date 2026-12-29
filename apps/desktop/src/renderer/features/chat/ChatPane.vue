@@ -146,6 +146,7 @@ const props = withDefaults(
     pendingCompaction?: { promptId: string; instruction?: string } | null;
     interruptedTurnId?: string | null;
     turnFailed?: boolean;
+    turnRelogin?: boolean;
     turnError?: { code?: string; message?: string; statusCode?: number; requestId?: string; endReason?: string } | null;
     turnRetry?: ChatTurnRetry | null;
     modelContext?: ModelContextSnapshot | null;
@@ -177,6 +178,7 @@ const props = withDefaults(
     pendingCompaction: null,
     interruptedTurnId: null,
     turnFailed: false,
+    turnRelogin: false,
     turnError: null,
     turnRetry: null,
     modelContext: null,
@@ -614,6 +616,7 @@ const emit = defineEmits<{
   reorderQueue: [payload: { from: number; to: number }];
   steerQueued: [promptId: string];
   resumeTurn: [];
+  relogin: [];
   forkTurn: [payload: { turnIndex: number }];
   quoteAction: [payload: SelectionActionPayload];
   cancelCompaction: [];
@@ -1796,7 +1799,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 <template>
   <div class="chat" :class="{ 'chat--project': isProjectChat }" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
     <BrowserReferenceDetails :state="browserDetails.state.value" @resolve="browserDetails.finish" />
-    <div v-if="sessionLoadingVisible" :ref="transcriptAux('loading')" class="chat-loading">
+    <div v-if="sessionLoadingVisible && turns.length === 0" :ref="transcriptAux('loading')" class="chat-loading">
       <Spinner size="sm" />
       <span class="chat-loading-text">{{ t('conversation.loading') }}</span>
     </div>
@@ -2165,7 +2168,9 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       :ref="transcriptAux('failed')"
       :error="turnError"
       :read-only="readOnly"
+      :relogin="turnRelogin"
       @resume="emit('resumeTurn')"
+      @relogin="emit('relogin')"
     />
 
     <Transition name="sr-fade">

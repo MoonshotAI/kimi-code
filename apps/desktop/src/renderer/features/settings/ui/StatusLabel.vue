@@ -1,5 +1,5 @@
 <script lang="ts">
-export type StatusLabelType =
+export type StatusLabelStatus =
   | 'connecting'
   | 'pending'
   | 'error'
@@ -15,25 +15,25 @@ import { computed } from 'vue';
 import { Icon, Spinner } from '../../../ui';
 
 const props = defineProps<{
-  type: StatusLabelType;
+  status: StatusLabelStatus;
   label: string;
 }>();
 
-const ICONS: Partial<Record<StatusLabelType, { name: string; size: 'sm' | 'md' }>> = {
+const ICONS: Partial<Record<StatusLabelStatus, { name: string; size: 'sm' | 'md' }>> = {
   failed: { name: 'exclamation', size: 'md' },
   attention: { name: 'alert-triangle', size: 'md' },
   passed: { name: 'check', size: 'sm' },
 };
 
-const icon = computed(() => ICONS[props.type]);
+const icon = computed(() => ICONS[props.status]);
 const isDot = computed(
-  () => props.type === 'pending' || props.type === 'error' || props.type === 'success' || props.type === 'muted',
+  () => props.status === 'pending' || props.status === 'error' || props.status === 'success' || props.status === 'muted',
 );
 </script>
 
 <template>
-  <span class="status-label" :class="`status-label--${type}`">
-    <span v-if="type === 'connecting'" class="status-label__lead" aria-hidden="true">
+  <span class="status-label" :class="`status-label--${status}`">
+    <span v-if="status === 'connecting'" class="status-label__lead" aria-hidden="true">
       <Spinner size="sm" />
     </span>
     <span v-else-if="isDot" class="status-label__dot" aria-hidden="true" />
@@ -52,7 +52,7 @@ const isDot = computed(
   height: 18px;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-  line-height: 18px;
+  line-height: var(--leading-settings-caption);
   white-space: nowrap;
   color: var(--color-text-muted);
 }
@@ -70,6 +70,10 @@ const isDot = computed(
 }
 .status-label--connecting,
 .status-label--muted { color: var(--color-text-faint); }
+.status-label--error,
+.status-label--pending,
+.status-label--success,
+.status-label--muted { gap: var(--space-1-5); }
 .status-label--pending .status-label__dot { color: var(--color-warning); }
 .status-label--error .status-label__dot { color: var(--color-danger); }
 .status-label--success .status-label__dot { color: var(--color-success); }

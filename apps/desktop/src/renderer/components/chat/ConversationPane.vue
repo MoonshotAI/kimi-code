@@ -8,7 +8,7 @@ import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
 import { BottomSheet, canChoose, ChatPane, choiceText, JumpToBottomPill, ModelSwitchLine, openQuestions, openWrapUpQuestion, ProjectQuestionCard, ProjectQuestionHint, questionDraft, replyToQuestion, TurnFailedCard, useCoordinatorSwitches, WrapUpChoicesKey, ErrorBoundary, Composer, WorkspaceTrustDialog, WorkspaceRecentSessions, ConversationToc, type ConversationTocItem, KimiCodeWordmark, KimiMascotPeek, CreateEnvironmentPicker, CreateSourceBranchPicker, turnHasOutput, turnTocTitle, type WrapUpKeyFocus } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon, WorkspacePickMenu } from '../../features/support';
-import { hostsStore, configStore, sessionShellStore, promptStore, approvalsStore, sessionRuntimeStore } from '../../client/stores';
+import { authStore, hostsStore, configStore, sessionShellStore, promptStore, approvalsStore, sessionRuntimeStore } from '../../client/stores';
 import { firstPromptsFor, settleFirstPrompt } from '../../client/lib/firstPromptDrafts';
 import { useMainConversation } from '../../client/composables/useMainConversation';
 import { findPromptTurn } from '../../core/conversation';
@@ -30,7 +30,7 @@ import type { AttachmentEntry } from '../../editor/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
-import { isProjectChatRequest, useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession, type ComposerSubmitPayload, useAppDialogs } from '../../client/composables';
+import { isProjectChatRequest, useApprovalActions, useAppDialogs, useChatGate, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, useMainComposerEvents, useMessageEdit, usePromptPipeline, usePromptSubmission, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession, type ComposerSubmitPayload } from '../../client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '../../client/lib';
 import type { PanelTab } from '../../client/composables';
 import type { PanelLauncherType } from '../../client/panel';
@@ -100,7 +100,7 @@ const screenshotProps = computed(() => ({
 const { draftEntry, draftEntryNonce } = storeToRefs(promptStore());
 const projectShell = inject(ProjectShellKey, null);
 const isProjectSession = computed(() => projectShell?.projectId.value !== undefined);
-const { turns, activeModelContext: modelContext, revealTurnId } = useMainTranscript();
+const { turns, firstPrompt: firstSend, activeModelContext: modelContext, revealTurnId } = useMainTranscript();
 const { tasks } = useTaskViews();
 const {
   goal,
@@ -130,7 +130,8 @@ const { config } = storeToRefs(configStore());
 const { recentSessionsForWorkspace } = useSidebarSessionLists();
 const { forkSession } = useSessionActions();
 const { respondQuestion, respondApproval, dismissQuestion } = useApprovalActions();
-const { anyOverlayOpen } = useAppDialogs();
+const { anyOverlayOpen, openLogin } = useAppDialogs();
+const { chatGateVerdict } = useChatGate();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
@@ -152,6 +153,9 @@ const interruptible = computed(
   () => props.working === true || activeSessionEnvironment.value === 'settingUp',
 );
 const turnError = computed(() => activeTurnError.value ?? null);
+const turnRelogin = computed(
+  () => turnError.value?.code === 'provider.auth_error' && chatGateVerdict.value === 'login' && authStore().loginRejected,
+);
 const turnRetry = computed(() => activeTurnRetry.value ?? null);
 const recentSessions = computed(() => recentSessionsForWorkspace(activeWorkspaceId.value));
 
@@ -179,7 +183,6 @@ function gateSubmit(): boolean {
 
 
 const firstPrompts = computed(() => firstPromptsFor(activeWorkspaceId.value, props.sessionId, draftEntryNonce.value));
-const firstSend = computed(() => firstPrompts.value.find(item => item.status === 'pending'));
 const { activeMainConversation } = useMainConversation();
 watchEffect(() => {
   const sid = props.sessionId;
@@ -200,10 +203,14 @@ const showTrustDialog = computed(
 
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
-  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value && Boolean(props.sessionId) && !isProjectSession.value,
+  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value && !isProjectSession.value,
 );
 const conversationWidth = computed(() => props.conversationWidth ?? 0);
-const activeSessionId = computed(() => props.sessionId);
+const activeSessionId = computed(() => props.sessionId || firstSend.value?.id);
+const chatPaneKey = ref(props.sessionId);
+watch(() => props.sessionId, (next, previous) => {
+  if (previous || !next || firstSend.value?.session !== next) chatPaneKey.value = next;
+}, { flush: 'sync' });
 const rightPanelOpen = computed(() => props.rightPanelOpen === true);
 const {
   mode: sessionInfoMode,
@@ -985,7 +992,7 @@ useComposerAutoFocus({
 });
 
 function notifyUndone(): void {
-  toast({ layout: 'bar', mode: 'replace', variant: 'success', title: t('conversation.undone'), duration: 3000 });
+  toast({ layout: 'bar', mode: 'replace', tone: 'success', title: t('conversation.undone'), duration: 3000 });
 }
 
 const showEmptyToggles = computed(
@@ -1048,14 +1055,7 @@ defineExpose({ revealMessage, sendAsUser, sendBlocked, sessionLoading, loadCompo
         @touchmove.passive="onPanesTouchMove"
       >
         <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="contentWrapStyle">
-          <div v-if="firstSend && turns.length === 0" class="pending-first" role="status">
-            <div class="pending-first-text">{{ firstSend.original?.text || t('composer.firstAttachments') }}</div>
-            <span class="empty-hint-title is-starting">
-              <Spinner size="sm" />
-              {{ t('conversation.starting') }}
-            </span>
-          </div>
-          <template v-else-if="isEmptyDraft">
+          <template v-if="isEmptyDraft">
             <div class="empty-spacer" />
             <WorkspaceHome
               v-if="showWorkspaceHome"
@@ -1145,7 +1145,7 @@ defineExpose({ revealMessage, sendAsUser, sendBlocked, sessionLoading, loadCompo
             <ErrorBoundary>
             <ChatPane
               ref="chatPaneRef"
-              :key="sessionId ?? 'no-session'"
+              :key="chatPaneKey || 'no-session'"
               :session-id="sessionId"
               :fork-enabled="sessionId !== undefined && !isProjectSession"
               :fork-pending="forkPending"
@@ -1161,7 +1161,7 @@ defineExpose({ revealMessage, sendAsUser, sendBlocked, sessionLoading, loadCompo
               :questions="questions"
               :turn-active="turnActive"
               :reveal-turn-id="revealTurnId"
-              :working="working"
+              :working="working || firstSend?.message !== undefined"
               :session-loading="sessionLoading"
               :compaction="compaction"
               :has-more-messages="hasMoreMessages"
@@ -1173,9 +1173,11 @@ defineExpose({ revealMessage, sendAsUser, sendBlocked, sessionLoading, loadCompo
               :interrupted-turn-id="interruptedTurnId"
               :turn-failed="turnFailed"
               :turn-error="turnError"
+              :turn-relogin="turnRelogin"
               :turn-retry="turnRetry"
               :model-context="modelContext"
               @resume-turn="handleResumeTurn"
+              @relogin="openLogin()"
               @fork-turn="handleForkTurn"
               @open-media="emit('openMedia', $event)"
               @edit-message="handleEditMessage"
@@ -1532,25 +1534,6 @@ defineExpose({ revealMessage, sendAsUser, sendBlocked, sessionLoading, loadCompo
   }
 }
 
-.pending-first {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-  font-size: var(--text-sm);
-  padding: var(--space-4) var(--space-3);
-}
-.pending-first-text {
-  justify-self: end;
-  max-width: 85%;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-lg);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--color-surface);
-  color: var(--color-text);
-  user-select: text;
-}
-.pending-first .empty-hint-title { font-size: inherit; }
 .empty-spacer { flex: 1; }
 .empty-tail {
   min-height: 0;

@@ -29,7 +29,7 @@ export async function withWorkload<T>(entry: string, run: (session: Workload) =>
   });
   try {
     await model.listen();
-    await writeKimiConfig(home.dataDir, fakeModelConfig(model, config));
+    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, config), promptPrediction: { enabled: false } });
     const result = await run({ home, model, emitted, entry });
     model.verify();
     return result;

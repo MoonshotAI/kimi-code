@@ -1391,11 +1391,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async predictNextPrompt(
     sessionId: string,
-    input: { predictionId: string; expectedTurnId: number },
+    input: { predictionId: string; expectedTurnId?: number },
   ): Promise<string | null> {
     const data = await this.http.post<{ prediction: string | null }>(
       `/sessions/${encodeURIComponent(sessionId)}:predict-prompt`,
-      { prediction_id: input.predictionId, expected_turn_id: input.expectedTurnId },
+      {
+        prediction_id: input.predictionId,
+        ...(input.expectedTurnId === undefined ? {} : { expected_turn_id: input.expectedTurnId }),
+      },
     );
     return data.prediction;
   }
@@ -2744,7 +2747,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const refresh = input?.refreshSizes === true;
     const data = await this.http.get<WireListWorktreesResponse>(
       '/worktrees',
-      refresh ? { refresh: 'sizes' } : undefined,
+      refresh ? { refresh: 'sizes', size_status: '1' } : { size_status: '1' },
       refresh ? { ...options, timeoutMs: WORKTREE_SLOW_REQUEST_TIMEOUT_MS } : options,
     );
     return toWorktreeList(data);
@@ -3000,6 +3003,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       mergeAllAvailableSkills: 'merge_all_available_skills',
       extraSkillDirs: 'extra_skill_dirs',
       loopControl: 'loop_control',
+      promptPrediction: 'prompt_prediction',
       background: 'background',
       experimental: 'experimental',
       telemetry: 'telemetry',

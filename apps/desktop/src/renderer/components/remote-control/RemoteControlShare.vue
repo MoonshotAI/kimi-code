@@ -3,7 +3,8 @@ import { onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { copyTextToClipboard } from '../../core/lib';
-import { Icon, Link } from '../../ui';
+import { InlineNotice } from '../../features/settings/ui';
+import { Button } from '../../ui';
 
 import { createRemoteControlQrDataUrl } from '../../lib/remoteControlQr';
 import { track } from '../../lib/track';
@@ -25,7 +26,7 @@ watch(
   async (url) => {
     const generation = ++qrGeneration;
     qrDataUrl.value = undefined;
-    const next = await createRemoteControlQrDataUrl(url);
+    const next = await createRemoteControlQrDataUrl(url, { margin: 0 });
     if (generation === qrGeneration) qrDataUrl.value = next;
   },
   { immediate: true },
@@ -50,6 +51,7 @@ async function copyLink(): Promise<void> {
 
 function openRemotePage(): void {
   track('remote_control_action', { action: 'open_link', source: props.source });
+  window.open(props.url, '_blank', 'noopener');
 }
 
 onBeforeUnmount(() => {
@@ -60,20 +62,27 @@ onBeforeUnmount(() => {
 <template>
   <div class="rc-share">
     <div v-if="qrDataUrl" class="rc-share__qr">
-      <img class="rc-share__qr-image" :src="qrDataUrl" :alt="t('remoteControl.qrAlt')" />
-      <span class="rc-share__qr-caption">{{ t('remoteControl.qrCaption') }}</span>
+      <div class="rc-share__qr-body">
+        <img class="rc-share__qr-image" :src="qrDataUrl" :alt="t('remoteControl.qrAlt')" />
+        <span class="rc-share__qr-caption">{{ t('remoteControl.qrCaption') }}</span>
+      </div>
     </div>
     <div class="rc-share__actions">
-      <Link variant="muted" underline @click="copyLink">
-        <Icon :name="copied ? 'check' : 'copy'" size="sm" />
-        <span>{{ copied ? t('remoteControl.copied') : t('remoteControl.copyLink') }}</span>
-      </Link>
-      <Link variant="muted" underline :href="url" external @click="openRemotePage">
-        <Icon name="external-link" size="sm" />
-        <span>{{ t('remoteControl.openLink') }}</span>
-      </Link>
+      <Button
+        variant="secondary"
+        size="xs"
+        :icon="copied ? 'check' : 'copy'"
+        @click="copyLink"
+      >
+        {{ copied ? t('remoteControl.copied') : t('remoteControl.copyLink') }}
+      </Button>
+      <Button variant="secondary" size="xs" icon="external-link" @click="openRemotePage">
+        {{ t('remoteControl.openLink') }}
+      </Button>
     </div>
-    <span v-if="copyFailed" class="rc-share__error">{{ t('remoteControl.copyFailed') }}</span>
+    <InlineNotice v-if="copyFailed" tone="danger" class="rc-share__error">
+      {{ t('remoteControl.copyFailed') }}
+    </InlineNotice>
   </div>
 </template>
 
@@ -85,19 +94,22 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .rc-share__qr {
+  padding: var(--space-3);
+  border: var(--p-hairline) solid var(--color-separator);
+  border-radius: var(--radius-lg);
+  background: #ffffff;
+  color: rgba(0, 0, 0, 0.45);
+}
+.rc-share__qr-body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-  background: #ffffff;
-  color: rgba(0, 0, 0, 0.62);
+  line-height: 1;
 }
 .rc-share__qr-image {
-  width: 136px;
-  height: 136px;
+  display: block;
+  width: 126px;
+  height: 126px;
   image-rendering: pixelated;
 }
 .rc-share__qr-caption {
@@ -108,15 +120,10 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-5);
+  gap: var(--space-2);
   margin-top: var(--space-3);
-}
-.rc-share__actions :deep(.ui-link) {
-  font-size: var(--text-xs);
 }
 .rc-share__error {
   margin-top: var(--space-2);
-  color: var(--color-danger);
-  font-size: var(--text-xs);
 }
 </style>

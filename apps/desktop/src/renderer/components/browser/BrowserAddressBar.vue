@@ -269,7 +269,7 @@ defineExpose({ focus: focusProgrammatic, select: () => input.value?.select() });
 <template>
   <div ref="root" class="browser-address" :class="{ 'is-focused': focused }" @mousedown="onMouseDown">
     <slot name="site"><Icon name="globe" size="sm" /></slot>
-    <Input ref="input" :model-value="modelValue" embedded size="sm" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" :aria-expanded="menu.open.value" :aria-label="t('browser.addressAria')" :placeholder="t('browser.addressPlaceholder')" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="update" @focus="onFocus" @blur="onBlur" @keydown="onKeydown" />
+    <Input ref="input" :model-value="modelValue" variant="borderless" size="sm" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" :aria-expanded="menu.open.value" :aria-label="t('browser.addressAria')" :placeholder="t('browser.addressPlaceholder')" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="update" @focus="onFocus" @blur="onBlur" @keydown="onKeydown" />
   </div>
 </template>
 

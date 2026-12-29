@@ -2061,6 +2061,14 @@
                     "plan_mode": {
                       "type": "boolean"
                     },
+                    "prompt_prediction": {
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    },
                     "providers": {
                       "additionalProperties": {
                         "properties": {
@@ -3358,6 +3366,9 @@
             "type": "string"
           },
           "request_id": {
+            "type": "string"
+          },
+          "thinking_effort": {
             "type": "string"
           },
           "timing": {

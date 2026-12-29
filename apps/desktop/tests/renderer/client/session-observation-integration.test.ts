@@ -5,6 +5,7 @@ import type { AppAgentState, AppConfig, AppEvent, AppGoal, AppSession, AppSkill,
 import type { CompactionItem, ConversationFrame, ConversationTurn, ToolCallItem } from '../../../src/renderer/core/conversation';
 import clientSource from '../../../src/renderer/client/client/startKimiClient.ts?raw';
 import { agentState } from './agentFrames';
+import './clientModulesLoaded';
 
 const AT = '2026-01-01T00:00:00.000Z';
 

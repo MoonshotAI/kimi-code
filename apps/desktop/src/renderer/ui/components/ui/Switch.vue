@@ -1,16 +1,29 @@
 <script setup lang="ts">
+import { ref } from 'vue';
+
 withDefaults(
   defineProps<{
     modelValue: boolean;
     disabled?: boolean;
     label?: string;
-    size?: 'sm' | 'lg';
+    size?: 'sm' | 'md';
     decorative?: boolean;
   }>(),
   { size: 'sm' },
 );
 
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
+
+const pointerHover = ref(false);
+
+function onPointerEnter(event: PointerEvent): void {
+  if (event.pointerType === 'touch') return;
+  pointerHover.value = true;
+}
+
+function onPointerLeave(): void {
+  pointerHover.value = false;
+}
 </script>
 
 <template>
@@ -25,12 +38,15 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
   <button
     v-else
     class="ui-switch"
-    :class="[`ui-switch--${size}`, { 'is-on': modelValue, 'is-disabled': disabled }]"
+    :class="[`ui-switch--${size}`, { 'is-on': modelValue, 'is-disabled': disabled, 'is-hover': pointerHover }]"
     type="button"
     role="switch"
     :aria-checked="modelValue"
     :aria-label="label"
     :disabled="disabled"
+    @pointerenter="onPointerEnter"
+    @pointerleave="onPointerLeave"
+    @pointercancel="onPointerLeave"
     @click="emit('update:modelValue', !modelValue)"
   >
     <span class="ui-switch__thumb" />
@@ -53,7 +69,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
   background: var(--color-fill-3);
   transition: background var(--duration-slow) var(--ease-in-out);
 }
-.ui-switch--lg {
+.ui-switch--md {
   --ui-switch-thumb: 20px;
   --ui-switch-hover-thumb: 16px;
   width: 44px;
@@ -81,11 +97,11 @@ button.ui-switch:focus-visible { outline: none; box-shadow: var(--p-focus-ring-s
 .ui-switch.is-on .ui-switch__thumb {
   left: calc(100% - var(--ui-switch-thumb) - var(--ui-switch-inset));
 }
-button.ui-switch:not(:disabled):hover .ui-switch__thumb {
+button.ui-switch.is-hover:not(:disabled) .ui-switch__thumb {
   width: var(--ui-switch-hover-thumb);
   height: var(--ui-switch-hover-thumb);
 }
-button.ui-switch.is-on:not(:disabled):hover .ui-switch__thumb {
+button.ui-switch.is-on.is-hover:not(:disabled) .ui-switch__thumb {
   left: calc(100% - var(--ui-switch-hover-thumb) - var(--ui-switch-inset));
 }
 .ui-switch.is-on.is-disabled {

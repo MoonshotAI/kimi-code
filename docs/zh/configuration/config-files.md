@@ -115,6 +115,7 @@ timeout = 5
 | [`thinking`](#thinking) | `table` | — | Thinking 模式默认参数 |
 | [`loop_control`](#loop-control) | `table` | — | Agent 循环控制参数 |
 | [`auto_review`](#auto-review) | `table` | — | "Ask When Needed" 和 "Never Ask" 模式下的实验性 LLM 复核 |
+| [`prompt_prediction`](#prompt-prediction) | `table` | `{ enabled: true }` | 下一条提示词预测（空输入框中的占位建议） |
 | [`task`](#task) | `table` | — | 后台任务与 Tower Agent 运行参数；`background` 为 legacy 配置节名称 |
 | [`tools`](#tools) | `table` | — | 全局工具开关 |
 | [`skills`](#skills) | `table` | — | 按名称或路径禁用 Skill |
@@ -400,9 +401,11 @@ Anthropic 官方 SDK 会拒绝预计生成时间超过 10 分钟的非流式请�
 | --- | --- | --- | --- |
 | `max_steps_per_turn` | `integer` | — | 单轮最大步数；不设或设为 `0` 则无上限 |
 | `max_attempts_per_step` | `integer` | `10` | 单步失败后的最大总尝试次数（含首次尝试） |
-| `reserved_context_size` | `integer` | — | 预留给模型输出的 token 数；上下文窗口剩余量低于此值时触发自动压缩 |
+| `reserved_context_size` | `integer` | — | 预留给模型输出的 token 数。仅当该值大于 0 且小于窗口大小时生效 |
 | `compaction_trigger_ratio` | `number` | `0.85` | 触发上下文自动压缩的用量比例；接受 `0.5` 到 `0.99`（含边界）的值 |
 | `compaction_max_attempts` | `integer` | `5` | 压缩请求失败后的最大总尝试次数（含首次尝试） |
+
+默认情况下，上下文用量达到窗口的 85% 时触发自动压缩。如果还设置了 `reserved_context_size`，剩余空间降到预留值时也会触发压缩，两个条件以先达到的为准。要沿用之前预留 50,000 个 token 的行为，请在 `[loop_control]` 下设置 `reserved_context_size = 50000`。
 
 `max_steps_per_turn` 可被环境变量 `KIMI_LOOP_MAX_STEPS_PER_TURN` 覆盖，`max_attempts_per_step` 可被 `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP` 覆盖，`compaction_trigger_ratio` 可被 `KIMI_LOOP_COMPACTION_TRIGGER_RATIO` 覆盖，优先级均高于配置文件。旧的 `KIMI_LOOP_MAX_RETRIES_PER_STEP` 已废弃，但在新变量未设置时仍生效（启动时会给出警告）。
 
@@ -418,6 +421,8 @@ Anthropic 官方 SDK 会拒绝预计生成时间超过 10 分钟的非流式请�
 | `effort` | `string` | — | 复核请求的 Thinking 档位，必须是复核模型支持的档位，否则报配置错误 |
 | `timeout_ms` | `integer` | `30000` | 复核截止时间（毫秒），范围 `1000` 到 `120000` |
 
+未命中显式权限规则时，[受信的只读 MCP 工具](../customization/mcp.md#信任工具的只读声明)会跳过模型复核。桌面端内置浏览器查询设备预设、浏览器和标签页状态，以及获取页面文本、元素和截图时也会跳过复核。导航、点击、输入、上传、查询浏览历史和下载记录仍会复核。
+
 只复核 `Bash` 和 MCP 工具调用中、未被显式规则放行且静态分析无法确认安全的调用（包括未命中规则的危险命令和普通写命令）；`Edit`、`Write` 等其他内置工具不参与复核，沿用当前权限模式的静态结果。你配置的 `allow` 规则、本会话已批准的调用、组织受管策略（managed policy）中的 `allow` 规则，以及静态可确认只读的 `Bash` 命令会直接放行，不再触发内置护栏或复核。组织受管策略中的 `ask` 规则始终直接请你确认，不交给复核模型；你显式配置的 `ask` 规则在 "Ask When Needed" 模式下同样直接请你确认（即使命中危险命令），在 "Never Ask" 模式下则交给复核模型审查。复核结果为 `allow` 时直接执行；为 `deny` 时在 "Ask When Needed" 和 "Never Ask" 模式下均直接拒绝执行并返回错误，交由主 Agent 继续处理；为 `escalate`（用户指令范围有歧义或动作影响难以单凭上下文定性）、配置或鉴权错误，或复核模型被[受管策略](./managed-policy.md)禁止时，"Ask When Needed" 模式转人工确认，"Never Ask" 模式不执行工具并返回错误，引导主 Agent 优先改用更收敛的安全做法或在回复中向你确认。如果复核超时，Kimi Code 会静默回退到各模式原有的审批规则（例如 `kimi -p` 按原有规则直接放行）；如果因限流、服务异常、返回格式非法或请求超出模型窗口而暂时不可用，则会提示警告并回退到各模式原有的审批规则。
 
 复核模型的系统提示词会包含当前组织受管指令；复核模型还会收到当前工作目录、当前的 AGENTS.md 快照、压缩后仍在上下文里的用户和父级指令（每条用户指令附带它所回复的上一条 Agent 回复，最多取末尾 2000 个字符）、压缩摘要（仅用于保留显式边界，不作为放行授权）、已完成的历史工具调用（含用户人工批准标记；`Edit` 调用的 `old_string` 最多取前 3000 个字符，`new_string` 完整保留），以及待审工具的完整参数与目标目录的 Git 工作树状态（仅探测工作区和已批准附加目录内的路径）。工具输出文本和媒体不会发送。请求超出模型窗口时，这次复核失败。
@@ -428,6 +433,19 @@ Anthropic 官方 SDK 会拒绝预计生成时间超过 10 分钟的非流式请�
 [auto_review]
 model = "kimi-code/kimi-for-coding-highspeed"
 timeout_ms = 30000
+```
+
+## `prompt_prediction`
+
+`prompt_prediction` 控制主 Agent 正常完成轮次后的下一条提示词预测（显示为空输入框的占位建议），默认开启。TUI 中按 `Tab` 或 `→` 填入建议；桌面端和 Web UI 也可以在 **设置 > 智能体与会话 > 输入框** 中开关（对应同一个配置项，修改后立即生效）。非交互模式（`kimi -p`）、已取消、失败或阻塞的轮次不会生成预测。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | `true` | 是否在轮次结束且会话空闲时预测下一条提示词；设为 `false` 关闭 |
+
+```toml
+[prompt_prediction]
+enabled = false
 ```
 
 ## `token_counting`
@@ -650,7 +668,6 @@ tower = true
 
 [experimental.desktop]
 beta = false
-context_inspector = true
 notify_user = true
 ```
 
@@ -818,6 +835,17 @@ remoteBin = "/root/.kimi-code/bin/kimi"
 defaultCwd = "/workspace"
 ```
 
+## 修改配置后的生效时机
+
+不同配置的生效时机不同。默认开启文件监听（`[watch] enabled = true` 且未设置 `KIMI_CODE_WATCH=false`）时，能自动感知的变更无需手动执行 `/reload`；关闭监听时，外部修改文件后需执行 `/reload` 重读。无论在哪种情况下，当前会话已冻结的顶层工具列表与系统提示词前缀都不会被原地改写，运行期新增的工具与内容变更通过提醒和 `select_tools` 按需披露。
+
+| 生效档位 | 涵盖配置 | 生效方式 |
+| --- | --- | --- |
+| 保存即生效（Harness 侧即时对账） | `[[hooks]]`、`mcp.json` 与插件 MCP 开关、`AGENTS.md`、Skill 目录、子 Agent `.md` 文件、`[permission]`、`default_permission_mode`、`[tools]`、`[watch]` | 开启监听时保存自动生效；Hook 下次触发即用新索引；MCP Server 自动建连/注销并在下一 Step 公告工具变化；`AGENTS.md`、Skill 与子 Agent 变更在下一 Step 提醒模型（新派生的子 Agent 直接使用最新定义）；KimiCU 等 Capability 安装就绪后自动重连此前失败的对应插件 MCP |
+| 下一 Step 或下次对应操作生效 | `[mcp]`（超时与重连参数）、`[loop_control]`、`[autoReview]`、`[token_counting]`、`[task]`、`[read]`、`[image]`、`[skills]`、`[subagent]`、`[swarm]` | 在下一步的压缩检查、下一次建连/重连、评审、文件读取、图片处理或子 Agent 派发时读取最新值 |
+| 仅新会话（或显式切换）生效 | `default_model`、`[providers]`、`[models]`、`[secondary_model]`、`[thinking]`、`defaultCwd`、插件 `sessionStart` 钩子，以及生效时机为「新会话」的实验开关 | 新建会话时使用新配置；已有会话保持启动时绑定的模型与目录，模型相关变更可通过 `/model` 显式切换，插件 `sessionStart` 仅在新会话运行 |
+| 必须重启进程生效 | `[database]`、`[services]`、`[environments]` 的运行时绑定，以及生效时机为「重启进程」的实验开关 | 进程启动时初始化，修改后需退出并重新启动 Kimi Code CLI |
+
 ## `tui.toml`
 
 除了 `config.toml`，CLI 还在同一目录下用一份配套的 `tui.toml` 保存终端界面与客户端偏好（`~/.kimi-code/tui.toml`，或覆盖后的 `$KIMI_CODE_HOME/tui.toml`）。它在首次运行时以默认值创建，交互式命令 `/config`、`/theme`、`/editor` 会自动写入，通常无需手动编辑。文件格式有误时，CLI 会回退到默认值并给出提示，而不是启动失败。
@@ -882,7 +910,7 @@ thinking = "grouped" # "grouped" | "ungrouped"
 # command = "~/.kimi-code/statusline.sh"
 ```
 
-修改在下次启动时生效，或用 `/reload-tui` 立即生效（只重载 `tui.toml`）；`/reload` 会同时重载 `config.toml` 和 `tui.toml`。
+修改在下次启动时生效，或用 `/reload-tui` 立即生效（只重载 `tui.toml`）。`/reload` 只重载 `config.toml` 和会话，不会应用 `tui.toml`。
 
 ## 项目级本地配置
 

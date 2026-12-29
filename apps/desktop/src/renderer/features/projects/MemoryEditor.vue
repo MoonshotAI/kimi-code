@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useBackStep, useConfirmDialog } from '../../client/composables';
 import { projectsStore } from '../../client/stores';
-import { Button, Dialog, Field, Input, Spinner, Textarea } from '../../ui';
+import { Button, Dialog, FormField, Input, Spinner, Textarea } from '../../ui';
 import ConflictChoice from './ConflictChoice.vue';
 import { addToMemoryIndex, isMemoryIndexName, MEMORY_INDEX, readNoteText } from './memoryIndex';
 import { reportFailure } from './reportFailure';
@@ -177,20 +177,20 @@ async function remove(): Promise<void> {
     open
     size="lg"
     :title="file ?? t('projectDetails.memory.newTitle')"
-    :initial-focus="file === undefined ? '.note-name' : undefined"
+    :initial-focus="file === undefined ? '.note-name input' : undefined"
     @close="leave"
   >
     <div v-if="state === 'loading'" class="note-state"><Spinner /></div>
     <p v-else-if="state === 'failed'" class="note-state" role="alert">{{ t('projectDetails.memory.loadFailed') }}</p>
     <div v-else class="note-form">
-      <Field v-if="file === undefined" :label="t('projectDetails.memory.name')" :error="nameError">
+      <FormField v-if="file === undefined" :label="t('projectDetails.memory.name')" :error="nameError">
         <Input
           v-model="name"
           class="note-name"
           :aria-label="t('projectDetails.memory.name')"
           :placeholder="t('projectDetails.memory.namePlaceholder')"
         />
-      </Field>
+      </FormField>
       <Textarea
         :model-value="content"
         class="note-text"

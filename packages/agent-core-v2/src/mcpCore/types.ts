@@ -31,6 +31,7 @@ export interface MCPToolDefinition {
   name: string;
   description: string;
   inputSchema: unknown;
+  annotations?: { readonly readOnlyHint?: boolean };
 }
 
 export interface MCPListedTool extends MCPToolDefinition {

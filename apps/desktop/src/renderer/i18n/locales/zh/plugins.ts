@@ -20,7 +20,6 @@ export default {
   searchPlaceholderPlugins: '搜索插件',
   searchPlaceholderSkills: '搜索技能',
   searchPlaceholderMcp: '搜索 MCP',
-  clearSearch: '清除搜索',
   viewAllResults: '查看全部结果',
   noRelatedResults: '没有找到相关结果',
   searchEmptyTitle: '没有找到「{query}」相关的{target}',
@@ -148,7 +147,7 @@ export default {
     overridesGlobal: '在该项目中会覆盖同名全局 Skill',
   },
   mcp: {
-    customServers: '自定义服务器',
+    customServers: '自定义',
     fromPlugins: '来自插件',
     emptyCustom: '暂无自定义服务器，可点击右上角「＋添加 MCP」配置',
     emptyProject: '该项目暂无 MCP 服务器',

@@ -4,8 +4,6 @@ import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ToolMedia } from '../../../src/renderer/core/client/types';
 
-const workspaceLocation = vi.hoisted(() => ({ local: { value: true } }));
-const mobileEnv = vi.hoisted(() => ({ value: false }));
 const preview = vi.hoisted(() => ({
   open: vi.fn(),
   contextMenu: null as null | ((pos: { x: number; y: number }) => void),
@@ -39,39 +37,35 @@ vi.mock('../../../src/renderer/client/lib', async (importOriginal) => ({
     };
   },
 }));
-vi.mock('../../../src/renderer/client/composables/useWorkspaceViews', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../src/renderer/client/composables/useWorkspaceViews')>();
-  const { toRef } = await import('vue');
-  return {
-    ...actual,
-    useWorkspaceViews: () => ({ ...actual.useWorkspaceViews(), isLocalWorkspace: toRef(() => workspaceLocation.local.value) }),
-  };
-});
-vi.mock('../../../src/renderer/client/composables/useIsMobile', async () => {
-  const { toRef } = await import('vue');
-  return { useIsMobile: () => toRef(() => mobileEnv.value) };
-});
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
-import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
+import { hostsStore, workspacesStore } from '../../../src/renderer/client/stores';
+import { appWorkspace, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { OpenWithDefaultAppKey, RevealInFolderKey } from '../../../src/renderer/client/contracts';
 import MediaLightbox from '../../../src/renderer/features/chat/MediaLightbox.vue';
+import { screen } from './helpers/dom';
 
+const openWithDefaultApp = vi.fn(async (_path: string) => true);
 let app: App | null = null;
 let host: HTMLDivElement;
 
 beforeEach(() => {
   setActivePinia(createPinia());
-  workspaceLocation.local.value = true;
-  mobileEnv.value = false;
+  openWithDefaultApp.mockClear();
   preview.open.mockClear();
   preview.contextMenu = null;
   preview.onZoomChange = undefined;
   preview.zoomIn.mockClear();
   preview.zoomOut.mockClear();
   preview.resetZoom.mockClear();
-  initClientApi(createFakeKimiWebApi());
+  initClientApi(createFakeKimiWebApi({ deviceApi: () => createFakeKimiWebApi() }));
+  hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.example.test', status: 'ready' }]);
+  workspacesStore().workspaces = [
+    appWorkspace('local', { root: '/srv/app' }),
+    appWorkspace('remote', { root: '/srv/app', hostId: 'devbox' }),
+  ];
+  workspacesStore().selectWorkspace('local');
   host = document.createElement('div');
   document.body.append(host);
 });
@@ -80,7 +74,12 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
+  workspacesStore().workspaces = [];
+  workspacesStore().storedActiveWorkspaceId = null;
+  hostsStore().applySnapshot([]);
+  localStorage.clear();
   resetClientApi();
+  vi.restoreAllMocks();
 });
 
 function open(
@@ -93,7 +92,7 @@ function open(
   app.use(createKimiI18n({ locale }));
   if (hostActions) {
     app.provide(RevealInFolderKey, reveal);
-    app.provide(OpenWithDefaultAppKey, async () => true);
+    app.provide(OpenWithDefaultAppKey, openWithDefaultApp);
   }
   app.mount(host);
 }
@@ -119,31 +118,34 @@ it('keeps gallery navigation for a picture that belongs to the gallery', () => {
 });
 
 it.each([
-  { location: 'local', local: true, visible: true },
-  { location: 'remote', local: false, visible: false },
-])('offers host actions on a picture only in a $location project', async ({ local, visible }) => {
-  workspaceLocation.local.value = local;
+  { location: 'local', visible: true },
+  { location: 'remote', visible: false },
+])('offers host actions on a picture only in a $location project', async ({ location, visible }) => {
+  workspacesStore().selectWorkspace(location);
   open({ media: { ...shotA, path: '/srv/app/a.png' } }, true);
   preview.contextMenu!({ x: 40, y: 40 });
   await nextTick();
   const items = document.querySelector('.media-preview-menu')?.textContent ?? '';
+  expect(items).toContain('Copy image');
   expect(items.includes('Reveal in folder')).toBe(visible);
   expect(items.includes('Open with default app')).toBe(visible);
+
+  screen.queryByRole('menuitem', { name: 'Open with default app' })?.click();
+  await nextTick();
+  await vi.waitFor(() => expect(openWithDefaultApp.mock.calls).toEqual(visible ? [['/srv/app/a.png']] : []));
 });
 
 it.each([
   {
     location: 'local',
-    local: true,
     actions: ['Zoom out', 'Fit to window', 'Zoom in', 'Copy image', 'Save as…', 'Reveal in folder', 'Open with default app', 'Close (Esc)'],
   },
   {
     location: 'remote',
-    local: false,
     actions: ['Zoom out', 'Fit to window', 'Zoom in', 'Copy image', 'Save as…', 'Close (Esc)'],
   },
-])('shows the picture actions in a toolbar in a $location project', async ({ local, actions }) => {
-  workspaceLocation.local.value = local;
+])('shows the picture actions in a toolbar in a $location project', async ({ location, actions }) => {
+  workspacesStore().selectWorkspace(location);
   open({ media: { ...shotA, path: '/srv/app/a.png' } }, true);
   await nextTick();
   const labels = [...document.querySelectorAll('.media-lightbox-toolbar button')].map((button) => button.getAttribute('aria-label'));
@@ -154,24 +156,29 @@ it('reveals the picture file from the toolbar', async () => {
   const reveal = vi.fn(async (_path: string) => true);
   open({ media: { ...shotA, path: '/srv/app/a.png' } }, true, reveal);
   await nextTick();
-  toolbarButton('Reveal in folder')!.click();
+  const revealButton = toolbarButton('Reveal in folder');
+  expect(revealButton).toBeDefined();
+  revealButton!.click();
+  await nextTick();
   await vi.waitFor(() => expect(reveal).toHaveBeenCalledExactlyOnceWith('/srv/app/a.png'));
 });
 
 it('hides reveal in folder on mobile and keeps it on desktop', async () => {
   const media = { ...shotA, path: '/srv/app/a.png' };
-  mobileEnv.value = true;
+  const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone) Mobile');
   open({ media }, true);
   await nextTick();
   expect(toolbarButton('Reveal in folder')).toBeUndefined();
   expect(toolbarButton('Open with default app')).toBeDefined();
   preview.contextMenu!({ x: 40, y: 40 });
   await nextTick();
-  expect(document.querySelector('.media-preview-menu')?.textContent ?? '').not.toContain('Reveal in folder');
+  const items = document.querySelector('.media-preview-menu')?.textContent ?? '';
+  expect(items).toContain('Copy image');
+  expect(items).not.toContain('Reveal in folder');
 
   app?.unmount();
   app = null;
-  mobileEnv.value = false;
+  userAgent.mockRestore();
   open({ media }, true);
   await nextTick();
   expect(toolbarButton('Reveal in folder')).toBeDefined();

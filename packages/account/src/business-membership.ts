@@ -27,7 +27,7 @@ export class BusinessMembershipRevokedError extends OAuthUnauthorizedError {
   readonly reasonCode: BusinessMembershipRevokedCode;
 
   constructor(reasonCode: BusinessMembershipRevokedCode) {
-    super(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE);
+    super(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE, { reason: 'revoked' });
     this.name = 'BusinessMembershipRevokedError';
     this.reasonCode = reasonCode;
   }

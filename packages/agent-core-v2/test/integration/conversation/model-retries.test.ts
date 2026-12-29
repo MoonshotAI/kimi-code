@@ -2,10 +2,11 @@ import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { disconnect, held, httpError, say, streamError, withUsage, type Step } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import type { ILogger, LogPayload } from '#/_base/log/log';
 import { IAgentLoopService, IConfigService, IEventBus, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { configServices, openTestAgent, telemetryServices, useTestkitModel, type TestAgentContext, type TestAgentInput } from '../../harness';
+import { configServices, logServices, openTestAgent, telemetryServices, useTestkitModel, type TestAgentContext, type TestAgentInput } from '../../harness';
 
 type Told<T extends ProjectedTurnEvent['type']> = Extract<ProjectedTurnEvent, { type: T }>;
 
@@ -133,6 +134,24 @@ it('when every attempt fails, the user gets the last error, and the next message
   expect(await ask('Once more', say('Hello.'))).toMatchObject({ reason: 'completed' });
   expect(client('prompt.completed')).toMatchObject([{ reason: 'failed' }, { reason: 'failed' }, { reason: 'failed' }, { reason: 'completed' }]);
   expect(conversation()).toEqual(['user: Hi', 'user: Again', 'user: And now?', 'user: Once more']);
+});
+
+it('the session log says why each request is sent again', async () => {
+  const warnings: { message: string; payload: LogPayload | undefined }[] = [];
+  const logger: ILogger = {
+    error: () => {},
+    warn: (message, payload) => warnings.push({ message, payload }),
+    info: () => {},
+    debug: () => {},
+    child: () => logger,
+  };
+  await open(logServices(logger));
+
+  expect(await ask('Hi', httpError(503, { message: 'Try later.' }), say('Hello.'))).toMatchObject({ reason: 'completed' });
+
+  expect(warnings.filter(({ message }) => message === 'llm request failed; retrying')).toMatchObject([
+    { payload: { turnStep: '0.1', attempt: 1, maxAttempts: 2, delayMs: expect.any(Number), errorMessage: 'Try later.', statusCode: 503 } },
+  ]);
 });
 
 it('what the user already read stays in the conversation when the last attempt breaks off', async () => {

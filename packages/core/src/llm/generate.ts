@@ -1,12 +1,20 @@
 import { resolveEndpoint } from '#/llm/endpoint';
-import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '#/llm/protocol/errors';
+import {
+  errorCode,
+  errorStatusCode,
+  errorText,
+  isAbortError,
+  SyntaxRequestFormatError,
+  toLlmErrorMessage,
+  toLlmSyntaxErrorMessage,
+} from '#/llm/protocol/errors';
 import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
+import { toLlmStatusErrorMessage } from '#/llm/protocol/rules/status';
 import { passthroughKey, type LlmRequest } from '#/llm/request';
 import type {
   LlmDeltaEvent,
   LlmErrorMessage,
   LlmNoticeEvent,
-  LlmRemoteErrorMessage,
   LlmTiming,
 } from '#/llm/response';
 import { onAbort } from '#/utils/abort';
@@ -39,13 +47,28 @@ function moduleOf(request: LlmRequest): LlmModule {
   };
 }
 
-function remoteErrorOf(
+function transportErrorOf(
   request: LlmRequest,
   error: unknown,
   source?: 'stream',
-): LlmRemoteErrorMessage {
+): LlmErrorMessage {
   if (isAbortError(error)) return toLlmErrorMessage(error);
+  if (error instanceof SyntaxRequestFormatError) return error.toLlmErrorMessage();
+  if (error instanceof Error && error.cause instanceof SyntaxRequestFormatError) return error.cause.toLlmErrorMessage();
   return request.protocol.base.decodeError(error, source);
+}
+
+function credentialErrorOf(request: LlmRequest, error: unknown): LlmErrorMessage {
+  const statusCode = errorStatusCode(error);
+  if (isAbortError(error) || (statusCode !== 401 && statusCode !== 403)) {
+    return transportErrorOf(request, error);
+  }
+  return toLlmStatusErrorMessage({
+    statusCode,
+    message: errorText(error),
+    retryable: false,
+    code: errorCode(error),
+  });
 }
 
 interface EventSink extends DecodeSink {
@@ -209,10 +232,12 @@ export async function generate(
     return failure;
   }
   let streamStarted = false;
+  let endpointResolved = false;
   const attempt = new AbortController();
   const abortListener = onAbort(signal, () => attempt.abort(signal.reason));
   try {
     const endpoint = await resolveEndpoint(request.endpoint);
+    endpointResolved = true;
     const clientFactory = request.endpoint?.clientFactory;
     const client =
       clientFactory === undefined
@@ -239,7 +264,9 @@ export async function generate(
   } catch (error) {
     emitTiming();
     const failure: LlmGenerateFailure = {
-      error: remoteErrorOf(request, error, streamStarted ? 'stream' : undefined),
+      error: endpointResolved
+        ? transportErrorOf(request, error, streamStarted ? 'stream' : undefined)
+        : credentialErrorOf(request, error),
       rawError: error,
     };
     log.info({ ...failure, err: error }, 'llm transport failed');

@@ -75,6 +75,7 @@ function gateVerdictInput(): ChatGateInput {
     modelsReady: modelsStore().modelsReady,
     hasModels: modelsStore().hasModels,
     signedIn: authStore().signedIn,
+    loginRejected: authStore().loginRejected,
     isFree: authStore().isFree,
   };
 }

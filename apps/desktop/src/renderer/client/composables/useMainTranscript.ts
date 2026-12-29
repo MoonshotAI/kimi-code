@@ -3,6 +3,7 @@ import { pendingPromptTurn } from '../../core/client';
 import type { ChatTurn } from '../../core/client/types';
 import type { ModelContextSnapshot } from '../../core/conversation';
 import { getClientApi } from '../client/api';
+import { firstPromptsFor } from '../lib/firstPromptDrafts';
 import { modeStore } from '../stores/mode';
 import { projectsStore } from '../stores/projects';
 import { promptStore } from '../stores/prompt';
@@ -16,6 +17,7 @@ import {
   presentProjectWelcome,
   syncProjectWelcomeReveal,
 } from './useProjectWelcomeReveal';
+import { useWorkspaceViews } from './useWorkspaceViews';
 
 const MAIN_AGENT_ID = 'main';
 
@@ -24,27 +26,37 @@ function createMainTranscript() {
   const { activeMainConversation } = useMainConversation();
   const { pendingTranscriptOptimisticMessages } = useOptimisticPrompts();
   const { showDebugContext } = useDebugContextOverlay();
+  const { activeWorkspaceId } = useWorkspaceViews();
 
   const getFileUrl = (fileId: string): string => getClientApi().getFileUrl(fileId);
   const getSessionMediaUrl = (sessionId: string, fileId: string): string =>
     getClientApi().getSessionMediaUrl(sessionId, fileId);
 
+  const firstPrompt = computed(() =>
+    firstPromptsFor(activeWorkspaceId.value, sessionsStore().activeSessionId, promptStore().draftEntryNonce)
+      .find((item) => item.status === 'pending'),
+  );
+
   const transcriptTurns = computed<ChatTurn[]>(() => {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return [];
-    const conversation = activeMainConversation();
-    if (conversation === null) return [];
+    const waiting = firstPrompt.value?.message;
     const options = {
-      sessionId: sid,
+      sessionId: sid ?? '',
       getFileUrl,
       getSessionMediaUrl,
-      swarmMode: modeStore().swarmModeBySession[sid] ?? false,
+      swarmMode: sid === undefined ? false : modeStore().swarmModeBySession[sid] ?? false,
       debugContext: showDebugContext.value,
     };
+    const held = sid ? promptStore().heldFirstPromptBySession[sid] : undefined;
+    const unechoed = sid ? pendingTranscriptOptimisticMessages(sid) : [];
+    const uncovered = [held, waiting, ...unechoed].filter((message) => message !== undefined);
+    const conversation = sid ? activeMainConversation() : null;
+    if (sid === undefined || conversation === null) {
+      return uncovered
+        .filter((message) => message.metadata?.['kimiWeb.opensConversation'] === true)
+        .map((message, index) => pendingPromptTurn(message, index + 1, options));
+    }
     const base = mainConversationProjector(conversation.view.turns, options);
-    const held = promptStore().heldFirstPromptBySession[sid];
-    const unechoed = pendingTranscriptOptimisticMessages(sid);
-    const uncovered = held === undefined ? unechoed : [held, ...unechoed];
     const startNo = base.filter((turn) => turn.role !== 'compaction').length + 1;
     const withOptimistic =
       uncovered.length === 0
@@ -82,7 +94,7 @@ function createMainTranscript() {
     showDebugContext.value ? activeMainConversation()?.view.modelContext : undefined,
   );
 
-  return { turns, revealTurnId, activeModelContext, getFileUrl, getSessionMediaUrl };
+  return { turns, revealTurnId, firstPrompt, activeModelContext, getFileUrl, getSessionMediaUrl };
 }
 
 let sharedTranscript: ReturnType<typeof createMainTranscript> | undefined;

@@ -2,4 +2,4 @@
 "kimi-code": patch
 ---
 
-Keep directories added with `/add-dir` to the current session and load them again when the session is resumed.
+Keep directories added with `/add-dir` to the current session and load them again when the session is resumed. When the session's working directory is in a Git repository, files in the restored directories can be edited without asking, as in the working directory.

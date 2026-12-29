@@ -187,7 +187,7 @@ const {
   steerPrompt,
 } = usePromptPipeline();
 const sendDrafts = useSendDrafts();
-const { watchSendFailures } = useSendGates();
+const { watchSendFailures, watchLoginRejected } = useSendGates();
 const { closeSideChat, sideChatTargetsOfSession, restoreSideChatTarget, openSideChatOn } = useSideChat();
 const { setThinking } = useModelSwitching();
 const { getUsage } = useManagedAccount();
@@ -811,7 +811,7 @@ const projectShell = useProjectShell({
   notifyError: (title, error, retry) => {
     const message = error instanceof Error ? error.message : undefined;
     if (retry === undefined) pushWarning({ severity: 'error', title, message });
-    else toast({ variant: 'danger', title, message, actions: [{ label: t('projectDetails.retry'), onClick: ({ dismiss }) => { dismiss(); retry(); } }] });
+    else toast({ tone: 'danger', title, message, actions: [{ label: t('projectDetails.retry'), onClick: ({ dismiss }) => { dismiss(); retry(); } }] });
   },
   locale,
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
@@ -1717,6 +1717,7 @@ registerSendFlowHost({
   openSideChat: (prompt) => panel.openSideChatTab(prompt),
 });
 watchSendFailures();
+watchLoginRejected();
 
 function focusComposerAfterDraft(): void {
   void nextTick(() => {

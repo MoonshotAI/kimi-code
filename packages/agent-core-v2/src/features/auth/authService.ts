@@ -6,7 +6,9 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
   kimiCodeBaseUrl,
+  BusinessMembershipRevokedError,
   OAuthError,
+  OAuthUnauthorizedError,
   isCompleteIdentity,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeOAuthRef,
@@ -135,6 +137,7 @@ export class OAuthService extends Disposable implements IOAuthService {
   readonly onDidChangeIdentity = this.identityChanges.event;
 
   private refreshChain: Promise<unknown> = Promise.resolve();
+  private readonly announcedRevocations = new Set<string>();
 
   constructor(
     @IOAuthToolkit private readonly toolkit: IOAuthToolkit,
@@ -153,6 +156,7 @@ export class OAuthService extends Disposable implements IOAuthService {
   }
 
   notifyIdentityChanged(change: OAuthIdentityChange): void {
+    this.announcedRevocations.delete(change.provider);
     this.identityChanges.fire(change);
   }
 
@@ -316,7 +320,12 @@ export class OAuthService extends Disposable implements IOAuthService {
     try {
       const token = await this.getCachedAccessToken(provider, oauthRef);
       this.log.info('oauth status: got token', { provider, hasToken: token !== undefined });
-      return token === undefined ? { loggedIn: false } : { loggedIn: true, provider };
+      if (token !== undefined) {
+        this.announcedRevocations.delete(provider);
+        return { loggedIn: true, provider };
+      }
+      const revoked = await this.isRevoked(provider, oauthRef);
+      return revoked ? { loggedIn: false, revoked: true } : { loggedIn: false };
     } catch (error) {
       this.log.warn('oauth status: getCachedAccessToken threw', {
         provider,
@@ -327,7 +336,52 @@ export class OAuthService extends Disposable implements IOAuthService {
   }
 
   resolveTokenProvider(provider: string, oauthRef?: OAuthRef): BearerTokenProvider | undefined {
-    return this.toolkit.tokenProvider(provider, this.resolveRuntimeOAuthRef(provider, oauthRef));
+    const inner: BearerTokenProvider | undefined = this.toolkit.tokenProvider(
+      provider,
+      this.resolveRuntimeOAuthRef(provider, oauthRef),
+    );
+    if (inner === undefined) return undefined;
+    return {
+      ...inner,
+      getAccessToken: async (options) => {
+        try {
+          return await inner.getAccessToken(options);
+        } catch (error) {
+          if (
+            error instanceof OAuthUnauthorizedError &&
+            !(error instanceof BusinessMembershipRevokedError)
+          ) {
+            await this.announceRevocation(provider, oauthRef);
+          }
+          throw error;
+        }
+      },
+    };
+  }
+
+  private async isRevoked(provider: string, oauthRef?: OAuthRef): Promise<boolean> {
+    const state = await this.toolkit.getTokenStateKind(
+      provider,
+      this.resolveRuntimeOAuthRef(provider, oauthRef),
+    );
+    return state === 'revoked';
+  }
+
+  private async announceRevocation(provider: string, oauthRef?: OAuthRef): Promise<void> {
+    if (this.announcedRevocations.has(provider)) return;
+    try {
+      if (!(await this.isRevoked(provider, oauthRef))) return;
+    } catch {
+      return;
+    }
+    if (this.announcedRevocations.has(provider)) return;
+    this.announcedRevocations.add(provider);
+    this.log.warn('oauth login was rejected; re-login required', { provider });
+    this.events.publish(
+      new ModelCatalogChanged({
+        payload: { changed: [], unchanged: [provider], failed: [] },
+      }),
+    );
   }
 
   getCachedAccessToken(provider: string, oauthRef?: OAuthRef): Promise<string | undefined> {

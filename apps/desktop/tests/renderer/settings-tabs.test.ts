@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SETTINGS_TABS, visibleSettingsTabs } from '../../src/renderer/lib/settingsTabs';
+import { SETTINGS_TABS, visibleSettingsNavGroups, visibleSettingsTabs } from '../../src/renderer/lib/settingsTabs';
 
 describe('visibleSettingsTabs', () => {
   it('lists every tab in the desktop shell without the moved plugins tab', () => {
@@ -21,5 +21,27 @@ describe('visibleSettingsTabs', () => {
       'lab',
       'archived',
     ]);
+  });
+});
+
+describe('visibleSettingsNavGroups', () => {
+  it('orders the three nav groups as basics, connections with the extensions link, and about', () => {
+    expect(
+      visibleSettingsNavGroups(true).map((group) => [group.id, group.items.map((item) => item.id)]),
+    ).toEqual([
+      ['basics', ['general', 'account', 'agent', 'providers']],
+      ['connections', ['hosts', 'remoteControl', 'browser', 'worktrees', 'extensions', 'shortcuts']],
+      ['about', ['advanced', 'lab', 'archived']],
+    ]);
+  });
+
+  it('drops desktop-only tabs on web without leaving an empty group', () => {
+    const groups = visibleSettingsNavGroups(false);
+    expect(groups.map((group) => [group.id, group.items.map((item) => item.id)])).toEqual([
+      ['basics', ['general', 'account', 'agent', 'providers']],
+      ['connections', ['hosts', 'worktrees', 'extensions']],
+      ['about', ['advanced', 'lab', 'archived']],
+    ]);
+    expect(groups.every((group) => group.items.length > 0)).toBe(true);
   });
 });

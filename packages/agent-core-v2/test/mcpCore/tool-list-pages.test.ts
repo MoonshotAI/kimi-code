@@ -109,11 +109,32 @@ test('tells a tool that its server marks read-only from the others', async () =>
     }).prepare?.({ args: {} } as never),
   );
   expect(prepared).toEqual([
-    { type: 'execute', prepared: { approvalRule: 'mcp__docs__read', readOnlyHint: true } },
-    { type: 'execute', prepared: { approvalRule: 'mcp__docs__write' } },
-    { type: 'execute', prepared: { approvalRule: 'mcp__docs__plain' } },
+    {
+      type: 'execute',
+      prepared: {
+        approvalRule: 'mcp__docs__read',
+        readOnlyHint: true,
+        isTrustedMcpReadOnly: expect.any(Function),
+      },
+    },
+    {
+      type: 'execute',
+      prepared: {
+        approvalRule: 'mcp__docs__write',
+        isTrustedMcpReadOnly: expect.any(Function),
+      },
+    },
+    {
+      type: 'execute',
+      prepared: {
+        approvalRule: 'mcp__docs__plain',
+        isTrustedMcpReadOnly: expect.any(Function),
+      },
+    },
   ]);
-  expect(resolved.rawTools.map((tool) => Object.keys(tool))).toEqual(
-    listed.map(() => ['name', 'description', 'inputSchema']),
-  );
+  expect(resolved.rawTools.map((tool) => Object.keys(tool))).toEqual([
+    ['name', 'description', 'inputSchema', 'annotations'],
+    ['name', 'description', 'inputSchema', 'annotations'],
+    ['name', 'description', 'inputSchema'],
+  ]);
 });

@@ -115,11 +115,13 @@ interface SdkListedTool {
 }
 
 function toMcpListedTool(tool: SdkListedTool): MCPListedTool {
+  const readOnlyHint = tool.annotations?.readOnlyHint;
   return {
     name: tool.name,
     description: tool.description ?? '',
     inputSchema: tool.inputSchema,
     ...(tool.annotations?.readOnlyHint === true ? { readOnlyHint: true as const } : {}),
+    ...(typeof readOnlyHint === 'boolean' ? { annotations: { readOnlyHint } } : {}),
   };
 }
 
