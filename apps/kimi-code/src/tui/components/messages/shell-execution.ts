@@ -67,6 +67,10 @@ export class ShellExecutionComponent extends Container implements CloneableDomCo
     return box;
   }
 
+  setOutput(output: string): void {
+    this.outputComponent?.setOutput(sanitizeShellOutput(output));
+  }
+
   setLayoutWidth(width: number): void {
     const next = Math.max(1, width);
     if (next === this.cardLayoutWidth) return;

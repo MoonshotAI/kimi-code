@@ -19,7 +19,7 @@ import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { Elapsed } from '#/tui/types';
-import { isWhitespaceCode, renderMessageLines, setBoxChildren } from '#/tui/utils/message-lines';
+import { isWhitespaceCode, renderMessageLines, setBoxChildren, streamText } from '#/tui/utils/message-lines';
 import { isRenderCacheEnabled, WidthRenderCache } from '#/tui/utils/render-cache';
 import { elapsedLabel, elapsedSuffix, shownSeconds, TitleSweep } from './running-title';
 
@@ -336,7 +336,7 @@ export class ThinkingComponent extends Box implements DomComponent {
     if (this.finishedForm.kind === 'opened') dom.openedTitle.textContent = this.finishedForm.title;
     dom.bodyLine.hidden = (live || opened) && source.length === 0;
     dom.bullet.textContent = !live && !opened && this.showMarker ? STATUS_BULLET : '';
-    dom.bodyText.textContent = source;
+    streamText(dom.bodyText, source);
     this.syncFold(dom);
   }
 
@@ -413,7 +413,7 @@ export class ThinkingComponent extends Box implements DomComponent {
     const block = this.detailTextBlock;
     const empty = this.detailEmptyRow;
     if (root === undefined || block === undefined || empty === undefined) return;
-    block.textContent = this.text;
+    streamText(block, this.text);
     setBoxChildren(root, [this.text.length > 0 ? block : empty]);
   }
 

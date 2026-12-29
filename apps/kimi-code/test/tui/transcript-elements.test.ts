@@ -501,6 +501,35 @@ describe('transcript elements on the DOM host', () => {
     screen.stop();
   });
 
+  it('keeps the text selected in a reply while more of the reply streams in', async () => {
+    const { state, vt, screen } = await mount();
+    try {
+      addUser(state, 'u1', 'question');
+      const reply = 'first answer has **bold** words\n\n- one\n- two\n\n```ts\nconst x = 1\n```\n\nlast';
+      const shown = 'first answer';
+      const assistant = addAssistant(state, shown, true);
+      screen.renderNow();
+      await vt.flush();
+      const row = rowOf(vt, shown);
+      const start = CHROME_GUTTER + 2;
+      expect(await drag(vt, [start + 6, row], [start + 11, row])).toBe('answer');
+
+      for (let length = shown.length + 1; length <= reply.length; length++) {
+        assistant.updateContent(reply.slice(0, length), { transient: length < reply.length });
+        screen.renderNow();
+        vi.mocked(copyTextToClipboard).mockClear();
+        await screen.copyActiveSelectionToClipboard();
+        expect(vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0], reply.slice(0, length)).toBe('answer');
+      }
+      await vt.flush();
+      expect(rowOf(vt, 'first answer has bold words')).toBe(row);
+      expect(vt.getCell(start + 6, row).inverse).toBe(true);
+      expect(rowOf(vt, 'last')).toBeGreaterThan(row);
+    } finally {
+      screen.stop();
+    }
+  });
+
   it('copies a Mermaid diagram from the copy button of a mounted reply', async () => {
     const { state, vt, screen } = await mount();
     const assistant = addAssistant(state, 'Diagram:\n\n```mermaid\nflowchart LR\n  A-->B\n```');
@@ -679,6 +708,39 @@ describe('transcript elements on the DOM host', () => {
     expect(rowOf(vt, '├ Thought for 2s')).toBe(-1);
     expect(rowOf(vt, 'All read.')).toBe(below);
     screen.stop();
+  });
+
+  it('keeps the text selected in the open detail of a live thought while more of the thought streams in', async () => {
+    const { state, vt, screen } = await mount();
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      addUser(state, 'u1', 'check files');
+      const thinking = new ThinkingComponent('First thought', true, 'live');
+      state.transcriptContainer.addChild(thinking);
+      screen.renderNow();
+      await vt.flush();
+      await click(vt, rowOf(vt, 'Thinking'), CHROME_GUTTER + 4);
+
+      const row = rowOf(vt, 'First thought');
+      const column = screenRows(vt)[row]!.indexOf('thought');
+      expect(await drag(vt, [column, row], [column + 6, row])).toBe('thought');
+      for (const more of ['First thought goes on', 'First thought goes on\n\nSecond thought']) {
+        thinking.setText(more);
+        screen.requestRender();
+        await vt.waitForRender();
+        vi.mocked(copyTextToClipboard).mockClear();
+        await screen.copyActiveSelectionToClipboard();
+        expect(vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0]).toBe('thought');
+        expect(rowOf(vt, 'First thought goes on')).toBe(row);
+      }
+      expect(rowOf(vt, 'Second thought')).toBe(row + 2);
+    } finally {
+      screen.stop();
+    }
   });
 
   it('copies ungrouped full-text thoughts cleanly across live, short, expanded and resized states while skipping folded previews', async () => {

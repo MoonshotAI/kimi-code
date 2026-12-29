@@ -1,5 +1,5 @@
 import { truncateToWidth } from '@moonshot-ai/pi-tui';
-import { renderElementToAnsiLines, type Box, type Element } from '@moonshot-ai/pi-tui/dom';
+import { renderElementToAnsiLines, type Box, type Element, type TextBlock } from '@moonshot-ai/pi-tui/dom';
 
 function isImageLine(line: string): boolean {
   return line.includes('\u001B_G') || line.includes('\u001B]1337;File=');
@@ -18,6 +18,12 @@ export function setBoxChildren(box: Box, desired: readonly Element[]): void {
     return;
   }
   box.replaceChildren(...desired);
+}
+
+export function streamText(block: TextBlock, text: string): void {
+  const shown = block.textContent;
+  if (!text.startsWith(shown)) block.textContent = text;
+  else if (text.length > shown.length) block.append(text.slice(shown.length));
 }
 
 export function isWhitespaceCode(code: number): boolean {

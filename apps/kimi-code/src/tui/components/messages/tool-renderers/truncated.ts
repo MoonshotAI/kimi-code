@@ -10,6 +10,7 @@ import {
 import { t } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
+import { streamText } from '#/tui/utils/message-lines';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
 
 import { bindPointerLook, POINTER_BACKGROUNDS } from '../truncated-header-line';
@@ -140,8 +141,8 @@ function sliceInlineNodes(
 }
 
 export class TruncatedOutputComponent extends WidthAwareDomBox {
-  private textComponent: Text;
-  private readonly cleaned: string;
+  private readonly textComponent: Text;
+  private cleaned = '';
   private readonly isError: boolean;
   private readonly successColor: keyof ColorPalette;
   private readonly expanded: boolean;
@@ -172,16 +173,16 @@ export class TruncatedOutputComponent extends WidthAwareDomBox {
     this.indent = options.indent ?? DEFAULT_INDENT;
     this.expandHint = options.expandHint ?? true;
     this.tail = options.tail ?? false;
-    this.cleaned = trimTrailingEmptyLines(output.split('\n')).join('\n');
     this.isError = options.isError ?? false;
     this.successColor = options.color ?? 'textDim';
-    this.textComponent = new Text(
-      this.isError
-        ? currentTheme.fg('error', this.cleaned)
-        : currentTheme.fg(this.successColor, this.cleaned),
-      this.indent,
-      0,
-    );
+    this.textComponent = new Text('', this.indent, 0);
+    this.setOutput(output);
+  }
+
+  setOutput(output: string): void {
+    this.cleaned = trimTrailingEmptyLines(output.split('\n')).join('\n');
+    this.textComponent.setText(currentTheme.fg(this.isError ? 'error' : this.successColor, this.cleaned));
+    this.invalidate();
   }
 
   protected override onInvalidate(): void {
@@ -287,6 +288,11 @@ export class TruncatedOutputComponent extends WidthAwareDomBox {
       return;
     }
     if (this.expanded) {
+      const shown = box.children[0]?.children[0];
+      if (parsed.nodes === undefined && shown instanceof TextBlock) {
+        streamText(shown, parsed.plain);
+        return;
+      }
       const contentBox = new Box();
       Object.assign(contentBox.style, { paddingLeft: this.indent, paddingRight: this.indent });
       contentBox.append(this.buildContentBlock());

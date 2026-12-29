@@ -180,6 +180,8 @@ describe('ThinkingComponent on TuiDomScreen', () => {
       const rows = shown(await paint());
       expect(rows.slice(1)).toEqual(['● Thinking', '  first line of reasoning', '  second line']);
       expect(screen.hasActiveSelection()).toBe(true);
+      await screen.copyActiveSelectionToClipboard();
+      expect(copied).toEqual(['first line', 'first line']);
       expect(Array.from({ length: 12 }, (_, x) => terminal.getCell(x, 2).inverse)).toEqual(
         Array.from({ length: 12 }, (_, x) => x >= 2 && x < 12),
       );

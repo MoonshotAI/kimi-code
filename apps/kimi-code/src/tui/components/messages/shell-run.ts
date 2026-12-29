@@ -13,6 +13,7 @@ import { SHELL_OUTPUT_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { t, type LocalizedText } from '#/tui/i18n';
 import { currentTheme } from '#/tui/theme';
 import type { PointerLook } from '#/tui/theme/theme';
+import { streamText } from '#/tui/utils/message-lines';
 import { formatBashOutputForDisplay, sanitizeShellOutput } from '#/tui/utils/shell-output';
 
 import { TruncatedOutputComponent } from './tool-renderers/truncated';
@@ -43,7 +44,7 @@ interface ShellRunElements {
   readonly status: TextBlock;
   readonly notice: HintRow;
   readonly outputRow: Box;
-  output: TextBlock;
+  readonly output: TextBlock;
   readonly timingRow: Box;
   readonly timing: TextBlock;
   readonly hint: HintRow;
@@ -225,21 +226,13 @@ export class ShellRunComponent extends Box implements DomComponent {
     dom.notice.text = t(TRUNCATED_RUNNING_NOTICE);
     dom.notice.element.hidden = shape?.dropped !== true;
     dom.outputRow.hidden = shape?.output === undefined;
-    this.showOutput(dom, shape?.output ?? '');
+    streamText(dom.output, shape?.output ?? '');
     dom.timingRow.hidden = shape === undefined;
     dom.timing.textContent = shape?.timing ?? '';
     dom.hint.text = t(BACKGROUND_HINT);
     dom.hint.element.hidden = shape === undefined;
     this.showFinished(this.running || this.backgrounded ? undefined : this.finishedOutput?.[DOM_ELEMENT]());
     this.showTimingLook();
-  }
-
-  private showOutput(dom: ShellRunElements, output: string): void {
-    if (!output.startsWith(dom.output.textContent)) {
-      dom.output = dimBlock();
-      dom.outputRow.replaceChildren(dom.output);
-    }
-    dom.output.textContent = output;
   }
 
   private showFinished(element: Box | undefined): void {

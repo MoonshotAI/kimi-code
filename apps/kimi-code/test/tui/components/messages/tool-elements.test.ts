@@ -1290,6 +1290,49 @@ describe('native span links and group rows on the DOM host', () => {
     screen.stop();
   });
 
+  it.each(['ungrouped', 'compact'] as const)(
+    'keeps the output of a running tool selected while more of it is printed, tools shown %s',
+    async (toolCallDensity) => {
+      const { state, vt, screen } = await mount();
+      try {
+        state.transcriptContainer.setPresentationOptions({ fullscreen: true, toolCallDensity, thinking: 'ungrouped' });
+        addUser(state, 'u1', 'run the tests');
+        const tool = new ToolCallComponent(
+          { id: 'tc-live', name: 'Bash', args: { command: 'npm test' } },
+          undefined,
+          screen,
+          '/work',
+        );
+        tool.appendLiveOutput('suite one\nsuite');
+        state.transcriptContainer.addChild(tool);
+        screen.renderNow();
+        await vt.flush();
+        await click(vt, rowOf(vt, '$ npm test'));
+
+        const row = rowOf(vt, 'suite one');
+        const column = screenRows(vt)[row]!.indexOf('suite one');
+        expect(await drag(vt, [column, row], [column + 4, row + 1])).toBe('suite one\nsuite');
+        for (const more of [' two\n', '\nsuite three\n', 'done\n']) {
+          tool.appendLiveOutput(more);
+          await vt.waitForRender();
+          vi.mocked(copyTextToClipboard).mockClear();
+          await screen.copyActiveSelectionToClipboard();
+          expect(vi.mocked(copyTextToClipboard).mock.calls.at(-1)?.[0]).toBe('suite one\nsuite');
+          expect([highlighted(vt, row), highlighted(vt, row + 1)]).toEqual(['suite one', 'suite']);
+        }
+        expect(screenRows(vt).slice(row, row + 5).map((line) => line.slice(column))).toEqual([
+          'suite one',
+          'suite two',
+          '',
+          'suite three',
+          'done',
+        ]);
+      } finally {
+        screen.stop();
+      }
+    },
+  );
+
   it('slices folded ShellRunComponent output to the real narrow layout width without leaking clipped wrapped tails into selection copy, and reslices across 120 -> 46 -> 120 resizes', async () => {
     const token = (line: number, slot: string, fill: string): string =>
       `L${String(line)}${slot}-${fill.repeat(25)}`;

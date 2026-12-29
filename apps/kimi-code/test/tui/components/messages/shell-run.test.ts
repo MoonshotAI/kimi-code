@@ -335,3 +335,48 @@ describe.each(SURFACES)('a command the user runs with ! on the %s screen', (surf
     expect(wide.run.hasHiddenContent()).toBe(false);
   });
 });
+
+describe('a running command on TuiDomScreen', () => {
+  it.each([false, true])('keeps the output selected while more of it is printed, expanded: %s', async (expanded) => {
+    const copied: string[] = [];
+    const terminal = new VirtualTerminal(40, 12);
+    const screen = new TuiDomScreen(terminal, {
+      copySelection: async (text) => {
+        copied.push(text);
+        return true;
+      },
+    });
+    screen.document.theme = documentTheme(currentTheme.palette);
+    const run = new ShellRunComponent(() => {
+      screen.requestRender();
+    });
+    try {
+      run.setExpanded(expanded);
+      run.appendOutput('compiling\nlinking');
+      screen.setLayoutRoot(new VStack([{ component: run, basis: 'auto' }]));
+      screen.start();
+      await terminal.waitForRender();
+      const row = terminal.getViewport().findIndex((line) => line.includes('linking'));
+      terminal.sendInput(`\u001B[<0;3;${String(row)}M`);
+      terminal.sendInput(`\u001B[<32;9;${String(row + 1)}M`);
+      terminal.sendInput(`\u001B[<0;9;${String(row + 1)}m`);
+      await terminal.waitForRender();
+      expect(copied).toEqual(['compiling\nlinking']);
+
+      for (const more of [' the app', '\n', 'done\n']) {
+        run.appendOutput(more);
+        await terminal.waitForRender();
+        await screen.copyActiveSelectionToClipboard();
+        expect(copied.splice(1)).toEqual(['compiling\nlinking']);
+      }
+      expect(terminal.getViewport().slice(row - 1, row + 2).map((line) => line.trimEnd())).toEqual([
+        '  compiling',
+        '  linking the app',
+        '  done',
+      ]);
+    } finally {
+      run.dispose();
+      screen.stop();
+    }
+  });
+});

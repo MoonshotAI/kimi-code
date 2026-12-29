@@ -1152,6 +1152,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   private progressStatusRows = 0;
   private static readonly MAX_PROGRESS_LINES = 24;
   private liveOutput = '';
+  private liveOutputView: ShellExecutionComponent | undefined;
 
   private detachHintTimer: ReturnType<typeof setTimeout> | undefined;
   private detachHintVisible = false;
@@ -1600,7 +1601,8 @@ export class ToolCallComponent extends Container implements DomComponent {
         this.liveOutput.length - MAX_LIVE_OUTPUT_CHARS,
       )}`;
     }
-    this.rebuildContent();
+    if (this.liveOutputView === undefined) this.rebuildContent();
+    else this.liveOutputView.setOutput(this.liveOutput);
     this.notifySnapshotChange();
     this.ui?.requestRender();
   }
@@ -2420,6 +2422,7 @@ export class ToolCallComponent extends Container implements DomComponent {
   }
 
   private buildLiveOutputBlock(): void {
+    this.liveOutputView = undefined;
     if (this.result !== undefined) return;
     if (this.liveOutput.length === 0) return;
     if (!this.expanded) {
@@ -2430,16 +2433,15 @@ export class ToolCallComponent extends Container implements DomComponent {
       }
       return;
     }
-    this.addChild(
-      new ShellExecutionComponent({
-        result: {
-          tool_call_id: this.toolCall.id,
-          output: this.liveOutput,
-          is_error: false,
-        },
-        expanded: true,
-      }),
-    );
+    this.liveOutputView = new ShellExecutionComponent({
+      result: {
+        tool_call_id: this.toolCall.id,
+        output: this.liveOutput,
+        is_error: false,
+      },
+      expanded: true,
+    });
+    this.addChild(this.liveOutputView);
   }
 
   private buildSubagentBlock(): void {
