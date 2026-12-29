@@ -169,23 +169,12 @@ onMounted(() => void refresh());
   </section>
 </template>
 
+<style scoped src="./browser-toolbar.css"></style>
+
 <style scoped>
 .browser-sites {
   min-width: 0;
   padding-bottom: var(--space-4);
-}
-.browser-sites-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--space-8);
-  margin-top: var(--space-3);
-  margin-bottom: var(--space-3);
-}
-.browser-sites-toolbar .ui-search-field {
-  flex: 1 1 160px;
-  min-width: min(160px, 100%);
 }
 .browser-sites-list-notice {
   margin-bottom: var(--space-3);

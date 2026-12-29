@@ -633,27 +633,16 @@ onUnmounted(() => {
   </div>
 </template>
 
+<style scoped src="./browser-toolbar.css"></style>
+
 <style scoped>
 .browser-settings-panel {
   display: block;
   color: var(--color-text);
 }
-.bsp-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--space-8);
-  margin-top: var(--space-3);
-  margin-bottom: var(--space-3);
-}
 .bsp-nav {
   flex: none;
   align-self: flex-start;
-}
-.bsp-toolbar .ui-search-field {
-  flex: 1 1 160px;
-  min-width: min(160px, 100%);
 }
 .bsp-icon-18,
 .bsp-item-actions :deep(.kw-icon) {
