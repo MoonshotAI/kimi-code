@@ -154,8 +154,11 @@ describe('createRegQuery', () => {
     expect(await query('HKCU\\Some\\Key', null)).toBe(null);
     time = MISS_TTL_MS - 1;
     expect(await query('HKCU\\Some\\Key', null)).toBe(null);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(run).toHaveBeenCalledTimes(1);
+    await query('HKCU\\Other', null);
+    expect(run.mock.calls.map(([queries]) => queries)).toEqual([
+      [['query', 'HKCU\\Some\\Key', '/ve']],
+      [['query', 'HKCU\\Other', '/ve']],
+    ]);
   });
 
   it('answers a miss older than five minutes at once and asks again in the background, so a later install is picked up', async () => {
@@ -197,13 +200,18 @@ describe('createRegQuery', () => {
     const query = createRegQuery(run, { now: () => time });
     expect(await query('HKCU\\Some\\Key', null)).toBe(null);
     time = MISS_TTL_MS;
-    expect(await query('HKCU\\Some\\Key', null)).toBe(null);
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
-    await new Promise((resolve) => setImmediate(resolve));
+    expect(await Promise.all([query('HKCU\\Some\\Key', null), query('HKCU\\Other', null)])).toEqual([null, null]);
     time = 2 * MISS_TTL_MS - 1;
     expect(await query('HKCU\\Some\\Key', null)).toBe(null);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(run).toHaveBeenCalledTimes(2);
+    await query('HKCU\\Other', null);
+    expect(run.mock.calls.map(([queries]) => queries)).toEqual([
+      [['query', 'HKCU\\Some\\Key', '/ve']],
+      [
+        ['query', 'HKCU\\Some\\Key', '/ve'],
+        ['query', 'HKCU\\Other', '/ve'],
+      ],
+      [['query', 'HKCU\\Other', '/ve']],
+    ]);
   });
 });
 
