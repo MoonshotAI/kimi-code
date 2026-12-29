@@ -641,8 +641,13 @@ defineExpose({ confirmDiscard });
 }
 .ui-dialog.settings-dialog .ui-seg--sm .ui-seg__item {
   height: calc(24px * var(--ui-density));
-  padding: calc(3px * var(--ui-density)) calc(10px * var(--ui-density));
-  line-height: var(--leading-settings-caption);
+  padding: calc(2px * var(--ui-density)) calc(10px * var(--ui-density));
+  font-size: var(--text-base);
+  line-height: var(--leading-settings-body);
+}
+.ui-dialog.settings-dialog .ui-seg--sm .ui-seg__icon {
+  width: calc(18px * var(--ui-density));
+  height: calc(18px * var(--ui-density));
 }
 .ui-dialog.settings-dialog .ui-switch {
   --ui-switch-thumb: calc(14px * var(--ui-density));
