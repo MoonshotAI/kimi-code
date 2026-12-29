@@ -227,6 +227,30 @@ describe('a reply cut off by the output limit', () => {
     expect(live.screen()).toContain('Model hit max_tokens — no tool call was emitted.');
   });
 
+  it('stays quiet when a truncated provider response already emitted executed tool calls', async () => {
+    const live = await startLiveTui();
+    live.emit(
+      ...start,
+      { type: 'tool.call.started', turnId: 1, toolCallId: 'call_1', name: 'Read', args: { path: 'notes.md' } },
+      { type: 'tool.result', turnId: 1, toolCallId: 'call_1', output: 'text' },
+      { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'tool_calls', providerFinishReason: 'truncated' },
+    );
+
+    expect(live.screen()).not.toContain('max_tokens');
+    expect(live.screen()).not.toContain('no tool call was emitted');
+  });
+
+  it('reports truncation when finishReason is truncated without providerFinishReason', async () => {
+    const live = await startLiveTui();
+    live.emit(
+      ...start,
+      { type: 'assistant.delta', turnId: 1, delta: 'A long' },
+      { type: 'turn.step.completed', turnId: 1, step: 1, finishReason: 'truncated' },
+    );
+
+    expect(live.screen()).toContain('Model hit max_tokens — no tool call was emitted.');
+  });
+
   it.each([
     ['an Anthropic protocol model', { protocol: 'anthropic', provider: 'custom' }, {}, true],
     ['a model from an Anthropic provider', { provider: 'claude' }, { claude: { type: 'anthropic' } }, true],

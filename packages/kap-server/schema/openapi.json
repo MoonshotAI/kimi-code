@@ -4469,6 +4469,9 @@
           "request_id": {
             "type": "string"
           },
+          "thinking_effort": {
+            "type": "string"
+          },
           "timing": {
             "additionalProperties": false,
             "properties": {

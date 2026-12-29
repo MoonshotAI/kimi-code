@@ -60,7 +60,7 @@ export const KNOWN_PLUGIN_ICON_NAMES = [
   'ban', 'bar-chart', 'bar-chart-2', 'bell', 'blocks', 'blur', 'bolt', 'book', 'book-open', 'bookmark', 'bot', 'box', 'browser', 'browser-pointer', 'bug',
   'calendar', 'calendar-close', 'calendar-schedule', 'calendar-todo', 'camera', 'chart-bar', 'chat-bubble', 'chat-new', 'check', 'check-check', 'check-circle', 'check-circle-2',
   'check-list', 'check-square', 'checkbox-checked', 'chevron-down', 'chevron-left', 'chevron-right', 'chevron-up', 'circle-alert', 'circle-check',
-  'circle-check-filled', 'circle-empty', 'circle-help', 'clock', 'close', 'cloud', 'code', 'collapse', 'compass', 'copy', 'cpu', 'credit-card', 'crosshair',
+  'circle-check-filled', 'circle-empty', 'circle-help', 'clock', 'close', 'close-filled', 'cloud', 'code', 'collapse', 'compass', 'copy', 'cpu', 'credit-card', 'crosshair',
   'dark-mode', 'database', 'device-desktop', 'device-mobile', 'device-rotate', 'dots-horizontal', 'download', 'edit', 'edit-2', 'edit-3', 'emoji', 'eraser',
   'exclamation', 'expand', 'external-arrow', 'external-link', 'external-link-filled', 'eye', 'eye-off', 'file', 'file-diff', 'file-edit', 'file-off', 'file-plus', 'file-symlink', 'file-text', 'filter',
   'flame', 'flask', 'folder', 'folder-closed', 'folder-jump', 'folder-open', 'folder-plus', 'folder-solid', 'folder-symlink', 'folder-tree', 'follow-system',

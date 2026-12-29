@@ -19,7 +19,7 @@ export function pathSearchKey(value: string): string {
   return value.replaceAll('\\', '/').toLowerCase();
 }
 
-export function snippet(text: string, query: string, radius = 40): string {
+export function snippet(text: string, query: string, radius = 40, lead = radius): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   if (flat.length === 0) return '';
   const q = query.trim();
@@ -28,11 +28,11 @@ export function snippet(text: string, query: string, radius = 40): string {
   const idx = flat.toLowerCase().indexOf(q.toLowerCase());
   if (idx < 0) return head(flat, radius * 2);
 
-  const start = Math.max(0, idx - radius);
+  const start = Math.max(0, idx - lead);
   const end = Math.min(flat.length, idx + q.length + radius);
-  const lead = start > 0;
-  const tail = end < flat.length;
-  return `${lead ? '…' : ''}${flat.slice(start, end)}${tail ? '…' : ''}`;
+  const cutStart = start > 0;
+  const cutEnd = end < flat.length;
+  return `${cutStart ? '…' : ''}${flat.slice(start, end)}${cutEnd ? '…' : ''}`;
 }
 
 function head(s: string, n: number): string {

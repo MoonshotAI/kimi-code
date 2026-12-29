@@ -92,7 +92,7 @@ function domTop(): number | null {
 
 function modelViewTop(): number | null {
   const scroller = host?.scroller.value;
-  if (!host || !scroller) return null;
+  if (!host || !scroller || !root.value) return null;
   const top = scroller.getBoundingClientRect().top;
   let last: { index: number; el: HTMLElement } | null = null;
   for (const slot of view.value.slots) {
@@ -128,7 +128,8 @@ function computeView(source: TranscriptRefreshSource): View {
   const keep = new Set(interaction.value);
   if (requested.value !== null) keep.add(requested.value);
   if (props.pinnedKey !== null) keep.add(props.pinnedKey);
-  const scrolled = source === 'scroll' ? modelViewTop() : null;
+  const trackViewport = source === 'scroll' || (mode.kind === 'navigating' && mode.animation);
+  const scrolled = trackViewport ? modelViewTop() : null;
   let top: number;
   if (mode.kind === 'follow') {
     const bottom = Math.max(0, model.total() - viewport);
