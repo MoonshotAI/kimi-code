@@ -148,7 +148,7 @@ describe('ModelSelectSheet main page', () => {
     mountSheet();
     host.querySelector<HTMLElement>('[data-row-key="recent:openrouter/gpt"]')!.click();
     await nextTick();
-    expect(actions).toEqual([{ type: 'select-model', modelId: 'openrouter/gpt' }]);
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'openrouter/gpt', source: 'recent' }]);
     expect(state.open).toBe(true);
   });
 
@@ -358,7 +358,7 @@ describe('ModelSelectSheet search and detail', () => {
 
     host.querySelector<HTMLElement>('[data-detail-effort="medium"]')!.click();
     await nextTick();
-    expect(actions).toEqual([{ type: 'select-model', modelId: 'openrouter/sonnet', effort: 'medium', fromSearch: true }]);
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'openrouter/sonnet', effort: 'medium', source: 'search' }]);
     expect(host.querySelector<HTMLInputElement>('.mqs-search-input')!.value).toBe('');
     expect(host.querySelector('.sheet-title')?.textContent).toBe('切换模型');
 
@@ -401,7 +401,7 @@ describe('ModelSelectSheet search and detail', () => {
     await nextTick();
     host.querySelector<HTMLElement>('[data-row-key="search:openrouter/haiku"]')!.click();
     await nextTick();
-    expect(actions).toEqual([{ type: 'select-model', modelId: 'openrouter/haiku', fromSearch: true }]);
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'openrouter/haiku', source: 'search' }]);
     expect(input.value).toBe('');
     expect(host.querySelector('.sheet-title')?.textContent).toBe('切换模型');
   });

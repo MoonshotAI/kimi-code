@@ -200,6 +200,8 @@ Each entry in the `models` table defines a model alias (the name used in `defaul
 | `reasoning_key` | `string` | No | `openai` provider only; set when the gateway returns reasoning content under a non-standard field name (`reasoning_content` and friends are auto-detected) |
 | `adaptive_thinking` | `boolean` | No | `anthropic` provider only; force adaptive thinking on or off, omit to infer from the model name (Claude ≥ 4.6 uses adaptive) |
 
+In the desktop and web apps, select a model from **Recently used** in the chat input to restore its last thinking effort. If there’s no saved effort or the model no longer supports it, the model uses its default. To use the default directly, select the model from the provider’s list.
+
 When an alias contains `.`, use a quoted key:
 
 ```toml

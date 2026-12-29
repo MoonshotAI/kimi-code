@@ -18,6 +18,7 @@ import type { IconName } from '../../ui/icons/icons';
 import type { PermissionMode } from '../../core/client/types';
 import {
   commitLevel,
+  defaultThinkingLevelFor,
   effectiveThinkingLevel,
   effortLabel,
   isThinkingOn,
@@ -683,12 +684,12 @@ function onModelSelectAction(action: ModelSelectMenuAction): void {
   const selected = catalog.find((model) => model.id === action.modelId);
   if (selected === undefined) return;
   menuSelectionPicked = true;
-  if (selected.id !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
   menuDraftModelId.value = selected.id;
-  if (action.effort !== undefined) {
-    menuDraftEffortSegment.value = levelDeclaredBy(selected, action.effort) ? action.effort : undefined;
-  }
-  if (action.fromSearch === true) {
+  const effort = action.effort ?? (action.source === 'recent' ? providerCatalog.recentModelEfforts[selected.id] : undefined);
+  menuDraftEffortSegment.value = effort !== undefined && levelDeclaredBy(selected, effort)
+    ? effort
+    : defaultThinkingLevelFor(selected);
+  if (action.source === 'search') {
     menuProvider.value = selected.provider;
     providerModelsSnapshot.value = providerModelsForMenu(catalog, selected.provider, selected.id);
   }

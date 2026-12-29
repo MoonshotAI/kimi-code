@@ -29,7 +29,7 @@ export interface ModelSelectMenuPayload {
 }
 
 export type ModelSelectMenuAction =
-  | { type: 'select-model'; modelId: string; effort?: string; fromSearch?: boolean }
+  | { type: 'select-model'; modelId: string; effort?: string; source?: 'recent' | 'search' }
   | { type: 'select-effort'; effort: string }
   | { type: 'select-provider'; providerId: string }
   | { type: 'select-option'; optionId: string };

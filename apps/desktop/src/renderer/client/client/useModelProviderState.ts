@@ -264,13 +264,13 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
       store.setDraftModel(modelId);
       modeStore().thinking = nextThinking;
       if (isSwitch) modeStore().draftThinkingExplicit = targetModel !== undefined;
-      store.noteRecentModel(targetModelId, previousModelId);
-      return true;
+    } else {
+      if (nextThinking !== prevThinking) modeStore().thinking = nextThinking;
+      const switched = await writeSessionModel(sid, modelId, nextThinking === prevThinking ? undefined : nextThinking);
+      if (!switched) return false;
     }
-    if (nextThinking !== prevThinking) modeStore().thinking = nextThinking;
-    const switched = await writeSessionModel(sid, modelId, nextThinking === prevThinking ? undefined : nextThinking);
-    if (switched) store.noteRecentModel(targetModelId, previousModelId);
-    return switched;
+    store.noteRecentModel(targetModelId, { effort: nextThinking, previousModelId, previousEffort: prevThinking });
+    return true;
   }
 
   async function setSessionModel(sessionId: string, modelId: string, thinking?: ThinkingLevel): Promise<boolean> {
@@ -287,7 +287,7 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
       modelId,
       nextThinking === prevThinking ? undefined : nextThinking,
     );
-    if (switched) store.noteRecentModel(targetModelId, previousModelId);
+    if (switched) store.noteRecentModel(targetModelId, { effort: nextThinking, previousModelId, previousEffort: prevThinking });
     return switched;
   }
 
@@ -638,7 +638,14 @@ export function useModelProviderState(deps: UseModelProviderStateDeps) {
 
   function setThinking(level: ThinkingLevel): void {
     const next = applyThinkingLevel(level);
-    void persistSessionProfile({ thinking: next });
+    const modelId = currentModelId();
+    if (!sessionsStore().activeSessionId) {
+      if (modelId) store.noteRecentModel(modelId, { effort: level });
+      return;
+    }
+    void persistSessionProfile({ thinking: next }).then((ok) => {
+      if (ok && modelId) store.noteRecentModel(modelId, { effort: level });
+    });
   }
 
   return {
