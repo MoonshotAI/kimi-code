@@ -47,6 +47,7 @@ interface QuitConfirmStrings {
   updateDetailRemoteControl: string;
   updateContinueSessions: string;
   updateConfirm: string;
+  towerProjectLabel: (name: string, workingThreads: number) => string;
 }
 
 const QUIT_CONFIRM_STRINGS: Record<TrayLocale, QuitConfirmStrings> = {
@@ -66,6 +67,8 @@ const QUIT_CONFIRM_STRINGS: Record<TrayLocale, QuitConfirmStrings> = {
     updateDetailRemoteControl: '远程控制正在运行，重启会中断远程控制',
     updateContinueSessions: '重启后继续这些会话',
     updateConfirm: '重启并更新',
+    towerProjectLabel: (name, workingThreads) =>
+      workingThreads > 0 ? `${name}（${workingThreads} 个子会话进行中）` : `${name}（主会话进行中）`,
   },
   en: {
     title: 'Quit Kimi Code?',
@@ -84,6 +87,10 @@ const QUIT_CONFIRM_STRINGS: Record<TrayLocale, QuitConfirmStrings> = {
     updateDetailRemoteControl: 'Remote Control is running and will be interrupted by the restart',
     updateContinueSessions: 'Continue these sessions after restart',
     updateConfirm: 'Restart & Update',
+    towerProjectLabel: (name, workingThreads) =>
+      workingThreads > 0
+        ? `${name} (${workingThreads} ${workingThreads === 1 ? 'thread' : 'threads'} working)`
+        : `${name} (main chat running)`,
   },
 };
 
@@ -129,6 +136,46 @@ export function parseRemoteControlEnabled(payload: unknown): boolean | undefined
 
 export function busySessionsUrl(origin: string): string {
   return `${origin}/api/v1/sessions?busy=true&page_size=1&archived=all`;
+}
+
+export function projectsUrl(origin: string): string {
+  return `${origin}/api/v1/projects?archived=false`;
+}
+
+function sessionByIdUrl(origin: string, sessionId: string): string {
+  return `${origin}/api/v1/sessions/${encodeURIComponent(sessionId)}`;
+}
+
+interface TowerProjectCandidate {
+  readonly name: string;
+  readonly coordinatorSessionId?: string;
+  readonly workingThreads: number;
+}
+
+export function parseTowerProjects(payload: unknown): TowerProjectCandidate[] {
+  if (payload === null || typeof payload !== 'object') return [];
+  const data = (payload as { data?: unknown }).data;
+  if (data === null || typeof data !== 'object') return [];
+  const projects = (data as { projects?: unknown }).projects;
+  if (!Array.isArray(projects)) return [];
+  return projects.flatMap((item): TowerProjectCandidate[] => {
+    if (item === null || typeof item !== 'object') return [];
+    const { id, name, coordinator_session_id, archived_at, thread_counts } = item as Record<string, unknown>;
+    if (typeof id !== 'string' || id === '' || archived_at !== undefined) return [];
+    const label = typeof name === 'string' && name.trim() !== '' ? name : id;
+    const working = (thread_counts as { working?: unknown } | undefined)?.working;
+    const workingThreads = typeof working === 'number' && Number.isFinite(working) ? Math.max(0, Math.floor(working)) : 0;
+    return [
+      {
+        name: label,
+        coordinatorSessionId:
+          typeof coordinator_session_id === 'string' && coordinator_session_id !== ''
+            ? coordinator_session_id
+            : undefined,
+        workingThreads,
+      },
+    ];
+  });
 }
 
 export function remoteControlStatusUrl(origin: string): string {
@@ -184,17 +231,53 @@ async function listSessionsToShow(origin: string, token: string | undefined): Pr
   }
 }
 
+interface RunningTowerProject {
+  readonly name: string;
+  readonly workingThreads: number;
+  readonly mainRunning: boolean;
+}
+
+async function sessionMainTurnRunning(
+  origin: string,
+  token: string | undefined,
+  sessionId: string,
+): Promise<boolean> {
+  const payload = await requestJson(sessionByIdUrl(origin, sessionId), token);
+  if (payload === null || typeof payload !== 'object') return false;
+  const data = (payload as { data?: unknown }).data;
+  return data !== null && typeof data === 'object' && (data as { activity?: unknown }).activity === 'turn';
+}
+
+async function queryRunningTowerProjects(
+  origin: string,
+  token: string | undefined,
+): Promise<RunningTowerProject[]> {
+  const projects = parseTowerProjects(await requestJson(projectsUrl(origin), token));
+  const checked = await Promise.all(
+    projects.map(async (project) => ({
+      name: project.name,
+      workingThreads: project.workingThreads,
+      mainRunning:
+        project.coordinatorSessionId === undefined
+          ? false
+          : await sessionMainTurnRunning(origin, token, project.coordinatorSessionId),
+    })),
+  );
+  return checked.filter((project) => project.mainRunning || project.workingThreads > 0);
+}
+
 async function queryQuitPrompt(
   origin: string,
   token: string | undefined,
   purpose: QuitConfirmPurpose,
 ): Promise<QuitConfirmPrompt> {
-  const [busySessions, remoteControlPayload] = await Promise.all([
+  const [busySessions, remoteControlPayload, towerProjects] = await Promise.all([
     queryBusySessions(origin, token, purpose),
     requestJson(remoteControlStatusUrl(origin), token),
+    queryRunningTowerProjects(origin, token),
   ]);
   const reasons: QuitBlockReason[] = [];
-  if (busySessions.busy) reasons.push('busy');
+  if (busySessions.busy || towerProjects.length > 0) reasons.push('busy');
   const remoteControl = parseRemoteControlEnabled(remoteControlPayload);
   if (remoteControl !== undefined) {
     setRemoteControlPreviousEnabled(remoteControl);
@@ -203,10 +286,16 @@ async function queryQuitPrompt(
   }
   const listed =
     purpose === 'update' ? busySessions.sessions : busySessions.sessions.filter((session) => session.turnRunning);
+  const sessionTitles = [...listed.map((session) => session.title)];
+  const strings = quitConfirmStrings(effectiveQuitConfirmLocale());
+  for (const project of towerProjects) {
+    const label = strings.towerProjectLabel(project.name, project.workingThreads);
+    if (!sessionTitles.includes(label)) sessionTitles.push(label);
+  }
   return {
     purpose,
     reasons,
-    sessionTitles: listed.map((session) => session.title),
+    sessionTitles,
     runningSessionIds: listed.map((session) => session.id),
   };
 }
