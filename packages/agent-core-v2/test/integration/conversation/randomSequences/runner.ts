@@ -1154,7 +1154,7 @@ export class Conversation {
       hasUnloadedDynamicToolCall:
         toolSelect.enabled() && toolSelect.hasUnloadedDynamicToolCall(history, findLatestCommittedAssistantIndex(history)),
       hasDanglingToolCalls,
-    });
+    } satisfies Required<NonNullable<Parameters<typeof planCompactionCut>[1]>>);
   }
 
   private observeAutomaticCompaction(): void {
