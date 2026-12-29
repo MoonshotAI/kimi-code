@@ -29,7 +29,7 @@ interface GroupView {
   deletable: string[];
 }
 
-const collapsed = reactive(new Set<string>());
+const expanded = reactive(new Set<string>());
 const batchMode = ref(false);
 const selected = reactive(new Set<string>());
 const outputPath = ref<string | null>(null);
@@ -70,7 +70,7 @@ function toggleIn(set: Set<string>, key: string): void {
 }
 
 function isExpanded(key: string): boolean {
-  return !collapsed.has(key);
+  return expanded.has(key);
 }
 
 function groupSelected(group: GroupView): boolean {
@@ -112,11 +112,24 @@ watch(
 );
 
 watch(
-  [groups, collapsed],
+  [groups, expanded],
   ([current]) => {
     for (const group of current) {
-      if (!isExpanded(group.key)) continue;
-      for (const row of group.rows) if (row.status === 'failed') viewedFailures.add(row.path);
+      const open = isExpanded(group.key);
+      let hasUnviewedFailure = false;
+      for (const row of group.rows) {
+        if (row.status !== 'failed') {
+          viewedFailures.delete(row.path);
+        } else if (open) {
+          viewedFailures.add(row.path);
+        } else if (!viewedFailures.has(row.path)) {
+          hasUnviewedFailure = true;
+        }
+      }
+      if (hasUnviewedFailure) {
+        expanded.add(group.key);
+        for (const row of group.rows) if (row.status === 'failed') viewedFailures.add(row.path);
+      }
     }
   },
   { immediate: true },
@@ -239,7 +252,7 @@ onBeforeUnmount(() => {
             type="button"
             class="disclosure-head wtp-group-toggle"
             :aria-expanded="isExpanded(group.key)"
-            @click="toggleIn(collapsed, group.key)"
+            @click="toggleIn(expanded, group.key)"
           >
             <Icon class="wtp-group-folder" name="folder-closed" />
             <span class="wtp-group-name">{{ group.name }}</span>

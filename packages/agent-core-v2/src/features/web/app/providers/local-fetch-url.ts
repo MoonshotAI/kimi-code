@@ -7,6 +7,7 @@ import { isProxyConfigured } from '#/_base/utils/proxy';
 import { Error2, ErrorCodes } from '#/errors';
 
 import { HttpFetchError, type UrlFetcher, type UrlFetchResult } from '../tools/fetch-url-types';
+import { readHttpErrorBody } from '../http-error-body';
 import { createFetchUrlDispatcher } from './fetch-url-dispatcher';
 
 type ReadabilityDocument = ConstructorParameters<typeof Readability>[0];
@@ -125,12 +126,8 @@ export class LocalFetchURLProvider implements UrlFetcher {
 
   private async readResponse(response: Response, finalUrl: string): Promise<UrlFetchResult> {
     if (response.status >= 400) {
-      await response.body?.cancel().catch(() => {
-      });
-      throw new HttpFetchError(
-        response.status,
-        `HTTP ${String(response.status)} ${response.statusText}`,
-      );
+      const { message, rawErrorBody } = await readHttpErrorBody(response);
+      throw new HttpFetchError(response.status, message, { rawErrorBody });
     }
 
     const contentLengthRaw = response.headers.get('content-length');

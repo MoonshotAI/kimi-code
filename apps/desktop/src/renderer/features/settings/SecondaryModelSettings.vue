@@ -329,10 +329,10 @@ async function releaseProviderModel(alias: string, shouldConfirm = false): Promi
   if (shouldConfirm && group.options.length > 1) {
     const confirmed = await confirm({
       title: t('settings.secondaryModelReleaseProviderTitle', {
-        provider: providerDisplayName(group.provider, t, providerCatalog.providers),
+        model: optionLabel(alias),
       }),
       message: t('settings.secondaryModelReleaseProviderMessage', {
-        model: optionLabel(alias),
+        provider: providerDisplayName(group.provider, t, providerCatalog.providers),
       }),
       confirmLabel: t('settings.secondaryModelRemove'),
       cancelLabel: t('common.cancel'),

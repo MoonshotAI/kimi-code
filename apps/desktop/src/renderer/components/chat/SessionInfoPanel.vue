@@ -193,7 +193,7 @@ watch(
 
 <template>
   <aside class="session-info" :class="`is-${mode}`" role="complementary" :aria-label="t('header.sessionInfo')">
-    <div class="si-body">
+    <div v-if="sessionId" class="si-body">
       <template v-for="item in physicalItems" :key="item.key">
         <template v-if="isItemRendered(item.key)">
           <div
@@ -222,7 +222,7 @@ watch(
             :ctx-used="ctxUsed"
             :ctx-max="ctxMax"
             :loop-control="loopControl"
-            :can-compact="Boolean(sessionId) && hasMessages"
+            :can-compact="hasMessages"
             :compact-phase="compactPhase"
             :class="{ 'si-item-sep': item.key !== lastRenderedKey }"
             :style="{ order: itemVisualOrder(item.key) }"

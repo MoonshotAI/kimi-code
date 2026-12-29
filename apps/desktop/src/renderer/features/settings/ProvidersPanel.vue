@@ -407,15 +407,15 @@ function onManagedRow(): void {
 .pp-source {
   display: flex;
   flex-direction: column;
-  margin-top: var(--space-6);
+  margin-top: calc(var(--space-6) + var(--space-1));
   font-family: var(--font-ui);
 }
 .pp-source-head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: calc(44px * var(--ui-density));
-  padding-bottom: calc(18px * var(--ui-density));
+  height: calc(32px * var(--ui-density));
+  padding-bottom: calc(8px * var(--ui-density));
   box-sizing: border-box;
 }
 .pp-source-host {

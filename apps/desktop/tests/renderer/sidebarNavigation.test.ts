@@ -80,6 +80,27 @@ describe('searching sessions and projects', () => {
     return option[0]!.textContent!;
   }
 
+  it('opens the highlighted conversation after filtering a project search to sessions', async () => {
+    const { docs, ...rest } = scene();
+    const { emitted } = await openSidebar(rest);
+    const field = await openSearch();
+    typeInto(field, 'api');
+    await settle();
+    expect(hits()).toEqual(['api', 'Add cache', 'Write guide']);
+
+    await typeKey('ArrowDown');
+    expect(selected()).toContain('Add cache');
+    await typeKey('Tab', { shiftKey: true });
+    expect(hits()).toEqual(['Add cache', 'Write guide']);
+    expect(selected()).toContain('Add cache');
+    await typeKey('ArrowDown');
+    expect(selected()).toContain('Write guide');
+    await typeKey('Enter');
+
+    expect(emitted).toEqual([['select', { sessionId: docs.id, source: 'search' }]]);
+    await eventually(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('finds sessions by name or last message and opens the one chosen with the arrow keys', async () => {
     const { login, cache, ...rest } = scene();
     const { emitted, listSessions } = await openSidebar(rest);

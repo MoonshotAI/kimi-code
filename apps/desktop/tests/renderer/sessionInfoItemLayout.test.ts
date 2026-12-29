@@ -177,7 +177,7 @@ async function seedPluginCards(): Promise<void> {
   }
 }
 
-function mountIntegratedPanel(): HTMLElement {
+function mountIntegratedPanel(sessionId = 's1'): HTMLElement {
   host = document.createElement('div');
   document.body.append(host);
   const Root = defineComponent({
@@ -191,7 +191,7 @@ function mountIntegratedPanel(): HTMLElement {
           },
         }),
         h(SessionInfoPanel, {
-          sessionId: 's1',
+          sessionId,
           mode: 'sidebar',
           ctxUsed: 32000,
           ctxMax: 128000,
@@ -406,6 +406,28 @@ describe('session info layout menu and panel behavior', () => {
     expect(rowEl('card:ship-check:checks').querySelector('.sil-row-name')?.textContent).toBe('发布检查');
     expect(rowEl('folders').querySelector<HTMLButtonElement>('.sil-move-up')?.disabled).toBe(true);
     expect(rowEl('available-tabs').querySelector<HTMLButtonElement>('.sil-move-down')?.disabled).toBe(true);
+  });
+
+  it('renders no sidebar body when sessionId is empty while the layout menu still opens and toggles safely', async () => {
+    const root = mountIntegratedPanel('');
+    await nextTick();
+    expect(root.querySelector('aside.session-info')).not.toBeNull();
+    expect(root.querySelector('.si-body')).toBeNull();
+    expect(panelItemKeys(root)).toEqual([]);
+
+    await openFromContextMenu();
+    const keys = Array.from(menuEl()!.querySelectorAll('.sil-row')).map(node =>
+      node.getAttribute('data-session-info-key'),
+    );
+    expect(keys).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
+    rowSwitch('context').click();
+    await nextTick();
+    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('false');
+    expect(root.querySelector('.si-body')).toBeNull();
+    rowSwitch('context').click();
+    await nextTick();
+    expect(rowSwitch('context').getAttribute('aria-checked')).toBe('true');
+    expect(root.querySelector('.si-body')).toBeNull();
   });
 
   it('opens from the kebab menu and applies two consecutive moves live to both menu and panel', async () => {
