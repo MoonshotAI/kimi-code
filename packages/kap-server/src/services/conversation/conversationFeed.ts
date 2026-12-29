@@ -29,7 +29,7 @@ import {
   ContextUndo,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
-import { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { TurnCancel, TurnEnded, TurnPrompt, TurnSteer, TurnSubagentModel } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcpEvents';
 import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { TaskStarted } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
@@ -125,6 +125,7 @@ const RECORD_EVENTS = [
   TurnSteer,
   TurnCancel,
   TurnEnded,
+  TurnSubagentModel,
   PromptCompleted,
   InteractionRequestEvent,
   InteractionResolvedEvent,

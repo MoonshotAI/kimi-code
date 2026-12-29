@@ -465,6 +465,7 @@ export function projectContext(
       case 'turn.steer':
       case 'turn.cancel':
       case 'turn.ended':
+      case 'turn.subagent_model':
       case 'turn.step.interrupted':
       case 'turn.step.retrying':
       case 'prompt.accepted':

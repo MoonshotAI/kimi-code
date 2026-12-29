@@ -26,7 +26,7 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (66 record types)
+// Index (67 record types)
 //   auto_review.ancestry_recorded      autoReview.ancestry                                                                              src/features/autoReview/autoReviewEvents.ts
 //   auto_review.decision               autoReview.callDecisions                                                                         src/features/autoReview/autoReviewEvents.ts
 //   changeNotifier.snapshot            changeNotifier.snapshot                                                                          src/agent/changeNotifier/changeNotifierOps.ts
@@ -92,6 +92,7 @@
 //   turn.ended                         autoReview.callDecisions, changeNotifier.snapshot, interruptionReminder, plan, turn              src/agent/loop/turnOps.ts
 //   turn.prompt                        autoReview.callDecisions, changeNotifier.snapshot, interruptionReminder, plan, turn              src/agent/loop/turnOps.ts
 //   turn.steer                         autoReview.callDecisions, changeNotifier.snapshot, interruptionReminder, plan, turn              src/agent/loop/turnOps.ts
+//   turn.subagent_model                (none)                                                                                           src/agent/loop/turnOps.ts
 //   usage.record                       (none)                                                                                           src/features/usage/agent/usageOps.ts
 
 /**
@@ -1047,6 +1048,25 @@ interface TurnSteerPayload {
 
 /**
  * states: (none)
+ * owner: src/agent/loop/turnOps.ts
+ */
+interface TurnSubagentModelPayload {
+  _name: 'turn.subagent_model';
+  agentId: string;
+  turnId: number;
+  parentRequestId?: string;
+  modelStep: {
+    step: number;
+    role: 'subagent';
+    model: string;
+    provider: string;
+    isKfc: boolean;
+    requestId?: string;
+  };
+}
+
+/**
+ * states: (none)
  * owner: src/features/usage/agent/usageOps.ts
  */
 interface UsageRecordPayload {
@@ -1125,5 +1145,6 @@ interface WirePayloadMap {
   "turn.ended": TurnEndedPayload;
   "turn.prompt": TurnPromptPayload;
   "turn.steer": TurnSteerPayload;
+  "turn.subagent_model": TurnSubagentModelPayload;
   "usage.record": UsageRecordPayload;
 }
