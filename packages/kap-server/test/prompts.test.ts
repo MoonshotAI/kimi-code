@@ -20,7 +20,9 @@ import {
   ISessionManager,
   MAX_IMAGE_DECODE_BYTES,
   AgentLoopEvent,
-  subscribeLegacyTurnEvents,
+  onLoopEvent,
+  turnOutcomeReason,
+  toKimiErrorPayload,
   Error2,
   ErrorCodes,
   closeSessionById,
@@ -682,9 +684,11 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const bus = main.accessor.get(IEventBus);
-    const subscription = subscribeLegacyTurnEvents(bus, {
-      agentId: 'main',
-      onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event); },
+    const subscription = onLoopEvent(bus, 'turn.ended', ({ outcome }) => {
+      ended.push({
+        reason: turnOutcomeReason(outcome),
+        ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
+      });
     });
     const promptSub = bus.subscribe((event) => {
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);
@@ -718,9 +722,11 @@ describe('server-v2 /api/v1 prompts', () => {
     const ended: { reason?: string; error?: { code?: string; message?: string } }[] = [];
     const completed: { reason?: string }[] = [];
     const bus = main.accessor.get(IEventBus);
-    const subscription = subscribeLegacyTurnEvents(bus, {
-      agentId: 'main',
-      onEvent: (event) => { if (event.type === 'turn.ended') ended.push(event); },
+    const subscription = onLoopEvent(bus, 'turn.ended', ({ outcome }) => {
+      ended.push({
+        reason: turnOutcomeReason(outcome),
+        ...(outcome.type === 'failed' ? { error: toKimiErrorPayload(outcome.error) } : {}),
+      });
     });
     const promptSub = bus.subscribe((event) => {
       if (event.type === 'prompt.completed') completed.push(event as (typeof completed)[number]);

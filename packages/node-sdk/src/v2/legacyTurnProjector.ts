@@ -1,63 +1,124 @@
-import type { AssistantMessage, UserMessage } from '@moonshot-ai/core/llm/message';
+import { retryErrorFields } from '@moonshot-ai/agent-core-v2/_base/utils/retry';
+import type { AssistantMessage, ContentPart, UserMessage } from '@moonshot-ai/core/llm/message';
+import { USER_PROMPT_ORIGIN } from '@moonshot-ai/core/llm/origin';
 import type { FinishReason, LlmOutcome, LlmTiming } from '@moonshot-ai/core/llm/response';
-import {
-  emptyUsage,
-  mergeUsagePatch,
-  toPublicUsage,
-  type TokenUsage,
-} from '@moonshot-ai/core/llm/usage';
+import { emptyUsage, mergeUsagePatch, toPublicUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { LoopEmitted, StepOutcome, TurnOutcome, TurnTrigger } from '@moonshot-ai/core/loop/index';
-
-import type { IDisposable } from '#/_base/di/lifecycle';
-import { abortError, isUserCancellation } from '#/_base/utils/abort';
-import { toErrorMessage } from '#/_base/errors/errorMessage';
-import { retryErrorFields } from '#/_base/utils/retry';
-import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
-import type { IEventBus } from '#/app/event/eventBus';
-import type { TurnAttributionSummary } from '#/session/requestAttribution/requestAttribution';
-import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
 import {
-  isTurnStartingBlocked,
-  turnStartingBlockedError,
-} from '#/agent/loop/outcome';
-
-import { AgentLoopEvent } from './agentLoopEvent';
-import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
-import { isMaxStepsExceededError, type LoopSnapshot } from './loop';
-import {
+  AgentLoopEvent,
   turnPromptAttachments,
   turnPromptText,
-  type AssistantDeltaPayload,
-  type ThinkingDeltaPayload,
-  type ToolCallDeltaPayload,
-  type TurnStartedPayload,
-  type TurnStepCompletedPayload,
-  type TurnStepInterruptedPayload,
-  type TurnStepRetryingPayload,
-  type TurnStepStartedPayload,
-  type TurnStepStreamResetPayload,
-} from './turnEvents';
-import { turnInterruptReason, type TurnEndedPayload, type TurnInterruptReason, type TurnPrompt } from './turnOps';
+  type IDisposable,
+  type IEventBus,
+  type TurnAttributionSummary,
+} from '@moonshot-ai/agent-core-v2';
+import { isUserPromptSubmitHookPart } from '@moonshot-ai/agent-core-v2/agent/contextMemory/hookParts';
+import { isTurnStartingBlocked, turnStartingBlockedError } from '@moonshot-ai/agent-core-v2/agent/loop/outcome';
+import { abortError, isUserCancellation } from '@moonshot-ai/agent-core-v2/_base/utils/abort';
+import { toErrorMessage } from '@moonshot-ai/agent-core-v2/_base/errors/errorMessage';
+import {
+  ErrorCodes,
+  Error2,
+  fromErrorPayload,
+  isCodedError,
+  isError2,
+  toKimiErrorPayload,
+} from '@moonshot-ai/agent-core-v2/errors';
 
-type Stamped<P, T extends string> = P & { readonly type: T; readonly time: number };
+import type {
+  EnginePromptOrigin,
+  TurnContinuation,
+  TurnErrorPayload,
+  TurnInterruptReason,
+} from '../v1-dto';
+
+type Stamped<P, T extends string> = P & { readonly type: T; readonly time: number; readonly agentId: string };
+
+export interface ProjectedTurnPromptPayload {
+  readonly input: readonly ContentPart[];
+  readonly origin: EnginePromptOrigin;
+  readonly promptId?: string;
+  readonly turnId: number;
+  readonly trigger: 'normal' | 'notify' | 'continue';
+}
+
+export interface ProjectedTurnStartedPayload {
+  readonly turnId: number;
+  readonly promptId?: string;
+  readonly origin: EnginePromptOrigin;
+  readonly prompt?: string;
+  readonly promptAttachments?: ReturnType<typeof turnPromptAttachments>;
+}
+
+export interface ProjectedTurnEndedPayload {
+  readonly turnId: number;
+  readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
+  readonly error?: TurnErrorPayload;
+  readonly durationMs?: number;
+  readonly interruptReason?: TurnInterruptReason;
+  readonly requestId?: string;
+  readonly continuation?: TurnContinuation;
+  readonly promptIds?: readonly string[];
+  readonly stopReason?: string;
+  readonly replyModel?: TurnAttributionSummary['replyModel'];
+  readonly modelSteps?: TurnAttributionSummary['modelSteps'];
+}
 
 export type ProjectedTurnEvent =
-  | Stamped<Omit<TurnPrompt, 'serialize'>, 'turn.prompt'>
-  | Stamped<TurnStartedPayload, 'turn.started'>
-  | Stamped<TurnEndedPayload, 'turn.ended'>
-  | Stamped<TurnStepStartedPayload, 'turn.step.started'>
-  | Stamped<TurnStepCompletedPayload, 'turn.step.completed'>
-  | Stamped<TurnStepRetryingPayload, 'turn.step.retrying'>
-  | Stamped<TurnStepInterruptedPayload, 'turn.step.interrupted'>
-  | Stamped<TurnStepStreamResetPayload, 'turn.step.stream_reset'>
-  | Stamped<AssistantDeltaPayload, 'assistant.delta'>
-  | Stamped<ThinkingDeltaPayload, 'thinking.delta'>
-  | Stamped<ToolCallDeltaPayload, 'tool.call.delta'>;
+  | Stamped<ProjectedTurnPromptPayload, 'turn.prompt'>
+  | Stamped<ProjectedTurnStartedPayload, 'turn.started'>
+  | Stamped<ProjectedTurnEndedPayload, 'turn.ended'>
+  | Stamped<{ turnId: number; step: number; stepId?: string }, 'turn.step.started'>
+  | Stamped<{
+      turnId: number;
+      step: number;
+      stepId?: string;
+      usage: TokenUsage;
+      finishReason: string;
+      llmFirstTokenLatencyMs?: number;
+      llmStreamDurationMs?: number;
+      llmRequestBuildMs?: number;
+      llmServerFirstTokenMs?: number;
+      llmServerDecodeMs?: number;
+      llmClientConsumeMs?: number;
+      llmClientBlockedMs?: number;
+      providerFinishReason?: FinishReason;
+      rawFinishReason?: string;
+    }, 'turn.step.completed'>
+  | Stamped<{
+      turnId: number;
+      step: number;
+      stepId?: string;
+      failedAttempt: number;
+      nextAttempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      errorName: string;
+      errorMessage: string;
+      statusCode?: number;
+    }, 'turn.step.retrying'>
+  | Stamped<{ turnId: number; step: number; stepId?: string; reason: string; message?: string }, 'turn.step.interrupted'>
+  | Stamped<{ turnId: number; step: number; stepId: string }, 'turn.step.stream_reset'>
+  | Stamped<{ turnId: number; delta: string; block?: number }, 'assistant.delta'>
+  | Stamped<{ turnId: number; delta: string; block?: number }, 'thinking.delta'>
+  | Stamped<{ turnId: number; toolCallId: string; name?: string; argumentsPart?: string }, 'tool.call.delta'>;
 
-export interface LegacyTurnEventProjectorOptions {
+export interface ProjectorTurnSeed {
+  readonly turnId: number;
+  readonly phase: string;
+  readonly step: number;
+  readonly stepId?: string;
+  readonly usage?: TokenUsage;
+  readonly timing?: LlmTiming;
+  readonly providerFinishReason?: FinishReason;
+  readonly rawFinishReason?: string;
+  readonly retry?: unknown;
+  readonly activeToolCalls: readonly { readonly toolCallId: string }[];
+}
+
+export interface LegacyTurnProjectorOptions {
   readonly agentId: string;
-  readonly isTurnEnding?: () => boolean;
-  readonly snapshot?: () => LoopSnapshot | undefined;
+  readonly snapshot?: () => { readonly turn?: ProjectorTurnSeed } | undefined;
   readonly turnSummary?: (turnId: number) => TurnAttributionSummary | undefined;
   readonly onEvent: (event: ProjectedTurnEvent) => void;
 }
@@ -70,19 +131,20 @@ interface StepStreamState {
   providerFinishReason?: FinishReason;
   rawFinishReason?: string;
   llmOutcomeType?: LlmOutcome['type'];
+  interrupted?: boolean;
   pendingToolIds: Set<string>;
 }
 
 export function subscribeLegacyTurnEvents(
   bus: IEventBus,
-  options: LegacyTurnEventProjectorOptions,
+  options: LegacyTurnProjectorOptions,
 ): IDisposable {
   const { agentId } = options;
   let activeTurnId: number | undefined;
   let pendingTurnId: number | undefined;
   let turnMessage: UserMessage | undefined;
   let turnTrigger: TurnTrigger | undefined;
-  let turnOrigin: PromptOrigin | undefined;
+  let turnOrigin: EnginePromptOrigin | undefined;
   let turnPromptId: string | undefined;
   let promptOnlyPending = false;
   const stepIds = new Map<number, string>();
@@ -100,11 +162,11 @@ export function subscribeLegacyTurnEvents(
     } else if (initialTurn.step > 0) {
       current = {
         number: initialTurn.step,
-        uuid: initialTurn.stepId,
-        usage: initialTurn.usage,
-        timing: initialTurn.timing,
-        providerFinishReason: initialTurn.providerFinishReason,
-        rawFinishReason: initialTurn.rawFinishReason,
+        ...(initialTurn.stepId === undefined ? {} : { uuid: initialTurn.stepId }),
+        ...(initialTurn.usage === undefined ? {} : { usage: initialTurn.usage }),
+        ...(initialTurn.timing === undefined ? {} : { timing: initialTurn.timing }),
+        ...(initialTurn.providerFinishReason === undefined ? {} : { providerFinishReason: initialTurn.providerFinishReason }),
+        ...(initialTurn.rawFinishReason === undefined ? {} : { rawFinishReason: initialTurn.rawFinishReason }),
         pendingToolIds: new Set(initialTurn.activeToolCalls.map((call) => call.toolCallId)),
       };
     }
@@ -116,7 +178,7 @@ export function subscribeLegacyTurnEvents(
     trigger: TurnTrigger,
     message?: UserMessage,
   ): void => {
-    const origin = (message?.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+    const origin = (message?.attributes?.origin as EnginePromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
     const promptId = message?.attributes?.promptId;
     options.onEvent({
       type: 'turn.prompt',
@@ -134,7 +196,7 @@ export function subscribeLegacyTurnEvents(
     envelope: AgentLoopEvent,
     turnId: number,
     message?: UserMessage,
-    origin?: PromptOrigin,
+    origin?: EnginePromptOrigin,
     promptId?: string,
   ): void => {
     activeTurnId = turnId;
@@ -153,14 +215,14 @@ export function subscribeLegacyTurnEvents(
   };
 
   const completeStep = (envelope: AgentLoopEvent, step: StepStreamState, finishReason: FinishReason): void => {
-    if (activeTurnId === undefined || options.isTurnEnding?.() === true) return;
+    if (activeTurnId === undefined || step.interrupted === true) return;
     options.onEvent({
       type: 'turn.step.completed',
       time: envelope.time,
       agentId,
       turnId: activeTurnId,
       step: step.number,
-      stepId: step.uuid,
+      ...(step.uuid === undefined ? {} : { stepId: step.uuid }),
       usage: step.usage ?? emptyUsage(),
       finishReason,
       llmFirstTokenLatencyMs: step.timing?.firstTokenLatencyMs,
@@ -183,7 +245,7 @@ export function subscribeLegacyTurnEvents(
         pendingTurnId = event.turnId;
         turnMessage = envelope.turn?.message;
         turnTrigger = event.trigger;
-        turnOrigin = envelope.turn?.origin as PromptOrigin | undefined;
+        turnOrigin = envelope.turn?.origin as EnginePromptOrigin | undefined;
         turnPromptId = envelope.turn?.headPromptId;
         promptOnlyPending = event.promptOnly === true;
         return;
@@ -191,7 +253,7 @@ export function subscribeLegacyTurnEvents(
       case 'turn.resumed': {
         pendingTurnId = event.turnId;
         turnMessage = envelope.turn?.message;
-        turnOrigin = envelope.turn?.origin as PromptOrigin | undefined;
+        turnOrigin = envelope.turn?.origin as EnginePromptOrigin | undefined;
         turnPromptId = envelope.turn?.headPromptId;
         turnTrigger = event.trigger;
         promptOnlyPending = false;
@@ -236,7 +298,7 @@ export function subscribeLegacyTurnEvents(
         }
         if (activeTurnId !== event.turnId) return;
         stepIds.set(event.step, event.stepId);
-        current = { number: event.step, uuid: event.stepId, pendingToolIds: new Set() };
+        current = { number: event.step, ...(event.stepId === undefined ? {} : { uuid: event.stepId }), pendingToolIds: new Set() };
         retryPending = false;
         options.onEvent({
           type: 'turn.step.started',
@@ -244,7 +306,7 @@ export function subscribeLegacyTurnEvents(
           agentId,
           turnId: event.turnId,
           step: event.step,
-          stepId: event.stepId,
+          ...(event.stepId === undefined ? {} : { stepId: event.stepId }),
         });
         return;
       }
@@ -253,14 +315,14 @@ export function subscribeLegacyTurnEvents(
         if (!retryPending && current !== undefined) return;
         retryPending = false;
         const stepId = stepIds.get(event.step);
-        current = { number: event.step, uuid: stepId, pendingToolIds: new Set() };
+        current = { number: event.step, ...(stepId === undefined ? {} : { uuid: stepId }), pendingToolIds: new Set() };
         options.onEvent({
           type: 'turn.step.started',
           time: envelope.time,
           agentId,
           turnId: event.turnId,
           step: event.step,
-          stepId,
+          ...(stepId === undefined ? {} : { stepId }),
         });
         return;
       }
@@ -269,25 +331,11 @@ export function subscribeLegacyTurnEvents(
         const part = event.part;
         switch (part.type) {
           case 'text':
-            options.onEvent({
-              type: 'assistant.delta',
-              time: envelope.time,
-              agentId,
-              turnId: event.turnId,
-              delta: part.text,
-              block: event.block,
-            });
+            options.onEvent({ type: 'assistant.delta', time: envelope.time, agentId, turnId: event.turnId, delta: part.text, ...(event.block === undefined ? {} : { block: event.block }) });
             return;
           case 'think':
             if (part.hidden === true) return;
-            options.onEvent({
-              type: 'thinking.delta',
-              time: envelope.time,
-              agentId,
-              turnId: event.turnId,
-              delta: part.think,
-              block: event.block,
-            });
+            options.onEvent({ type: 'thinking.delta', time: envelope.time, agentId, turnId: event.turnId, delta: part.think, ...(event.block === undefined ? {} : { block: event.block }) });
             return;
           case 'function':
             options.onEvent({
@@ -296,8 +344,8 @@ export function subscribeLegacyTurnEvents(
               agentId,
               turnId: event.turnId,
               toolCallId: part.id,
-              name: part.name,
-              argumentsPart: part.arguments ?? undefined,
+              ...(part.name === undefined ? {} : { name: part.name }),
+              ...(part.arguments === undefined || part.arguments === null ? {} : { argumentsPart: part.arguments }),
             });
             return;
           case 'tool_call_part': {
@@ -309,7 +357,7 @@ export function subscribeLegacyTurnEvents(
               agentId,
               turnId: event.turnId,
               toolCallId,
-              argumentsPart: part.argumentsPart ?? undefined,
+              ...(part.argumentsPart === undefined || part.argumentsPart === null ? {} : { argumentsPart: part.argumentsPart }),
             });
             return;
           }
@@ -334,6 +382,7 @@ export function subscribeLegacyTurnEvents(
       case 'llm.ended': {
         if (activeTurnId !== event.turnId || current === undefined) return;
         current.llmOutcomeType = event.outcome.type;
+        if (event.outcome.type !== 'done') current.interrupted = true;
         if (event.outcome.type === 'done') {
           current.timing = event.outcome.timing;
           current.usage = toPublicUsage(event.outcome.usage);
@@ -362,19 +411,20 @@ export function subscribeLegacyTurnEvents(
           agentId,
           turnId: event.turnId,
           step: event.step,
-          stepId: stepIds.get(event.step),
+          ...(stepIds.get(event.step) === undefined ? {} : { stepId: stepIds.get(event.step) }),
           failedAttempt: event.failedAttempt,
           nextAttempt: event.nextAttempt,
           maxAttempts: event.maxAttempts,
           delayMs: event.delayMs,
           errorName: fields.errorName,
           errorMessage: fields.errorMessage,
-          statusCode: fields.statusCode,
+          ...(fields.statusCode === undefined ? {} : { statusCode: fields.statusCode }),
         });
         return;
       }
       case 'tool.ended': {
         if (activeTurnId !== event.turnId || current === undefined || current.number !== event.step) return;
+        if (event.outcome.type === 'aborted' || event.outcome.type === 'blocked') current.interrupted = true;
         current.pendingToolIds.delete(event.toolCallId);
         if (current.pendingToolIds.size > 0) return;
         completeStep(envelope, current, 'tool_calls');
@@ -396,7 +446,7 @@ export function subscribeLegacyTurnEvents(
           agentId,
           turnId: event.turnId,
           step: event.step,
-          stepId: stepIds.get(event.step),
+          ...(stepIds.get(event.step) === undefined ? {} : { stepId: stepIds.get(event.step) }),
           reason: 'steered',
         });
         return;
@@ -440,7 +490,7 @@ export function subscribeLegacyTurnEvents(
         activeTurnId = undefined;
         const step = lastStep;
         lastStep = undefined;
-        const payload = fallbackTurnEnded(agentId, event, envelope.turn?.promptIds ?? [], lastStepStopReason);
+        const payload = fallbackTurnEnded(event, envelope.turn?.promptIds ?? [], lastStepStopReason);
         lastStepStopReason = undefined;
         const summary = options.turnSummary?.(event.turnId);
         if (step !== undefined && isInterruptedStepOutcome(step.outcome)) {
@@ -456,6 +506,7 @@ export function subscribeLegacyTurnEvents(
         options.onEvent({
           type: 'turn.ended',
           time: envelope.time,
+          agentId,
           ...payload,
           ...summary,
           requestId: summary?.requestId,
@@ -519,14 +570,12 @@ function stepInterruptionDetail(
 }
 
 function fallbackTurnEnded(
-  agentId: string,
   event: Extract<LoopEmitted, { type: 'turn.ended' }>,
   promptIds: readonly string[],
   stepStopReason?: string,
-): TurnEndedPayload {
+): Omit<ProjectedTurnEndedPayload, 'requestId' | 'replyModel' | 'modelSteps'> {
   const { outcome } = event;
   const shared = {
-    agentId,
     turnId: event.turnId,
     ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
     ...(event.continuation === undefined ? {} : { continuation: event.continuation }),
@@ -535,7 +584,7 @@ function fallbackTurnEnded(
     return {
       ...shared,
       reason: 'cancelled',
-      interruptReason: turnInterruptReason({ type: 'cancelled', steps: 0, reason: outcome.reason }),
+      interruptReason: isUserCancellation(outcome.reason) ? 'user_cancelled' : 'aborted',
     };
   }
   if (outcome.type === 'done') {
@@ -552,8 +601,8 @@ function fallbackTurnEnded(
     return {
       ...shared,
       reason: blocked ? 'blocked' : 'failed',
-      error: toKimiErrorPayload(failure),
-      interruptReason: blocked ? 'blocked' : turnInterruptReason({ type: 'failed', steps: 0, error: failure }),
+      error: toKimiErrorPayload(failure) as TurnErrorPayload,
+      interruptReason: blocked ? 'blocked' : turnInterruptReasonOf(failure),
       promptIds: [...promptIds],
     };
   }
@@ -564,25 +613,28 @@ function fallbackTurnEnded(
   return {
     ...shared,
     reason: 'failed',
-    error,
-    interruptReason: turnInterruptReason({ type: 'failed', steps: 0, error: fromErrorPayload(error) }),
+    error: error as TurnErrorPayload,
+    interruptReason: turnInterruptReasonOf(fromErrorPayload(error)),
   };
 }
 
-interface LegacyTurnStart {
-  readonly turnId: number;
-  readonly promptId?: string;
-  readonly origin: PromptOrigin;
-  readonly prompt?: string;
+function turnInterruptReasonOf(error: unknown): TurnInterruptReason {
+  if (isMaxStepsExceededError(error)) return 'max_steps';
+  if (isError2(error) && error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
+  return 'error';
+}
+
+function isMaxStepsExceededError(error: unknown): boolean {
+  return isError2(error) && error.code === 'loop.max_steps_exceeded';
 }
 
 function coreTurnStart(
   turnId: number,
   message?: UserMessage,
-  originOverride?: PromptOrigin,
+  originOverride?: EnginePromptOrigin,
   promptIdOverride?: string,
-): LegacyTurnStart {
-  const origin = originOverride ?? (message?.attributes?.origin as PromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
+): ProjectedTurnStartedPayload {
+  const origin = originOverride ?? (message?.attributes?.origin as EnginePromptOrigin | undefined) ?? USER_PROMPT_ORIGIN;
   const promptId = promptIdOverride ?? message?.attributes?.promptId;
   const base = promptId === undefined ? { turnId, origin } : { turnId, promptId, origin };
   if (message === undefined) return base;

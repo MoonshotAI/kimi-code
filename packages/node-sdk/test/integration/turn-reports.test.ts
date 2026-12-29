@@ -19,14 +19,15 @@ import {
   type ReplyStep,
   type Step,
 } from '@moonshot-ai/testkit/model';
-import { join } from 'pathe';
+import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { HostFileSystem, IAgentLoopService, ISessionRequestAttributionService, IBootstrapService, IEventBus, InMemorySkillCatalog, IPluginService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { HostFileSystem, IAgentLoopService, ISessionRequestAttributionService, IBootstrapService, IEventBus, InMemorySkillCatalog, IPluginService } from '@moonshot-ai/agent-core-v2';
+import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
 
-import { stubBootstrap } from '../../app/bootstrap/stubs';
-import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { stubSkill } from '../../features/skill/catalog/stubs';
+import { stubBootstrap } from '../../../agent-core-v2/test/app/bootstrap/stubs';
+import { recordingTelemetry, type TelemetryRecord } from '../../../agent-core-v2/test/app/telemetry/stubs';
+import { stubSkill } from '../../../agent-core-v2/test/features/skill/catalog/stubs';
 import {
   appService,
   createCommandRunner,
@@ -42,7 +43,7 @@ import {
   useTestkitModel,
   type TestAgentContext,
   type TestAgentInput,
-} from '../../harness';
+} from '../../../agent-core-v2/test/harness';
 
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -79,14 +80,12 @@ async function open(...inputs: TestAgentInput[]): Promise<void> {
 
 const loop = () => session.get(IAgentLoopService);
 
-/** A client that starts to follow the turns now. */
 class Client {
   readonly shown: Facts[] = [];
 
   constructor() {
     subscribeLegacyTurnEvents(session.get(IEventBus), {
       agentId: 'main',
-      isTurnEnding: () => loop().snapshot().turn?.ending === true,
       snapshot: () => loop().snapshot(),
       turnSummary: (turnId) => session.get(ISessionRequestAttributionService).turnSummary('main', turnId),
       onEvent: (event) => this.shown.push({ ...event }),
@@ -98,13 +97,11 @@ class Client {
   }
 }
 
-/** Waits until the client was shown so many events of this kind. */
 async function untilShown(client: Client, type: Kind, count: number): Promise<void> {
   await expect.poll(() => client.events(type).length, { interval: 5, timeout: 4_000 }).toBe(count);
 }
 
 const pick = (facts: Facts | undefined, fields: readonly string[]): Facts => Object.fromEntries(fields.map((field) => [field, facts?.[field]]));
-/** These fields of every telemetry event of this kind. */
 const tracked = (event: string, ...fields: string[]): Facts[] => telemetry.filter((record) => record.event === event).map(({ properties }) => pick(properties, fields));
 
 const traced = (id: string, step: ReplyStep): ReplyStep => ({ ...step, headers: { 'x-trace-id': id } });
@@ -120,7 +117,6 @@ async function ask(text: string, ...steps: Step[]): Promise<void> {
   await (await send(text, ...steps)).ended;
 }
 
-/** Commands that run until the test lets them end. */
 function heldCommands() {
   const started = deferred();
   const exit = deferred<number>();
@@ -151,7 +147,6 @@ it('every turn is reported with its settings, how it ended and the request it en
     execEnvServices({ hostFs, processRunner: createCommandRunner('the command ran') }),
     { initialConfig: { providers: {}, loopControl: { maxStepsPerTurn: 2, maxAttemptsPerStep: 1 } } },
   );
-  // Plugins load in the background. A turn that starts earlier is reported without them.
   await session.get(IPluginService).listPlugins();
   const client = new Client();
   await ask('Answered', after(60, traced('trace-1', say('Hi.'))));
@@ -200,7 +195,6 @@ it('every turn is reported with its settings, how it ended and the request it en
 
   expect(tracked('tool_call', 'turn_id', 'request_id')).toEqual([{ turn_id: 3, request_id: 'trace-0' }, { turn_id: 5, request_id: 'trace-4' }, { turn_id: 5, request_id: 'trace-5' }]);
 
-  // Clients and the saved session are told the same.
   const outcome = ['turnId', 'reason', 'durationMs', 'error', 'requestId', 'modelSteps', 'replyModel'];
   const told = client.events('turn.ended');
   expect(told.map(({ turnId, reason, interruptReason, error, requestId }) => ({ turnId, reason, interruptReason, code: (error as Facts | undefined)?.['code'], requestId })))
@@ -381,7 +375,6 @@ it('clients learn which message each turn answers and what the user wrote', asyn
   const text = (value: string) => ({ type: 'text' as const, text: value });
   const image = { type: 'image_url' as const, imageUrl: { url: `data:image/png;base64,${PIXEL}` } };
   const prompt = (promptId: string, ...more: typeof image[]) => session.rpc.prompt({ input: [text(promptId), ...more], promptId });
-  // Two messages wait and a background command ends while the model answers: the model reads all three at once.
   model().script(bash({ command: 'make', run_in_background: true, description: 'Build' }), held('answer', say('Building.')), say('It is built.'), say('Anything else?'));
   await prompt('first', image);
   await model().hold('answer').reached();
@@ -397,12 +390,10 @@ it('clients learn which message each turn answers and what the user wrote', asyn
   model().script(held('cut short', say('Never read.')), held('instead', say('Never read either.')));
   await prompt('cut short');
   await model().hold('cut short').reached();
-  // The user does not want to wait for the end of the answer.
   await session.rpc.steer({ input: [text('instead')] });
   await model().hold('instead').reached();
   await session.rpc.cancel({});
   await loop().settled();
-  // Nothing of the stopped turn is told again about the next one.
   await prompt('refused');
   await loop().settled();
 
@@ -467,7 +458,6 @@ it('a request that fails is shown as another try of the same step, also to clien
     held('last', reply(think('So.'), say('All'), say(' done.')), 1),
   );
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  /** The pause before the next try is over at once. */
   const nextTry = async (tries: number) => {
     for (let round = 0; round < 50 && model().requests().length < tries; round += 1) await vi.advanceTimersByTimeAsync(2_000);
   };
@@ -535,7 +525,6 @@ it('a request that fails is shown as another try of the same step, also to clien
   expect(whileWorking.shown).toMatchObject([worked, nextStart, thought('So.'), ...rest]);
   expect(whileAnswering.shown).toMatchObject(rest);
   for (const { delayMs } of client.events('turn.step.retrying')) expect(delayMs).toBeGreaterThan(0);
-  // The saved session holds the same times.
   const steps = (await session.persistedWireRecords()).flatMap(({ event }) => ((event as Facts | undefined)?.['type'] === 'step.end' ? [event as Facts] : []));
   const times = Object.keys(numbers);
   expect(client.events('turn.step.completed').map((event) => pick(event, times))).toEqual(steps.map((event) => pick(event, times)));

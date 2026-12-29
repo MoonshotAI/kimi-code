@@ -11,11 +11,7 @@ import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/tas
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { onLoopTurnStarted, turnStartFromFacts, type TurnStart } from '#/agent/loop/agentLoopEvent';
-import {
-  subscribeLegacyTurnEvents,
-  type ProjectedTurnEvent,
-} from '#/agent/loop/legacyTurnEventProjector';
+import { onLoopEvent, onLoopTurnStarted, turnStartFromFacts, type TurnStart } from '#/agent/loop/agentLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
 import {
   ISessionSubagentService,
@@ -114,18 +110,18 @@ describe('task notification → main agent (real Agent instance)', () => {
       mockSubagentRuns(ctx, new Map([['idle-state repro', run.done]]));
 
       const turnStarted: TurnStart[] = [];
-      const turnPrompts: Array<Extract<ProjectedTurnEvent, { type: 'turn.prompt' }>> = [];
+      const turnPrompts: Array<{ turnId: number; origin: { kind?: string }; input: unknown }> = [];
       const subscription = onLoopTurnStarted(
         ctx.get(IEventBus),
         (view) => {
           turnStarted.push(turnStartFromFacts(view));
         },
       );
-      const promptSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
-        agentId: 'main',
-        onEvent: (event) => {
-          if (event.type === 'turn.prompt') turnPrompts.push(event);
-        },
+      const promptSubscription = onLoopEvent(ctx.get(IEventBus), 'message.appended', (event) => {
+        const origin = event.message.attributes?.origin as { kind?: string } | undefined;
+        if ((event.source === 'normal' || event.source === 'notify') && event.message.role === 'user' && origin?.kind === 'task') {
+          turnPrompts.push({ turnId: event.turnId, origin, input: event.message.content });
+        }
       });
       const turnEnd = ctx.untilTurnEnd();
       const { handler } = await startControlledAgent(ctx, model(), 'idle-state repro');
