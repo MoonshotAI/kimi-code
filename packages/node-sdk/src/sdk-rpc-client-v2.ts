@@ -2156,10 +2156,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         await reloadGuard?.restoreAfterFailure();
         throw error;
       }
-      if (live !== undefined) {
-        await closeSessionById(this.engineAccessor, sessionId);
-      }
-      const handle = await resumeSessionById(this.engineAccessor, sessionId);
+      const handle = await reopenSessionById(this.engineAccessor, sessionId);
       if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(sessionId);
       const main = handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
       await main

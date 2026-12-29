@@ -131,6 +131,36 @@ test.for(([
   }
 });
 
+test.runIf(systemTracksLeftoversByProcessGroup)('a server started with & stays up when its session is reloaded, and ends with the session after that', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
+  await model.listen();
+  const home = await createTestHome('reloaded-leftover-process');
+  let pid = 0;
+  try {
+    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), { defaultPermissionMode: 'yolo' }));
+    const server = await KapProcess.start({ home });
+    try {
+      const { id } = await server.createSession();
+      model.script(bash(LEFTOVER_SERVER), say('Started.'));
+      await server.prompt(id, 'Start the server.');
+      await server.waitIdle(id);
+      const pidFile = join(home.workspace, 'server.pid');
+      await expect.poll(async () => Number(await readFile(pidFile, 'utf8').catch(() => '0')), { timeout: TIMEOUTS.server }).toBeGreaterThan(1);
+      pid = Number(await readFile(pidFile, 'utf8'));
+
+      await server.rest.post(`/api/v1/sessions/${id}:reload`, {});
+      expect(isRunning(pid), 'the server is still running after the reload').toBe(true);
+
+      await server.rest.post(`/api/v1/sessions/${id}:delete`, {});
+      await expect.poll(() => isRunning(pid), { timeout: TIMEOUTS.server }).toBe(false);
+    } finally {
+      await server.close();
+    }
+  } finally {
+    await endCommand(home, pid);
+    await home.remove();
+  }
+});
+
 const TICKING_COMMAND = `${WRITE_SYSTEM_PID}; i=0; until [ -e stop ]; do i=$((i+1)); echo "request $i" || exit 1; echo $i > ticks; sleep 0.2; done`;
 
 async function withTickingCommand(
