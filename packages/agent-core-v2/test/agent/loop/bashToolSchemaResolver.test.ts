@@ -12,6 +12,31 @@ function createRequest(tools: readonly ToolDescription[]): LlmRequest {
 }
 
 describe('createBashToolSchemaResolver', () => {
+  it('updates the saved timeout guidance in either direction without rewriting the session', async () => {
+    const move = 'A foreground command that hits its timeout is moved to the background instead of being killed';
+    const stop = 'A foreground command that hits its timeout is killed';
+    const tool: ToolDescription = {
+      name: 'Bash',
+      description: `Run a command. ${move}, and you are notified when it completes. Keep this hint.`,
+      parameters: {
+        type: 'object',
+        properties: { timeout: { type: 'integer', description: `Seconds. ${move}.`, maximum: 300 } },
+      },
+    };
+    const request = createRequest([tool]);
+    let autoBackground = false;
+    const resolver = createBashToolSchemaResolver(() => autoBackground);
+    const resolved = await resolver.resolve(request, undefined as never);
+    expect(resolved.profile?.tools?.[0]).toMatchObject({
+      description: `Run a command. ${stop}. Keep this hint.`,
+      parameters: { properties: { timeout: { type: 'integer', description: `Seconds. ${stop}.`, maximum: 300 } } },
+    });
+    expect(tool.description).toContain(move);
+    expect(await resolver.resolve(resolved, undefined as never)).toBe(resolved);
+    autoBackground = true;
+    expect(await resolver.resolve(resolved, undefined as never)).toEqual(request);
+  });
+
   it('strips disable_timeout from Bash parameters', async () => {
     const resolver = createBashToolSchemaResolver();
     const bashTool: ToolDescription = {

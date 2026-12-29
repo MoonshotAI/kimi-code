@@ -1368,9 +1368,6 @@ describe('BashTool background mode', () => {
         stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
       );
       expect(tool.description).toContain('hits its timeout is killed');
-      expect(tool.parameters).toMatchObject({
-        properties: { timeout: { description: expect.stringContaining('hits its timeout is killed') } },
-      });
 
       const running = executeTool(tool, context({ command: 'sleep 30', timeout: 1 }));
       await vi.advanceTimersByTimeAsync(999);

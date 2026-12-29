@@ -12,6 +12,7 @@ import type { RequestConfigSnapshot } from './requesterContract';
 import { createStructureRecovery, createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
 import type { LlmNoticeInput } from '@moonshot-ai/core/llm/response';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
+import { autoBackgroundOnTimeout } from '#/features/task/agent/configSection';
 import { createBashToolSchemaResolver } from './bashToolSchemaResolver';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { createSubagentRestrictionResolver } from './subagentRestrictionPolicy';
@@ -350,7 +351,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     loop.policy.addResolver(
       createManagedInstructionsResolver(() => this.managedPolicy?.instructions ?? ''),
     );
-    loop.policy.addResolver(createBashToolSchemaResolver());
+    loop.policy.addResolver(createBashToolSchemaResolver(() => autoBackgroundOnTimeout(this.config)));
     if (this.scopeContext.agentId === MAIN_AGENT_ID) {
       loop.policy.addResolver(createSubagentRestrictionResolver());
     }

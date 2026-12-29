@@ -115,6 +115,10 @@ test('a foreground timeout inherited from background stops the command and leave
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'Wait, then list the remaining tasks.' }] });
     await agent.untilTurnEnd();
     const requests = model.requests('main');
+    expect(requests[0]!.view.tools.find(tool => tool.name === 'Bash')).toMatchObject({
+      description: expect.stringContaining('hits its timeout is killed'),
+      parameters: { properties: { timeout: { description: expect.stringContaining('hits its timeout is killed') } } },
+    });
     expect(resultFor(requests[1]!, 'wait')).toContain('Command killed by timeout (1s)');
     expect(resultFor(requests[2]!, 'remaining').split('\n')).toContain('active_background_tasks: 0');
   } finally {

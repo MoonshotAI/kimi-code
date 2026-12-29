@@ -36,6 +36,10 @@ export function resolveAgentTaskConfig(config: IConfigService): AgentTaskConfig 
   return { ...legacy, ...current };
 }
 
+export function autoBackgroundOnTimeout(config: IConfigService): boolean {
+  return resolveAgentTaskConfig(config)?.bashAutoBackgroundOnTimeout ?? true;
+}
+
 export function resolvePrintBackgroundMode(config: IConfigService): PrintBackgroundMode {
   const section = resolveAgentTaskConfig(config);
   if (section?.printBackgroundMode !== undefined) return section.printBackgroundMode;
