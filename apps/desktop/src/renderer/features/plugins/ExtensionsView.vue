@@ -594,7 +594,8 @@ function onAddSelect(kind: 'plugin' | 'mcp'): void {
 function onPluginAdded(name: string): void {
   addPluginOpen.value = false;
   clearDetails();
-  if (topTab.value !== 'installed') selectTopTab('installed');
+  selectTopTab('installed');
+  selectInstalledTab('plugins');
   showSuccessToast(t('plugins.installSucceeded', { name }));
 }
 
@@ -602,7 +603,8 @@ async function onMcpSavedInView(mode: 'create' | 'update'): Promise<void> {
   await onMcpSaved(mode);
   if (mode !== 'create' || topTab.value === 'installed') return;
   clearDetails();
-  showInstalledTab('mcp');
+  selectTopTab('installed');
+  selectInstalledTab('mcp');
 }
 </script>
 
