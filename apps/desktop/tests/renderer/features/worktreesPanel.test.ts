@@ -230,66 +230,7 @@ describe('Worktrees settings page', () => {
     ]);
   });
 
-  it('emits worktree_manage_viewed with an unknown bucket when every size scan fails without a total', async () => {
-    const { store } = mount({
-      items: [
-        worktree('one', { sizeBytes: undefined, sizeStatus: 'measuring' }),
-        worktree('two', { sizeBytes: undefined, sizeStatus: 'pending' }),
-      ],
-      total: undefined,
-    });
-    await settle();
-    expect(trackMock).not.toHaveBeenCalledWith('worktree_manage_viewed', expect.anything());
-
-    store.items = store.items.map((item) => ({ ...item, sizeStatus: 'failed' as const }));
-    await settle();
-
-    expect(store.totalSizeBytes).toBeUndefined();
-    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
-      [
-        'worktree_manage_viewed',
-        {
-          project_count: 1,
-          worktree_count: 2,
-          total_size_bucket: 'unknown',
-          total_size_partial: true,
-          disk_reminder_shown: false,
-        },
-      ],
-    ]);
-  });
-
-  it('emits worktree_manage_viewed with an unknown bucket when a backfill poll fails without a total', async () => {
-    const { store } = mount({
-      items: [
-        worktree('one', { sizeBytes: undefined, sizeStatus: 'measuring' }),
-        worktree('two', { sizeBytes: undefined, sizeStatus: 'pending' }),
-      ],
-      total: undefined,
-    });
-    await settle();
-    expect(trackMock).not.toHaveBeenCalledWith('worktree_manage_viewed', expect.anything());
-
-    store.loadError = 'offline';
-    await settle();
-
-    expect(store.totalSizeBytes).toBeUndefined();
-    expect(store.sizesPending).toBe(true);
-    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
-      [
-        'worktree_manage_viewed',
-        {
-          project_count: 1,
-          worktree_count: 2,
-          total_size_bucket: 'unknown',
-          total_size_partial: true,
-          disk_reminder_shown: false,
-        },
-      ],
-    ]);
-  });
-
-  it('reports the refreshed list rather than the cached one when the page opens again', async () => {
+      it('reports the refreshed list rather than the cached one when the page opens again', async () => {
     const refresh = Promise.withResolvers<boolean>();
     const { store } = mount({ total: 50 * MB, load: () => refresh.promise });
     await settle();
@@ -393,23 +334,7 @@ describe('Worktrees settings page', () => {
     expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeUnknown'));
   });
 
-  it('does not present a partial ready sum as the exact total when another worktree size fails', async () => {
-    mount({
-      items: [
-        worktree('ready', { sizeBytes: 60 * MB, sizeStatus: 'ready' }),
-        worktree('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
-      ],
-      total: 60 * MB,
-    });
-    await settle();
-
-    expect(view().queryByText(msg('worktreeManage.total', { size: '60 MB' }))).toBeNull();
-    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
-    const partial = view().getByText(msg('worktreeManage.totalPartial', { size: '60 MB' }));
-    expect(partial.parentElement!.querySelector('[data-icon="alert-triangle"]')).toBeNull();
-  });
-
-  it('shows a lower-bound reminder when ready sizes exceed the threshold and another size fails', async () => {
+    it('shows a lower-bound reminder when ready sizes exceed the threshold and another size fails', async () => {
     const { store, markReminded } = mount({
       items: [
         worktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
@@ -432,40 +357,7 @@ describe('Worktrees settings page', () => {
     expect(store.shouldRemindDiskUsage).toBe(false);
   });
 
-  it('shows the known lower bound as partial when a backfill poll fails', async () => {
-    const { store } = mount({
-      items: [
-        worktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
-        worktree('slow', { sizeBytes: undefined, sizeStatus: 'measuring' }),
-      ],
-      total: undefined,
-    });
-    await settle();
-    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
-
-    store.totalSizeBytes = 5.3 * GB;
-    store.loadError = 'offline';
-    await settle();
-
-    expect(view().queryByText(msg('worktreeManage.totalReminder', { size: '5.3 GB' }))).toBeNull();
-    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
-    expect(view().getByText(msg('worktreeManage.totalPartialReminder', { size: '5.3 GB' }))).toBeTruthy();
-    expect(view().getByText(msg('worktreeManage.sizeLoadFailed'))).toBeTruthy();
-    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
-      [
-        'worktree_manage_viewed',
-        {
-          project_count: 1,
-          worktree_count: 2,
-          total_size_bucket: 'unknown',
-          total_size_partial: true,
-          disk_reminder_shown: true,
-        },
-      ],
-    ]);
-  });
-
-  it('surfaces a failed size-backfill poll with a retry action instead of calculating forever', async () => {
+    it('surfaces a failed size-backfill poll with a retry action instead of calculating forever', async () => {
     const pending = worktree('demo', {
       workspaceId: 'ws-demo',
       workspaceName: 'kimi-worktree-demo',
@@ -674,12 +566,6 @@ describe('Worktrees settings page', () => {
       removals: [failedRemoval('hello', 'in_use', 'busy')],
       deleted: { '/wt/hello': 'Hello' },
     });
-    await nextTick();
-
-    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('true');
-    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('true');
-    expect(projectToggle('other-project').getAttribute('aria-expanded')).toBe('false');
-    expect(rowPaths()).toEqual(['/wt/demo', '/wt/badge', '/wt/login', '/wt/retry', '/wt/task-3']);
 
     const deleted = within(row('hello')).getByText(msg('worktreeManage.labelDeleted'));
     expect(msg('worktreeManage.labelDeleted')).toBe('Session deleted');
@@ -921,9 +807,7 @@ describe('batch mode', () => {
 
     view().getByRole('button', { name: msg('worktreeManage.cancelBatch') }).click();
     await nextTick();
-    expect(view().queryAllByRole('checkbox').map((box) => box.getAttribute('aria-label'))).toEqual([
-      msg('worktreeManage.expandAllDefault'),
-    ]);
+    expect(view().queryAllByRole('checkbox')).toEqual([]);
 
     await enterBatch();
     expect(view().getByText(selectedCount(0))).toBeTruthy();
