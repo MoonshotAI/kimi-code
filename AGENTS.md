@@ -1,7 +1,3 @@
-# Kimi Code
-
-Kimi Code 的 CLI、桌面端、Web 和 VS Code 扩展都在这个仓库。
-
 ## 命令
 
 - 跑一个测试文件：`pnpm exec vitest run --reporter=agent <文件>`
