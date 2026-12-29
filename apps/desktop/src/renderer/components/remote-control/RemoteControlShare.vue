@@ -96,8 +96,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-3);
+  gap: calc(10px * var(--ui-density));
+  padding: var(--space-3) var(--space-3) calc(10px * var(--ui-density));
   border: var(--p-hairline) solid var(--color-separator);
   border-radius: var(--radius-lg);
   background: #ffffff;
