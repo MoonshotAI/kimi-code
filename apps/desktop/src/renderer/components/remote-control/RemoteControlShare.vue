@@ -113,7 +113,7 @@ onBeforeUnmount(() => {
   image-rendering: pixelated;
 }
 .rc-share__qr-caption {
-  margin-top: calc(14px * var(--ui-density));
+  margin-top: var(--space-2);
   font-size: var(--text-xs);
 }
 .rc-share__actions {
