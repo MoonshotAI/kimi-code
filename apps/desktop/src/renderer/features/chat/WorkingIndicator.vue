@@ -9,7 +9,7 @@ defineProps<{
 </script>
 
 <template>
-  <div class="working-indicator" :class="{ idle, 'static-label': staticLabel }" role="status" :aria-label="ariaLabel">
+  <div class="working-indicator" :class="{ idle, 'static-label': staticLabel }" role="status" :aria-label="ariaLabel ?? label">
     <span class="wi-face" aria-hidden="true">
       <span class="wi-eyes">
         <span class="wi-eye wi-eye--left" />
