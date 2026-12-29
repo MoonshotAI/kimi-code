@@ -437,7 +437,7 @@ export abstract class SDKRpcClientBase {
   async predictNextPrompt(_input: {
     sessionId: string;
     predictionId: string;
-    expectedTurnId: number;
+    expectedTurnId?: number;
   }): Promise<string | null> {
     return null;
   }

@@ -145,7 +145,7 @@ export const turnModelStepSchema = z.object({
   requestId: z.string().optional(),
 });
 export type TurnModelStep = z.infer<typeof turnModelStepSchema>;
-export type RequestModel = Pick<TurnModelStep, 'model' | 'provider' | 'isKfc'> & { readonly providerName?: string };
+export type RequestModel = Pick<TurnModelStep, 'model' | 'provider' | 'isKfc'> & { readonly providerName?: string; readonly thinkingEffort?: string };
 
 const turnSubagentModelSchema = z.object({
   agentId: z.string(),

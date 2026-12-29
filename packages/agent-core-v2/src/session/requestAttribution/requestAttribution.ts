@@ -19,7 +19,7 @@ export interface ISessionRequestAttributionService {
   noteActiveRequest(agentId: string, requestId: string | undefined, active?: boolean, source?: { turnId: number; step?: number }): void;
   captureSubagentDispatch(agentId: string, parentAgentId: string): SubagentDispatch;
   noteModel(agentId: string, turnId: number, step: number, model: RequestModel): void;
-  modelStep(agentId: string, turnId: number, step: number): (TurnModelStep & { providerName?: string }) | undefined;
+  modelStep(agentId: string, turnId: number, step: number): (TurnModelStep & { providerName?: string; thinkingEffort?: string }) | undefined;
   finishModelSteps(agentId: string, turnId: number, recordLate?: RecordLateModel): TurnModelStep[] | undefined;
 }
 

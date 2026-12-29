@@ -514,6 +514,7 @@ export class LoopJournal implements IDisposable {
           protocol: modelStep?.provider,
           model: modelStep?.model,
           requestId: modelStep?.requestId,
+          thinkingEffort: modelStep?.thinkingEffort,
         });
         return;
       }
