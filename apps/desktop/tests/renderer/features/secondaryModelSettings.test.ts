@@ -257,6 +257,7 @@ describe('SecondaryModelSettings', () => {
       expect(trigger().textContent?.trim()).toBe('请选择至少一项');
       expect(host.querySelector('.mpm')?.classList.contains('is-placeholder')).toBe(true);
       expect(host.textContent).toContain('请至少选择一个候选模型');
+      expect(host.querySelector('.sm-candidates .settings-row--danger')).not.toBeNull();
 
       trigger().click();
       await nextTick();
@@ -266,6 +267,7 @@ describe('SecondaryModelSettings', () => {
       menuOption('Kimi K2').click();
       await nextTick();
       expect(trigger().getAttribute('aria-invalid')).toBeNull();
+      expect(host.querySelector('.sm-candidates .settings-row--danger')).toBeNull();
       expect(updates.at(-1)).toEqual({ models: { 'kimi/k2': '' } });
       expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
       expect(rowNames()).toEqual(['Kimi K2']);

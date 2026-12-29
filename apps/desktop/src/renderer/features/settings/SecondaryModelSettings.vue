@@ -552,7 +552,7 @@ onBeforeUnmount(() => {
       <div class="sm-candidates" :role="hasInvalidEmptyPool ? 'alert' : undefined">
         <SettingsRow
           lines="two"
-          :tone="hasInvalidEmptyPool ? 'danger' : 'neutral'"
+          :tone="hasInvalidEmptyPool || isEmptySelection ? 'danger' : 'neutral'"
           :label="t('settings.secondaryModelCandidates')"
           :description="candidatesHint"
         >
@@ -822,6 +822,9 @@ onBeforeUnmount(() => {
 }
 .sm-candidates :deep(.settings-row__hint-text) {
   overflow-wrap: anywhere;
+}
+.sm-candidates :deep(.settings-row__hint-icon) {
+  display: none;
 }
 .sm-models {
   padding-left: var(--space-4);
