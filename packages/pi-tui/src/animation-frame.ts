@@ -1,3 +1,5 @@
+import { reportCallbackError } from "./callback-errors.ts";
+
 /** By default, every animation frame lands on a multiple of this many milliseconds of the clock. */
 export const ANIMATION_FRAME_INTERVAL_MS = 120;
 export const MAX_ANIMATION_FRAME_RATE = 60;
@@ -98,7 +100,6 @@ export class AnimationFrameScheduler {
 		// time either way, and frames missed while the event loop was busy are skipped.
 		const time = Math.max(scheduledTime, latestFrameTime(this.clock.now(), this.intervalMs));
 		this.lastFrameTime = time;
-		let failure: { readonly error: unknown } | undefined;
 		for (const handle of [...this.requests.keys()]) {
 			const callback = this.requests.get(handle);
 			if (callback === undefined) continue;
@@ -106,16 +107,10 @@ export class AnimationFrameScheduler {
 			try {
 				callback(time);
 			} catch (error) {
-				failure ??= { error };
+				reportCallbackError(error);
 			}
 		}
 		this.schedule();
-		if (failure !== undefined) {
-			const { error } = failure;
-			queueMicrotask(() => {
-				throw error;
-			});
-		}
 	}
 }
 

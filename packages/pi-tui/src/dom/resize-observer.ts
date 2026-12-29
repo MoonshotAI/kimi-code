@@ -1,3 +1,4 @@
+import { reportCallbackError } from "../callback-errors.ts";
 import type { DocumentHost } from "./document.ts";
 import {
 	type Element,
@@ -63,9 +64,8 @@ let observationsMade = 0;
  * - A Span measures 0 by 0, as an inline element does, and is reported only when it is observed in a document.
  * - Only the layouts of a document report sizes: laying an element out on its own, as renderElementToAnsiLines() does,
  *   reports nothing.
- * - An error that a callback throws does not stop the other callbacks or the frame, and the first one is thrown again
- *   from a microtask, where a browser reports it to the window's error event. Notifications left to the next frame
- *   report no error, where a browser reports one.
+ * - An error that a callback throws goes to the handler set with setCallbackErrorHandler(), where a browser reports it
+ *   to the window's error event. Notifications left to the next frame report no error, where a browser reports one.
  * - The observer holds none of the elements it observes, which hold it instead: unobserve() and disconnect() are not
  *   needed for an element that is gone to be collected.
  */
@@ -124,7 +124,6 @@ export function deliverResizeObservations(root: Element, layOut: () => void): vo
 	if (extras.pendingResizeChecks === undefined && extras.resizeLeavers === undefined) return;
 	let shallowestReported = 0;
 	let skipped: Element[] | undefined;
-	let failure: { readonly error: unknown } | undefined;
 	for (;;) {
 		const broadcasts = new Map<ResizeObserver, PendingEntry[]>();
 		let shallowest = Number.POSITIVE_INFINITY;
@@ -168,7 +167,7 @@ export function deliverResizeObservations(root: Element, layOut: () => void): vo
 						observer,
 					);
 				} catch (error) {
-					failure ??= { error };
+					reportCallbackError(error);
 				}
 			}
 		});
@@ -182,12 +181,6 @@ export function deliverResizeObservations(root: Element, layOut: () => void): vo
 			else (extras.resizeLeavers ??= []).push(new WeakRef(target));
 		}
 		host.requestRender();
-	}
-	if (failure !== undefined) {
-		const { error } = failure;
-		queueMicrotask(() => {
-			throw error;
-		});
 	}
 }
 

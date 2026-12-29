@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { describe, it, type TestContext } from "node:test";
+import { describe, it } from "node:test";
 import { notifyDocumentSelectionChange } from "../src/dom/document.ts";
 import {
 	type BlockChild,
@@ -19,6 +19,7 @@ import {
 	TuiEvent,
 	TuiKeyboardEvent,
 } from "../src/dom/index.ts";
+import { collectCallbackErrors } from "./callback-errors.ts";
 
 interface ToggleEventMap extends ElementEventMap {
 	pressedchange: TuiCustomEvent<{ readonly value: boolean }>;
@@ -43,12 +44,6 @@ function createDocument(): TuiDocument {
 }
 
 /** The messages of the errors that callbacks threw, which are reported as warnings of the process. */
-function collectWarnings(t: TestContext): string[] {
-	const messages: string[] = [];
-	t.mock.method(process, "emitWarning", (warning: Error) => void messages.push(warning.message));
-	return messages;
-}
-
 describe("dispatchEvent", () => {
 	it("sends a component's own event with its detail to the component only", () => {
 		const outer = new Box();
@@ -139,7 +134,7 @@ describe("dispatchEvent", () => {
 	});
 
 	it("can send an event again once it was sent, and not while it is being sent", (t) => {
-		const messages = collectWarnings(t);
+		const messages = collectCallbackErrors(t);
 		const box = new Box();
 		const event = new TuiEvent("input", { bubbles: true });
 		let calls = 0;
@@ -156,8 +151,8 @@ describe("dispatchEvent", () => {
 		assert.strictEqual(calls, 2);
 	});
 
-	it("goes on after a listener that throws, and reports the error as a warning", (t) => {
-		const messages = collectWarnings(t);
+	it("goes on after a listener that throws, and reports the error", (t) => {
+		const messages = collectCallbackErrors(t);
 		const outer = new Box();
 		const inner = new Box();
 		outer.append(inner);

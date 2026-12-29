@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-account';
+import { log } from '@moonshot-ai/kimi-code-sdk';
+import { Box, TuiEvent } from '@moonshot-ai/pi-tui/dom';
 import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -1222,6 +1224,33 @@ describe('runShell', () => {
       );
     } finally {
       processOnSpy.mockRestore();
+      exitSpy.mockRestore();
+      stdout.restore();
+    }
+  });
+
+  it('logs an error that a TUI callback throws, and goes on', async () => {
+    stubTuiStartup();
+    const logError = vi.spyOn(log, 'error').mockImplementation(() => {});
+    const stdout = captureProcessWrite('stdout');
+    const exitSpy = mockProcessExit();
+
+    try {
+      await runShell(minimalCliOptions, '1.2.3-test');
+      const error = new Error('listener failed');
+      const listened: string[] = [];
+      const box = new Box();
+      box.addEventListener('change', () => {
+        throw error;
+      });
+      box.addEventListener('change', () => listened.push('second'));
+      box.dispatchEvent(new TuiEvent('change'));
+
+      expect(logError).toHaveBeenCalledExactlyOnceWith('TUI callback threw an error', { error });
+      expect(listened).toEqual(['second']);
+      expect(exitSpy).not.toHaveBeenCalled();
+    } finally {
+      logError.mockRestore();
       exitSpy.mockRestore();
       stdout.restore();
     }

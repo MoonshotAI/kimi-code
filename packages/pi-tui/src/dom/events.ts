@@ -1,3 +1,4 @@
+import { reportCallbackError } from "../callback-errors.ts";
 import type { TuiDocument } from "./document.ts";
 import type { Element } from "./element.ts";
 
@@ -399,13 +400,4 @@ function invoke(
 		}
 		if (stopped(event, IMMEDIATE_STOPPED)) return;
 	}
-}
-
-/**
- * Tells of an error that a listener or a lifecycle callback threw, as a browser reports it to the window and goes on.
- * It becomes a warning of the process, which process.on("warning") gets, since throwing it again outside the callback
- * would end the process with the screen still taken.
- */
-export function reportCallbackError(error: unknown): void {
-	process.emitWarning(error instanceof Error ? error : new Error(String(error)));
 }

@@ -18,6 +18,8 @@ export {
 	CombinedAutocompleteProvider,
 	type SlashCommand,
 } from "./autocomplete.ts";
+// Errors that callbacks throw
+export { setCallbackErrorHandler } from "./callback-errors.ts";
 // Colors and styling
 export {
 	backgroundAnsi,

@@ -10,6 +10,7 @@ import { Box, type Element, type Rect, ScrollView } from "../src/dom/element.ts"
 import { layoutDocument } from "../src/dom/layout.ts";
 import { ResizeObserver, type ResizeObserverEntry } from "../src/dom/resize-observer.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
+import { collectCallbackErrors } from "./callback-errors.ts";
 import { TestTui } from "./test-tui.ts";
 
 setFlagsFromString("--expose-gc");
@@ -279,11 +280,8 @@ describe("ResizeObserver", () => {
 		assert.deepStrictEqual(calls.splice(0), ["outer 6x5"]);
 	});
 
-	it("goes on with the other callbacks and the frame when a callback throws, and throws the first error again later", (t) => {
-		const queued: (() => void)[] = [];
-		t.mock.method(globalThis, "queueMicrotask", (callback: () => void) => {
-			queued.push(callback);
-		});
+	it("goes on with the other callbacks and the frame when a callback throws, and reports each error", (t) => {
+		const errors = collectCallbackErrors(t);
 		const { document, frame } = createDocument(10, 4);
 		const block = new TextBlock("x");
 		const label = new TextBlock("");
@@ -302,11 +300,10 @@ describe("ResizeObserver", () => {
 		working.observe(block);
 		const buffer = frame();
 		assert.strictEqual(buffer.rowText(1), "told      ");
-		assert.strictEqual(queued.length, 1);
-		assert.throws(() => queued[0]!(), /first failure/);
+		assert.deepStrictEqual(errors.splice(0), ["first failure", "second failure"]);
 		block.textContent = "a\nb";
 		frame();
-		assert.strictEqual(queued.length, 2);
+		assert.deepStrictEqual(errors, ["first failure", "second failure"]);
 	});
 
 	it("lets an observed element that left the document be collected while the observer lives on", async () => {

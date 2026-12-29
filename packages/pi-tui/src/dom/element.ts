@@ -1,3 +1,4 @@
+import { reportCallbackError } from "../callback-errors.ts";
 import type { TextAttributes } from "../colors.ts";
 import type { StyleColor } from "./color.ts";
 import type { StackSizing } from "../components/stack.ts";
@@ -14,7 +15,6 @@ import {
 	type ListenerOptions,
 	type Listeners,
 	removeListener,
-	reportCallbackError,
 	type TuiEvent,
 	TuiFocusEvent,
 } from "./events.ts";

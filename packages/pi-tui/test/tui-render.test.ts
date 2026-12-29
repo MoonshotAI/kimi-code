@@ -20,6 +20,7 @@ import {
 import { type Component, Container, CURSOR_MARKER, renderFakeCursor, type TUI } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { sliceByColumn } from "../src/utils.ts";
+import { collectCallbackErrors } from "./callback-errors.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
 class TestComponent implements Component {
@@ -331,11 +332,8 @@ describe("TUI animation frames", () => {
 		assert.deepStrictEqual(times, [1000]);
 	});
 
-	it("runs the other callbacks and later frames when a callback throws, then rethrows the first error", (t) => {
-		const queued: (() => void)[] = [];
-		t.mock.method(globalThis, "queueMicrotask", (callback: () => void) => {
-			queued.push(callback);
-		});
+	it("runs the other callbacks and later frames when a callback throws, and reports each error", (t) => {
+		const errors = collectCallbackErrors(t);
 		const { clock, tui } = animatedTui();
 		const calls: string[] = [];
 		tui.requestAnimationFrame(() => {
@@ -351,8 +349,7 @@ describe("TUI animation frames", () => {
 
 		clock.advance(120);
 		assert.deepStrictEqual(calls, ["frame 120"]);
-		assert.strictEqual(queued.length, 1);
-		assert.throws(() => queued[0]?.(), /first failure/);
+		assert.deepStrictEqual(errors, ["first failure", "second failure"]);
 		clock.advance(120);
 		assert.deepStrictEqual(calls, ["frame 120", "frame 240"]);
 	});

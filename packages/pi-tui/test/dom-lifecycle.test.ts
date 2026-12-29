@@ -6,6 +6,7 @@ import { Dialog } from "../src/dom/dialog.ts";
 import { TuiDocument } from "../src/dom/document.ts";
 import { Box, type Element } from "../src/dom/element.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
+import { collectCallbackErrors } from "./callback-errors.ts";
 import { TestTui } from "./test-tui.ts";
 
 /** Records what it is told in a log that several share. */
@@ -180,9 +181,8 @@ describe("connectedCallback and disconnectedCallback", () => {
 		assert.strictEqual(document.root.children.length, 2);
 	});
 
-	it("go on after one that throws, and report the error as a warning", (t) => {
-		const messages: string[] = [];
-		t.mock.method(process, "emitWarning", (warning: Error) => void messages.push(warning.message));
+	it("go on after one that throws, and report each error", (t) => {
+		const messages = collectCallbackErrors(t);
 		const log: string[] = [];
 		const document = createDocument();
 		class Broken extends Probe {

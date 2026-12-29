@@ -17,6 +17,7 @@ import {
   track,
   withTelemetryContext,
 } from '@moonshot-ai/kimi-telemetry';
+import { setCallbackErrorHandler } from '@moonshot-ai/pi-tui';
 
 import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, TUI_HOST_UI_CAPABILITIES } from '#/constant/app';
 import { getEarlyInput } from '#/early-input/slot';
@@ -224,9 +225,15 @@ export async function runShell(
   };
   process.on('uncaughtException', onUncaughtException);
   process.on('unhandledRejection', onUnhandledRejection);
+  setCallbackErrorHandler((error) => {
+    try {
+      log.error('TUI callback threw an error', { error });
+    } catch {}
+  });
   const removeCrashHandlers = (): void => {
     process.off('uncaughtException', onUncaughtException);
     process.off('unhandledRejection', onUnhandledRejection);
+    setCallbackErrorHandler(undefined);
   };
 
   tui.onExit = async (exitCode = 0) => {
