@@ -22,7 +22,7 @@ export interface WireTurnErrorPayload {
 abstract class WireRecordDescriptor {
   static readonly type: string;
   static readonly durable = true;
-  static readonly schema: z.ZodTypeAny;
+  static readonly schema: z.ZodType;
   static readonly dehydrate?: RecordDehydrator;
 }
 

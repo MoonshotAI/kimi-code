@@ -37,15 +37,6 @@ interface TestTurnPrompt {
   readonly turnId?: number;
 }
 
-class TestLoopEvent extends AgentEvent2<{ agentId: string; event: { type: string } }> {
-  static override readonly type = 'test.loop_event';
-  static override readonly durable = true;
-  static override readonly schema = z.object({ agentId: z.string(), event: z.object({ type: z.string() }) });
-}
-interface TestLoopEvent {
-  readonly agentId: string;
-  readonly event: { type: string };
-}
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';

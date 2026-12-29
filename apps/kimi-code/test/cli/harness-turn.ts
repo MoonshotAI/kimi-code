@@ -3,18 +3,18 @@ import { waitForEvent } from '@moonshot-ai/testkit/fixtures';
 
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
 
-type TurnEnded = Extract<Event, { readonly type: 'turn.ended' }>;
+type TurnEndedEvent = Extract<Event, { readonly type: 'turn.ended' }>;
 
 export async function runHarnessTurn(options: {
   readonly homeDir?: string;
   readonly workDir: string;
   readonly model?: string;
   readonly prompt: string;
-}): Promise<TurnEnded> {
+}): Promise<TurnEndedEvent> {
   const harness = createKimiHarness({ homeDir: options.homeDir, identity: createKimiCodeHostIdentity() });
   try {
     const session = await harness.createSession({ workDir: options.workDir, model: options.model });
-    return await waitForEvent<TurnEnded>((settle, fail) => {
+    return await waitForEvent<TurnEndedEvent>((settle, fail) => {
       const unsubscribe = session.onEvent(event => {
         if (event.type === 'turn.ended') settle(event);
       });

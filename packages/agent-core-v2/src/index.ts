@@ -774,4 +774,4 @@ export * from '#/agent/userTool/userTool';
 export * from '#/agent/userTool/userToolOps';
 export * from '#/agent/userTool/userToolService';
 
-export { contextFromHistoryEntry, contextMessageFromLegacy, toLegacyContextMessage, type LegacyContextMessage } from './wire/v1x/messageCodec';
+export { contextFromHistoryEntry, contextMessageFromLegacy, toLegacyContextMessage, type LegacyContextMessage } from './wire/v1x/index';

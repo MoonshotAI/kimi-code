@@ -9,8 +9,7 @@ import { TestInstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/te
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAgentBlobService } from '@moonshot-ai/agent-core-v2/agent/blob/agentBlobService';
 import type { ContextMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
-import { contextFromHistoryEntry } from '@moonshot-ai/agent-core-v2/wire/v1x/messageCodec';
-import { decode1xRecords, decodeLoopState1x } from '@moonshot-ai/agent-core-v2/wire/v1x';
+import { contextFromHistoryEntry, decode1xRecords, decodeLoopState1x } from '@moonshot-ai/agent-core-v2/wire/v1x';
 
 import { IAgentScopeContext, makeAgentScopeContext } from '@moonshot-ai/agent-core-v2/agent/scopeContext/scopeContext';
 import { ITelemetryService, noopTelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';

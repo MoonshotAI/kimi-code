@@ -5,7 +5,6 @@ import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { PromptAborted, PromptCompleted, PromptQueued, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { IEventBus } from '#/app/event/eventBus';
-import { IEventDispatcher } from '#/state/eventDispatcher';
 import { permissionModeServices, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
 const ledgerTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures(permissionModeServices('yolo')));

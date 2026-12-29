@@ -13,7 +13,6 @@ import type { HookResultEvent as EngineHookResultEvent } from '@moonshot-ai/agen
 import type { AutoReviewCompletedEvent as EngineAutoReviewCompletedEvent } from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewEvents';
 import type { SkillActivatedEvent as EngineSkillActivatedEvent } from '@moonshot-ai/agent-core-v2/features/skill/skillOps';
 import type { ToolInputDisplay as EngineToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
-import type { ContextMessage as EngineContextMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
 import type { McpOAuthAuthorizationUrlUpdateData as EngineMcpOAuthData } from '@moonshot-ai/agent-core-v2/features/mcp/agent/tools/auth';
 import type {
   ContentPart as EngineContentPart,

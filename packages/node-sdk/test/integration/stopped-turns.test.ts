@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { abortError } from '@moonshot-ai/agent-core-v2/_base/utils/abort';
 import type { PromptOrigin } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
-import { IAgentLoopService, IEventBus, IEventDispatcher, interactions, ISessionRequestAttributionService, ITelemetryService } from '@moonshot-ai/agent-core-v2';
+import { IAgentLoopService, IEventBus, interactions, ISessionRequestAttributionService, ITelemetryService } from '@moonshot-ai/agent-core-v2';
 import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/v2/legacyTurnProjector';
 import { onLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/agentLoopEvent';
 import { turnEndedFactsOf } from '@moonshot-ai/agent-core-v2/agent/loop/outcome';
