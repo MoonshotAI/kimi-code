@@ -1255,6 +1255,7 @@ describe('TaskOutputTool (harness)', () => {
       ctx.get(IEventBus).subscribe(ToolUpdated, (event) => {
         if (event.fields['wait'] !== undefined) waiting.resolve();
       });
+      if (target === 'specific') controlled.write('Build warning: missing release notes\n');
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Wait for the background work.' }] });
       await waiting;
       await ctx.rpc.steer({ input: [{ type: 'text', text: 'Handle this new request first.' }] });
@@ -1269,6 +1270,10 @@ describe('TaskOutputTool (harness)', () => {
         { callId: 'list-before-wait', parts: [{ type: 'text', text: expect.stringContaining(taskId) }] },
         { callId: 'wait-for-task', parts: [{ type: 'text', text: expect.stringContaining('output_status: interrupted') }] },
       ]);
+      if (target === 'specific') {
+        const wait = messages.find((message) => message.role === 'tool' && message.callId === 'wait-for-task');
+        expect(wait?.text).toContain('Build warning: missing release notes');
+      }
       expect(messages.at(-1)).toMatchObject({
         role: 'user',
         parts: [{ type: 'text', text: 'Handle this new request first.' }],
