@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { parse } from 'yaml';
 
-import { scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { readMetricDocuments, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 import { checkMeasurements, indicators, interactionJobs, interactionProblems, interactionSummary } from './interaction-evidence.mjs';
 
 await test('runs the daily comparison on every UTC day and covers all profiles in any week', () => {
@@ -16,6 +18,19 @@ await test('runs the daily comparison on every UTC day and covers all profiles i
   }
   assert.throws(() => interactionJobs(-1));
   assert.throws(() => interactionJobs(9, 'bad'));
+});
+
+await test('the nightly reader accepts every declared interaction timing', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'interaction-metrics-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const metrics = Object.entries(indicators).flatMap(([name, keys]) => keys.map(key => ({
+    name: `interaction.${name}.${key}`, kind: 'wallclock', unit: 'ms', value: 25, baseline: 20, labels: {},
+  })));
+  const doc = { schema: 1, source: 'perf', platform: 'linux', commit: 'today', metrics };
+  writeFileSync(join(dir, 'interaction.json'), JSON.stringify(doc));
+  const { documents, problems } = readMetricDocuments(dir);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(documents, [doc]);
 });
 
 await test('times conversation and file switches every day and on both rotating platforms', () => {
@@ -146,7 +161,7 @@ await test('requires unskipped results and current measurements even for a succe
   assert.match(interactionProblems(record, documents.filter(d => d !== documents[4]))[0], /first/);
   const switches = documents.find(d => d.metrics.some(m => m.name === 'interaction.handoff.open'));
   assert.match(interactionProblems(record, documents.filter(d => d !== switches))[0], /handoff/);
-  for (const key of ['open', 'startTyping', 'input', 'tree', 'preview', 'next', 'back', 'restore', 'continueTyping', 'resume']) {
+  for (const key of ['open', 'start_typing', 'input', 'tree', 'preview', 'next', 'back', 'restore', 'continue_typing', 'resume']) {
     const field = switches.metrics.find(m => m.name === `interaction.handoff.${key}.stalls`);
     assert.ok(field);
     switches.metrics = switches.metrics.filter(m => m !== field);

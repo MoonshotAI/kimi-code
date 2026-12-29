@@ -25,7 +25,7 @@ it('switches conversations, checks two files and sends the restored draft in the
   const view = { extraMs: 300, ratio: 1.5 };
   const typing = { extraMs: 150, ratio: 1.5 };
   await paired('handoff', {
-    open: view, startTyping: view, input: typing, tree: view, preview: view, next: view, back: view, restore: view, continueTyping: view, resume: typing,
+    open: view, start_typing: view, input: typing, tree: view, preview: view, next: view, back: view, restore: view, continue_typing: view, resume: typing,
   }, entry => withSession(entry, async session => {
     const { server, home, model } = session;
     await createGitRepository(home.workspace, { files: { [cost.path]: cost.line + '\n', [total.path]: total.line + '\n' } });
@@ -75,9 +75,9 @@ it('switches conversations, checks two files and sends the restored draft in the
       const details = { open, input: first, tree, preview: file, next, back, restore, resume };
       return {
         durations: {
-          open: open.feedback, startTyping: first.before + first.feedback, input: first.feedback,
+          open: open.feedback, start_typing: first.before + first.feedback, input: first.feedback,
           tree: tree.feedback, preview: file.feedback, next: next.feedback, back: back.feedback,
-          restore: restore.feedback, continueTyping: resume.before + resume.feedback, resume: resume.feedback,
+          restore: restore.feedback, continue_typing: resume.before + resume.feedback, resume: resume.feedback,
         },
         details: { ...details, clickToInput: first.shown - open.received, clickToResume: resume.shown - restore.received },
       };

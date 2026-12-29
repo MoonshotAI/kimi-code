@@ -148,6 +148,7 @@ it('keeps focus delay, key feedback and a late driver acknowledgement separate',
   try {
     const page = await browser.newPage();
     await page.setContent(`
+      <button>Resume</button>
       <div class="chat-scroll"><div role="listitem">Receipt ready</div></div>
       <div role="combobox" aria-label="Message input" contenteditable>cost</div>
     `);
@@ -159,18 +160,25 @@ it('keeps focus delay, key feedback and a late driver acknowledgement separate',
     expect(await page.evaluate(codingVisible, { ...target, focused: true })).toBe(false);
     const editor = page.getByRole('combobox');
     await editor.evaluate(field => {
+      document.querySelector('button')!.onclick = () => {
+        setTimeout(() => field.focus(), 320);
+      };
       field.addEventListener('input', () => {
         field.style.opacity = '0';
-        setTimeout(() => { field.style.opacity = '1'; }, 350);
+        setTimeout(() => {
+          field.style.opacity = '1';
+          requestAnimationFrame(() => {
+            setTimeout(() => { field.dataset['saved'] = 'true'; }, 400);
+          });
+        }, 350);
       });
     });
     const sample = await measureAction(page, { key: '.' }, { ...target, draft: 'cost.', focused: true }, async () => {
-      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 320)));
-      await editor.click();
+      await page.getByRole('button', { name: 'Resume' }).click();
+      await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'combobox');
       await page.keyboard.press('End');
       await page.keyboard.press('.');
-      await page.waitForFunction(() => document.querySelector<HTMLElement>('[role="combobox"]')!.style.opacity === '1');
-      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 400)));
+      await page.locator('[data-saved="true"]').waitFor();
     });
     expect(sample.before).toBeGreaterThanOrEqual(300);
     expect(sample.feedback).toBeGreaterThanOrEqual(340);

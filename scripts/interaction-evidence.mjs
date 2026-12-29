@@ -10,7 +10,7 @@ const groups = {
 const worktreeLimits = { echo: 500, dispatch: 1000 };
 
 export const indicators = {
-  handoff: ['open', 'startTyping', 'input', 'tree', 'preview', 'next', 'back', 'restore', 'continueTyping', 'resume'],
+  handoff: ['open', 'start_typing', 'input', 'tree', 'preview', 'next', 'back', 'restore', 'continue_typing', 'resume'],
   first: ['echo', 'editable', 'draft', 'dispatch'],
   coding: ['compose', 'mention', 'sent', 'dispatch', 'review', 'approve', 'changes', 'diff', 'resume', 'total'],
   continuation: ['echo', 'dispatch'],
