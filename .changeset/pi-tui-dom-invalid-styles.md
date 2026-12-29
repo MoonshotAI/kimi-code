@@ -2,4 +2,4 @@
 "@moonshot-ai/pi-tui": patch
 ---
 
-A style in `@moonshot-ai/pi-tui/dom` that is set to `NaN`, or a color style set to something that is no color, keeps the value it has, as in a browser. Before, an invalid color ended the process in the next paint, and `NaN` made the content after the element disappear.
+As in a browser, a style in `@moonshot-ai/pi-tui/dom` keeps the value it has when it is set to `NaN`, and a color style also when it is set to something that is no color. An `rgb` channel or an `indexed` color out of the range from 0 to 255 counts as the nearest end of it. Before, such a color could end the process in the next paint, and `NaN` made the content after the element disappear.

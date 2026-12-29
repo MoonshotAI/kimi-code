@@ -24,8 +24,14 @@ export function colorValue(color: number): number {
 	return color & 0xffffff;
 }
 
+/** Keeps a channel or a palette index from 0 to 255, as CSS does with the channels of rgb(). */
+function clampToByte(value: number): number {
+	return Math.max(0, Math.min(255, value));
+}
+
 function packRgb(r: number, g: number, b: number): number {
-	return packColor(ColorMode.Rgb, (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b));
+	const channel = (value: number) => Math.round(clampToByte(value));
+	return packColor(ColorMode.Rgb, (channel(r) << 16) | (channel(g) << 8) | channel(b));
 }
 
 const THEME_REFERENCE = 4 << 24;
@@ -102,8 +108,10 @@ export function cellColor(color: StyleColor | undefined): number {
 			return alphaReference(cellColor(color.color), color.alpha, 0);
 		case "mix":
 			return mixReference(cellColor(color.a), cellColor(color.b), color.ratio);
-		case "indexed":
-			return packColor(color.index < 16 ? ColorMode.Palette16 : ColorMode.Palette256, color.index);
+		case "indexed": {
+			const index = clampToByte(color.index);
+			return packColor(index < 16 ? ColorMode.Palette16 : ColorMode.Palette256, index);
+		}
 		default: {
 			const { r, g, b } = colorToRgb(color);
 			return packRgb(r, g, b);

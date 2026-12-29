@@ -1,8 +1,8 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { indexedColor, oklchColor, rgbColor } from "../src/colors.ts";
+import { type Color, indexedColor, oklchColor, rgbColor } from "../src/colors.ts";
 import { CellAttr, CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
-import { colorMix, Theme, themeColor, withAlpha } from "../src/dom/color.ts";
+import { colorMix, type StyleColor, Theme, themeColor, withAlpha } from "../src/dom/color.ts";
 import { paintDocument, renderElementToAnsiLines, setTerminalColors, TuiDocument } from "../src/dom/document.ts";
 import { Box } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
@@ -112,6 +112,43 @@ describe("theme colors", () => {
 		colors.text = rgbColor(9, 9, 9);
 		assert.deepStrictEqual(theme.colors.text, rgbColor(1, 2, 3));
 		assert.ok(Object.isFrozen(theme.colors));
+	});
+});
+
+describe("colors out of range", () => {
+	it("count each channel as 0 or 255, as Chrome 159 does in rgb(), and a palette index as the first or the last", () => {
+		const cases: readonly (readonly [out: Color, counts: Color])[] = [
+			[{ kind: "rgb", r: -5, g: 2, b: 3 }, rgbColor(0, 2, 3)],
+			[{ kind: "rgb", r: 1e9, g: 300, b: -0.1 }, rgbColor(255, 255, 0)],
+			[{ kind: "rgb", r: 1, g: Number.POSITIVE_INFINITY, b: Number.NEGATIVE_INFINITY }, rgbColor(1, 255, 0)],
+			[{ kind: "indexed", index: -1 }, indexedColor(0)],
+			[{ kind: "indexed", index: 256 }, indexedColor(255)],
+			[{ kind: "indexed", index: 1e9 }, indexedColor(255)],
+		];
+		const uses: readonly ((color: Color, document: TuiDocument) => StyleColor)[] = [
+			(color) => color,
+			(color) => colorMix(color, rgbColor(0, 0, 0), 0.5),
+			(color) => withAlpha(color, 0.5),
+			(color, document) => {
+				document.theme = new Theme({ named: color });
+				return themeColor("named");
+			},
+		];
+		for (const [out, counts] of cases) {
+			for (const use of uses) {
+				const [painted, expected] = [out, counts].map((color) => {
+					const { document, paint } = createDocument(4, 1);
+					setTerminalColors(document, { background: { r: 10, g: 20, b: 30 } });
+					const block = new TextBlock("ab");
+					Object.assign(block.style, { color: use(color, document), backgroundColor: use(color, document) });
+					document.root.append(block);
+					const buffer = paint();
+					return [buffer.rowText(0).trim(), buffer.fg[0], buffer.bg[0]];
+				});
+				assert.strictEqual(painted![0], "ab");
+				assert.deepStrictEqual(painted, expected, `${JSON.stringify(out)} in ${use}`);
+			}
+		}
 	});
 });
 
