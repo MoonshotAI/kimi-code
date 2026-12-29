@@ -438,6 +438,9 @@ await test('a PR summary counts first results, rejects stale reports and disting
     status: 'passed', errors: [], failures: [], cases, shard: null,
   };
   const command = jobs['pr-summary'].steps.at(-1).run;
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   function read(report, download = 'success', upstreamFailed = false, windows = 'success') {
     const summary = join(dir, 'summary');
     writeFileSync(summary, '');
@@ -446,7 +449,7 @@ await test('a PR summary counts first results, rejects stale reports and disting
     else writeFileSync(path, JSON.stringify(report));
     execFileSync('bash', ['-c', command], {
       cwd: new URL('../../', import.meta.url),
-      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, RESULTS_DOWNLOAD: download, UPSTREAM_FAILED: String(upstreamFailed), WINDOWS_RESULT: windows,
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, RESULTS_DOWNLOAD: download, UPSTREAM_FAILED: String(upstreamFailed), WINDOWS_RESULT: windows,
         GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', E2E_COMMIT: 'head' },
     });
     return readFileSync(summary, 'utf8');
@@ -478,6 +481,7 @@ await test('a PR summary counts first results, rejects stale reports and disting
   const failed = { ...cases[0], status: 'failed' };
   const red = read({ ...result, status: 'failed', failures: [{ ...failed, note: 'private details' }], cases: [failed, cases[1]] });
   assert.match(red, /有失败[\s\S]*其中失败 1 项/);
+  assert.match(red, /没通过的用例（1 条）[\s\S]*没能读到 main 的结果，没有对照[\s\S]*- Linux acp · `start`/);
   assert.doesNotMatch(red, /private details/);
   assert.match(read(), /缺报 1 片[\s\S]*e2e-results-acp/);
   assert.match(read({}), /无法读取 1 份/);
@@ -498,4 +502,60 @@ await test('Windows Web keeps all its shards but only one worker records Chromiu
     assert.ok(args.includes('chosen.spec.ts') && args.includes(`--project=${surface}`) && args.includes('--shard=2/6'));
     assert.deepEqual(args.filter(arg => arg.startsWith('--workers')), surface === 'web' ? ['--workers=1'] : []);
   }
+});
+
+await test('a PR summary tells the failures main has too from the ones only the PR has, by the newest main run that ran the case', t => {
+  const dir = temp(t);
+  const source = 'e2e-results-acp';
+  const file = 'scenarios/example.spec.ts';
+  const failing = { shared: 'Timed out after 30000 ms', 'other cause': 'expected 1', 'only here': 'boom', 'fixed since': 'boom', 'new `case`': 'boom', nightly: 'left 2 processes' };
+  const report = (runId, commit, notes, passed = [], skipped = []) => ({
+    runId, attempt: 1, shardSource: source, commit, platform: 'linux', repeatEach: 1, shard: null, errors: [], status: Object.keys(notes).length > 0 ? 'failed' : 'passed',
+    failures: Object.entries(notes).map(([title, note]) => ({ file, title, projectName: 'acp', status: 'failed', note })),
+    cases: [[Object.keys(notes), 'failed'], [passed, 'passed'], [skipped, 'skipped']].flatMap(([titles, status]) => titles.map(title => ({ file, title, projectName: 'acp', status, repeat: 0 }))),
+  });
+  const save = (path, value) => {
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, JSON.stringify(value));
+  };
+  save(join(dir, 'e2e-catalog/catalog.json'), {
+    schema: 1, runId: '42', commit: 'head', reports: [{ source, platform: 'linux', projects: ['acp'], shard: null }],
+    cases: Object.keys(failing).map(title => ({ file, title, kind: 'scenario', platforms: {}, projects: [{ project: 'acp', runs: true }] })),
+  });
+  save(join(dir, 'e2e-results', source, 'e2e-results.json'), report('42', 'head', failing));
+  save(join(dir, 'main/runs.json'), { workflow_runs: [3, 2, 1].map(id => ({ id, html_url: `https://example.org/run/${id}`, created_at: `2026-12-0${id}T20:07:00Z` })) });
+  save(join(dir, 'main/2', source, 'e2e-results.json'), report('2', 'daytime', { shared: 'Timed out after 60000 ms', 'other cause': 'crashed' }, ['only here', 'fixed since'], ['nightly']));
+  save(join(dir, 'main/1/night.json'), { results: [
+    { ...report('1', 'night', { 'fixed since': 'boom', nightly: 'left 3 processes' }), source },
+    { ...report('1', 'night', { 'new `case`': 'boom' }), source, repeatEach: 3 },
+  ] });
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'gh'), [
+    '#!/bin/sh',
+    'if [ "$1" = api ]; then case "$2" in repos/example/repo/*event=schedule*branch=main*status=completed*) cat "$MAIN/runs.json"; exit 0;; esac; exit 1; fi',
+    '[ "$1 $2 $4 $5 $6" = "run download --repo example/repo --dir" ] || exit 1',
+    'case "$8" in --name) cp "$MAIN/$3/night.json" "$7";; --pattern) cp -R "$MAIN/$3"/e2e-results-* "$7";; esac',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const step = jobs['pr-summary'].steps.at(-1);
+  assert.equal(step.env.GH_TOKEN, '${{ github.token }}');
+  assert.equal(jobs['pr-summary'].permissions.actions, 'read');
+  const summary = join(dir, 'summary');
+  execFileSync('bash', ['-c', step.run], {
+    cwd: new URL('../../', import.meta.url),
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MAIN: join(dir, 'main'), GITHUB_REPOSITORY: 'example/repo', RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary,
+      RESULTS_DOWNLOAD: 'success', UPSTREAM_FAILED: 'true', WINDOWS_RESULT: 'success', GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', E2E_COMMIT: 'head' },
+  });
+  const text = readFileSync(summary, 'utf8');
+  assert.match(text, /没通过的用例（6 条）[\s\S]*其中 3 条在 main/);
+  const daytime = '[main 12-03 04:07](https://example.org/run/2)';
+  assert.deepEqual(text.split('\n').filter(line => line.startsWith('- ')), [
+    `- Linux acp · ${daytime} 也没通过，报错不同 · \`other cause\``,
+    `- Linux acp · ${daytime} 通过 · \`only here\``,
+    `- Linux acp · ${daytime} 通过 · \`fixed since\``,
+    "- Linux acp · main 最近没跑过 · `new 'case'`",
+    `- Linux acp · ${daytime} 也没通过，报错一样 · \`shared\``,
+    '- Linux acp · [main 12-02 04:07](https://example.org/run/1) 也没通过，报错一样 · `nightly`',
+  ]);
 });

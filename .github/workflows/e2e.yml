@@ -1156,6 +1156,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -1177,6 +1180,7 @@ jobs:
           path: ${{ runner.temp }}/e2e-results
       - name: Compare the case catalog with this attempt's reports
         env:
+          GH_TOKEN: ${{ github.token }}
           RESULTS_DOWNLOAD: ${{ steps.results.outcome }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
           UPSTREAM_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
