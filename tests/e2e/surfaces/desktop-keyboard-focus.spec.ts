@@ -30,7 +30,7 @@ test.beforeEach(() => {
 async function withDesktop(extra: KimiConfig, run: (desktop: Desktop) => Promise<void>): Promise<void> {
   const home = await createTestHome('desktop-focus');
   const model = await startFakeModel();
-  await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), extra));
+  await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), { promptPrediction: { enabled: false }, ...extra }));
   const driver = await startDesktop({ home });
   try {
     const { app, page } = driver as unknown as { app: ElectronApplication; page: Page };
