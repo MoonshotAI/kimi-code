@@ -1406,8 +1406,16 @@ export function sameStyleValue(prev: unknown, next: unknown): boolean {
 	return isStyleColor(prev) && isStyleColor(next) && sameStyleColor(prev, next);
 }
 
+/** Whether a style ignores the value and keeps the one it has, as in a browser. Undefined is valid and unsets it. */
+function isInvalidStyle(key: PropertyKey, value: unknown): boolean {
+	if (Number.isNaN(value)) return true;
+	const takesColor = typeof key === "string" && (key === "color" || key.endsWith("Color"));
+	return takesColor && value !== undefined && !isStyleColor(value);
+}
+
 const notifyingHandler: ProxyHandler<OwnedStyle> = {
 	set(target, key, value) {
+		if (isInvalidStyle(key, value)) return true;
 		const owner = target[ownerSymbol];
 		if (isStateKey(key)) {
 			ensureExtras(owner[layoutSymbol]).ownStyle = target;
@@ -1470,6 +1478,7 @@ function stateStyle(owner: Element, styles: unknown): BoxStyle | undefined {
 }
 
 function setIn(styles: BoxStyle, key: PropertyKey, value: unknown): void {
+	if (isInvalidStyle(key, value)) return;
 	for (const longhand of LONGHANDS.get(key) ?? []) Reflect.deleteProperty(styles, longhand);
 	Reflect.set(styles, key, value);
 }
@@ -1800,6 +1809,7 @@ export abstract class Element {
 	readonly [layoutSymbol] = new LayoutNode();
 	/** The types of the events the element sends, by name; see eventMap. */
 	declare readonly [eventMap]: ElementEventMap;
+	/** The styles the element sets. As in a browser, one set to a value that is not valid, such as NaN, stays as it is. */
 	readonly style: ElementStyle & StateStyles<ElementStyle> = notifyingStyle(this, this[layoutSymbol].style);
 
 	/** The element this one is a child of, or null for one without a parent and for the root of a document. */

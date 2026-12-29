@@ -480,3 +480,75 @@ describe("&:focus-visible", () => {
 		assert.strictEqual(used(field).backgroundColor, undefined);
 	});
 });
+
+describe("a value that a style does not take", () => {
+	/** Values that the types keep out, but that reach a style through `any`, or NaN out of a calculation. */
+	const INVALID = {
+		color: "#ffffff",
+		backgroundColor: 5,
+		borderColor: "red",
+		placeholderColor: null,
+		height: Number.NaN,
+		minHeight: Number.NaN,
+		maxHeight: Number.NaN,
+		paddingTop: Number.NaN,
+		gap: Number.NaN,
+		lineClamp: Number.NaN,
+	};
+	const valid = {
+		color: RED,
+		backgroundColor: GRAY,
+		borderTopColor: BLUE,
+		placeholderColor: GREEN,
+		height: 2,
+		minHeight: 1,
+		maxHeight: 4,
+		paddingTop: 1,
+		rowGap: 1,
+		lineClamp: 3,
+	};
+
+	it("leaves the style as it was, also in the styles of a state", () => {
+		for (const states of [{}, { "&:hover": { ...valid } }]) {
+			const { document, render, move, takeRequests } = createPage();
+			const target = box({ ...valid, ...states });
+			document.root.append(target);
+			render();
+			move(0, 0);
+			render();
+			takeRequests();
+			Object.assign(target.style, INVALID);
+			if (target.style["&:hover"]) Object.assign(target.style["&:hover"], INVALID);
+			assert.strictEqual(takeRequests(), 0);
+			assert.deepStrictEqual({ ...used(target) }, valid);
+		}
+	});
+
+	it("is left out of the styles assigned for a state", () => {
+		const { document, render, move } = createPage();
+		const target = box({ ...valid, "&:hover": { ...INVALID, paddingLeft: 3 } as BoxStyle });
+		document.root.append(target);
+		render();
+		move(0, 0);
+		assert.deepStrictEqual({ ...used(target) }, { ...valid, paddingLeft: 3 });
+	});
+
+	it("does not take the rest of the page away", () => {
+		const { document, render } = createPage();
+		const target = box();
+		const text = new TextBlock("middle");
+		target.append(text);
+		document.root.append(new TextBlock("before"), target, new TextBlock("after"));
+		Object.assign(document.root.style, INVALID);
+		Object.assign(target.style, INVALID);
+		Object.assign(text.style, INVALID);
+		const buffer = render();
+		assert.deepStrictEqual([0, 1, 2].map((row) => buffer.rowText(row).trim()), ["before", "middle", "after"]);
+	});
+
+	it("is not undefined, which unsets the style", () => {
+		const target = box({ ...valid });
+		Object.assign(target.style, { color: undefined, height: undefined });
+		assert.deepStrictEqual([used(target).height, (used(target) as { color?: unknown }).color], [undefined, undefined]);
+	});
+});
