@@ -1019,6 +1019,50 @@ describe('subagent roles reminder', () => {
     expect(roleReminders()).toHaveLength(4);
   });
 
+  it('pushes only when description or whenToUse changes, not when tools or prompt change', async () => {
+    const agent = normalizeAgentProfile({
+      name: 'agent',
+      description: 'Default agent',
+      subagents: ['coder'],
+      systemPrompt: () => 'agent',
+    });
+    const makeCoder = (description: string, whenToUse: string, tools: string[], prompt: string): AgentProfile =>
+      normalizeAgentProfile({
+        name: 'coder',
+        description,
+        whenToUse,
+        tools,
+        systemPrompt: () => prompt,
+      });
+    const live = mutableCatalog(agent, [makeCoder('Coder', 'Use for coding', ['Read'], 'prompt v1')]);
+    ctx = await openTestAgent(
+      { model: model() },
+      sessionService(ISessionAgentProfileCatalog, live.catalog),
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(roleReminders()).toHaveLength(1);
+
+    live.profiles[0] = makeCoder('Coder', 'Use for coding', ['Read', 'Edit'], 'prompt v2');
+    await live.fire();
+    await runTurn('turn 2');
+    expect(roleReminders()).toHaveLength(1);
+
+    live.profiles[0] = makeCoder('Coder', 'Use for refactoring', ['Read', 'Edit'], 'prompt v2');
+    await live.fire();
+    await runTurn('turn 3');
+    expect(roleReminders()).toHaveLength(2);
+    expect(roleReminders()[1]).toContain('Updated:');
+    expect(roleReminders()[1]).toContain('- coder: Coder Use for refactoring');
+
+    live.profiles[0] = makeCoder('Senior coder', 'Use for refactoring', ['Read', 'Edit'], 'prompt v2');
+    await live.fire();
+    await runTurn('turn 4');
+    expect(roleReminders()).toHaveLength(3);
+    expect(roleReminders()[2]).toContain('- coder: Senior coder Use for refactoring');
+  });
+
   it('honors the caller binding allowlist and excludes delegating targets when inherited', async () => {
     const defaultProfile = normalizeAgentProfile({
       name: 'agent',
