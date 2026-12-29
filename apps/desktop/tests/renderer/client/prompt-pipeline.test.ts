@@ -21,8 +21,10 @@ import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionVi
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
+import { beginFirstPrompt, settleFirstPrompt } from '../../../src/renderer/client/lib/firstPromptDrafts';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { showOnlyWorkspace } from '../../../src/renderer/client/testing/workspaceViews';
+import { networkError } from './daemonErrors';
 import { appSession, heldPromptFixture, sessionWorktree, workspaceGitBranches } from '../../../src/renderer/client/testing/worktreeFixtures';
 
 const SID = 's1';
@@ -1301,6 +1303,27 @@ describe('starting a session', () => {
 
     api.submitPrompt.mockRejectedValueOnce(apiError(50001));
     expect(await pipeline.startSessionAndSendPrompt('workspace', prompt('hello'))).toEqual({ sessionId: 'new', promptRejected: true });
+  });
+
+  it.each([
+    { failures: 1, sends: 2, result: { sessionId: 'new', promptRejected: false } },
+    { failures: 3, sends: 3, result: { sessionId: 'new', promptRejected: true, unconfirmed: true } },
+  ])('resends a first message under the same ID when the network fails $failures time(s)', async ({ failures, sends, result }) => {
+    vi.useFakeTimers();
+    try {
+      const { api, pipeline, prompt } = rig();
+      for (let i = 0; i < failures; i += 1) api.submitPrompt.mockRejectedValueOnce(networkError());
+      const first = beginFirstPrompt('workspace', 0, { text: 'hello' })!;
+      const sending = pipeline.startSessionAndSendPrompt('workspace', prompt('hello'), first);
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(await sending).toEqual(result);
+      const ids = api.submitPrompt.mock.calls.map(([, input]) => input.promptId);
+      expect(ids).toEqual(Array.from({ length: sends }, () => first.promptId));
+      settleFirstPrompt(first, 'accepted');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('opens a side chat in the project folder even when new sessions get a worktree', async () => {
