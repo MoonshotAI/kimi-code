@@ -98,6 +98,7 @@ describe('computeGateVerdict — the §2.3 matrix', () => {
       modelsReady: false,
       hasModels: false,
       signedIn: false,
+      loginRejected: false,
       isFree: false,
       ...over,
     };
@@ -125,6 +126,18 @@ describe('computeGateVerdict — the §2.3 matrix', () => {
       computeGateVerdict(input({ chatModel: 'managed:kimi-code/kimi-k2', chatModelManaged: true, signedIn: true })),
     ).toBe('ok');
     expect(computeGateVerdict(input({ chatModel: 'managed:kimi-code/kimi-k2', chatModelManaged: true }))).toBe('ok');
+  });
+
+  it('login on a managed model once the login was rejected', () => {
+    expect(
+      computeGateVerdict(
+        input({ chatModel: 'managed:kimi-code/kimi-k2', chatModelManaged: true, loginRejected: true }),
+      ),
+    ).toBe('login');
+  });
+
+  it('ok on another provider\'s model even when the Kimi login was rejected', () => {
+    expect(computeGateVerdict(input({ chatModel: 'openai/gpt-4o', loginRejected: true }))).toBe('ok');
   });
 
   it('pick-model when models exist but none resolves, signed out', () => {

@@ -8,7 +8,7 @@ export {
   OAuthWorkspaceSwitchError,
   RetryableRefreshError,
 } from './errors';
-export type { OAuthWorkspaceSwitchErrorOptions } from './errors';
+export type { OAuthUnauthorizedReason, OAuthWorkspaceSwitchErrorOptions } from './errors';
 
 export {
   BUSINESS_MEMBERSHIP_REVOKED_CODES,

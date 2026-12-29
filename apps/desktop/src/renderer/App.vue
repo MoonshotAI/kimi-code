@@ -181,7 +181,7 @@ const {
   steerPrompt,
 } = usePromptPipeline();
 const sendDrafts = useSendDrafts();
-const { watchSendFailures } = useSendGates();
+const { watchSendFailures, watchLoginRejected } = useSendGates();
 const { closeSideChat, sideChatTargetsOfSession, restoreSideChatTarget, openSideChatOn } = useSideChat();
 const { setThinking } = useModelSwitching();
 const { getUsage } = useManagedAccount();
@@ -1573,6 +1573,7 @@ registerSendFlowHost({
   openSideChat: (prompt) => panel.openSideChatTab(prompt),
 });
 watchSendFailures();
+watchLoginRejected();
 
 function focusComposerAfterDraft(): void {
   void nextTick(() => {
