@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 504" width="1080" height="504" role="img" aria-labelledby="title desc">
+  <title id="title">默认用到窗口的 85% 时压缩</title>
+  <desc id="desc">以 131,072 个 token 的窗口为例，旧默认在 81,072 时触发，新默认在 111,412 时触发。新策略取消额外的 2% 扣减。本地按输入预算裁剪，未知缺口保留 70% 的历史预算。</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; fill:#172c35; font-size:22px }
+    .heading { font-weight:700; font-size:33px; letter-spacing:-.5px }
+    .muted { fill:#526674; font-size:20px }
+    .old { fill:#875223 }
+    .new { fill:#006956 }
+    .name { font-size:21px; font-weight:650 }
+    .value { font-weight:700; font-size:33px; font-variant-numeric:tabular-nums }
+    .label { font-size:19px; font-weight:600; fill:#425962 }
+    .note { font-size:18px; fill:#4c636e }
+  </style>
+  <rect x="1" y="1" width="1078" height="502" rx="20" fill="#ffffff" stroke="#d4dfe3" stroke-width="2"/>
+  <text x="38" y="54" class="heading">默认用到窗口的 85% 时压缩</text>
+  <text x="1042" y="51" class="muted" text-anchor="end">同一窗口 · 131,072 tokens</text>
+  <rect x="185" y="84" width="400" height="176" rx="12" fill="#faf5ef"/>
+  <rect x="615" y="84" width="430" height="176" rx="12" fill="#eaf7f2"/>
+  <text x="38" y="140" class="label">自动压缩</text>
+  <text x="38" y="169" class="label">触发点</text>
+  <text x="207" y="121" class="name old">改动前</text>
+  <text x="637" y="121" class="name new">改动后</text>
+  <text x="207" y="165" class="value old">81,072</text>
+  <text x="637" y="165" class="value new">111,412</text>
+  <g fill="#d7dfe0">
+    <rect x="207" y="185" width="354" height="14" rx="7"/>
+    <rect x="637" y="185" width="354" height="14" rx="7"/>
+  </g>
+  <rect x="207" y="185" width="218.96" height="14" rx="7" fill="#b27a42"/>
+  <rect x="637" y="185" width="300.90" height="14" rx="7" fill="#07806b"/>
+  <path d="M425.96 180v24" stroke="#875223" stroke-width="3"/>
+  <path d="M937.90 180v24" stroke="#006956" stroke-width="3"/>
+  <text x="207" y="236" class="old">默认预留 50,000，提前触发</text>
+  <text x="637" y="236" class="new">按 85% 触发，多容纳 30,340 个 token</text>
+  <path d="M36 337H1044 M36 434H1044" stroke="#dbe4e7" stroke-width="1.5"/>
+  <text x="38" y="307" class="label">摘要预算</text>
+  <text x="207" y="307">额外扣除窗口的 2%</text>
+  <text x="637" y="307">按输入用量计算，不再额外扣减</text>
+  <text x="38" y="393" class="label">历史裁剪</text>
+  <text x="207" y="379">逐轮缩小历史预算</text>
+  <text x="207" y="411" class="muted">70% → 50% → 35%</text>
+  <text x="637" y="379">本地按剩余空间保留最近的消息</text>
+  <text x="637" y="411" class="muted">远端缺口未知时，历史预算降至 70%</text>
+  <text x="38" y="475" class="note">仍可显式设置 reserved_context_size = 50000，恢复原先的触发点。</text>
+</svg>
