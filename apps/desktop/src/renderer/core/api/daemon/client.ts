@@ -1288,11 +1288,14 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async predictNextPrompt(
     sessionId: string,
-    input: { predictionId: string; expectedTurnId: number },
+    input: { predictionId: string; expectedTurnId?: number },
   ): Promise<string | null> {
     const data = await this.http.post<{ prediction: string | null }>(
       `/sessions/${encodeURIComponent(sessionId)}:predict-prompt`,
-      { prediction_id: input.predictionId, expected_turn_id: input.expectedTurnId },
+      {
+        prediction_id: input.predictionId,
+        ...(input.expectedTurnId === undefined ? {} : { expected_turn_id: input.expectedTurnId }),
+      },
     );
     return data.prediction;
   }

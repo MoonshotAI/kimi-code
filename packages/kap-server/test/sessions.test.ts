@@ -2872,7 +2872,7 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('rejects unsupported actions and serves prediction actions with disconnect cancellation', async () => {
+  it('rejects unsupported actions and serves prediction actions without disconnect cancellation', async () => {
     const { body } = await postJson<null>('/api/v1/sessions/sess_missing:delete');
     expect(body.code).toBe(40401);
 
@@ -2930,13 +2930,13 @@ describe('server-v2 /api/v1/sessions', () => {
     } as never).catch(() => undefined);
     await vi.waitFor(() => expect(predict).toHaveBeenCalledOnce());
     abortController.abort();
-    await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith('disconnect-me', 'disconnect'));
     releasePrediction();
     await request;
     await predictionSettled;
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
+    expect(cancel).not.toHaveBeenCalledWith('disconnect-me', 'disconnect');
 
     const coldCreated = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const coldId = coldCreated.body.data.id;
