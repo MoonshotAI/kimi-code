@@ -2179,7 +2179,7 @@ export class TuiAltScreen extends AltScreenTuiBase {
 	private previousScreenHeight = 0;
 	private cells: CellBuffer | undefined;
 	private readonly parsedRows = new FrameCache((line: string) => parseAnsiLine(line));
-	private readonly presenter = new FramePresenter();
+	private readonly framePresenter = new FramePresenter();
 	private readonly screenRows = this.createScreenRowModel(() => this.previousScreen);
 	protected override readonly textSelection = new TextSelection(this.screenRows);
 
@@ -2238,7 +2238,7 @@ export class TuiAltScreen extends AltScreenTuiBase {
 			if (line.length > 0) cells.writeLine(this.parsedRows.get(line), 0, row, 0, width);
 		}
 		this.parsedRows.endFrame();
-		const output = this.presenter.present(cells, {
+		const output = this.framePresenter.present(cells, {
 			fullRedraw,
 			rewriteRows: imageFrame.rewriteRows,
 			screenClearFreesImages: imageFrame.screenClearFreesImages,
