@@ -6157,6 +6157,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (pressed === null) throw new Error(`${verb} lost the plan review before it could answer it.\n${await this.describe()}`);
     await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
     await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+    await this.page.mouse.move(0, 0);
   }
 
   private async pendingQuestion(verb: string): Promise<Locator> {
