@@ -12,6 +12,8 @@ export interface VirtualTerminalOptions {
 	 * Without it xterm uses Unicode 6 widths: one cell per emoji and one cell group per code point.
 	 */
 	readonly matchVisibleWidth?: boolean;
+	/** Add up the widths of code points as Terminal.app does, which leaves ⚠️ one column wide where visibleWidth() says two. */
+	readonly terminalAppWidths?: boolean;
 }
 
 /** What one cell shows. Color modes: 0 default, 1 16-color palette, 2 256-color palette, 3 RGB. */
@@ -54,8 +56,8 @@ export class VirtualTerminal implements Terminal {
 			disableStdin: true,
 			allowProposedApi: true,
 		});
-		if (options.matchVisibleWidth) {
-			const provider = createVisibleWidthProvider();
+		if (options.matchVisibleWidth || options.terminalAppWidths) {
+			const provider = options.terminalAppWidths ? createTerminalAppProvider() : createVisibleWidthProvider();
 			this.xterm.unicode.register(provider);
 			this.xterm.unicode.activeVersion = provider.version;
 		}
@@ -308,6 +310,23 @@ function createVisibleWidthProvider(): IUnicodeVersionProvider {
 			cluster = char;
 			clusterWidth = visibleWidth(char);
 			return properties(clusterWidth, clusterWidth === 0);
+		},
+	};
+}
+
+function createTerminalAppProvider(): IUnicodeVersionProvider {
+	const wcwidth = (codePoint: number): 0 | 1 | 2 => {
+		if (codePoint === 0xfe0f) return 0;
+		// The joiner of a ZWJ sequence, the box of a keycap and each half of a flag.
+		if (codePoint === 0x200d || codePoint === 0x20e3 || (codePoint >= 0x1f1e6 && codePoint <= 0x1f1ff)) return 1;
+		return Math.min(visibleWidth(String.fromCodePoint(codePoint)), 2) as 0 | 1 | 2;
+	};
+	return {
+		version: "terminal-app",
+		wcwidth,
+		charProperties(codePoint, preceding) {
+			const width = wcwidth(codePoint);
+			return width === 0 && preceding !== 0 ? preceding | 1 : width << 1;
 		},
 	};
 }

@@ -1,12 +1,11 @@
 import type { TerminalColorMode } from "../colors.ts";
-import { CLEAR_TO_LINE_END } from "../tui.ts";
+import { CLEAR_LINE, CLEAR_TO_LINE_END, overwriteRow } from "../tui.ts";
 import { serializeCells, shownWidth } from "./ansi-line.ts";
 import { CellBuffer, CONTINUATION, SPACE } from "./cell-buffer.ts";
 
 const BEGIN_SYNCHRONIZED_OUTPUT = "\x1b[?2026h";
 const END_SYNCHRONIZED_OUTPUT = "\x1b[?2026l";
 const CLEAR_SCREEN = "\x1b[2J";
-const CLEAR_LINE = "\x1b[2K";
 const CURSOR_MOVE_LENGTH = 8;
 const MIN_SCROLLED_ROWS = 4;
 const SCROLLED_ROW_DIFFERENCES = 2;
@@ -152,12 +151,9 @@ function rowOnClearedScreen(buffer: CellBuffer, y: number, colorMode: TerminalCo
 	return moveTo(y, 0) + CLEAR_LINE + serializeCells(buffer, y, 0, shownWidth(buffer, y), colorMode);
 }
 
-/**
- * Writes the row over what the terminal shows there, and erases only what is left past its end: erasing the row first
- * would show as a blank row on a terminal without synchronized output.
- */
 function wholeRow(buffer: CellBuffer, y: number, colorMode: TerminalColorMode): string {
-	return moveTo(y, 0) + cellsAndRest(buffer, y, 0, buffer.width, colorMode);
+	const end = shownWidth(buffer, y);
+	return moveTo(y, 0) + overwriteRow(serializeCells(buffer, y, 0, end, colorMode), end, buffer.width);
 }
 
 /** Writes the cells from `from` to `to`, and erases the rest of the row instead of the blank cells that end it. */

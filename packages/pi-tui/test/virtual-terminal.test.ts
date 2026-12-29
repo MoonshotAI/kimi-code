@@ -17,3 +17,16 @@ describe("VirtualTerminal replies", () => {
 		assert.deepStrictEqual(replies, ["\x1b[3;5R", "\x1b[?1;2c"]);
 	});
 });
+
+describe("VirtualTerminal widths", () => {
+	it("moves the cursor as far as Terminal.app does past each symbol", async () => {
+		// The cursor positions that Terminal.app 470.2 reported.
+		const columns = { "⚠️": 1, "✔️": 1, "ℹ️": 1, "❤️": 1, "▶️": 1, "⚠": 1, "•": 1, "✅": 2, "😀": 2, "中": 2, "🇨🇳": 2, "1️⃣": 2, "👨‍👩‍👧": 8 };
+		for (const [symbol, width] of Object.entries(columns)) {
+			const terminal = new VirtualTerminal(20, 1, { terminalAppWidths: true });
+			terminal.write(symbol);
+			await terminal.flush();
+			assert.strictEqual(terminal.getCursorPosition().x, width, symbol);
+		}
+	});
+});

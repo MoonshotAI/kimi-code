@@ -3,8 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { deleteKittyImage, isImageLine } from "./terminal-image.ts";
 import {
-	CLEAR_TO_LINE_END,
 	CURSOR_MARKER,
+	overwriteRow,
 	SEGMENT_RESET,
 	type TUI,
 	TuiBase,
@@ -618,10 +618,7 @@ export class TuiMainScreen extends TuiBase implements TUI {
 				output.append(line);
 				continue;
 			}
-			// Written over the old line, which stays on screen until then: erasing it first would show as a blank row
-			// on a terminal without synchronized output.
-			output.append(line);
-			if (visibleWidth(line) < width) output.append(CLEAR_TO_LINE_END);
+			output.append(overwriteRow(line, visibleWidth(line), width));
 		}
 
 		// Track where cursor ended up after rendering

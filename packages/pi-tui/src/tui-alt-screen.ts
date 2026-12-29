@@ -49,7 +49,6 @@ import {
 	type TerminalCapabilities,
 } from "./terminal-image.ts";
 import {
-	CLEAR_TO_LINE_END,
 	type Component,
 	Container,
 	compositeOverlayPatches,
@@ -58,6 +57,7 @@ import {
 	type LayoutEffect,
 	type OverlayBounds,
 	overlayViewportStart,
+	overwriteRow,
 	retargetMouseEvent,
 	SEGMENT_RESET,
 	type ScreenPatch,
@@ -2281,10 +2281,9 @@ export class TuiAltScreen extends AltScreenTuiBase {
 			if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
 			const line = images.lines[row] ?? "";
 			const start = `\x1b[${row + 1};1H`;
-			// Written over the old row, which stays on screen until then: erasing it first would show as a blank row on a
-			// terminal without synchronized output. The rest of the row is erased before an image is drawn on it.
+			// The rest of the row is erased before an image is drawn on it.
 			const text = isImageLine(line) ? textOfImageLine(line) : line;
-			content += start + text + (visibleWidth(text) < width ? CLEAR_TO_LINE_END : "");
+			content += start + overwriteRow(text, visibleWidth(text), width);
 			if (!isImageLine(line)) continue;
 			if (images.drawImagesLast) lastImages += start + line;
 			else content += start + line;

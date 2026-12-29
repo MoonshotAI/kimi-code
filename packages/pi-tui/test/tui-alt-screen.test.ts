@@ -2036,7 +2036,8 @@ describe("TuiAltScreen", () => {
 				.map((event) => event.data)
 				.join("");
 			const transmitIndex = writes.indexOf("\x1b_Ga=T");
-			assert.ok(transmitIndex > writes.lastIndexOf("\x1b[4;1H\x1b[2K"));
+			const lastCoveredRowIndex = writes.lastIndexOf("\x1b[4;1H");
+			assert.ok(lastCoveredRowIndex >= 0 && transmitIndex > lastCoveredRowIndex);
 			assert.ok(transmitIndex > writes.indexOf("after"));
 		} finally {
 			tui?.stop();

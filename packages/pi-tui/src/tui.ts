@@ -492,13 +492,28 @@ export class Container implements Component {
  * TUI - Main class for managing terminal UI with differential rendering
  */
 export const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";
+export const CLEAR_LINE = "\x1b[2K";
 /**
  * Erases from the cursor to the end of the row, in the current background color. Written after a row, and only after one
  * that ends before the last column: past a full row the cursor stays on the last cell, which this would erase.
  */
 export const CLEAR_TO_LINE_END = "\x1b[K";
+/** Makes the symbol before it an emoji two columns wide, as in ⚠️. */
+const EMOJI_VARIATION_SELECTOR = "\ufe0f";
 /** Turns of the wheel no further apart than this are one gesture, which keeps scrolling the view it scrolled first. */
 export const WHEEL_GESTURE_MS = 200;
+
+/**
+ * The output that shows a line where an older one is, from the start of the row. The old line stays on screen until it
+ * is written over: erasing it first would show as a blank row on a terminal without synchronized output.
+ * @param lineWidth - The columns the line takes, at most `width`
+ */
+export function overwriteRow(line: string, lineWidth: number, width: number): string {
+	if (lineWidth < width) return line + CLEAR_TO_LINE_END;
+	// Terminal.app and others leave such a symbol one column wide. The line then ends before the last column, which
+	// would go on showing the old line.
+	return line.includes(EMOJI_VARIATION_SELECTOR) ? CLEAR_LINE + line : line;
+}
 
 export function withLineReset(line: string): string {
 	return normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + SEGMENT_RESET;
