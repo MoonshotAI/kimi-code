@@ -26,7 +26,7 @@ watch(
   async (url) => {
     const generation = ++qrGeneration;
     qrDataUrl.value = undefined;
-    const next = await createRemoteControlQrDataUrl(url);
+    const next = await createRemoteControlQrDataUrl(url, { margin: 0 });
     if (generation === qrGeneration) qrDataUrl.value = next;
   },
   { immediate: true },
