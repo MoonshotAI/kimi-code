@@ -1,41 +1,39 @@
 # Changesets
 
-This repository uses [changesets](https://github.com/changesets/changesets) to manage npm package versions and releases.
+本仓库用 [changesets](https://github.com/changesets/changesets) 管理 npm 包的版本和发布。
 
-## Package Publishing Strategy
+## 怎么写 changeset
 
-The [changeset guide](../contributing/skills/gen-changesets/SKILL.md) defines when a change needs a changeset, which packages to list, the bump level, and the wording. Changesets reads ignored workspaces from [its configuration](config.json).
+什么改动要写、写给哪个包、版本升级级别和措辞，都见 [changeset 技能](../contributing/skills/gen-changesets/SKILL.md)。哪些工作区包不参与发版，写在 [`config.json`](config.json) 里。
 
-## Prerequisite: NPM Trusted Publishing (OIDC)
+## 前提：npm Trusted Publishing（OIDC）
 
-This repository uses npm's **Trusted Publishing** (OIDC-based) for publishing — no `NPM_TOKEN` is required.
+发布使用 npm 的 **Trusted Publishing**，基于 OIDC，不需要 `NPM_TOKEN`。
 
-`@moonshot-ai/kimi-code` is the only package published to npm. Its [trusted publisher](https://docs.npmjs.com/trusted-publishers) on npm uses these values:
+只有 `@moonshot-ai/kimi-code` 会发布到 npm。它在 npm 上的 [trusted publisher](https://docs.npmjs.com/trusted-publishers) 配置如下：
 
-- Organization: `MoonshotAI`
-- Repository: `kimi-code`
-- Workflow: `release.yml`
-- Environment: leave empty
+- Organization：`MoonshotAI`
+- Repository：`kimi-code`
+- Workflow：`release.yml`
+- Environment：留空
 
-## Development Workflow
+## 从开发到发版
 
-### 1. Implement the feature or fix
+### 1. 完成功能或修复
 
-Complete code, tests, and documentation changes as usual. Then check the [changeset guide](../contributing/skills/gen-changesets/SKILL.md) to see whether the change needs a changeset.
+照常写完代码、测试和文档，然后按 [changeset 技能](../contributing/skills/gen-changesets/SKILL.md)判断要不要写 changeset。
 
-### 2. Generate a changeset
+### 2. 生成 changeset
 
-From the repository root:
+在仓库根目录运行：
 
 ```sh
 pnpm changeset
 ```
 
-Follow the prompts to choose the packages and bump level and to write the description, using the rules in the changeset guide.
+按提示选择包和版本升级级别，再填写描述。命令会生成一个 `.changeset/*.md` 文件，要和代码一起提交。
 
-The command creates a `.changeset/*.md` file that must be committed alongside the code.
-
-### 3. Commit the changeset
+### 3. 提交 changeset
 
 ```sh
 git add .changeset/
@@ -43,35 +41,44 @@ git commit -m "chore: add changeset for package release"
 git push
 ```
 
-Commit messages must follow Conventional Commit style.
+提交信息遵循 Conventional Commits。
 
-### 4. CI generates the release PR
+### 4. CI 生成发版 PR
 
-Changesets accumulate on `main`. Create `release/<cycle>` from the selected commit; pushes to that branch use `changesets/action@v1` to create or update its release PR. The CI workflow also runs on release branches and release PRs, but publishing does not wait for it: the release workflow runs the unit tests itself. Manual **Release** runs on a release branch execute the release pipeline directly; use the optional `sha` input to pin the exact commit.
+changeset 先在 `main` 上累积。发版时，从选定的提交创建 `release/<cycle>` 分支。每次推送到这个分支，`changesets/action@v1` 都会创建或更新它的发版 PR。
 
-The release PR runs:
+生成发版 PR 时会做这些事：
 
-- `node scripts/version-release.mjs`: runs `changeset version` to bump versions and update changelogs, and writes `.changeset/release-plan.json`, which publishing needs;
-- Deletes the consumed `.changeset/*.md` files;
-- Uses the title `ci: release packages`.
+- 运行 `node scripts/version-release.mjs`。它调用 `changeset version` 升级版本、更新变更记录，并写出发布时要用的 `.changeset/release-plan.json`。
+- 删除已经用掉的 `.changeset/*.md` 文件。
+- 把 PR 标题设为 `ci: release packages`。
 
-### 5. Merge the release PR
+CI 工作流也会在发版分支和发版 PR 上运行，但发布不等它的结果，因为发版工作流会自己跑单元测试。
 
-Review the version PR and CLI and desktop pre-changelog together. Once the matching version PR is merged into `release/<cycle>`, the release workflow runs the unit tests directly on that exact commit and then publishes. Ordinary pushes do not publish. The publication steps then run:
+也可以在发版分支上手动运行 **Release** 工作流，直接执行发版流程。要指定某个提交时，填写可选的 `sha`。
+
+### 5. 合并发版 PR
+
+合并前，把发版 PR 和 CLI、桌面端的变更记录预览放在一起审。
+
+发版 PR 合并到 `release/<cycle>` 后，发版工作流先在这个提交上跑单元测试，通过后才发布。普通推送不会触发发布。发布 npm 包时依次执行：
 
 - `pnpm install --frozen-lockfile`
-- unit tests on the release commit
-- a build of the published package and its dependencies
+- 构建要发布的包和它的依赖
 - `pnpm changeset publish`
 
-The packages are then published via npm Trusted Publishing, and a GitHub Release is created. If an intermediate release step fails, run **Release** manually on the release branch, optionally supplying the original `sha`; the same release commit is reused without reverting the branch.
+包通过 npm Trusted Publishing 发布，同时创建 GitHub Release。
 
-VS Code uses the same approved release commit and release-workflow test gate, publishing the extension version to each marketplace that does not have it yet. It never publishes on main pushes. To retry or backfill VS Code without rerunning the full release workflow, run **Publish VS Code extension** manually (`workflow_dispatch`) on a `release/*` branch, optionally supplying the exact commit `sha` (which must already be on that release branch); packaging, VSIX verification, and the extension-host smoke test still run before publishing. The documentation workflow is dispatched on main after CLI artifacts are uploaded; its deployment result is tracked separately.
+**中途失败时**，在发版分支上手动运行 **Release**，需要时填写原来的 `sha`。它会继续使用同一个发版提交，不用回退分支。
 
-After the release, synchronize versions, changelogs, the lockfile and consumed changeset removals back to main, preserving later main work. This publishes nothing.
+**VS Code 扩展**使用同一个发版提交，也要先通过发版工作流里的测试。哪个市场还没有这个版本，就发布到哪个市场。推送到 `main` 不会发布扩展。只想重试或补发扩展时，在 `release/*` 分支上手动运行 **Publish VS Code extension**，需要时填写 `sha`，这个提交必须已经在该发版分支上。发布前仍会打包、校验 VSIX，并运行扩展宿主的冒烟测试。
 
-## References
+**文档站**在 CLI 产物上传完成后，由 `main` 上的文档工作流部署，结果要单独查看。
 
-- [Changesets documentation](https://github.com/changesets/changesets)
-- [Changesets GitHub Action](https://github.com/changesets/action)
-- [npm Trusted Publishing documentation](https://docs.npmjs.com/trusted-publishers)
+发版完成后，把版本号、变更记录、lockfile 和已删除的 changeset 同步回 `main`，保留 `main` 上后来的改动。这一步不会发布任何东西。
+
+## 参考
+
+- [changesets 文档](https://github.com/changesets/changesets)
+- [changesets GitHub Action](https://github.com/changesets/action)
+- [npm Trusted Publishing 文档](https://docs.npmjs.com/trusted-publishers)
