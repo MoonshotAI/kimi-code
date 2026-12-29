@@ -72,7 +72,7 @@ Plugins 也可以在 manifest 中声明 MCP servers，默认启用，详见 [Plu
 
 ### 信任工具的只读声明
 
-如果你信任某个 server 对工具的分类，可以在 `~/.kimi-code/mcp.json` 的对应条目中设置 `"trustReadOnlyHint": true`。只有当 server 也为工具声明了 `annotations.readOnlyHint: true`，且调用未命中显式权限规则时，Kimi Code 才会跳过模型复核。此设置不改变 "Always Ask" 模式的行为。
+如果你信任某个 server 对工具的分类，可以在 `~/.kimi-code/mcp.json` 的对应条目中设置 `"trustReadOnlyHint": true`。只有当 server 也为工具声明了 `annotations.readOnlyHint: true`，且调用未命中显式权限规则时，Kimi Code 才会跳过模型复核。此设置不改变“Always Ask”模式的行为。
 
 只有用户级或组织受管的完整 server 配置可以启用此设置。项目或插件即使使用同一个 server 名称，也不能自行获得信任。启用前请核对工具的所有参数，例如截图工具收到文件名后可能会写入本地文件。
 
@@ -80,7 +80,7 @@ Plugins 也可以在 manifest 中声明 MCP servers，默认启用，详见 [Plu
 
 静态凭证用 `headers` 或 `bearerTokenEnvVar` 传入；需要 OAuth 时，运行 `/mcp-config login <server-name>` 完成浏览器授权。
 
-Agent 调用 MCP 授权工具并获准执行后，仍需在服务商网页确认授权：桌面端会打开系统浏览器，网页端点击聊天卡片上的「打开授权页」。浏览器未打开或被误关时，再次点击该按钮即可继续，无需重发消息。
+Agent 调用 MCP 授权工具并获准执行后，仍需在服务商网页确认授权：桌面端会打开系统浏览器，网页端点击聊天卡片上的“打开授权页”。浏览器未打开或被误关时，再次点击该按钮即可继续，无需重发消息。
 
 ## 工作区信任
 
@@ -189,13 +189,13 @@ server 字段始终优先于全局默认，OAuth 完成前暴露的认证工具�
 
 ### 工具 schema 更新
 
-同名按需加载工具的定义更新时，会话会公告移除旧版本并加入新版本。模型必须重新调用 `select_tools` 加载当前定义后才能调用该工具，否则调用会被拒绝并提示重新选择；供应商按「旧声明 → 卸载 → 新声明」的顺序发送请求，避免重复声明报错。常驻顶层的同名工具在当前会话中固定使用原定义，不触发重新加载。
+同名按需加载工具的定义更新时，会话会公告移除旧版本并加入新版本。模型必须重新调用 `select_tools` 加载当前定义后才能调用该工具，否则调用会被拒绝并提示重新选择；供应商按“旧声明 → 卸载 → 新声明”的顺序发送请求，避免重复声明报错。常驻顶层的同名工具在当前会话中固定使用原定义，不触发重新加载。
 
 ## 工具命名与权限
 
 MCP 工具按 `mcp__<server>__<tool>` 命名，例如 `mcp__github__create_issue`。权限规则按工具名匹配，支持 `*` 和 `**` 通配，例如 `mcp__github__*` 命中该 server 下所有工具；工具参数不参与匹配。
 
-未命中权限规则的调用会弹出审批请求；选择 "Approve for this session" 后，本次会话内的后续同类调用自动放行。也可以在 `config.toml` 的 `[[permission.rules]]` 中预置永久规则：
+未命中权限规则的调用会弹出审批请求；选择“Approve for this session”后，本次会话内的后续同类调用自动放行。也可以在 `config.toml` 的 `[[permission.rules]]` 中预置永久规则：
 
 ```toml
 [[permission.rules]]

@@ -198,6 +198,6 @@ hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor pat
 
 ## 下一步
 
-- [交互与输入](./interaction.md) — 输入框操作、审批流程、计划模式和 "Ask When Needed" 模式详解
+- [交互与输入](./interaction.md) — 输入框操作、审批流程、计划模式和“Ask When Needed”模式详解
 - [会话与上下文](./sessions.md) — 恢复会话、上下文压缩、导出会话
 - [常见使用案例](./use-cases.md) — 典型任务的 prompt 示例

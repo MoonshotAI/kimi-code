@@ -13,7 +13,7 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 环境变量按作用分三类，不能合并成一条线性优先级：
 
 1. **定位配置文件**：`KIMI_CODE_HOME` 决定数据根目录，配置文件路径因此变为 `$KIMI_CODE_HOME/config.toml`。这一步先于其他所有解析，不是普通参数的后备来源。
-2. **运行时开关**：`KIMI_DISABLE_TELEMETRY` 等少量变量直接关闭对应子系统。即使 `config.toml` 里 `telemetry = true`，只要这个变量是真值，遥测就会被禁用。语义是 "额外禁用"，不是 "普通覆盖"。
+2. **运行时开关**：`KIMI_DISABLE_TELEMETRY` 等少量变量直接关闭对应子系统。即使 `config.toml` 里 `telemetry = true`，只要这个变量是真值，遥测就会被禁用。语义是“额外禁用”，不是“普通覆盖”。
 3. **运行端点与诊断**：`KIMI_CODE_OAUTH_HOST`、`KIMI_CODE_BASE_URL`、`KIMI_LOG_LEVEL` 等在 OAuth 或日志子系统初始化时读取。完整列表见[环境变量](./env-vars.md)。
 
 ## 普通运行参数的优先级
@@ -46,7 +46,7 @@ Kimi Code CLI 有三个地方可以影响运行参数：配置文件、命令行
 
 `api_key` 和 `api_key_env` 是互斥的替代项，不是优先级回退链：只能设置其中一个——同时设置会被判为配置冲突，`api_key_env` 与 `oauth` 同设同样会被拒绝。
 
-`api_key_env` 是「不从 shell 环境变量取凭证」唯一有意开放的例外。密钥在每次请求时从进程自身的环境中重新读取，不会被缓存到进程生命周期之外，也不写进 `config.toml`。
+`api_key_env` 是“不从 shell 环境变量取凭证”唯一有意开放的例外。密钥在每次请求时从进程自身的环境中重新读取，不会被缓存到进程生命周期之外，也不写进 `config.toml`。
 
 运行中的进程只能看到它启动时的环境。轮换变量需要重启 kimi / TUI 或 kap-server 进程；在父 shell 里重新 `export` 只影响新启动的进程。
 

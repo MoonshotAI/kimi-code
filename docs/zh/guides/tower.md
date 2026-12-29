@@ -62,7 +62,7 @@ Tower 可能把未提交和未跟踪的文件快照到 worker branch 中；创�
 
    Tower 可以随时开关，包括会话进行中。对于支持动态加载工具的模型，`/tower on` 后 Tower 工具会通过 `<tools_added>` 通告下发，并可经 `select_tools` 加载；对于不支持动态加载的模型，会话中注册的工具不会进入模型请求，请改在新会话中使用 Tower。
 
-2. **发送开发目标。** 像平常对话一样输入任务，例如 "把结算文档更新拆成相互独立的 mission，分别测试，只合并通过独立 review 的 branch。" 最好同时说明如何验证、什么情况下算完成。Tower 会初始化 `.tower/`、规划 mission，并在后台启动依赖已经满足的 worker。worker 完成任务或 Tower 收到 inbox 消息时，Tower 就会自动继续处理，不用你反复查询。
+2. **发送开发目标。** 像平常对话一样输入任务，例如“把结算文档更新拆成相互独立的 mission，分别测试，只合并通过独立 review 的 branch。”最好同时说明如何验证、什么情况下算完成。Tower 会初始化 `.tower/`、规划 mission，并在后台启动依赖已经满足的 worker。worker 完成任务或 Tower 收到 inbox 消息时，Tower 就会自动继续处理，不用你反复查询。
 
 3. **让任务在后台推进。** worker 会在各自的 branch 上提交改动。对于 build mission，Tower 会安排独立 reviewer；对于 artifact mission，Tower 会展示交付物供你验收。必要时 Tower 会 rebase，并按依赖顺序合并通过审核的 mission。如果出现审批提示，或 Tower 询问任务范围和优先级，请及时处理。
 
@@ -78,7 +78,7 @@ Tower 支持三种 mission 类型。可以根据 worker 能否写入产物以及
 - **Artifact（`kind: "artifact"`）**：常用于模型训练、行业分析等的临时产物交付。交付物先提交，人类确认后即可合入，无需独立 reviewer。
 - **Survey（`kind: "survey"`）**：scope 仅用于说明调查范围，全程只读，最终以 zero-diff 关闭，不需要 review，也不执行 Git merge。
 
-当工作需要读取业务输入并写出交付物时，使用 `artifact`。例如："创建一个 artifact mission 生成季度分析，提交 `reports/q3/summary.html` 和 `reports/q3/data.csv`，然后把这些文件交给我验收。"
+当工作需要读取业务输入并写出交付物时，使用 `artifact`。例如：“创建一个 artifact mission 生成季度分析，提交 `reports/q3/summary.html` 和 `reports/q3/data.csv`，然后把这些文件交给我验收。”
 
 worker 会在预留的 scope 内提交所有交付物，并将 `reports/q3/summary.html` 和 `reports/q3/data.csv` 标记为关键产物；未提交的文件不会参与验收或合并。Tower 展示关键产物和其他已提交文件的数量，需要查看细节时也可以打开完整清单。验收覆盖当前整个 tip，包括未列入关键产物清单的改动。你提出修改时会进入返工，任何新 commit 或 rebase 后都需要重新验收。能否验收合并取决于用户的 merge 意图；权限模式只影响意图不明时 Tower 如何收尾。
 
@@ -124,8 +124,8 @@ Tower 与 Goal、计划模式和 swarm 互斥。进入 Tower 会退出计划模�
 
 你也可以通过普通消息为某次新派生明确指定模型。例如，假设 `smart/slow` 已在池内配置：
 
-- "让 worker agent-docs 使用 smart/slow。"
-- "让审查 feat/build-gemm 的 reviewer 使用 smart/slow。"
+- “让 worker agent-docs 使用 smart/slow。”
+- “让审查 feat/build-gemm 的 reviewer 使用 smart/slow。”
 
 配置模型池时，可选值限 `[secondary_model.models]` 中的别名、`providers` 展开的供应商模型，以及开启 `follow_main` 时的 `inherit`（即 Tower 当前模型）。未配置模型池时，显式传入任何 `model` 都会被拒绝，包括只存在于 `[models]` 中的别名。`model` 参数始终可用，单条目池也不例外，reviewer 可用它显式选用池中模型。
 

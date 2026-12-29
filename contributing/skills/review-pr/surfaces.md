@@ -35,7 +35,7 @@
 |---|---|
 | Windows | 深路径与递归监听压力（#3931 的动机）、驱动器根与 UNC（#2876）、IME 组合输入（#3915）、CSI-u 键盘序列 |
 | Linux | 无 hardlink 的文件系统（#3535）、根目录海量文件导致的 OOM（#3892） |
-| macOS | 默认开发环境，最容易被当成"全体用户" |
+| macOS | 默认开发环境，最容易被当成“全体用户” |
 | 网络代理 | 后台子 agent 重试（#3721） |
 | native 二进制 vs npm 安装 | 启动路径、更新机制不同 |
 | 安装渠道 | npm 包、各平台 native 二进制、VS Code 市场包、内置 web 产物，由发布与打包工作流决定，`src/` 一行不动也能丢掉一个平台 |
@@ -45,7 +45,7 @@
 | 人群 | 已知敏感点 | 契约位置 |
 |---|---|---|
 | 子模块或 worktree 内启动的用户 | `core.worktree` 已设置；路径含符号链接时（macOS `/tmp`、链接的 home、Windows 映射盘）realpath 与字面路径不一致。#3964 的 git 探针在这里整体失败，已随 #4013 回滚 | `packages/agent-core-v2/src/app/git/gitService.ts` |
-| git-lfs、git-crypt 用户 | `.git/config` 里的 filter 驱动带 `required = true`；任何"清空 filter 命令"的加固都会让 `git status` 对已修改的被过滤文件直接 fatal，除非同时清 `required`。#3964 踩过，已随 #4013 回滚 | 同上 |
+| git-lfs、git-crypt 用户 | `.git/config` 里的 filter 驱动带 `required = true`；任何“清空 filter 命令”的加固都会让 `git status` 对已修改的被过滤文件直接 fatal，除非同时清 `required`。#3964 踩过，已随 #4013 回滚 | 同上 |
 | 大仓库用户 | 依赖 `core.fsmonitor`；git 超时后底部状态栏保留上一次的结果，不报错 | `apps/kimi-code/src/utils/git/` |
 | 要求签名提交或 husky hooks 的仓库 | 任何自动提交路径（Tower 等）关闭 hooks 或签名都会改变提交结果 | `packages/agent-core-v2/src/features/tower/` |
 
@@ -74,10 +74,10 @@
 
 ### 模型行为人群
 
-prompt 文本改动影响全体用户，且没有测试能证明"无影响"。已知依赖具体句子的人群：
+prompt 文本改动影响全体用户，且没有测试能证明“无影响”。已知依赖具体句子的人群：
 
-- 依赖"不碰工作目录外文件"的（#3879 删除了这条规则）。
-- 依赖"cwd 即项目根"的（#3929 删除了这条断言）。
+- 依赖“不碰工作目录外文件”的（#3879 删除了这条规则）。
+- 依赖“cwd 即项目根”的（#3929 删除了这条断言）。
 - 计划模式提醒节奏（#3489）。
 
 基于外部基准分析做的 prompt 改动，本质是把一个人群的收益换成另一个人群的损失，必须写明两边各是谁。
@@ -99,7 +99,7 @@ prompt 文本改动影响全体用户，且没有测试能证明"无影响"。�
 | `apps/kimi-code/src/cli/` | 命令行参数、子命令、`--output-format` | 对照 `docs/en/reference/kimi-command.md` |
 | `packages/agent-core-v2/src/features/externalHooks/` | hook 事件与载荷 | 对照 `docs/en/customization/hooks.md` 的事件参考 |
 | `packages/core/src/llm/builtin/protocol/` | provider 方言分支 | 枚举每种上游载荷形态改动前后各走哪条分支，尤其是多个字段并存的网关 |
-| `packages/agent-core-v2/src/app/git/`、`apps/kimi-code/src/utils/git/` | 后台 git 的调用方式、config 覆盖、超时 | 对照"git 仓库形态"人群逐行核：前置探针失败是否让整个后台 git 静默不可用；覆盖的 config 键是否有 `required`、`gpgSign`、`hooksPath` 这类会把"禁用"变成"失败"的键；Windows 用例是否全部 skip |
+| `packages/agent-core-v2/src/app/git/`、`apps/kimi-code/src/utils/git/` | 后台 git 的调用方式、config 覆盖、超时 | 对照“git 仓库形态”人群逐行核：前置探针失败是否让整个后台 git 静默不可用；覆盖的 config 键是否有 `required`、`gpgSign`、`hooksPath` 这类会把“禁用”变成“失败”的键；Windows 用例是否全部 skip |
 | `packages/migration-legacy/`、任何读写 `~/.kimi-code/` 布局的代码 | 数据年代 | 老数据是否仍可读、可迁移 |
 | 任何环境变量读取点的新增、删除或语义变化，不限写法（`process.env.X`、`process.env['X']`、动态键、helper）也不限 `KIMI_` 前缀 | 环境变量 | 对照 `docs/en/configuration/env-vars.md` 的全部条目；TUI、print 模式、kap-server 三个入口是否一致 |
 | `packages/agent-core-v2/src/app/scopes.ts`、`packages/agent-core-v2/src/app/composition/`、config ready 相关 | 启动顺序与生命周期 | 谁依赖原来的顺序；#3471 在合入 34 分钟后被 #3486 整体 revert |
@@ -110,9 +110,9 @@ prompt 文本改动影响全体用户，且没有测试能证明"无影响"。�
 
 | 类型 | 案例 | 当时漏掉的问题 | 事后等级 |
 |---|---|---|---|
-| 方言分支收窄 | #3492 引入，#3900 用户报告，#3910 修复 | PR 正文写明"只有没有数组时才读字符串"，没人问谁会两个字段同时发 | L2 无退路，输入被静默丢弃升 L3，openai 兼容网关人群 |
+| 方言分支收窄 | #3492 引入，#3900 用户报告，#3910 修复 | PR 正文写明“只有没有数组时才读字符串”，没人问谁会两个字段同时发 | L2 无退路，输入被静默丢弃升 L3，openai 兼容网关人群 |
 | 默认值翻转 | #3931，五天后 #4015 翻回默认开 | changeset 只写新默认，没写运行中编辑 config、skills、AGENTS.md、agent 文件、mcp.json 不再自动生效；AGENTS.md 变更提醒随之失效，`/reload` 与 `/new` 不重读 AGENTS.md；review 未覆盖行为变化 | L1 有退路，但改了文件不生效也无任何信号，静默升 L2；changeset 没点明失去的行为，config 路径的退路无 guard 测试 |
-| prompt 删句子 | #3879、#3929 | "没有测试引用这句"被当成无影响证据 | L2 无退路，全体用户；行为公开可见，不算静默 |
+| prompt 删句子 | #3879、#3929 | “没有测试引用这句”被当成无影响证据 | L2 无退路，全体用户；行为公开可见，不算静默 |
 | 重构丢功能 | #2961 引入，#3081、#3167 用户报告，#3183 修复 | 重构删掉了 ACP 本地执行兜底与 stdio MCP 接受，文档承诺仍在 | L3，功能整体不可用，ACP 人群，报错响亮但无退路 |
 | 移植漏项 | #3498、#3098、#3250、#3431、#3820 | v1 路径有、v2 路径没有：env 变量、上下文用量、卡片字段、hook、legacy flag；没人列过旧路径功能清单 | L2 无退路，配置被静默忽略升 L3 |
 | 修复引入时序变化 | #3471 合入后 34 分钟被 #3486 revert | 延迟装配改变了启动顺序 | 全体用户 |

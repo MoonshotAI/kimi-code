@@ -22,8 +22,8 @@ kimi <subcommand> [options]
 | `--stdin` | | 从 `stdin`（标准输入，程序读取管道或键盘输入的通道）读取 prompt 直到输入结束。仅可与 `--prompt` 一起使用 |
 | `--file <file-path>` | | 从 UTF-8 文本文件读取 prompt。相对路径按当前工作目录解析。仅可与 `--prompt` 一起使用 |
 | `--output-format <format>` | | 设置非交互输出格式，支持 `text` 与 `stream-json`。仅可与 `--prompt` 一起使用，默认 `text` |
-| `--yolo` | `-y` | 以 "Ask When Needed" 模式启动：常规修改和命令自动完成；高危操作、提问和计划仍会问你 |
-| `--auto` | | 以 "Never Ask" 模式启动：所有操作和判断自动完成，只有计划模式下的计划会等你审阅 |
+| `--yolo` | `-y` | 以“Ask When Needed”模式启动：常规修改和命令自动完成；高危操作、提问和计划仍会问你 |
+| `--auto` | | 以“Never Ask”模式启动：所有操作和判断自动完成，只有计划模式下的计划会等你审阅 |
 | `--plan` | | 以计划模式启动新会话，AI 会优先使用只读工具进行探索和规划 |
 | `--skills-dir <dir>` | | 从指定目录加载 Skills，替换自动发现的用户和项目目录。可重复传入 |
 | `--agent <name>` | | 以指定 Agent 作为 main agent 启动新会话。不能与 `--session`/`--continue` 同时使用 |
@@ -42,7 +42,7 @@ kimi <subcommand> [options]
 
 以下组合会在启动时被拒绝：
 
-- `--continue` 与 `--session` 互斥——两者都表示 "恢复历史会话"
+- `--continue` 与 `--session` 互斥——两者都表示“恢复历史会话”
 - `--yolo` 和 `--auto` 互斥——两种权限模式互斥
 - `--prompt` 不能与 `--yolo`、`--auto` 或 `--plan` 同时使用——非交互模式固定使用 `auto` 权限
 - `--output-format` 只能与 `--prompt` 一起使用
@@ -55,7 +55,7 @@ kimi <subcommand> [options]
 
 非交互模式下没人能审阅计划，所以新会话不应用 `default_plan_mode`。恢复已经处于计划模式的会话时照常运行，会话仍在计划模式中，但计划无法在非交互模式下批准，会等你下次用 `kimi -r` 打开会话时审阅。
 
-恢复会话时，可以通过 `--auto`、`--yolo` 或 `--plan` 覆盖原会话保存的权限或计划模式。例如，`kimi --continue --auto` 会恢复最近会话并切换到 "Never Ask" 模式。
+恢复会话时，可以通过 `--auto`、`--yolo` 或 `--plan` 覆盖原会话保存的权限或计划模式。例如，`kimi --continue --auto` 会恢复最近会话并切换到“Never Ask”模式。
 
 ## 典型用法
 
@@ -466,7 +466,7 @@ kimi provider catalog list anthropic
 
 #### `kimi provider catalog add <providerId>`
 
-按 id 从 catalog 直接导入一个已知供应商，协议类型、base URL、模型信息均由 catalog 提供，只需提供 API key。catalog 未声明协议的供应商（如 xai、openrouter 这类厂商专用 SDK）按 OpenAI 兼容协议导入，并在输出中标注 "guessed"；catalog 未提供可用端点时需用 `--base-url` 显式指定。专有协议（如 Amazon Bedrock）无法导入。公共目录不可达时会回退到内置目录快照，离线或网络受限环境下也能导入。
+按 id 从 catalog 直接导入一个已知供应商，协议类型、base URL、模型信息均由 catalog 提供，只需提供 API key。catalog 未声明协议的供应商（如 xai、openrouter 这类厂商专用 SDK）按 OpenAI 兼容协议导入，并在输出中标注“guessed”；catalog 未提供可用端点时需用 `--base-url` 显式指定。专有协议（如 Amazon Bedrock）无法导入。公共目录不可达时会回退到内置目录快照，离线或网络受限环境下也能导入。
 
 | 参数 / 选项 | 说明 |
 | --- | --- |
