@@ -31,6 +31,8 @@ import {
 } from '#/app/managedPolicy/managedPolicy';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
+import { progressToolFields } from '#/agent/toolExecutor/toolFields';
 import { agentTaskInfo } from '#/features/task/agent/handler';
 import { IAgentTaskHistoryService } from '#/features/task/agent/taskService';
 import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
@@ -360,6 +362,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       if (event.type === 'turn.ended') this.prompts.settleEndedTurn(event.turnId);
       this.projectTaskEvent(event);
       this.journal.append(event);
+      this.projectExternalToolDelta(event);
       if ((event.type === 'tool.async_ended' || (event.type === 'tool.ended' && !event.detached)) && event.taskId !== undefined) {
         this.toolExecutor.release(event.taskId);
         this.acpTurnRunner?.release(event.taskId);
@@ -792,6 +795,23 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         ? { ...current, status: 'failed' as const }
         : current;
     this.taskLifecycle.terminated(info);
+  }
+
+  private projectExternalToolDelta(event: LoopEmitted): void {
+    if (event.type !== 'tool.delta') return;
+    const handler = this.acpTurnRunner?.handlerForCall(event.toolCallId);
+    if (handler === undefined) return;
+    void this.dispatcher.dispatch(new ToolUpdated({
+      agentId: this.scopeContext.agentId,
+      origin: 'loop',
+      turnId: event.turnId,
+      toolCallId: event.toolCallId,
+      taskId: event.taskId ?? handler.taskId,
+      status: event.status,
+      detached: event.detached,
+      fields: progressToolFields(event.fields),
+      ...(event.output === undefined ? {} : { output: event.output }),
+    }));
   }
 
   private dropTaskNotification(taskId: string): void {
