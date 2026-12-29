@@ -33,6 +33,7 @@ import type { LoopJournalSnapshot } from './journal';
 
 export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   private state: { readonly profile?: ProfileBindingSnapshot; readonly bound: boolean } = { bound: false };
+  private initialModelBinding: Promise<void> | undefined;
   private activeToolNamesOverlay: readonly string[] | undefined;
 
   constructor(
@@ -190,9 +191,16 @@ export class AgentLoopProfileAdapter implements EffectiveProfileReader {
   }
 
   async setModel(alias: string): Promise<ProfileSetModelResult> {
+    while (this.initialModelBinding !== undefined) await this.initialModelBinding;
     const result = this.profile.resolveModel(alias);
     if (this.state.profile?.profileName === undefined) {
-      await this.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: alias });
+      const binding = this.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: alias });
+      this.initialModelBinding = binding.catch(() => undefined);
+      try {
+        await binding;
+      } finally {
+        this.initialModelBinding = undefined;
+      }
       this.telemetry.track2('model_switch', { model: alias });
     } else if (this.state.profile.modelAlias !== alias) {
       this.update({ modelAlias: alias });

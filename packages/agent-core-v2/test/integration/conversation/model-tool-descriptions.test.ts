@@ -1,5 +1,6 @@
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { agent as subagent, say } from '@moonshot-ai/testkit/model';
-import { expect, test as base } from 'vitest';
+import { expect, test as base, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -182,6 +183,59 @@ test('freezes only inline built-in descriptions at first bind and keeps model-sp
   expect(second.tools.filter((tool) => tool.name !== 'Agent')).toEqual(
     first.tools.filter((tool) => tool.name !== 'Agent'),
   );
+});
+
+test('keeps both instructions from the first model when selections overlap', async ({ agent, model, onTestFinished }) => {
+  const started = deferred();
+  const release = deferred();
+  const prompts = vi.spyOn(agent.get(IModelSystemPromptService), 'resolveForModel')
+    .mockImplementation(async ({ spec }) => {
+      started.resolve();
+      await release.promise;
+      return {
+        configVersion: 7,
+        systemPrompt: `Instructions for ${spec.name}`,
+        toolDescriptions: new Map([['Bash', `Shell for ${spec.name}`]]),
+      };
+    });
+  onTestFinished(() => prompts.mockRestore());
+
+  const first = agent.rpc.setModel({ model: 'fast' });
+  await started.promise;
+  const second = agent.rpc.setModel({ model: 'pro' });
+  release.resolve();
+  await Promise.all([first, second]);
+
+  model.script(say('Done.'));
+  await turn(agent);
+  const request = model.requests('main')[0]!.view;
+  expect(request.model).toBe('k3.1-pro');
+  expect(request.system).toBe('Instructions for k3.2-flash');
+  expect(request.tools.find((tool) => tool.name === 'Bash')?.description).toBe('Shell for k3.2-flash');
+});
+
+test('lets the next selection bind when the first binding fails', async ({ agent, model, onTestFinished }) => {
+  const prompts = vi.spyOn(agent.get(IModelSystemPromptService), 'resolveForModel')
+    .mockRejectedValueOnce(new Error('Binding failed'))
+    .mockResolvedValueOnce({
+      configVersion: 7,
+      systemPrompt: 'Pro instructions.',
+      toolDescriptions: new Map([['Bash', 'Pro shell.']]),
+    });
+  onTestFinished(() => prompts.mockRestore());
+
+  const first = agent.rpc.setModel({ model: 'fast' });
+  const second = agent.rpc.setModel({ model: 'pro' });
+  const third = agent.rpc.setModel({ model: 'fast' });
+  await expect(first).rejects.toThrow('Binding failed');
+  await Promise.all([second, third]);
+
+  model.script(say('Done.'));
+  await turn(agent);
+  const request = model.requests('main')[0]!.view;
+  expect(request.model).toBe('k3.2-flash');
+  expect(request.system).toBe('Pro instructions.');
+  expect(request.tools.find((tool) => tool.name === 'Bash')?.description).toBe('Pro shell.');
 });
 
 test.for(['before', 'after'] as const)('resumes a /model binding %s the first turn', async (when, { agent, model, onTestFinished }) => {
