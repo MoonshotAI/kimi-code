@@ -271,7 +271,8 @@ describe('server-v2 /api/v1/sessions', () => {
         'support_efforts = ["low", "high"]',
         'default_effort = "low"',
         '',
-      ].join('\n'),
+      ].join('\n') +
+        '\n[prompt_prediction]\nenabled = false\n',
       'utf-8',
     );
     await mkdir(join(dir, 'agents'), { recursive: true });
@@ -1537,7 +1538,8 @@ describe('server-v2 /api/v1/sessions', () => {
         'storage = "file"',
         'key = "kimi-code"',
         '',
-      ].join('\n'),
+      ].join('\n') +
+        '\n[prompt_prediction]\nenabled = false\n',
       'utf-8',
     );
 
@@ -2634,7 +2636,8 @@ describe('server-v2 /api/v1/sessions', () => {
         '[watch]',
         'enabled = false',
         '',
-      ].join('\n'),
+      ].join('\n') +
+        '\n[prompt_prediction]\nenabled = false\n',
       'utf-8',
     );
     server = await startServer({
@@ -2745,7 +2748,12 @@ describe('server-v2 /api/v1/sessions', () => {
       'enabled = false',
       '',
     ].join('\n');
-    await writeFile(join(home as string, 'config.toml'), configToml, 'utf-8');
+    await writeFile(
+      join(home as string, 'config.toml'),
+      configToml +
+        '\n[prompt_prediction]\nenabled = false\n',
+      'utf-8'
+    );
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -4301,11 +4309,16 @@ describe('server-v2 /api/v1/sessions', () => {
   it('derives the session title from the first prompt submitted via /api/v1', async () => {
     await restartWithFreshHome();
     const cwd = home as string;
-    await writeFile(join(cwd, 'config.toml'), [
+    await writeFile(
+      join(cwd, 'config.toml'),
+      [
       'default_model = "stub"', '', '[providers.stub]', 'type = "openai"',
       'base_url = "http://127.0.0.1:9999"', 'api_key = "stub"', '',
       '[models.stub]', 'provider = "stub"', 'model = "stub"', 'max_context_size = 1000', '',
-    ].join('\n'), 'utf-8');
+    ].join('\n') +
+        '\n[prompt_prediction]\nenabled = false\n',
+      'utf-8'
+    );
     const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
     const id = created.body.data.id;
     expect(created.body.data.title).toBe('');
@@ -4507,7 +4520,8 @@ describe('server-v2 /api/v1/sessions status context window', () => {
         'max_context_size = 131072',
         'display_name = "Kimi K2"',
         '',
-      ].join('\n'),
+      ].join('\n') +
+        '\n[prompt_prediction]\nenabled = false\n',
       'utf-8',
     );
     server = await startServer({
@@ -4647,7 +4661,12 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
   beforeAll(async () => {
     vi.stubEnv(READ_MODEL_ENV, '1');
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-rm-'));
-    await writeFile(join(home, 'config.toml'), READ_MODEL_CONFIG, 'utf8');
+    await writeFile(
+      join(home, 'config.toml'),
+      READ_MODEL_CONFIG +
+        '\n[prompt_prediction]\nenabled = false\n',
+      'utf8'
+    );
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -4837,7 +4856,8 @@ describe('server-v2 /api/v1/sessions:btw', () => {
         'model = "fake-model"',
         'max_context_size = 131072',
         '',
-      ].join('\n'),
+      ].join('\n') +
+        '\n[prompt_prediction]\nenabled = false\n',
       'utf-8',
     );
     server = await startServer({
@@ -5135,7 +5155,8 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
         'model = "fake-model"',
         'max_context_size = 131072',
         '',
-      ].join('\n'),
+      ].join('\n') +
+        '\n[prompt_prediction]\nenabled = false\n',
       'utf-8',
     );
     server = await startServer({
@@ -5877,6 +5898,7 @@ kapTest('a session whose saved model was removed opens with history and a model 
   model.script(say('history from removed model'));
   const baseConfig = fakeModelConfig(model);
   await kap.writeConfig({
+    promptPrediction: { enabled: false },
     ...baseConfig,
     defaultModel: 'old',
     models: {
@@ -5893,7 +5915,7 @@ kapTest('a session whose saved model was removed opens with history and a model 
   expect(liveState).toMatchObject({ model: 'old', profile_revision: expect.any(Number) });
   expect(liveState.missing_model).toBeUndefined();
 
-  await kap.writeConfig(baseConfig);
+  await kap.writeConfig({ ...baseConfig, promptPrediction: { enabled: false } });
   modelFrames.length = 0;
   await kap.restart();
   expect(JSON.stringify(await kap.turns(session.id))).toContain('history from removed model');
@@ -5933,6 +5955,7 @@ kapTest('a session whose saved model was removed opens with history and a model 
 kapTest('pushes missing_model to a connected client when the saved model is removed from the config', { timeout: 30_000 }, async ({ kap, model }) => {
   const baseConfig = fakeModelConfig(model);
   await kap.writeConfig({
+    promptPrediction: { enabled: false },
     ...baseConfig,
     models: {
       ...baseConfig.models,
@@ -5947,7 +5970,7 @@ kapTest('pushes missing_model to a connected client when the saved model is remo
   await socket.subscribe(session.id);
   const live = await socket.waitFor((frame) => isMainAgentFrame(frame) && frame['model'] === 'old');
 
-  await kap.writeConfig(baseConfig);
+  await kap.writeConfig({ ...baseConfig, promptPrediction: { enabled: false } });
   await kap.server.core.accessor.get(IConfigService).reload();
 
   const removed = await socket.waitFor((frame) => isMainAgentFrame(frame) && frame['missing_model'] === 'old');
@@ -5960,6 +5983,7 @@ kapTest('reports missing_model instead of failing when the saved model points at
   const baseConfig = fakeModelConfig(model);
   const orphan = { provider: 'gone', model: 'old-model', maxContextSize: 100000 };
   await kap.writeConfig({
+    promptPrediction: { enabled: false },
     ...baseConfig,
     providers: { ...baseConfig.providers, gone: { type: 'openai', baseUrl: model.baseUrl, apiKey: 'gone-key' } },
     models: { ...baseConfig.models, old: orphan },
@@ -5972,7 +5996,7 @@ kapTest('reports missing_model instead of failing when the saved model points at
   await socket.subscribe(session.id);
   await socket.waitFor((frame) => isMainAgentFrame(frame) && frame['model'] === 'old');
 
-  await kap.writeConfig({ ...baseConfig, models: { ...baseConfig.models, old: orphan } });
+  await kap.writeConfig({ ...baseConfig, models: { ...baseConfig.models, old: orphan }, promptPrediction: { enabled: false } });
   await kap.server.core.accessor.get(IConfigService).reload();
 
   const orphaned = await socket.waitFor((frame) => isMainAgentFrame(frame) && frame['missing_model'] === 'old');
@@ -5986,6 +6010,7 @@ kapTest('a session with no default model opens with no displayed model and a mod
   model.script(say('history without a default model'));
   const baseConfig = fakeModelConfig(model);
   await kap.writeConfig({
+    promptPrediction: { enabled: false },
     ...baseConfig,
     defaultModel: 'old',
     models: {
@@ -5998,7 +6023,7 @@ kapTest('a session with no default model opens with no displayed model and a mod
   await kap.prompt(session.id, 'history without a default model', { model: 'old' });
   await kap.waitIdle(session.id);
 
-  await kap.writeConfig({ ...baseConfig, defaultModel: undefined });
+  await kap.writeConfig({ ...baseConfig, defaultModel: undefined, promptPrediction: { enabled: false } });
   modelFrames.length = 0;
   await kap.restart();
   expect(JSON.stringify(await kap.turns(session.id))).toContain('history without a default model');

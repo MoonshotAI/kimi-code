@@ -115,6 +115,7 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | [`thinking`](#thinking) | `table` | — | Default parameters for Thinking mode |
 | [`loop_control`](#loop-control) | `table` | — | Agent loop control parameters |
 | [`auto_review`](#auto-review) | `table` | — | Experimental LLM review in Ask When Needed and Never Ask modes |
+| [`prompt_prediction`](#prompt-prediction) | `table` | `{ enabled: true }` | Next-prompt suggestions shown as an input-box placeholder |
 | [`task`](#task) | `table` | — | Background task and Tower agent runtime parameters; `background` is the legacy section name |
 | [`tools`](#tools) | `table` | — | Global tool switch |
 | [`skills`](#skills) | `table` | — | Disable Skills by name or path |
@@ -431,6 +432,19 @@ Review requests resolve thinking effort independently of the main loop and globa
 [auto_review]
 model = "kimi-code/kimi-for-coding-highspeed"
 timeout_ms = 30000
+```
+
+## `prompt_prediction`
+
+`prompt_prediction` controls next-prompt suggestions after a main agent turn completes normally (shown as a placeholder in an empty input box). It is enabled by default. In the TUI press `Tab` or `→` to insert a suggestion; in the desktop app and web UI you can also toggle it under **Settings > Agent & Sessions > Composer** (same setting, applied immediately). Non-interactive mode (`kimi -p`) and cancelled, failed, or blocked turns do not produce suggestions.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | `true` | Whether to predict the next prompt once a turn finishes and the session is idle; set to `false` to turn it off |
+
+```toml
+[prompt_prediction]
+enabled = false
 ```
 
 ## `token_counting`

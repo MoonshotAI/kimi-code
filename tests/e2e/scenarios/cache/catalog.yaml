@@ -1381,6 +1381,11 @@ sources:
     entries: [A8]
 
   - kind: config
+    name: promptPrediction
+    affects: nothing
+    reason: Whether the separate next-prompt prediction request runs; main loop requests are unchanged.
+
+  - kind: config
     name: providers
     affects: request
     entries: [B3]

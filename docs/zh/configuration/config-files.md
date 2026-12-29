@@ -115,6 +115,7 @@ timeout = 5
 | [`thinking`](#thinking) | `table` | — | Thinking 模式默认参数 |
 | [`loop_control`](#loop-control) | `table` | — | Agent 循环控制参数 |
 | [`auto_review`](#auto-review) | `table` | — | "Ask When Needed" 和 "Never Ask" 模式下的实验性 LLM 复核 |
+| [`prompt_prediction`](#prompt-prediction) | `table` | `{ enabled: true }` | 下一条提示词预测（空输入框中的占位建议） |
 | [`task`](#task) | `table` | — | 后台任务与 Tower Agent 运行参数；`background` 为 legacy 配置节名称 |
 | [`tools`](#tools) | `table` | — | 全局工具开关 |
 | [`skills`](#skills) | `table` | — | 按名称或路径禁用 Skill |
@@ -430,6 +431,19 @@ Anthropic 官方 SDK 会拒绝预计生成时间超过 10 分钟的非流式请�
 [auto_review]
 model = "kimi-code/kimi-for-coding-highspeed"
 timeout_ms = 30000
+```
+
+## `prompt_prediction`
+
+`prompt_prediction` 控制主 Agent 正常完成轮次后的下一条提示词预测（显示为空输入框的占位建议），默认开启。TUI 中按 `Tab` 或 `→` 填入建议；桌面端和 Web UI 也可以在 **设置 > 智能体与会话 > 输入框** 中开关（对应同一个配置项，修改后立即生效）。非交互模式（`kimi -p`）、已取消、失败或阻塞的轮次不会生成预测。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | `true` | 是否在轮次结束且会话空闲时预测下一条提示词；设为 `false` 关闭 |
+
+```toml
+[prompt_prediction]
+enabled = false
 ```
 
 ## `token_counting`

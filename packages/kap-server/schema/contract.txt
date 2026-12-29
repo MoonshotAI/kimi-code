@@ -210,6 +210,8 @@ GET /api/v1/config response 200.data.models: object optional
 GET /api/v1/config response 200.data.models{*}: any optional
 GET /api/v1/config response 200.data.permission: any optional
 GET /api/v1/config response 200.data.plan_mode: boolean optional
+GET /api/v1/config response 200.data.prompt_prediction.enabled: boolean optional
+GET /api/v1/config response 200.data.prompt_prediction: object closed optional
 GET /api/v1/config response 200.data.providers: object default={}
 GET /api/v1/config response 200.data.providers{*}.api_key_env: string optional
 GET /api/v1/config response 200.data.providers{*}.base_url: string optional
@@ -2113,6 +2115,8 @@ POST /api/v1/config request.models: object optional
 POST /api/v1/config request.models{*}: any optional
 POST /api/v1/config request.permission: any optional
 POST /api/v1/config request.plan_mode: boolean optional
+POST /api/v1/config request.prompt_prediction.enabled: boolean optional
+POST /api/v1/config request.prompt_prediction: object optional
 POST /api/v1/config request.providers: object optional
 POST /api/v1/config request.providers{*}: any optional
 POST /api/v1/config request.secondary_model: any optional
@@ -2147,6 +2151,8 @@ POST /api/v1/config response 200<code=0>.data.models: object optional
 POST /api/v1/config response 200<code=0>.data.models{*}: any optional
 POST /api/v1/config response 200<code=0>.data.permission: any optional
 POST /api/v1/config response 200<code=0>.data.plan_mode: boolean optional
+POST /api/v1/config response 200<code=0>.data.prompt_prediction.enabled: boolean optional
+POST /api/v1/config response 200<code=0>.data.prompt_prediction: object closed optional
 POST /api/v1/config response 200<code=0>.data.providers: object default={}
 POST /api/v1/config response 200<code=0>.data.providers{*}.api_key_env: string optional
 POST /api/v1/config response 200<code=0>.data.providers{*}.base_url: string optional
@@ -5932,6 +5938,8 @@ ws server message session_event<config>.config.models: object optional
 ws server message session_event<config>.config.models{*}: any optional
 ws server message session_event<config>.config.permission: any optional
 ws server message session_event<config>.config.plan_mode: boolean optional
+ws server message session_event<config>.config.prompt_prediction.enabled: boolean optional
+ws server message session_event<config>.config.prompt_prediction: object optional
 ws server message session_event<config>.config.providers: object default={} optional
 ws server message session_event<config>.config.providers{*}.api_key_env: string optional
 ws server message session_event<config>.config.providers{*}.base_url: string optional

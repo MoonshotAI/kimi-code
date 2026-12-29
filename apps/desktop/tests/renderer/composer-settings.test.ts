@@ -32,7 +32,7 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 6; i++) await nextTick();
 }
 
-async function mountSettings() {
+async function mountSettings(options?: { config?: import('../../src/renderer/core/api/types').AppConfig | null; onUpdateConfig?: (patch: unknown) => void }) {
   vi.stubGlobal('kimiDesktop', undefined);
   const { IconResolverKey } = await import('../../src/renderer/ui');
   const { KimiI18nKey } = await import('../../src/renderer/i18n');
@@ -56,7 +56,9 @@ async function mountSettings() {
         fontScale: 'medium',
         notify: false,
         notifySound: false,
+        config: options?.config ?? null,
         onFetchUsage: async () => ({ kind: 'error' }) as never,
+        ...(options?.onUpdateConfig === undefined ? {} : { onUpdateConfig: options.onUpdateConfig }),
       }),
   });
   app.use(i18n);
@@ -115,4 +117,32 @@ describe('SettingsDialog Composer inline slash switch', () => {
     expect(remountedSwitch.getAttribute('aria-checked')).toBe('true');
     expect(localStorage.getItem(KEY)).toBe('1');
   }, 60_000);
+
+  it('toggles prompt prediction under Agent -> Composer and emits promptPrediction config patches', async () => {
+    const onUpdateConfig = vi.fn();
+    await mountSettings({ config: { providers: {} }, onUpdateConfig });
+    const composerSection = await openComposerSection();
+    const switchButton = () => composerSection.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="提示词预测"]',
+    )!;
+    expect(switchButton().getAttribute('aria-checked')).toBe('true');
+    expect(composerSection.textContent).toContain('回合结束且会话空闲时预测下一条提示词');
+
+    switchButton().click();
+    await flush();
+    expect(onUpdateConfig).toHaveBeenCalledWith({ promptPrediction: { enabled: false } });
+
+    app?.unmount();
+    app = null;
+    onUpdateConfig.mockClear();
+    await mountSettings({ config: { providers: {}, promptPrediction: { enabled: false } }, onUpdateConfig });
+    const disabledSection = await openComposerSection();
+    const disabledSwitch = disabledSection.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="提示词预测"]',
+    )!;
+    expect(disabledSwitch.getAttribute('aria-checked')).toBe('false');
+    disabledSwitch.click();
+    await flush();
+    expect(onUpdateConfig).toHaveBeenCalledWith({ promptPrediction: { enabled: true } });
+  });
 });

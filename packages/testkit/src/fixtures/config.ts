@@ -31,6 +31,7 @@ export interface KimiConfig {
   readonly providers?: Readonly<Record<string, ProviderConfig>>;
   readonly models?: Readonly<Record<string, ModelConfig>>;
   readonly loopControl?: Readonly<Record<string, TomlValue>>;
+  readonly promptPrediction?: Readonly<{ enabled?: boolean }>;
   readonly hooks?: readonly Readonly<Record<string, TomlValue>>[];
   readonly extra?: Readonly<Record<string, TomlValue>>;
   readonly raw?: string;
@@ -45,6 +46,7 @@ export function kimiConfigToml(config: KimiConfig): string {
   if (config.providers !== undefined) document['providers'] = mapValues(config.providers, providerTable);
   if (config.models !== undefined) document['models'] = mapValues(config.models, modelTable);
   if (config.loopControl !== undefined) document['loop_control'] = config.loopControl;
+  if (config.promptPrediction !== undefined) document['prompt_prediction'] = { ...config.promptPrediction };
   if (config.hooks !== undefined) document['hooks'] = config.hooks;
   const text = stringify(document);
   const body = text === '' || text.endsWith('\n') ? text : `${text}\n`;
@@ -71,6 +73,7 @@ export function mergeKimiConfig(base: KimiConfig, override: KimiConfig): KimiCon
     providers: { ...base.providers, ...override.providers },
     models: { ...base.models, ...override.models },
     loopControl: base.loopControl === undefined && override.loopControl === undefined ? undefined : { ...base.loopControl, ...override.loopControl },
+    promptPrediction: base.promptPrediction === undefined && override.promptPrediction === undefined ? undefined : { ...base.promptPrediction, ...override.promptPrediction },
     hooks: base.hooks === undefined && override.hooks === undefined ? undefined : [...(base.hooks ?? []), ...(override.hooks ?? [])],
     extra: { ...base.extra, ...override.extra },
     raw: [base.raw, override.raw].filter((part) => part !== undefined).join('\n') || undefined,

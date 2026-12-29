@@ -18,7 +18,7 @@ function messagesOf(view: ConversationView): string[][] {
 
 test('an open client reconnects by itself when the server is killed and restarted on its port, and keeps following the session', { timeout: 120_000 }, async ({ model, testHome }) => {
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, fakeModelConfig(model, { type: 'openai' }));
+  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), promptPrediction: { enabled: false } });
   const server = await KapProcess.start({ home: testHome });
   const states: boolean[] = [];
   const fatalErrors: string[] = [];

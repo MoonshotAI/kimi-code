@@ -41,7 +41,7 @@ test('closing the server mid-turn ends an MCP server that outlives its input, th
   await model.listen();
   const home = await createTestHome('process-cleanup');
   try {
-    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), { defaultPermissionMode: 'yolo' }));
+    await writeKimiConfig(home.dataDir, { ...mergeKimiConfig(fakeModelConfig(model), { defaultPermissionMode: 'yolo' }), promptPrediction: { enabled: false } });
     await writeMcpConfig(join(home.dataDir, 'mcp.json'), { probe: fakeMcpServer('probe', { tools: [{ name: 'ping' }], outliveStdin: true }) });
     const server = await KapProcess.start({ home });
     try {
@@ -100,10 +100,10 @@ test.for(([
   const pidFile = join(home.workspace, 'server.pid');
   let pid = 0;
   try {
-    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), {
+    await writeKimiConfig(home.dataDir, { ...mergeKimiConfig(fakeModelConfig(model), {
       defaultPermissionMode: 'yolo',
       extra: { task: { keep_alive_on_exit: keepAlive } },
-    }));
+    }), promptPrediction: { enabled: false } });
     const server = await KapProcess.start({ home });
     try {
       const { id } = await server.createSession();
@@ -136,7 +136,7 @@ test.runIf(systemTracksLeftoversByProcessGroup)('a server started with & stays u
   const home = await createTestHome('reloaded-leftover-process');
   let pid = 0;
   try {
-    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), { defaultPermissionMode: 'yolo' }));
+    await writeKimiConfig(home.dataDir, { ...mergeKimiConfig(fakeModelConfig(model), { defaultPermissionMode: 'yolo' }), promptPrediction: { enabled: false } });
     const server = await KapProcess.start({ home });
     try {
       const { id } = await server.createSession();
@@ -175,10 +175,10 @@ async function withTickingCommand(
   const ticks = (): Promise<number> => numberIn('ticks');
   let pid = 0;
   try {
-    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), {
+    await writeKimiConfig(home.dataDir, { ...mergeKimiConfig(fakeModelConfig(model), {
       defaultPermissionMode: 'yolo',
       extra: { task: { keep_alive_on_exit: keepAlive } },
-    }));
+    }), promptPrediction: { enabled: false } });
     const server = await KapProcess.start({ home });
     try {
       const { id } = await server.createSession();
@@ -254,10 +254,10 @@ test.for([true, false])('a background command after kimi -p exits without waitin
   const pidFile = join(home.workspace, 'server.pid');
   let pid = 0;
   try {
-    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), {
+    await writeKimiConfig(home.dataDir, { ...mergeKimiConfig(fakeModelConfig(model), {
       defaultPermissionMode: 'yolo',
       extra: { task: { keep_alive_on_exit: keepAlive, print_background_mode: 'exit' } },
-    }));
+    }), promptPrediction: { enabled: false } });
     model.script(
       bash({ command: `${WRITE_SYSTEM_PID}; until [ -e stop ]; do sleep 0.2; done`, run_in_background: true, description: 'Serve requests' }),
       bash('until [ -s server.pid ]; do sleep 0.1; done'),

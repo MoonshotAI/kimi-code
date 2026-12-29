@@ -178,6 +178,7 @@ interface MessageDriver {
   state: TUIState & { editor: CustomEditor };
   btwPanelController: KimiTUI['btwPanelController'];
   surveyController: SurveyController;
+  isPromptPredictionEnabled: KimiTUI['isPromptPredictionEnabled'];
   streamingUI: StreamingUIController;
   sessionReplay: SessionReplayRenderer;
   pluginCommandMap: Map<string, string>;
@@ -273,6 +274,7 @@ function makeSession(overrides: Record<string, unknown> = {}) {
     model: 'k2',
     summary: { title: null },
     prompt: vi.fn(async (_input: unknown) => {}),
+    predictNextPrompt: vi.fn(async () => null as string | null),
     compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'compact' as const })),
     steer: vi.fn(async () => {}),
     init: vi.fn(async () => {}),
@@ -384,6 +386,7 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
       models: {
         k2: { model: 'moonshot-v1', maxContextSize: 100 },
       },
+      promptPrediction: { enabled: false },
     })),
     setConfig: vi.fn(async () => ({ providers: {} })),
     resolveSessionEnvironment: vi.fn(async (options: { environmentId?: string; environmentCwd?: string }) => ({ environmentId: options.environmentId ?? 'local', cwd: options.environmentCwd })),
@@ -9524,6 +9527,9 @@ provider = "stub"
 model = "stub"
 max_context_size = 262144
 capabilities = ["image_in", "video_in"]
+
+[prompt_prediction]
+enabled = false
 `,
       'utf-8',
     );
@@ -9619,6 +9625,9 @@ api_key = "test-key"
 provider = "stub"
 model = "stub"
 max_context_size = 262144
+
+[prompt_prediction]
+enabled = false
 `,
       'utf-8',
     );
@@ -18761,18 +18770,18 @@ describe('KimiTUI session rating survey', () => {
 
   it('refreshes experimental feature snapshot when the experimental config section changes', async () => {
     let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
-    let promptPredictionEnabled = false;
+    let notifyUserEnabled = false;
     const getExperimentalFeatures = vi.fn(async () => [
       {
-        id: 'prompt_prediction',
-        title: 'Prompt prediction',
-        description: 'Predict the next prompt.',
+        id: 'notify_user',
+        title: 'Notify user',
+        description: 'Notify the user.',
         stage: 'experimental' as const,
-        effectTiming: 'immediate' as const,
-        env: 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION',
-        enabled: promptPredictionEnabled,
-        active: promptPredictionEnabled,
-        source: promptPredictionEnabled ? ('config' as const) : ('default' as const),
+        effectTiming: 'next-session' as const,
+        env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
+        enabled: notifyUserEnabled,
+        active: notifyUserEnabled,
+        source: notifyUserEnabled ? ('config' as const) : ('default' as const),
       },
     ]);
     try {
@@ -18785,18 +18794,41 @@ describe('KimiTUI session rating survey', () => {
           },
         ),
       });
-      expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false);
+      expect(isExperimentalFlagEnabled('notify_user')).toBe(false);
 
-      promptPredictionEnabled = true;
-      listener?.({ domain: 'experimental', value: { prompt_prediction: true } });
-      await vi.waitFor(() => expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(true));
+      notifyUserEnabled = true;
+      listener?.({ domain: 'experimental', value: { notify_user: true } });
+      await vi.waitFor(() => expect(isExperimentalFlagEnabled('notify_user')).toBe(true));
 
-      promptPredictionEnabled = false;
-      listener?.({ domain: 'experimental', value: { prompt_prediction: false } });
-      await vi.waitFor(() => expect(isExperimentalFlagEnabled('prompt_prediction')).toBe(false));
+      notifyUserEnabled = false;
+      listener?.({ domain: 'experimental', value: { notify_user: false } });
+      await vi.waitFor(() => expect(isExperimentalFlagEnabled('notify_user')).toBe(false));
     } finally {
       setExperimentalFeatures([]);
     }
+  });
+
+  it('tracks promptPrediction config enabled state and section change events', async () => {
+    let listener: ((change: { domain: string; value: unknown }) => void) | undefined;
+    const { driver } = await makeDriver(makeSession(), {
+      getConfig: vi.fn(async () => ({ providers: {}, promptPrediction: { enabled: false } })),
+      onConfigSectionChanged: vi.fn(
+        (fn: (change: { domain: string; value: unknown }) => void) => {
+          listener = fn;
+          return vi.fn();
+        },
+      ),
+    });
+    await vi.waitFor(() => expect(driver.isPromptPredictionEnabled()).toBe(false));
+
+    listener?.({ domain: 'promptPrediction', value: { enabled: true } });
+    expect(driver.isPromptPredictionEnabled()).toBe(true);
+
+    listener?.({ domain: 'promptPrediction', value: { enabled: false } });
+    expect(driver.isPromptPredictionEnabled()).toBe(false);
+
+    listener?.({ domain: 'promptPrediction', value: {} });
+    expect(driver.isPromptPredictionEnabled()).toBe(true);
   });
 });
 

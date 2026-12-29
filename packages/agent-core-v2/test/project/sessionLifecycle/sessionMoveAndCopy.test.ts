@@ -53,7 +53,7 @@ describe('moving and copying a session', () => {
     homeDir = await mkdtemp(join(root, 'home-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+    await writeKimiConfig(homeDir, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo', promptPrediction: { enabled: false } });
     startApp();
   });
 

@@ -191,7 +191,7 @@ export async function openApp(options: OpenAppOptions = {}): Promise<RunningApp>
     await writeKimiConfig(
       home.dataDir,
       [
-        BASE_CONFIG,
+        { promptPrediction: { enabled: false }, ...BASE_CONFIG },
         fakeModelConfig(model, { capabilities: ['image_in'] }),
         options.config ?? {},
       ].reduce((merged, next) => mergeKimiConfig(merged, next)),

@@ -1497,6 +1497,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     defaultModel: wire.default_model,
     secondaryModel: wire.secondary_model as AppConfig['secondaryModel'],
     autoReview: isPlainAutoReview(wire['auto_review']),
+    promptPrediction: isPlainPromptPrediction(wire['prompt_prediction']),
     models: wire.models,
     thinking: wire.thinking as { enabled?: boolean; effort?: string } | undefined,
     planMode: wire.plan_mode,
@@ -1533,6 +1534,12 @@ function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
     ...(effort === undefined ? {} : { effort }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
   };
+}
+
+function isPlainPromptPrediction(raw: unknown): AppConfig['promptPrediction'] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const enabled = (raw as Record<string, unknown>)['enabled'];
+  return typeof enabled === 'boolean' ? { enabled } : {};
 }
 
 export function wireEventSessionId(wire: WireEvent): string {

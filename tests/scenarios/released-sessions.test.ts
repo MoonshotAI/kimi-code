@@ -26,7 +26,7 @@ const corpora = (await releasedCorpora()).filter((corpus) => recipeOf(corpus) ==
 async function installRich(corpus: ReleasedCorpus, testHome: TestHome, model: FakeModel): Promise<void> {
   await installCorpus(corpus, testHome);
   await model.listen();
-  await writeKimiConfig(testHome.dataDir, fakeModelConfig(model, { type: 'openai' }));
+  await writeKimiConfig(testHome.dataDir, { ...fakeModelConfig(model, { type: 'openai' }), promptPrediction: { enabled: false } });
   model.script(say(RICH_CONTINUE_ANSWER));
 }
 

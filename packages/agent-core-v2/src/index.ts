@@ -336,6 +336,7 @@ export * from '#/agent/modeMutex/modeMutex';
 export * from '#/features/btw/btw';
 export * from '#/features/btw/btwService';
 export * from '#/features/promptPrediction/promptPrediction';
+export * from '#/features/promptPrediction/configSection';
 export * from '#/features/promptPrediction/promptPredictionService';
 import '#/features/plan/profile/plan';
 export * from '#/features/plan/tools/exit-plan-mode/exit-plan-mode';

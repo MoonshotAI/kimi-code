@@ -59,6 +59,7 @@ async function setUp(model: FakeModel, home: TestHome): Promise<void> {
   await model.listen();
   await writeKimiConfig(home.dataDir, {
     ...fakeModelConfig(model),
+    promptPrediction: { enabled: false },
     hooks: [
       { event: 'UserPromptSubmit', matcher: 'forbidden', command: nodeShellCommand(`process.stderr.write('Not here.'); process.exit(2);`) },
       { event: 'UserPromptSubmit', matcher: 'slowly', command: nodeShellCommand(`require('node:fs').writeFileSync(${JSON.stringify(join(home.root, 'checking'))}, ''); setInterval(() => {}, 1000);`) },
