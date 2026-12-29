@@ -58,6 +58,15 @@
   overflow-wrap: anywhere;
 }
 
+.tp .btd-stack:has(> .bf-rows + .bf-chips):not(:has(> .btd-blocks, > .btd-error, > .btd-changes, > .bshot)) {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
+}
+.tp .btd-stack:has(> .bf-rows + .bf-chips):not(:has(> .btd-blocks, > .btd-error, > .btd-changes, > .bshot)) > :is(.bf-rows, .bf-chips) {
+  display: contents;
+}
+
 .tp .tp-body > .op {
   margin-top: var(--tool-panel-gap-block);
 }

@@ -92,7 +92,7 @@ function open(): void {
   max-width: 100%;
   padding: 0;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
   cursor: zoom-in;
 }
@@ -105,7 +105,7 @@ function open(): void {
   display: block;
   width: min(100%, calc(var(--browser-shot-max-height) * var(--bshot-aspect)));
   aspect-ratio: var(--bshot-ratio);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--color-fill-2);
   overflow: hidden;
 }
