@@ -1,10 +1,10 @@
 import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DaemonApiError, type GitStatusEntry, type KimiWebApi } from '../../../src/renderer/core/api';
+import { DaemonApiError, DaemonKimiWebApi, type GitStatusEntry, type KimiWebApi } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { changesScopeId, changesStore, changesViewKey, shownChangesScope, useChangesStore } from '../../../src/renderer/client/stores/changes';
-import { useChanges } from '../../../src/renderer/client/composables/useChanges';
+import { refreshChangesForSession, useChanges } from '../../../src/renderer/client/composables/useChanges';
 
 const apiMock = {
   getGitStatus: vi.fn(),
@@ -100,6 +100,65 @@ afterEach(() => {
 });
 
 describe('changesStore and useChanges', () => {
+  it('opens Changes and refreshes on demand while automatic reads wait behind busy background requests', async () => {
+    const api = new DaemonKimiWebApi({
+      origin: 'http://daemon.test',
+      identity: { clientId: 'test', clientName: 'test', clientVersion: '0', clientUiMode: 'test' },
+    });
+    initClientApi(api);
+    const release = deferred<void>();
+    const requests: string[] = [];
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const { pathname } = new URL(new Request(input, init).url);
+      requests.push(pathname);
+      if (!pathname.endsWith('/fs:git_status')) {
+        await release.promise;
+        return Response.json({ code: 0, data: { warnings: [] } });
+      }
+      return Response.json({ code: 0, data: {
+        branch: 'main', ahead: 0, behind: 0, additions: 1, deletions: 0, entries: { 'src/a.ts': 'modified' },
+      } });
+    });
+    const { loadChanges, refreshChanges, changeFilesOf } = useChanges();
+    const key = changesViewKey('s1');
+    const busy = [api.getSessionWarnings('s1'), api.getSessionWarnings('s2')];
+    try {
+      await vi.waitFor(() => expect(requests).toHaveLength(2));
+      const opening = loadChanges('s1');
+      await vi.waitFor(() => expect(changeFilesOf(key).map(file => file.path)).toEqual(['src/a.ts']));
+      expect(await opening).toBe(true);
+
+      refreshChangesForSession('s1');
+      const manual = refreshChanges('s1');
+      await vi.waitFor(() => expect(changesStore().viewOf(key).refreshing).toBe(false));
+      expect(await manual).toBe(true);
+      expect(requests.filter(path => path.endsWith('/fs:git_status'))).toHaveLength(2);
+    } finally {
+      release.resolve();
+      await Promise.all(busy);
+      api.dispose();
+      transport.mockRestore();
+    }
+  });
+
+  it('keeps the revision and status at the same priority on scope changes and automatic reloads', async () => {
+    const { selectScope, probeChanges } = useChanges();
+    const background: boolean[] = [];
+    let head = 'old';
+    apiMock.getGitStatus.mockImplementation(async (_sid, _input, options) => {
+      background.push(options?.background ?? true);
+      return baseStatus({ head });
+    });
+
+    await selectScope('s1', 'branch', { root: '/repo', baseRef: 'origin/main' });
+    expect(background).toEqual([false, false]);
+
+    head = 'new';
+    background.length = 0;
+    expect(await probeChanges('s1', { root: '/repo' })).toBe(true);
+    expect(background).toEqual([true, true, true]);
+  });
+
   it('loads detailed git status and derives uncommitted, staged and unstaged file lists', async () => {
     apiMock.getGitStatus.mockResolvedValue(baseStatus());
     const { loadChanges, changeFilesOf } = useChanges();
