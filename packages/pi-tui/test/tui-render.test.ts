@@ -1314,14 +1314,14 @@ describe("TUI steady-frame processed-line reuse", () => {
 		await terminal.waitForRender();
 
 		const writes = terminal.getWrites();
-		assert.ok(writes.includes("frame-b"), "changed line should be written");
+		assert.ok(terminal.getViewport().includes("frame-b"), "changed line should be written");
 		assert.ok(!writes.includes("static-"), "unchanged transcript lines must not be rewritten");
 		assert.ok(!writes.includes("\x1b[2J"), "no full clear for an in-viewport change");
 
 		tui.stop();
 	});
 
-	it("writes nothing but the cursor hide for an identical frame", async () => {
+	it("writes nothing for an identical frame", async () => {
 		const terminal = new LoggingVirtualTerminal(40, 10);
 		const tui = new TuiMainScreen(terminal);
 		const component = new TestComponent();
@@ -1334,8 +1334,7 @@ describe("TUI steady-frame processed-line reuse", () => {
 		tui.requestRender();
 		await terminal.waitForRender();
 
-		const writes = terminal.getWrites();
-		assert.strictEqual(writes.replaceAll("\x1b[?25l", ""), "");
+		assert.strictEqual(terminal.getWrites(), "");
 		tui.stop();
 	});
 
