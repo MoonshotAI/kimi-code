@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectThread, AppProjectThreadPullRequest, AppProjectWorktree } from '../../core/api';
 import { useIsMobile } from '../../client/composables';
 import { Icon } from '../../ui';
+import { useSessionHoverCard } from '../sidebar/useSessionHoverCard';
 import { pullRequestIcon } from '../worktree/sessionDirectoryDisplay';
 import MatchText from './MatchText.vue';
 import RoleIcon from './RoleIcon.vue';
+import ThreadHoverCard from './ThreadHoverCard.vue';
 import ThreadMark from './ThreadMark.vue';
 import { useLimitContinues } from './limitContinues';
 import { threadNote, threadRole, threadRoleName, threadStatusLabel, threadTime } from './threadPresentation';
@@ -50,18 +52,6 @@ const note = computed(() => threadNote(t, locale.value, props.thread, props.work
 const time = computed(() => threadTime(t, locale.value, props.thread.updatedAt, props.now));
 const statusLabel = computed(() => threadStatusLabel(t, props.thread.status));
 const browser = computed(() => props.thread.browser);
-const browserLabel = computed(() => {
-  if (!browser.value) return '';
-  const text = t(browser.value.control === 'user' ? 'projects.list.youControlBrowser' : 'projects.list.usingBrowser');
-  let host = '';
-  try {
-    host = browser.value.url ? new URL(browser.value.url).host : '';
-  } catch {
-    host = '';
-  }
-  return host ? `${text} · ${host}` : text;
-});
-const sharedLabel = computed(() => t('projects.place.sharedWith', { n: props.sharedCount }));
 const name = computed(() =>
   [props.thread.title, threadStatusLabel(t, props.thread.status), note.value?.text, roleName.value, time.value]
     .filter((part, index, all) => part && all.indexOf(part) === index)
@@ -98,21 +88,48 @@ function prLabel(pr: AppProjectThreadPullRequest): string {
   return state === '' ? prNumberLabel(pr) : `${prNumberLabel(pr)} ${state}`;
 }
 
-function prHint(pr: AppProjectThreadPullRequest): string {
-  return [pr.title, prLabel(pr)].filter(Boolean).join('\n');
-}
-
 function openPullRequest(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
+
+const {
+  open: hoverCardOpen,
+  cardStyle: hoverCardStyle,
+  setCardEl: setHoverCardEl,
+  scheduleOpen: scheduleHoverCard,
+  cancelClose: cancelHoverCardClose,
+  scheduleClose: scheduleHoverCardClose,
+  close: closeHoverCard,
+} = useSessionHoverCard({ side: 'left' });
+
+function onRowEnter(event: MouseEvent): void {
+  if (props.compact || props.menuOpen) return;
+  scheduleHoverCard(event.currentTarget as HTMLElement);
+}
+
+function onRowOpen(): void {
+  closeHoverCard();
+  emit('open');
+}
+
+function onRowContextMenu(event: MouseEvent): void {
+  closeHoverCard();
+  if (!props.compact) emit('menu', event);
+}
+
+watch(() => props.menuOpen, (isOpen) => {
+  if (isOpen) closeHoverCard();
+});
 </script>
 
 <template>
   <div
     class="thread-row"
     :class="{ 'is-active': active, 'is-compact': compact, 'is-menu-open': menuOpen, 'is-long-time': locale.startsWith('zh') }"
-    :data-hint="[thread.title, progressLine?.text ?? note?.text].filter(Boolean).join('\n')"
-    @contextmenu="!compact && emit('menu', $event)"
+    :data-hint="compact ? [thread.title, progressLine?.text ?? note?.text].filter(Boolean).join('\n') : undefined"
+    @contextmenu="onRowContextMenu"
+    @mouseenter="onRowEnter"
+    @mouseleave="scheduleHoverCardClose"
   >
     <component
       :is="option ? 'div' : 'button'"
@@ -125,7 +142,7 @@ function openPullRequest(url: string): void {
       :aria-label="name"
       :tabindex="option ? undefined : focusable ? 0 : -1"
       :data-thread-row="option ? undefined : thread.id"
-      @click="emit('open')"
+      @click="onRowOpen"
     />
     <template v-if="compact">
       <ThreadMark :status="thread.status" />
@@ -142,7 +159,7 @@ function openPullRequest(url: string): void {
       </span>
     </template>
     <template v-else>
-      <span class="thread-row-role" :data-hint="roleName || undefined" data-hint-whole @click="emit('open')">
+      <span class="thread-row-role" @click="onRowOpen">
         <RoleIcon :icon="role?.icon" :color="role?.color" :size="14" />
       </span>
       <span class="thread-row-name">
@@ -152,12 +169,11 @@ function openPullRequest(url: string): void {
           type="button"
           class="thread-row-side thread-row-browser"
           :aria-label="t('projects.list.openBrowser')"
-          :data-hint="browserLabel"
           :tabindex="focusable ? 0 : -1"
           @click.stop="emit('openBrowser', browser.browserId)"
         ><Icon name="globe" size="sm" /></button>
-        <span v-else-if="browser" class="thread-row-side is-still" :data-hint="browserLabel" @click.stop="emit('open')"><Icon name="globe" size="sm" /></span>
-        <span v-else-if="sharedCount > 1" class="thread-row-side is-still" :data-hint="sharedLabel" @click.stop="emit('open')"><Icon name="folder-closed" size="sm" /></span>
+        <span v-else-if="browser" class="thread-row-side is-still" @click.stop="onRowOpen"><Icon name="globe" size="sm" /></span>
+        <span v-else-if="sharedCount > 1" class="thread-row-side is-still" @click.stop="onRowOpen"><Icon name="folder-closed" size="sm" /></span>
       </span>
       <span class="thread-row-status">
         <span class="thread-status-dot" :class="'is-' + thread.status" aria-hidden="true" />
@@ -174,8 +190,6 @@ function openPullRequest(url: string): void {
           type="button"
           class="thread-row-pr"
           :class="`is-${pr.state ?? 'unknown'}`"
-          :data-hint="prHint(pr)"
-          data-hint-whole
           :tabindex="focusable ? 0 : -1"
           :aria-label="prLabel(pr)"
           @click.stop="openPullRequest(pr.url)"
@@ -186,6 +200,22 @@ function openPullRequest(url: string): void {
         <span v-if="extraPrCount > 0" class="thread-row-pr-extra">+{{ extraPrCount }}</span>
       </div>
     </template>
+    <Teleport to="body">
+      <Transition name="ui-menu-pop">
+        <ThreadHoverCard
+          v-if="hoverCardOpen && !compact"
+          :ref="setHoverCardEl"
+          :thread="thread"
+          :roles="roles"
+          :now="now"
+          :worktree="worktree"
+          :shared-count="sharedCount"
+          :style="hoverCardStyle"
+          @mouseenter="cancelHoverCardClose"
+          @mouseleave="scheduleHoverCardClose"
+        />
+      </Transition>
+    </Teleport>
   </div>
 </template>
 

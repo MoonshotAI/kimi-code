@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createApp, defineComponent, h, nextTick, reactive, ref, type Component } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppProjectThread } from '../../../src/renderer/core/api';
@@ -15,7 +18,9 @@ import ThreadSwitcher from '../../../src/renderer/features/projects/ThreadSwitch
 import ThreadTitle from '../../../src/renderer/features/projects/ThreadTitle.vue';
 import ThreadRow from '../../../src/renderer/features/projects/ThreadRow.vue';
 import ThreadRowChunks from '../../../src/renderer/features/projects/ThreadRowChunks.vue';
+import ThreadHoverCard from '../../../src/renderer/features/projects/ThreadHoverCard.vue';
 import { threadNote, threadPlace, threadTime } from '../../../src/renderer/features/projects/threadPresentation';
+import { cleanup as cleanupDom, render as renderDom } from './helpers/dom';
 
 const fixture = atlasProjectFixture();
 const { threads } = fixture;
@@ -69,6 +74,8 @@ const press = (target: Element, key: string): void => {
 
 afterEach(() => {
   while (mounted.length > 0) mounted.pop()!();
+  cleanupDom();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -256,22 +263,31 @@ describe('three-line thread row', () => {
     return { host, events };
   }
 
-  it('puts a text-free role icon with tooltip, title, status dot + label, and time on row 1 without a more button', () => {
-    const thread = projectThreadFixture({ id: 'r1', title: 'Build three lines', status: 'working', role: role.id });
+  it('puts a text-free role icon, title, status dot + label, and time on row 1 without a more button or inline hints', () => {
+    const thread = projectThreadFixture({
+      id: 'r1',
+      title: 'Build three lines',
+      status: 'working',
+      role: role.id,
+      pullRequests: [{ url: 'https://github.com/acme/repo/pull/5', kind: 'pr', number: 5, title: 'Five', state: 'open' }],
+    });
     const { host, events } = mountRow(thread);
     const row = host.querySelector<HTMLElement>('.thread-row')!;
-    const kids = [...row.children].map((el) => el.classList[0]);
+    const kids = [...row.children].map((el) => el.classList[0]).filter((name) => name !== undefined);
     expect(kids).toEqual([
       'thread-row-main',
       'thread-row-role',
       'thread-row-name',
       'thread-row-status',
       'thread-row-end',
+      'thread-row-prs',
     ]);
     const roleCell = row.querySelector<HTMLElement>('.thread-row-role')!;
     expect(roleCell.textContent).toBe('');
-    expect(roleCell.dataset['hint']).toBe('Writing');
-    expect(roleCell.hasAttribute('data-hint-whole')).toBe(true);
+    expect(row.hasAttribute('data-hint')).toBe(false);
+    expect(row.hasAttribute('data-hint-whole')).toBe(false);
+    expect(row.querySelector('[data-hint]')).toBeNull();
+    expect(roleCell.hasAttribute('data-hint-whole')).toBe(false);
     expect(roleCell.querySelector('.role-icon')).not.toBeNull();
     expect(row.querySelector('.thread-row-title')!.textContent).toBe('Build three lines');
     expect(row.querySelector('.thread-status-dot')!.classList.contains('is-working')).toBe(true);
@@ -334,8 +350,8 @@ describe('three-line thread row', () => {
     expect(tags[0]!.textContent).toBe('#1241 Open');
     expect(tags[0]!.classList.contains('is-open')).toBe(true);
     expect(tags[0]!.querySelector('.thread-row-pr-icon svg')!.getAttribute('data-icon')).toBe('git-pull-request');
-    expect(tags[0]!.dataset['hint']).toContain('Add badges');
-    expect(tags[0]!.hasAttribute('data-hint-whole')).toBe(true);
+    expect(tags[0]!.hasAttribute('data-hint')).toBe(false);
+    expect(tags[0]!.hasAttribute('data-hint-whole')).toBe(false);
 
     expect(tags[1]!.textContent).toBe('!45 Merged');
     expect(tags[1]!.classList.contains('is-merged')).toBe(true);
@@ -356,6 +372,112 @@ describe('three-line thread row', () => {
     }));
     expect(unknown.host.querySelector('.thread-row-pr')!.textContent).toBe('#88');
     expect(unknown.host.querySelector('.thread-row-pr')!.classList.contains('is-unknown')).toBe(true);
+  });
+
+  it('keeps compact row hints on the root and never renders compact hover cards', () => {
+    vi.useFakeTimers();
+    const thread = projectThreadFixture({ id: 'c1', title: 'Compact row', status: 'working' });
+    const { host } = mountRow(thread, { compact: true });
+    const row = host.querySelector<HTMLElement>('.thread-row')!;
+    expect(row.getAttribute('data-hint')).toContain('Compact row');
+    row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    vi.advanceTimersByTime(700);
+    expect(document.querySelector('[data-thread-hover-card]')).toBeNull();
+  });
+
+  it('opens the hover card on the row left after 500ms and closes on leave, click, context menu or menuOpen', async () => {
+    vi.useFakeTimers();
+    const thread = projectThreadFixture({ id: 'h1', title: 'Hover target', status: 'working', role: role.id });
+    const { host, events } = mountRow(thread, { menuOpen: false });
+    const row = host.querySelector<HTMLElement>('.thread-row')!;
+    row.getBoundingClientRect = () =>
+      ({ left: 640, right: 1040, top: 220, bottom: 280, width: 400, height: 60, x: 640, y: 220, toJSON() {} }) as DOMRect;
+
+    row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    vi.advanceTimersByTime(499);
+    await nextTick();
+    expect(document.querySelector('[data-thread-hover-card]')).toBeNull();
+
+    vi.advanceTimersByTime(1);
+    await nextTick();
+    await nextTick();
+    const card = document.querySelector<HTMLElement>('[data-thread-hover-card]')!;
+    expect(card).not.toBeNull();
+    const left = Number.parseInt(card.style.left, 10);
+    const width = Number.parseInt(card.style.maxWidth, 10);
+    expect(left).toBe(640 - Math.max(card.offsetWidth, width) - 12);
+    expect(left + Math.max(card.offsetWidth, width)).toBeLessThanOrEqual(640 - 12);
+    expect(Number.parseInt(card.style.top, 10)).toBeLessThanOrEqual(220);
+
+    row.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+    vi.advanceTimersByTime(60);
+    card.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    vi.advanceTimersByTime(300);
+    await nextTick();
+    expect(document.querySelector('[data-thread-hover-card]')).not.toBeNull();
+
+    card.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+    vi.advanceTimersByTime(139);
+    await nextTick();
+    expect(document.querySelector('[data-thread-hover-card]')).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    await nextTick();
+    vi.advanceTimersByTime(50);
+    await nextTick();
+    expect(document.querySelector('[data-thread-hover-card]')).toBeNull();
+
+    row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    vi.advanceTimersByTime(200);
+    row.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+    vi.advanceTimersByTime(1000);
+    await nextTick();
+    expect(document.querySelector('[data-thread-hover-card]')).toBeNull();
+
+    row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    vi.advanceTimersByTime(500);
+    await nextTick();
+    expect(document.querySelector('[data-thread-hover-card]')).not.toBeNull();
+    row.querySelector<HTMLButtonElement>('.thread-row-main')!.click();
+    await nextTick();
+    vi.advanceTimersByTime(50);
+    await nextTick();
+    expect(document.querySelector('[data-thread-hover-card]')).toBeNull();
+    expect(events).toContainEqual(['open']);
+
+    row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    vi.advanceTimersByTime(500);
+    await nextTick();
+    expect(document.querySelector('[data-thread-hover-card]')).not.toBeNull();
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await nextTick();
+    vi.advanceTimersByTime(50);
+    await nextTick();
+    expect(document.querySelector('[data-thread-hover-card]')).toBeNull();
+    expect(events).toContainEqual(['menu']);
+
+    const menuRow = mountRow(thread, { menuOpen: true }).host.querySelector<HTMLElement>('.thread-row')!;
+    menuRow.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    vi.advanceTimersByTime(700);
+    await nextTick();
+    expect(document.querySelector('[data-thread-hover-card]')).toBeNull();
+  });
+
+  it('falls back to the row right side when the left viewport space is too narrow', async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(window, 'innerWidth', { value: 1400, configurable: true, writable: true });
+    const thread = projectThreadFixture({ id: 'h-narrow', title: 'Narrow left', status: 'idle' });
+    const { host } = mountRow(thread);
+    const row = host.querySelector<HTMLElement>('.thread-row')!;
+    row.getBoundingClientRect = () =>
+      ({ left: 200, right: 600, top: 150, bottom: 210, width: 400, height: 60, x: 200, y: 150, toJSON() {} }) as DOMRect;
+    row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    vi.advanceTimersByTime(500);
+    await nextTick();
+    await nextTick();
+    const card = document.querySelector<HTMLElement>('[data-thread-hover-card]')!;
+    expect(card).not.toBeNull();
+    expect(Number.parseInt(card.style.left, 10)).toBe(612);
+    Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true, writable: true });
   });
 
   it('keeps ThreadRowChunks in natural flow when rows are multi-line and estimates offscreen placeholder height', async () => {
@@ -647,5 +769,141 @@ describe('questions of several threads', () => {
     expect(events).toEqual([]);
     button(host, 'Continue').click();
     expect(events).toEqual([['answer', 'q0', { answers: { item: { kind: 'multi', optionIds: ['a', 'b'] } }, method: 'click' }]]);
+  });
+});
+
+
+describe('ThreadHoverCard', () => {
+  const writer = projectRoleFixture({ id: 'writer-card', name: '写代码', icon: 'x-code', color: 'blue' });
+
+  it('renders title, role, status, worktree branch and PR links, and opens a PR externally on click', () => {
+    const thread = projectThreadFixture({
+      id: 'card-1',
+      title: '实现子会话行悬停卡片交互',
+      status: 'working',
+      role: writer.id,
+      workspace: {
+        kind: 'worktree',
+        worktreeId: 'wt-1',
+        path: '/Users/moonshot/.kimi-code/worktrees/repo-hover',
+        branch: 'kimi/1229-hover',
+        baseRef: 'feat/tower-projects',
+        baseCommit: 'abc123',
+        link: 'attached',
+      },
+      pullRequests: [
+        { url: 'https://github.com/acme/repo/pull/1241', kind: 'pr', number: 1241, title: 'Add thread hover card', state: 'open' },
+        { url: 'https://gitlab.com/g/p/-/merge_requests/7', kind: 'mr', number: 7, title: 'Review hover card', state: 'merged' },
+      ],
+    });
+    const { host } = renderDom(ThreadHoverCard, { thread, roles: [writer] }, { locale: 'zh' });
+    const card = host.querySelector<HTMLElement>('[data-thread-hover-card]')!;
+
+    expect(card.getAttribute('role')).toBe('dialog');
+    expect(card.getAttribute('aria-label')).toBe('实现子会话行悬停卡片交互');
+    expect(card.querySelector('.thc-title')!.textContent).toBe('实现子会话行悬停卡片交互');
+    const meta = card.querySelector('.thc-meta')!;
+    expect(meta.textContent).toContain('进行中');
+    expect(meta.textContent).toContain('写代码');
+    expect(meta.querySelector('.thc-dot')!.classList.contains('is-working')).toBe(true);
+    expect(card.querySelector('.thc-place')!.textContent).toContain('kimi/1229-hover');
+    expect(card.querySelector('.thc-path')!.textContent).toBe('~/.kimi-code/worktrees/repo-hover');
+    const sections = [...card.querySelectorAll<HTMLElement>('.thc-section')];
+    expect(sections.map((el) => el.classList[1])).toEqual(['thc-header', 'thc-place', 'thc-prs']);
+    expect(sections[0]!.querySelector('.thc-title')).not.toBeNull();
+    expect(sections[0]!.querySelector('.thc-desc')).not.toBeNull();
+
+    const prs = [...card.querySelectorAll<HTMLButtonElement>('.thc-pr')];
+    expect(prs).toHaveLength(2);
+    expect(prs[0]!.textContent).toContain('#1241');
+    expect(prs[0]!.textContent).toContain('开放');
+    expect(prs[0]!.textContent).toContain('Add thread hover card');
+    expect(prs[1]!.textContent).toContain('!7');
+    expect(prs[1]!.textContent).toContain('已合并');
+    expect(card.querySelector('[data-hint]')).toBeNull();
+
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+    prs[0]!.click();
+    expect(opened).toHaveBeenCalledExactlyOnceWith('https://github.com/acme/repo/pull/1241', '_blank', 'noopener');
+  });
+
+  it('shows main folder label for threads working in the main directory', () => {
+    const thread = projectThreadFixture({
+      id: 'card-main',
+      status: 'idle',
+      workspace: { kind: 'main', path: '/Users/moonshot/Developer/kimi-code' },
+    });
+    const { host } = renderDom(ThreadHoverCard, { thread, roles: [] }, { locale: 'zh' });
+    const place = host.querySelector('.thc-place')!;
+    expect(place.textContent).toContain('主文件夹');
+    expect(host.querySelector('.thc-path')!.textContent).toBe('~/Developer/kimi-code');
+  });
+
+  it('renders all progress steps with done/now/todo marks only when the thread is working', () => {
+    const steps = [
+      { content: 'Done step with a fairly long description that should wrap naturally', status: 'completed' as const },
+      { content: 'Current step in progress', status: 'in_progress' as const },
+      { content: 'Pending step', status: 'pending' as const },
+    ];
+    const working = projectThreadFixture({ id: 'p-work', status: 'working', turnProgress: steps, turnIntro: '实现进度区' });
+    const { host } = renderDom(ThreadHoverCard, { thread: working, roles: [] }, { locale: 'zh' });
+    const items = [...host.querySelectorAll<HTMLElement>('.thc-steps li')];
+    expect(items).toHaveLength(3);
+    expect(items.map((item) => item.dataset['stepMark'])).toEqual(['done', 'now', 'todo']);
+    expect(items.map((item) => item.classList.contains('is-done') || item.classList.contains('is-now') || item.classList.contains('is-todo'))).toEqual([true, true, true]);
+    expect(items[1]!.getAttribute('aria-current')).toBe('step');
+    expect(items[0]!.querySelector('.thc-step-text')!.textContent).toBe(steps[0]!.content);
+    expect(host.querySelector('.thc-intro')!.textContent).toBe('实现进度区');
+    expect(host.querySelector('[data-hint]')).toBeNull();
+
+    for (const status of ['idle', 'done', 'waiting_on_you'] as const) {
+      const other = renderDom(
+        ThreadHoverCard,
+        { thread: projectThreadFixture({ id: `p-${status}`, status, turnProgress: steps, lastSummary: '已完成摘要' }), roles: [] },
+        { locale: 'zh' },
+      );
+      expect(other.host.querySelector('.thc-progress')).toBeNull();
+      expect(other.host.querySelector('.thc-steps')).toBeNull();
+    }
+  });
+
+  it('wraps paths in the UI font without truncation and separates sections only between rendered ones', () => {
+    const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../../src/renderer/features/projects/ThreadHoverCard.vue'), 'utf8');
+    const pathRule = source.match(/\.thc-path\s*\{([^}]*)\}/)?.[1] ?? '';
+    const dividerRule = source.match(/\.thc-section\s*\+\s*\.thc-section\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(pathRule).toContain('font-family: var(--font-ui)');
+    expect(pathRule).toContain('overflow-wrap: anywhere');
+    expect(pathRule).not.toContain('font-mono');
+    expect(pathRule).not.toContain('nowrap');
+    expect(pathRule).not.toContain('text-overflow');
+    expect(dividerRule).toContain('border-top');
+
+    const steps = [{ content: 'Step', status: 'completed' as const }];
+    const headerOnly = projectThreadFixture({ id: 'sec-1', status: 'done', workspace: undefined, pullRequests: undefined, brief: '只有头部' });
+    const onlyHeaderHost = renderDom(ThreadHoverCard, { thread: headerOnly, roles: [] }, { locale: 'zh' }).host;
+    expect([...onlyHeaderHost.querySelectorAll<HTMLElement>('.thc-section')].map((el) => el.classList[1]))
+      .toEqual(['thc-header', 'thc-place']);
+    expect(onlyHeaderHost.querySelector('hr')).toBeNull();
+
+    const withProgress = projectThreadFixture({
+      id: 'sec-2', status: 'working', turnProgress: steps, pullRequests: undefined,
+      workspace: { kind: 'worktree', worktreeId: 'w', path: '/repo/wt', branch: 'b', baseRef: 'main', baseCommit: 'c', link: 'attached' },
+    });
+    const progressHost = renderDom(ThreadHoverCard, { thread: withProgress, roles: [] }, { locale: 'zh' }).host;
+    expect([...progressHost.querySelectorAll<HTMLElement>('.thc-section')].map((el) => el.classList[1]))
+      .toEqual(['thc-header', 'thc-place', 'thc-progress']);
+
+    const withPrOnly = projectThreadFixture({
+      id: 'sec-3',
+      status: 'waiting_on_you',
+      turnProgress: steps,
+      workspace: { kind: 'main', path: '/repo/main' },
+      pullRequests: [{ url: 'https://github.com/acme/repo/pull/9', kind: 'pr', number: 9, state: null }],
+    });
+    const prHost = renderDom(ThreadHoverCard, { thread: withPrOnly, roles: [] }, { locale: 'zh' }).host;
+    expect([...prHost.querySelectorAll<HTMLElement>('.thc-section')].map((el) => el.classList[1]))
+      .toEqual(['thc-header', 'thc-place', 'thc-prs']);
+    expect(prHost.querySelector('.thc-pr-title')).toBeNull();
+    expect(prHost.querySelector('.thc-pr-num')!.textContent).toBe('#9');
   });
 });
