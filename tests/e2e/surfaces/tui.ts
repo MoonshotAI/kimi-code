@@ -1195,10 +1195,6 @@ function dialogSpot(screen: Screen): DialogSpot | undefined {
   return question === undefined || question.singleChoice ? undefined : { at: question.rows.join('\n'), away: KEYS.right, back: KEYS.left };
 }
 
-function barriersIn(text: string | undefined): number {
-  return (text ?? '').split(INPUT_BARRIER).length - 1;
-}
-
 function showsDialog(screen: Screen): boolean {
   return showsApproval(screen) || showsQuestion(screen);
 }
@@ -4900,7 +4896,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (draft === undefined) throw this.failure(`The driver was waiting for ${label}, but the screen shows neither the input box nor a dialog that could confirm the key.`, shown);
     this.write(INPUT_BARRIER);
     const typed = await this.wait(`${label}: the input box to show the typed ${JSON.stringify(INPUT_BARRIER)} after the key`, (screen) =>
-      showsDialog(screen) || barriersIn(composerText(screen)) > barriersIn(draft) ? screen : undefined,
+      showsDialog(screen) || (composerText(screen) ?? draft) !== draft ? screen : undefined,
     );
     if (!showsDialog(typed)) {
       this.write(KEYS.backspace);
@@ -5177,7 +5173,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const draft = this.draftBehindDialog;
     if (draft === undefined || screen.input !== 'editor') return screen;
     this.draftBehindDialog = undefined;
-    if (barriersIn(composerText(screen)) <= barriersIn(draft)) return screen;
+    if (composerText(screen) === draft) return screen;
     this.write(KEYS.backspace);
     const after = await until(
       `the input box to drop the ${JSON.stringify(INPUT_BARRIER)} the driver typed before a dialog opened`,
