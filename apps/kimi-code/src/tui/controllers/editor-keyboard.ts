@@ -155,6 +155,7 @@ export class EditorKeyboardController {
 
     let browseMode: 'prompt' | 'bash' | null = null;
     editor.setHistoryFilter((entry: string) => {
+      if (host.state.appState.disableHistoryRecall) return false;
       const mode = browseMode ?? this.editor.inputMode;
       return mode === 'bash' ? entry.startsWith('!') : true;
     });
