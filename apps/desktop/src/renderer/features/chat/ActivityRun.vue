@@ -11,7 +11,7 @@ import ToolCall from './ToolCall.vue';
 import ContextCueRow from './ContextCueRow.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
-import { useScrollFade } from './useScrollFade';
+import { useFoldScrollReady, useScrollFade } from './useScrollFade';
 import { useTextTruncation } from './useTextTruncation';
 import './scrollFade.css';
 import './foldChevron.css';
@@ -94,7 +94,9 @@ const effectiveOpen = computed(() => props.forceOpen || !activityRunFolding.valu
 const { bodyMounted, bodyOpen, bodyStyle, foldOnCompletion } = useAnimatedFoldBody(effectiveOpen, open);
 const limitBodyHeight = computed(() => bodyOpen.value && activityRunFolding.value && !props.forceOpen);
 
+const bodyEl = ref<HTMLElement | null>(null);
 const bodyInnerEl = ref<HTMLElement | null>(null);
+const scrollReady = useFoldScrollReady(limitBodyHeight, bodyEl);
 
 function updateExtraHeight(el: HTMLElement): void {
   let extra = 0;
@@ -106,7 +108,7 @@ function updateExtraHeight(el: HTMLElement): void {
   if (el.style.getPropertyValue('--ar-extra') !== value) el.style.setProperty('--ar-extra', value);
 }
 
-const { fade, scrollable, followToEnd, resetToStart } = useScrollFade(bodyInnerEl, limitBodyHeight, updateExtraHeight);
+const { fade, scrollable, followToEnd, resetToStart } = useScrollFade(bodyInnerEl, scrollReady, updateExtraHeight);
 
 watch(effectiveOpen, (next) => {
   if (next) nextTick(() => (runStatus.value === 'running' ? followToEnd(true) : resetToStart()));
@@ -231,11 +233,11 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
       </Tooltip>
       <BrowserLiveEntry v-if="showLive" :items="items" />
     </div>
-    <div v-if="!historyState || bodyMounted" class="ar-body" :class="{ open: bodyOpen }" :style="bodyStyle" :inert="!effectiveOpen">
+    <div v-if="!historyState || bodyMounted" ref="bodyEl" class="ar-body" :class="{ open: bodyOpen }" :style="bodyStyle" :inert="!effectiveOpen">
       <div
         ref="bodyInnerEl"
         class="ar-body-inner"
-        :class="{ 'scroll-fade-region': limitBodyHeight, 'is-capped': limitBodyHeight, 'no-head': !showHead && !showLive }"
+        :class="{ 'scroll-fade-region': scrollReady, 'is-capped': limitBodyHeight, 'can-scroll': scrollReady && limitBodyHeight, 'no-head': !showHead && !showLive }"
         :data-fade="fade || undefined"
         :tabindex="scrollable ? 0 : undefined"
         :role="scrollable ? 'region' : undefined"
@@ -356,8 +358,10 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 }
 .ar-body.open > .ar-body-inner.is-capped {
   max-height: calc(min(18rem, 50dvh) + var(--ar-extra, 0px));
-  overflow-y: auto;
   overflow-x: hidden;
+}
+.ar-body.open > .ar-body-inner.can-scroll {
+  overflow-y: auto;
 }
 @media (prefers-reduced-motion: reduce) {
   .ar-body,

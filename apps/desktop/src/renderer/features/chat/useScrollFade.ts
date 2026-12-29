@@ -91,3 +91,51 @@ export function useScrollFade(
 
   return { fade, scrollable, follow, measure, followToEnd, resetToStart };
 }
+
+export function useFoldScrollReady(
+  active: Ref<boolean>,
+  bodyEl: Ref<HTMLElement | null>,
+  initialDelayMs = 160,
+): Ref<boolean> {
+  const ready = ref(false);
+  let firstRun = true;
+
+  function durationMs(): number {
+    const el = bodyEl.value;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return 0;
+    const raw = el ? getComputedStyle(el).transitionDuration : '';
+    if (!raw) return initialDelayMs;
+    let max = 0;
+    for (const value of raw.split(',')) {
+      const token = value.trim();
+      const n = parseFloat(token);
+      if (!Number.isFinite(n)) continue;
+      max = Math.max(max, token.endsWith('ms') ? n : n * 1000);
+    }
+    return max;
+  }
+
+  watch(
+    active,
+    (on, _prev, onCleanup) => {
+      if (!on) {
+        ready.value = false;
+        firstRun = false;
+        return;
+      }
+      if (firstRun) {
+        firstRun = false;
+        ready.value = true;
+        return;
+      }
+      ready.value = false;
+      const timer = setTimeout(() => {
+        ready.value = active.value;
+      }, durationMs());
+      onCleanup(() => clearTimeout(timer));
+    },
+    { immediate: true },
+  );
+
+  return ready;
+}

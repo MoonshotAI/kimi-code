@@ -116,7 +116,11 @@ describe('ThinkingBlock overflow keyboard access', () => {
     defineBox(inner, 200, 600, 0);
     host.querySelector<HTMLButtonElement>('.think-head')!.click();
     await nextTick();
+    expect(inner.classList.contains('can-scroll')).toBe(false);
+    vi.advanceTimersByTime(200);
+    await nextTick();
     flushRaf();
+    expect(inner.classList.contains('can-scroll')).toBe(true);
     await nextTick();
     inner.dispatchEvent(new Event('scroll'));
     await nextTick();
