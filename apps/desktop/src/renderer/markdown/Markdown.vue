@@ -1544,9 +1544,10 @@ watch([() => numberedDiffs.size, segments], async () => {
 
 .md :deep(.code-block-container) {
   margin: 0;
-  border: var(--markdown-code-border-width) solid var(--markdown-border-color);
+  border: var(--markdown-code-border-width) solid var(--color-line);
+  border-color: var(--color-line) !important;
   border-radius: var(--markdown-code-radius);
-  background: var(--markdown-code-background);
+  background: transparent !important;
   box-shadow: var(--markdown-code-shadow);
   overflow: hidden;
   --vscode-editor-font-size: var(--markdown-code-font-size);
@@ -1560,16 +1561,16 @@ watch([() => numberedDiffs.size, segments], async () => {
 }
 
 .md :deep(.code-block-header) {
-  background: var(--markdown-code-header-background);
-  border-bottom: 0;
-  padding: var(--markdown-code-header-padding-block) var(--markdown-code-header-padding-end) var(--markdown-code-header-padding-block) var(--markdown-code-header-padding-start);
-  min-height: var(--markdown-code-header-min-height);
-  backdrop-filter: blur(var(--markdown-code-backdrop-blur));
+  box-sizing: border-box;
+  background: transparent !important;
+  border-bottom: var(--p-hairline) solid var(--color-line);
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  min-height: 0;
   border-radius: 0;
-  color: var(--markdown-secondary-icon-color);
+  color: var(--color-text-faint);
   font: var(--markdown-font-weight-regular) var(--markdown-code-header-font-size)/var(--markdown-code-header-line-height) var(--markdown-font-family);
-  --ms-gap-header-main: var(--markdown-code-action-gap);
-  --ms-gap-header-actions: var(--markdown-code-action-gap);
+  --ms-gap-header-main: var(--space-1);
+  --ms-gap-header-actions: var(--space-1);
 }
 .md :deep(.code-block-header *) {
   color: var(--markdown-secondary-icon-color);
@@ -1633,7 +1634,7 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(pre[data-markstream-pre]) {
   max-height: var(--markdown-code-max-height);
   overflow: auto;
-  background: var(--markdown-code-background);
+  background: transparent;
 }
 .md :deep(.code-editor-container) {
   height: auto !important;
@@ -1654,6 +1655,7 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.code-block-container .code-pre-fallback) {
   min-height: 0 !important;
   margin: 0;
+  background: transparent !important;
   padding-top: var(--markdown-code-padding-top) !important;
   padding-inline: var(--markdown-code-padding-inline) !important;
   padding-bottom: var(--markdown-code-padding-bottom) !important;
@@ -2081,7 +2083,30 @@ watch([() => numberedDiffs.size, segments], async () => {
 }
 
 .md :deep(.code-block-header .code-header-title) { color: var(--markdown-text-color); }
-.md :deep(.code-block-header .code-action-btn),
+.md :deep(.code-block-header .code-action-btn) {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  flex: none;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-faint);
+}
+.md :deep(.code-block-header .code-action-btn:hover) {
+  background: var(--color-fill-2);
+  color: var(--color-text-muted);
+}
+.md :deep(.code-block-header .code-action-btn:hover *) {
+  color: var(--color-text-muted);
+}
+.md :deep(.code-block-header .code-action-btn[aria-pressed='true']),
+.md :deep(.code-block-header .code-action-btn[aria-pressed='true']:hover) {
+  background: transparent;
+  color: var(--color-text-muted);
+}
+.md :deep(.code-block-header .code-action-btn svg) {
+  width: 14px;
+  height: 14px;
+}
 .md :deep(.mermaid-action-btn),
 .diff-bar :deep(.ui-icon-button),
 .diff-copy {
@@ -2090,7 +2115,6 @@ watch([() => numberedDiffs.size, segments], async () => {
   padding: 0;
   flex: none;
 }
-.md :deep(.code-block-header .code-action-btn svg),
 .md :deep(.mermaid-action-btn svg) {
   width: var(--markdown-code-action-icon-size);
   height: var(--markdown-code-action-icon-size);

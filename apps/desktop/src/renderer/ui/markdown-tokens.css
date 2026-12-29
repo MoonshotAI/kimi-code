@@ -76,7 +76,7 @@
   --markdown-inline-code-padding-inline: 0.25rem;
   --markdown-inline-code-padding-block: 0;
   --markdown-inline-code-radius: 0.25rem;
-  --markdown-code-gutter-background: light-dark(#ffffff, #292929);
+  --markdown-code-gutter-background: transparent;
   --markdown-code-max-height: 31.25rem;
   --markdown-code-scrollbar-size: 0.625rem;
   --markdown-code-scrollbar-idle-size: 0.25rem;
@@ -85,11 +85,11 @@
   --markdown-code-scrollbar-idle-delay: 500ms;
   --markdown-code-scrollbar-thumb: light-dark(rgb(0 0 0 / 18%), rgb(255 255 255 / 16%));
   --markdown-code-scrollbar-thumb-hover: light-dark(rgb(0 0 0 / 55%), rgb(255 255 255 / 50%));
-  --markdown-code-radius: 0.75rem;
+  --markdown-code-radius: var(--tool-panel-radius);
   --markdown-code-border-width: var(--p-hairline);
-  --markdown-code-padding-top: 0.5rem;
-  --markdown-code-padding-inline: 1rem;
-  --markdown-code-padding-bottom: 1rem;
+  --markdown-code-padding-top: var(--tool-panel-padding-y);
+  --markdown-code-padding-inline: var(--tool-panel-padding-x);
+  --markdown-code-padding-bottom: var(--tool-panel-padding-y);
   --markdown-code-header-padding-start: 1rem;
   --markdown-code-header-padding-end: 0.5rem;
   --markdown-code-header-padding-block: 0.5rem;
