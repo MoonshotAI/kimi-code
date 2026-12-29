@@ -2,13 +2,15 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createLoop, type LoopEmitted } from '@moonshot-ai/core/loop/index';
 import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 
 import { AcpTurnRunnerService } from '#/agent/acp/acpTurnRunnerService';
+import { AgentLoopService } from '#/agent/loop/loopService';
 import type { RequestConfigSnapshot } from '#/agent/loop/requesterContract';
+import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { EventBusService } from '#/app/event/eventBusService';
 
 const FAKE_ACP_SCRIPT = `
@@ -138,5 +140,68 @@ describe('AcpTurnRunnerService external tool streaming', () => {
     const toolMessage = emitted.find((event) => event.type === 'message.appended' && event.source === 'tool');
     expect(JSON.stringify(toolMessage)).toContain('Rewritten 80% done');
     expect(emitted.at(-1)).toMatchObject({ type: 'turn.ended', outcome: { type: 'done' } });
+  });
+
+  it('bridges external ACP tool.delta events to ToolUpdated without double-emitting built-in tools', () => {
+    const dispatched: ToolUpdated[] = [];
+    const dispatch = vi.fn(async (event: ToolUpdated) => {
+      dispatched.push(event);
+    });
+    const fakeService = {
+      scopeContext: { agentId: 'main' },
+      dispatcher: { dispatch },
+      acpTurnRunner: {
+        handlerForCall: (toolCallId: string) =>
+          toolCallId === 'acp-call-1' ? { taskId: 'acp-task-1' } : undefined,
+      },
+    };
+    const bridge = (
+      AgentLoopService.prototype as unknown as {
+        projectExternalToolDelta(this: typeof fakeService, event: LoopEmitted): void;
+      }
+    ).projectExternalToolDelta;
+
+    bridge.call(fakeService, {
+      type: 'tool.delta',
+      turnId: 2,
+      step: 1,
+      toolCallId: 'acp-call-1',
+      status: 'running',
+      detached: false,
+      fields: {
+        output: 'Rewritten 80%',
+        note: 'strip-me',
+        brief: 'strip-me',
+        isError: false,
+        spill: 'strip-me',
+        truncated: true,
+      },
+      output: { offset: 4, text: 'chunk' },
+    });
+    bridge.call(fakeService, {
+      type: 'tool.delta',
+      turnId: 2,
+      step: 1,
+      toolCallId: 'builtin-call-1',
+      taskId: 'builtin-task-1',
+      status: 'running',
+      detached: false,
+      fields: { output: 'built-in' },
+      output: { offset: 0, text: 'built-in' },
+    });
+
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatched[0]).toBeInstanceOf(ToolUpdated);
+    expect(dispatched[0]).toMatchObject({
+      agentId: 'main',
+      origin: 'loop',
+      turnId: 2,
+      toolCallId: 'acp-call-1',
+      taskId: 'acp-task-1',
+      status: 'running',
+      detached: false,
+      fields: { output: 'Rewritten 80%' },
+      output: { offset: 4, text: 'chunk' },
+    });
   });
 });
