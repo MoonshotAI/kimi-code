@@ -295,6 +295,11 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     });
   }
 
+  planCut(): CompactionCut {
+    const history = projectCompactionBoundaryMessages([...this.loopService.previewRequestContent().messages]);
+    return this.computeCut(history, shouldKeepUnsignedThinking(this.loopService));
+  }
+
   private async recoverStep(
     event: StepStoppingEvent,
     signal: AbortSignal,

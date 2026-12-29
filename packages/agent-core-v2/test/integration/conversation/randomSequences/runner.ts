@@ -2,7 +2,7 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
-import { estimateContextUsagePrefixTokens, estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
+import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
@@ -32,12 +32,7 @@ import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/
 import type { RecordedEventEntry } from '../../../snapshot/events';
 import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
-import {
-  planCompactionCut,
-  type CompactionCut,
-  shrinkCompactionHistoryAfterOverflow,
-} from '#/features/compaction/fullCompactionService';
-import { RuntimeCompactionStrategy } from '#/features/compaction/strategy';
+import { type CompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/features/compaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -821,7 +816,7 @@ export class Conversation {
       shrinkCompactionHistoryAfterOverflow(prefix, 1, estimate).length > 0;
     const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
-    if (!cannotComplete) this.declarePendingBreaks({ prefix, dropsOldest });
+    if (!cannotComplete) this.declarePendingBreaks({ prefix, preserveLatestStep: cut.preserveLatestStep, dropsOldest });
     const finished = this.agent.onceAny(['compaction.completed', 'compaction.cancelled', 'compaction.blocked', 'error']);
     this.ledger.act();
     const historyLength = this.loop().history().length;
@@ -1034,7 +1029,7 @@ export class Conversation {
     await Promise.all([...this.planFiles].map((file) => rm(file, { force: true })));
   }
 
-  private declarePendingBreaks(compaction?: { readonly prefix: readonly Message[]; readonly dropsOldest: boolean }): void {
+  private declarePendingBreaks(compaction?: { readonly prefix: readonly Message[]; readonly preserveLatestStep: boolean; readonly dropsOldest: boolean }): void {
     const dropsOldest = compaction?.dropsOldest ?? false;
     const model = this.loop().getModel();
     const baseline = this.lastMainRequest(model);
@@ -1058,7 +1053,7 @@ export class Conversation {
     const firstDue = due.find(({ pending }) => pending.part === 'header') ?? due.toSorted((left, right) => left.position - right.position)[0];
     const earliest = firstDue?.pending;
     const cutoff = compaction !== undefined && !dropsOldest && baseline !== undefined
-      ? this.compactionCutoff(baseline, compaction.prefix)
+      ? this.compactionCutoff(baseline, compaction.prefix, compaction.preserveLatestStep)
       : undefined;
     if (thinkingBreak !== undefined) {
       this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${thinkingBreak}`, { at: 'header' });
@@ -1088,14 +1083,7 @@ export class Conversation {
   }
 
   private planCut(): CompactionCut {
-    const loop = this.loop();
-    const { systemPrompt, tools, messages } = loop.previewRequestContent();
-    const overhead = estimateContextUsagePrefixTokens({ systemPrompt, tools: tools.filter(tool => !tool.deferred) });
-    const strategy = new RuntimeCompactionStrategy(() => loop.resolveModelContext());
-    return planCompactionCut([...messages, ...loop.loop.state.inbox.remind], {
-      keepThinking: shouldKeepUnsignedThinking(loop),
-      postCompactionBudget: strategy.postCompactionMessageBudget(overhead),
-    });
+    return this.agent.get(IAgentFullCompactionService).planCut();
   }
 
   private observeAutomaticCompaction(): void {
@@ -1104,7 +1092,7 @@ export class Conversation {
       const baseline = this.lastMainRequest(this.loop().getModel());
       if (baseline === undefined) return;
       const cut = this.planCut();
-      const kept = this.compactionCutoff(baseline, cut.summaryPrefix)?.kept;
+      const kept = this.compactionCutoff(baseline, cut.summaryPrefix, cut.preserveLatestStep)?.kept;
       const capture = capturedTools(this.loop().previewRequestContent().messages, baseline.lane, cut);
       const first = this.model.requests().length;
       void task.promise.then(() => {
@@ -1118,38 +1106,46 @@ export class Conversation {
     });
   }
 
-  private compactionCutoff(baseline: ModelRequest, prefix: readonly Message[]): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
+  private compactionCutoff(baseline: ModelRequest, prefix: readonly Message[], preserveLatestStep = false): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
     const last = prefix.at(-1);
     if (last === undefined) return undefined;
     const messages = baseline.view.messages;
+    const assistants = messages.filter((message) => message.role === 'assistant');
     const replies = prefix.filter((message) => message.role === 'assistant');
     const anchor = replies.at(-1);
-    const sent = anchor === undefined ? undefined : messages.filter((message) => message.role === 'assistant')[replies.length - 1];
+    const sent = anchor === undefined ? undefined : assistants[replies.length - 1];
     if (anchor === undefined || sent === undefined) return undefined;
-    let position = messages.indexOf(sent) + 1;
-    const anchorPos = prefix.lastIndexOf(anchor);
+    const ids = new Set(anchor.toolCalls.map((call) => call.rawId ?? call.id));
     if (anchor.toolCalls.length === 0) {
       const text = anchor.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
       if (text === '' || sent.text !== text || sent.calls.length !== 0) return undefined;
+    } else if (sent.calls.length !== ids.size || !sent.calls.every((call) => ids.has(call.id))) {
+      return undefined;
+    }
+    let position: number;
+    if (preserveLatestStep) {
+      const nextAssistant = assistants[replies.length];
+      if (nextAssistant === undefined) return undefined;
+      position = messages.indexOf(nextAssistant);
     } else {
-      const ids = new Set(anchor.toolCalls.map((call) => call.rawId ?? call.id));
-      if (sent.calls.length !== ids.size || !sent.calls.every((call) => ids.has(call.id))) return undefined;
-      if (prefix[anchorPos + 1]?.role === 'tool') {
+      position = messages.indexOf(sent) + 1;
+      const anchorPos = prefix.lastIndexOf(anchor);
+      if (anchor.toolCalls.length > 0 && prefix[anchorPos + 1]?.role === 'tool') {
         while (ids.size > 0) {
           const result = messages[position++];
           if (result?.role !== 'tool' || result.callId === undefined || !ids.delete(result.callId)) return undefined;
         }
       }
-    }
-    const trailingUsers = prefix.slice(anchorPos + 1).filter((message) => message.role !== 'tool');
-    for (const user of trailingUsers) {
-      const text = user.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
-      if (text === '') continue;
-      while (position < messages.length && messages[position]?.role === 'user' && !messages[position]!.text.includes(text)) {
+      const trailingUsers = prefix.slice(anchorPos + 1).filter((message) => message.role !== 'tool');
+      for (const user of trailingUsers) {
+        const text = user.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+        if (text === '') continue;
+        while (position < messages.length && messages[position]?.role === 'user' && !messages[position]!.text.includes(text)) {
+          position += 1;
+        }
+        if (messages[position]?.role !== 'user' || !messages[position]!.text.includes(text)) return undefined;
         position += 1;
       }
-      if (messages[position]?.role !== 'user' || !messages[position]!.text.includes(text)) return undefined;
-      position += 1;
     }
     const omitted = messages[position];
     if (omitted === undefined) return undefined;
