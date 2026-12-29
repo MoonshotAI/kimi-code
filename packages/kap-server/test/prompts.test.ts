@@ -20,6 +20,7 @@ import {
   ISessionManager,
   MAX_IMAGE_DECODE_BYTES,
   CoreLoopEvent,
+  DEFAULT_SUBAGENT_PROFILE,
   Error2,
   ErrorCodes,
   closeSessionById,
@@ -2758,7 +2759,8 @@ describe('server-v2 /api/v1 prompts', () => {
     if (session === undefined) throw new Error(`session ${id} not found`);
     await session.accessor.get(IAgentLifecycleService).create({
       binding: {
-        profile: 'coder',
+        profile: 'subagent',
+        resolvedProfile: DEFAULT_SUBAGENT_PROFILE,
         model: 'stub',
       },
     });

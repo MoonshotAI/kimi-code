@@ -317,7 +317,6 @@ describe("VS Code replay from a public Node SDK resume state", () => {
         {
           prompt: "Inspect the workspace and report one finding.",
           description: "inspect workspace",
-          subagent_type: "coder",
           run_in_background: false,
         },
         { id: "agent-call-1" },

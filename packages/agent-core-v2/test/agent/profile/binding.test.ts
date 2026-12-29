@@ -29,6 +29,7 @@ import {
 } from '#/agent/profile/profile';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { WatchChange } from '#human/utils/watch';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
@@ -192,8 +193,7 @@ describe('AgentProfileService.bind', () => {
     expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
     expect(svc.getSystemPrompt().split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
 
-    const coder = ctx.get(ISessionAgentProfileCatalog).get('coder')!;
-    await svc.applyProfile(coder);
+    await svc.applyProfile(DEFAULT_SUBAGENT_PROFILE);
     expect(svc.getSystemPrompt()).toContain(ORGANIZATION_INSTRUCTIONS_HINT);
     expect(svc.getSystemPrompt()).toContain('ORGANIZATION');
     expect(svc.getSystemPrompt().split(ORGANIZATION_INSTRUCTIONS_HINT)).toHaveLength(2);
@@ -228,7 +228,7 @@ describe('AgentProfileService.bind', () => {
     expect(ctx.get(IAgentLoopService).getSystemPrompt()).toContain('ORGANIZATION');
 
     const childContext = await ctx.get(IAgentLifecycleService).create({
-      binding: { profile: 'coder', model: MOCK_MODEL },
+      binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: MOCK_MODEL },
     });
     const child = ctx.get(IAgentLifecycleService).handleOf(childContext.agentId)!;
     expect(child.accessor.get(IAgentLoopService).getSystemPrompt()).toContain('ORGANIZATION');
@@ -243,7 +243,7 @@ describe('AgentProfileService.bind', () => {
     const lifecycle = ctx.get(IAgentLifecycleService);
 
     const childContext = await lifecycle.create({
-      binding: { profile: 'coder', model: MOCK_MODEL },
+      binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: MOCK_MODEL },
     });
     const child = lifecycle.handleOf(childContext.agentId)!;
 
@@ -271,7 +271,7 @@ describe('AgentProfileService.bind', () => {
 
     await ctx.get(IAgentLoopService).bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'code-reviewer']);
+    expect(svc.data().subagents).toEqual(['subagent', 'code-reviewer']);
   });
 
   it('resolves discovered subagent profiles live from the catalog without rewriting profile.bind', async () => {
@@ -305,7 +305,7 @@ describe('AgentProfileService.bind', () => {
     await svc.applyBindingSnapshot({ ...svc.bindingSnapshot(), thinkingLevel: 'off' });
     await ctx.get(IWireService).flush();
     const bindCount = persistence.records.filter((record) => record.type === 'profile.bind').length;
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan']);
+    expect(svc.data().subagents).toEqual(['subagent']);
     expect(svc.bindingSnapshot().thinkingLevel).toBe('off');
     expect(svc.getEffectiveThinkingLevel()).toBe('high');
 
@@ -326,7 +326,7 @@ describe('AgentProfileService.bind', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await ctx.get(IWireService).flush();
 
-    expect(svc.data().subagents).toEqual(['coder', 'explore', 'plan', 'code-reviewer']);
+    expect(svc.data().subagents).toEqual(['subagent', 'code-reviewer']);
     expect(svc.bindingSnapshot().subagents).toBeUndefined();
     expect(svc.bindingSnapshot().thinkingLevel).toBe('off');
     expect(svc.getEffectiveThinkingLevel()).toBe('high');
@@ -375,7 +375,7 @@ describe('AgentProfileService.bind', () => {
 
     const loop = ctx.get(IAgentLoopService);
     expect(loop.bindingSnapshot().subagents).toBeUndefined();
-    expect(loop.data().subagents).toEqual(['coder', 'explore', 'plan', 'fresh-reviewer']);
+    expect(loop.data().subagents).toEqual(['subagent', 'fresh-reviewer']);
   });
 
   it('honors the explicit subagents of a discovered profile bound as main', async () => {

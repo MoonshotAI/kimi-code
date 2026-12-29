@@ -113,19 +113,13 @@ describe('renderSystemPromptResult', () => {
     expect(first.environment).not.toEqual(second.environment);
   });
 
-  it('switches coding and change-work guidance for read-only profiles', () => {
+  it('includes coding and delivering-work guidance in rendered system prompts', () => {
     const full = renderSystemPromptResult('', {}).text;
-    const readOnly = renderSystemPromptResult('', {}, { readOnly: true }).text;
 
     expect(full).toContain('# Coding');
     expect(full).toContain('Before you call a change done');
-    expect(readOnly).not.toContain('# Coding');
-    expect(readOnly).not.toContain('Before you call a change done');
-    expect(readOnly).not.toContain('When the standard way is blocked');
-    expect(readOnly).not.toContain('After you run tests or builds');
-    expect(readOnly).toContain('# Delivering work');
-    expect(readOnly).toContain('distinguish confirmed findings from hypotheses');
-    expect(readOnly).toContain('# Context management');
+    expect(full).toContain('# Delivering work');
+    expect(full).toContain('# Context management');
   });
 
   it('renders the builtin template with no leftover placeholders and trimmed end', () => {
@@ -151,21 +145,20 @@ describe('renderSystemPromptResult', () => {
     expect(overridden).not.toContain('Kimi Code CLI');
   });
 
-  it('places the writing rules in the communication section for full and read-only profiles', () => {
-    const communicationSection = (prompt: string) =>
-      prompt.slice(prompt.indexOf('# Communicating with the user'), prompt.indexOf('# Tool use'));
-    const full = communicationSection(renderSystemPromptResult('', {}).text);
-    const readOnly = communicationSection(renderSystemPromptResult('', {}, { readOnly: true }).text);
+  it('places the writing rules in the communication section', () => {
+    const prompt = renderSystemPromptResult('', {}).text;
+    const section = prompt.slice(
+      prompt.indexOf('# Communicating with the user'),
+      prompt.indexOf('# Tool use'),
+    );
 
-    for (const section of [full, readOnly]) {
-      expect(section).toContain(
-        'Follow these rules in all user-facing responses, progress notes and final answers alike:\n1. State what you did',
-      );
-      expect(section).toContain('NEVER use defensive contrastive framing');
-      expect(section).toContain(
-        'state it once, plainly and specifically.\n\nWhen you have evidence the user is wrong',
-      );
-    }
+    expect(section).toContain(
+      'Follow these rules in all user-facing responses, progress notes and final answers alike:\n1. State what you did',
+    );
+    expect(section).toContain('NEVER use defensive contrastive framing');
+    expect(section).toContain(
+      'state it once, plainly and specifically.\n\nWhen you have evidence the user is wrong',
+    );
   });
 });
 
@@ -215,12 +208,32 @@ describe('delegatableSubagentAllowlist', () => {
     ]);
   });
 
-  it('keeps an explicit empty caller allowlist instead of inheriting', () => {
-    const catalog = makeCatalog(['coder'], [{ name: 'coder', tools: ['Read'] }]);
+  it('includes the default subagent plus discovered custom profiles for main and only the default subagent for subagents', () => {
+    const catalog = makeCatalog(undefined, [
+      { name: 'tower-worker', sourceId: 'feature:tower', tools: ['Read'] },
+      { name: 'reviewer', sourceId: 'workspace', tools: ['Read'] },
+    ]);
+
+    expect(
+      delegatableSubagentAllowlist(catalog, { isMain: true, profileName: 'agent' }),
+    ).toEqual(['subagent', 'reviewer']);
+    expect(
+      delegatableSubagentAllowlist(catalog, { isMain: false, profileName: 'custom' }),
+    ).toEqual(['subagent']);
+  });
+
+  it('honors an explicit empty or restricted allowlist', () => {
+    const catalog = makeCatalog(undefined, [{ name: 'reviewer', sourceId: 'workspace', tools: ['Read'] }]);
 
     expect(
       delegatableSubagentAllowlist(catalog, { profileName: 'custom', subagents: [] }),
     ).toEqual([]);
+    expect(
+      delegatableSubagentAllowlist(catalog, { profileName: 'custom', subagents: ['reviewer'] }),
+    ).toEqual(['reviewer']);
+    expect(
+      delegatableSubagentAllowlist(catalog, { profileName: 'custom', subagents: ['subagent'] }),
+    ).toEqual(['subagent']);
   });
 
   it('treats a lone "*" allowlist as unrestricted', () => {

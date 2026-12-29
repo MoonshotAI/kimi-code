@@ -22,7 +22,7 @@ const completed = expect.objectContaining({ event: 'turn.ended', args: expect.ob
 test('sends the cloud built-in instructions ahead of the local runtime context for the main agent and keeps subagents local', async ({ agent, model }) => {
   await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
   model.script(
-    subagent({ prompt: 'Inspect the workspace.', description: 'scout', subagent_type: 'explore' }),
+    subagent({ prompt: 'Inspect the workspace.', description: 'scout' }),
     say('Done.'),
   );
   model.lane('subagent').script(say('Nothing unusual.'));
@@ -37,15 +37,15 @@ test('sends the cloud built-in instructions ahead of the local runtime context f
   expect(mainRequest.texts('user').join('\n')).toContain('The directory listing of current working directory is:');
   expect(mainSystem).not.toContain('# Tool use');
 
-  const exploreSystem = model.requests('subagent')[0]!.view.system;
-  expect(exploreSystem).not.toContain(CLOUD_INSTRUCTIONS);
-  expect(exploreSystem).toContain('# Tool use');
+  const subagentSystem = model.requests('subagent')[0]!.view.system;
+  expect(subagentSystem).not.toContain(CLOUD_INSTRUCTIONS);
+  expect(subagentSystem).toContain('# Tool use');
 });
 
 test('delivers environment snapshot to subagent model requests without putting it in the system prompt', async ({ agent, model }) => {
   await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
   model.script(
-    subagent({ prompt: 'Inspect the workspace.', description: 'scout', subagent_type: 'explore' }),
+    subagent({ prompt: 'Inspect the workspace.', description: 'scout' }),
     say('Done.'),
   );
   model.lane('subagent').script(say('Nothing unusual.'));

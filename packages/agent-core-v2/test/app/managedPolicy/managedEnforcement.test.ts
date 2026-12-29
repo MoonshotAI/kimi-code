@@ -110,7 +110,7 @@ describe('managed policy enforcement and resume realignment', () => {
       'Blocked by managed policy: model is pinned to "mock-model"',
     );
     await expect(
-      loop.bindProfile({ profile: 'coder', model: 'other-model' }),
+      loop.bindProfile({ profile: 'agent', model: 'other-model' }),
     ).rejects.toThrow('Blocked by managed policy');
     expect(() =>
       ctx.get(IAgentProfileService).resolveModelContext({

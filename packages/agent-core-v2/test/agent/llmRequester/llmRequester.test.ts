@@ -14,6 +14,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { subscribeLegacyTurnEvents } from '#/agent/loop/legacyTurnEventProjector';
 import { IEventBus } from '#/app/event/eventBus';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
 import type { ILogger as Logger, LogPayload } from '#/_base/log/log';
 import {
   configServices,
@@ -273,7 +274,7 @@ describe('LLMRequester service migration coverage', () => {
       const lifecycle = ctx.get(IAgentLifecycleService);
       const childContext = await lifecycle.create({
         agentId: 'agent-child',
-        binding: { profile: 'coder', model: 'mock-model' },
+        binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: 'mock-model' },
       });
       const childLoop = lifecycle
         .handleOf(childContext.agentId)!

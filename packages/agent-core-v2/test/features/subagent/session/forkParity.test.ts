@@ -28,6 +28,7 @@ import type {
   EnvironmentLease,
 } from '#/environment/environment';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -170,11 +171,15 @@ describe('subagent task reminders and btw request parity', () => {
     );
   }
 
-  async function createDirectChild(profile = 'coder'): Promise<IAgentScopeHandle> {
+  async function createDirectChild(profile = 'subagent'): Promise<IAgentScopeHandle> {
     const lifecycle = ctx.get(IAgentLifecycleService);
     const childContext = await lifecycle.create({
       agentId: 'direct-child',
-      binding: { profile, model: 'mock-model' },
+      binding: {
+        profile,
+        ...(profile === 'subagent' ? { resolvedProfile: DEFAULT_SUBAGENT_PROFILE } : {}),
+        model: 'mock-model',
+      },
     });
     const child = lifecycle.handleOf(childContext.agentId)!;
     await child.accessor.get(IAgentLoopService).ready();
@@ -200,7 +205,7 @@ describe('subagent task reminders and btw request parity', () => {
       .view.items.map((contribution) => contribution.options.name);
   }
 
-  it.each(['coder', TOWER_WORKER_PROFILE])(
+  it.each(['subagent', TOWER_WORKER_PROFILE])(
     'keeps guidance across steps and turns for a directly created %s',
     async (profile) => {
       await createSubagentTestCtx();
@@ -249,7 +254,7 @@ describe('subagent task reminders and btw request parity', () => {
       const restoredContext = await lifecycle.create({ agentId: original.id });
       const restored = lifecycle.handleOf(restoredContext.agentId)!;
       expect(restoredContext.generation).not.toBe(originalContext.generation);
-      expect(restored.accessor.get(IAgentLoopService).data().profileName).toBe('coder');
+      expect(restored.accessor.get(IAgentLoopService).data().profileName).toBe('subagent');
       const history = restored.accessor.get(IAgentLoopService).history();
       expect(taskReminders(history)).toHaveLength(hasReminder ? 1 : 0);
 

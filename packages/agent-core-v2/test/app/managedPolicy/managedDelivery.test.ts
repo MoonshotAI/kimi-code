@@ -37,6 +37,7 @@ import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IWireService } from '#/wire/wire';
 import { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
@@ -138,7 +139,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
         const lifecycle = agent.get(IAgentLifecycleService);
         const child = await lifecycle.create({
           agentId: 'agent-child',
-          binding: { profile: 'coder', model: loop.getModel() },
+          binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: loop.getModel() },
         });
         const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
         const { id } = childLoop.submit({

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { DEFAULT_SUBAGENT_PROFILE } from '#/session/agentLifecycle/profile/profiles';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
@@ -82,7 +83,10 @@ describe('organization instructions in system prompt', () => {
   it('includes organization instructions in subagent system prompt as well', async () => {
     await openLoop();
     const lifecycle = ctx!.get(IAgentLifecycleService);
-    await lifecycle.create({ agentId: 'agent-child-org', binding: { profile: 'explore', model: 'mock-model' } });
+    await lifecycle.create({
+      agentId: 'agent-child-org',
+      binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: 'mock-model' },
+    });
     const childLoop = lifecycle.handleOf('agent-child-org')!.accessor.get(IAgentLoopService);
     expect(childLoop.data().systemPrompt).toContain('<organizationInstructions>\nORGANIZATION v1\n</organizationInstructions>');
   });

@@ -105,6 +105,7 @@ export interface ProfileSetModelResult {
 
 export interface BindAgentInput {
   readonly profile: string;
+  readonly resolvedProfile?: AgentProfile;
   readonly model?: string;
   readonly thinking?: string;
   readonly strictThinking?: boolean;

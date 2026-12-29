@@ -63,7 +63,6 @@ import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import {
     delegatableSubagentAllowlist,
-    persistedSubagentAllowlist,
     renderAgentProfilePrompt,
 } from '#/app/agentProfileCatalog/profile-shared';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -343,14 +342,6 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     };
   }
 
-  private snapshotSubagents(profile: ResolvedAgentProfile): readonly string[] | undefined {
-    return persistedSubagentAllowlist(
-      profile,
-      this.catalog.inspect(profile.name)?.sourceId,
-      this.builtinProfiles.getDefault().subagents,
-    );
-  }
-
   bind(input: BindAgentInput): Promise<ProfileBindingSnapshot> {
     return this.bindInternal(input, this.defaultBinding, true);
   }
@@ -369,8 +360,9 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
   ): Promise<ProfileBindingSnapshot> {
     await this.catalog.ready;
     await this.identity.resolved();
-    this.assertBindable(input.profile, current?.profileName);
-    const profile = this.catalog.get(input.profile);
+    const targetName = input.resolvedProfile?.name ?? input.profile;
+    this.assertBindable(targetName, current?.profileName);
+    const profile = input.resolvedProfile ?? this.catalog.get(input.profile);
     if (profile === undefined) {
       const available = this.catalog.list().map((p) => p.name).join(', ');
       throw new ProfileError(
@@ -433,7 +425,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       agentsMdPaths: context.agentsMdPaths ?? [],
       activeToolNames: profile.tools,
       disallowedTools: profile.disallowedTools ?? [],
-      subagents: this.snapshotSubagents(profile),
+      subagents: profile.subagents,
     };
     if (updateDefault) {
       this.defaultBinding = snapshot;

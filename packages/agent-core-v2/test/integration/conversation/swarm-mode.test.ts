@@ -2,6 +2,7 @@ import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { bash, batch, call, held, httpError, say, type ScriptedStep } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import {
   createCommandRunner,
@@ -77,12 +78,26 @@ function report(text: string | undefined): string[] {
 
 it('a swarm runs one subagent per item, reports each of them, and can continue them later', async () => {
   await open(permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: 'AgentSwarm(src/*)' }]));
+  session.get(IAgentProfileRegistry).register({
+    sourceId: 'workspace',
+    priority: 30,
+    contribution: {
+      profiles: [
+        {
+          name: 'reviewer',
+          description: 'Reviews code',
+          tools: ['Read'],
+          renderSystemPrompt: (ctx) => ({ text: 'You review code.', environment: { cwd: ctx.cwd ?? '' } }),
+        },
+      ],
+    },
+  });
   await session.rpc.enterSwarm({ trigger: 'manual' });
   model().scriptFor('Review src/a.ts', say('a is fine'), say('a is still fine'));
   model().scriptFor('Review src/b.ts', httpError(400, { message: 'Bad request.' }), say('b is fine now'), say('b again'));
   model().scriptFor('Review "c" & <d>, only "c" & <d>', say('c is fine'));
 
-  const [first] = await ask(swarm({ subagent_type: 'plan' }));
+  const [first] = await ask(swarm({ subagent_type: 'reviewer' }));
   expect(report(first)).toEqual([
     '<summary>completed: 1, failed: 1</summary>',
     HINT,
@@ -116,12 +131,12 @@ it('a swarm runs one subagent per item, reports each of them, and can continue t
     ? [args as { readonly subagentName: string; readonly description: string; readonly swarmIndex: number }]
     : []);
   expect(started.map(({ subagentName, description, swarmIndex }) => [description, swarmIndex, subagentName]).toSorted()).toEqual([
-    ['Resume review #1 (resume)', 1, 'plan'],
-    ['Review files #1 (plan)', 1, 'plan'],
-    ['Review files #1 (resume)', 1, 'plan'],
-    ['Review files #2 (plan)', 2, 'plan'],
-    ['Review files #2 (resume)', 2, 'plan'],
-    ['Review files #3 (coder)', 3, 'coder'],
+    ['Resume review #1 (resume)', 1, 'reviewer'],
+    ['Review files #1 (resume)', 1, 'reviewer'],
+    ['Review files #1 (reviewer)', 1, 'reviewer'],
+    ['Review files #2 (resume)', 2, 'reviewer'],
+    ['Review files #2 (reviewer)', 2, 'reviewer'],
+    ['Review files #3 (subagent)', 3, 'subagent'],
   ]);
 });
 
@@ -152,7 +167,7 @@ it('a swarm call that cannot work starts no subagent', async () => {
     expect.stringContaining('must NOT have more than 128 items'),
     expect.stringContaining('must NOT have fewer than 1 characters'),
     expect.stringContaining('AgentSwarm supports at most 128 subagents.'),
-    expect.stringContaining('Subagent type "nobody" is not allowed for this agent.'),
+    expect.stringContaining('Unknown agent type: "nobody"'),
     expect.stringContaining('Cannot set model when resuming existing agents without items.'),
   ]);
   for (const text of results) expect(text).toContain('ERROR');

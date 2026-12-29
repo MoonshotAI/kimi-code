@@ -15,7 +15,10 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import { resolveSwarmTimeoutMs } from '#/features/swarm/configSection';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
-import type { SubagentSpawnPlan } from '#/features/subagent/session/spawn';
+import {
+  DEFAULT_PROFILE_NAME,
+  type SubagentSpawnPlan,
+} from '#/features/subagent/session/spawn';
 import {
   AgentSwarmToolInputSchema,
   IAgentSwarmTool,
@@ -26,7 +29,7 @@ import {
 } from './agent-swarm';
 import AGENT_SWARM_DESCRIPTION from './agent-swarm.md?raw';
 
-const DEFAULT_SUBAGENT_TYPE = 'coder';
+const DEFAULT_SUBAGENT_TYPE = DEFAULT_PROFILE_NAME;
 
 const SWARM_MODE_OFF_MESSAGE =
   'Swarm mode is off, so AgentSwarm did not run and no subagents were started. Only the user can turn swarm mode on; do not call AgentSwarm again until they do. If the user asked for a swarm, tell them swarm mode is off and that they can turn it on with /swarm, or run /swarm <task> to start the task as a swarm. Otherwise, continue without AgentSwarm and do not mention swarm mode.';

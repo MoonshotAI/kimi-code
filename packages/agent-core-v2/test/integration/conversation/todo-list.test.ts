@@ -91,7 +91,7 @@ describe('the todo list', () => {
     await ask(
       session,
       todoList([{ title: 'main task', status: 'pending' }]),
-      delegate({ description: 'Help', prompt: 'Do the delegated work.', subagent_type: 'coder' }),
+      delegate({ description: 'Help', prompt: 'Do the delegated work.' }),
       todoList(),
       say('Done.'),
     );

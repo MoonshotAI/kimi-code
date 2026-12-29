@@ -3240,10 +3240,18 @@ key = "${titleOAuthRef.key}"
         await client.createSession({ id: 'ses_notify', workDir });
         const session = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
         const lifecycle = session.accessor.get(IAgentLifecycleService);
-        for (const profile of ['agent', 'coder', 'explore', 'plan']) {
+        const { DEFAULT_SUBAGENT_PROFILE } = await import('@moonshot-ai/agent-core-v2');
+        for (const profile of ['agent', 'subagent'] as const) {
           const id = profile === 'agent' ? 'main' : `worker-${profile}`;
           if (lifecycle.get(id) === undefined)
-            await lifecycle.create({ agentId: id, binding: { profile, model: 'stub' } });
+            await lifecycle.create({
+              agentId: id,
+              binding: {
+                profile,
+                ...(profile === 'subagent' ? { resolvedProfile: DEFAULT_SUBAGENT_PROFILE } : {}),
+                model: 'stub',
+              },
+            });
           const agent = lifecycle.handleOf(id)!;
           await agent.accessor.get(IAgentToolActivationService).activate();
           const offered = agent.accessor
@@ -3303,7 +3311,7 @@ key = "${titleOAuthRef.key}"
           }
           await current.accessor.get(IAgentLifecycleService).create({
             agentId: `late-worker-${index}`,
-            binding: { profile: 'coder', model: 'stub' },
+            binding: { profile: 'subagent', resolvedProfile: DEFAULT_SUBAGENT_PROFILE, model: 'stub' },
           });
           const child = current.accessor
             .get(IAgentLifecycleService)

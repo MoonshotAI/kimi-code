@@ -702,9 +702,6 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
     await lifecycle.fork(mainContext, { agentId: 'btw', labels: { btw: 'true' } });
     const btw = await prepare('btw', false, 10, undefined, false);
     expect((await call(btw.agent, 10)).isError).toBe(true);
-    await lifecycle.create({ agentId: 'explorer' });
-    const explorer = await prepare('explorer', false, 11, 'explore');
-    expect((await call(explorer.agent, 11)).isError).toBe(true);
     expect(runBrowserAutomation).toHaveBeenCalledTimes(5);
   } finally {
     await harness.dispose();
