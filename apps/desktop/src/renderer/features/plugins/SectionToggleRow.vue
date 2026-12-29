@@ -38,12 +38,12 @@ const { t } = useI18n();
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--color-text-muted);
+  cursor: pointer;
   font-family: var(--font-ui);
   font-size: var(--text-base);
   line-height: 20px;
   text-align: left;
-  cursor: pointer;
+  color: var(--color-text-muted);
 }
 
 .ext-toggle-row:focus-within::before {
