@@ -751,16 +751,13 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         if (permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry) return null;
         if (unsent.stopped) return null;
         unsentPrompts.delete(promptId);
-        if (opts?.first) {
-          noteFirstSubmission(opts.first, promptId);
-          try {
-            return await api.submitPrompt(sid, request);
-          } catch (error) {
-            if (isDaemonNetworkError(error)) opts.onUnconfirmed?.();
-            throw error;
-          }
+        if (opts?.first) noteFirstSubmission(opts.first, promptId);
+        try {
+          return await submitWithNetworkRetry(() => api.submitPrompt(sid, request));
+        } catch (error) {
+          if (isDaemonNetworkError(error)) opts?.onUnconfirmed?.();
+          throw error;
         }
-        return submitWithNetworkRetry(() => api.submitPrompt(sid, request));
       };
       const result = opts?.recoverConflicts === true
         ? await retryWhileOccupied(sid, attempt)
