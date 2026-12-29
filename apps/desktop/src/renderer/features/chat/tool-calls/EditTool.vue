@@ -7,6 +7,7 @@ import type { DiffViewLine } from '../../../core/client/types';
 import { parseEditToolView } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
+import ToolPanelHoverActions from './ToolPanelHoverActions.vue';
 import HighlightedCode from '../../HighlightedCode.vue';
 import OutputPanel from './OutputPanel.vue';
 import { useToolCard, type ToolCardProps } from './useToolCard';
@@ -19,6 +20,7 @@ const isWrite = computed(() => kind.value === 'write');
 const view = computed(() => parseEditToolView(props.tool));
 const path = computed(() => view.value.path);
 const fileName = computed(() => view.value.fileName);
+const rowNamesFile = computed(() => fileName.value !== '');
 const pathText = computed(() => view.value.pathText);
 const dirName = computed(() => view.value.dirName);
 const editDiff = computed<DiffViewLine[] | null>(() => view.value.editDiff);
@@ -59,30 +61,24 @@ function openFile(): void {
   <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
     <template #leading><Icon :name="isWrite ? 'file-plus' : 'pencil'" size="sm" /></template>
     <span class="tl-name">{{ isWrite ? t('tools.label.write') : t('tools.label.edit') }}</span>
-    <template v-if="!open">
-      <Tooltip v-if="fileName" :text="path">
-        <button class="tl-file" type="button" :data-file-path="path" @click.stop="openFile">{{ fileName }}</button>
-      </Tooltip>
-      <span v-if="!fileName && pathText" class="tl-dim">{{ pathText }}</span>
-      <template v-if="hasStats">
-        <span v-if="stats.added > 0" class="tl-add">+{{ stats.added }}</span>
-        <span v-if="stats.removed > 0" class="tl-del">−{{ stats.removed }}</span>
-      </template>
+    <Tooltip v-if="fileName" :text="path">
+      <button class="tl-file" type="button" :data-file-path="path" @click.stop="openFile">{{ fileName }}</button>
+    </Tooltip>
+    <span v-if="!fileName && pathText" class="tl-dim">{{ pathText }}</span>
+    <template v-if="hasStats">
+      <span v-if="stats.added > 0" class="tl-add">+{{ stats.added }}</span>
+      <span v-if="stats.removed > 0" class="tl-del">−{{ stats.removed }}</span>
     </template>
     <template #trailing>
       <span v-if="!hasStats && isWrite && status === 'ok'" class="tl-chip">{{ t('tools.chip.created') }}</span>
     </template>
     <template #body>
-      <ToolPanel flush scroll :copy-text="copyText">
-        <template #head>
+      <ToolPanel flush scroll>
+        <ToolPanelHoverActions :copy-text="copyText" />
+        <template v-if="!rowNamesFile" #head>
           <span class="ed-path">
             <span v-if="dirName" class="ed-dir"><span class="ed-dir-text">{{ dirName }}</span><span class="ed-dir-sep">/</span></span>
-            <button v-if="fileName" class="ed-file ed-open" type="button" :data-file-path="path" @click.stop="openFile"><span class="ed-file-name">{{ fileName }}</span></button>
-            <span v-else class="ed-file">{{ pathText }}</span>
-          </span>
-          <span v-if="hasStats" class="ed-stats">
-            <span v-if="stats.added > 0" class="ed-add">+{{ stats.added }}</span>
-            <span v-if="stats.removed > 0" class="ed-del">−{{ stats.removed }}</span>
+            <span class="ed-file">{{ pathText }}</span>
           </span>
         </template>
         <HighlightedCode v-if="showDiff && everOpened" :lines="editDiff ?? []" :path="path" :framed="false" />

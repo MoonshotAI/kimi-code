@@ -3,7 +3,7 @@ import type { Translator } from '../contracts';
 import { BROWSER_TOOL_NAME } from './browserToolName';
 import { formatDuration } from './formatDuration';
 import { normalizeToolName } from './normalizeToolName';
-import { programFromBashArg } from './shellCommandLabel';
+import { bashCommandTextFromArg, isBenignExitOne, programFromBashArg } from './shellCommandLabel';
 import { activityToolSummary } from './toolText';
 
 export interface ActivitySummaryTool {
@@ -65,6 +65,11 @@ interface KindAcc {
   tools: ActivitySummaryTool[];
 }
 
+function isSoftBashExit(tool: ActivitySummaryTool): boolean {
+  if (clauseKind(tool.name) !== 'bash') return false;
+  return isBenignExitOne(bashCommandTextFromArg(tool.arg), tool.output ?? []);
+}
+
 function aggregate(
   items: ActivitySummaryItem[],
   providers: readonly ActivityClauseProvider[],
@@ -83,7 +88,7 @@ function aggregate(
     }
     acc.count++;
     acc.tools.push(item.tool);
-    if (item.tool.status === 'error') acc.errors++;
+    if (item.tool.status === 'error' && !isSoftBashExit(item.tool)) acc.errors++;
   }
   return { order, byKind };
 }

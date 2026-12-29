@@ -3,6 +3,7 @@ import {
   bashCommandTextFromArg,
   parseShellCommandLabel,
   programFromBashArg,
+  isBenignExitOne,
 } from '../../../src/renderer/core/lib/shellCommandLabel';
 
 describe('parseShellCommandLabel', () => {
@@ -51,5 +52,26 @@ describe('parseShellCommandLabel', () => {
     expect(bashCommandTextFromArg('{"cwd":"/repo"}')).toBe('');
     expect(bashCommandTextFromArg('plain command')).toBe('plain command');
     expect(programFromBashArg('{"command":"bash -lc \\"pnpm build\\""}')).toBe('pnpm');
+  });
+});
+
+describe('isBenignExitOne', () => {
+  it.each([
+    ['git diff', ['Command failed with exit code: 1.'], true],
+    ['bash -lc "git -C repo diff --stat"', ['Command failed with exit code: 1.'], true],
+    ['git grep foo', ['Process exited with code 1'], true],
+    ['rg pattern src', ['Command failed with exit code: 1.'], true],
+    ['grep -r foo .', ['Command failed with exit code: 1'], true],
+    ['diff a.txt b.txt', ['Command failed with exit code: 1.'], true],
+    ['test -f missing', ['Command failed with exit code: 1.'], true],
+    ['git status', ['Command failed with exit code: 1.'], false],
+    ['ls missing', ['Command failed with exit code: 1.'], false],
+    ['rg pattern src', ['Command failed with exit code: 2.'], false],
+    ['rg pattern src', ['Command failed with exit code: 1.', 'command not found'], false],
+    ['git diff', ['fatal: not a git repository', 'Command failed with exit code: 1.'], false],
+    ['grep foo', ['grep: x: Permission denied', 'Command failed with exit code: 1'], false],
+    ['grep foo', ['normal text output without exit code line'], false],
+  ])('classifies %s with %j as %s', (cmd, out, expected) => {
+    expect(isBenignExitOne(cmd, out)).toBe(expected);
   });
 });

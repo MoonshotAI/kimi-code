@@ -7,7 +7,7 @@ import { Icon, Tooltip } from '../../../ui';
 import type { ToolCall } from '../../../core/client/types';
 import { ResolveDetachableTaskKey } from '../../../client/contracts';
 import { parseBashToolArgs } from './toolArgs';
-import { parseShellCommandLabel } from '../../../core/lib';
+import { isBenignExitOne, parseShellCommandLabel } from '../../../core/lib';
 import { createCodeScrollbars } from '../../../markdown/lib/codeScrollbars';
 import '../../../markdown/codeScrollbars.css';
 import ToolDisclosure from './ToolDisclosure.vue';
@@ -39,6 +39,7 @@ const stripCommandPreview = computed(() =>
   isRunning.value ? commandLabel.value.argsPreview || commandLabel.value.display : commandLabel.value.display,
 );
 const displayCwd = computed(() => commandLabel.value.cwd || cwd.value);
+const isBenignExit = computed(() => status.value === 'error' && isBenignExitOne(command.value, props.tool.output ?? []));
 
 const isRunning = computed(() => props.tool.status === 'running');
 const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
@@ -91,6 +92,9 @@ watch(
 
 <template>
   <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
+    <template v-if="isBenignExit" #status>
+      <span class="tl-status-dim" role="status" aria-label="exit 1">· exit 1</span>
+    </template>
     <template #leading><Icon name="terminal" size="sm" /></template>
     <span class="tl-name">{{ isRunning ? runningLabel : t('tools.label.bash') }}</span>
     <span v-if="command && !open" class="tl-mono" :title="command">{{ stripCommandPreview }}</span>

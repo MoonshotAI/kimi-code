@@ -267,3 +267,19 @@ describe('clause providers', () => {
     expect(render([summarizeLive(t, [bare], bare, [provider]).current!])).toBe('正在操作浏览器');
   });
 });
+
+
+describe('benign exit 1 in group summaries', () => {
+  it('excludes benign exit 1 from failure counts while keeping real failures', () => {
+    const benign = { name: 'Bash', arg: '{"command":"git diff"}', status: 'error' as const, output: ['diff --git a/x b/x', 'Command failed with exit code: 1.'] };
+    const ok = { name: 'Read', arg: '{"path":"a.ts"}', status: 'ok' as const };
+    const s = summarizeActivity(t, [{ kind: 'tool', tool: benign }, { kind: 'tool', tool: ok }]);
+    expect(s.hasError).toBe(false);
+    expect(s.plain).toBe('运行了 1 条命令 · 读取了 1 个文件');
+
+    const fatal = { name: 'Bash', arg: '{"command":"pnpm test"}', status: 'error' as const, output: ['Command failed with exit code: 1.'] };
+    const s2 = summarizeActivity(t, [{ kind: 'tool', tool: fatal }]);
+    expect(s2.hasError).toBe(true);
+    expect(s2.plain).toBe('运行了 1 条命令（1 失败）');
+  });
+});

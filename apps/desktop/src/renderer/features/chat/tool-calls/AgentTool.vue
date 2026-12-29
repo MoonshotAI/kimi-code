@@ -58,7 +58,7 @@ const headline = computed(() =>
 );
 const doneCount = computed(() => (displayStatus.value === 'ok' ? 1 : 0));
 
-const expanded = useHistoryState(`tool:${props.tool.id}:expanded`, true);
+const expanded = useHistoryState(`tool:${props.tool.id}:expanded`, false);
 
 const resolveDetachableTask = inject(ResolveDetachableTaskKey, undefined);
 const canDetach = computed(

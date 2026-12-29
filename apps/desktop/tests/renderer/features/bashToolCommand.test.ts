@@ -409,3 +409,20 @@ describe('mobile default wrap for bash commands and output', () => {
     expect(root.querySelector('.bash-cmd .hl-code')?.classList.contains('wrap')).toBe(false);
   });
 });
+
+describe('bash failure severity', () => {
+  it('shows a neutral exit 1 status in place of an error icon for benign git diff exit 1', async () => {
+    const root = mount(tool('git diff', { status: 'error', output: ['', 'Command failed with exit code: 1.'] }));
+    const statusEl = root.querySelector<HTMLElement>('.tl-tail [role="status"]')!;
+    expect(statusEl.textContent).toBe('· exit 1');
+    expect(statusEl.getAttribute('aria-label')).toBe('exit 1');
+    expect(root.querySelectorAll('.tl-tail [role="status"]')).toHaveLength(1);
+  });
+
+  it('shows a localized error status with tooltip for real failures', async () => {
+    const root = mount(tool('pnpm test', { status: 'error', output: ['Command failed with exit code: 1.'] }), 'zh');
+    const statusEl = root.querySelector('.tl-status.error')!;
+    expect(statusEl.getAttribute('aria-label')).toBe('失败');
+    expect(statusEl.querySelector('svg')).not.toBeNull();
+  });
+});

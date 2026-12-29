@@ -140,3 +140,12 @@
     color: inherit !important;
   }
 }
+
+.tl-status-dim,
+.tl-status-soft {
+  color: var(--color-text-quaternary);
+  font-size: inherit;
+  line-height: inherit;
+  flex: none;
+  white-space: nowrap;
+}

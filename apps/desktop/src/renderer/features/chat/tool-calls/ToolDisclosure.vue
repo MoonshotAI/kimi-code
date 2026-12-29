@@ -78,11 +78,26 @@ const chevronLabel = computed(() =>
         </span>
         <span class="tl-tail">
           <slot name="trailing" />
-          <span v-if="status !== 'ok'" class="tl-status" :class="status" role="status" :aria-label="status">
-            <Icon v-if="status === 'error' || status === 'cancelled'" name="close" size="sm" />
-            <StatusDot v-else-if="status === 'suspended'" status="suspended" />
-            <StatusDot v-else status="running" />
-          </span>
+          <slot v-if="status !== 'ok' || $slots.status" name="status" :status="status">
+            <Tooltip v-if="status === 'error'" :text="t('tools.agent.status.error')">
+              <span class="tl-status error tl-status-err" role="status" :aria-label="t('tools.agent.status.error')">
+                <Icon name="close" size="sm" aria-hidden="true" />
+              </span>
+            </Tooltip>
+            <span v-else-if="status === 'cancelled'" class="tl-status cancelled" role="status" :aria-label="t('tools.agent.status.cancelled')">
+              <Icon name="close" size="sm" aria-hidden="true" />
+            </span>
+            <span
+              v-else
+              class="tl-status"
+              :class="status"
+              role="status"
+              :aria-label="status === 'suspended' ? t('tools.swarm.phaseSuspended') : t('tools.agent.status.running')"
+            >
+              <StatusDot v-if="status === 'suspended'" status="suspended" />
+              <StatusDot v-else status="running" />
+            </span>
+          </slot>
         </span>
       </span>
     </div>

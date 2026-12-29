@@ -212,3 +212,32 @@ export function programFromShellCommand(input: string): string {
 export function programFromBashArg(arg: string): string {
   return parseShellCommandLabel(bashCommandTextFromArg(arg)).program;
 }
+
+const BENIGN_EXIT_ONE_PROGRAMS = new Set(['diff', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'cmp', 'test', '[']);
+const BENIGN_GIT_SUBCOMMANDS = new Set(['diff', 'grep', 'diff-files', 'diff-index', 'diff-tree']);
+const EXIT_ONE_OUTPUT_RE = /(?:Command failed with exit code:\s*1\b|Process exited with code\s+1\b|Failed with exit code:\s*1\b)/i;
+const BENIGN_BLOCKERS_RE = /(?:exit(?:ed)?(?:\s+with)?\s+code:?\s*(?!1\b)\d+|command not found|not a git repository|fatal:|syntax error|no such file or directory|permission denied)/i;
+
+function gitSubcommand(command: string): string {
+  const match = /(?:^|[\s;&|"'])git\s+([\s\S]*)$/.exec(command);
+  if (!match) return '';
+  const parts = match[1].trim().split(/\s+/);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part === '-C' || part === '-c' || part === '--git-dir' || part === '--work-tree') {
+      i++;
+      continue;
+    }
+    if (!part.startsWith('-')) return part;
+  }
+  return '';
+}
+
+export function isBenignExitOne(command: string, output: readonly string[]): boolean {
+  if (!command.trim()) return false;
+  const text = output.join('\n');
+  if (!EXIT_ONE_OUTPUT_RE.test(text) || BENIGN_BLOCKERS_RE.test(text)) return false;
+  const parsed = parseShellCommandLabel(command);
+  if (BENIGN_EXIT_ONE_PROGRAMS.has(parsed.program)) return true;
+  return parsed.program === 'git' && BENIGN_GIT_SUBCOMMANDS.has(gitSubcommand(parsed.display));
+}
