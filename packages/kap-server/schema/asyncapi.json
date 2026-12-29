@@ -3257,6 +3257,9 @@
           "request_id": {
             "type": "string"
           },
+          "thinking_effort": {
+            "type": "string"
+          },
           "timing": {
             "properties": {
               "client_blocked_ms": {

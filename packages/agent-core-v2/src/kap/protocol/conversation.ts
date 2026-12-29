@@ -82,6 +82,7 @@ export const requestDebugSchema = z.object({
   protocol: z.string().optional(),
   model: z.string().optional(),
   request_id: z.string().optional(),
+  thinking_effort: z.string().optional(),
 });
 export type RequestDebug = z.infer<typeof requestDebugSchema>;
 
