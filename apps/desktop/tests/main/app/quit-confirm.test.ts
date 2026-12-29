@@ -87,6 +87,8 @@ import {
   confirmUpdateRestart,
   hasBusySession,
   parseRemoteControlEnabled,
+  parseTowerProjects,
+  projectsUrl,
   quitConfirmStrings,
   remoteControlStatusUrl,
   resolveQuitConfirmResponse,
@@ -133,6 +135,10 @@ function stubQuitFetch(busyItems: unknown[], rcEnabled = false): void {
   );
 }
 
+function projectsEnvelope(projects: unknown[]): unknown {
+  return { code: 0, msg: '', data: { projects }, request_id: 'r' };
+}
+
 function stubDeferredSessionsFetch(): { resolvers: Array<(payload: unknown) => void> } {
   const resolvers: Array<(payload: unknown) => void> = [];
   vi.stubGlobal(
@@ -141,12 +147,41 @@ function stubDeferredSessionsFetch(): { resolvers: Array<(payload: unknown) => v
       if (url.includes('/api/v1/remote-control')) {
         return Promise.resolve(jsonResponse(rcEnvelope(false)));
       }
+      if (url.includes('/api/v1/projects')) {
+        return Promise.resolve(jsonResponse(projectsEnvelope([])));
+      }
       return new Promise((resolve) => {
         resolvers.push((payload: unknown) => resolve(jsonResponse(payload)));
       });
     }),
   );
   return { resolvers };
+}
+
+function stubTowerFetch(options: {
+  busyItems?: unknown[];
+  projects?: unknown[];
+  sessionActivities?: Record<string, string>;
+  rcEnabled?: boolean;
+}): ReturnType<typeof vi.fn> {
+  const fetchMock = vi.fn((url: string) => {
+    if (url.includes('/api/v1/remote-control')) {
+      return Promise.resolve(jsonResponse(rcEnvelope(options.rcEnabled ?? false)));
+    }
+    if (url.includes('/api/v1/projects')) {
+      return Promise.resolve(jsonResponse(projectsEnvelope(options.projects ?? [])));
+    }
+    const sessionMatch = /\/api\/v1\/sessions\/([^/?]+)$/.exec(url.split('?')[0] ?? url);
+    if (sessionMatch !== null) {
+      const id = decodeURIComponent(sessionMatch[1]!);
+      return Promise.resolve(
+        jsonResponse({ code: 0, msg: '', data: { id, activity: options.sessionActivities?.[id] ?? 'idle' }, request_id: 'r' }),
+      );
+    }
+    return Promise.resolve(jsonResponse(envelope(options.busyItems ?? [])));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
 }
 
 beforeEach(() => {
@@ -208,6 +243,27 @@ describe('busySessionsUrl', () => {
       'http://127.0.0.1:1/api/v1/remote-control',
     );
   });
+
+  it('queries active Tower projects and parses their thread counts', () => {
+    expect(projectsUrl('http://127.0.0.1:1')).toBe('http://127.0.0.1:1/api/v1/projects?archived=false');
+    expect(
+      parseTowerProjects(
+        projectsEnvelope([
+          { id: 'p1', name: 'Alpha', coordinator_session_id: 'c1', thread_counts: { working: 2 } },
+          { id: 'p2', name: '', coordinator_session_id: 42, thread_counts: { working: -1 } },
+          { id: 'p3', name: 'Archived', archived_at: '2026-01-01T00:00:00.000Z' },
+          { name: 'Missing id' },
+          null,
+        ]),
+      ),
+    ).toEqual([
+      { name: 'Alpha', coordinatorSessionId: 'c1', workingThreads: 2 },
+      { name: 'p2', coordinatorSessionId: undefined, workingThreads: 0 },
+    ]);
+    expect(parseTowerProjects(null)).toEqual([]);
+    expect(parseTowerProjects({ data: { projects: 'nope' } })).toEqual([]);
+    expect(parseTowerProjects(envelope([]))).toEqual([]);
+  });
 });
 
 describe('quitConfirmStrings', () => {
@@ -234,7 +290,7 @@ describe('shouldBlockQuit', () => {
   it('does not block when the busy query fails', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('connection refused')));
     expect(await shouldBlockQuit(fakeWindow(true))).toBe(false);
-    expect(mocks.logWarn).toHaveBeenCalledTimes(2);
+    expect(mocks.logWarn).toHaveBeenCalledTimes(3);
     expect(mocks.showMessageBox).not.toHaveBeenCalled();
   });
 
@@ -317,6 +373,7 @@ describe('shouldBlockQuit', () => {
     expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
       'http://127.0.0.1:54321/api/v1/sessions?busy=true&page_size=1&archived=all',
       'http://127.0.0.1:54321/api/v1/remote-control',
+      'http://127.0.0.1:54321/api/v1/projects?archived=false',
     ]);
   });
 
@@ -895,7 +952,7 @@ describe('confirmUpdateRestart', () => {
       const requestId = mocks.sendToRenderer.mock.calls[0]![1] as number;
       resolveQuitConfirmResponse('quit', requestId, true);
       expect(await pending).toEqual({ proceed: true, continueSessionIds: ['s1', 's2'] });
-      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(fetch).toHaveBeenCalledTimes(4);
     });
 
     it('ignores a continue answer when no session was offered', async () => {
@@ -975,5 +1032,205 @@ describe('shouldBlockRelaunch', () => {
     expect(mocks.showMessageBox).not.toHaveBeenCalled();
     expect(mocks.sendToRenderer).not.toHaveBeenCalled();
     expect(mocks.setRemoteControlPreviousEnabled).toHaveBeenLastCalledWith(true);
+  });
+});
+
+describe('Tower projects in quit and restart prompts', () => {
+  it('warns about projects with working threads even when their main chat is idle', async () => {
+    setQuitConfirmLocale('zh');
+    stubTowerFetch({
+      projects: [
+        {
+          id: 'p1',
+          name: '修复登录 Tower',
+          coordinator_session_id: 'coord-1',
+          thread_counts: { working: 1, idle: 2, done: 0, stopped: 0 },
+        },
+        {
+          id: 'p2',
+          name: '重构后端 Tower',
+          coordinator_session_id: 'coord-2',
+          thread_counts: { working: 2, idle: 0, done: 1, stopped: 0 },
+        },
+      ],
+      sessionActivities: { 'coord-1': 'idle', 'coord-2': 'idle' },
+    });
+    mocks.showMessageBox.mockResolvedValue({ response: 0 });
+
+    expect(await shouldBlockQuit(fakeWindow(true))).toBe(true);
+    expect(mocks.showMessageBox.mock.calls[0]![1]).toMatchObject({
+      detail: '还有会话在进行，退出会中断它们。',
+    });
+
+    mocks.showMessageBox.mockResolvedValue({ response: 0 });
+    expect(await shouldBlockRelaunch(fakeWindow(true))).toBe(true);
+    expect(mocks.showMessageBox.mock.calls[1]![1]).toMatchObject({
+      detail:
+        '以下会话正在进行，重启会中断它们：\n• 修复登录 Tower（1 个子会话进行中）\n• 重构后端 Tower（2 个子会话进行中）',
+    });
+  });
+
+  it('includes working-thread projects in in-app restart titles and update warning without changing continue ids', async () => {
+    mocks.isRendererReady.mockReturnValue(true);
+    stubTowerFetch({
+      projects: [
+        {
+          id: 'p1',
+          name: 'Tower Alpha',
+          coordinator_session_id: 'coord-1',
+          thread_counts: { working: 2 },
+        },
+      ],
+      sessionActivities: { 'coord-1': 'idle' },
+    });
+
+    const relaunch = shouldBlockRelaunch(fakeWindow(true));
+    await vi.waitFor(() =>
+      expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.quitConfirm, expect.any(Number), ['busy'], {
+        purpose: 'restart',
+        sessionTitles: ['Tower Alpha (2 threads working)'],
+      }),
+    );
+    resolveQuitConfirmResponse('cancel');
+    expect(await relaunch).toBe(true);
+
+    const update = confirmUpdateRestart(fakeWindow(true));
+    await vi.waitFor(() =>
+      expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.quitConfirm, expect.any(Number), ['busy'], {
+        purpose: 'update',
+        sessionTitles: ['Tower Alpha (2 threads working)'],
+      }),
+    );
+    const requestId = mocks.sendToRenderer.mock.calls.at(-1)![1] as number;
+    resolveQuitConfirmResponse('quit', requestId, true);
+    expect(await update).toEqual({ proceed: true, continueSessionIds: [] });
+  });
+
+  it('warns when the Tower main chat turn is running even with no working threads', async () => {
+    stubTowerFetch({
+      projects: [
+        {
+          id: 'p-main',
+          name: 'Main Busy Project',
+          coordinator_session_id: 'coord-main',
+          thread_counts: { working: 0, idle: 3, done: 2, stopped: 0 },
+        },
+      ],
+      sessionActivities: { 'coord-main': 'turn' },
+    });
+    mocks.showMessageBox.mockResolvedValue({ response: 0 });
+
+    expect(await shouldBlockQuit(fakeWindow(true))).toBe(true);
+    expect(await shouldBlockRelaunch(fakeWindow(true))).toBe(true);
+    const { detail } = mocks.showMessageBox.mock.calls[1]![1] as { detail: string };
+    expect(detail).toBe(
+      'These sessions are still in progress and will be interrupted by the restart:\n• Main Busy Project (main chat running)',
+    );
+
+    mocks.isRendererReady.mockReturnValue(true);
+    const inApp = shouldBlockQuit(fakeWindow(true));
+    await vi.waitFor(() =>
+      expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.quitConfirm, expect.any(Number), ['busy'], {
+        purpose: 'quit',
+        sessionTitles: ['Main Busy Project (main chat running)'],
+      }),
+    );
+    resolveQuitConfirmResponse('quit');
+    expect(await inApp).toBe(false);
+  });
+
+  it('stays quiet when every Tower project and ordinary session is idle', async () => {
+    stubTowerFetch({
+      busyItems: [],
+      projects: [
+        {
+          id: 'p-idle',
+          name: 'Idle Tower',
+          coordinator_session_id: 'coord-idle',
+          thread_counts: { working: 0, idle: 2, done: 4, stopped: 1 },
+        },
+        {
+          id: 'p-no-coord',
+          name: 'No Coordinator Yet',
+          thread_counts: { working: 0 },
+        },
+      ],
+      sessionActivities: { 'coord-idle': 'idle' },
+    });
+    mocks.isRendererReady.mockReturnValue(true);
+
+    expect(await shouldBlockQuit(fakeWindow(true))).toBe(false);
+    expect(await shouldBlockRelaunch(fakeWindow(true))).toBe(false);
+    expect(await confirmUpdateRestart(fakeWindow(true))).toEqual({ proceed: true, continueSessionIds: [] });
+    expect(mocks.showMessageBox).not.toHaveBeenCalled();
+    expect(mocks.sendToRenderer).not.toHaveBeenCalled();
+  });
+
+  it('keeps ordinary busy session behavior unchanged and omits idle Tower projects', async () => {
+    stubTowerFetch({
+      busyItems: [{ id: 's1', title: 'Fix login bug', activity: 'turn' }],
+      projects: [
+        {
+          id: 'p-idle',
+          name: 'Idle Tower',
+          coordinator_session_id: 'coord-idle',
+          thread_counts: { working: 0, idle: 1 },
+        },
+      ],
+      sessionActivities: { 'coord-idle': 'idle' },
+    });
+    mocks.showMessageBox.mockResolvedValue({ response: 0, checkboxChecked: true });
+
+    expect(await shouldBlockQuit(fakeWindow(true))).toBe(true);
+    expect(mocks.showMessageBox.mock.calls[0]![1]).toMatchObject({
+      detail: 'Sessions are still in progress on this machine and will be interrupted if you quit.',
+    });
+
+    expect(await confirmUpdateRestart(fakeWindow(true))).toEqual({
+      proceed: false,
+      continueSessionIds: [],
+    });
+    const updateOptions = mocks.showMessageBox.mock.calls[1]![1] as { detail: string };
+    expect(updateOptions.detail).toContain('• Fix login bug');
+    expect(updateOptions.detail).not.toContain('Idle Tower');
+
+    mocks.isRendererReady.mockReturnValue(true);
+    const inApp = shouldBlockRelaunch(fakeWindow(true));
+    await vi.waitFor(() =>
+      expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.quitConfirm, expect.any(Number), ['busy'], {
+        purpose: 'restart',
+        sessionTitles: ['Fix login bug'],
+      }),
+    );
+    resolveQuitConfirmResponse('quit');
+    expect(await inApp).toBe(false);
+  });
+
+  it('still warns on Tower threads when the busy session list request fails or is empty', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.includes('/api/v1/remote-control')) return Promise.resolve(jsonResponse(rcEnvelope(false)));
+        if (url.includes('/api/v1/projects')) {
+          return Promise.resolve(
+            jsonResponse(
+              projectsEnvelope([
+                { id: 'p1', name: 'Surviving Tower', coordinator_session_id: 'c1', thread_counts: { working: 1 } },
+              ]),
+            ),
+          );
+        }
+        if (url.includes('/api/v1/sessions/c1')) {
+          return Promise.resolve(jsonResponse({ code: 0, data: { id: 'c1', activity: 'idle' } }));
+        }
+        return Promise.resolve({ ok: false, status: 500 });
+      }),
+    );
+    mocks.showMessageBox.mockResolvedValue({ response: 1 });
+
+    expect(await shouldBlockRelaunch(fakeWindow(true))).toBe(false);
+    expect(mocks.showMessageBox.mock.calls[0]![1]).toMatchObject({
+      detail: 'These sessions are still in progress and will be interrupted by the restart:\n• Surviving Tower (1 thread working)',
+    });
   });
 });
