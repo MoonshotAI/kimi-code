@@ -51,10 +51,6 @@ function getToolResultSchema(): typeof CallToolResultSchema {
   return toolResultSchema;
 }
 
-// The SDK compiles the output schema of every tool each time it lists them, which blocks the
-// thread for seconds on a server with many tools. A schema is compiled here the first time its
-// tool returns structured content. One that cannot be compiled is not checked against, so the
-// tool's result is still returned.
 class OnDemandSchemaValidator implements jsonSchemaValidator {
   private compiler: AjvJsonSchemaValidator | undefined;
 
