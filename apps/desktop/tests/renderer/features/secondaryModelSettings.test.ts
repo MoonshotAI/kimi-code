@@ -335,19 +335,19 @@ describe('SecondaryModelSettings', () => {
     menuOption('Kimi K2').click();
     await nextTick();
     expect(menu()).not.toBeNull();
-    expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
+    expect(trigger().textContent?.trim()).toBe('已选 2 个模型');
     expect(rowNames()).toEqual(['跟随主模型', 'Kimi K2']);
 
     menuOption('Plain Model').click();
     await nextTick();
     expect(menu()).not.toBeNull();
-    expect(trigger().textContent?.trim()).toBe('已选 2 个模型');
+    expect(trigger().textContent?.trim()).toBe('已选 3 个模型');
     expect(rowNames()).toEqual(['跟随主模型', 'Kimi K2', 'Plain Model']);
 
     menuOption('Always Thinking').click();
     await nextTick();
     expect(menu()).not.toBeNull();
-    expect(trigger().textContent?.trim()).toBe('已选 3 个模型');
+    expect(trigger().textContent?.trim()).toBe('已选 4 个模型');
     expect(rowNames()).toEqual(['跟随主模型', 'Kimi K2', 'Plain Model', 'Always Thinking']);
     expect(updates.at(-1)).toEqual({
       followMain: true,
@@ -357,7 +357,7 @@ describe('SecondaryModelSettings', () => {
     menuOption('Plain Model').click();
     await nextTick();
     expect(menu()).not.toBeNull();
-    expect(trigger().textContent?.trim()).toBe('已选 2 个模型');
+    expect(trigger().textContent?.trim()).toBe('已选 3 个模型');
     expect(rowNames()).toEqual(['跟随主模型', 'Kimi K2', 'Always Thinking']);
   });
 
@@ -497,12 +497,12 @@ describe('SecondaryModelSettings', () => {
     await nextTick();
 
     expect(updates.at(-1)).toEqual({ followMain: true, models: { 'kimi/k2': '' } });
-    expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
+    expect(trigger().textContent?.trim()).toBe('已选 2 个模型');
     expect(host.textContent).toContain('主智能体根据模型描述与选择规则，为每个子智能体挑选模型');
 
     menuOption('Kimi Highspeed').click();
     await nextTick();
-    expect(trigger().textContent?.trim()).toBe('已选 2 个模型');
+    expect(trigger().textContent?.trim()).toBe('已选 3 个模型');
     expect(rowNames()).toEqual(['跟随主模型', 'Kimi Highspeed', 'Kimi K2']);
 
     trigger().click();
@@ -515,7 +515,7 @@ describe('SecondaryModelSettings', () => {
 
   it('pins a bare follow row and keeps the rule editable with one concrete model', async () => {
     mount({ followMain: true, rule: '复杂推理用 K2', models: { 'kimi/k2': '擅长推理' } });
-    expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
+    expect(trigger().textContent?.trim()).toBe('已选 2 个模型');
     expect(rowNames()).toEqual(['跟随主模型', 'Kimi K2']);
     expect(modelRow('跟随主模型').querySelector('.sm-provider')).toBeNull();
     expect(modelRow('跟随主模型').querySelector('.sm-second')).toBeNull();
@@ -927,7 +927,7 @@ describe('SecondaryModelSettings', () => {
     menuOption('Kimi K2').click();
     await nextTick();
     expect(updates.at(-1)).toEqual({ followMain: true, models: { 'kimi/k2': '' } });
-    expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
+    expect(trigger().textContent?.trim()).toBe('已选 2 个模型');
   });
 
   it('marks unknown configured models as unavailable without showing a false no-thinking label', () => {
@@ -972,7 +972,7 @@ describe('SecondaryModelSettings', () => {
 
     menuOption('Beta X').click();
     await nextTick();
-    expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
+    expect(trigger().textContent?.trim()).toBe('已选 2 个模型');
 
     groups.value = [
       ...groups.value,
@@ -980,7 +980,7 @@ describe('SecondaryModelSettings', () => {
     ];
     await nextTick();
     expect(updates).toHaveLength(1);
-    expect(trigger().textContent?.trim()).toBe('已选 1 个模型');
+    expect(trigger().textContent?.trim()).toBe('已选 2 个模型');
     expect(menuOption('Beta X').getAttribute('aria-selected')).toBe('true');
   });
 

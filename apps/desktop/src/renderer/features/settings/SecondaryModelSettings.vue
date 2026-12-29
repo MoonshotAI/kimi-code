@@ -131,7 +131,7 @@ const summaryText = computed(() => {
       : emptySummary;
   }
   if (followMain.value && items.value.length === 0) return t('settings.followMainModel');
-  return t('settings.secondaryModelSelectedCount', { n: items.value.length }, items.value.length);
+  return t('settings.secondaryModelSelectedCount', { n: candidateCount.value }, candidateCount.value);
 });
 
 const candidatesHint = computed(() => {
