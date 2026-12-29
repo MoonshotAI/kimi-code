@@ -129,7 +129,8 @@ function onEscape(event: KeyboardEvent): void {
 .ins-text p + p { margin-top: 6px; }
 .ins-text p:empty { height: 6px; }
 .ins-editor { display: flex; flex-direction: column; height: 100%; }
-.ins-area { flex: 1 1 auto; }
+/* Space for the focus ring between the sticky header above and footer below. */
+.ins-area { flex: 1 1 auto; margin-block: var(--space-1); }
 /* Stays in sight while a long text scrolls behind it, and covers its focus ring and the padding of the pane below. */
 .ins-foot {
   position: sticky;
