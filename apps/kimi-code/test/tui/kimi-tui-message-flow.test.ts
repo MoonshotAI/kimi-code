@@ -1735,7 +1735,7 @@ describe('KimiTUI message flow', () => {
       expect(stripSgr(picker().render(80).join(' '))).toContain('Session still in use');
     });
     expect(stripSgr(picker().render(120).join(' ')).replaceAll(/\s+/g, ' ')).toContain(
-      'will save and release the session',
+      'interrupts the other instance',
     );
     if (takeOver) picker().handleInput('\u001B[B');
     picker().handleInput('\r');
