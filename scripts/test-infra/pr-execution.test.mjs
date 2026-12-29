@@ -542,13 +542,15 @@ await test('a PR summary tells the failures main has too from the ones only the 
   assert.equal(step.env.GH_TOKEN, '${{ github.token }}');
   assert.equal(jobs['pr-summary'].permissions.actions, 'read');
   const summary = join(dir, 'summary');
-  execFileSync('bash', ['-c', step.run], {
+  const log = execFileSync('bash', ['-c', step.run], {
+    encoding: 'utf8',
     cwd: new URL('../../', import.meta.url),
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MAIN: join(dir, 'main'), GITHUB_REPOSITORY: 'example/repo', RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary,
       RESULTS_DOWNLOAD: 'success', UPSTREAM_FAILED: 'true', WINDOWS_RESULT: 'success', GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', E2E_COMMIT: 'head' },
   });
   const text = readFileSync(summary, 'utf8');
-  assert.match(text, /没通过的用例（6 条）[\s\S]*其中 3 条在 main/);
+  assert.ok(log.includes(text), 'the job log carries the summary too');
+  assert.match(text, /没通过的用例（6 条）[\s\S]*2 条在那里也没通过且报错一样[\s\S]*1 条也没通过但报错不同/);
   const daytime = '[main 12-03 04:07](https://example.org/run/2)';
   assert.deepEqual(text.split('\n').filter(line => line.startsWith('- ')), [
     `- Linux acp · ${daytime} 也没通过，报错不同 · \`other cause\``,

@@ -49,10 +49,10 @@ function failureLines(failures, mainRuns) {
   if (failures.length === 0) return [];
   const rows = failures.map(failure => ({ ...failure, main: mainVerdict(failure, mainRuns) }))
     .toSorted((a, b) => Object.keys(MAIN_WORDS).indexOf(a.main.state) - Object.keys(MAIN_WORDS).indexOf(b.main.state));
-  const shared = rows.filter(({ main }) => main.state === 'same' || main.state === 'other').length;
+  const count = state => rows.filter(({ main }) => main.state === state).length;
   const compared = mainRuns.length === 0
     ? '没能读到 main 的结果，没有对照。'
-    : `其中 ${shared} 条在 main 最近一次跑到它的定时运行里也没通过。报错一样的多半不是本 PR 引起的，先看那次运行。main 在那次之后才坏的，这里看不出来。时间是北京时间。`;
+    : `对照 main 最近一次跑到该用例的定时运行，${count('same')} 条在那里也没通过且报错一样，多半不是本 PR 引起的；${count('other')} 条也没通过但报错不同，要自己看。main 在那次之后才坏的，这里看不出来。时间是北京时间。`;
   return [
     '', `#### 没通过的用例（${rows.length} 条）`, '', `${compared}报错见各分片作业的摘要。`, '',
     ...rows.slice(0, MOST_FAILURES).map(({ platform, projectName, title, main }) => {
@@ -139,5 +139,6 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   } catch {
     markdown = unavailable;
   }
+  console.log(markdown);
   appendFileSync(GITHUB_STEP_SUMMARY, markdown);
 }
