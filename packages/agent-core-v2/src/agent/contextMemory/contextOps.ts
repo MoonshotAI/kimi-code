@@ -8,7 +8,7 @@ import {
   createCompactionSummaryMessage,
   type ContextCompactionShapeInput,
 } from './compactionHandoff';
-import type { ContextApplyCompactionPayload } from './contextEvents';
+import type { ContextApplyCompactionPayload } from './contextFoldEvents';
 import { foldBeforeCompaction, resetFold } from './loopEventFold';
 import type { ContextMessage } from './types';
 

@@ -18,7 +18,7 @@ import {
 import { IEventBus } from '#/app/event/eventBus';
 import { IWireService } from '#/wire/wire';
 import { WireError, WireErrors } from '#/wire/errors';
-import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
+import { ContextAppendMessage } from '#/agent/contextMemory/contextFoldEvents';
 import { isHumanRecordType } from '#/wire/human';
 import { AGENT_SWITCHED_TYPE } from '#/wire/tree/index';
 import type { WireRecord } from '#/wire/record';
@@ -57,6 +57,7 @@ const UNREPORTED_WIRE_RECORD_TYPES: ReadonlySet<string> = new Set([
   'staleGuard.cleared',
   AGENT_SWITCHED_TYPE,
   'context.undone',
+  'tools.settled',
 ]);
 
 export class CycleError extends StateError {

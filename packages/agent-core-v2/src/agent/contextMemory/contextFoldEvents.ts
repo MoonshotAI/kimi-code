@@ -3,13 +3,11 @@ import { z } from 'zod';
 
 import { allowMissing } from '#/_base/utils/allowMissing';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
-import { dehydrateContextAppendLoopEvent } from '#/wire/dehydrate';
 
-import type { LoopRecordedEvent } from './loopEventFold';
 import type { ContextMessage } from './types';
 
+// Durable domain fold tokens owned by EventDispatcher for Live defineState folding and cold journal replay.
 const contextMessageSchema = allowMissing(z.custom<ContextMessage>());
-const loopRecordedEventSchema = allowMissing(z.custom<LoopRecordedEvent>());
 
 const contextAppendMessageSchema = z.object({
   agentId: z.string(),
@@ -29,26 +27,6 @@ export interface ContextAppendMessage {
 }
 
 registerEvent2Class(ContextAppendMessage);
-
-const contextAppendLoopEventSchema = z.object({
-  agentId: z.string(),
-  event: loopRecordedEventSchema,
-});
-
-export class ContextAppendLoopEvent extends AgentEvent2<
-  z.infer<typeof contextAppendLoopEventSchema>
-> {
-  static override readonly type = 'context.append_loop_event';
-  static override readonly durable = true;
-  static override readonly dehydrate = dehydrateContextAppendLoopEvent;
-  static override readonly schema = contextAppendLoopEventSchema;
-}
-export interface ContextAppendLoopEvent {
-  readonly agentId: string;
-  readonly event: LoopRecordedEvent;
-}
-
-registerEvent2Class(ContextAppendLoopEvent);
 
 const contextClearSchema = z.object({ agentId: z.string() });
 
@@ -112,20 +90,3 @@ export class ContextApplyCompaction extends AgentEvent2<ContextApplyCompactionPa
 }
 
 registerEvent2Class(ContextApplyCompaction);
-
-const contextUndoSchema = z.object({
-  agentId: z.string(),
-  count: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-});
-
-export class ContextUndo extends AgentEvent2<z.infer<typeof contextUndoSchema>> {
-  static override readonly type = 'context.undo';
-  static override readonly durable = true;
-  static override readonly schema = contextUndoSchema;
-}
-export interface ContextUndo {
-  readonly agentId: string;
-  readonly count: number;
-}
-
-registerEvent2Class(ContextUndo);

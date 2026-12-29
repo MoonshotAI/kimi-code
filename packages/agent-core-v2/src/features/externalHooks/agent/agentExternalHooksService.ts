@@ -17,7 +17,7 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
 import { isUntitled } from '#/session/sessionMetadata/promptMetadata';
 import type { StepStoppingEvent } from '@moonshot-ai/core/loop/index';
-import { turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
+import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { PromptAborted, PromptCompleted, PromptQueued } from '#/agent/prompt/promptEvents';
@@ -414,7 +414,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     }));
     this._register(
       onLoopEvent(this.eventBus, 'turn.ended', (event, envelope) => {
-        if (envelope.agentId !== this.scopeContext.agentId) return;
+        if (envelope.agentId !== this.scopeContext.agentId || !isRecordedTurnEndedEnvelope(event, envelope.turn)) return;
         const facts = turnEndedFactsOf(event);
         this.notifyTurnEnded(facts.turnId, {
           reason: facts.reason,

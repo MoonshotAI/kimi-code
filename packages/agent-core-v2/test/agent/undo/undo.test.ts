@@ -15,13 +15,13 @@ import {
   ChangeNotifierSnapshotEvent,
   changeNotifierSnapshotKey,
 } from '#/agent/changeNotifier/changeNotifierOps';
-import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
-import { isUndoAnchorTurnPrompt } from '#/agent/undo/undoAnchor';
+import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextFoldEvents';
+import { isUndoAnchorTurnPrompt } from '#/wire/v1x/undo1x';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { turnKey, TurnPrompt } from '#/agent/loop/turnOps';
+import type { TurnPromptRecord } from '#/wire/v1x/loopRecords';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { planKey } from '#/features/plan/planOps';
 import { IAgentTaskService } from '#/features/task/agent/task';
@@ -578,12 +578,12 @@ describe('AgentConversationUndoService', () => {
 
     await runTurn(ctx, 'u1');
     await runTurn(ctx, 'u2');
-    expect(ctx.agentState.get(turnKey).nextTurnId).toBe(2);
+    expect(ctx.get(IAgentLoopService).loop.state.nextTurnId).toBe(2);
 
     model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await undo.undo(1);
 
-    expect(ctx.agentState.get(turnKey).nextTurnId).toBe(2);
+    expect(ctx.get(IAgentLoopService).loop.state.nextTurnId).toBe(2);
 
     await expect(runTurn(ctx, 'u3')).resolves.toBe(2);
 
@@ -604,7 +604,7 @@ describe('AgentConversationUndoService', () => {
     );
     try {
       await resumed.restorePersisted();
-      expect(resumed.agentState.get(turnKey).nextTurnId).toBe(3);
+      expect(resumed.get(IAgentLoopService).loop.state.nextTurnId).toBe(3);
       await expect(runTurn(resumed, 'u4')).resolves.toBe(3);
       const repersisted = await resumed.persistedWireRecords();
       expect(
@@ -652,7 +652,7 @@ describe('AgentConversationUndoService', () => {
     try {
       await undo.undo(1);
       expect(fromTurnId).toBe(userTurn.id);
-      expect(ctx.agentState.get(turnKey).anchorTurnIds).toEqual([]);
+      expect(undo.availability()).toMatchObject({ maxTurns: 0 });
       expect(ctx.context.messages()).toHaveLength(0);
     } finally {
       subscription.dispose();
@@ -1290,7 +1290,7 @@ function legacyWireFold(records: readonly WireRecord[]): {
       case 'metadata':
         break;
       case 'turn.prompt': {
-        if (!isUndoAnchorTurnPrompt(record as unknown as TurnPrompt)) break;
+        if (!isUndoAnchorTurnPrompt(record as unknown as TurnPromptRecord)) break;
         let cutIndex = transcript.length;
         const promptId = record['promptId'];
         while (cutIndex > clearFloor) {

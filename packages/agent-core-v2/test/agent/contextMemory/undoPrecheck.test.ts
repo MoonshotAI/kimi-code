@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { cutTurnUndo, wireLinesOf } from '#/agent/undo/turnUndo';
+import { cutTurnUndo, wireLinesOf } from '#/wire/v1x/undo1x';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { WireRecord } from '#/wire/record';
 

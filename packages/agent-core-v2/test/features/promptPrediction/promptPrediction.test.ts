@@ -9,7 +9,6 @@ import { ILogService } from '#/_base/log/log';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
@@ -232,12 +231,6 @@ function createHarness(options: HarnessOptions = {}) {
       agentId: MAIN_AGENT_ID,
       event: { type: 'context.settled', reason: 'clear', messages: [] },
     }), agent),
-    publishRawTurnEnded: (turnId: number) => bus.publish(new TurnEnded({
-      agentId: MAIN_AGENT_ID,
-      turnId,
-      reason: 'completed',
-      continuation: 'none',
-    }), agent),
     setActivity: (next: Partial<SessionActivityState>, cause: SessionActivityChangedEvent['cause']) => {
       activityState = { ...activityState, ...next };
       activityEmitter.fire({ state: activityState, cause });
@@ -335,12 +328,6 @@ describe('SessionPromptPredictionService', () => {
 
       continued.endTurn(3, { reason: 'cancelled' });
       await expect(continued.service.predict({ predictionId: 'd' })).resolves.toBeNull();
-      expect(continued.generatedRequests()).toHaveLength(0);
-
-      // TurnEnded is non-observable on IEventBus in production and must not be relied on.
-      expect(TurnEnded.observable).toBe(false);
-      continued.publishRawTurnEnded(4);
-      await expect(continued.service.predict({ predictionId: 'd-raw' })).resolves.toBeNull();
       expect(continued.generatedRequests()).toHaveLength(0);
 
       continued.endTurn(5, {

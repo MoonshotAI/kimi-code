@@ -21,8 +21,7 @@ import {
   ContextAppendMessage,
   ContextApplyCompaction,
   ContextClear,
-  ContextUndo,
-} from '#/agent/contextMemory/contextEvents';
+} from '#/agent/contextMemory/contextFoldEvents';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -282,7 +281,6 @@ describe('conversation-time checkpoint registration', () => {
     ContextAppendMessage,
     ContextApplyCompaction,
     ContextClear,
-    ContextUndo,
   ];
 
   it('registers every context-reacting state as checkpointed or explicitly exempt', () => {

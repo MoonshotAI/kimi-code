@@ -11,6 +11,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import type { TurnEndReason } from '#/agent/loop/outcome';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
@@ -30,7 +31,6 @@ import { interactions } from '#/human/interaction/facade';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionStateService } from '#/session/state/sessionState';
 
-import { lastRecordedTurnEnd } from './recordedTurnOutcome';
 import {
   ISessionActivityView,
   type SessionActivityCause,
@@ -343,8 +343,8 @@ function recordedTurnReason(handle: IAgentScopeHandle): SessionTurnOutcome | und
   if (handle.id !== MAIN_AGENT_ID) return undefined;
   const loop = tryGet(handle, IAgentLoopService);
   if (loop === undefined) return undefined;
-  const lastEnded = lastRecordedTurnEnd(loop.restoredFrames());
-  return lastEnded === undefined ? undefined : sessionOutcomeOf(lastEnded.outcome);
+  const lastEnded = loop.lastRecordedTurnOutcome();
+  return lastEnded === undefined ? undefined : mapTurnReason(lastEnded.reason);
 }
 
 function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
@@ -392,4 +392,16 @@ function activityEquals(a: SessionActivityState, b: SessionActivityState): boole
     a.pendingInteraction === b.pendingInteraction &&
     a.lastTurnReason === b.lastTurnReason
   );
+}
+
+function mapTurnReason(reason: TurnEndReason): SessionTurnOutcome {
+  switch (reason) {
+    case 'completed':
+      return 'completed';
+    case 'cancelled':
+      return 'cancelled';
+    case 'failed':
+    case 'blocked':
+      return 'failed';
+  }
 }

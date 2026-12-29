@@ -3,7 +3,6 @@ import { describe, expect, test as base } from 'vitest';
 
 import { AgentLoopEvent } from '#/agent/loop/agentLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnEnded } from '#/agent/loop/turnOps';
 import { PromptAborted, PromptCompleted, PromptQueued, PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -54,23 +53,21 @@ describe('AgentLoopService prompt ledger', () => {
     }
   });
 
-  ledgerTest('publishes TurnEnded before PromptCompleted on the bus', async ({ agent: ctx, model }) => {
+  ledgerTest('publishes loop turn.ended before PromptCompleted on the bus', async ({ agent: ctx, model }) => {
     ctx.configure({});
     const bus = ctx.get(IEventBus);
-    const dispatcher = ctx.get(IEventDispatcher);
     const order: string[] = [];
     const subscriptions = [
       bus.subscribe(AgentLoopEvent, (envelope) => {
         if (envelope.event.type === 'turn.ended') order.push('loop:turn.ended');
       }),
       bus.subscribe(PromptCompleted, () => order.push('prompt.completed')),
-      dispatcher.onDidDispatch(TurnEnded, () => order.push('durable:turn.ended')),
     ];
     try {
       model.script(say('ok'));
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'hello' }] });
       await ctx.untilTurnEnd();
-      expect(order).toEqual(['loop:turn.ended', 'durable:turn.ended', 'prompt.completed']);
+      expect(order).toEqual(['loop:turn.ended', 'prompt.completed']);
     } finally {
       for (const sub of subscriptions) sub.dispose();
     }

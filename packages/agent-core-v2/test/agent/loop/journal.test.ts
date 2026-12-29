@@ -17,7 +17,6 @@ import { contextFromHistoryEntry } from '#/wire/v1x/messageCodec';
 import { AgentLoopRequestObserver, type ResolvedRequestContext } from '#/agent/loop/requestObservation';
 import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import { ContextAppendLoopEvent } from '#/agent/contextMemory/contextEvents';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ILogService } from '#/_base/log/log';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -27,7 +26,6 @@ import { createAssistantMessage, createUserMessage, type ToolCall, type UserMess
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { TurnCancel, TurnEnded } from '#/agent/loop/turnOps';
 import { PromptCompleted } from '#/agent/prompt/promptEvents';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
@@ -837,12 +835,12 @@ describe('loop journal terminal records', () => {
 
     const stepEnds = records
       .filter((record) => record.type === 'context.append_loop_event')
-      .map((record) => ContextAppendLoopEvent.schema.parse(JSON.parse(JSON.stringify(record))).event)
+      .map((record) => (JSON.parse(JSON.stringify(record)) as { event: LoopRecordedEvent }).event)
       .filter((event): event is Extract<LoopRecordedEvent, { type: 'step.end' }> => event.type === 'step.end');
     expect(stepEnds.map((event) => event.thinkingEffort)).toEqual(['high', 'off', undefined, undefined]);
   });
 
-  it('commits TurnEnded through the dispatcher without publishing AgentLoopEvent before drain and flush', async () => {
+  it('commits turn.ended directly to wire without publishing AgentLoopEvent before flush', async () => {
     const persisted: WireRecord[] = [];
     const sessionBus = new EventBusService();
     const ix = new TestInstantiationService();
@@ -886,22 +884,6 @@ describe('loop journal terminal records', () => {
       });
       let loopPublications = 0;
       bus.subscribe(AgentLoopEvent, () => { loopPublications += 1; });
-      dispatcher.onDidCommit(TurnEnded, (committed) => {
-        expect(enqueued).toEqual(['turn.prompt', 'turn.ended']);
-        expect(flushes).toBe(0);
-        expect(committed).toMatchObject({
-          turnId: 0,
-          reason: 'completed',
-          durationMs: 42,
-          stopReason: 'guard_stop',
-          requestId: 'req-1',
-          replyModel: { provider: 'test', model: 'test-model' },
-          modelSteps,
-          continuation: 'none',
-        });
-        order.push(`committed:turn.ended:${committed.reason}`);
-        void dispatcher.dispatch(new TurnCancel({ agentId: 'main', turnId: 0, target: 'active', reason: 'aborted' }));
-      });
       bus.subscribe(PromptCompleted, () => order.push('v2:PromptCompleted'));
 
       const event: Extract<LoopEmitted, { type: 'turn.ended' }> = {
@@ -931,8 +913,6 @@ describe('loop journal terminal records', () => {
       expect(order).toEqual([
         'wire:turn.prompt',
         'wire:turn.ended',
-        'committed:turn.ended:completed',
-        'wire:turn.cancel',
         'v2:PromptCompleted',
       ]);
       expect(flushes).toBe(0);

@@ -13,7 +13,7 @@ import {
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
+import { ContextAppendMessage } from '#/agent/contextMemory/contextFoldEvents';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { GoalInjection, GOAL_TASK_OUTPUT_GUIDANCE } from '#/features/goal/injection/goalInjection';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
@@ -27,7 +27,7 @@ import type {
   LoopTurn,
 } from '@moonshot-ai/core/loop/index';
 import { AgentLoopEvent, turnStartFromFacts } from '#/agent/loop/agentLoopEvent';
-import { turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
+import { isRecordedTurnEndedEnvelope, turnEndedFactsOf, type TurnEndedFacts } from '#/agent/loop/outcome';
 import { PromptAborted } from '#/agent/prompt/promptEvents';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import {
@@ -1372,6 +1372,10 @@ const goalEffects = fromCallback(({
         return;
       }
       if (event.type !== 'turn.ended') return;
+      if (!isRecordedTurnEndedEnvelope(event, envelope.turn)) {
+        clearTurnTracking(context, event.turnId);
+        return;
+      }
       const facts = turnEndedFactsOf(event);
       handlers.turnEnded(facts.turnId, {
         reason: facts.reason,

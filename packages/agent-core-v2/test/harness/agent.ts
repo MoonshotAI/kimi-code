@@ -31,7 +31,6 @@ import type {
     PromptPayload,
     SteerResult,
 } from '#/agent/loop/loop';
-import { TurnPrompt } from '#/agent/loop/turnOps';
 import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
 import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/features/plugin/agent/pluginCommand/pluginCommand';
@@ -1842,7 +1841,12 @@ export class AgentTestContext {
     for (const record of records) {
       const cls = EVENT2_REGISTRY.get(record.type);
       if (cls === undefined) {
-        throw new Error(`Unknown wire record type in test harness: ${record.type}`);
+        this.wire.appendRecord({
+          ...record,
+          agentId: record['agentId'] ?? this.get(IAgentScopeContext).agentId,
+          time: record['time'] ?? Date.now(),
+        });
+        continue;
       }
       let eventRecord = record;
       if (cls.agentDomain && record['agentId'] === undefined) {
@@ -2085,13 +2089,14 @@ export class AgentTestContext {
   }
 
   appendUserTurn(text: string): void {
-    const prompt = new TurnPrompt({
+    this.wire.appendRecord({
+      type: 'turn.prompt',
       agentId: 'main',
       input: [{ type: 'text', text }],
       origin: { kind: 'user' },
       trigger: 'normal',
+      time: Date.now(),
     });
-    void this.dispatcher.dispatch(prompt);
     this.appendMessage({
       role: 'user',
       content: [{ type: 'text', text }],

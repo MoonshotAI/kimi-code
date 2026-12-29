@@ -33,7 +33,7 @@ import {
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { TurnCancel, TurnEnded, TurnPrompt, ToolsSettled } from '#/agent/loop/turnOps';
+import type { TurnCancelRecord as TurnCancel, TurnEndedRecord as TurnEnded, TurnPromptRecord as TurnPrompt, ToolsSettledRecord as ToolsSettled } from './loopRecords';
 
 import {
   EMPTY_LOOP_PROFILE,

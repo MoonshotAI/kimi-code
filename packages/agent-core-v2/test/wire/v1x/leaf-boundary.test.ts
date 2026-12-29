@@ -13,7 +13,8 @@ it('loads the public wire/v1x entry and extracted leaves without registering Eve
   await import('#/wire/v1x/undo1x');
   await import('#/wire/v1x/legacyPlanRevision');
   await import('#/agent/profile/profileReducer');
-  await import('#/agent/undo/turnUndo');
+  await import('#/wire/v1x/undo1x');
+  await import('#/wire/v1x/loopRecords');
   await import('#/persistence/interface/storageErrors');
 
   expect(typeof v1x.decode1xRecords).toBe('function');
