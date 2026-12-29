@@ -265,6 +265,35 @@ describe('SelectToolsTool', () => {
     expect(root.querySelector('.tl-name')?.textContent).toBe('工具加载失败');
   });
 
+  it('downgrades catalog-unavailable errors to soft skipped status', async () => {
+    const target = tool(
+      { status: 'error', output: ['Error: tool catalog is unavailable'] },
+      ['alpha'],
+    );
+    target.resultText = 'select_tools failed: tool catalog is unavailable';
+    const root = mount(target, 'zh');
+    await nextTick();
+    const row = root.querySelector('.tool-line')!;
+    expect(row.classList.contains('soft')).toBe(true);
+    expect(row.classList.contains('err')).toBe(false);
+    expect(root.querySelector('.tl-name')?.textContent).toBe('选择工具');
+    expect(root.querySelector('.tl-lead .tl-status-soft')?.textContent).toBe('· 已跳过');
+    await expand(root);
+    expect(root.querySelector('.tl-body .op')?.textContent).toContain('tool catalog is unavailable');
+  });
+
+  it('keeps non-soft errors on the standard inline danger close indicator', async () => {
+    const target = tool({ status: 'error', resultText: 'permission denied' }, ['alpha']);
+    target.resultText = 'permission denied';
+    const root = mount(target, 'zh');
+    await nextTick();
+    const row = root.querySelector('.tool-line')!;
+    expect(row.classList.contains('err')).toBe(true);
+    expect(row.classList.contains('soft')).toBe(false);
+    expect(root.querySelector('.tl-name')?.textContent).toBe('工具加载失败');
+    expect(root.querySelector('.tl-lead .tl-status.error')?.getAttribute('aria-label')).toBe('失败');
+  });
+
   it('uses Chinese generic loading copy without a count', () => {
     const root = mount(tool({ status: 'running', arg: '' }), 'zh');
     expect(root.querySelector('.tl-name')?.textContent).toBe('正在加载工具…');

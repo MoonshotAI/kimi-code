@@ -565,6 +565,7 @@ export default {
     unknown: '{count} 个未知工具',
     empty: '暂无结果',
     failure: '工具加载失败',
+    skipped: '已跳过',
     field: {
       requested: '请求的工具',
       loaded: '已加载',

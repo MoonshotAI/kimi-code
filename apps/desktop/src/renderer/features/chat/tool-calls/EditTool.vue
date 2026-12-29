@@ -79,6 +79,10 @@ function openFile(): void {
             <span v-if="dirName" class="ed-dir"><span class="ed-dir-text">{{ dirName }}</span><span class="ed-dir-sep">/</span></span>
             <span class="ed-file">{{ pathText }}</span>
           </span>
+          <span v-if="hasStats" class="ed-stats">
+            <span v-if="stats.added > 0" class="ed-add">+{{ stats.added }}</span>
+            <span v-if="stats.removed > 0" class="ed-del">−{{ stats.removed }}</span>
+          </span>
         </template>
         <HighlightedCode v-if="showDiff && everOpened" :lines="editDiff ?? []" :path="path" :framed="false" />
         <HighlightedCode

@@ -1452,15 +1452,20 @@ function pushToolCall(
       if (parsed.alreadyAvailable.length > 0) summaryParts.push(t('tools.selectTools.alreadyAvailable', { count: parsed.alreadyAvailable.length }));
       if (parsed.unknown.length > 0) summaryParts.push(t('tools.selectTools.unknown', { count: parsed.unknown.length }));
     }
+    const rawResultText = tool.resultText ?? tool.output?.join('\n') ?? '';
+    const selectSoft = tool.status === 'error' && /select_tools failed:|tool catalog is unavailable/i.test(rawResultText);
     const headerSummary = summaryParts.length > 0
       ? summaryParts.join(' · ')
-      : tool.status === 'error'
-        ? t('tools.selectTools.failure')
-        : tool.resultText?.trim().length === 0
-          ? t('tools.selectTools.empty')
-          : t('tools.selectTools.fallback');
+      : selectSoft
+        ? t('tools.selectTools.fallback')
+        : tool.status === 'error'
+          ? t('tools.selectTools.failure')
+          : tool.resultText?.trim().length === 0
+            ? t('tools.selectTools.empty')
+            : t('tools.selectTools.fallback');
     builder.pushBlock(headerSummary);
     if (tool.status === 'running' && requested.length > 0) builder.pushBlock(requested.join(', '));
+    if (selectSoft) builder.pushBlock(`· ${t('tools.selectTools.skipped')}`);
     const loadedSet = new Set(parsed?.loaded ?? []);
     const reqMatches = requested.length === loadedSet.size && requested.every((n) => loadedSet.has(n));
     const rows: Array<{ label: string; names: readonly string[] }> = [
@@ -1514,8 +1519,11 @@ function pushToolCall(
     builder.pushBlock(toolLabel(t, tool.name));
     if (headline) builder.pushBlock(headline);
     if (chip) builder.pushBlock(chip);
-    if (parsed?.status === 'timed_out') builder.pushBlock(t('tools.waitfor.timedOut'));
-    else if (parsed?.status === 'completed' && finStatus) builder.pushBlock(finStatus);
+    if (tool.status !== 'error' && parsed?.status === 'timed_out') builder.pushBlock(`· ${t('tools.waitfor.timedOut')}`);
+    else if (tool.status !== 'error' && parsed?.status === 'completed') {
+      if (parsed.finishedStatus === 'failed' || parsed.finishedStatus === 'lost') builder.pushBlock(`· ${finStatus || t('tools.agent.status.error')}`);
+      else if (parsed.finishedStatus === 'killed' || parsed.finishedStatus === 'timed_out') builder.pushBlock(`· ${finStatus}`);
+    }
     const hasOutput = !!(tool.output && tool.output.length > 0);
     const canExpand = parsed !== null || hasOutput;
     if (canExpand && isToolCardOpen(state, tool.id, tool.defaultExpanded === true && canExpand)) {

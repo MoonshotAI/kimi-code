@@ -44,7 +44,7 @@ function openMatch(match: GrepMatch): void {
           <button
             v-for="(match, i) in matches"
             :key="i"
-            class="match-row"
+            class="match-row tp-mono-row"
             :class="{ link: match.path }"
             type="button"
             :data-file-path="match.path || undefined"
@@ -61,33 +61,31 @@ function openMatch(match: GrepMatch): void {
 </template>
 
 <style scoped>
+.tp:has(.match-list) {
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
+}
 .match-list {
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
 .match-row {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
   width: 100%;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  padding: 0;
-  font-family: var(--font-mono);
-  font-size: var(--content-font-size);
-  line-height: 1.571;
-  font-feature-settings: "liga" 0, "calt" 0;
-  font-variant-ligatures: none;
-  color: var(--color-text);
-  text-align: left;
   cursor: default;
 }
 .match-row.link {
   cursor: pointer;
 }
-.match-row.link:hover .mtext {
-  color: var(--color-accent);
+.match-row.link:hover {
+  background: var(--color-fill-2);
+}
+.match-row.link:hover .mtext,
+.match-row.link:hover .mref {
+  color: var(--color-text);
 }
 .match-row:focus-visible {
   outline: none;
@@ -100,9 +98,6 @@ function openMatch(match: GrepMatch): void {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--color-text-faint);
-}
-.match-row.link:hover .mref {
-  color: var(--color-accent);
 }
 .mtext {
   min-width: 0;

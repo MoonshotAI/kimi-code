@@ -669,16 +669,27 @@ describe('wait card', () => {
     `wait_status: completed\nwaited_ms: 4200\ntimeout_ms: 60000\n\n[finished]\ntask_id: bash-1\ndescription: Build the bundle\nstatus: ${status}`,
   ];
 
+  it('keeps normal completed waits on plain row text and lists task status in expanded fields', async () => {
+    renderCard(call({ name: 'WaitFor', arg: '{"task_id":"bash-1"}', output: finished('completed') }));
+    await settle();
+    expect(textOf(head())).toContain('Build the bundle');
+    expect(document.querySelector('.tl-lead [role="status"]')).toBeNull();
+    await expand();
+    const fields = [...document.querySelectorAll('.wf-fields dt')];
+    const idx = fields.findIndex((el) => el.textContent === msg('tools.waitfor.field.taskStatus'));
+    expect(textOf(fields[idx]!.nextElementSibling!)).toBe(msg('conversation.notification.status.completed'));
+  });
+
   it.each([
-    ['completed', 'completed'],
-    ['failed', 'failed'],
-    ['timed_out', 'timed_out'],
-    ['killed', 'killed'],
-    ['lost', 'lost'],
-  ])('says how the awaited task ended when it is %s', async (status, key) => {
+    ['failed', '.tl-status-err'],
+    ['lost', '.tl-status-err'],
+    ['killed', '.tl-status-dim'],
+    ['timed_out', '.tl-status-dim'],
+  ])('says how the awaited task ended with inline status text when it is %s', async (status, selector) => {
     renderCard(call({ name: 'WaitFor', arg: '{"task_id":"bash-1"}', output: finished(status) }));
     await settle();
     expect(textOf(head())).toContain('Build the bundle');
-    within(head()).getByText(msg(`conversation.notification.status.${key}`));
+    const label = msg(`conversation.notification.status.${status}`);
+    expect(textOf(document.querySelector(`.tl-lead ${selector}`)!)).toBe(`· ${label}`);
   });
 });
