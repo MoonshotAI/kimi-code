@@ -4,6 +4,7 @@ import { PassThrough, Readable } from 'node:stream';
 import * as fc from 'fast-check';
 import { estimateContextUsagePrefixTokens, estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ContentPart, Message, ToolDescription } from '@moonshot-ai/core/llm/message';
+import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
   createFakeModel,
@@ -31,6 +32,7 @@ import { RESUMED_AGENT_COMPACTED } from '../../../harness/resume-twin';
 import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/toolResultShapes';
 import type { RecordedEventEntry } from '../../../snapshot/events';
 import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
+import { findLatestCommittedAssistantIndex } from '#/features/compaction/compactionBoundary';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import {
   planCompactionCut,
@@ -43,6 +45,7 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import type { HookResult } from '#/features/externalHooks/internal/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { protocolKeepsUnsignedThinking } from '#/features/providerCatalog/catalog/protocol/protocol-base';
 import { shouldKeepUnsignedThinking } from '#/features/tokenCounting/agent/tokenCounting';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
@@ -565,6 +568,16 @@ function promptText(record: WireRecord): string {
 
 function firstLine(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
+}
+
+function isToolImageMessage(sent: ModelRequest['view']['messages'][number] | undefined, results: readonly Message[]): boolean {
+  if (sent?.role !== 'user' || sent.text !== 'Attached media from tool result:') return false;
+  const images = results.flatMap(message => message.role === 'tool'
+    ? message.content.flatMap(part => part.type === 'image_url' ? [part.imageUrl.url] : [])
+    : []);
+  const attached = sent.parts.slice(1);
+  return images.length > 0 && sent.parts[0]?.type === 'text' && attached.length === images.length &&
+    attached.every((part, index) => part.type === 'image' && part.url === images[index]);
 }
 
 export class Conversation {
@@ -1092,10 +1105,22 @@ export class Conversation {
     const { systemPrompt, tools, messages } = loop.previewRequestContent();
     const overhead = estimateContextUsagePrefixTokens({ systemPrompt, tools: tools.filter(tool => !tool.deferred) });
     const strategy = new RuntimeCompactionStrategy(() => loop.resolveModelContext());
-    return planCompactionCut([...messages, ...loop.loop.state.inbox.remind], {
+    const history = [...messages, ...loop.loop.state.inbox.remind];
+    const raw = loop.rawHistory();
+    const latest = raw[findLatestCommittedAssistantIndex(raw)];
+    const { danglingToolCallIds } = loop.loop.state;
+    const requester = loop.loop.baseRequester;
+    const contents = requester === undefined ? undefined : contentsOf(requester);
+    const options = {
       keepThinking: shouldKeepUnsignedThinking(loop),
       postCompactionBudget: strategy.postCompactionMessageBudget(overhead),
-    });
+      hasUnloadedDynamicToolCall: this.agent.get(IAgentToolSelectService)
+        .hasUnloadedDynamicToolCall(history, findLatestCommittedAssistantIndex(history)),
+      hasDanglingToolCalls: latest?.role === 'assistant' && latest.toolCalls.some(call => danglingToolCallIds.has(call.id)),
+      requiresSignedToolThinking: contents?.protocol?.name === 'anthropic' &&
+        !protocolKeepsUnsignedThinking('anthropic', contents.model?.spec?.name ?? ''),
+    } satisfies Required<NonNullable<Parameters<typeof planCompactionCut>[1]>>;
+    return planCompactionCut(history, options);
   }
 
   private observeAutomaticCompaction(): void {
@@ -1138,6 +1163,9 @@ export class Conversation {
         while (ids.size > 0) {
           const result = messages[position++];
           if (result?.role !== 'tool' || result.callId === undefined || !ids.delete(result.callId)) return undefined;
+        }
+        if (baseline.protocol === 'openai' && isToolImageMessage(messages[position], prefix.slice(anchorPos + 1))) {
+          position += 1;
         }
       }
     }
