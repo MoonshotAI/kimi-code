@@ -92,7 +92,6 @@ export default {
     keySaved: 'Updated the api.json source key for {count} providers',
   },
   add: 'Add',
-  groupManaged: 'Kimi Subscription',
   groupCustom: 'Custom providers',
   managedBuiltin: 'Built-in',
   loginAction: 'Sign in',

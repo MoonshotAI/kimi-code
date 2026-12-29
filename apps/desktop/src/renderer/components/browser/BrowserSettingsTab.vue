@@ -644,6 +644,7 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--space-2);
   min-height: var(--space-8);
+  margin-top: var(--space-3);
   margin-bottom: var(--space-3);
 }
 .bsp-nav {

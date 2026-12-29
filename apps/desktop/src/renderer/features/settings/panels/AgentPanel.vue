@@ -241,7 +241,7 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
   margin-top: var(--space-6);
 }
 .agent-sections > * + * {
-  margin-top: var(--space-6);
+  margin-top: calc(var(--space-6) + var(--space-1));
 }
 .agent-highlight-row {
   border-radius: var(--radius-md);

@@ -26,7 +26,7 @@ defineProps<{
   font-family: var(--font-ui);
 }
 .settings-section + .settings-section {
-  margin-top: var(--space-6);
+  margin-top: calc(var(--space-6) + var(--space-1));
 }
 .settings-section__head {
   display: flex;

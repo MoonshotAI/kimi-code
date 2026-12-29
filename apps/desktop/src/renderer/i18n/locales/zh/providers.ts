@@ -92,7 +92,6 @@ export default {
     keySaved: '已更新 api.json 源的 key，{count} 个供应商同时生效',
   },
   add: '添加',
-  groupManaged: 'Kimi 订阅',
   groupCustom: '自定义供应商',
   managedBuiltin: '内置',
   loginAction: '登录',

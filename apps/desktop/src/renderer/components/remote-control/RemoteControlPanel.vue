@@ -285,7 +285,7 @@ async function requestConfirm(device: RcDevice): Promise<void> {
 
 <style scoped>
 .rcp > * + * {
-  margin-top: var(--space-6);
+  margin-top: calc(var(--space-6) + var(--space-1));
 }
 .rcp-share {
   padding: var(--space-4) 0;

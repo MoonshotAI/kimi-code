@@ -232,7 +232,7 @@ function onManagedRow(): void {
       </div>
 
       <template v-else>
-        <SettingsSection :title="t('providers.groupManaged')">
+        <SettingsSection>
           <ProviderListRow
             :icon-id="MANAGED_KIMI_CODE_PROVIDER_ID"
             :name="t('providers.kimiSubscription')"

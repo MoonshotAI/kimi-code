@@ -404,6 +404,7 @@ onUnmounted(() => {
   padding: 0 0 var(--space-4);
 }
 .sc-search {
+  margin-top: var(--space-3);
   margin-bottom: var(--space-4);
 }
 .sc-row__title {
