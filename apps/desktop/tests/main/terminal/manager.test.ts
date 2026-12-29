@@ -247,6 +247,32 @@ describe('createTerminalManager', () => {
     expect(args.some((arg) => arg.includes('ControlMaster') || arg.includes('ControlPath') || arg.includes('ControlPersist'))).toBe(false);
   });
 
+  it('uses an encoded PowerShell Set-Location command when the remote ssh cwd is a Windows path', async () => {
+    const { deps, spawns } = makeDeps();
+    const manager = createTerminalManager(deps);
+    const info = await manager.create({
+      cwd: "D:\\Users\\alice\\it's ‘app’",
+      ssh: { host: 'alice@win-box' },
+    });
+    expect(info.cwd).toBe("D:\\Users\\alice\\it's ‘app’");
+    const remoteCmd = spawns[0]!.args.at(-1)!;
+    expect(remoteCmd).toMatch(/^powershell -NoLogo -NoExit -EncodedCommand [A-Za-z0-9+/=]+$/);
+    const decoded = Buffer.from(remoteCmd.split(' ').at(-1)!, 'base64').toString('utf16le');
+    expect(decoded).toBe(
+      "$ErrorActionPreference = 'Continue'; Set-Location -LiteralPath 'D:\\Users\\alice\\it''s ‘‘app’’'",
+    );
+
+    await manager.create({
+      cwd: '//fileserver/share/repo',
+      ssh: { host: 'alice@win-box' },
+    });
+    const uncCmd = spawns[1]!.args.at(-1)!;
+    const uncDecoded = Buffer.from(uncCmd.split(' ').at(-1)!, 'base64').toString('utf16le');
+    expect(uncDecoded).toBe(
+      "$ErrorActionPreference = 'Continue'; Set-Location -LiteralPath '\\\\fileserver\\share\\repo'",
+    );
+  });
+
   it('routes pty output and exit to the push callbacks', async () => {
     const { deps, ptys, output, exits } = makeDeps();
     const manager = createTerminalManager(deps);

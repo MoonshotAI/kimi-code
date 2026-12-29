@@ -25,6 +25,10 @@
       "types": "./src/services/hosts/hostProtocol.ts",
       "default": "./src/services/hosts/hostProtocol.ts"
     },
+    "./ipc-tls": {
+      "types": "./src/transport/ipcTls.ts",
+      "default": "./src/transport/ipcTls.ts"
+    },
     "./protocol-version": {
       "types": "./src/protocolVersion.ts",
       "default": "./src/protocolVersion.ts"

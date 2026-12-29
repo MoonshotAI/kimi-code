@@ -1,7 +1,14 @@
 
 import { isLinuxDesktop, isMacosDesktop, isWindowsDesktop } from '../core/lib';
-import { REMOTE_OPEN_IN_APP_IDS, type RemoteOpenInRequest } from '../../shared/open-in';
+import {
+  isRemoteOpenInPath,
+  isWindowsRemoteDrivePath,
+  REMOTE_OPEN_IN_APP_IDS,
+  type RemoteOpenInRequest,
+} from '../../shared/open-in';
 import { track } from './track';
+
+export { isRemoteOpenInPath, isWindowsRemoteDrivePath };
 
 import iconVscode from '../assets/app-icons/vscode.png';
 import iconVscodeInsiders from '../assets/app-icons/vscode-insiders.png';
@@ -100,9 +107,12 @@ export async function openInNativeApp(appId: string, path: string): Promise<bool
 
 const REMOTE_OPEN_IN_ID_SET: ReadonlySet<string> = new Set(REMOTE_OPEN_IN_APP_IDS);
 
-export async function listRemoteOpenInApps(filePath?: string): Promise<OpenInAppOption[]> {
+export async function listRemoteOpenInApps(filePath?: string, targetPath = filePath): Promise<OpenInAppOption[]> {
   if (typeof bridge()?.openRemoteInApp !== 'function') return [];
-  return (await listNativeOpenInApps(filePath)).filter((app) => REMOTE_OPEN_IN_ID_SET.has(app.id));
+  const windowsPath = isWindowsRemoteDrivePath(targetPath);
+  return (await listNativeOpenInApps(filePath)).filter(
+    (app) => REMOTE_OPEN_IN_ID_SET.has(app.id) && (!windowsPath || app.id !== 'zed'),
+  );
 }
 
 export async function openRemoteInNativeApp(

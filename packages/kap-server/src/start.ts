@@ -72,7 +72,7 @@ import {
 import { extractWsBearerToken } from './transport/ws/bearerProtocol';
 import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1/sessionEventBroadcaster';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
-import { startUnixRpcServer } from './transport/stdioRpc';
+import { startIpcRpcServer } from './transport/stdioRpc';
 import { getServerVersion } from './version';
 import { classify } from './security/bindClassify';
 import {
@@ -149,6 +149,7 @@ export interface ServerStartOptions {
   readonly serverVersion?: string;
   readonly telemetry?: boolean;
   readonly socketPath?: string;
+  readonly ipcPsk?: Buffer;
   readonly managedBy?: string;
   readonly managedIdleExitMs?: number;
   readonly feedbackProxy?: FeedbackProxyResolver;
@@ -169,6 +170,13 @@ const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 58627;
 
 export async function startServer(opts: ServerStartOptions): Promise<RunningServer> {
+  if (
+    opts.socketPath !== undefined &&
+    (process.platform === 'win32' || opts.ipcPsk !== undefined) &&
+    opts.ipcPsk?.length !== 32
+  ) {
+    throw new Error('Private IPC requires a 32-byte key');
+  }
   const host = opts.host ?? DEFAULT_HOST;
   const port = opts.port ?? DEFAULT_PORT;
   const homeDir = resolveKimiHome(opts.homeDir);
@@ -736,7 +744,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
     if (opts.socketPath !== undefined) {
       await app.ready();
-      rpcServer = await startUnixRpcServer(opts.socketPath, { app, wssV1 });
+      rpcServer = await startIpcRpcServer(opts.socketPath, { app, wssV1 }, opts.ipcPsk);
       boundPort = 0;
     } else {
       await listenWithPortRetry({

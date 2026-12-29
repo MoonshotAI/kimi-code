@@ -5,7 +5,13 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, win32 } from 'node:path';
 
 import { isOfficeDocumentPath } from '../../renderer/core/lib/purePreview';
-import { REMOTE_OPEN_IN_APP_IDS, type RemoteOpenInAppId, type RemoteOpenInRequest } from '../../shared/open-in';
+import {
+  isRemoteOpenInPath,
+  isWindowsRemoteDrivePath,
+  REMOTE_OPEN_IN_APP_IDS,
+  type RemoteOpenInAppId,
+  type RemoteOpenInRequest,
+} from '../../shared/open-in';
 
 import { queryRegValue, type RegQuery } from './win-registry';
 
@@ -147,7 +153,7 @@ function isSystemProvided(spec: OpenInAppSpec): boolean {
 }
 
 function fileExtension(filePath: string | undefined): string {
-  return filePath === undefined ? '' : extname(filePath).toLowerCase();
+  return filePath === undefined ? '' : extname(filePath.replaceAll('\\', '/')).toLowerCase();
 }
 
 function detectMacBrowsers(exists: (path: string) => boolean, home: string): OpenInAppInfo[] {
@@ -666,13 +672,24 @@ export function buildRemoteOpenInUrl(
   if (host.length > 512 || CONTROL_CHARS_RE.test(host)) return { ok: false, error: 'invalid ssh destination' };
   const destination = parseSshDestination(host);
   if (destination === null) return { ok: false, error: 'invalid ssh destination' };
-  if (!path.startsWith('/') || CONTROL_CHARS_RE.test(path)) return { ok: false, error: 'invalid remote path' };
+  if (!isRemoteOpenInPath(path) || CONTROL_CHARS_RE.test(path)) return { ok: false, error: 'invalid remote path' };
   if (line !== undefined && (!Number.isInteger(line) || line < 1)) {
     return { ok: false, error: 'invalid line number' };
   }
 
-  const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+  const windowsDrivePath = isWindowsRemoteDrivePath(path);
   const scheme = REMOTE_OPEN_SCHEMES[appId];
+  if (windowsDrivePath && scheme === 'zed') {
+    return { ok: false, error: 'zed does not support Windows remote paths' };
+  }
+  let encodedPath: string;
+  if (windowsDrivePath) {
+    const drive = path.slice(0, 2);
+    const rest = path.slice(2).replaceAll('\\', '/').replace(/^\/+/, '');
+    encodedPath = rest === '' ? `/${drive}/` : `/${drive}/${rest.split('/').map(encodeURIComponent).join('/')}`;
+  } else {
+    encodedPath = path.split('/').map(encodeURIComponent).join('/');
+  }
   const { user, hostName, port } = destination;
   const isIpv6 = hostName.includes(':');
 

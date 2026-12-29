@@ -158,22 +158,40 @@ describe('FilePreview Open in for SSH workspaces', () => {
     });
   });
 
-  it('hides Open in for PDFs, non-POSIX paths and when no whitelisted editor is installed', async () => {
+  it('supports Windows drive paths for VS Code/Cursor while filtering out Zed and hiding Open in for UNC paths or PDFs', async () => {
     bridge.listOpenInApps.mockImplementation((filePath?: string) =>
       Promise.resolve(
-        filePath?.endsWith('.pdf') ? [{ id: 'preview', label: 'Preview' }] : [{ id: 'vscode', label: 'VS Code' }],
+        filePath?.endsWith('.pdf')
+          ? [{ id: 'preview', label: 'Preview' }]
+          : [
+              { id: 'vscode', label: 'VS Code' },
+              { id: 'cursor', label: 'Cursor' },
+              { id: 'zed', label: 'Zed' },
+            ],
       ),
     );
-    const displayPath = ref('/srv/docs/manual.pdf');
+    const displayPath = ref(REMOTE_FILE);
     await mountPreview({ file: null, displayPath });
 
-    await vi.waitFor(() => expect(bridge.listOpenInApps).toHaveBeenCalledWith('/srv/docs/manual.pdf'));
-    expect(root.querySelector('.open-in')).toBeNull();
-
-    displayPath.value = REMOTE_FILE;
     await vi.waitFor(() => expect(root.querySelector('.open-in')).not.toBeNull());
+    expect((await openMenu()).map((el) => el.textContent)).toEqual(['VS Code', 'Cursor', 'Zed']);
 
     displayPath.value = 'C:\\work\\notes.md';
+    await vi.waitFor(async () => {
+      expect(root.querySelector('.open-in')).not.toBeNull();
+      expect((await openMenu()).map((el) => el.textContent)).toEqual(['VS Code', 'Cursor']);
+    });
+
+    displayPath.value = REMOTE_FILE;
+    await vi.waitFor(async () => {
+      expect(root.querySelector('.open-in')).not.toBeNull();
+      expect((await openMenu()).map((el) => el.textContent)).toEqual(['VS Code', 'Cursor', 'Zed']);
+    });
+
+    displayPath.value = '/srv/docs/manual.pdf';
+    await vi.waitFor(() => expect(root.querySelector('.open-in')).toBeNull());
+
+    displayPath.value = '\\\\server\\share\\notes.md';
     await nextTick();
     expect(root.querySelector('.open-in')).toBeNull();
     expect(root.querySelector('button[aria-label="Copy path"]')).not.toBeNull();

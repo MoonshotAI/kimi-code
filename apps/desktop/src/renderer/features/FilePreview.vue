@@ -9,7 +9,12 @@ import { OpenFileLinkKey, OpenMarkdownImageKey, ResolveImageKey } from '../core/
 import { OpenInServiceKey, OpenWithDefaultAppKey, type OpenInAppEntry, type OpenInService } from '../client/contracts';
 import { useIsMobile, useWorkspaceViews } from '../client/composables';
 import { hostsStore, useWarningsStore } from '../client/stores';
-import { listRemoteOpenInApps, openInAppIcon, openRemoteInNativeApp } from '../lib/nativeOpenIn';
+import {
+  isRemoteOpenInPath,
+  listRemoteOpenInApps,
+  openInAppIcon,
+  openRemoteInNativeApp,
+} from '../lib/nativeOpenIn';
 import { isOfficeDocumentPath } from '../core/lib/purePreview';
 import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, placeAnchoredMenu, SegmentedControl, Spinner } from '../ui';
 import { stripLeadingSlash } from './lib/displayPath';
@@ -327,17 +332,22 @@ const remoteSshHost = computed(() => {
   return hostId === undefined ? undefined : hostsStore().hostFor(hostId)?.host;
 });
 const remoteApps = ref<OpenInAppEntry[]>([]);
+let remoteAppsLoad: Promise<OpenInAppEntry[]> = Promise.resolve([]);
 watch(
   [remoteSshHost, openTargetPath] as const,
-  async ([host, targetPath], _prev, onCleanup) => {
+  ([host, targetPath], _prev, onCleanup) => {
     if (host === undefined) {
       remoteApps.value = [];
+      remoteAppsLoad = Promise.resolve([]);
       return;
     }
     let cancelled = false;
     onCleanup(() => { cancelled = true; });
-    const apps = await listRemoteOpenInApps(targetPath || undefined);
-    if (!cancelled) remoteApps.value = apps;
+    const pending = listRemoteOpenInApps(targetPath || undefined);
+    remoteAppsLoad = pending;
+    void pending.then((apps) => {
+      if (!cancelled) remoteApps.value = apps;
+    });
   },
   { immediate: true },
 );
@@ -346,7 +356,7 @@ const openInService: OpenInService = {
   catalog: (kind, filePath) =>
     localFiles.value
       ? parentOpenInService?.catalog(kind, filePath) ?? Promise.resolve([])
-      : Promise.resolve(remoteApps.value),
+      : remoteAppsLoad,
   open: async (appId, target) => {
     if (localFiles.value) return parentOpenInService?.open(appId, target) ?? false;
     const host = remoteSshHost.value;
@@ -375,7 +385,7 @@ const showOpenInMenu = computed(() =>
     ? parentOpenInService !== undefined
     : remoteSshHost.value !== undefined &&
       remoteApps.value.length > 0 &&
-      openTargetPath.value.startsWith('/'),
+      isRemoteOpenInPath(openTargetPath.value),
 );
 const canOpenInDefaultApp = computed(
   () => localFiles.value && openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
@@ -543,7 +553,7 @@ function menuDownload(): void {
           </IconButton>
           <OpenInMenu
             v-if="showOpenInMenu"
-            :key="localFiles ? 'local' : `remote:${remoteSshHost ?? ''}`"
+            :key="localFiles ? 'local' : `remote:${remoteSshHost ?? ''}:${remoteApps.map((a) => a.id).join(',')}`"
             :file-path="openTargetPath"
             :line="localFiles ? undefined : line"
           />

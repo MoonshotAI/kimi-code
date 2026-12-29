@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, openSync, type WriteStream } from 'node:fs';
 import { join } from 'node:path';
 
 import type { IAuthTokenService, ServerLogger } from '@moonshot-ai/kap-server';
@@ -30,6 +30,7 @@ import {
   withDebugModeLock,
 } from './access-urls';
 import { type NetworkAddress } from './networks';
+import { loadWindowsIpcKey } from './windows-daemon';
 import {
   formatRemoteControlOutput,
   formatRemoteControlStatus,
@@ -162,7 +163,15 @@ export function buildWebCommand(
           forceRemoteControl ? { ...opts, remoteControl: true } : opts,
         );
       } catch (error) {
-        process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+        const line = `${error instanceof Error ? error.message : String(error)}\n`;
+        if (process.platform === 'win32' && opts.managedBy === 'ensure-daemon') {
+          try {
+            const logDir = join(getDataDir(), 'server');
+            mkdirSync(logDir, { recursive: true });
+            appendFileSync(join(logDir, 'ensure-daemon.log'), line, { encoding: 'utf8', mode: 0o600 });
+          } catch {}
+        }
+        process.stderr.write(line);
         process.exit(1);
       }
     });
@@ -351,6 +360,26 @@ export async function startServerForeground(
   return runServerInProcess(options, hooks);
 }
 
+function openManagedWindowsLog(dataDir: string): WriteStream | undefined {
+  try {
+    const serverDir = join(dataDir, 'server');
+    mkdirSync(serverDir, { recursive: true });
+    const fd = openSync(join(serverDir, 'ensure-daemon.log'), 'w', 0o600);
+    const stream = createWriteStream('', { fd, autoClose: true });
+    stream.on('error', () => {});
+    return stream;
+  } catch {
+    return undefined;
+  }
+}
+
+function closeLogStream(stream: WriteStream | undefined): Promise<void> {
+  if (stream === undefined || stream.closed || stream.destroyed) return Promise.resolve();
+  return new Promise((resolve) => {
+    stream.end(() => resolve());
+  });
+}
+
 async function runServerInProcess(
   options: ParsedServerOptions,
   hooks: StartForegroundHooks,
@@ -360,6 +389,12 @@ async function runServerInProcess(
 
   let running: RoutedServer | undefined;
   let stopping = false;
+
+  const dataDir = getDataDir();
+  const managedWindowsLog =
+    options.logToStderr !== true && process.platform === 'win32' && options.managedBy === 'ensure-daemon'
+      ? openManagedWindowsLog(dataDir)
+      : undefined;
 
   async function shutdown(reason: string): Promise<void> {
     if (stopping) return;
@@ -380,6 +415,7 @@ async function runServerInProcess(
       }
     }
     await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
+    await closeLogStream(managedWindowsLog);
     if (failures.length > 0) {
       process.stderr.write(failures.join(''));
       await drainStdio([process.stderr]);
@@ -387,72 +423,81 @@ async function runServerInProcess(
     process.exit(failures.length === 0 ? 0 : 1);
   }
 
-  const { createServerLogger, startServer } = await import('@moonshot-ai/kap-server');
-  const logger = createServerLogger({
-    level: options.logLevel,
-    stream: options.logToStderr === true ? process.stderr : undefined,
-  });
-  const webAssetsDir = serverWebAssetsDir();
-  if (webAssetsDir === undefined) {
-    logger.info(
-      'dev mode: web assets not built; starting the API server without the web UI',
-    );
-  }
-  const v2 = await startServer({
-    host: options.host,
-    port: options.port,
-    serverVersion: version,
-    clientKind: CLI_CLIENT_KIND,
-    hostIdentity: {
-      ...createKimiCodeHostIdentity(version),
-      userAgentSuffix: WEB_USER_AGENT_SUFFIX,
-    },
-    logLevel: options.logLevel,
-    logger,
-    insecureNoTls: options.insecureNoTls,
-    allowRemoteShutdown: options.allowRemoteShutdown,
-    allowedHosts: options.allowedHosts,
-    authTokenService: options.authTokenService,
-    skipInstanceRegistry: options.skipInstanceRegistry,
-    disableAuth: options.dangerousBypassAuth,
-    webTitle: options.webTitle,
-    socketPath: options.socketPath,
-    managedBy: options.managedBy,
-    telemetry: true,
-    webAssetsDir,
-  });
-  logger.info('serving the REST/WS API and the bundled web UI');
-  running = {
-    address:
-      options.socketPath === undefined ? `http://${v2.host}:${v2.port}` : `unix:${options.socketPath}`,
-    logger,
-    close: () => v2.close(),
-  };
-
-  track('server_started', { daemon: false });
-
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    process.on(signal, () => {
-      if (stopping) {
-        process.exit(signalExitCode(signal));
-      }
-      void shutdown(signal);
-    });
-  }
-
-  running.logger.info({ address: running.address }, 'server ready');
-
   try {
-    await hooks.onReady?.(running.address, {
-      requestShutdown: (reason) => void shutdown(reason),
+    const { createServerLogger, startServer } = await import('@moonshot-ai/kap-server');
+    const logger = createServerLogger({
+      level: options.logLevel,
+      stream: options.logToStderr === true ? process.stderr : managedWindowsLog,
     });
-  } catch (error) {
-    try {
-      await hooks.onShutdown?.('startup_failed');
-    } finally {
-      await running.close();
-      await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS }).catch(() => {});
+    const webAssetsDir = serverWebAssetsDir();
+    if (webAssetsDir === undefined) {
+      logger.info(
+        'dev mode: web assets not built; starting the API server without the web UI',
+      );
     }
+    const v2 = await startServer({
+      host: options.host,
+      port: options.port,
+      serverVersion: version,
+      clientKind: CLI_CLIENT_KIND,
+      hostIdentity: {
+        ...createKimiCodeHostIdentity(version),
+        userAgentSuffix: WEB_USER_AGENT_SUFFIX,
+      },
+      logLevel: options.logLevel,
+      logger,
+      insecureNoTls: options.insecureNoTls,
+      allowRemoteShutdown: options.allowRemoteShutdown,
+      allowedHosts: options.allowedHosts,
+      authTokenService: options.authTokenService,
+      skipInstanceRegistry: options.skipInstanceRegistry,
+      disableAuth: options.dangerousBypassAuth,
+      webTitle: options.webTitle,
+      socketPath: options.socketPath,
+      ipcPsk:
+        options.socketPath !== undefined && process.platform === 'win32'
+          ? await loadWindowsIpcKey(dataDir)
+          : undefined,
+      managedBy: options.managedBy,
+      telemetry: true,
+      webAssetsDir,
+    });
+    logger.info('serving the REST/WS API and the bundled web UI');
+    running = {
+      address:
+        options.socketPath === undefined ? `http://${v2.host}:${v2.port}` : `unix:${options.socketPath}`,
+      logger,
+      close: () => v2.close(),
+    };
+
+    track('server_started', { daemon: false });
+
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+      process.on(signal, () => {
+        if (stopping) {
+          process.exit(signalExitCode(signal));
+        }
+        void shutdown(signal);
+      });
+    }
+
+    running.logger.info({ address: running.address }, 'server ready');
+
+    try {
+      await hooks.onReady?.(running.address, {
+        requestShutdown: (reason) => void shutdown(reason),
+      });
+    } catch (error) {
+      try {
+        await hooks.onShutdown?.('startup_failed');
+      } finally {
+        await running.close();
+        await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS }).catch(() => {});
+      }
+      throw error;
+    }
+  } catch (error) {
+    await closeLogStream(managedWindowsLog);
     throw error;
   }
 

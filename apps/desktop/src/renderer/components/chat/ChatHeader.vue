@@ -13,6 +13,7 @@ import { useSessionViews, useWorkspaceViews, useSessionActions, useSessionToasts
 import { sessionListStore } from '../../client/stores';
 import { sessionAccessStore } from '../../client/stores/sessionAccess';
 import { hostsStore } from '../../client/stores/hosts';
+import { isRemoteOpenInPath, isWindowsRemoteDrivePath } from '../../lib/nativeOpenIn';
 import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
 import ViewToggles from './ViewToggles.vue';
@@ -54,7 +55,7 @@ const showOpenInMenu = computed(
   () =>
     Boolean(panelRoot.value) &&
     activeSessionEnvironment.value !== 'invalid' &&
-    (isLocalWorkspace.value || (remoteSshHost.value !== undefined && panelRoot.value.startsWith('/'))),
+    (isLocalWorkspace.value || (remoteSshHost.value !== undefined && isRemoteOpenInPath(panelRoot.value))),
 );
 const workspaceName = computed(() => visibleWorkspace.value?.name);
 const {
@@ -453,7 +454,7 @@ const isDev = import.meta.env.DEV;
          service catalog (the no-bridge degradation). -->
     <OpenInMenu
       v-if="showOpenInMenu"
-      :key="isLocalWorkspace ? 'local' : `remote:${remoteSshHost ?? ''}`"
+      :key="isLocalWorkspace ? 'local' : `remote:${remoteSshHost ?? ''}:${isWindowsRemoteDrivePath(panelRoot)}`"
       :work-dir="panelRoot"
       :is-directory="!isLocalWorkspace"
     />

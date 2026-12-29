@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { buildRemoteOpenInUrl, openRemoteInApp } from '../../../src/main/system/open-in';
+import { buildRemoteOpenInUrl, listAvailableOpenInApps, openRemoteInApp } from '../../../src/main/system/open-in';
 
 function hexJson(value: Record<string, unknown>): string {
   return Buffer.from(JSON.stringify(value), 'utf8').toString('hex');
@@ -63,6 +63,16 @@ describe('buildRemoteOpenInUrl', () => {
       { appId: 'zed', host: 'alice@dev.example.com', path: '/srv/sample-notes-app', isDirectory: true },
       'zed://ssh/alice@dev.example.com/srv/sample-notes-app',
     ],
+    [
+      'vscode Windows remote file path normalizes drive and backslashes',
+      { appId: 'vscode', host: 'alice@win-box', path: 'C:\\Users\\alice\\my app\\notes.md', line: 7 },
+      'vscode://vscode-remote/ssh-remote+alice%40win-box/C:/Users/alice/my%20app/notes.md:7:1',
+    ],
+    [
+      'cursor Windows remote workspace directory opens in new window',
+      { appId: 'cursor', host: 'win-box', path: 'D:\\work\\repo', isDirectory: true },
+      'cursor://vscode-remote/ssh-remote+win-box/D:/work/repo?windowId=_blank',
+    ],
   ])('builds exact URL for %s', (_name, input, expected) => {
     expect(buildRemoteOpenInUrl(input)).toEqual({ ok: true, url: expected });
   });
@@ -74,7 +84,8 @@ describe('buildRemoteOpenInUrl', () => {
     ['host with control char', { appId: 'vscode', host: 'alice@dev\nbox', path: '/work/a.md' }],
     ['port out of range', { appId: 'vscode', host: 'ssh://example.com:70000', path: '/work/a.md' }],
     ['relative path', { appId: 'vscode', host: 'sol', path: 'notes.md' }],
-    ['Windows drive path', { appId: 'vscode', host: 'sol', path: 'C:\\work\\a.md' }],
+    ['Windows drive path in zed', { appId: 'zed', host: 'sol', path: 'C:\\work\\a.md' }],
+    ['Windows UNC path', { appId: 'vscode', host: 'sol', path: '\\\\server\\share\\a.md' }],
     ['path with control char', { appId: 'vscode', host: 'sol', path: '/work/a\0b.md' }],
     ['non-positive line', { appId: 'vscode', host: 'sol', path: '/work/a.md', line: 0 }],
   ])('rejects invalid input (%s)', (_name, input) => {
@@ -99,5 +110,24 @@ describe('openRemoteInApp', () => {
     await expect(
       openRemoteInApp({ appId: 'zed', host: 'sample-remote-box', path: '/srv/notes.md' }, { shell: { openExternal } }),
     ).resolves.toEqual({ ok: false, error: 'xdg-open failed' });
+  });
+
+  it('does not treat a Windows dotfile named .pdf as a PDF extension on macOS', async () => {
+    const exists = (candidate: string) => candidate === '/Applications/Visual Studio Code.app';
+    const dotfileApps = await listAvailableOpenInApps({
+      platform: 'darwin',
+      home: '/Users/dev',
+      exists,
+      filePath: 'C:\\work\\.pdf',
+    });
+    expect(dotfileApps.map((app) => app.id)).toContain('vscode');
+
+    const pdfApps = await listAvailableOpenInApps({
+      platform: 'darwin',
+      home: '/Users/dev',
+      exists,
+      filePath: 'C:\\work\\manual.pdf',
+    });
+    expect(pdfApps.map((app) => app.id)).not.toContain('vscode');
   });
 });

@@ -1,20 +1,22 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, realpathSync } from 'node:fs';
 import { mkdir, open, readFile, rename, rm, symlink } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve, win32 } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '@moonshot-ai/kap-server/host-protocol';
+import { connectIpcTls } from '@moonshot-ai/kap-server/ipc-tls';
 import type { Command } from 'commander';
 
 import { getDataDir } from '#/utils/paths';
 
 import { detectNativeInstall } from '../../update/source';
 import { getVersion } from '../../version';
+import { loadWindowsIpcKey, spawnWindowsDaemon } from './windows-daemon';
 
 const ENSURE_DAEMON_MARKER = '__KIMI_ENSURE_DAEMON__';
 const ENSURE_DAEMON_MANAGED_BY = 'ensure-daemon';
@@ -62,11 +64,21 @@ export interface EnsureDaemonDeps {
   readonly version: string;
   readonly sshAuthSock?: string;
   connectSocket(socketPath: string): Promise<DaemonConnection | undefined>;
-  spawnServer(socketPath: string, logPath: string, agentSocket: string): void;
+  spawnServer(socketPath: string, logPath: string, agentSocket: string): Promise<void> | void;
   wait(ms: number): Promise<void>;
 }
 
-export function daemonSocketPath(homeDir: string): string {
+export function daemonSocketPath(homeDir: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') {
+    let target: string;
+    try {
+      target = realpathSync.native(homeDir);
+    } catch {
+      target = /^[A-Za-z]:[\\/]/.test(homeDir) ? win32.resolve(homeDir) : resolve(homeDir);
+    }
+    const hash = createHash('sha256').update(target.replaceAll('/', '\\').toLowerCase()).digest('hex').slice(0, 16);
+    return `\\\\.\\pipe\\kimi-daemon-${hash}`;
+  }
   const direct = join(homeDir, 'server', SOCKET_FILE);
   if (Buffer.byteLength(direct) <= 100) return direct;
   const hash = createHash('sha256').update(homeDir).digest('hex').slice(0, 16);
@@ -117,6 +129,7 @@ function agentSocketPath(deps: EnsureDaemonDeps): string {
 }
 
 async function syncAgentSocket(deps: EnsureDaemonDeps): Promise<void> {
+  if (process.platform === 'win32') return;
   const target = deps.sshAuthSock;
   const linkPath = agentSocketPath(deps);
   if (target === undefined || target.length === 0 || target === linkPath) return;
@@ -149,12 +162,18 @@ async function findOrStart(deps: EnsureDaemonDeps): Promise<EnsureDaemonResult> 
     let closed = false;
     let closeRemainingMs = START_TIMEOUT_MS;
     for (let attempt = 0; closeRemainingMs > 0; attempt += 1) {
-      const probe = await deps.connectSocket(socketPath);
-      if (probe === undefined) {
+      let probe: DaemonConnection | undefined;
+      let probeFailed = false;
+      try {
+        probe = await deps.connectSocket(socketPath);
+      } catch {
+        probeFailed = true;
+      }
+      if (!probeFailed && probe === undefined) {
         closed = true;
         break;
       }
-      probe.close();
+      probe?.close();
       const delay = nextStartPollDelay(attempt, closeRemainingMs);
       await deps.wait(delay);
       closeRemainingMs -= delay;
@@ -167,7 +186,7 @@ async function findOrStart(deps: EnsureDaemonDeps): Promise<EnsureDaemonResult> 
     }
   }
   const logPath = join(deps.homeDir, 'server', LOG_FILE);
-  deps.spawnServer(socketPath, logPath, agentSocketPath(deps));
+  await deps.spawnServer(socketPath, logPath, agentSocketPath(deps));
   let startRemainingMs = START_TIMEOUT_MS;
   for (let attempt = 0; startRemainingMs > 0; attempt += 1) {
     const started = await deps.connectSocket(socketPath);
@@ -191,25 +210,33 @@ export async function ensureDaemon(deps: EnsureDaemonDeps): Promise<EnsureDaemon
   }
 }
 
-function spawnDetachedServer(socketPath: string, logPath: string, agentSocket: string): void {
-  const argv = detectNativeInstall()
-    ? [process.execPath]
-    : [process.execPath, ...process.execArgv, process.argv[1]!];
+async function spawnDetachedServer(socketPath: string, logPath: string, agentSocket: string): Promise<void> {
+  const argv = [
+    ...(detectNativeInstall() ? [process.execPath] : [process.execPath, ...process.execArgv, process.argv[1]!]),
+    'server',
+    '--socket',
+    socketPath,
+    '--log-level',
+    'info',
+    '--managed-by',
+    ENSURE_DAEMON_MANAGED_BY,
+  ];
+  if (process.platform === 'win32') {
+    mkdirSync(dirname(logPath), { recursive: true });
+    try {
+      await spawnWindowsDaemon(argv);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new EnsureDaemonError('start_timeout', `unable to start the kimi server; see ${logPath}: ${message}`);
+    }
+    return;
+  }
   mkdirSync(dirname(logPath), { recursive: true });
   const log = openSync(logPath, 'w', 0o600);
   try {
     const child = spawn(
       argv[0]!,
-      [
-        ...argv.slice(1),
-        'server',
-        '--socket',
-        socketPath,
-        '--log-level',
-        'info',
-        '--managed-by',
-        ENSURE_DAEMON_MANAGED_BY,
-      ],
+      argv.slice(1),
       {
         detached: true,
         stdio: ['ignore', log, log],
@@ -283,21 +310,50 @@ function rpcCall<T>(
   });
 }
 
-async function connectUnixSocket(socketPath: string): Promise<DaemonConnection | undefined> {
-  const socket = await new Promise<Duplex | undefined>((resolve) => {
-    const client = createConnection(socketPath);
+const TRANSIENT_SOCKET_CODES = new Set([
+  'ENOENT',
+  'ECONNREFUSED',
+  'EBUSY',
+  'EAGAIN',
+  'ECONNRESET',
+  'EPIPE',
+  'EOF',
+  'ECANCELED',
+]);
+
+export async function connectDaemonSocket(socketPath: string, ipcKey?: Buffer): Promise<DaemonConnection | undefined> {
+  const socket = await new Promise<Duplex | undefined>((resolve, reject) => {
+    const client = ipcKey === undefined ? createConnection(socketPath) : connectIpcTls(socketPath, ipcKey);
+    const failed = (): EnsureDaemonError => new EnsureDaemonError('start_timeout', 'Windows IPC authentication failed');
+    let settled = false;
+    let connected = false;
+    const finish = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
     const timer = setTimeout(() => {
       client.destroy();
-      resolve(undefined);
+      finish(() => (ipcKey !== undefined && connected ? reject(failed()) : resolve(undefined)));
     }, SOCKET_TIMEOUT_MS);
     client.once('connect', () => {
-      clearTimeout(timer);
-      resolve(client);
+      connected = true;
+      if (ipcKey === undefined) finish(() => resolve(client));
     });
-    client.once('error', () => {
-      clearTimeout(timer);
+    if (ipcKey !== undefined) {
+      client.once('secureConnect', () => finish(() => resolve(client)));
+      client.once('close', () => finish(() => resolve(undefined)));
+    }
+    client.once('error', (error: NodeJS.ErrnoException) => {
       client.destroy();
-      resolve(undefined);
+      finish(() => {
+        if (ipcKey !== undefined && !TRANSIENT_SOCKET_CODES.has(error.code ?? '')) {
+          reject(failed());
+        } else {
+          resolve(undefined);
+        }
+      });
     });
   });
   if (socket === undefined) return undefined;
@@ -352,11 +408,13 @@ function relayStdio(
 
 function defaultDeps(): EnsureDaemonDeps {
   const homeDir = getDataDir();
+  let ipcKey: Promise<Buffer> | undefined;
   return {
     homeDir,
     version: getVersion(),
     sshAuthSock: process.env['SSH_AUTH_SOCK'],
-    connectSocket: connectUnixSocket,
+    connectSocket: async (socketPath) =>
+      connectDaemonSocket(socketPath, process.platform === 'win32' ? await (ipcKey ??= loadWindowsIpcKey(homeDir)) : undefined),
     spawnServer: spawnDetachedServer,
     wait: (ms) => sleep(ms),
   };
@@ -370,7 +428,13 @@ export function registerEnsureDaemonCommand(web: Command): void {
     .action(async (options: { probe?: boolean }) => {
       const report = (payload: Record<string, unknown>): void => {
         process.stdout.write(
-          `${ENSURE_DAEMON_MARKER}${JSON.stringify({ protocol: HOST_PROTOCOL_VERSION, api_level: HOST_API_LEVEL, version: getVersion(), ...payload })}\n`,
+          `${ENSURE_DAEMON_MARKER}${JSON.stringify({
+            protocol: HOST_PROTOCOL_VERSION,
+            api_level: HOST_API_LEVEL,
+            version: getVersion(),
+            windows_ipc: process.platform === 'win32' ? true : undefined,
+            ...payload,
+          })}\n`,
         );
       };
       if (options.probe === true) {

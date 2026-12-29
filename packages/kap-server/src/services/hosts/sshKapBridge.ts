@@ -20,15 +20,24 @@ export type HostConnectFailure =
   | 'authentication_failed'
   | 'host_key_changed'
   | 'executor_not_found'
+  | 'executor_not_found_windows'
   | 'executor_outdated'
   | 'remote_busy'
   | 'remote_start_failed'
   | 'unknown';
 
+export type SshPlatform = 'posix' | 'windows';
+
+interface RemoteHostPlatform {
+  readonly target: SshPlatform;
+  readonly shell: SshPlatform;
+}
+
 interface BootstrapMarker {
   readonly protocol: number | undefined;
   readonly api_level?: number;
   readonly version?: string;
+  readonly windows_ipc?: boolean;
   readonly error?: string;
   readonly message?: string;
 }
@@ -46,8 +55,25 @@ export class HostConnectError extends Error {
 
 const BOOTSTRAP_MARKER = '__KIMI_ENSURE_DAEMON__';
 const DEFAULT_REMOTE_BIN = '~/.kimi-code/bin/kimi';
+const DEFAULT_WINDOWS_REMOTE_BIN = '~/.kimi-code/bin/kimi.exe';
 const DISCOVERY_BIN_TAG = '__KAP_CAND__';
 const DISCOVERY_CODE_TAG = '__KAP_END__';
+const DISCOVERY_UNAME_TAG = '__KAP_UNAME__';
+const DISCOVERY_WIN_TAG = '__KAP_WIN__';
+const NON_WINDOWS_POWERSHELL_EXIT = 63;
+const POWERSHELL_UTF8_SETUP = '[Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false)';
+const POWERSHELL_SINGLE_QUOTES = /['\u2018-\u201b]/g;
+const WINDOWS_MISSING_COMMAND_RE =
+  /not recognized as an internal or external command|is not recognized as the name of a cmdlet/i;
+
+export function quotePowerShellLiteral(value: string): string {
+  return `'${value.replaceAll(POWERSHELL_SINGLE_QUOTES, '$&$&')}'`;
+}
+
+export function powerShellCommand(script: string): string {
+  return `powershell -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`;
+}
+
 const REMOTE_BIN_DISCOVERY = [
   'for p in "$HOME/.kimi-code/bin/kimi" "$(command -v kimi 2>/dev/null)" "$HOME/.local/bin/kimi" /usr/local/bin/kimi /opt/homebrew/bin/kimi "$HOME/.local/share/pnpm/kimi" "$HOME/Library/pnpm/kimi" "$HOME/.bun/bin/kimi"; do',
   '  [ -n "$p" ] && [ -f "$p" ] && [ -x "$p" ] || continue',
@@ -56,7 +82,46 @@ const REMOTE_BIN_DISCOVERY = [
   '  c=$?',
   `  printf '${DISCOVERY_CODE_TAG}%s\\n' "$c"`,
   'done',
+  `printf '${DISCOVERY_UNAME_TAG}%s\\n' "$(uname -s 2>/dev/null)"`,
 ].join('\n');
+
+const WINDOWS_REMOTE_BIN_DISCOVERY = powerShellCommand([
+  `if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { exit ${String(NON_WINDOWS_POWERSHELL_EXIT)} }`,
+  POWERSHELL_UTF8_SETUP,
+  "$ErrorActionPreference = 'Continue'",
+  `[Console]::Out.WriteLine('${DISCOVERY_WIN_TAG}')`,
+  '$candidates = @(',
+  "  $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.kimi-code\\bin\\kimi.exe' }),",
+  '  $(try { (Get-Command kimi.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source } catch {}),',
+  '  $(try { (Get-Command kimi -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source } catch {}),',
+  "  $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.local\\bin\\kimi.exe' }),",
+  "  $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs\\kimi\\kimi.exe' }),",
+  "  $(if ($env:APPDATA) { Join-Path $env:APPDATA 'npm\\kimi.cmd' }),",
+  "  $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'pnpm\\kimi.cmd' }),",
+  "  $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.bun\\bin\\kimi.exe' })",
+  ')',
+  '$seen = @{}',
+  'foreach ($p in $candidates) {',
+  '  if (-not $p) { continue }',
+  '  $key = $p.ToLowerInvariant()',
+  '  if ($seen.ContainsKey($key)) { continue }',
+  '  if (-not [IO.File]::Exists($p)) { continue }',
+  '  $seen[$key] = $true',
+  `  [Console]::Out.WriteLine("${DISCOVERY_BIN_TAG}$p")`,
+  '  $global:LASTEXITCODE = 0',
+  '  try {',
+  '    $out = & $p server ensure-daemon --probe 2>&1',
+  '    foreach ($line in $out) { [Console]::Out.WriteLine("$line") }',
+  '    $code = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 0 }',
+  '  } catch {',
+  '    [Console]::Out.WriteLine("$_")',
+  '    $code = 1',
+  '  }',
+  `  [Console]::Out.WriteLine("${DISCOVERY_CODE_TAG}$code")`,
+  '}',
+  'exit 0',
+].join('\n'));
+
 const BARE_BIN = /^[A-Za-z0-9._+-]+$/;
 const VERSION_LINE = /^v?\d+\.\d+\.\d+\S*$/;
 const SSH_OPTIONS = [
@@ -78,6 +143,7 @@ const RECOVER_PROBE_TIMEOUT_MS = 3_000;
 const MAX_STDOUT_DIAGNOSTIC_CHARS = 2_048;
 const MAX_BOOTSTRAP_MESSAGE_CHARS = 1_024;
 const DISCOVERY_TIMEOUT_MS = 30_000;
+const MAX_CACHED_PLATFORMS = 256;
 const SSH_CONNECTION_FAILURES: ReadonlySet<HostConnectFailure> = new Set([
   'host_not_found', 'connection_refused', 'host_unreachable', 'connect_timeout', 'authentication_failed', 'host_key_changed',
 ]);
@@ -92,6 +158,7 @@ const FAILURE_RECOVERY: Readonly<Record<HostConnectFailure, 'backoff' | 'wake' |
   authentication_failed: 'wake',
   host_key_changed: 'manual',
   executor_not_found: 'manual',
+  executor_not_found_windows: 'manual',
   executor_outdated: 'manual',
 };
 const ENSURE_DAEMON_FAILURES: Readonly<Record<string, HostConnectFailure>> = {
@@ -99,6 +166,24 @@ const ENSURE_DAEMON_FAILURES: Readonly<Record<string, HostConnectFailure>> = {
   lock_timeout: 'remote_start_failed',
   start_timeout: 'remote_start_failed',
 };
+
+const cachedPlatforms = new Map<string, RemoteHostPlatform>();
+
+function rememberPlatform(key: string, platform: RemoteHostPlatform): void {
+  cachedPlatforms.delete(key);
+  cachedPlatforms.set(key, platform);
+  if (cachedPlatforms.size > MAX_CACHED_PLATFORMS) {
+    const oldest = cachedPlatforms.keys().next().value;
+    if (oldest !== undefined) cachedPlatforms.delete(oldest);
+  }
+}
+
+export function isWindowsRemoteBin(remoteBin: string | undefined): boolean {
+  return (
+    remoteBin !== undefined &&
+    (remoteBin.includes('\\') || /^[A-Za-z]:\//.test(remoteBin) || /\.(?:exe|cmd|bat)$/i.test(remoteBin))
+  );
+}
 
 function shQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
@@ -110,7 +195,22 @@ export function remoteBinCommand(remoteBin: string | undefined): string {
   return bin.startsWith('~/') ? `"$HOME"/${shQuote(bin.slice(2))}` : shQuote(bin);
 }
 
-export function remoteKimiCommand(remoteBin: string | undefined, subcommand: string): string {
+export function remoteKimiCommand(
+  remoteBin: string | undefined,
+  subcommand: string,
+  platform: SshPlatform = 'posix',
+): string {
+  if (platform === 'windows') {
+    const configured =
+      remoteBin === undefined || remoteBin === DEFAULT_REMOTE_BIN ? DEFAULT_WINDOWS_REMOTE_BIN : remoteBin;
+    const bin =
+      configured.startsWith('~/') || configured.startsWith('~\\')
+        ? `($env:USERPROFILE + ${quotePowerShellLiteral(configured.slice(1))})`
+        : quotePowerShellLiteral(configured);
+    return powerShellCommand(
+      `if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { exit ${String(NON_WINDOWS_POWERSHELL_EXIT)} }; ${POWERSHELL_UTF8_SETUP}; $ErrorActionPreference = 'Stop'; $global:LASTEXITCODE = 0; try { & ${bin} ${subcommand} } catch [Management.Automation.CommandNotFoundException] { [Console]::Error.WriteLine($_); exit 9009 }; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 0 })`,
+    );
+  }
   return `${remoteBinCommand(remoteBin)} ${subcommand}`;
 }
 
@@ -121,7 +221,9 @@ export function classifySshFailure(stderr: string, exitCode: number | null): Hos
   if (/Connection refused/i.test(stderr)) return 'connection_refused';
   if (/No route to host|Network is unreachable/i.test(stderr)) return 'host_unreachable';
   if (/timed out/i.test(stderr)) return 'connect_timeout';
-  if (exitCode === 126 || exitCode === 127) return 'executor_not_found';
+  if (exitCode === 126 || exitCode === 127 || exitCode === 9009 || WINDOWS_MISSING_COMMAND_RE.test(stderr)) {
+    return 'executor_not_found';
+  }
   if (/unknown command|unknown option|too many arguments|excess arguments|has been deprecated/i.test(stderr)) return 'executor_outdated';
   return 'unknown';
 }
@@ -155,12 +257,19 @@ function outdatedError(version: string | undefined, binLabel?: string): HostConn
   );
 }
 
-export function checkBootstrapOutput(stdout: string, binLabel?: string): boolean {
+export function checkBootstrapOutput(
+  stdout: string,
+  binLabel?: string,
+  platform: SshPlatform = 'posix',
+): boolean {
   const marker = readMarker(stdout);
   if (marker === undefined) return false;
   const version = marker.version ?? readVersionLine(stdout);
   if (marker.protocol === undefined || marker.protocol < HOST_PROTOCOL_VERSION) throw outdatedError(version, binLabel);
   if (marker.api_level === undefined || marker.api_level < HOST_API_LEVEL) throw outdatedError(version, binLabel);
+  if ((platform === 'windows' || marker.windows_ipc === false) && marker.windows_ipc !== true) {
+    throw outdatedError(version, binLabel);
+  }
   if (marker.error !== undefined) {
     throw new HostConnectError(
       ENSURE_DAEMON_FAILURES[marker.error] ?? 'unknown',
@@ -177,13 +286,58 @@ interface SshResult {
   readonly stderr: string;
 }
 
-function sshFailure(result: SshResult): HostConnectError {
+function sshFailure(result: SshResult, targetPlatform?: SshPlatform): HostConnectError {
   const detail = result.stderr.trim() || result.stdout.trim().slice(-MAX_STDOUT_DIAGNOSTIC_CHARS);
+  const rawFailure = classifySshFailure(result.stderr, result.code);
+  const isWindowsMissing =
+    rawFailure === 'executor_not_found' &&
+    (targetPlatform === 'windows' || result.code === 9009 || WINDOWS_MISSING_COMMAND_RE.test(result.stderr));
   return new HostConnectError(
-    classifySshFailure(result.stderr, result.code),
+    isWindowsMissing ? 'executor_not_found_windows' : rawFailure,
     detail || `ssh exited with code ${String(result.code)}`,
     readVersionLine(result.stdout),
   );
+}
+
+function shouldTryWindowsFallback(result: SshResult, remoteBin: string | undefined): boolean {
+  if (remoteBin !== undefined && remoteBin.startsWith('/')) return false;
+  if (result.code === null || result.code <= 0 || result.code === 126 || result.code === 127 || result.code === 255) {
+    return false;
+  }
+  if (readVersionLine(result.stdout) !== undefined || readMarker(result.stdout) !== undefined) return false;
+  const failure = classifySshFailure(result.stderr, result.code);
+  if (failure === 'unknown') return true;
+  return (
+    failure === 'executor_not_found' &&
+    remoteBin !== undefined &&
+    !BARE_BIN.test(remoteBin) &&
+    (result.code === 9009 || WINDOWS_MISSING_COMMAND_RE.test(result.stderr))
+  );
+}
+
+function isWindowsFallbackConfirmed(result: SshResult): boolean {
+  if (readMarker(result.stdout) !== undefined) return true;
+  if (
+    result.code === null ||
+    result.code < 0 ||
+    result.code === NON_WINDOWS_POWERSHELL_EXIT ||
+    result.code === 126 ||
+    result.code === 127 ||
+    result.code === 255
+  ) {
+    return false;
+  }
+  return !SSH_CONNECTION_FAILURES.has(classifySshFailure(result.stderr, result.code));
+}
+
+function fallbackFailure(posixResult: SshResult, windowsResult: SshResult, windowsDetected: boolean): HostConnectError {
+  if (
+    !windowsDetected &&
+    (windowsResult.code === NON_WINDOWS_POWERSHELL_EXIT || windowsResult.code === 126 || windowsResult.code === 127)
+  ) {
+    return sshFailure(posixResult, 'posix');
+  }
+  return sshFailure(windowsResult, windowsDetected ? 'windows' : undefined);
 }
 
 interface ProbedBin {
@@ -202,7 +356,7 @@ function parseProbedBins(stdout: string): ProbedBin[] {
     seen.add(bin);
     probed.push(code === undefined ? { bin, stdout: lines.join('\n') } : { bin, stdout: lines.join('\n'), code });
   };
-  for (const line of stdout.split('\n')) {
+  for (const line of stdout.split(/\r?\n/)) {
     if (line.startsWith(DISCOVERY_BIN_TAG)) {
       flush();
       bin = line.slice(DISCOVERY_BIN_TAG.length).trim();
@@ -216,6 +370,20 @@ function parseProbedBins(stdout: string): ProbedBin[] {
   }
   flush();
   return probed;
+}
+
+function readDiscoveryUname(stdout: string): SshPlatform | undefined {
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.startsWith(DISCOVERY_UNAME_TAG)) continue;
+    const uname = line.slice(DISCOVERY_UNAME_TAG.length).trim();
+    if (/^(?:MINGW|MSYS|CYGWIN|Windows_NT)/i.test(uname)) return 'windows';
+    if (/^(?:Linux|Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly|SunOS|AIX)/i.test(uname)) return 'posix';
+  }
+  return undefined;
+}
+
+function hasWindowsDiscoveryTag(stdout: string): boolean {
+  return stdout.split(/\r?\n/).some((line) => line.trim() === DISCOVERY_WIN_TAG);
 }
 
 function highestRemoteVersion(versions: readonly (string | undefined)[]): string | undefined {
@@ -248,6 +416,10 @@ interface ActiveHostSession {
   readonly session: StdioHostSession;
   readonly child: ChildProcess;
 }
+
+type SessionAttemptResult =
+  | { readonly kind: 'ready'; readonly active: ActiveHostSession; readonly windowsIpc: boolean }
+  | { readonly kind: 'exited'; readonly result: SshResult };
 
 function createProcessStream(child: ChildProcess, initial: Buffer): Duplex {
   const source = child.stdout;
@@ -333,6 +505,7 @@ export class SshKapBridge {
   private connecting: Promise<HostSession> | undefined;
   private probing: Promise<void> | undefined;
   private resolvedRemoteBin: string | undefined;
+  private resolvedPlatform: RemoteHostPlatform | undefined;
   private resolvingBin: Promise<string> | undefined;
   private freshProbeResult: { bin: string; stdout: string } | undefined;
   private readonly children = new Set<ChildProcess>();
@@ -436,21 +609,84 @@ export class SshKapBridge {
     for (const child of this.children) child.kill();
   }
 
+  private platformCacheKey(): string {
+    return `${this.sshProgram}\0${this.entry.host}\0${this.entry.identityFile ?? ''}`;
+  }
+
+  private knownPlatform(): RemoteHostPlatform | undefined {
+    return this.resolvedPlatform ?? cachedPlatforms.get(this.platformCacheKey());
+  }
+
+  private recordPlatform(platform: RemoteHostPlatform): void {
+    this.resolvedPlatform = platform;
+    rememberPlatform(this.platformCacheKey(), platform);
+  }
+
+  private clearPlatform(): void {
+    this.resolvedPlatform = undefined;
+    cachedPlatforms.delete(this.platformCacheKey());
+  }
+
+  private shellForBin(bin: string): SshPlatform {
+    if (isWindowsRemoteBin(bin)) return 'windows';
+    if (bin.startsWith('/')) return 'posix';
+    return this.knownPlatform()?.shell ?? 'posix';
+  }
+
+  private targetForBin(bin: string, shell: SshPlatform): SshPlatform {
+    if (shell === 'windows' || isWindowsRemoteBin(bin)) return 'windows';
+    return this.knownPlatform()?.target ?? 'posix';
+  }
+
   async probe(): Promise<void> {
     const bin = await this.remoteBinToUse();
     const fresh = this.freshProbeResult;
     this.freshProbeResult = undefined;
-    if (fresh?.bin === bin && checkBootstrapOutput(fresh.stdout, bin)) return;
-    const result = await this.collect(
+    const known = this.knownPlatform();
+    const firstShell = this.shellForBin(bin);
+    const firstTarget = this.targetForBin(bin, firstShell);
+    if (fresh?.bin === bin && checkBootstrapOutput(fresh.stdout, bin, firstTarget)) return;
+
+    const first = await this.collect(
       [
         ...baseSshArgs(this.entry, this.platform),
         this.entry.host,
-        remoteKimiCommand(bin, 'server ensure-daemon --probe'),
+        remoteKimiCommand(bin, 'server ensure-daemon --probe', firstShell),
       ],
       VERSION_TIMEOUT_MS,
     );
-    if (checkBootstrapOutput(result.stdout, bin)) return;
-    throw await this.withOutdatedVersion(sshFailure(result), bin);
+    if (checkBootstrapOutput(first.stdout, bin, firstTarget)) {
+      const marker = readMarker(first.stdout);
+      this.recordPlatform({
+        target: marker?.windows_ipc === true ? 'windows' : firstTarget,
+        shell: firstShell,
+      });
+      return;
+    }
+    if (
+      this.entry.remoteBin !== undefined &&
+      known === undefined &&
+      firstShell === 'posix' &&
+      !this.disposed &&
+      shouldTryWindowsFallback(first, bin)
+    ) {
+      const second = await this.collect(
+        [
+          ...baseSshArgs(this.entry, this.platform),
+          this.entry.host,
+          remoteKimiCommand(bin, 'server ensure-daemon --probe', 'windows'),
+        ],
+        VERSION_TIMEOUT_MS,
+      );
+      if (checkBootstrapOutput(second.stdout, bin, 'windows')) {
+        this.recordPlatform({ target: 'windows', shell: 'windows' });
+        return;
+      }
+      const winDetected = isWindowsFallbackConfirmed(second);
+      if (winDetected) this.recordPlatform({ target: 'windows', shell: 'windows' });
+      throw await this.withOutdatedVersion(fallbackFailure(first, second, winDetected), bin, winDetected ? 'windows' : firstShell);
+    }
+    throw await this.withOutdatedVersion(sshFailure(first, firstTarget), bin, firstShell);
   }
 
   private remoteBinToUse(): Promise<string> {
@@ -462,7 +698,90 @@ export class SshKapBridge {
     return this.resolvingBin;
   }
 
+  private async evaluateDiscoveryOutput(
+    stdout: string,
+    targetPlatform: SshPlatform,
+    shell: SshPlatform,
+  ): Promise<{
+    readonly found?: string;
+    readonly outdated: { bin: string; version?: string }[];
+    readonly fallbackBin?: string;
+  }> {
+    const outdated: { bin: string; version?: string }[] = [];
+    let fallbackBin: string | undefined;
+    for (const { bin, stdout: probeStdout, code: probeCode } of parseProbedBins(stdout)) {
+      if (this.disposed) throw new HostConnectError('unknown', 'host bridge disposed');
+      let error: HostConnectError;
+      try {
+        if (checkBootstrapOutput(probeStdout, bin, targetPlatform)) {
+          const marker = readMarker(probeStdout);
+          this.recordPlatform({
+            target: marker?.windows_ipc === true ? 'windows' : targetPlatform,
+            shell,
+          });
+          this.resolvedRemoteBin = bin;
+          this.freshProbeResult = { bin, stdout: probeStdout };
+          return { found: bin, outdated };
+        }
+        const failure = classifySshFailure(probeStdout, probeCode ?? null);
+        if (failure === 'executor_not_found') continue;
+        if (failure !== 'executor_outdated') {
+          fallbackBin ??= bin;
+          continue;
+        }
+        error = new HostConnectError('executor_outdated', '', readVersionLine(probeStdout));
+      } catch (caught) {
+        if (!(caught instanceof HostConnectError)) throw caught;
+        error = caught;
+      }
+      if (error.failure === 'executor_outdated') {
+        const resolved = await this.withOutdatedVersion(error, bin, shell);
+        outdated.push({ bin, version: resolved instanceof HostConnectError ? resolved.remoteVersion : undefined });
+      } else if (SSH_CONNECTION_FAILURES.has(error.failure)) {
+        throw error;
+      } else {
+        fallbackBin ??= bin;
+      }
+    }
+    return { outdated, fallbackBin };
+  }
+
+  private async resolveWindowsRemoteBin(): Promise<string | undefined> {
+    const discovery = await this.collect(
+      [...baseSshArgs(this.entry, this.platform), this.entry.host, WINDOWS_REMOTE_BIN_DISCOVERY],
+      DISCOVERY_TIMEOUT_MS,
+    );
+    const { code, stderr } = discovery;
+    if (
+      code !== 0 &&
+      (code === null || code === 255 || code < 0 || SSH_CONNECTION_FAILURES.has(classifySshFailure(stderr, code)))
+    ) {
+      throw sshFailure(discovery);
+    }
+    if (!hasWindowsDiscoveryTag(discovery.stdout)) return undefined;
+
+    this.recordPlatform({ target: 'windows', shell: 'windows' });
+    const evaluated = await this.evaluateDiscoveryOutput(discovery.stdout, 'windows', 'windows');
+    if (evaluated.found !== undefined) return evaluated.found;
+    if (evaluated.outdated.length > 0) throw outdatedCandidatesError(evaluated.outdated);
+    if (evaluated.fallbackBin !== undefined) return evaluated.fallbackBin;
+    throw new HostConnectError(
+      'executor_not_found_windows',
+      'kimi was not found on this Windows host (checked %USERPROFILE%\\.kimi-code\\bin\\kimi.exe, PATH, and common install paths); set remote_bin to a kimi.exe path'.slice(
+        0,
+        MAX_BOOTSTRAP_MESSAGE_CHARS,
+      ),
+    );
+  }
+
   private async resolveRemoteBin(): Promise<string> {
+    const known = this.knownPlatform();
+    if (known?.shell === 'windows') {
+      const winBin = await this.resolveWindowsRemoteBin();
+      if (winBin !== undefined) return winBin;
+      this.clearPlatform();
+    }
+
     const discovery = await this.collect(
       [...baseSshArgs(this.entry, this.platform), this.entry.host, REMOTE_BIN_DISCOVERY],
       DISCOVERY_TIMEOUT_MS,
@@ -475,46 +794,33 @@ export class SshKapBridge {
       throw sshFailure(discovery);
     }
 
-    const outdated: { bin: string; version?: string }[] = [];
-    let fallbackBin: string | undefined;
-    for (const { bin, stdout, code: probeCode } of parseProbedBins(discovery.stdout)) {
-      if (this.disposed) throw new HostConnectError('unknown', 'host bridge disposed');
-      let error: HostConnectError;
-      try {
-        if (checkBootstrapOutput(stdout, bin)) {
-          this.resolvedRemoteBin = bin;
-          this.freshProbeResult = { bin, stdout };
-          return bin;
-        }
-        const failure = classifySshFailure(stdout, probeCode ?? null);
-        if (failure === 'executor_not_found') continue;
-        if (failure !== 'executor_outdated') {
-          fallbackBin ??= bin;
-          continue;
-        }
-        error = new HostConnectError('executor_outdated', '', readVersionLine(stdout));
-      } catch (caught) {
-        if (!(caught instanceof HostConnectError)) throw caught;
-        error = caught;
-      }
-      if (error.failure === 'executor_outdated') {
-        const resolved = await this.withOutdatedVersion(error, bin);
-        outdated.push({ bin, version: resolved instanceof HostConnectError ? resolved.remoteVersion : undefined });
-      } else if (SSH_CONNECTION_FAILURES.has(error.failure)) {
-        throw error;
-      } else {
-        fallbackBin ??= bin;
+    const unamePlatform = readDiscoveryUname(discovery.stdout);
+    if (unamePlatform === 'posix') {
+      this.recordPlatform({ target: 'posix', shell: 'posix' });
+    }
+    const evaluated = await this.evaluateDiscoveryOutput(
+      discovery.stdout,
+      unamePlatform ?? 'posix',
+      'posix',
+    );
+    if (evaluated.found !== undefined) return evaluated.found;
+
+    if (evaluated.outdated.length === 0 && evaluated.fallbackBin === undefined) {
+      if (unamePlatform === 'windows' || (unamePlatform === undefined && code !== 0)) {
+        const winBin = await this.resolveWindowsRemoteBin();
+        if (winBin !== undefined) return winBin;
       }
     }
-    if (outdated.length > 0) throw outdatedCandidatesError(outdated);
-    if (fallbackBin !== undefined) return fallbackBin;
+
+    if (evaluated.outdated.length > 0) throw outdatedCandidatesError(evaluated.outdated);
+    if (evaluated.fallbackBin !== undefined) return evaluated.fallbackBin;
     throw new HostConnectError(
-      'executor_not_found',
+      unamePlatform === 'windows' ? 'executor_not_found_windows' : 'executor_not_found',
       `kimi was not found on this host (checked ${DEFAULT_REMOTE_BIN}, command -v kimi, and common install paths); set remote_bin to a kimi binary path`.slice(0, MAX_BOOTSTRAP_MESSAGE_CHARS),
     );
   }
 
-  private async withOutdatedVersion(error: unknown, bin?: string): Promise<unknown> {
+  private async withOutdatedVersion(error: unknown, bin?: string, shell?: SshPlatform): Promise<unknown> {
     if (
       this.disposed ||
       !(error instanceof HostConnectError) ||
@@ -523,11 +829,13 @@ export class SshKapBridge {
     ) {
       return error;
     }
+    const targetBin = bin ?? this.resolvedRemoteBin ?? this.entry.remoteBin;
+    const effectiveShell = shell ?? (targetBin !== undefined ? this.shellForBin(targetBin) : 'posix');
     const result = await this.collect(
       [
         ...baseSshArgs(this.entry, this.platform),
         this.entry.host,
-        `${remoteBinCommand(bin ?? this.resolvedRemoteBin ?? this.entry.remoteBin)} --version`,
+        remoteKimiCommand(targetBin, '--version', effectiveShell),
       ],
       VERSION_TIMEOUT_MS,
     );
@@ -577,7 +885,14 @@ export class SshKapBridge {
         return await this.openSessionWithBin(await this.remoteBinToUse());
       } catch (error) {
         lastError = error;
-        if (this.disposed || this.entry.remoteBin || !(error instanceof HostConnectError) || error.failure !== 'executor_not_found') throw error;
+        if (
+          this.disposed ||
+          this.entry.remoteBin ||
+          !(error instanceof HostConnectError) ||
+          (error.failure !== 'executor_not_found' && error.failure !== 'executor_not_found_windows')
+        ) {
+          throw error;
+        }
         this.resolvedRemoteBin = undefined;
         this.freshProbeResult = undefined;
       }
@@ -585,17 +900,53 @@ export class SshKapBridge {
     throw lastError;
   }
 
-  private openSessionWithBin(bin: string): Promise<ActiveHostSession> {
+  private async openSessionWithBin(bin: string): Promise<ActiveHostSession> {
+    if (this.disposed) throw new HostConnectError('unknown', 'host bridge disposed');
+    const known = this.knownPlatform();
+    const firstShell = this.shellForBin(bin);
+    const firstTarget = this.targetForBin(bin, firstShell);
+    const first = await this.attemptSessionWithBin(bin, firstShell, firstTarget);
+    if (first.kind === 'ready') {
+      this.recordPlatform({
+        target: first.windowsIpc ? 'windows' : firstTarget,
+        shell: firstShell,
+      });
+      return first.active;
+    }
+    if (
+      this.entry.remoteBin !== undefined &&
+      known === undefined &&
+      firstShell === 'posix' &&
+      !this.disposed &&
+      shouldTryWindowsFallback(first.result, bin)
+    ) {
+      const second = await this.attemptSessionWithBin(bin, 'windows', 'windows');
+      if (second.kind === 'ready') {
+        this.recordPlatform({ target: 'windows', shell: 'windows' });
+        return second.active;
+      }
+      const winDetected = isWindowsFallbackConfirmed(second.result);
+      if (winDetected) this.recordPlatform({ target: 'windows', shell: 'windows' });
+      throw fallbackFailure(first.result, second.result, winDetected);
+    }
+    throw sshFailure(first.result, firstTarget);
+  }
+
+  private attemptSessionWithBin(
+    bin: string,
+    shell: SshPlatform,
+    targetPlatform: SshPlatform,
+  ): Promise<SessionAttemptResult> {
     if (this.disposed) return Promise.reject(new HostConnectError('unknown', 'host bridge disposed'));
-    return new Promise<ActiveHostSession>((resolve, reject) => {
+    return new Promise<SessionAttemptResult>((resolve, reject) => {
       const child = spawn(
         this.sshProgram,
         [
           ...baseSshArgs(this.entry, this.platform),
           this.entry.host,
-          remoteKimiCommand(bin, 'server ensure-daemon'),
+          remoteKimiCommand(bin, 'server ensure-daemon', shell),
         ],
-        { stdio: ['pipe', 'pipe', 'pipe'], env: this.env },
+        { stdio: ['pipe', 'pipe', 'pipe'], env: this.env, windowsHide: true },
       );
       this.track(child);
       if (this.disposed) {
@@ -639,7 +990,7 @@ export class SshKapBridge {
         if (typeof marker !== 'object' || marker === null) return;
         preMarkerStdout = bootstrap.toString('utf8', 0, lineEnd + 1);
         try {
-          if (!checkBootstrapOutput(preMarkerStdout, bin)) return;
+          if (!checkBootstrapOutput(preMarkerStdout, bin, targetPlatform)) return;
 
           clearTimeout(timer);
           child.stdout?.off('data', onStdout);
@@ -647,7 +998,11 @@ export class SshKapBridge {
           const session = new StdioHostSession(stream);
           activeSession = { session, child };
           settled = true;
-          resolve(activeSession);
+          resolve({
+            kind: 'ready',
+            active: activeSession,
+            windowsIpc: (marker as BootstrapMarker).windows_ipc === true,
+          });
         } catch (error) {
           finishReject(error instanceof HostConnectError ? error : new HostConnectError('unknown', String(error)));
         }
@@ -658,7 +1013,7 @@ export class SshKapBridge {
         if (bootstrap.length > 0) {
           preMarkerStdout = bootstrap.toString('utf8');
           try {
-            checkBootstrapOutput(preMarkerStdout, bin);
+            checkBootstrapOutput(preMarkerStdout, bin, targetPlatform);
           } catch (error) {
             finishReject(error instanceof HostConnectError ? error : new HostConnectError('unknown', String(error)));
           }
@@ -676,7 +1031,7 @@ export class SshKapBridge {
         if (!settled) {
           settled = true;
           preMarkerStdout ||= bootstrap.toString('utf8');
-          reject(sshFailure({ code, stdout: preMarkerStdout, stderr }));
+          resolve({ kind: 'exited', result: { code, stdout: preMarkerStdout, stderr } });
           return;
         }
         if (activeSession !== undefined) {
@@ -728,7 +1083,7 @@ export class SshKapBridge {
 
   private collect(args: readonly string[], timeoutMs: number): Promise<SshResult> {
     return new Promise((resolve) => {
-      const child = spawn(this.sshProgram, args, { stdio: ['ignore', 'pipe', 'pipe'], env: this.env });
+      const child = spawn(this.sshProgram, args, { stdio: ['ignore', 'pipe', 'pipe'], env: this.env, windowsHide: true });
       this.track(child);
       let stdout = '';
       let stderr = '';

@@ -2,6 +2,7 @@ import type { OpenInService } from '../client/contracts';
 import { resolveOpenInTarget, useDefaultOpenInTarget } from '../features';
 import {
   canOpenInNative,
+  isRemoteOpenInPath,
   listNativeOpenInApps,
   listRemoteOpenInApps,
   openInAppIcon,
@@ -35,7 +36,10 @@ export function createWorkspaceOpenIn(options: WorkspaceOpenInOptions): {
       if (!options.isLocalWorkspace()) {
         return options.remoteSshHost() === undefined
           ? []
-          : listRemoteOpenInApps(kind === 'file' ? filePath : undefined);
+          : listRemoteOpenInApps(
+              kind === 'file' ? filePath : undefined,
+              kind === 'file' ? filePath : options.activeRoot(),
+            );
       }
       if (!canOpenInNative()) return [];
       const apps = await listNativeOpenInApps(kind === 'file' ? filePath : undefined);
@@ -61,7 +65,7 @@ export function createWorkspaceOpenIn(options: WorkspaceOpenInOptions): {
   async function openWorkspaceInDefaultApp(): Promise<void> {
     const root = options.activeRoot();
     if (!root) return;
-    if (!options.isLocalWorkspace() && (options.remoteSshHost() === undefined || !root.startsWith('/'))) return;
+    if (!options.isLocalWorkspace() && (options.remoteSshHost() === undefined || !isRemoteOpenInPath(root))) return;
     const apps = await openInService.catalog('dir');
     const target = resolveOpenInTarget(
       apps.map((app) => app.id),
