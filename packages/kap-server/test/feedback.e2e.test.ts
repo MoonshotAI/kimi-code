@@ -1674,7 +1674,7 @@ alternate = ""
     const { data: session } = await request<{ id: string }>('POST', '/sessions', { metadata: { cwd: home } });
     model.script(
       withRequestId('background-delegate', delegate(true)),
-      withRequestId('background-running', say('The helper is running.')),
+      held('main-reply', withRequestId('background-running', say('The helper is running.'))),
       withRequestId('separate-reply', say('A separate reply.')),
       withRequestId('background-notification', say('The helper has finished.')),
     );
@@ -1683,8 +1683,10 @@ alternate = ""
     try {
       const base = `/sessions/${session.id}`;
       await request('POST', `${base}/prompts`, { content: [{ type: 'text', text: 'Start a background helper.' }], permission_mode: 'yolo' });
-      const first = await completedTurn(session.id, 'The helper is running.');
+      // Only a helper whose request went out before the turn ended counts towards that turn.
       await result.reached();
+      model.hold('main-reply').release();
+      const first = await completedTurn(session.id, 'The helper is running.');
       const rate = async (turnId: string) => {
         const rating = await request('POST', '/feedback', { kind: 'turn', session_id: session.id, turn_id: turnId, rating: 'up' });
         expect(rating.code).toBe(0);

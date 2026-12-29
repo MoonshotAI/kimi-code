@@ -577,8 +577,9 @@ test('does not fork a working session into an empty one when its history file is
   const prompt = session.prompt('Make it red.');
   await model.hold('answer').reached();
   const fork = () => client.send('session/fork', { sessionId: session.id, cwd: testHome.workspace });
-  const writeOutPendingHistory = fork;
-  await writeOutPendingHistory();
+  // The request can reach the model before its records reach the disk, and a write after the deletion would bring the
+  // file back. A fork first writes out everything recorded so far.
+  await fork();
   const sessions = join(testHome.dataDir, 'sessions');
   const projects = (await readdir(sessions)).filter((name) => !name.startsWith('.'));
   const histories = await Promise.all(projects.map(async (project) => {
