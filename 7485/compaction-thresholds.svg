@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 706" width="1120" height="706" role="img" aria-labelledby="title desc">
 <title id="title">自动压缩的默认触发线</title>
-<desc id="desc">横轴为有效输入窗口，纵轴为首次触发自动压缩的输入 token 数。旧规则在窗口从 50,000 增至 50,001 时从 42,500 跌到 1。新规则始终采用 85%。两者从 333,334 起重新重合。采用 Z3 整数求解。</desc>
+<desc id="desc">横轴为有效输入窗口，纵轴为首次触发自动压缩的输入 token 数。旧规则在窗口不超过 50,000 时跳过预留，按 85% 触发。窗口增至 50,001 后，固定预留 50,000 开始生效，旧触发点从 42,500 跌到 1，随后与窗口等量增长。从 333,334 起，用到 85% 时仍能剩下至少 50,000，两条线重合。新规则始终按 85% 触发。采用 Z3 整数求解。</desc>
 <style>
 text {font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#192c3c;font-size:20px;font-variant-numeric:tabular-nums}
 .head {font-size:32px;font-weight:700}
@@ -13,11 +13,10 @@ text {font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Not
 .shared {stroke:#344456}
 .before {stroke:#bd511d;stroke-dasharray:10 9;stroke-width:4.5}
 .after {stroke:#007865}
-.note,.bold,.old,.new {paint-order:stroke;stroke:#fff;stroke-width:7;stroke-linejoin:round}
+.note,.bold,.old {paint-order:stroke;stroke:#fff;stroke-width:7;stroke-linejoin:round}
 .note {font-size:20px;fill:#425569}
 .bold {font-size:22px;font-weight:650}
 .old {font-size:21px;font-weight:650;fill:#ac4717}
-.new {font-size:21px;font-weight:650;fill:#006c5b}
 .lead {stroke:#8d9cac;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .foot {font-size:20px;fill:#2b4657}
 </style>
@@ -75,19 +74,18 @@ text {font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Not
 <circle cx="225.000" cy="513.029" r="6.7" fill="#344456" stroke="white" stroke-width="2.8"/>
 <circle cx="225.002" cy="564.999" r="6.7" fill="#bd511d" stroke="white" stroke-width="2.8"/>
 <circle cx="910.668" cy="218.523" r="6.7" fill="#344456" stroke="white" stroke-width="2.8"/>
-<path class="lead" d="M211 403V488L225 503"/>
-<text x="143" y="353" class="note" text-anchor="start">窗口从 50,000 增至 50,001</text>
-<text x="143" y="385" class="old" text-anchor="start">旧触发点从 42,500 跌至 1</text>
-<path class="lead" d="M914.66828 228.52299428571428l16 34h96"/>
-<text x="1040" y="282" class="bold" text-anchor="end">从 333,334 起</text>
-<text x="1040" y="311" class="note" text-anchor="end">两条线重新重合</text>
-<path class="lead" d="M421.19424 428.75904V465.8605257142857l27 35h24"/>
-<circle cx="421.194" cy="465.861" r="6.7" fill="#bd511d" stroke="white" stroke-width="2.8"/>
-<circle cx="421.194" cy="428.759" r="6.7" fill="#007865" stroke="white" stroke-width="2.8"/>
-<text x="483" y="493" class="note" text-anchor="start">窗口为 131,072 时</text>
-<text x="483" y="524" class="old" text-anchor="start">81,072</text>
-<text x="566" y="524" class="bold" text-anchor="start">→</text>
-<text x="606" y="524" class="new" text-anchor="start">111,412</text>
+<path class="lead" d="M207 386V485L220 504"/>
+<text x="142" y="303" class="bold" text-anchor="start">窗口 50,000  ·  仍按 85% 触发</text>
+<text x="142" y="335" class="note" text-anchor="start">旧规则只在窗口超过 50,000 时才预留。</text>
+<text x="142" y="365" class="note" text-anchor="start">此时两版都用到 42,500 才压缩。</text>
+<path class="lead" d="M237 563L331 541H392L432 501H491"/>
+<text x="506" y="471" class="old" text-anchor="start">窗口 50,001  ·  预留生效，触发点跌至 1</text>
+<text x="506" y="503" class="note" text-anchor="start">旧触发点 = 窗口 − 50,000</text>
+<text x="506" y="533" class="note" text-anchor="start">窗口每增加 1，旧触发点也增加 1。</text>
+<path class="lead" d="M914.66828 228.52299428571428l21 57h88"/>
+<text x="1050" y="326" class="bold" text-anchor="end">窗口 333,334  ·  两线重合</text>
+<text x="1050" y="358" class="note" text-anchor="end">用到 85% 时，刚好还剩 50,000。</text>
+<text x="1050" y="388" class="note" text-anchor="end">此后两版都按 85% 触发。</text>
 <path d="M34 650H1086" stroke="#dee6eb"/>
 <text x="38" y="685" class="legend" text-anchor="start">Z3 整数验证</text>
 <text x="191" y="685" class="foot" text-anchor="start">仅当窗口为 50,001 至 333,333 个 token 时，去掉默认预留才会推迟压缩。</text>
