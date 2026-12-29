@@ -17,7 +17,7 @@ Plugins 把可复用的 Kimi Code CLI 能力打包成可安装单元：可以添
 
 | 按键 | 操作 |
 | --- | --- |
-| `Tab` / `Shift-Tab` | 在 Installed / Official / Curated / Custom 四个 tab 间切换 |
+| `Tab` / `Shift+Tab` | 在 Installed / Official / Curated / Custom 四个 tab 间切换 |
 | `↑` / `↓` | 在列表中逐项移动 |
 | `Space` | 启用或禁用选中的已安装 plugin（Installed tab） |
 | `D` | 移除选中的已安装 plugin（Installed tab） |
@@ -328,7 +328,7 @@ Plugin 通过 `systemPrompt` 和 `systemPromptPath` 两个字段向 Agent 的系
 }
 ```
 
-已启用 plugin 的指令以 `<system-reminder>` 消息下发给 main agent，独立于系统提示词模板。自定义 `SYSTEM.md` 和 Agent 文件模板只展开 `${base_prompt}`；`${plugin_sections}` 不是模板变量，会原样保留为字面文本，请勿再加入自定义提示词。支持的变量见 [自定义 Agent 与 SYSTEM.md](./agents.md#用-systemmd-覆盖-main-agent-的系统提示词)。
+已启用 plugin 的指令以 `<system-reminder>` 消息下发给 main agent，独立于系统提示词模板。自定义 `SYSTEM.md` 和 Agent 文件模板只展开 `${base_prompt}`；`${plugin_sections}` 不是模板变量，会原样保留为字面文本，请勿再加入自定义提示词。支持的变量见 [自定义 Agent 与 SYSTEM.md](./agents.md#用-system-md-覆盖-main-agent-的系统提示词)。
 
 ### 大小限制
 
@@ -514,7 +514,7 @@ Plugin 的加载范围有限，安装和运行时的安全边界如下：
 - 已启用 plugin 的 MCP servers 在当前会话自动连接（新会话同样生效），可随时从 `/plugins` 禁用
 - 损坏的 manifest 或不安全路径显示在 `/plugins info <id>` 的 diagnostics 中，不影响其他会话
 
-企业管理员还可以通过操作系统级受管目录下的 `plugins/<dir>/` 下发只读的组织受管插件：同名时遮蔽用户自装插件，用户无法禁用、卸载或覆盖其 MCP server，且可通过 `policy.toml [plugins]` 限制仅允许受管插件。详见[组织受管策略](../configuration/managed-policy.md#受管插件plugins)。
+企业管理员还可以通过操作系统级受管目录下的 `plugins/<dir>/` 下发只读的组织受管插件：同名时遮蔽用户自装插件，用户无法禁用、卸载或覆盖其 MCP server，且可通过 `policy.toml [plugins]` 限制仅允许受管插件。详见[组织受管策略](../configuration/managed-policy.md#受管插件-plugins)。
 
 ## 下一步
 

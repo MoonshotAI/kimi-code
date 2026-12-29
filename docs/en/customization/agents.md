@@ -79,7 +79,7 @@ extra_agent_dirs = ["~/team-agents", ".agents/team-agents"]
 
 Agents delivered by administrators through [organization-managed plugins](../configuration/managed-policy.md#managed-plugins-plugins) hold the highest priority and override same-named custom agents from every scope, including `--agent-file`.
 
-Separately, `$KIMI_CODE_HOME/SYSTEM.md` permanently overrides the default main agent's system prompt; it is not part of agent-file discovery. Its precedence interactions are covered in the [SYSTEM.md section](#overriding-the-main-agents-system-prompt-with-systemmd).
+Separately, `$KIMI_CODE_HOME/SYSTEM.md` permanently overrides the default main agent's system prompt; it is not part of agent-file discovery. Its precedence interactions are covered in the [SYSTEM.md section](#overriding-the-main-agent-s-system-prompt-with-system-md).
 
 When file watching is enabled, adding, deleting, or editing an agent `.md` file in these directories refreshes the current session's agent catalog automatically. The main agent is notified on the next step only when the list of agent types changes or a same-name agent's `description` or `whenToUse` changes; same-name edits to tool permissions or the prompt body do not send that reminder. Newly spawned subagents use the latest definition from the catalog, while subagents already in flight keep the definition they started with.
 
@@ -127,7 +127,7 @@ Built-in and user tools match by exact, case-sensitive name; entries starting wi
 - An incomplete `mcp__` literal: `mcp__github` matches nothing; use `mcp__github__*` for the whole server.
 - A name no registered or built-in tool has, usually a typo such as `read` instead of `Read`.
 
-The body is the agent's system prompt. Only `${base_prompt}` is substituted: it embeds the effective default system prompt (the built-in default, or your `SYSTEM.md` override when present), so a file can wrap the default behavior instead of replacing it. Every other `${...}` placeholder (such as `${cwd}` or `${skills}`) stays verbatim, and a bare `$` is never special. Runtime context such as environment details, `AGENTS.md` content, the Skills catalog, plugin instructions, and organization instructions is delivered separately as `<system-reminder>` messages, not through template variables. See the [SYSTEM.md section](#overriding-the-main-agents-system-prompt-with-systemmd) for the variable table.
+The body is the agent's system prompt. Only `${base_prompt}` is substituted: it embeds the effective default system prompt (the built-in default, or your `SYSTEM.md` override when present), so a file can wrap the default behavior instead of replacing it. Every other `${...}` placeholder (such as `${cwd}` or `${skills}`) stays verbatim, and a bare `$` is never special. Runtime context such as environment details, `AGENTS.md` content, the Skills catalog, plugin instructions, and organization instructions is delivered separately as `<system-reminder>` messages, not through template variables. See the [SYSTEM.md section](#overriding-the-main-agent-s-system-prompt-with-system-md) for the variable table.
 
 Unknown fields are ignored, so newer files stay readable by older versions. Fields from other agent tools (such as Claude Code's `model` or OpenCode's `mode`) are ignored the same way, the comma-separated `tools` form keeps Claude Code-style agent files loadable, and a missing `name` falls back to the file name so OpenCode-style files load too. A minimal file with `description` and a body works across tools.
 

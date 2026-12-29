@@ -90,7 +90,7 @@ kimi -c
 
 首次启动时需要配置 API 来源。在交互界面中输入 `/login` 进入登录流程：
 
-```
+```text
 /login
 ```
 
@@ -124,7 +124,7 @@ Kimi Code CLI 会自动调用文件读取、搜索等工具浏览相关内容后
 Kimi Code CLI 会规划步骤、修改代码、运行测试，并在每一步告诉你它做了什么。
 
 ::: tip 不知道能做什么？输入 `/help`
-随时在输入框输入 `/help`，可以打开内置的命令和快捷键面板，按 `↑`/`↓` 翻看，`Esc` 关闭。退出时输入 `/exit`，或按 `Ctrl-C` 两次，或在输入框为空时按 `Ctrl-D`。
+随时在输入框输入 `/help`，可以打开内置的命令和快捷键面板，按 `↑`/`↓` 翻看，`Esc` 关闭。退出时输入 `/exit`，或按 `Ctrl+C` 两次，或在输入框为空时按 `Ctrl+D`。
 :::
 
 ## 常用命令与快捷键速查
@@ -146,10 +146,10 @@ Kimi Code CLI 会规划步骤、修改代码、运行测试，并在每一步告
 | 快捷键 | 说明 |
 | --- | --- |
 | `Esc` | 中断流式输出 / 关闭弹窗 |
-| `Ctrl-C` | 中断输出；空闲时连按两次退出 |
-| `Shift-Tab` | 切换 Plan 模式 |
-| `Ctrl-S` | 输出中途插入消息，无需等待结束 |
-| `Ctrl-O` | 折叠 / 展开工具输出和压缩摘要 |
+| `Ctrl+C` | 中断输出；空闲时连按两次退出 |
+| `Shift+Tab` | 切换计划模式 |
+| `Ctrl+S` | 输出中途插入消息，无需等待结束 |
+| `Ctrl+O` | 折叠 / 展开工具输出和压缩摘要 |
 
 想看完整列表，输入 `/help` 或访问[斜杠命令参考](../reference/slash-commands.md)和[键盘快捷键](../reference/keyboard.md)。
 
@@ -198,6 +198,6 @@ hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor pat
 
 ## 下一步
 
-- [交互与输入](./interaction.md) — 输入框操作、审批流程、Plan 模式和 "Ask When Needed" 模式详解
+- [交互与输入](./interaction.md) — 输入框操作、审批流程、计划模式和“Ask When Needed”模式详解
 - [会话与上下文](./sessions.md) — 恢复会话、上下文压缩、导出会话
 - [常见使用案例](./use-cases.md) — 典型任务的 prompt 示例
