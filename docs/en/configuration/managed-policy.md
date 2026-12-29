@@ -157,7 +157,7 @@ Restricts allowed providers and models, enforced before each request, on model s
 | Field | Type | Description |
 | --- | --- | --- |
 | `allowed_providers` | `array<string>` | Allowed provider list; matches either the provider **name** (such as `managed:kimi-code`) or provider **type** (such as `kimi`) |
-| `allowed_models` | `array<string>` | Allowed model list; matches either the model **alias** (such as `kimi-code/k3`) or model **ID** (such as `k3`) |
+| `allowed_models` | `array<string>` | Allowed model list; matches either the model **alias** (such as `kimi-code/k3.1-pro`) or model **ID** (such as `k3.1-pro`) |
 | `denied_models` | `array<string>` | Denied model list; matches alias or model ID and takes precedence over `allowed_models` |
 
 Evaluation order: check whether managed `config.toml` pins `default_model` first, then check `allowed_providers`, `denied_models`, and `allowed_models`.
