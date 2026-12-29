@@ -1,6 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { parseColor } from "../src/colors.ts";
+import { AnsiComponentElement } from "../src/dom/ansi-component-element.ts";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { Dialog } from "../src/dom/dialog.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
@@ -14,11 +15,12 @@ import {
 	ScrollView,
 	setInputModality,
 } from "../src/dom/element.ts";
+import { Image } from "../src/dom/image.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { DocumentPointer, type PointerInput } from "../src/dom/pointer.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
-import { Input } from "../src/dom/text-control.ts";
+import { Input, TextArea } from "../src/dom/text-control.ts";
 
 const GRAY = parseColor("#888888");
 const RED = parseColor("#ff0000");
@@ -292,6 +294,36 @@ describe("styles for the states of an element", () => {
 		dialog.close();
 		assert.strictEqual(used(dialog).borderColor, undefined);
 	});
+
+	// A type checker decides whether these states take the same styles as the elements do; running it shows they apply.
+	it("covers the styles of a text control, an Image and an AnsiComponentElement", () => {
+		const { document, render, move } = createPage();
+		const field = new Input();
+		field.placeholder = "name";
+		field.style["&:hover"] = { bold: true, placeholderColor: BLUE, ghostTextColor: GREEN, overscrollBehavior: "contain" };
+		const area = new TextArea();
+		area.placeholder = "text";
+		area.style["&:hover"] = { color: RED, placeholderColor: BLUE };
+		const image = new Image();
+		image.alt = "picture";
+		image.style["&:hover"] = { color: RED, cursor: "pointer", bold: true };
+		const lines = new AnsiComponentElement({ render: () => ["lines"], invalidate: () => {} });
+		lines.style["&:hover"] = { cursor: "pointer", width: 3 };
+		const elements = [field, area, image, lines];
+		document.root.append(...elements);
+		render();
+		const shown = elements.map((element) => {
+			const { x, y } = element.getBoundingClientRect();
+			move(x, y);
+			render();
+			return used(element);
+		});
+		assert.deepStrictEqual(
+			shown.map((style) => ({ ...style })),
+			elements.map((element) => ({ ...element.style["&:hover"] })),
+		);
+		assert.deepStrictEqual(used(field), {});
+	});
 });
 
 describe("&:focus-within", () => {
@@ -526,7 +558,7 @@ describe("a value that a style does not take", () => {
 
 	it("is left out of the styles assigned for a state", () => {
 		const { document, render, move } = createPage();
-		const target = box({ ...valid, "&:hover": { ...INVALID, paddingLeft: 3 } as BoxStyle });
+		const target = box({ ...valid, "&:hover": { ...(INVALID as object), paddingLeft: 3 } });
 		document.root.append(target);
 		render();
 		move(0, 0);

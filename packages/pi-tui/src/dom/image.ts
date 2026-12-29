@@ -11,7 +11,7 @@ import { visibleWidth } from "../utils.ts";
 import { type ParsedLine, parseAnsiLine } from "./ansi-line.ts";
 import { cellColor, TRANSPARENT } from "./cell-buffer.ts";
 import {
-	type BoxStyle,
+	type BaseBoxStyle,
 	type CanvasHooks,
 	type CharStyle,
 	Element,
@@ -22,6 +22,7 @@ import {
 	layoutSymbol,
 	type PaintContext,
 	type Rect,
+	type StateStyles,
 } from "./element.ts";
 import { TEXT_ATTRIBUTES } from "./text.ts";
 
@@ -36,13 +37,15 @@ interface Size {
 	readonly height: number;
 }
 
+type ImageStyle = FlexItemStyle & CharStyle & Pick<BaseBoxStyle, "cursor">;
+
 /**
  * An image from a `data:` URL, as an `<img>` shows one. It takes the size Chrome gives an `<img>` with the same width,
  * height and limits in its style, except that it is never wider than the layout lets it be, as with `max-width: 100%`,
  * unless `minWidth` asks for more. Terminals without the Kitty graphics protocol show its `alt` text on one row instead.
  */
 export class Image extends Element {
-	declare readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "cursor">;
+	declare readonly style: ImageStyle & StateStyles<ImageStyle>;
 	/** @internal */
 	override readonly [hooksSymbol]: CanvasHooks = {
 		measureWidth: (width) => this.measureWidth(width),
@@ -124,8 +127,9 @@ export class Image extends Element {
 
 	private usedSize(picture: Picture, available: number): Size {
 		const natural = naturalSize(picture);
-		const own = replacedSize(natural, this.style, Number.POSITIVE_INFINITY);
-		const size = cells(own.width) <= available ? own : replacedSize(natural, this.style, available);
+		const { style } = this[layoutSymbol];
+		const own = replacedSize(natural, style, Number.POSITIVE_INFINITY);
+		const size = cells(own.width) <= available ? own : replacedSize(natural, style, available);
 		return { width: cells(size.width), height: cells(size.height) };
 	}
 

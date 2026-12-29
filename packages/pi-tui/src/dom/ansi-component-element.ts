@@ -2,14 +2,15 @@ import { cursorLineOffset } from "../layout.ts";
 import type { Component } from "../tui.ts";
 import { visibleWidth } from "../utils.ts";
 import {
+	type BaseBoxStyle,
 	type Box,
-	type BoxStyle,
 	type CanvasHooks,
 	Element,
 	ensureExtras,
 	type FlexItemStyle,
 	hooksSymbol,
 	layoutSymbol,
+	type StateStyles,
 } from "./element.ts";
 
 export const DOM_ELEMENT = Symbol("pi-tui.dom.element");
@@ -37,6 +38,8 @@ export interface RenderedLines {
 
 const NO_LINES: readonly string[] = [];
 
+type AnsiComponentStyle = FlexItemStyle & Pick<BaseBoxStyle, "cursor">;
+
 /**
  * A component that is not an element tree, sized and drawn from the lines its render(width) returns, like a replaced
  * element in a browser. Nothing reports when the component changes, so every frame that may change it renders it
@@ -44,7 +47,7 @@ const NO_LINES: readonly string[] = [];
  * element tree of a DomComponent, with image lines placed as they are for other components.
  */
 export class AnsiComponentElement extends Element {
-	declare readonly style: FlexItemStyle & Pick<BoxStyle, "cursor">;
+	declare readonly style: AnsiComponentStyle & StateStyles<AnsiComponentStyle>;
 	readonly component: Component;
 	/** @internal */
 	readonly [renderedSymbol]: RenderedLines = { lines: NO_LINES, lineOffset: 0 };

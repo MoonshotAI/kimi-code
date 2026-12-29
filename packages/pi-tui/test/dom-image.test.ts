@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { renderElementToAnsiLines } from "../src/dom/document.ts";
-import { Box, type FlexItemStyle, ScrollView } from "../src/dom/element.ts";
+import { Box, type FlexItemStyle, ScrollView, setHovered } from "../src/dom/element.ts";
 import { Image } from "../src/dom/image.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import {
@@ -120,6 +120,14 @@ describe("Image", () => {
 		assert.strictEqual(pngImage.naturalWidth, 0);
 		pngImage.alt = "";
 		assert.deepStrictEqual(renderElementToAnsiLines(pngImage, 40), []);
+	});
+
+	it("takes the size its styles give it in the state it is in", () => {
+		const element = image(`data:image/png;base64,${png(80, 80)}`, { width: 4 });
+		element.style["&:hover"] = { width: 10 };
+		const before = placement(renderElementToAnsiLines(element, 40));
+		setHovered(element, true);
+		assert.deepStrictEqual([before, placement(renderElementToAnsiLines(element, 40))], ["4x2 at 0,0", "10x5 at 0,0"]);
 	});
 
 	it("shows an image the registered transcoder turns into PNG", () => {

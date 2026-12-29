@@ -17,7 +17,7 @@ import type { ParsedLine } from "./ansi-line.ts";
 import { backgroundOver, CellAttr, CONTINUATION, cellColor, SPACE, TRANSPARENT } from "./cell-buffer.ts";
 import type { StyleColor } from "./color.ts";
 import {
-	type BoxStyle,
+	type BaseBoxStyle,
 	bordersOf,
 	boxAround,
 	type CanvasHooks,
@@ -42,6 +42,7 @@ import {
 	rootOf,
 	type ScrollMetrics,
 	scrollMetricsSymbol,
+	type StateStyles,
 	takeSelection,
 } from "./element.ts";
 import { type ElementEventMap, eventMap, TuiEvent, type TuiKeyboardEvent } from "./events.ts";
@@ -58,7 +59,8 @@ export const pointerReleaseSymbol = Symbol("pi-tui.dom.textControl.pointerReleas
 export const wheelScrollSymbol = Symbol("pi-tui.dom.textControl.wheelScroll");
 export const userScrollSymbol = Symbol("pi-tui.dom.textControl.userScroll");
 
-export interface TextControlStyle extends BoxStyle, CharStyle {
+/** What TextControlStyle has besides its states. */
+interface BaseTextControlStyle extends BaseBoxStyle, CharStyle {
 	/** The color of the placeholder. Without one it is drawn in the text color, dimmed. */
 	placeholderColor?: StyleColor;
 	/** The color of ghostText. Without one it is drawn in the text color, dimmed. */
@@ -66,6 +68,8 @@ export interface TextControlStyle extends BoxStyle, CharStyle {
 	/** Whether a turn of the wheel that the control cannot scroll by goes on to the views around it, as in a ScrollView. */
 	overscrollBehavior?: "auto" | "contain";
 }
+
+export interface TextControlStyle extends BaseTextControlStyle, StateStyles<BaseTextControlStyle> {}
 
 /** Where a stretch of a control's text is on the screen; see TextControl.createValueRange(). */
 export interface OpaqueRange {
