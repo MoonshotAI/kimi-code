@@ -5413,6 +5413,29 @@ describe('Responses compaction request window', () => {
     expect(ctx.context.history()).toEqual(before);
   });
 
+  it('stops after a remote overflow when the fixed tool definitions alone exceed the retry window', async () => {
+    const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+    await ctx.restorePersisted();
+    ctx.get(IAgentToolRegistryService).register(stubNativeTool({
+      name: 'LargeSchema',
+      description: 'tool description '.repeat(6_000),
+      parameters: { type: 'object', properties: {} },
+      execute: () => ({ output: 'ok' }),
+    }));
+    ctx.configure({ provider, modelCapabilities: { ...modelCapabilities, maxContextSize: 16_000 }, tools: ['LargeSchema'] });
+    ctx.appendExchange(1, 'Earlier question', 'Earlier reply', 6_000);
+    ctx.appendExchange(2, 'Last question', 'Last reply', 12_000);
+    const before = ctx.context.history();
+    model().lane('compaction').script(httpError(400, { message: 'Context length exceeded' }));
+
+    const failed = ctx.once('error');
+    await ctx.rpc.beginCompaction({});
+    await failed;
+
+    expect(model().requests()).toHaveLength(1);
+    expect(ctx.context.history()).toEqual(before);
+  });
+
   it('shrinks an over-budget Responses summary before using the only allowed request', async () => {
     const ctx = await openTestAgent({
       model: model(),
