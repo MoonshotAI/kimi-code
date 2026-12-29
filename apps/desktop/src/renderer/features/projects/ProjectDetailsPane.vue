@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectFile } from '../../core/api';
+import { MentionProjectFileKey } from '../../client/contracts';
 import { phoneStepBack, useConfirmDialog, useProjectPane, type ProjectDetailsPath } from '../../client/composables';
 import { projectsStore } from '../../client/stores';
 import { Button, Spinner } from '../../ui';
@@ -18,6 +19,8 @@ import { reportFailure } from './reportFailure';
 import './phone.css';
 import { useFileAdding } from './useFileAdding';
 import { projectActions } from '../../client/composables/projectActions';
+
+const FALLBACK_MEDIA_MIME = { image: 'image/png', video: 'video/mp4' } as const;
 
 const TALL_PANE = 1000;
 
@@ -171,6 +174,30 @@ function openOutcomeMedia(item: FileItem, displayed: readonly FileItem[]): boole
   return true;
 }
 
+const mentionProjectFile = inject(MentionProjectFileKey, undefined);
+async function mentionItem(item: FileItem): Promise<void> {
+  if (mentionProjectFile === undefined) return;
+  const kind = mediaKind(item);
+  try {
+    if (kind !== undefined) {
+      const blob = await projectActions().downloadFile(
+        props.projectId,
+        item.fileId,
+        item.path === undefined ? undefined : { path: item.path },
+      );
+      const type = item.mimeType ?? (blob.type !== '' && blob.type !== 'application/octet-stream' ? blob.type : FALLBACK_MEDIA_MIME[kind]);
+      const file = new File([blob], item.name, { type });
+      await mentionProjectFile({ kind: 'file', file });
+      return;
+    }
+    if (item.kind === 'link') return;
+    const targetPath = item.target ?? item.path ?? item.name;
+    await mentionProjectFile({ kind: item.kind === 'folder' ? 'folder' : 'file', path: targetPath });
+  } catch (error) {
+    reportFailure(t, error);
+  }
+}
+
 const failed = ref(false);
 async function load(): Promise<void> {
   failed.value = false;
@@ -215,6 +242,7 @@ watch(
         @keep="keepFile"
         @add="add"
         @drop-items="drop"
+        @mention="mentionItem"
       />
       <div v-else ref="scroller" class="details-scroll">
         <InstructionsSection
@@ -237,6 +265,7 @@ watch(
           @open-folder="goTo({ section: 'files', ...$event })"
           @locate="locateById"
           @remove="removeFile"
+          @mention="mentionItem"
           @add="add"
           @drop-items="drop"
         />
@@ -258,6 +287,7 @@ watch(
           @open-folder="goTo({ section: 'files', ...$event })"
           @remove="removeFile"
           @keep="keepFile"
+          @mention="mentionItem"
         />
         <MemorySection
           :project-id="projectId"

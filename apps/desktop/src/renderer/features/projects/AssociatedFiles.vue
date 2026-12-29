@@ -55,6 +55,7 @@ const emit = defineEmits<{
   locate: [fileId: string];
   remove: [fileId: string];
   keep: [item: FileItem];
+  mention: [item: FileItem];
   add: [kind: AddKind];
   dropItems: [event: DragEvent];
 }>();
@@ -67,6 +68,7 @@ const { addMenu, menuOf, openItem, onItemMenu } = useFileMenus({
   locate: (fileId) => emit('locate', fileId),
   remove: (fileId) => emit('remove', fileId),
   keep: (item) => emit('keep', item),
+  mention: (item) => emit('mention', item),
 });
 const { dropping, dropListeners } = useDropZone(
   (event) => emit('dropItems', event),

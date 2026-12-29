@@ -42,7 +42,7 @@ import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from './features';
 import { getDraftPromotion, toast, turnFileContentFetcher } from './client/client';
 import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore, modeStore, agentStatesStore } from './client/stores';
-import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
+import { FetchTurnFileContentKey, InsertPathMentionKey, MentionProjectFileKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, OpenThreadLinkKey, ResolveImageKey } from './core/contracts';
 import {
   dispatchPluginDeepLink,
@@ -68,6 +68,7 @@ import { usePanelTabs, useViewportWidth } from './client/composables';
 import ApprovalCard from './components/chat/ApprovalCard.vue';
 import ProjectDialogs from './components/projects/ProjectDialogs.vue';
 import ProjectExpandedThread from './components/projects/ProjectExpandedThread.vue';
+import { insertProjectMention } from './components/projects/projectMention';
 import { ProjectShellKey, useProjectShell, type ProjectSettingsTab } from './components/projects/useProjectShell';
 import { useProjectFilePreview } from './components/projects/useProjectFilePreview';
 import { queueThreadQuote } from './features/projects/threadQuotes';
@@ -826,6 +827,25 @@ const previewProjectFile = useProjectFilePreview({
   openMedia: (request) => onOpenMedia(request),
   notifyError: (error) => pushWarning({ severity: 'warning', title: t('filePreview.openFailed'), message: error instanceof Error ? error.message : undefined }),
   notifyMissing: () => pushWarning({ severity: 'warning', title: t('filePreview.openFailed'), message: t('filePreview.errors.notFound') }),
+});
+const expandedThreadRef = ref<InstanceType<typeof ProjectExpandedThread> | null>(null);
+provide(MentionProjectFileKey, async (target) => {
+  const insert = (): boolean =>
+    insertProjectMention(target, {
+      useThread: expandedThreadId.value !== undefined && mainView.value === 'chat' && activePluginPageKey.value === null,
+      thread: expandedThreadRef.value,
+      main: conversationPaneRef.value
+        ? {
+            insertPathMention: (path, kind) => conversationPaneRef.value!.insertComposerPathMention(path, kind),
+            addFiles: (files) => conversationPaneRef.value!.addComposerFiles(files),
+          }
+        : null,
+    });
+  if (!insert()) {
+    await nextTick();
+    return insert();
+  }
+  return true;
 });
 const projectPanel = computed(() => activeProjectId.value === undefined ? undefined : {
   projectId: activeProjectId.value,
@@ -1958,6 +1978,7 @@ function openPr(url: string): void {
 
     <ProjectExpandedThread
       v-if="expandedThreadId !== undefined && mainView === 'chat' && activePluginPageKey === null"
+      ref="expandedThreadRef"
       @open-media="onOpenMedia"
       @open-file="openFileTarget({ path: $event })"
       @open-browser-tab="openBrowserPage"

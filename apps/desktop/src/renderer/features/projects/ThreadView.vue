@@ -371,7 +371,19 @@ function focusComposer(): void {
   composerRef.value?.focus();
 }
 
-defineExpose({ focusComposer });
+function insertPathMention(path: string, kind: 'file' | 'folder'): boolean {
+  if (!composerRef.value) return false;
+  composerRef.value.insertPathMention(path, kind);
+  return true;
+}
+
+function addFiles(files: File[]): boolean {
+  if (!composerRef.value) return false;
+  composerRef.value.addFiles(files);
+  return true;
+}
+
+defineExpose({ focusComposer, insertPathMention, addFiles });
 </script>
 
 <template>

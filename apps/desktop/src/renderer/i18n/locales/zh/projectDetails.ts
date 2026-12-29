@@ -62,6 +62,7 @@ export default {
     notFound: '未找到',
     locate: '查找',
     open: '打开',
+    mention: 'Mention',
     copyLink: '复制链接',
     showInFinder: '在访达中显示',
     showInFolder: '在文件夹中显示',

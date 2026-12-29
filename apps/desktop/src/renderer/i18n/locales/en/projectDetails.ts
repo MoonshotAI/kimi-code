@@ -62,6 +62,7 @@ export default {
     notFound: 'Not found',
     locate: 'Locate',
     open: 'Open',
+    mention: 'Mention',
     copyLink: 'Copy link',
     showInFinder: 'Show in Finder',
     showInFolder: 'Show in folder',

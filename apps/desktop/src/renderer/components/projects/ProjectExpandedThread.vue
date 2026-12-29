@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject } from 'vue';
+import { inject, ref } from 'vue';
 import type { OpenMediaRequest } from '../../types';
 import { isMacosDesktop } from '../../core/lib';
 import { ProjectThreadHost } from '../../features';
@@ -8,12 +8,24 @@ import { ProjectShellKey } from './useProjectShell';
 
 const emit = defineEmits<{ openMedia: [payload: OpenMediaRequest]; openFile: [path: string]; openBrowserTab: [browserId: string] }>();
 const shell = inject(ProjectShellKey, null);
+const hostRef = ref<InstanceType<typeof ProjectThreadHost> | null>(null);
+
+function insertPathMention(path: string, kind: 'file' | 'folder'): boolean {
+  return hostRef.value?.insertPathMention(path, kind) ?? false;
+}
+
+function addFiles(files: File[]): boolean {
+  return hostRef.value?.addFiles(files) ?? false;
+}
+
+defineExpose({ insertPathMention, addFiles });
 </script>
 
 <template>
   <section class="con project-left" :class="{ 'macos-desktop': isMacosDesktop }">
     <ProjectThreadHost
       v-if="shell && shell.projectId.value && shell.sessionId.value && shell.expandedThreadId.value"
+      ref="hostRef"
       :key="`${shell.sessionId.value}:${shell.expandedThreadId.value}`"
       :session-id="shell.sessionId.value"
       :project-id="shell.projectId.value"

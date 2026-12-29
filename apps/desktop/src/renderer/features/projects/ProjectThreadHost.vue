@@ -36,6 +36,16 @@ provide(panelApiKey, panelApi && {
 });
 const viewRef = ref<InstanceType<typeof ThreadView>>();
 
+function insertPathMention(path: string, kind: 'file' | 'folder'): boolean {
+  return viewRef.value?.insertPathMention(path, kind) ?? false;
+}
+
+function addFiles(files: File[]): boolean {
+  return viewRef.value?.addFiles(files) ?? false;
+}
+
+defineExpose({ insertPathMention, addFiles });
+
 function threadFolder(): string | undefined {
   const workspace = thread.value?.workspace;
   return workspace?.kind === 'main' || workspace?.kind === 'folder' || workspace?.link === 'attached' ? workspace.path : undefined;

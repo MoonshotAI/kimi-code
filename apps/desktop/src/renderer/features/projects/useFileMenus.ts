@@ -13,6 +13,7 @@ export interface FileActions {
   remove: (fileId: string) => void;
   keep: (item: FileItem) => void;
   openThread: (threadId: string) => void;
+  mention?: (item: FileItem) => void;
 }
 
 export interface FileMenus {
@@ -52,6 +53,9 @@ export function useFileMenus(actions: FileActions): FileMenus {
     else {
       const icon = { link: 'browser', folder: 'folder', file: 'file-text', text: 'file-text' }[item.kind];
       list.push({ id: 'open', icon, label: t('projectDetails.files.open') });
+      if (item.kind !== 'link' && actions.mention !== undefined) {
+        list.push({ id: 'mention', icon: 'at', label: t('projectDetails.files.mention') });
+      }
       if (item.kind === 'link') list.push({ id: 'copy', icon: 'copy', label: t('projectDetails.files.copyLink') });
       else if (item.kind !== 'text' && item.target !== undefined && canShowOnDisk()) {
         list.push({ id: 'show', icon: 'folder-jump', label: t(showOnDiskKey()) });
@@ -87,6 +91,7 @@ export function useFileMenus(actions: FileActions): FileMenus {
 
   function onItemMenu(item: FileItem, id: string): void {
     if (id === 'open') openItem(item);
+    else if (id === 'mention') actions.mention?.(item);
     else if (id === 'locate') actions.locate(item.fileId);
     else if (id === 'remove') actions.remove(item.fileId);
     else if (id === 'keep') actions.keep(item);
