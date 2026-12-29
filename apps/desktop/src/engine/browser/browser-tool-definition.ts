@@ -1,8 +1,22 @@
-import { BROWSER_AUTOMATION_PROTOCOL } from '../../shared/browser-automation';
+import { asBrowserRunRequest, BROWSER_AUTOMATION_PROTOCOL, type BrowserOperation } from '../../shared/browser-automation';
 import { BROWSER_RUN_TOOL_SCHEMA } from './browser-tool-schema';
 import type { HostBrowserMessages } from './browser-host-contract';
 
 export const DESKTOP_BROWSER_TOOL_NAME = 'mcp__desktop_browser__run';
+
+const READ_ONLY_OPERATIONS = new Set<BrowserOperation>([
+  'browser.get_device_profiles',
+  'browser.get_state',
+  'tab.get_state',
+  'page.text.snapshot',
+  'page.elements.snapshot',
+  'page.visual.snapshot',
+]);
+
+export function isReadOnlyBrowserRequest(args: unknown): boolean {
+  const request = asBrowserRunRequest(args);
+  return request !== null && READ_ONLY_OPERATIONS.has(request.operation);
+}
 
 const TOOL_DESCRIPTION = `Browse and interact with web pages in Kimi Code Desktop, using screenshots or element references.
 
