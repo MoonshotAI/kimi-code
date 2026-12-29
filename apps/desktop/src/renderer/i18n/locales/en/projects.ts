@@ -253,10 +253,12 @@ export default {
       tools: 'Tools',
     },
     roleModel: {
-      added: 'Added {name}',
+      added: 'Added {name}{detail}',
       removed: 'Removed {name}',
       order: 'Model order: {name}',
-      range: '{name}: {detail}',
+      range: '{name}{detail}',
+      thinkingChange: '{detail}',
+      withDetail: ' ({detail})',
       sameAsProject: 'Same as the project',
     },
     roleTool: {

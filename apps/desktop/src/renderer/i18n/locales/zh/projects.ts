@@ -253,10 +253,12 @@ export default {
       tools: '工具',
     },
     roleModel: {
-      added: '添加了 {name}',
+      added: '添加了 {name}{detail}',
       removed: '移除了 {name}',
       order: '模型顺序：{name}',
-      range: '{name}：{detail}',
+      range: '{name}{detail}',
+      thinkingChange: '{detail}',
+      withDetail: '（{detail}）',
       sameAsProject: '与项目相同',
     },
     roleTool: {
