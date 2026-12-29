@@ -199,6 +199,11 @@ function flickered(state: Conversation, sample: PageSample, finished: boolean): 
 const keyOf = ({ slot, text }: SampledText): string => `${slot}\n${text}`;
 const textOf = (key: string): string => key.slice(key.indexOf('\n') + 1);
 
+function compactLabelChanged(key: string, element: number, now: ReadonlyMap<string, number>): boolean {
+  if (key === 'compact\nCompact context') return now.get('compact\nCompacting…') === element || now.get('compact\nQueued') === element;
+  return key === 'compact\nCompacting…' && now.get('compact\nCompact context') === element;
+}
+
 function watch(watched: Watched, texts: readonly SampledText[], at: number, height: number, finished: boolean, acted: boolean, answer: { readonly before: boolean; readonly now: boolean }): { readonly flash: string | undefined; readonly dim: string | undefined } {
   const now = new Map(texts.map((item) => [keyOf(item), item.element]));
   const back = new Set<Departure>();
@@ -226,7 +231,20 @@ function watch(watched: Watched, texts: readonly SampledText[], at: number, heig
   const leaving = [...watched.texts].filter(([key, seen]) => seen.gone === undefined && !now.has(key));
   const changed = texts.some(({ slot }) => slot === CHANGES);
   const filled = texts.some(({ slot }) => slot === CHANGES_FILES);
-  const keys = leaving.map(([key]) => key).filter((key) => !PASSING.test(textOf(key)) && !(changed && key.startsWith(`${CHANGES}\n`)) && !(filled && key.startsWith(`${CHANGES_STATE}\n`)));
+  const readings = new Set<string>();
+  for (const [key, seen] of leaving) {
+    if (!key.startsWith('context-') || !/\d/.test(textOf(key))) continue;
+    if (texts.some(item => item.element === seen.element && key.startsWith(`${item.slot}\n`) && /\d/.test(item.text))) readings.add(key);
+  }
+  const rolesUpdated = [...readings].some(key => key.startsWith('context-role:'));
+  const keys = leaving.filter(([key, seen]) => {
+    if (PASSING.test(textOf(key)) || compactLabelChanged(key, seen.element, now)) return false;
+    if (changed && key.startsWith(`${CHANGES}\n`)) return false;
+    if (filled && key.startsWith(`${CHANGES_STATE}\n`)) return false;
+    if (readings.has(key)) return false;
+    if (rolesUpdated && key.startsWith('context-role:') && !texts.some(({ slot }) => key.startsWith(`${slot}\n`))) return false;
+    return true;
+  }).map(([key]) => key);
   const loading = leaving.some(([key]) => textOf(key).startsWith('Loading'));
   for (const [, seen] of leaving) seen.gone = { at, counts: keys.length > 0 && !acted && !loading && (finished || height < seen.height - JUMP), answered: answer.before && !answer.now, keys };
   const returnedTexts = [...back].flatMap(({ keys: returned }) => returned.map(textOf));

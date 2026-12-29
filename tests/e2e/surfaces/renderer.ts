@@ -3724,12 +3724,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the ${JSON.stringify(WORKTREES_REFRESH)} button of the Worktrees settings`, async () => ((await refresh.isVisible()) && (await refresh.isEnabled()) ? true : undefined));
     await this.press(verb, WORKTREES_REFRESH, refresh);
     const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish refreshing`, async () => {
-      if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return { kind: 'failed' as const };
+      if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return 'failed';
       if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible()) || !(await refresh.isEnabled())) return undefined;
-      return { kind: 'listed' as const, shown: await rows.allTextContents() };
+      return 'ready';
     });
-    if (listed.kind === 'failed') throw new Error(`${verb} saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
-    return listed.shown;
+    if (listed === 'failed') throw new Error(`${verb} saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
+    for (const group of await settings.locator('.wtp-group').all()) {
+      const toggle = group.locator('.wtp-group-toggle');
+      if (await toggle.getAttribute('aria-expanded') === 'false') await this.press(verb, 'Expand worktrees', toggle);
+      await group.locator(WORKTREE_ROW).first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    }
+    return rows.allTextContents();
   }
 
   async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {

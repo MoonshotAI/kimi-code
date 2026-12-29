@@ -454,7 +454,7 @@ const CONVERSATION = `
 
 async function watch(page: Page, steps: string, watching?: PageObserver): Promise<readonly string[]> {
   const observer = watching ?? (await PageObserver.attach(page.context()));
-  await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
+  await page.goto(`data:text/html;charset=utf-8,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
   await expect.poll(() => observer.describe()).toContain('Plan the trip.');
   await page.getByRole('button', { name: 'Go' }).click();
   await expect(page.locator('output')).toHaveText('done', { timeout: 20_000 });
@@ -649,6 +649,52 @@ test('the page observer sees two layouts that keep replacing each other', async 
 });
 
 const PAUSE = 'Array.from({ length: 20 }, () => () => {})';
+const contextUsage = (change: string) => `
+  document.body.insertAdjacentHTML('beforeend', '<aside class="session-info">Context<span class="sic-usage"><span>91% used</span></span><div class="ctx-role-row" data-context-role="system">System prompt<span class="ctx-role-tokens">~14.1k</span></div><div class="ctx-role-row" data-context-role="assistant">Model reply<span class="ctx-role-tokens">~296</span></div></aside>');
+  const used = document.querySelector('.sic-usage span');
+  const count = document.querySelector('.ctx-role-tokens');
+  const reply = document.querySelector('[data-context-role="assistant"]');
+  inFrames(...${PAUSE}, () => { ${change} }, ...${PAUSE}, () => {
+    used.textContent = '91% used';
+    count.textContent = '~14.1k';
+    reply.hidden = false;
+  }, ...${PAUSE});`;
+
+test('the page observer accepts new context readings after compaction and the next reply', async ({ page }) => {
+  expect(await watch(page, contextUsage("used.textContent = '17% used'; count.textContent = '~2.9k'; reply.hidden = true;"))).toEqual([]);
+});
+
+for (const [name, change] of [
+  ['a role missing from an unchanged breakdown', 'reply.hidden = true;'],
+  ['a missing token count while the percentage updates', "used.textContent = '17% used'; count.textContent = '';"],
+  ['all readings going blank', "used.textContent = ''; count.textContent = ''; reply.hidden = true;"],
+] as const) {
+  test(`the page observer sees context readings disappear with ${name}`, async ({ page }) => {
+    expect((await watch(page, contextUsage(change))).join('\n')).toContain('(flash)');
+  });
+}
+
+const compactButton = (labels: readonly string[]) => `
+  document.body.insertAdjacentHTML('beforeend', '<aside class="session-info">Session info<button class="ctx-summary-btn"><span></span></button></aside>');
+  const label = document.querySelector('.ctx-summary-btn span');
+  const steps = ${JSON.stringify(labels)}.flatMap(text => [() => { label.textContent = text; }, ...${PAUSE}]);
+  inFrames(...steps);`;
+
+test('the page observer accepts repeated compactions and a queued compaction on the same button', async ({ page }) => {
+  const labels = ['Compact context', 'Compacting…', 'Compact context', 'Queued', 'Compacting…', 'Compact context'];
+  expect(await watch(page, compactButton(labels))).toEqual([]);
+});
+
+for (const [name, labels] of [
+  ['a compact button that goes blank', ['Compact context', '', 'Compact context']],
+  ['a compaction that goes back to queued after it started', ['Compacting…', 'Queued', 'Compacting…']],
+  ['a compact button with an unrelated label change', ['Compact context', 'Other', 'Compact context']],
+] as const) {
+  test(`the page observer sees ${name}`, async ({ page }) => {
+    expect((await watch(page, compactButton(labels))).join('\n')).toContain('(flash)');
+  });
+}
+
 const SIDEBAR = "document.body.insertAdjacentHTML('afterbegin', '<aside class=\"side\">Trip plan</aside>'); const sidebar = document.querySelector('.side');";
 const SHEET = "const sheet = document.createElement('div'); sheet.style.cssText = 'position:fixed;inset:0;background:white';";
 const scroller = "document.querySelector('.chat-scroll')";

@@ -113,12 +113,13 @@ export function createSessionActions(deps: SessionActionsDeps) {
   ): CompactRequestResult | undefined {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return undefined;
-    if (deps.isCompactionRunning(sid)) return 'compacting';
     const store = promptStore();
+    if (store.compactRequestFor(sid) === 'queue') return 'duplicate';
+    if (deps.isCompactionRunning(sid)) return 'compacting';
     const pending = store.pendingCompactionBySession[sid];
     if (pending !== undefined && instruction === undefined) return 'duplicate';
     const queued = pending !== undefined || deps.promptBacklog(sid) !== 'clear';
-    store.beginCompactStart(sid);
+    store.beginCompactStart(sid, queued ? 'queue' : 'compact');
     void retryWhileOccupied(sid, () => getClientApi().compactSession(sid, instruction)).then(
       (result) => {
         if (result.acceptedAs === 'queue') {
