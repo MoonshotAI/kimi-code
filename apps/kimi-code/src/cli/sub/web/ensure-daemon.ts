@@ -162,18 +162,12 @@ async function findOrStart(deps: EnsureDaemonDeps): Promise<EnsureDaemonResult> 
     let closed = false;
     let closeRemainingMs = START_TIMEOUT_MS;
     for (let attempt = 0; closeRemainingMs > 0; attempt += 1) {
-      let probe: DaemonConnection | undefined;
-      let probeFailed = false;
-      try {
-        probe = await deps.connectSocket(socketPath);
-      } catch {
-        probeFailed = true;
-      }
-      if (!probeFailed && probe === undefined) {
+      const probe = await deps.connectSocket(socketPath);
+      if (probe === undefined) {
         closed = true;
         break;
       }
-      probe?.close();
+      probe.close();
       const delay = nextStartPollDelay(attempt, closeRemainingMs);
       await deps.wait(delay);
       closeRemainingMs -= delay;
@@ -221,8 +215,8 @@ async function spawnDetachedServer(socketPath: string, logPath: string, agentSoc
     '--managed-by',
     ENSURE_DAEMON_MANAGED_BY,
   ];
+  mkdirSync(dirname(logPath), { recursive: true });
   if (process.platform === 'win32') {
-    mkdirSync(dirname(logPath), { recursive: true });
     try {
       await spawnWindowsDaemon(argv);
     } catch (error) {
@@ -231,7 +225,6 @@ async function spawnDetachedServer(socketPath: string, logPath: string, agentSoc
     }
     return;
   }
-  mkdirSync(dirname(logPath), { recursive: true });
   const log = openSync(logPath, 'w', 0o600);
   try {
     const child = spawn(
@@ -325,35 +318,26 @@ export async function connectDaemonSocket(socketPath: string, ipcKey?: Buffer): 
   const socket = await new Promise<Duplex | undefined>((resolve, reject) => {
     const client = ipcKey === undefined ? createConnection(socketPath) : connectIpcTls(socketPath, ipcKey);
     const failed = (): EnsureDaemonError => new EnsureDaemonError('start_timeout', 'Windows IPC authentication failed');
-    let settled = false;
     let connected = false;
-    const finish = (fn: () => void): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      fn();
-    };
     const timer = setTimeout(() => {
       client.destroy();
-      finish(() => (ipcKey !== undefined && connected ? reject(failed()) : resolve(undefined)));
+      if (ipcKey !== undefined && connected) reject(failed());
+      else resolve(undefined);
     }, SOCKET_TIMEOUT_MS);
-    client.once('connect', () => {
-      connected = true;
-      if (ipcKey === undefined) finish(() => resolve(client));
+    client.once('connect', () => { connected = true; });
+    client.once(ipcKey === undefined ? 'connect' : 'secureConnect', () => {
+      clearTimeout(timer);
+      resolve(client);
     });
-    if (ipcKey !== undefined) {
-      client.once('secureConnect', () => finish(() => resolve(client)));
-      client.once('close', () => finish(() => resolve(undefined)));
-    }
+    client.once('close', () => {
+      clearTimeout(timer);
+      resolve(undefined);
+    });
     client.once('error', (error: NodeJS.ErrnoException) => {
+      clearTimeout(timer);
       client.destroy();
-      finish(() => {
-        if (ipcKey !== undefined && !TRANSIENT_SOCKET_CODES.has(error.code ?? '')) {
-          reject(failed());
-        } else {
-          resolve(undefined);
-        }
-      });
+      if (ipcKey !== undefined && !TRANSIENT_SOCKET_CODES.has(error.code ?? '')) reject(failed());
+      else resolve(undefined);
     });
   });
   if (socket === undefined) return undefined;

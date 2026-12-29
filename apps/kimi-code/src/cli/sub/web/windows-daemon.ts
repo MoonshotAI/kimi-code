@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { constants } from 'node:fs';
+import { appendFileSync, constants, createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import { copyFile, link, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -21,14 +21,41 @@ const WINDOWS_DAEMON_LAUNCH_SCRIPT = [
   'if ($result.ReturnValue -ne 0) { throw "kimi server failed to start with CIM error $($result.ReturnValue)" }',
 ].join('; ');
 
+function daemonLogPath(dataDir: string): string {
+  const serverDir = join(dataDir, 'server');
+  mkdirSync(serverDir, { recursive: true });
+  return join(serverDir, 'ensure-daemon.log');
+}
+
+export function openWindowsDaemonLog(dataDir: string): WriteStream | undefined {
+  try {
+    const stream = createWriteStream(daemonLogPath(dataDir), { mode: 0o600 });
+    stream.on('error', () => {});
+    return stream;
+  } catch {
+    return undefined;
+  }
+}
+
+export function logWindowsDaemonError(dataDir: string, line: string): void {
+  try {
+    appendFileSync(daemonLogPath(dataDir), line, { mode: 0o600 });
+  } catch {}
+}
+
+export function closeDaemonLog(stream: WriteStream | undefined): Promise<void> {
+  if (!stream || stream.destroyed || stream.closed) return Promise.resolve();
+  return new Promise((resolve) => stream.end(() => resolve()));
+}
+
 async function readValidKey(keyPath: string): Promise<Buffer | undefined> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const info = await lstat(keyPath).catch((error: unknown) => {
+    const keyStat = await lstat(keyPath).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw error;
     });
-    if (info === undefined) return undefined;
-    if (info.isSymbolicLink() || !info.isFile()) {
+    if (keyStat === undefined) return undefined;
+    if (keyStat.isSymbolicLink() || !keyStat.isFile()) {
       throw new Error(`Invalid Windows IPC key file: ${keyPath}`);
     }
     try {
@@ -63,19 +90,19 @@ export async function loadWindowsIpcKey(homeDir: string): Promise<Buffer> {
   const existing = await readValidKey(keyPath);
   if (existing !== undefined) return existing;
 
-  const temp = join(serverDir, `ipc.key.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  const tempKeyPath = join(serverDir, `ipc.key.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
   try {
-    await writeFile(temp, randomBytes(IPC_KEY_BYTES), { flag: 'wx', mode: 0o600 });
-    await link(temp, keyPath).catch(async (error: unknown) => {
+    await writeFile(tempKeyPath, randomBytes(IPC_KEY_BYTES), { flag: 'wx', mode: 0o600 });
+    await link(tempKeyPath, keyPath).catch(async (error: unknown) => {
       const code = (error as NodeJS.ErrnoException).code ?? '';
       if (code === 'EEXIST') return;
       if (!LINK_FALLBACK_CODES.has(code)) throw error;
-      await copyFile(temp, keyPath, constants.COPYFILE_EXCL).catch((copyErr: unknown) => {
+      await copyFile(tempKeyPath, keyPath, constants.COPYFILE_EXCL).catch((copyErr: unknown) => {
         if ((copyErr as NodeJS.ErrnoException).code !== 'EEXIST') throw copyErr;
       });
     });
   } finally {
-    await rm(temp, { force: true });
+    await rm(tempKeyPath, { force: true });
   }
   const loaded = await readValidKey(keyPath);
   if (loaded === undefined) throw new Error(`Unable to load Windows IPC key from ${keyPath}`);

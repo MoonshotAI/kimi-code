@@ -97,7 +97,12 @@ describe('kimi web', () => {
       const line = String(write.mock.calls.at(-1)?.[0]);
       expect(line.startsWith('__KIMI_ENSURE_DAEMON__')).toBe(true);
       const payload = JSON.parse(line.slice('__KIMI_ENSURE_DAEMON__'.length)) as Record<string, unknown>;
-      expect(payload).toEqual({ protocol: HOST_PROTOCOL_VERSION, api_level: HOST_API_LEVEL, version: expect.any(String) });
+      expect(payload).toEqual({
+        protocol: HOST_PROTOCOL_VERSION,
+        api_level: HOST_API_LEVEL,
+        version: expect.any(String),
+        ...(process.platform === 'win32' ? { windows_ipc: true } : {}),
+      });
     } finally {
       write.mockRestore();
     }

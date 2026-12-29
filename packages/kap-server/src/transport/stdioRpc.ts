@@ -261,20 +261,12 @@ export function attachRpcStream(stream: Duplex, opts: RpcStreamOptions): void {
   );
 }
 
-function isNamedPipePath(socketPath: string): boolean {
-  return (
-    process.platform === 'win32' ||
-    socketPath.startsWith('\\\\.\\pipe\\') ||
-    socketPath.startsWith('\\\\?\\pipe\\')
-  );
-}
-
 export async function startIpcRpcServer(
   socketPath: string,
   opts: RpcStreamOptions,
   psk?: Buffer,
 ): Promise<{ close(): Promise<void> }> {
-  const namedPipe = isNamedPipePath(socketPath);
+  const namedPipe = process.platform === 'win32';
   if (!namedPipe) {
     await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 });
     await rm(socketPath, { force: true });
