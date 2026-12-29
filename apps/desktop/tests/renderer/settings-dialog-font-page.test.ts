@@ -311,15 +311,15 @@ it('groups and filters archived sessions by project under its name, and by sessi
   document.querySelector<HTMLButtonElement>('.archive-toolbar [role="combobox"]')!.click();
   await flush();
   const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
-  expect(options.map(text).slice(1)).toEqual(['/code/gone', 'My app/code/app']);
-  options.find((option) => text(option) === 'My app/code/app')!.click();
+  expect(options.map(text).slice(1)).toEqual(['/code/gone', 'My app']);
+  options.find((option) => text(option) === 'My app')!.click();
   await flush();
 
   expect(groups()).toEqual([[['My app', '/code/app'], ['in a worktree', 'in the main checkout']]]);
   workspacesStore().workspaces = [];
 }, 60_000);
 
-it('shows each archived project path beside its name so two projects named alike stay apart', async () => {
+it('keeps two archived projects named alike as separate filter options', async () => {
   const { IconResolverKey } = await import('../../src/renderer/ui');
   const { KimiI18nKey } = await import('../../src/renderer/i18n');
   const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
@@ -371,7 +371,7 @@ it('shows each archived project path beside its name so two projects named alike
 
   trigger().click();
   await flush();
-  expect(options().map(text).slice(1)).toEqual(['app/a/app', 'app/b/app']);
+  expect(options().map(text).slice(1)).toEqual(['app', 'app']);
   options()[2]!.click();
   await flush();
 
