@@ -2,8 +2,8 @@ import {
   isViewportTUI,
   Text,
   TuiAltScreen,
+  TuiDomScreen,
   TuiMainScreen,
-  type AnimationClock,
   type Component,
   type Focusable,
   type OverlayHandle,
@@ -11,46 +11,9 @@ import {
 } from '@moonshot-ai/pi-tui';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import {
-  TuiRendererSession,
-  type ActiveTuiRenderer,
-  type TuiRendererFactory,
-} from '#/tui/tui-renderer';
+import { TuiRendererSession, type TuiRendererFactory } from '#/tui/tui-renderer';
 
 import { VirtualTerminal } from '../../../../packages/pi-tui/test/virtual-terminal';
-
-function createManualClock(): {
-  readonly clock: AnimationClock;
-  readonly timers: Map<number, { readonly callback: () => void; readonly delayMs: number }>;
-  advance(ms: number): void;
-} {
-  let nowMs = 0;
-  let nextId = 1;
-  const timers = new Map<number, { readonly callback: () => void; readonly delayMs: number }>();
-  const clock: AnimationClock = {
-    now: () => nowMs,
-    setTimeout: (callback, delayMs) => {
-      const id = nextId++;
-      timers.set(id, { callback, delayMs });
-      return id;
-    },
-    clearTimeout: (handle) => {
-      timers.delete(handle as number);
-    },
-  };
-  return {
-    clock,
-    timers,
-    advance(ms: number) {
-      nowMs += ms;
-      const due = [...timers.entries()];
-      timers.clear();
-      for (const [, timer] of due) {
-        timer.callback();
-      }
-    },
-  };
-}
 
 class FocusableLine extends Text implements Focusable {
   focused = false;
@@ -108,90 +71,65 @@ describe('TuiRendererSession', () => {
     expect(vt.getViewport().join('\n')).toContain('hello');
   });
 
-  it('migrates pending animation frames in order, prevents handle collisions, ignores stale generations, and preserves fps', () => {
-    const vt = new VirtualTerminal(80, 24);
-    const created: Array<{
-      readonly mode: 'regular' | 'fullscreen';
-      readonly renderer: ActiveTuiRenderer;
-      readonly scheduled: Map<number, (time: number) => void>;
-      readonly cancelled: number[];
-      readonly frameRates: number[];
-    }> = [];
+  it.each([
+    { fullscreen: 'TuiAltScreen', tuiDom: false, Fullscreen: TuiAltScreen },
+    { fullscreen: 'TuiDomScreen', tuiDom: true, Fullscreen: TuiDomScreen },
+  ])(
+    'keeps pending animation frames, their handles and the frame rate across switches between TuiMainScreen and $fullscreen',
+    ({ tuiDom, Fullscreen }) => {
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const session = new TuiRendererSession({
+        terminal: new VirtualTerminal(80, 24),
+        initialMode: 'regular',
+        copyOnSelect: true,
+        animationFrameRate: 20,
+        tuiDom,
+      });
+      const { ui } = session;
+      onTestFinished(() => {
+        ui.stop();
+      });
+      const calls: string[] = [];
+      const times: number[] = [];
+      const request = (name: string): number =>
+        ui.requestAnimationFrame((time) => {
+          calls.push(name);
+          if (times.at(-1) !== time) times.push(time);
+        });
+      ui.start();
 
-    const createRenderer: TuiRendererFactory = ({ mode, terminal }) => {
-      const manual = createManualClock();
-      const renderer =
-        mode === 'fullscreen'
-          ? new TuiAltScreen(terminal)
-          : new TuiMainScreen(terminal, undefined, undefined, manual.clock);
-      let localHandle = 1;
-      const scheduled = new Map<number, (time: number) => void>();
-      const cancelled: number[] = [];
-      const frameRates: number[] = [];
-      renderer.requestAnimationFrame = (cb) => {
-        const id = localHandle++;
-        scheduled.set(id, cb);
-        return id;
-      };
-      renderer.cancelAnimationFrame = (id) => {
-        cancelled.push(id);
-        scheduled.delete(id);
-      };
-      renderer.setAnimationFrameRate = (fps) => {
-        frameRates.push(fps);
-      };
-      created.push({ mode, renderer, scheduled, cancelled, frameRates });
-      return renderer;
-    };
+      for (const mode of ['fullscreen', 'regular'] as const) {
+        request('first');
+        const cancelledBefore = request('cancelled before the switch');
+        const cancelledAfter = request('cancelled after the switch');
+        const cancelledGlobally = request('cancelled with the global function');
+        ui.cancelAnimationFrame(cancelledBefore);
 
-    const session = new TuiRendererSession({
-      terminal: vt,
-      initialMode: 'regular',
-      copyOnSelect: true,
-      animationFrameRate: 30,
-      createRenderer,
-    });
-    onTestFinished(() => {
-      session.ui.stop();
-    });
+        expect(session.switchMode(mode, { copyOnSelect: true, onBeforeStart: () => {} }).status).toBe('switched');
+        expect(ui).toBeInstanceOf(mode === 'fullscreen' ? Fullscreen : TuiMainScreen);
+        const last = request('last');
+        expect([cancelledBefore, cancelledAfter, cancelledGlobally]).not.toContain(last);
+        ui.cancelAnimationFrame(cancelledAfter);
+        cancelAnimationFrame(cancelledGlobally);
 
-    expect(created[0]!.frameRates).toEqual([30]);
+        vi.advanceTimersByTime(50);
+        expect(calls.splice(0)).toEqual(['first', 'last']);
+        vi.advanceTimersByTime(200);
+        expect(calls).toEqual([]);
 
-    const order: string[] = [];
-    const h1 = session.ui.requestAnimationFrame((time) => order.push(`first:${String(time)}`));
-    const h2 = session.ui.requestAnimationFrame((time) => order.push(`second:${String(time)}`));
-    const h3 = session.ui.requestAnimationFrame((time) => order.push(`third:${String(time)}`));
-    expect(h1).toBeLessThan(h2);
-    expect(h2).toBeLessThan(h3);
-
-    const staleOldCallback = created[0]!.scheduled.get(1)!;
-    session.ui.cancelAnimationFrame(h2);
-    expect(created[0]!.cancelled).toEqual([2]);
-
-    const switched = session.switchMode('fullscreen', {
-      copyOnSelect: true,
-      onBeforeStart: () => {},
-    });
-    expect(switched).toEqual({ status: 'switched', from: 'regular', to: 'fullscreen' });
-    expect(created).toHaveLength(2);
-    expect(created[1]!.frameRates).toEqual([30]);
-    expect(created[0]!.cancelled).toEqual([2, 1, 3]);
-    expect([...created[1]!.scheduled.keys()]).toEqual([1, 2]);
-
-    staleOldCallback(999);
-    expect(order).toEqual([]);
-
-    const h4 = session.ui.requestAnimationFrame((time) => order.push(`fourth:${String(time)}`));
-    expect(h4).toBeGreaterThan(h3);
-
-    session.ui.cancelAnimationFrame(h3);
-    expect(created[1]!.cancelled).toEqual([2]);
-
-    for (const cb of [...created[1]!.scheduled.values()]) {
-      cb(42);
-    }
-    expect(order).toEqual(['first:42', 'fourth:42']);
-  });
+        times.length = 0;
+        request('one');
+        vi.advanceTimersByTime(50);
+        request('next');
+        vi.advanceTimersByTime(50);
+        expect(times[1]! - times[0]!).toBe(50);
+        calls.length = 0;
+      }
+    },
+  );
 
   it('migrates input and color-scheme listeners in insertion order with cross-switch disposers', async () => {
     const vt = new VirtualTerminal(80, 24);

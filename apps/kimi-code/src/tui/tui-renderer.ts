@@ -152,7 +152,6 @@ export class TuiRendererSession {
   private preForceRenderMainState: TuiMainScreenRenderState | undefined;
   private switching = false;
 
-  private readonly animationBridge = new AnimationFrameBridge();
   private readonly listeners = new RendererListenerRegistry();
   private readonly persistentOverlays = new PersistentOverlayRegistry();
 
@@ -171,7 +170,7 @@ export class TuiRendererSession {
       getUi: () => this.ui,
     });
     if (options.animationFrameRate !== undefined) {
-      this.animationBridge.setFrameRate(this.activeRenderer, options.animationFrameRate);
+      this.activeRenderer.setAnimationFrameRate(options.animationFrameRate);
     }
   }
 
@@ -232,7 +231,6 @@ export class TuiRendererSession {
       }
 
       this.listeners.migrateTo(next);
-      this.animationBridge.migrateTo(previous, next);
       this.activeRenderer = next;
       hooks.onBeforeStart(targetMode);
       next.invalidate();
@@ -312,14 +310,6 @@ export class TuiRendererSession {
         }
         this.activeRenderer.requestRender(force);
       },
-      requestAnimationFrame: (callback: (time: number) => void) =>
-        this.animationBridge.request(this.activeRenderer, callback),
-      cancelAnimationFrame: (handle: number) => {
-        this.animationBridge.cancel(this.activeRenderer, handle);
-      },
-      setAnimationFrameRate: (fps: number) => {
-        this.animationBridge.setFrameRate(this.activeRenderer, fps);
-      },
       addInputListener: (listener: TuiInputListener) =>
         this.listeners.addInputListener(() => this.activeRenderer, listener),
       removeInputListener: (listener: TuiInputListener) => {
@@ -339,84 +329,6 @@ export class TuiRendererSession {
         this.persistentOverlays.hideOverlay(this.activeRenderer);
       },
     };
-  }
-}
-
-interface PendingAnimationFrame {
-  readonly callback: (time: number) => void;
-  rendererHandle: number;
-  generation: number;
-}
-
-class AnimationFrameBridge {
-  private nextHandle = 1;
-  private rendererGeneration = 0;
-  private frameRate: number | undefined;
-  private readonly pending = new Map<number, PendingAnimationFrame>();
-
-  request(renderer: ActiveTuiRenderer, callback: (time: number) => void): number {
-    const bridgeHandle = this.nextHandle++;
-    const generation = this.rendererGeneration;
-    const entry: PendingAnimationFrame = { callback, rendererHandle: 0, generation };
-    this.pending.set(bridgeHandle, entry);
-    entry.rendererHandle = this.scheduleOnRenderer(renderer, bridgeHandle, entry);
-    return bridgeHandle;
-  }
-
-  cancel(renderer: ActiveTuiRenderer, handle: number): void {
-    const entry = this.pending.get(handle);
-    if (entry === undefined) return;
-    this.pending.delete(handle);
-    if (entry.generation === this.rendererGeneration) {
-      renderer.cancelAnimationFrame(entry.rendererHandle);
-    }
-  }
-
-  setFrameRate(renderer: ActiveTuiRenderer, fps: number): void {
-    renderer.setAnimationFrameRate(fps);
-    this.frameRate = fps;
-  }
-
-  migrateTo(previous: ActiveTuiRenderer, next: ActiveTuiRenderer): void {
-    if (this.frameRate !== undefined) {
-      next.setAnimationFrameRate(this.frameRate);
-    }
-    const snapshot = [...this.pending.entries()];
-    this.pending.clear();
-    this.rendererGeneration += 1;
-    for (const [, entry] of snapshot) {
-      previous.cancelAnimationFrame(entry.rendererHandle);
-    }
-    for (const [bridgeHandle, entry] of snapshot) {
-      const migrated: PendingAnimationFrame = {
-        callback: entry.callback,
-        rendererHandle: 0,
-        generation: this.rendererGeneration,
-      };
-      this.pending.set(bridgeHandle, migrated);
-      migrated.rendererHandle = this.scheduleOnRenderer(next, bridgeHandle, migrated);
-    }
-  }
-
-  private scheduleOnRenderer(
-    renderer: ActiveTuiRenderer,
-    bridgeHandle: number,
-    entry: PendingAnimationFrame,
-  ): number {
-    const expectedGeneration = entry.generation;
-    return renderer.requestAnimationFrame((time) => {
-      const current = this.pending.get(bridgeHandle);
-      if (
-        current === undefined ||
-        current !== entry ||
-        current.generation !== expectedGeneration ||
-        this.rendererGeneration !== expectedGeneration
-      ) {
-        return;
-      }
-      this.pending.delete(bridgeHandle);
-      entry.callback(time);
-    });
   }
 }
 
