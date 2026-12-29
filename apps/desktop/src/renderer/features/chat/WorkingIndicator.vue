@@ -29,10 +29,11 @@ defineProps<{
   flex-wrap: wrap;
   gap: var(--space-1-5) var(--space-3);
   align-self: flex-start;
-  font-family: var(--markdown-font-family);
-  font-size: var(--markdown-body-font-size);
-  line-height: var(--markdown-body-line-height);
-  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--tool-row-font-size);
+  line-height: var(--tool-row-line-height);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-faint);
   user-select: none;
 }
 
@@ -66,13 +67,8 @@ defineProps<{
   left: calc(50% + 7.2px);
 }
 
-.wi-label {
-  animation: ui-breathe 1.6s var(--ease-in-out) infinite;
-}
-
 .working-indicator.idle .wi-eyes,
-.working-indicator.idle .wi-eye,
-.working-indicator.static-label .wi-label {
+.working-indicator.idle .wi-eye {
   animation: none;
 }
 

@@ -264,17 +264,38 @@ const emptyOutput = computed(() => t(props.running ? 'tools.output.waiting' : 't
 </template>
 
 <style scoped>
-.btd,
+.btd {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
 .btd-raw {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tool-panel-gap-item);
   min-width: 0;
+  padding-top: 4px;
+}
+.btd > .bfold,
+.btd > .tp + .bfold {
+  margin-top: 12px;
+}
+.btd > .bfold + .bfold {
+  margin-top: var(--tool-panel-gap-item);
+}
+.btd :deep(.bfold-body > .tp),
+.btd-raw > .tp {
+  padding: 4px 0 0;
+  gap: var(--tool-panel-gap-item);
+  border: none;
+  border-radius: 0;
+  background: transparent;
 }
 .btd-stack {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tool-panel-gap-block);
   min-width: 0;
 }
 .btd-error {

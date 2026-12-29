@@ -335,19 +335,25 @@ function statusIcon(status: SwarmRowStatus): string | undefined {
   flex-direction: column;
   min-width: 0;
   max-height: 300px;
+  padding: var(--tool-panel-padding-y) var(--space-2);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--tool-panel-radius);
+  background: transparent;
 }
 .sw-area {
   flex: 1;
   min-height: 0;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
-  --ui-scroll-area-track-inset: var(--radius-lg);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+  --ui-scroll-area-track-inset: var(--tool-panel-radius);
 }
 .sw-members {
   display: flex;
   flex-direction: column;
-  gap: 0;
-  padding: var(--space-1);
+  gap: var(--tool-panel-gap-item);
+  padding: 0;
 }
 
 @property --sw-edge-top {
@@ -486,16 +492,25 @@ div.sw-row {
 }
 
 .sw-fallback {
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--tool-panel-radius);
+  background: transparent;
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: var(--content-font-size);
-  line-height: 1.571;
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
   white-space: pre-wrap;
   word-break: break-word;
 }
 .sw-waiting {
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--tool-panel-radius);
+  background: transparent;
   color: var(--color-text-faint);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
 </style>

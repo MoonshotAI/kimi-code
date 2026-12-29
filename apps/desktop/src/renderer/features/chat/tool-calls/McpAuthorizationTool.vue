@@ -72,7 +72,7 @@ async function copyLink() {
 </template>
 
 <style scoped>
-.mcp-auth-card { min-width: 0; margin-block: var(--space-2); }
+.mcp-auth-card { min-width: 0; margin-block: var(--space-2); border-color: var(--color-line); border-radius: var(--tool-panel-radius); background: transparent; }
 .mcp-auth-status { font-size: var(--text-base); font-weight: var(--weight-medium); color: var(--color-text); }
 .mcp-auth-url { margin-top: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-fill-1); font: var(--text-sm)/var(--leading-normal) var(--font-mono); overflow-wrap: anywhere; user-select: text; }
 .mcp-auth-card :deep(.ui-card__foot) { justify-content: flex-start; flex-wrap: wrap; gap: var(--space-3); font-size: var(--text-xs); }

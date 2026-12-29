@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { copyTextToClipboard } from '../../../core/lib';
 import { Icon, IconButton } from '../../../ui';
+import './toolPanel.css';
 
 const props = withDefaults(
   defineProps<{
@@ -57,14 +58,16 @@ async function copy(): Promise<void> {
 
 <style scoped>
 .tp {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--tool-panel-gap-block);
   width: 100%;
   min-width: 0;
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-fill-1);
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--tool-panel-radius);
+  background: transparent;
   overflow: clip;
 }
 .tp.flush {
@@ -127,14 +130,14 @@ async function copy(): Promise<void> {
 }
 
 .tp-body :deep(.hl-code) {
-  font-size: var(--content-font-size);
-  line-height: 1.571;
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
 
 .tp-body :deep(.tp-pre) {
   margin: 0;
   color: var(--color-text-muted);
-  font: var(--text-xs)/1.55 var(--font-mono);
+  font: var(--tool-panel-font-size)/var(--tool-panel-line-height) var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
