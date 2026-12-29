@@ -7,6 +7,7 @@ import { openAIResponsesProtocol } from '#/llm/builtin/protocol/openai-responses
 import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import { createAssistantMessage } from '#/llm/message';
 import { emptyResponseError } from '#/llm/policy/settle';
+import { SyntaxRequestFormatError } from '#/llm/protocol/errors';
 import type { LlmModelSpec } from '#/llm/request';
 import { NO_FINISH } from '#/llm/response';
 import { setClock } from '#/utils/clock';
@@ -25,6 +26,26 @@ import {
 
 describe('LLM final outcomes', () => {
   const server = useAimockServer();
+
+  it('stops after a single request when the SDK wraps a local endpoint rejection', async () => {
+    let calls = 0;
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: {
+        ...aimockEndpoint(server().url),
+        fetch: async () => {
+          calls += 1;
+          throw new SyntaxRequestFormatError('Redirect target is not allowed');
+        },
+      },
+      maxAttemptsPerStep: 2,
+    });
+
+    expect(failedOutcome(result.outcome).error).toEqual({
+      kind: 'syntax', code: 'request_format', message: 'Redirect target is not allowed',
+    });
+    expect(calls).toBe(1);
+  });
 
   it.each([
     { maxInputSize: undefined, maxInputTokens: 1008 },
