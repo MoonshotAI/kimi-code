@@ -17,7 +17,7 @@ export interface Session extends Workload {
 
 export const current = kimiCliCommand('dist').entry;
 
-export async function withWorkload<T>(entry: string, run: (session: Workload) => Promise<T>, config: FakeProviderOptions = {}): Promise<T> {
+export async function withWorkload<T>(entry: string, run: (session: Workload) => Promise<T>, config: FakeProviderOptions & { defaults?: boolean } = {}): Promise<T> {
   const home = await createTestHome('interaction');
   const emitted = new Map<number, number[]>();
   const model = createFakeModel({
@@ -29,7 +29,7 @@ export async function withWorkload<T>(entry: string, run: (session: Workload) =>
   });
   try {
     await model.listen();
-    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, config), promptPrediction: { enabled: false } });
+    await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model, config), ...(config.defaults ? {} : { promptPrediction: { enabled: false } }) });
     const result = await run({ home, model, emitted, entry });
     model.verify();
     return result;
@@ -42,7 +42,7 @@ export async function withWorkload<T>(entry: string, run: (session: Workload) =>
   }
 }
 
-export async function withSession<T>(entry: string, run: (session: Session) => Promise<T>, config: FakeProviderOptions = {}) {
+export async function withSession<T>(entry: string, run: (session: Session) => Promise<T>, config: FakeProviderOptions & { defaults?: boolean } = {}) {
   return withWorkload(entry, async workload => {
     const server = await KapProcess.start({
       home: workload.home,
