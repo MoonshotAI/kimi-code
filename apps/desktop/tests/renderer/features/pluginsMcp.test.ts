@@ -446,6 +446,13 @@ describe('ExtensionsView MCP tab', () => {
 
     expect(apiMock.setMcpEntryEnabled).toHaveBeenCalledWith({ scope: 'global' }, 'pg', false);
     expect(rowByTitle('pg').querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_item_action', {
+      object_type: 'mcp',
+      target_id: 'pg',
+      origin: 'custom',
+      action: 'disable',
+      outcome: 'ok',
+    });
   });
 
   it('shows a retry toast when toggling a custom server fails', async () => {
@@ -859,6 +866,13 @@ describe('ExtensionsView MCP tab', () => {
     expect(testBanner().classList.contains('mcp-form__test-result--success')).toBe(true);
     expect(testBanner().textContent?.trim()).toBe('连接成功');
     expect(dialogButton('保存').disabled).toBe(false);
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_mcp_test_finished', {
+      mode: 'create',
+      source_type: 'http',
+      outcome: 'ok',
+      server_count: 1,
+      duration_ms: expect.any(Number),
+    });
 
     apiMock.testMcpEntry.mockResolvedValue({ status: 'failed', message: 'HTTP 404 Not Found' });
     await typeJson(serversJson(['docs-v2']));
@@ -866,6 +880,10 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
 
     expect(testBanner().classList.contains('mcp-form__test-result--failed')).toBe(true);
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_mcp_test_finished', expect.objectContaining({
+      outcome: 'error',
+      server_count: 1,
+    }));
     expect(testBanner().querySelector('.mcp-form__test-result-title')?.textContent?.trim()).toBe('连接失败');
     expect(reasonLines()).toEqual(['Not Found，请检查服务器地址']);
   });
@@ -1266,16 +1284,22 @@ describe('ExtensionsView MCP tab', () => {
       ['将被替换', 'pg', '全局｜自定义｜本地｜npx -y pg'],
     ]);
 
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_overwrite_dialog', { target_type: 'mcp', action: 'view' });
+
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
     await settle();
     expect(confirm()).toBeUndefined();
     expect(dialog()?.querySelector('textarea')?.value).toBe(payload);
+    const overwriteActions = () => fakes.track.mock.calls
+      .filter(([event, payload]) => event === 'extension_manage_overwrite_dialog' && (payload as { action: string }).action === 'cancel');
+    expect(overwriteActions()).toHaveLength(1);
 
     dialogButton('保存').click();
     await vi.advanceTimersByTimeAsync(10);
     await settle();
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '替换')!.click();
     await settle();
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_overwrite_dialog', { target_type: 'mcp', action: 'confirm' });
 
     expect(apiMock.saveMcpEntries).toHaveBeenLastCalledWith(
       { scope: 'global' },

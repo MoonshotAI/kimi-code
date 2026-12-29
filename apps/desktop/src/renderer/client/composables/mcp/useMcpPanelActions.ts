@@ -34,6 +34,13 @@ export function useMcpPanelActions(options: {
 
   async function onToggle(entry: AppMcpEntry, enabled: boolean): Promise<void> {
     const ok = await mcp.setEnabled(entry, enabled);
+    trackExtensionManageItemAction({
+      objectType: 'mcp',
+      targetId: entry.name,
+      origin: entry.source === 'plugin' ? 'plugin' : 'custom',
+      action: enabled ? 'enable' : 'disable',
+      outcome: ok ? 'ok' : 'error',
+    });
     if (ok) return;
     showRetryToast(
       t(enabled ? 'plugins.enableFailed' : 'plugins.disableFailed'),

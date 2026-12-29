@@ -41,6 +41,13 @@ export function useSkillActions(options: {
 
   async function onToggle(entry: AppSkillEntry, enabled: boolean): Promise<void> {
     const ok = await skills.setEnabled(entry, enabled);
+    trackExtensionManageItemAction({
+      objectType: 'skill',
+      targetId: entry.name,
+      origin: entry.source,
+      action: enabled ? 'enable' : 'disable',
+      outcome: ok ? 'ok' : 'error',
+    });
     if (ok) return;
     showRetryToast(
       t(enabled ? 'plugins.enableFailed' : 'plugins.disableFailed'),

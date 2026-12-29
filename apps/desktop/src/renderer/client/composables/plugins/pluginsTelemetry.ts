@@ -202,13 +202,40 @@ export function trackExtensionManageItemAction(input: {
   objectType: ExtensionManageObjectType;
   targetId: string;
   origin: ExtensionManageOrigin;
+  action?: 'remove' | 'enable' | 'disable';
   outcome: 'ok' | 'error';
 }): void {
   track('extension_manage_item_action', {
     object_type: input.objectType,
     target_id: input.targetId,
     origin: input.origin,
-    action: 'remove',
+    action: input.action ?? 'remove',
     outcome: input.outcome,
+  });
+}
+
+export function trackExtensionManageMcpTestFinished(input: {
+  mode: 'create' | 'edit';
+  sourceType: CustomAddSourceType;
+  outcome: 'ok' | 'error';
+  serverCount: number;
+  durationMs: number;
+}): void {
+  track('extension_manage_mcp_test_finished', {
+    mode: input.mode,
+    source_type: input.sourceType,
+    outcome: input.outcome,
+    server_count: input.serverCount,
+    duration_ms: Math.max(0, Math.round(input.durationMs)),
+  });
+}
+
+export function trackExtensionManageOverwriteDialog(input: {
+  targetType: 'plugin' | 'mcp' | 'projectConflict';
+  action: 'view' | 'confirm' | 'cancel';
+}): void {
+  track('extension_manage_overwrite_dialog', {
+    target_type: input.targetType === 'projectConflict' ? 'project_conflict' : input.targetType,
+    action: input.action,
   });
 }

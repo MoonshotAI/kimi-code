@@ -1859,12 +1859,18 @@ describe('ExtensionsView', () => {
     expect(confirm()?.textContent).toContain('v2.0.0 | ZIP URL');
     expect(confirm()?.textContent).toContain('v1.0.0 | From marketplace');
 
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_overwrite_dialog', { target_type: 'plugin', action: 'view' });
+
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === 'Cancel')!
       .click();
     await settle();
     expect(confirm()).toBeUndefined();
     expect(customDialog()?.querySelector('input')?.value).toBe('https://example.test/team-kit.zip');
+    const cancelEvents = fakes.track.mock.calls.filter(
+      ([event, payload]) => event === 'extension_manage_overwrite_dialog' && (payload as { action: string }).action === 'cancel',
+    );
+    expect(cancelEvents).toHaveLength(1);
 
     submit();
     await settle();
@@ -4278,7 +4284,13 @@ describe('ExtensionsView', () => {
     const customRow = host.querySelector<HTMLElement>('[data-origin="custom"]')!;
     customRow.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
     await settle();
-    expect(fakes.track).not.toHaveBeenCalledWith('extension_manage_item_action', expect.objectContaining({ action: 'disable' }));
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_item_action', {
+      object_type: 'plugin',
+      target_id: 'custom-plugin',
+      origin: 'custom',
+      action: 'disable',
+      outcome: 'ok',
+    });
 
     customRow.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
     await settle();
